@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { goldenTeamVocabulary, loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
+import { goldenTeamVocabulary, loadEngine, loadRulesSnapshot, teamFixtures } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
@@ -89,7 +89,7 @@ describe("the native seat admission record", () => {
 describe("the fresh corpus", () => {
   const engine = loadEngine();
   const FORMAT = "gen9championsvgc2026regmc";
-  const dir = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
+  const dir = `${teamFixtures(FORMAT).datasetDir("fixtures-v1")}/`;
   const dataset = readDataset(dir, loadFixtureInputs(engine, FORMAT, dir));
   const pool = datasetPoolDetail(engine, { format_id: FORMAT, team_dataset: { path: dir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
   const options = { engine, vocabulary: goldenTeamVocabulary(), snapshot: loadRulesSnapshot(engine.commit), pool, backend_commit: BACKEND, decisions: 5, max_turns: 100 };

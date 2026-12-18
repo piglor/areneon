@@ -12,7 +12,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type Backend, freshSeed, MIN_FRESH_ITEMS, readBackendAdmission, compareBatch, newTally, addBatch } from "@areneon/differential";
-import { loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled, teamFixtures } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { COMMITTED_CORPORA, DIFFERENTIAL_FEATURE_SETS, remembering } from "../src/differential-mechanics.ts";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
@@ -202,7 +202,7 @@ describe("6. the harness around a stand-in process (always runs: the stand-in an
       expect(() => refusedBuild(new TypeError("a defect"))).toThrow(TypeError);
       const ledger = nativeLedger(fake, [run, swept]);
       expect(ledger.entities.some((e) => e.admitted)).toBe(false);
-      const dir = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
+      const dir = `${teamFixtures(FORMAT).datasetDir("fixtures-v1")}/`;
       const pool = datasetPoolDetail(engine, { format_id: FORMAT, team_dataset: { path: dir, dataset_hash: datasetHash(readDataset(dir, loadFixtureInputs(engine, FORMAT, dir))) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
       const battle = await freshBattle(fake, pool, 0, 30);
       expect(battle.provenance).toBe("fresh");

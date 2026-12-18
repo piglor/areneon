@@ -21,13 +21,14 @@ import {
   resolveFormat,
   sheetSetup,
   stampTeam,
+  teamFixtures,
   type TrainingRunConfig,
   type BeliefFeaturesPort,
 } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { jcs } from "../../showdown-bridge/src/canonical-json.ts";
-import { GOLDEN_FORMAT, GOLDEN_SEED, goldenTeamVocabulary, syntheticFixtureHashes, syntheticTeam } from "../../showdown-bridge/src/golden.ts";
+import { GOLDEN_FORMAT, GOLDEN_SEED, goldenTeamVocabulary, syntheticTeam } from "../../showdown-bridge/src/golden.ts";
 import { checkScenario } from "../../showdown-bridge/src/mechanics-scenario.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
@@ -37,7 +38,7 @@ const vocabulary = goldenTeamVocabulary();
 const manifest = resolveFormat(engine, GOLDEN_FORMAT, loadRulesSnapshot(engine.commit)).manifest;
 const port = createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest });
 const scenario_id = checkScenario(engine, loadMechanicsConfig(GOLDEN_FORMAT));
-const known = syntheticFixtureHashes(engine);
+const known = teamFixtures(GOLDEN_FORMAT).syntheticHashes(engine, syntheticTeam());
 const sets = syntheticTeam();
 const team = stampTeam(sets as PrivateTeamSpec["team"], known);
 const POLICY = `policy:${"a".repeat(64)}`;

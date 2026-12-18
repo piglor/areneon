@@ -1,31 +1,29 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createRuntimeCopy, launch, type LocalServer } from "@areneon/local-server";
 import { withPlayedForms } from "@areneon/local-server/harness";
-import { fileURLToPath } from "node:url";
-import { importPaste, loadEngine, loadRulesSnapshot, type PokemonSet, teamHash } from "@areneon/showdown-bridge";
+import { importPaste, loadEngine, loadRulesSnapshot, type PokemonSet, teamHash, teamFixtures } from "@areneon/showdown-bridge";
 import { type A2BattleRecord, connectWebSocket, runA2Bot } from "../src/index.ts";
 
 /** Helpers for the tests that run the pinned server on 127.0.0.1 (ADR-005 §4). */
 
 export const FORMAT = "gen9championsvgc2026regmc";
 
-export const TEAMS_DIR = fileURLToPath(new URL(`../../../fixtures/teams/${FORMAT}`, import.meta.url));
+/** The synthetic team fixtures of the format these tests pin. */
+export const TEAM_FIXTURES = teamFixtures(FORMAT);
 
 /** The hashes of every committed paste fixture (CC0, synthetic): the synthetic teams there are. */
 export function fixtureTeamHashes(): Set<string> {
   const engine = loadEngine();
-  const teams = readdirSync(TEAMS_DIR)
-    .filter((file) => file.endsWith(".txt"))
-    .map((file) => importPaste(engine, readFileSync(join(TEAMS_DIR, file), "utf8")));
+  const teams = TEAM_FIXTURES.files().map((file) => importPaste(engine, TEAM_FIXTURES.paste(file)));
   return withPlayedForms(engine, FORMAT, new Set(teams.map(teamHash)), teams);
 }
 
 /** A synthetic CC0 team from fixtures/teams (see its manifest). */
 export function fixtureTeam(file: "legal-synthetic.txt" | "legal-opponent.txt"): PokemonSet[] {
-  return importPaste(loadEngine(), readFileSync(join(TEAMS_DIR, file), "utf8"));
+  return importPaste(loadEngine(), TEAM_FIXTURES.paste(file));
 }
 
 /** A port nothing listens on right now, chosen by the OS on 127.0.0.1. */

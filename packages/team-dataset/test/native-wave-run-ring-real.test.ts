@@ -13,7 +13,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type GamePlan, loadEngine, type PokemonSet } from "@areneon/showdown-bridge";
+import { type GamePlan, loadEngine, type PokemonSet, teamFixtures } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { WaveEvent } from "../src/native-wave-host.ts";
 import { buildWaveRequest, type WaveRequest } from "../src/native-wave-request.ts";
@@ -92,7 +92,7 @@ describe.skipIf(!available)("the run-lifetime host against a service started for
     dir = mkdtempSync(join(tmpdir(), "wave-run-ring-"));
     runDir = join(dir, "run");
     const engine = loadEngine();
-    teams = ["legal-synthetic.txt", "legal-opponent.txt"].map((file) => engine.sim.Teams.import(readFileSync(root(`fixtures/teams/${FORMAT}/${file}`), "utf8")) as PokemonSet[]);
+    teams = ["legal-synthetic.txt", "legal-opponent.txt"].map((file) => engine.sim.Teams.import(teamFixtures(FORMAT).paste(file)) as PokemonSet[]);
     pairs = JSON.parse(execFileSync(python as string, ["-I", "-c", MAKE_PAIRS, root("fixtures/native-loop/wave-host-tiny.json"), runDir], { env, cwd: root("."), encoding: "utf8" })) as typeof pairs;
   }, 300_000);
   afterAll(() => {
