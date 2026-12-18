@@ -7,6 +7,10 @@
 //  - `revealedOnlySheet(opponent)` is the closed regime's `revealed-only/1` block: what the battle has shown at
 //    probability 1 (source `revealed`), everything else unknown. There is no predicted field and no brought share.
 //
+//  - `sheetWithBrought(block, belief, features_hash)` is the open regime's block with the belief as the source of
+//    `brought_ppm` (ADR-027 section 3): every item, ability, nature and move field stays the sheet's, the share brought
+//    comes from the belief given the sheet as hard evidence, and the block's source hash names the belief.
+//
 // Both are pure functions of the reader's state (the player's own view): no team, omniscient log, hidden verdict,
 // battle record or seed has a parameter (a type test), and the module imports no engine, runner or Node module but
 // the SHA-256 for the block's source hash. The shape and reader rules are `opponent-sheet.ts`'s.
@@ -41,17 +45,12 @@ const unknownField = { source: "unknown" as const, entries: [], other_ppm: 0 };
 const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 /**
- * The `engine-sheet/1` block at the request a player's own channel ends in. `record` is the format's rules record
- * (only `team_sheets` is read): the open regime alone has an engine sheet.
+ * The `engine-sheet/1` block of the reader's opponent half: the engine-sent sheet, every field at source `sheet`, `brought_ppm`
+ * unknown. `flags` are the reader's flags of the channel; a flagged channel has no block (fail closed, as the belief refuses it).
  */
-export function sheetFromChannel(channel: PlayerChannel, record: { readonly team_sheets?: "closed" | "open" }): OpponentSheet {
-  // The regime comes from the format's rules record, never from the channel: a channel cannot say which format it is.
-  if (teamSheetsOf(record) !== "open") throw new SheetBuildError("an engine sheet exists in an open-sheet format only");
-  const run = interpretChannel(channel.player, channel.lines);
-  const frame = run.frames[run.frames.length - 1];
-  if (frame === undefined || frame.kind !== "request") throw new SheetBuildError("the channel does not end in a request");
-  if (run.flags.length > 0) throw new SheetBuildError("the reader flagged a line of the channel");
-  const { roster, sheet } = frame.state.opponent;
+export function engineSheetOf(opponent: Pick<PublicSide, "roster" | "sheet">, flags: readonly PublicFlag[]): OpponentSheet {
+  if (flags.length > 0) throw new SheetBuildError("the reader flagged a line of the channel");
+  const { roster, sheet } = opponent;
   if (sheet === undefined) throw new SheetBuildError("the channel holds no opponent team sheet");
   // The reader flags a sheet that is not the team preview's (a different count included), which is refused above.
   if (roster.length !== sheet.length) throw new SheetBuildError("the opponent sheet does not list one Pokemon per preview slot");
@@ -73,6 +72,53 @@ export function sheetFromChannel(channel: PlayerChannel, record: { readonly team
   });
   return { source: { kind: "engine-sheet", hash: ENGINE_SHEET_HASH }, slots: slots as OpponentSheet["slots"] };
 }
+
+/**
+ * The `engine-sheet/1` block at the request a player's own channel ends in. `record` is the format's rules record
+ * (only `team_sheets` is read): the open regime alone has an engine sheet.
+ */
+export function sheetFromChannel(channel: PlayerChannel, record: { readonly team_sheets?: "closed" | "open" }): OpponentSheet {
+  // The regime comes from the format's rules record, never from the channel: a channel cannot say which format it is.
+  if (teamSheetsOf(record) !== "open") throw new SheetBuildError("an engine sheet exists in an open-sheet format only");
+  const run = interpretChannel(channel.player, channel.lines);
+  const frame = run.frames[run.frames.length - 1];
+  if (frame === undefined || frame.kind !== "request") throw new SheetBuildError("the channel does not end in a request");
+  return engineSheetOf(frame.state.opponent, run.flags);
+}
+
+/**
+ * The source hash of an open-regime block whose `brought_ppm` comes from the belief: the SHA-256 of the JCS of the feature
+ * set, the builders format and the belief's feature set hash (which names its identity, `k` values and rounding). The Python
+ * worker derives the same value from the source it states, so a run names one belief source and both regimes follow from it.
+ */
+export function engineSheetHashOf(belief_features_hash: string): string {
+  if (!/^[0-9a-f]{64}$/.test(belief_features_hash)) throw new RangeError("the belief feature set hash is a SHA-256 in lower-case hexadecimal");
+  return createHash("sha256").update(jcs({ belief_features_hash, feature_set: ENGINE_SHEET_FEATURE_SET, sheet_builders_format: SHEET_BUILDERS_FORMAT })).digest("hex");
+}
+
+/**
+ * The open regime's block with the belief's share brought (ADR-027 section 3): `block` is the `engine-sheet/1` block of the
+ * request and `belief` the belief's block of the same request (computed with the sheet as hard evidence, so it agrees with the
+ * sheet on every field the sheet fixes). Only `brought_ppm` is taken from it; a settled share (source `revealed`) is stated as
+ * `predicted` at 1000000 ppm because an engine-sheet block never has a brought share of source `revealed`; a refused belief
+ * leaves every share `unknown`. The source names the belief (`engineSheetHashOf`) in either case, so a run's blocks have one source.
+ */
+export function sheetWithBrought(block: OpponentSheet, belief: OpponentSheet, belief_features_hash: string): OpponentSheet {
+  const hash = engineSheetHashOf(belief_features_hash);
+  const refused = belief.source.refusal !== undefined;
+  if (!refused && (belief.slots.length !== block.slots.length || belief.slots.some((slot, i) => slot.species !== block.slots[i]?.species))) {
+    throw new SheetBuildError("the belief block lists other preview slots than the sheet");
+  }
+  const slots = block.slots.map((slot, i): Slot => {
+    const found = refused ? undefined : belief.slots[i];
+    if (found === undefined || found.brought_source === "unknown") return { ...slot, brought_ppm: 0, brought_source: "unknown" };
+    return { ...slot, brought_ppm: found.brought_ppm, brought_source: "predicted" };
+  });
+  return { source: { kind: "engine-sheet", hash }, slots: slots as OpponentSheet["slots"] };
+}
+
+/** Whether a block is of the source a worker stated (the belief feature set hash): an open-regime block carries the derived hash. */
+export const sheetSourceFits = (block: Pick<OpponentSheet, "source">, stated_hash: string): boolean => block.source.hash === (block.source.kind === "engine-sheet" ? engineSheetHashOf(stated_hash) : stated_hash);
 
 /** The `revealed-only/1` block of the reader's opponent half: revealed facts at 1,000,000 ppm, all else unknown. */
 export function revealedOnlySheet(opponent: Pick<PublicSide, "roster">, flags: readonly PublicFlag[] = []): OpponentSheet {
