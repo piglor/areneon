@@ -2,11 +2,11 @@
 // pinned native engine, untrained networks on the CPU. Its records are read through the existing wave reader (`processWaveHost`, `parseWaveEvent`).
 // It needs the built extension (`make native-loop-py`), the format export (`make ninjask`) and a Python with areneon-ml (CPU torch): the `ninjask` job sets
 // ARENEON_WAVE_HOST_PYTHON, ARENEON_LOOP_PY_PATH and ARENEON_NINJASK_DATA and requires them (ARENEON_REQUIRE_NINJASK=1); elsewhere the suite is skipped.
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ACTIVE_FORMAT, type GamePlan, loadEngine, type PokemonSet } from "@areneon/showdown-bridge";
+import { type GamePlan, loadEngine, type PokemonSet, teamFixtures } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WaveHostError, type WaveEvent } from "../src/native-wave-host.ts";
 import { processWaveHost } from "../src/native-wave-process.ts";
@@ -40,7 +40,7 @@ describe.skipIf(!available)("the real wave host process", () => {
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "wave-host-"));
     const engine = loadEngine();
-    const teams = ["legal-synthetic.txt", "legal-opponent.txt"].map((file) => engine.sim.Teams.import(readFileSync(root(`fixtures/teams/${ACTIVE_FORMAT}/${file}`), "utf8")) as PokemonSet[]);
+    const teams = ["legal-synthetic.txt", "legal-opponent.txt"].map((file) => engine.sim.Teams.import(teamFixtures("gen9championsvgc2026regmc").paste(file)) as PokemonSet[]);
     const plan: GamePlan[] = Array.from({ length: GAMES }, (_, game) => ({ game, seed: `sodium,${String(game + 1).padStart(32, "0")}`, teams: { p1: game % 2, p2: (game + 1) % 2 }, opponent: "self", policy_seat: "both", baseline_seed: 0 }));
     request = buildWaveRequest({
       engine,

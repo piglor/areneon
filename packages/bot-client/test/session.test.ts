@@ -14,10 +14,8 @@ import {
   type SessionLog,
 } from "../src/index.ts";
 import { battle, serverFrame } from "./frames.ts";
-import { fixtureTeam, FORMAT, freePort, TEAMS_DIR } from "./local-battle.ts";
+import { fixtureTeam, FORMAT, freePort, TEAM_FIXTURES } from "./local-battle.ts";
 import { importPaste } from "@areneon/showdown-bridge";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 // The session loop against a scripted server on the in-memory transport.
 // The battle frames are the recorded engine battle (fixtures/bot-client/frames,
@@ -132,7 +130,7 @@ describe("runA2Bot: start", () => {
     await expect(runA2Bot({ ...base(), battles: 0 })).rejects.toThrow(RangeError);
     await expect(runA2Bot({ ...base(), battles: 1.5 })).rejects.toThrow(RangeError);
     await expect(runA2Bot({ ...base(), format: "gen9ou" })).rejects.toThrow(UnsupportedFormatError);
-    const five = importPaste(engine, readFileSync(join(TEAMS_DIR, "illegal-five-pokemon.txt"), "utf8"));
+    const five = importPaste(engine, TEAM_FIXTURES.paste("illegal-five-pokemon.txt"));
     await expect(runA2Bot({ ...base(), team: five })).rejects.toThrow(SessionError);
   });
 
