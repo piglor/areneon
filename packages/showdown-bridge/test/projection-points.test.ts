@@ -1,4 +1,4 @@
- 
+/* eslint-disable @typescript-eslint/no-explicit-any */
 // The trace reader of the battle-state projection (#1464): `trimState` keeps what the spec reads and drops everything else, for a
 // full engine state and for the sparse and odd shapes a state may have (a missing key, a non-object value, a non-array list).
 import { beforeAll, describe, expect, it } from "vitest";
