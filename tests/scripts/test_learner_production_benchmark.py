@@ -13,6 +13,7 @@ from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner
 from areneon_ml.model.network import ROLES
 
 from scripts import learner_benchmark as base
+from scripts import learner_benchmark_matrix as matrix
 from scripts import learner_production_benchmark as lp
 from tests.ml.learner.support import networks as support_networks
 from tests.ml.model.support import RANDOM
@@ -545,7 +546,7 @@ MATRIX_ARGS: dict[str, Any] = {
 
 
 def small_cases() -> list[Any]:
-    return [lp.matrix.Case(64, 1, False, "fp32"), lp.matrix.Case(128, 2, True, "bf16")]
+    return [matrix.Case(64, 1, False, "fp32"), matrix.Case(128, 2, True, "bf16")]
 
 
 def test_the_matrix_runs_every_case_and_every_equivalence_on_one_set_of_inputs(

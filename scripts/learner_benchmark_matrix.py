@@ -1,0 +1,167 @@
+"""The run matrix and the one-JSON summary of the Colab learner benchmark.
+
+Pure data and standard library only, so the notebook can import it before anything is installed.
+``build_cases`` lists the configurations of the production learner step to time (micro-batch,
+teacher-fetch workers, teacher cache on or off, precision), most informative first so a time budget
+cuts the tail; ``equivalence_pairs`` lists the pairs whose updated networks are compared;
+``summarise`` turns the raw record of ``scripts.learner_production_benchmark.run_matrix`` into the
+one document the owner pastes back: decisions per second, seconds, peak memory, the step breakdown,
+the speed-up over the baseline and the equivalence metrics, with the environment.
+
+Precision is measured only: nothing here changes what the learner runs by default.
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[1]
+SUMMARY_FORMAT = 1
+MICRO_BATCHES = (64, 128, 256, 512)
+PRECISIONS = ("fp32", "tf32", "bf16")
+PROFILES = ("quick", "standard", "full")
+#: The learner as a lineage run takes it today, so every speed-up is read against it.
+BASELINE_MICRO_BATCH = 64
+GIB = 1 << 30
+
+
+@dataclasses.dataclass(frozen=True)
+class Case:
+    """One timed configuration."""
+
+    micro_batch: int
+    load_processes: int
+    teacher_cache: bool
+    precision: str
+
+    @property
+    def name(self) -> str:
+        cache = "cache" if self.teacher_cache else "nocache"
+        return f"mb{self.micro_batch}-lp{self.load_processes}-{cache}-{self.precision}"
+
+
+def _checked_loaders(loaders: Sequence[int]) -> tuple[int, ...]:
+    if not loaders or any(n < 1 for n in loaders):
+        raise ValueError("loaders is a non-empty list of worker counts of at least 1")
+    return tuple(loaders)
+
+
+def build_cases(profile: str, loaders: Sequence[int]) -> list[Case]:
+    """The configurations of ``profile``, baseline first, without repeats.
+
+    ``quick``: the baseline, the cache at three micro-batches and the two precisions at one.
+    ``standard``: the micro-batch by cache sweep at the most workers, the precisions at three
+    micro-batches and the other worker counts at the baseline micro-batch.
+    ``full``: every micro-batch by workers by cache in fp32, and both precisions at every
+    micro-batch.
+    """
+    if profile not in PROFILES:
+        raise ValueError(f"the profile is one of {PROFILES}, not {profile!r}")
+    workers = _checked_loaders(loaders)
+    top = max(workers)
+    low = BASELINE_MICRO_BATCH
+    cases = [Case(low, top, False, "fp32")]
+    if profile == "quick":
+        cases += [Case(mb, top, True, "fp32") for mb in (low, 256, 512)]
+        cases += [Case(256, top, True, p) for p in ("bf16", "tf32")]
+    else:
+        cases += [Case(mb, top, True, "fp32") for mb in MICRO_BATCHES]
+        cases += [Case(mb, top, False, "fp32") for mb in MICRO_BATCHES]
+        precision_sizes = MICRO_BATCHES if profile == "full" else (low, 256, 512)
+        cases += [Case(mb, top, True, p) for p in ("bf16", "tf32") for mb in precision_sizes]
+        sizes = MICRO_BATCHES if profile == "full" else (low,)
+        cases += [
+            Case(mb, n, cache, "fp32")
+            for n in sorted(set(workers), reverse=True)
+            for mb in sizes
+            for cache in (False, True)
+        ]
+    return list(dict.fromkeys(cases))
+
+
+def equivalence_pairs(profile: str) -> list[tuple[str, str]]:
+    """Variant pairs (``MICRO`` or ``MICRO@PRECISION``) whose one update is compared: the batch
+    sizes against the baseline and each precision against fp32."""
+    if profile not in PROFILES:
+        raise ValueError(f"the profile is one of {PROFILES}, not {profile!r}")
+    if profile == "quick":
+        return [("64", "256"), ("64", "64@bf16")]
+    return [("64", "256"), ("64", "512"), ("64", "64@bf16"), ("64", "64@tf32")]
+
+
+def _row(entry: dict[str, Any]) -> dict[str, Any]:
+    peak = entry.get("peak_memory_bytes")
+    return {
+        "case": entry["case"],
+        "status": entry["status"],
+        "micro_batch": entry.get("micro_batch"),
+        "load_processes": entry.get("load_processes"),
+        "teacher_cache": entry.get("teacher_cache"),
+        "precision": entry.get("precision"),
+        "median_seconds": entry.get("median_seconds"),
+        "decisions_per_second": entry.get("samples_per_second"),
+        "peak_memory_gib": None if peak is None else peak / GIB,
+        "phase_share": entry.get("phase_share"),
+        "phase_seconds": entry.get("phase_seconds"),
+    }
+
+
+def _equivalence_row(entry: dict[str, Any]) -> dict[str, Any]:
+    if "parameters" not in entry:
+        return dict(entry)
+    return {
+        "pair": entry["pair"],
+        "status": "ok",
+        "probe_decisions": entry["probe_decisions"],
+        "parameter_relative_max": entry["parameters"]["relative_max"],
+        "policy_kl_mean": entry["policy_between_variants"]["kl_mean"],
+        "policy_kl_max": entry["policy_between_variants"]["kl_max"],
+        "top1_agreement": entry["policy_between_variants"]["top1_agreement"],
+        "value_mse": entry["value_mse_between_variants"],
+        "update_moved_policy_kl_mean": entry["policy_start_to_end"]["first"]["kl_mean"],
+    }
+
+
+def summarise(record: dict[str, Any]) -> dict[str, Any]:
+    """The one JSON: ranked cases, the best one, the equivalence metrics and the environment.
+
+    ``record`` is what ``run_matrix`` returns; it is kept, without the utilisation readings, under
+    ``raw`` so nothing measured is lost.
+    """
+    results = record["results"]
+    measured = [r for r in results if r["status"] == "ok"]
+    baseline = next((r for r in measured if r.get("case") == _baseline_name(results)), None)
+    base_speed = baseline["samples_per_second"] if baseline else None
+    rows = []
+    for entry in results:
+        row = _row(entry)
+        speed = row["decisions_per_second"]
+        usable = entry["status"] == "ok" and speed
+        row["speedup_vs_baseline"] = speed / base_speed if usable and base_speed else None
+        rows.append(row)
+    ranked = [r for r in rows if r["status"] == "ok" and r["decisions_per_second"]]
+    best = max(ranked, key=lambda r: r["decisions_per_second"], default=None)
+    raw = {
+        **record,
+        "results": [{k: v for k, v in e.items() if k != "utilisation_readings"} for e in results],
+    }
+    return {
+        "summary_format": SUMMARY_FORMAT,
+        "environment": record["environment"],
+        "profile": record.get("profile"),
+        "baseline": baseline["case"] if baseline else None,
+        "best": best,
+        "cases": rows,
+        "not_run": [r["case"] for r in results if r["status"] == "skipped_time_budget"],
+        "teacher_cache_build_seconds": record.get("teacher_cache_build_seconds"),
+        "equivalence": [_equivalence_row(e) for e in record["equivalence"]],
+        "raw": raw,
+    }
+
+
+def _baseline_name(results: Sequence[dict[str, Any]]) -> str | None:
+    """The first case of the run is the baseline (``build_cases`` puts it first)."""
+    return results[0].get("case") if results else None
