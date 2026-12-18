@@ -66,14 +66,21 @@ interface Inclusion {
   readonly b: bigint;
 }
 
-/** The inclusion of every pool move: named moves as given, the residual spread equally over the unnamed ones. */
-function inclusions(list: MoveListInput, pool: readonly string[]): Inclusion[] {
+/**
+ * The inclusion of every pool move: named moves as given, the residual spread equally over the unnamed ones. With a support floor
+ * (`BeliefConfig.support_floor_ppm`) every pool move is included with at least that share: a move the list gives no mass can be in a set.
+ */
+function inclusions(list: MoveListInput, pool: readonly string[], floorPpm: number): Inclusion[] {
   const named = new Map(list.entries.map((e) => [e.id, BigInt(e.inclusion)]));
   const D = BigInt(list.denominator);
   const unnamed = pool.filter((id) => !named.has(id)).length;
+  // In exact integers: a and b are multiplied by a million, so a floor of `floorPpm` millionths is the integer b * floorPpm.
+  const factor = floorPpm === 0 ? 1n : 1_000_000n;
+  const raised = (a: bigint, b: bigint): bigint => (floorPpm === 0 || a * factor >= b * BigInt(floorPpm) ? a * factor : b * BigInt(floorPpm));
   return [...pool].sort(compareIds).map((id) => {
     const a = named.get(id);
-    return a === undefined ? { id, a: BigInt(list.residual), b: BigInt(unnamed) * D } : { id, a, b: D };
+    const b = a === undefined ? BigInt(unnamed) * D : D;
+    return { id, a: raised(a ?? BigInt(list.residual), b), b: b * factor };
   });
 }
 
@@ -89,8 +96,8 @@ function inclusions(list: MoveListInput, pool: readonly string[]): Inclusion[] {
  * never-below rule); `countMass` is the count's factor of the likelihood, so a caller that compares formes can divide it out
  * when some forme's prior is silent and the factor would not be comparable.
  */
-export function moveModel(list: MoveListInput, pool: readonly string[], revealed: readonly string[], exactSize?: number): { likelihood: Ratio; model: MoveModel; countMass: Ratio; countListed: boolean } | null {
-  const all = inclusions(list, pool);
+export function moveModel(list: MoveListInput, pool: readonly string[], revealed: readonly string[], exactSize?: number, floorPpm = 0): { likelihood: Ratio; model: MoveModel; countMass: Ratio; countListed: boolean } | null {
+  const all = inclusions(list, pool, floorPpm);
   const forced = all.filter((m) => m.a >= m.b && m.b > 0n).map((m) => m.id);
   const forcedSet = new Set(forced);
   // Odds a / (b - a) as fractions, scaled to integers by their common denominator.
