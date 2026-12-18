@@ -276,6 +276,8 @@ describe("the native counts (ADR-032, ADR-031 erratum E31.1)", () => {
 
   it.each([
     ["native-games-do-not-sum", /native_games \+ routed_games must equal games/],
+    ["skips-do-not-sum", /played \+ forfeits \+ reader_capacity_skips must equal games/],
+    ["skips-exceed-native", /reader_capacity_skips cannot exceed native_games/],
     ["native-shadow-exceeds-native", /shadow_games cannot exceed native_games/],
     ["native-divergences-exceed-shadow", /divergences cannot exceed shadow_games/],
     ["native-unadmitted-exceeds-native", /unadmitted_pair_games cannot exceed native_games/],
@@ -284,6 +286,11 @@ describe("the native counts (ADR-032, ADR-031 erratum E31.1)", () => {
     ["native-sum-without-games", /and 0 exactly when that is 0/],
   ])("refuses %s", (name, message) => {
     expect(() => readLeagueRunRecord(bad(name))).toThrow(message);
+  });
+
+  it("reads the sample with a skipped native game", () => {
+    const record = readLeagueRunRecord(sample("league-run-record", "native-skipped"));
+    expect(record).toMatchObject({ games: 6, played: 4, forfeits: 1, episodes: 8, reader_capacity_skips: 1 });
   });
 
   it("reads the bounded-exposure figure (E31.1 / ADR-031 section 3): p_bound and ceil(native_games x p_bound)", () => {
@@ -371,7 +378,7 @@ describe("games the native host skipped for a reader capacity refusal", () => {
     const built = await buildLeagueRunRecord(facts([{ opponent: pair, outcome: "played" }, { opponent: pair, outcome: "skipped" }, { opponent: pair, outcome: "played" }]));
     expect(() => readLeagueRunRecord({ ...built, reader_capacity_skips: 2 })).toThrow(/played \+ forfeits \+ reader_capacity_skips must equal games/);
     const { reader_capacity_skips: _gone, ...without } = built;
-    expect(() => readLeagueRunRecord(without)).toThrow(/played \+ forfeits \+ reader_capacity_skips must equal games/);
+    expect(() => readLeagueRunRecord(without)).toThrow(/played \+ forfeits must equal games/);
     expect(() => readLeagueRunRecord({ ...built, reader_capacity_skips: 0 })).toThrow(/invalid LeagueRunRecord/);
     expect(() => readLeagueRunRecord({ ...built, native: { ...counts, native_games: 0, routed_games: 3 } })).toThrow(/reader_capacity_skips cannot exceed native_games/);
   });

@@ -327,8 +327,9 @@ def _check_episodes(
         mine = [(seat, facts.get((game.row.seed, seat))) for seat in SEATS]
         if game.row.outcome in ("forfeit", "skipped"):
             if any(f is not None for _, f in mine):
+                kind = "forfeited" if game.row.outcome == "forfeit" else "skipped"
                 raise InspectError(
-                    f"g{number:06d} game {game.plan.game}: a {game.row.outcome} game has an Episode"
+                    f"g{number:06d} game {game.plan.game}: a {kind} game has an Episode"
                 )
             continue
         for seat, episode in mine:

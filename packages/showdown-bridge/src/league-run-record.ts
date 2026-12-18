@@ -95,7 +95,7 @@ function checkNative(record: LeagueRunRecord): void {
 export function readLeagueRunRecord(value: unknown): LeagueRunRecord {
   if (!validRecord(value)) throw new LeagueRunRecordError(`invalid LeagueRunRecord: ${JSON.stringify(validRecord.errors)}`);
   const record = structuredClone(value) as unknown as LeagueRunRecord;
-  if (record.played + record.forfeits + (record.reader_capacity_skips ?? 0) !== record.games) throw new LeagueRunRecordError("played + forfeits + reader_capacity_skips must equal games");
+  if (record.played + record.forfeits + (record.reader_capacity_skips ?? 0) !== record.games) throw new LeagueRunRecordError(record.reader_capacity_skips === undefined ? "played + forfeits must equal games" : "played + forfeits + reader_capacity_skips must equal games");
   if (record.episodes !== 2 * record.played) throw new LeagueRunRecordError("episodes must be two per played game");
   const ids = record.opponents.map((opponent) => opponent.opponent_policy_id);
   if (ids.some((id, index) => index > 0 && id <= (ids[index - 1] as string))) {

@@ -85,7 +85,11 @@ def read_league_run_record(raw: object, config: RunConfig) -> LeagueRunRecord:
     assert isinstance(raw, dict)  # validate() accepted an object
     skips = raw.get("reader_capacity_skips", 0)
     if raw["played"] + raw["forfeits"] + skips != raw["games"]:
-        raise LeagueRecordError("played + forfeits + reader_capacity_skips must equal games")
+        raise LeagueRecordError(
+            "played + forfeits + reader_capacity_skips must equal games"
+            if "reader_capacity_skips" in raw
+            else "played + forfeits must equal games"
+        )
     if raw["episodes"] != 2 * raw["played"]:
         raise LeagueRecordError("episodes must be two per played game")
     opponents = tuple((o["opponent_policy_id"], o["games"]) for o in raw["opponents"])
