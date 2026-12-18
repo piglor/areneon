@@ -272,7 +272,8 @@ fn the_records_carry_the_digest_of_the_engines_own_channel_and_candidates() {
         let seen: Arc<Mutex<Sessions>> = Arc::default();
         let kept = seen.clone();
         let entries: Vec<Arc<PlanEntry>> =
-            areneon_loop_py::core::plan_of(plan(4, inputs.teams.len()), inputs.teams.len()).unwrap();
+            areneon_loop_py::core::plan_of(plan(4, inputs.teams.len()), inputs.teams.len())
+                .unwrap();
         let threads = Arc::new(
             rayon::ThreadPoolBuilder::new()
                 .num_threads(2)
