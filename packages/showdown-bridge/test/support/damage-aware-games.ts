@@ -1,6 +1,6 @@
 // Record whole games of the TS `damage-aware@v3` actor for the native port's equality test (ADR-032 L4b-2b, #1588): the committed
 // corpora's front battles and invariance pairs. The recorder itself is `src/damage-aware-games.ts` (the admission script's fresh
-// corpus uses it too); this file is the committed record's recipe, so `fixtures/loop/damage-aware-v3/games.json` stays what it was.
+// corpus uses it too); this file is the committed record's recipe, so `fixtures/loop/<format>/damage-aware-v3/games.json` stays what it was.
 import { join } from "node:path";
 import { GOLDEN_DIR, GOLDEN_FORMAT } from "../../src/golden.ts";
 import { loadDamageAwareConfig } from "../../src/damage-aware-config.ts";

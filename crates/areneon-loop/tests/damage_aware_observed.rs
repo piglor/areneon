@@ -1,6 +1,6 @@
 //! The native `damage-aware@v3` seat with its REAL view, assumer and reader against the TypeScript actor (ADR-032 L4b-2b, #1588).
 //!
-//! `fixtures/loop/damage-aware-v3/games.json` (`packages/showdown-bridge/test/support/damage-aware-games-cli.ts`) holds seeded battles
+//! `fixtures/loop/<format>/damage-aware-v3/games.json` (`packages/showdown-bridge/test/support/damage-aware-games-cli.ts`) holds seeded battles
 //! played by the TypeScript `damage-aware@v3` actor: each seat's validated channel, its own team, every request's legal set, the
 //! actor's choice and counts, the validator's verdict of every set the actor asked about and every probe answer. Here the native
 //! seat reads the same channel through the observation reader, builds the foes through the assumed-set machine over the legality
@@ -42,8 +42,16 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
+/// A file of the active format's `damage-aware-v3` golden record, under `fixtures/loop/<format>/`.
+fn loop_fixture(name: &str) -> PathBuf {
+    root().join(format!(
+        "fixtures/loop/{}/damage-aware-v3/{name}",
+        areneon_loop::active::format_id().unwrap()
+    ))
+}
+
 fn load() -> Value {
-    let path = root().join("fixtures/loop/damage-aware-v3/games.json");
+    let path = loop_fixture("games.json");
     serde_json::from_slice(&fs::read(path).expect("the games fixture")).expect("valid JSON")
 }
 
