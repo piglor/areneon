@@ -31,6 +31,7 @@ use areneon_observe::encoder_driver::{
 };
 use areneon_observe::player_view::Regime;
 use areneon_observe_core::encoder::Config as EncoderConfig;
+use areneon_observe_core::public::PP;
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -978,13 +979,13 @@ fn a_capacity_refusal_skips_its_game_and_the_others_commit_as_without_it() {
     let games = Arc::new(recorded(3));
     let cfg = config(Arc::new(row_encoder(&games)));
     for slots in [1, 2, 3, 8] {
-        // the Pokemon lists 33 moves, one more than the reader holds for it
+        // the Pokemon lists one more distinct move than the reader holds for it
         let mut h = crowded_host(
             &cfg,
             &games,
             &[0, 1, 2],
             slots,
-            (&[1], Crowd::Moves(33)),
+            (&[1], Crowd::Moves(PP + 1)),
             true,
         );
         let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
@@ -1024,7 +1025,14 @@ fn host_of(
 fn without_the_opt_in_a_capacity_refusal_still_voids_the_attempt() {
     let games = Arc::new(recorded(3));
     let cfg = config(Arc::new(row_encoder(&games)));
-    let mut h = crowded_host(&cfg, &games, &[0, 1, 2], 3, (&[1], Crowd::Moves(33)), false);
+    let mut h = crowded_host(
+        &cfg,
+        &games,
+        &[0, 1, 2],
+        3,
+        (&[1], Crowd::Moves(PP + 1)),
+        false,
+    );
     let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
     assert!(
         matches!(
@@ -1062,7 +1070,7 @@ fn more_skips_than_the_cap_void_the_attempt() {
         &games,
         &[0, 1, 2],
         3,
-        (&[1, 2], Crowd::Moves(33)),
+        (&[1, 2], Crowd::Moves(PP + 1)),
         true,
     );
     let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
