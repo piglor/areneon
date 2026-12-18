@@ -102,6 +102,11 @@ def test_a_driver_call_that_fails_is_refused_by_name_and_code(call: str) -> None
 
 def test_the_default_loader_names_the_driver_library(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[str] = []
-    monkeypatch.setattr(ctypes, "CDLL", lambda name: seen.append(name) or FakeCuda())
+
+    def fake_cdll(name: str) -> FakeCuda:
+        seen.append(name)
+        return FakeCuda()
+
+    monkeypatch.setattr(ctypes, "CDLL", fake_cdll)
     cuda_sync.load_libcuda()
     assert seen == ["libcuda.so.1"]
