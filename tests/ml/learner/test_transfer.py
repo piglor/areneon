@@ -149,7 +149,9 @@ def test_loading_is_lazy_without_overlap() -> None:
 
 
 def test_an_empty_sequence_yields_nothing() -> None:
-    assert list(transfer.prefetched(lambda k: None, 0, lambda h, nb: h, CPU, False)) == []
+    assert (
+        list(transfer.prefetched(lambda k: host_batches()[0], 0, lambda h, nb: h, CPU, False)) == []
+    )
 
 
 def test_batch_fields_skip_the_absent_options() -> None:
@@ -184,9 +186,12 @@ def fake_cuda(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         log.append(f"exit({stream.name})")
 
     monkeypatch.setattr(torch.cuda, "stream", on)
-    monkeypatch.setattr(
-        torch.Tensor, "pin_memory", lambda self, *a, **k: (log.append("pin"), self)[1]
-    )
+
+    def pin(self: torch.Tensor, *args: Any, **kwargs: Any) -> torch.Tensor:
+        log.append("pin")
+        return self
+
+    monkeypatch.setattr(torch.Tensor, "pin_memory", pin)
     monkeypatch.setattr(
         torch.Tensor, "record_stream", lambda self, stream: log.append(f"record({stream.name})")
     )

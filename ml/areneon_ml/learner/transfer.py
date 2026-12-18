@@ -47,7 +47,7 @@ def prefetched(
         for k in range(count):
             yield copy(load(k), False)
         return
-    side = torch.cuda.Stream(device)
+    side = torch.cuda.Stream(device)  # type: ignore[no-untyped-call]
 
     def fetch(k: int) -> Batch:
         host = pinned(load(k))
