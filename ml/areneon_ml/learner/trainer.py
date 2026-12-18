@@ -239,9 +239,9 @@ class _Table:
     #: Value-head diagnostics from the frozen-weight values (see ``diagnostics``).
     explained_variance: float
     value_calibration: tuple[CalibrationBin, ...]
-    #: Per step, the anchor's log-probabilities over that decision's real candidates (in
-    #: candidate order), from its frozen weights; ``None`` without an active anchor.
-    anchor_log_probs: list[torch.Tensor] | None = None
+    #: Per step, the anchor's log-probabilities over that decision's real candidates, from its
+    #: frozen weights; ``None`` without an active anchor.
+    anchor_log_probs: AnchorScores | None = None
     #: The labels the Battle update distils toward (``ppo.search_distill``); empty otherwise.
     labels: tuple[LabelStep, ...] = ()
     #: Mean distillation KL over ``labels`` at the frozen weights; ``None`` without the block.
@@ -261,6 +261,43 @@ class _Table:
     uniform_floor_ppm: int | None = None
     #: The role's decisions held on the device (``resident_bytes``); ``None`` when off or too big.
     resident: ResidentQueries | None = None
+
+
+@dataclass(frozen=True)
+class AnchorScores:
+    """The frozen anchor's log-probabilities over a role's steps, one row per step.
+
+    ``dense`` is [N, W] with each step's log-probabilities at its candidates' places and 0.0 at
+    every other place, ``mask`` [N, W] the candidates; a step's candidates keep their places in any
+    batch (a batch only pads on the right), so a minibatch's rows are a gather, not a per-row fill.
+    """
+
+    dense: torch.Tensor
+    mask: torch.Tensor
+
+    def __len__(self) -> int:
+        return int(self.dense.shape[0])
+
+    def __getitem__(self, i: int) -> torch.Tensor:
+        """Step ``i``'s log-probabilities over its candidates, in candidate order."""
+        return self.dense[i][self.mask[i]]
+
+    def __iter__(self) -> Iterator[torch.Tensor]:
+        return (self[i] for i in range(len(self)))
+
+    def rows(self, index: torch.Tensor, width: int) -> torch.Tensor:
+        """The [len(index), width] rows of the steps in ``index``, cut or zero-padded on the right
+        to a batch's ``width``: equal, element for element, to filling a zero [B, width] tensor
+        row by row with ``self[i]`` at the row's candidate places."""
+        found = self.dense.index_select(0, index)
+        have = found.shape[1]
+        if have >= width:
+            return found[:, :width]
+        return torch.nn.functional.pad(found, (0, width - have))
+
+
+def _padded(parts: Sequence[torch.Tensor], width: int) -> torch.Tensor:
+    return torch.cat([torch.nn.functional.pad(p, (0, width - p.shape[1])) for p in parts])
 
 
 @dataclass(frozen=True)
@@ -703,12 +740,13 @@ class Learner:
 
     def _anchor_scores(
         self, role: str, steps: Sequence[Step], store: ResidentQueries | None = None
-    ) -> list[torch.Tensor]:
+    ) -> AnchorScores:
         """The anchor's log-probabilities over each step's real candidates, no gradient."""
         network = self.anchors[role]
         size = self._pass_size()
         tau = self.config.generation.temperature_ppm
-        out: list[torch.Tensor] = []
+        dense: list[torch.Tensor] = []
+        masks: list[torch.Tensor] = []
         with torch.no_grad():
             starts = range(0, len(steps), size)
             for batch in self._batches(
@@ -717,8 +755,13 @@ class Learner:
                 logits = temper(network(batch).logits, tau)
                 floor = torch.finfo(logits.dtype).min
                 log_probs = torch.log_softmax(logits.masked_fill(~batch.cand_mask, floor), dim=-1)
-                out.extend(log_probs[i][batch.cand_mask[i]] for i in range(log_probs.shape[0]))
-        return out
+                dense.append(log_probs.masked_fill(~batch.cand_mask, 0.0))
+                masks.append(batch.cand_mask)
+        if not dense:
+            empty = torch.zeros((0, 0), device=self.device)
+            return AnchorScores(empty, empty.bool())
+        width = max(d.shape[1] for d in dense)
+        return AnchorScores(_padded(dense, width), _padded(masks, width))
 
     def _check_labels(self, role: str, steps: Sequence[Step]) -> None:
         """A Battle update with a label-reading term needs the steps read with their labels."""
@@ -1012,9 +1055,9 @@ class Learner:
         total = scaled(loss.total, main_share)
         kl = None
         if table.anchor_log_probs is not None:
-            dense = torch.zeros(batch.cand_mask.shape, device=self.device)
-            for row, i in enumerate(index):
-                dense[row, batch.cand_mask[row]] = table.anchor_log_probs[i]
+            dense = table.anchor_log_probs.rows(
+                torch.tensor(index, device=self.device), batch.cand_mask.shape[1]
+            )
             kl_rows = anchor_kl(out.logits, batch.cand_mask, dense, tau)
             kl = kl_rows.mean()
             threatened = self._threatened_beta() if role == "battle" else None

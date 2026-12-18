@@ -82,6 +82,7 @@ export function usagePriorSamples(vocabulary: TeamVocabulary): { valid: Cases; i
       "belief-config/v1": config,
       "belief-config/damage-evidence": withDamage(),
       "belief-config/speed-evidence": withSpeed(),
+      "belief-config/support-floor": configWith((c) => (c.support_floor_ppm = 10)),
     },
     invalid: {
       "usage-prior/extra-field": withPrior((p) => (p.note = "x")),
@@ -111,6 +112,8 @@ export function usagePriorSamples(vocabulary: TeamVocabulary): { valid: Cases; i
       "belief-config/speed-missing-unmodelled": withSpeed((d) => delete d.unmodelled),
       "belief-config/speed-zero-checked": withSpeed((d) => (d.max_checked = 0)),
       "belief-config/speed-extra-field": withSpeed((d) => (d.shown_hp_rounding = "floor")),
+      "belief-config/support-floor-zero": configWith((c) => (c.support_floor_ppm = 0)),
+      "belief-config/support-floor-fractional": configWith((c) => (c.support_floor_ppm = 0.5)),
     },
     readerInvalid: {
       "usage-prior/unsorted-species": withPrior((p) => p.species.reverse()),

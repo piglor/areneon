@@ -16,7 +16,7 @@ import { parseSpreadKey } from "../src/fields.ts";
 import { ratio } from "../src/ratio.ts";
 import { type Game, type Point, beliefAt, points, type Seat } from "./corpus.ts";
 import { OPEN_FORMAT, ROOT, realVocabulary, uniformPrior } from "./real.ts";
-import { hidingConfig, inert, input, prior, seen, text, vocabulary } from "./support.ts";
+import { alpha, config, hidingConfig, inert, input, prior, seen, text, vocabulary } from "./support.ts";
 
 const SW = (letter: "a" | "b", name: string, species: string) => `|switch|p2${letter}: ${name}|${species}, L50, M|100/100`;
 const p = (num: bigint, den = 1n) => ratio(num, den);
@@ -163,9 +163,8 @@ describe("the battle must agree with the sheet, and live changes never alter it"
     expect(e.slot).toBe(0);
   };
 
-  it("a revealed item, ability, move, gender or level that the sheet does not hold is a typed refusal with the sheet detail", () => {
+  it("a revealed item, move, gender or level that the sheet does not hold is a typed refusal with the sheet detail", () => {
     disagreement(["|-item|p2a: Alp|Iy"]);
-    disagreement(["|-ability|p2a: Alp|A2"]);
     disagreement(["|move|p2a: Alp|Md"], { alpha: [undefined, undefined, "Ma,Mb,Mc"] });
   });
 
@@ -200,6 +199,111 @@ describe("the battle must agree with the sheet, and live changes never alter it"
 
   it("revealed moves that the sheet holds stay in the notes", () => {
     expect(slot(run([...out, "|move|p2a: Alp|Ma"]), "alpha").constraints).toContain("move:ma");
+  });
+});
+
+describe("a revealed ability that differs from the sheet is an in-battle change", () => {
+  const out = [SW("a", "Alp", "Alpha")];
+  const quiet = () => slot(run(out), "alpha");
+
+  it("is no contradiction: the belief explains it, the built ability stays the sheet's, the change is noted", () => {
+    // Skill Swap, Role Play, Entrainment, Worry Seed: the line carries no `[from]` of the Pokemon's own; any ability of the format may arrive
+    for (const arrived of ["A2", "Z1"]) {
+      const b = run([...out, `|-ability|p2a: Alp|${arrived}`]);
+      const s = slot(b, "alpha");
+      expect(s.abilities).toEqual([{ id: "a1", p: p(1n) }]);
+      expect(s.items).toEqual(quiet().items);
+      expect(s.moves).toEqual(quiet().moves);
+      expect(s.p_brought).toEqual(quiet().p_brought);
+      expect(s.constraints).toContain(`ability_changed:${arrived.toLowerCase()}`);
+      expect(b.slots.map((x) => x.p_brought)).toEqual(run(out).slots.map((x) => x.p_brought));
+    }
+  });
+
+  it("a revealed ability equal to the sheet's is no change", () => {
+    expect(slot(run([...out, "|-ability|p2a: Alp|A1"]), "alpha").constraints.some((c) => c.startsWith("ability_changed"))).toBe(false);
+  });
+
+  it("the other sheet checks stay: an item, a move, a gender or a level that differs is still a refusal", () => {
+    const e = caught(() => run([...out, "|-ability|p2a: Alp|A2", "|-item|p2a: Alp|Iy"]));
+    expect(e).toMatchObject({ code: "evidence_has_no_support", detail: SHEET_DISAGREES });
+  });
+});
+
+describe("the support floor: every legal sheet value has positive prior support", () => {
+  const floored = { ...config, support_floor_ppm: 10 };
+  const only4 = (change: (f: ReturnType<typeof alpha>) => void) =>
+    prior((pr) => {
+      const f = pr.species[0]!.formes[0]!;
+      change(f);
+    });
+  const vocabNatures = { ...vocabulary(), natures: [{ id: "hardy", name: "Hardy" }, { id: "jolly", name: "Jolly" }] as never };
+
+  it("an item the prior never gives the species (a stone of another species) is supported, and refused without the floor", () => {
+    expect(code(() => run([], { alpha: ["Betite"] }))).toBe("evidence_has_no_support");
+    const b = run([], { alpha: ["Betite"] }, { config: floored });
+    expect(slot(b, "alpha").items).toEqual([{ id: "betite", p: p(1n) }]);
+    expect(slot(b, "alpha").formes.map((f) => f.id)).toEqual(["alpha"]);
+  });
+
+  it("the sheet's no-item and an ability the prior lacks are supported", () => {
+    const none = only4((f) => {
+      f.items = { denominator: 10, entries: [{ id: "ix", weight: 7 }, { id: "iy", weight: 3 }], no_item: 0, residual: 0, unmapped: 0 };
+      f.abilities = { denominator: 4, entries: [{ id: "a1", weight: 4 }], residual: 0, unmapped: 0 };
+    });
+    expect(code(() => run([], { alpha: [""] }, { prior: none }))).toBe("evidence_has_no_support");
+    expect(code(() => run([], { alpha: [undefined, "A2"] }, { prior: none }))).toBe("evidence_has_no_support");
+    const b = run([], { alpha: ["", "A2"] }, { prior: none, config: floored });
+    expect(slot(b, "alpha").items).toEqual([{ id: null, p: p(1n) }]);
+    expect(slot(b, "alpha").abilities).toEqual([{ id: "a2", p: p(1n) }]);
+  });
+
+  it("a nature the prior's spreads lack is supported through the other-spread entry", () => {
+    const tight = only4(() => undefined);
+    const change = { alpha: [undefined, undefined, undefined, "Jolly"] };
+    expect(code(() => run([], change, { prior: tight, vocabulary: vocabNatures }))).toBe("evidence_has_no_support");
+    const b = run([], change, { prior: tight, vocabulary: vocabNatures, config: floored });
+    expect(slot(b, "alpha").spreads).toEqual([{ id: "other", p: p(1n) }]);
+  });
+
+  it("a move of the pool the prior gives no inclusion is supported", () => {
+    const lean = only4((f) => {
+      f.moves = { denominator: 10, slots: 4, entries: [{ id: "ma", inclusion: 10 }, { id: "mb", inclusion: 5 }, { id: "mc", inclusion: 5 }], empty_slots: 15, residual: 0, unmapped: 0 };
+    });
+    expect(code(() => run([], {}, { prior: lean }))).toBe("evidence_has_no_support");
+    const b = run([], {}, { prior: lean, config: floored });
+    expect(slot(b, "alpha").moves.map((m) => m.id)).toEqual(["ma", "mb", "mc", "md"]);
+    expect(slot(b, "alpha").moves.every((m) => m.p.num === m.p.den)).toBe(true);
+  });
+
+  it("negative control: a value that is not legal still raises, and so does a sheet that the battle contradicts", () => {
+    const refused = (change: Record<string, (string | undefined)[]>, more: string[] = [], extra: Parameters<typeof input>[1] = {}) => caught(() => run(more, change, { config: floored, ...extra }));
+    // an item the format does not have, an ability the species does not have, a move outside the pool, a nature the format does not have
+    expect(refused({ alpha: ["Nonesuch"] }).code).toBe("evidence_has_no_support");
+    expect(refused({ alpha: [undefined, "Z1"] }).code).toBe("evidence_has_no_support");
+    expect(refused({ alpha: [undefined, undefined, "Ma,Mb,Zm1"] }).code).toBe("evidence_has_no_support");
+    expect(refused({ alpha: [undefined, undefined, undefined, "Nonesuch"] }, [], { vocabulary: vocabNatures }).code).toBe("evidence_has_no_support");
+    // a deliberately wrong item: the sheet says Ix and the Pokemon shows Iy
+    expect(refused({}, [SW("a", "Alp", "Alpha"), "|-item|p2a: Alp|Iy"])).toMatchObject({ code: "evidence_has_no_support", detail: SHEET_DISAGREES });
+    expect(refused({ alpha: ["Iy"] }, [SW("a", "Alp", "Alpha"), "|-item|p2a: Alp|Ix"])).toMatchObject({ detail: SHEET_DISAGREES });
+  });
+
+  it("a closed channel under the floor differs from the floor-less belief by less than the floor's own mass", () => {
+    const base = belief(input());
+    const wide = belief(input([], { config: floored }));
+    const share = (r: { num: bigint; den: bigint }): number => Number((r.num * 1_000_000_000n) / r.den) / 1e9;
+    for (const [i, s] of base.slots.entries()) {
+      const t = wide.slots[i]!;
+      expect(Math.abs(share(s.p_brought) - share(t.p_brought))).toBeLessThan(1e-3);
+      for (const key of ["items", "abilities", "moves", "spreads"] as const) {
+        const before = new Map<string | null, number>(s[key].map((m) => [m.id, share(m.p)]));
+        for (const m of t[key]) expect(Math.abs(share(m.p) - (before.get(m.id) ?? 0)), `${s.species} ${key} ${m.id}`).toBeLessThan(1e-3);
+      }
+    }
+  });
+
+  it("without the field the belief is the one before: same bytes", () => {
+    expect(text(belief(input()))).toBe(text(belief(input([], { config: { ...config } }))));
   });
 });
 
