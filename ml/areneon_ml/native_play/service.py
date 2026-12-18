@@ -68,9 +68,9 @@ from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.model.encoder import EncodedQuery, Encoder, encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
+from areneon_ml.native_play import cuda_sync, rinv, setup
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import ring_layout as rl
-from areneon_ml.native_play import rinv, setup
 from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.buckets import DEFAULT_CANDIDATE_BUCKETS, bucket_index
 from areneon_ml.native_play.host import NO_REPORT, NativeDriver, RinvFailed
@@ -90,6 +90,9 @@ CONTROL_PROTOCOL = "service-control/1"
 CONTROL_POLL_SECONDS = 0.05  # how often an ``until_idle`` loop looks at the clock
 CONTROL_MAX_LINE = 1 << 20  # a request line longer than this ends the service
 PR_SET_PDEATHSIG = 1  # prctl(2) option: the signal the kernel sends when the parent thread dies
+
+
+SERVICE_EVIDENCE_PREFIX = "areneon inference service: evidence "
 
 
 class ServiceError(RuntimeError):
@@ -1085,6 +1088,9 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
             print(f"areneon inference service: {exc}", file=sys.stderr)
             return 1
     ports = ports if ports is not None else wave_host.DEFAULT_PORTS
+    sync = cuda_sync.set_blocking_sync(torch.device(args.device))  # before any CUDA context
+    if sync is not None:
+        print(SERVICE_EVIDENCE_PREFIX + jcs(sync).decode(), file=sys.stderr, flush=True)
     nets, game = ports.networks_of(args)
     stops = {signal.SIGTERM, signal.SIGHUP}
     if args.control:  # held until the service is registered, so a signal cannot slip between

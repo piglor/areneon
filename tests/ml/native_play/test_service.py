@@ -1587,3 +1587,41 @@ def test_the_public_reload_is_gated_like_a_reload_by_id(gated: Gated) -> None:
     assert gated.service.serve_step(timeout=1) == 1
     gated.service.reload(other_networks(32))
     assert gated.service.reload_gate(2)["gate"] == "probe"
+
+
+def test_main_records_the_cuda_sync_event_on_stderr(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from areneon_ml.native_play import cuda_sync  # noqa: PLC0415
+
+    asked: list[str] = []
+    event = {"kind": "cuda_sync", "device": 0, "sync": "blocking"}
+
+    def fake(device: torch.device, loader: Any = None) -> dict[str, Any]:
+        asked.append(str(device))
+        return event
+
+    monkeypatch.setattr(cuda_sync, "set_blocking_sync", fake)
+    config = tiny_config(tmp_path / "cfg.json")
+    script = tmp_path / "w.sh"
+    script.write_text("#!/bin/sh\nexit 0\n")
+    script.chmod(0o700)
+    ours = pipes_at(70, 1)
+    try:
+        code = service_module.main(
+            [
+                "--run-id", new_run_id(), "--workers", "1", "--worker-bin", str(script),
+                "--environment-dir", str(tmp_path / "env"), "--device", "cpu",
+                "--seeded-config", str(config), "--rows", "1",
+                "--rinv-checks", "40", "--rinv-views", "30", "--stdio-base", "70",
+            ]
+        )  # fmt: skip
+    finally:
+        for fd in ours[0]:
+            os.close(fd)
+    assert code == 0
+    assert asked == ["cpu"]
+    assert 'evidence {"device":0,"kind":"cuda_sync","sync":"blocking"}' in capsys.readouterr().err
+    assert "cuda_sync" not in json.dumps(
+        fp.read_fingerprint(tmp_path / "env" / fp.FINGERPRINT_FILE)
+    )
