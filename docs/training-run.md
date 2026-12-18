@@ -896,6 +896,11 @@ of the teacher manifest's JCS bytes (the same hash a clone config names); `coef_
   on a GPU a kernel may round differently for another batch size, so a run that must stay
   bit-identical to an earlier one leaves it unset. No command line or run config sets it; the
   benchmark takes `--score-batch`.
+  `python -m scripts.learner_production_benchmark --equivalence 64,256:1024` runs one update under
+  each variant (`MICRO` or `MICRO:SCORE`) from the same weights, data and seeds and writes JSON: the
+  relative parameter difference, the policy KL (mean, max) and top-1 agreement between the two
+  updated networks on held-out teacher decisions, the value MSE, and the same KL and MSE between the
+  update's start and end, the scale to judge the difference against.
 - **Loss:** `lambda_im(t) * mean(-log pi_theta(teacher choice))` over the minibatch's teacher
   steps, the softmax over each example's real candidates at the run's play temperature, no clip and
   no value term. K = floor(`share_ppm` * N_battle / 10^6) steps per update (capped at the set's
