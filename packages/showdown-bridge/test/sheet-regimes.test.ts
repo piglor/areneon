@@ -139,3 +139,24 @@ describe("the manifests a league record lists (ADR-027 section 5a)", () => {
     await expect(checkLeagueRunRecord(other, config)).rejects.toThrow(/one manifest for each of the run's two formats/);
   });
 });
+
+describe("the belief as the closed-game sheet source (ADR-027 slice 6)", () => {
+  const named = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: "c".repeat(64) } };
+  const raw = (source: string, options?: unknown): unknown => {
+    const config = structuredClone({ ...sample("tiny"), sheet_regimes: regimes({ closed_sheet_source: source as "belief" }) }) as unknown as { model: { encoder: { options?: unknown } } };
+    if (options !== undefined) config.model.encoder.options = options;
+    return config;
+  };
+
+  it("accepts closed_sheet_source belief with the opponent_sheet encoder option that names the belief", () => {
+    const config = readTrainingRunConfig(raw("belief", named));
+    expect(config.sheet_regimes?.closed_sheet_source).toBe("belief");
+    expect(config.model.encoder.options?.opponent_sheet?.feature_set_hash).toBe("c".repeat(64));
+  });
+
+  it("refuses belief without the option, and the option with the revealed-only source (a block no run builds yet)", () => {
+    expect(() => readTrainingRunConfig(raw("belief"))).toThrow(/closed_sheet_source belief is accepted once the opponent_sheet encoder option names the belief source/);
+    expect(() => readTrainingRunConfig(raw("revealed-only/1", named))).toThrow(/cannot be combined with the opponent_sheet encoder option unless closed_sheet_source is belief/);
+    expect(() => readTrainingRunConfig(raw("revealed-only/1"))).not.toThrow();
+  });
+});

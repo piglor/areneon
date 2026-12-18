@@ -17,7 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from areneon_contracts.contracts import jcs
+from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.opponent_sheet import sheet_problem
 
 from areneon_ml.device import GPU_DEVICE
@@ -79,6 +79,21 @@ class SheetSupport:
     diagnostic: bool = False
 
 
+def engine_sheet_hash(belief_features_hash: str) -> str:
+    """The ``source.hash`` of an open-regime block whose ``brought_ppm`` comes from the belief.
+
+    The twin of the TS ``engineSheetHashOf``: the SHA-256 of the JCS of the feature set, the
+    builders format and the belief's feature set hash, which is the source the worker states. A run
+    names one belief source and the open-regime block's source follows from it.
+    """
+    body = {
+        "belief_features_hash": belief_features_hash,
+        "feature_set": "engine-sheet/1",
+        "sheet_builders_format": "sheet-builders/1",
+    }
+    return sha256_hex(jcs(body))
+
+
 def _check_sheet(frame: dict[str, Any], support: SheetSupport | None) -> None:
     """A query carries ``opponent_sheet`` exactly when the worker stated a source (of it)."""
     sheet = frame.get("opponent_sheet")
@@ -90,7 +105,9 @@ def _check_sheet(frame: dict[str, Any], support: SheetSupport | None) -> None:
         raise QueryError("the worker stated a sheet source, but the query has no opponent_sheet")
     if sheet["source"]["kind"] == "oracle-diagnostic" and not support.diagnostic:
         raise QueryError("an oracle-diagnostic opponent_sheet needs the diagnostic mode")
-    if sheet["source"]["hash"] != support.source["feature_set_hash"]:
+    stated = support.source["feature_set_hash"]
+    expected = engine_sheet_hash(stated) if sheet["source"]["kind"] == "engine-sheet" else stated
+    if sheet["source"]["hash"] != expected:
         raise QueryError("the query's opponent_sheet is of another source")
     problem = sheet_problem(sheet)
     if problem is not None:

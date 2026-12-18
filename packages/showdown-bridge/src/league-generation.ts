@@ -29,7 +29,7 @@ import { loadMechanicsConfig, withMoveOutcome } from "./mechanics-config.ts";
 import { loadOutcomeConfig } from "./outcome-config.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
 import { leagueGameStreams, privateTeamSource } from "./league-seed.ts";
-import { checkPlanRegimes, planFormats, regimeCounts, resolveRegimes } from "./sheet-regimes.ts";
+import { checkPlanRegimes, planFormats, regimeCounts, resolveRegimes, type SheetRegime } from "./sheet-regimes.ts";
 import { episodeFromRecord } from "./episode-io.ts";
 import { episodeHash } from "./episode.ts";
 import { addSince, countDecisions, profiling, startTimer, timedAsync } from "./profile.ts";
@@ -751,10 +751,13 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
   const keepRows = options.features !== undefined && options.features_dir !== undefined && options.episodes_dir !== undefined;
   const builders: ReturnType<typeof createSheetBuilder>[] = [];
   const keepSheets = options.sheet !== undefined && options.features_dir !== undefined && options.episodes_dir !== undefined;
+  // The game's sheet regime (ADR-027 section 3): a plan entry of another format than the run's closed one is an open-format game
+  // (`checkRegimes` has proved the plan names the config's two formats), whose block is the engine sheet with the belief's brought share.
+  const sheetRegime: SheetRegime = plan.format_id !== undefined && plan.format_id !== config.format_id ? "open" : "closed";
   const sheets: Partial<Record<Player, Map<number, OpponentSheet>>> = {};
   const sheetFor = (player: Player): Pick<PolicySeat, "sheet"> => {
     if (options.sheet === undefined) return {};
-    const builder = createSheetBuilder(options.sheet);
+    const builder = createSheetBuilder(options.sheet, sheetRegime);
     builders.push(builder);
     if (!keepSheets) return { sheet: { builder } };
     const kept = new Map<number, OpponentSheet>();
@@ -770,8 +773,6 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
     rows[player] = kept;
     return { client, policy_id, sampling: "sample", ...(play === undefined ? {} : { play }), features: { configs: options.features, memo, ...(keepRows ? { record: (seq: number, found: AnyCandidateFeatures) => void kept.set(seq, found) } : {}) }, ...observed, ...sheetFor(player) };
   };
-  // The open regime's opponent-sheet block (engine-sheet) is a later slice: a run that reads blocks cannot play an open game yet.
-  if (options.sheet !== undefined && plan.format_id !== undefined && plan.format_id !== config.format_id) throw new GenerationError("an open-format game needs the engine-sheet source of the opponent sheet block, which is not built yet");
   const baseline = plan.opponent === "self" ? undefined : baselineActor(options, plan.opponent, plan, budget);
   const seats: PolicyGameOptions["seats"] =
     baseline === undefined ? { p1: seatFor("p1"), p2: seatFor("p2") } : plan.policy_seat === "p1" ? { p1: seatFor("p1"), p2: baseline.actor } : { p1: baseline.actor, p2: seatFor("p2") };
