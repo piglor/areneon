@@ -650,7 +650,7 @@ fn play_group(
         policy.replays().saturating_sub(replays_before),
         played.policy_ns,
     )?;
-    let seats = host
+    let seat_games = host
         .seat_reports()
         .iter()
         .map(areneon_loop::damage_seat::GameReport::to_json)
@@ -660,7 +660,7 @@ fn play_group(
         Report {
             stats,
             stages,
-            seats,
+            seats: seat_games,
         },
     ))
 }
