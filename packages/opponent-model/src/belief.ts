@@ -127,8 +127,8 @@ const changedAbility = (ev: SlotEvidence, sheet: PublicSheetMon | null, evolved:
 function slotWork(species: PriorSpecies, shown: SlotEvidence, ctx: Context, slot: number, notes: string[], known: ReadonlySet<string> | null, flags: ReadonlySet<string> | null, damage: SlotDamage | null, speed: SlotSpeed | null, sheet: PublicSheetMon | null): FormeWork[] {
   // An ability that differs from the sheet's is the battle's change, not the set's: it is no evidence and the own request's trapping flags
   // (which read the ability in force) say nothing of the built one.
-  const evolved = shown.mega || (shown.shown !== null && species.formes.some((f) => f.id === shown.shown && isMega(species, f, entryOf(ctx, f.id, slot))));
-  const changed = changedAbility(shown, sheet, evolved);
+  const evolvedNow = shown.mega || (shown.shown !== null && species.formes.some((f) => f.id === shown.shown && isMega(species, f, entryOf(ctx, f.id, slot))));
+  const changed = changedAbility(shown, sheet, evolvedNow);
   const ev: SlotEvidence = changed ? { ...shown, ability: null } : shown;
   const trap = changed ? null : flags;
   if (changed) notes.push(`ability_changed:${shown.ability}`);

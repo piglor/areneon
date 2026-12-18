@@ -149,10 +149,10 @@ describe("the open-regime block over teams the generator never draws", () => {
   const setup: SheetSetup = { engine, vocabulary: goldenTeamVocabulary(), port, scenario_id };
 
   /** Every request of both seats (the first, then every `every`-th) is explained: no refusal, every share stated, four brought. Returns the number of requests checked. */
-  const explained = (battle: { channels: Record<"p1" | "p2", { lines: string[] } | string[]>; teams: unknown }, label: string, every: number): number => {
+  const explained = (battle: { channels: Record<"p1" | "p2", { lines: string[] } | string[]>; teams: Record<"p1" | "p2", unknown> }, label: string, every: number): number => {
     let checked = 0;
     for (const player of ["p1", "p2"] as const) {
-      const team = battle.teams[player as keyof typeof battle.teams] as unknown as PokemonSet[];
+      const team = battle.teams[player] as unknown as PokemonSet[];
       for (const lines of prefixes(battle, player, every)) {
         const where = `${label} ${player} line ${lines.length}`;
         const block = sheetForChannel(createSheetBuilder(setup, "open"), { player, lines, team });
