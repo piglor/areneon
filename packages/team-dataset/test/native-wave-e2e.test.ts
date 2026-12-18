@@ -144,7 +144,7 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     expect(names.length).toBeGreaterThan(0);
     for (const name of names) await readEpisode(json(episodes, name), { known_synthetic: pool.known_synthetic, engine });
     // A sheet_regimes run's native games are played in both formats, each Episode under its own format's manifest.
-    if (variant.regimes) expect(new Set(names.map((name) => json<{ manifest: { format_id: string } }>(episodes, name).manifest.format_id))).toEqual(new Set([FORMAT, OPEN_FORMAT]));
+    if (variant.regimes) expect(new Set(names.map((name) => json<{ provenance: { manifest: { format_id: string } } }>(episodes, name).provenance.manifest.format_id))).toEqual(new Set([FORMAT, OPEN_FORMAT]));
   }, 1_200_000);
 
   it.skipIf(variant.regimes)("voids the attempt when a recorded digest is corrupted: the canary fires, no report, and no native game's Episode is written", async () => {
