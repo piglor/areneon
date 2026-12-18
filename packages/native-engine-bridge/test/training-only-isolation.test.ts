@@ -71,6 +71,9 @@ export const ALLOWED_USERS = new Set([
   // Names the package only to say which changes run the Python tests; imports nothing.
   "scripts/ci_scope.py",
   "scripts/native_module_artifact.py",
+  // The Colab profile tools: the release script packs and installs the CI-built module (it imports nothing of it); the profile helper names the wave service and the loop run to launch and to account their CPU by process role. Neither imports or calls the backend.
+  "scripts/native_module_release.py",
+  "scripts/native_profile.py",
   "scripts/fetch-native-module.sh",
 ]);
 

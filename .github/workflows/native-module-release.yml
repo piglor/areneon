@@ -1,0 +1,88 @@
+name: Native module release
+
+# Publishes the native module of the commit this workflow is dispatched on as a public GitHub Release named native-module-<first 12
+# digits of the commit>, so a notebook (or any machine) installs it with no token: scripts/native_module_release.py fetch.
+# Manual only, after a "Native module" run of the same commit has succeeded (`gh workflow run native-module.yml --ref <branch>`; the
+# fetch script of that workflow starts one if there is none). Nothing is built here: the job takes the artifact of the newest
+# successful, hand-dispatched run of native-module.yml whose head is exactly this commit and whose title names it, and
+# scripts/native_module_release.py pack holds it to the same checks an install from the artifact holds (SHA256SUMS lists exactly the
+# files, every hash, the clean pinned fork commit, SOURCE.json naming this commit) before it writes the tarball and the manifest with
+# its SHA-256. There is no ref input and the checkout names no ref, so the job runs the code of the ref it was dispatched on.
+# The release job is the only one with a write token and runs no repository code; it never overwrites a release, and it is not
+# marked latest. `dry_run` stops after the pack: the files stay as the artifact native-module-release (30 days).
+run-name: native module release @ ${{ github.sha }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Pack and keep the files as an artifact, create no Release
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the Native module run of this commit, verified and packed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          pinned=$(sed -n 's/.*PINNED_NINJASK_COMMIT = "\([0-9a-f]\{40\}\)".*/\1/p' packages/showdown-bridge/src/ninjask-pin.ts)
+          [[ "$pinned" =~ ^[0-9a-f]{40}$ ]] || { echo "no PINNED_NINJASK_COMMIT in this commit" >&2; exit 1; }
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow native-module.yml --event workflow_dispatch --limit 100 \
+            --json databaseId,displayTitle,conclusion,headSha \
+            --jq "[.[] | select(.headSha == \"$GITHUB_SHA\" and .displayTitle == \"native module @ $GITHUB_SHA\" and .conclusion == \"success\")] | (.[0].databaseId // empty)")
+          [[ "$run" =~ ^[0-9]+$ ]] || { echo "no successful Native module run of this commit: dispatch native-module.yml on this ref first, and wait for it" >&2; exit 1; }
+          echo "using Native module run $run"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir dl
+          python3 -I scripts/native_module_release.py pack --download dl --pinned "$pinned" --sha "$GITHUB_SHA" --out release
+          ls -l release
+          (cd release && sha256sum -- *)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-module-release
+          path: release
+          retention-days: 30
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    if: ${{ !inputs.dry_run }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-module-release
+          path: release
+      - name: the Release (never replaces one)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="native-module-${GITHUB_SHA:0:12}"
+          test "$(ls release | wc -l)" = 2
+          test -f "release/$tag.tar.gz" && test -f "release/$tag.manifest.json"
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "the release $tag exists: delete it first if it must be made again" >&2
+            exit 1
+          fi
+          gh release create "$tag" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false \
+            --title "Native module $tag" \
+            --notes "The native module, the wave host extension and the wave worker built by CI for commit $GITHUB_SHA. The manifest holds the SHA-256 of the tarball. Install: scripts/native_module_release.py fetch --sha $GITHUB_SHA --root <a checkout of this commit> --dest <a directory> --mkparent (no token needed)."

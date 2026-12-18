@@ -15,7 +15,6 @@ import { evaluationSamples } from "./evaluation-samples.ts";
 import { type EngineData, engineDataHash, exportEngineData, exportEngineDataV2 } from "./engine-data.ts";
 import type { Engine } from "./engine.ts";
 import { episodeFromRecord } from "./episode-io.ts";
-import { GOLDEN_FORMAT, syntheticFixtureHashes } from "./golden.ts";
 import { LEAGUE_SEED_DERIVATION } from "./league-seed.ts";
 import { damageAwareSamples } from "./damage-aware-samples.ts";
 import { usagePriorSamples } from "./usage-prior-samples.ts";
@@ -45,7 +44,7 @@ import { contractVersions } from "./policy-protocol.ts";
 import { battleClass, stampTeam, teamHash } from "./team-class.ts";
 import { canonicalTeamHash, logicalSnapshotHash, recordHash, shardLogicalHash } from "./team-records.ts";
 import { exportPaste } from "./teams.ts";
-import { sampleGoldenBattle, sampleMoveClasses, sampleSyntheticTeam, sampleTeamVocabulary } from "./sample-inputs.ts";
+import { SAMPLE_FORMAT, sampleGoldenBattle, sampleMoveClasses, sampleSyntheticFixtureHashes, sampleSyntheticTeam, sampleTeamVocabulary } from "./sample-inputs.ts";
 import { readTeamVocabulary, teamVocabularyHash } from "./team-vocabulary.ts";
 import { evaluationRunManifest, loadTrainingSet } from "./training-loader.ts";
 import { runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
@@ -74,7 +73,7 @@ function mutated<T>(value: T, change: (copy: Record<string, unknown>) => void): 
  */
 export async function contractSamples(engine: Engine): Promise<Record<string, unknown>> {
   const record = await sampleGoldenBattle(engine);
-  const known = syntheticFixtureHashes(engine, sampleSyntheticTeam());
+  const known = sampleSyntheticFixtureHashes(engine);
   const team = stampTeam(sampleSyntheticTeam() as PrivateTeamSpec["team"], known);
   // The golden battle has all three phases (golden.test.ts pins GOLDEN_PHASES).
   const first = (phase: RequestRecord["phase"]) => record.requests.p1.find((r) => r.phase === phase) as RequestRecord;
@@ -149,7 +148,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
 
   // A slim table (full type list, two entries of each other vocabulary): the
   // complete one is fixtures/showdown/<format>/engine-data.json.
-  const full = exportEngineData(engine, GOLDEN_FORMAT);
+  const full = exportEngineData(engine, SAMPLE_FORMAT);
   const species = full.species.filter((x) => x.base_species === x.id).slice(0, 2);
   const moves = full.moves.slice(0, 2);
   const engineData = {
@@ -162,7 +161,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     move_flags: [...new Set(moves.flatMap((m) => m.flags))].sort(),
   };
   // Version 2 beside it: the same slim table with the condition list (a short one).
-  const full2 = exportEngineDataV2(engine, GOLDEN_FORMAT);
+  const full2 = exportEngineDataV2(engine, SAMPLE_FORMAT);
   const engineData2 = { ...engineData, schema_version: 2, conditions: full2.conditions.slice(0, 3) };
   const [speciesA, speciesB] = engineData.species as [(typeof species)[number], (typeof species)[number]];
 
@@ -189,7 +188,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   // request's damaging move parts (the engine's own categories, the candidates' own targets) with invented numbers.
   const featureSetRef = { feature_set: "probe-damage/1", feature_set_hash: createHash("sha256").update("probe-damage/1 sample").digest("hex") };
   const featureRows = (() => {
-    const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod) as unknown as { moves: { get(id: string): { category: string } } };
+    const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(SAMPLE_FORMAT).mod) as unknown as { moves: { get(id: string): { category: string } } };
     const active = (turn.request as unknown as { active: { moves: { id: string; target?: string }[] }[] }).active;
     const keys = new Map<string, { slot: number; move: number; target: number; mega: boolean }>();
     for (const { choice } of battleQuery.candidates) {
@@ -646,7 +645,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const runConfig = {
     schema_version: 1,
     lineage_id: "tiny-main",
-    format_id: GOLDEN_FORMAT,
+    format_id: SAMPLE_FORMAT,
     seeds: { run_key: "tiny-run", init_preview: 11, init_battle: 12, learner: 13 },
     model: {
       encoder: { volatile_buckets: 4, condition_buckets: 4, max_moves: 4, max_team: 6, max_picks: 4, stat_scale: 500, turn_scale: 100 },
@@ -686,7 +685,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const cloneConfig = {
     schema_version: 1,
     lineage_id: "tiny-clone",
-    format_id: GOLDEN_FORMAT,
+    format_id: SAMPLE_FORMAT,
     seeds: { run_key: "tiny-clone-run", init_preview: 21, init_battle: 22, learner: 23 },
     model: runConfig.model,
     teacher: { behaviour_policy_id: "damage-aware@tiny", training_set_hash: "c".repeat(64) },
@@ -1329,7 +1328,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       const games = runSection(c, "generation");
       games.baseline_games = [...(games.baseline_games as unknown[]), ...(games.baseline_games as unknown[])];
     }),
-    "training-run-config/sheet-regimes-same-format": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).open_format = GOLDEN_FORMAT)),
+    "training-run-config/sheet-regimes-same-format": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).open_format = SAMPLE_FORMAT)),
     "training-run-config/native-backend-provisional-format-2": nativeBackendWith(nativeBackend, undefined),
     "training-run-config/sheet-regimes-belief-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "belief")),
     "training-run-config/sheet-regimes-opponent-sheet": sheetRegimesWith((c) => (runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hexOf("c") } })),
@@ -2160,16 +2159,16 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const damageAwareOnes = damageAwareSamples();
   const usagePriorOnes = usagePriorSamples(vocabulary as never);
   const usageWeightOnes = usageWeightTableSamples(vocabulary as never);
-  const worldWritersOnes = worldWritersSamples(engine, GOLDEN_FORMAT);
+  const worldWritersOnes = worldWritersSamples(engine, SAMPLE_FORMAT);
   const encoderRebindOnes = encoderRebindSamples();
   const datasetRebindOnes = datasetRebindSamples();
   const featureSetRebindOnes = featureSetRebindSamples();
   const admissionOnes = backendAdmissionSamples();
   const eventOnes = backendEventSamples();
-  const battleStateOnes = battleStateSpecSamples(engine, GOLDEN_FORMAT);
+  const battleStateOnes = battleStateSpecSamples(engine, SAMPLE_FORMAT);
   const battleTraceOnes = battleTraceSamples();
-  const searchConfigOnes = searchConfigSamples(GOLDEN_FORMAT);
-  const previewSolveOnes = previewSolveConfigSamples(GOLDEN_FORMAT);
+  const searchConfigOnes = searchConfigSamples(SAMPLE_FORMAT);
+  const previewSolveOnes = previewSolveConfigSamples(SAMPLE_FORMAT);
   const privateManifests = privateSnapshotSamples({ manifest: record.manifest, vocabularyHash: teamVocabularyHash(vocabulary as never), labelSetHash });
   const privateTests = privateTestSamples();
   const leagueV2Ones = leagueRunV2Samples({ population: await runConfigHash(populated((p) => { p.members = 2; p.exploiters = 1; }) as unknown as TrainingRunConfig), single: await runConfigHash(populated((p) => { p.members = 1; p.shares = { ladder_ppm: 0, self_play_ppm: 750000, past_pool_ppm: 250000 }; (p.selection as Record<string, unknown>).min_roots = 1; bounds(p).ladder_ppm = range(0, 0); bounds(p).self_play_ppm = range(700000, 800000); }) as unknown as TrainingRunConfig) }, baselineCounts);
