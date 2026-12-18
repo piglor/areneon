@@ -1,4 +1,4 @@
-import { decodeRequest, playerChannel, RequestDecodeError, stripServerLines } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, decodeRequest, playerChannel, RequestDecodeError, stripServerLines } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { GLOBAL_ROOM, ProtocolReader, type RoomEvent, splitFrame } from "../src/index.ts";
 import { battle, frameIndex, sentAfter, serverFrame } from "./frames.ts";
@@ -223,7 +223,7 @@ describe("request identity across a new connection (|init|battle)", () => {
   });
 
   it("resets only the room of the |init|battle", () => {
-    const other = "battle-gen9championsvgc2026regmc-2";
+    const other = `battle-${ACTIVE_FORMAT}-2`;
     const reader = new ProtocolReader();
     readAll(reader, before);
     readAll(reader, before.map((frame) => frame.replace(`>${ROOM}\n`, `>${other}\n`)));
@@ -250,7 +250,7 @@ describe("request identity across a new connection (|init|battle)", () => {
 
 describe("room routing", () => {
   it("tags every event with its room and keeps a request_seq per room", () => {
-    const other = "battle-gen9championsvgc2026regmc-2";
+    const other = `battle-${ACTIVE_FORMAT}-2`;
     const preview = battle.frames[frameIndex("|request|")] as string;
     const reader = new ProtocolReader();
     const events = readAll(reader, [

@@ -5,7 +5,7 @@ import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { engineDataHash, readEngineDataAny, resolveFormat, runGenerationCli } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, engineDataHash, readEngineDataAny, resolveFormat, runGenerationCli } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { GOLDEN_DIR, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
@@ -29,7 +29,7 @@ beforeAll(() => {
 });
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
 
-const sourceHash = (): string => createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, "gen9championsvgc2026regmc").manifest }).features_hash;
+const sourceHash = (): string => createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, ACTIVE_FORMAT).manifest }).features_hash;
 
 function configFile(hash: string): string {
   const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown>; seeds: Record<string, unknown>; model: { encoder: { options?: unknown } } };

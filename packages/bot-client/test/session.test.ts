@@ -1,4 +1,4 @@
-import { continueChannel, EnumeratorDefectError, loadEngine, loadRulesSnapshot, UnsupportedFormatError } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, continueChannel, EnumeratorDefectError, loadEngine, loadRulesSnapshot, UnsupportedFormatError } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type A2BattleRecord,
@@ -14,10 +14,8 @@ import {
   type SessionLog,
 } from "../src/index.ts";
 import { battle, serverFrame } from "./frames.ts";
-import { fixtureTeam, FORMAT, freePort, TEAMS_DIR } from "./local-battle.ts";
+import { fixtureTeam, FORMAT, freePort, TEAM_FIXTURES } from "./local-battle.ts";
 import { importPaste } from "@areneon/showdown-bridge";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 
 // The session loop against a scripted server on the in-memory transport.
 // The battle frames are the recorded engine battle (fixtures/bot-client/frames,
@@ -132,13 +130,13 @@ describe("runA2Bot: start", () => {
     await expect(runA2Bot({ ...base(), battles: 0 })).rejects.toThrow(RangeError);
     await expect(runA2Bot({ ...base(), battles: 1.5 })).rejects.toThrow(RangeError);
     await expect(runA2Bot({ ...base(), format: "gen9ou" })).rejects.toThrow(UnsupportedFormatError);
-    const five = importPaste(engine, readFileSync(join(TEAMS_DIR, "illegal-five-pokemon.txt"), "utf8"));
+    const five = importPaste(engine, TEAM_FIXTURES.paste("illegal-five-pokemon.txt"));
     await expect(runA2Bot({ ...base(), team: five })).rejects.toThrow(SessionError);
   });
 
   it("refuses an open-sheet format: the A2 client has no confirmready path for it", async () => {
     const connect = vi.fn();
-    await expect(runA2Bot({ ...base(), format: "gen9championsvgc2026regmcbo3", connect })).rejects.toThrow(/open-sheet format/);
+    await expect(runA2Bot({ ...base(), format: ACTIVE_OPEN_FORMAT, connect })).rejects.toThrow(/open-sheet format/);
     expect(connect).not.toHaveBeenCalled();
   });
 
@@ -1270,7 +1268,7 @@ describe("runA2Bot: a fatal error keeps the records of its battles (#807)", () =
     run.t().push(room("|tie"));
     expect(records).toHaveLength(1);
     // A second battle joins, then the server goes away for good.
-    const second = ">battle-gen9championsvgc2026regmc-2";
+    const second = `>battle-${ACTIVE_FORMAT}-2`;
     run.t().push(`${second}\n|init|battle\n|title|p1 vs. p2`);
     run.t().end(1006);
     await vi.waitFor(() => expect(run.transports).toHaveLength(2));
@@ -1278,7 +1276,7 @@ describe("runA2Bot: a fatal error keeps the records of its battles (#807)", () =
     await expect(run.result).rejects.toThrow(SessionError);
     expect(records).toHaveLength(2);
     expect(records[1]).toMatchObject({
-      room: "battle-gen9championsvgc2026regmc-2",
+      room: `battle-${ACTIVE_FORMAT}-2`,
       player: null,
       channels: [],
       decisions: [],

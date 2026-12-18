@@ -4,6 +4,7 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  ACTIVE_OPEN_FORMAT,
   actorRule,
   buildProgressGameRecord,
   committedPlanSeeds,
@@ -688,7 +689,7 @@ describe("extra play modes (--modes, #1044)", () => {
 });
 
 describe("open-sheet matches (--team-sheets open, ADR-027 section 5a, ADR-017 erratum E4)", () => {
-  const OPEN = "gen9championsvgc2026regmcbo3";
+  const OPEN = ACTIVE_OPEN_FORMAT;
 
   it("plays an open twin of every baseline match on the same pairs, seeds and seats, under the open manifest, and keeps the closed matches' bytes", async () => {
     const closedOnly = await playProgress(options());

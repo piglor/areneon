@@ -21,6 +21,7 @@ import { type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-
 import type { MechanicsResult } from "../src/mechanics-result.ts";
 import type { Settled } from "../src/probe-batch.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 const COMMIT = "c".repeat(40);
 let engine: Engine;
@@ -37,7 +38,7 @@ interface Vocabulary {
   roster: { id: string; abilities: string[]; moves: string[]; required_item?: string }[];
   items: string[];
 }
-const vocabulary = JSON.parse(readFileSync(new URL("../../../fixtures/showdown/gen9championsvgc2026regmc/team-vocabulary.json", import.meta.url), "utf8")) as Vocabulary;
+const vocabulary = JSON.parse(readFileSync(new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/team-vocabulary.json`, import.meta.url), "utf8")) as Vocabulary;
 
 beforeAll(() => {
   engine = loadEngine();
@@ -124,7 +125,7 @@ const GARCHOMP: Side = { species: "garchomp", ability: "roughskin", moves: ["dra
 const ARCANINE: Side = { species: "arcanine", ability: "intimidate", moves: ["heatwave", "protect"] };
 
 describe("1. the hand-worked damage fixtures (ADR-016)", () => {
-  const fixture = JSON.parse(readFileSync(new URL("../../../fixtures/mechanics/gen9championsvgc2026regmc/damage/cases.json", import.meta.url), "utf8")) as { cases: { id: string; query: unknown; expected: object }[] };
+  const fixture = JSON.parse(readFileSync(new URL(`../../../fixtures/mechanics/${ACTIVE_FORMAT}/damage/cases.json`, import.meta.url), "utf8")) as { cases: { id: string; query: unknown; expected: object }[] };
   it.each(fixture.cases.map((c) => [c.id, c] as const))("%s: covered, the fixture's answer and the probe's bytes", (_id, c) => {
     const q = readMechanicsQuery(c.query);
     expect(same(q)).toBe(true);

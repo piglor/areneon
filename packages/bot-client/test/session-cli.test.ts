@@ -3,15 +3,15 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { LaunchOptions, LocalServer, RuntimeCopyOptions } from "@areneon/local-server";
-import { loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
+import { ACTIVE_OPEN_FORMAT, loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type CliDeps, runCli, USAGE } from "../src/cli.ts";
 import type { A2BattleRecord, A2BotOptions, A2SessionResult } from "../src/index.ts";
-import { FORMAT, freePort, groupAlive, playRecordedBattle, startLocalServer, TEAMS_DIR, tempDir } from "./local-battle.ts";
+import { FORMAT, freePort, groupAlive, playRecordedBattle, startLocalServer, TEAM_FIXTURES, tempDir } from "./local-battle.ts";
 
 const engine = loadEngine();
 const snapshot = loadRulesSnapshot(engine.commit);
-const TEAM = join(TEAMS_DIR, "legal-synthetic.txt");
+const TEAM = join(TEAM_FIXTURES.dir, "legal-synthetic.txt");
 const RECORD = { room: "battle-x-1", ots: "idle", ots_failure: null, fatal: null } as A2BattleRecord;
 const REPO = "/repo";
 const PRIVATE = "/repo/private-data";
@@ -295,7 +295,7 @@ describe("runCli (the A2 sparring entry point)", () => {
 
   it("refuses the open-sheet Bo3 format as usage (no confirmready path)", async () => {
     const f = fake();
-    expect(await runCli(["--challenger", "h", "--team", TEAM, "--format", "gen9championsvgc2026regmcbo3"], f.deps)).toBe(2);
+    expect(await runCli(["--challenger", "h", "--team", TEAM, "--format", ACTIVE_OPEN_FORMAT], f.deps)).toBe(2);
     expect(f.err[0]).toContain("is an open-sheet format");
     expect(f.calls).toEqual([]);
   });

@@ -12,6 +12,7 @@ import { type GamePlan, type GenerationOptions, planGeneration, playEntries, poo
 import { runBattle } from "../src/runner.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
+import { ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
 
 const engine: Engine = loadEngine();
 const sample = (name: string): unknown => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8"));
@@ -125,7 +126,7 @@ describe("the native play seam", () => {
     await expect(playEntries(opts("s", { ...base, sheet: {} as never }))).rejects.toThrow(/sheets or labels/);
     await expect(playEntries(opts("l", { ...base, labels: {} as never }))).rejects.toThrow(/sheets or labels/);
     // A valid sheet_regimes config, so checkRegimes passes and the seam's own refusal is the one reached.
-    const regimes = readTrainingRunConfig({ ...(sample("tiny") as object), sheet_regimes: { open_format: "gen9championsvgc2026regmcbo3", closed_share_ppm: 500_000, open_only_generations: 1, closed_sheet_source: "revealed-only/1" } });
+    const regimes = readTrainingRunConfig({ ...(sample("tiny") as object), sheet_regimes: { open_format: ACTIVE_OPEN_FORMAT, closed_share_ppm: 500_000, open_only_generations: 1, closed_sheet_source: "revealed-only/1" } });
     await expect(playEntries(opts("r", { ...base, config: regimes }))).rejects.toThrow(/sheet_regimes/);
   });
 

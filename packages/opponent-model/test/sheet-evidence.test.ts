@@ -15,7 +15,7 @@ import { moveModel } from "../src/moves.ts";
 import { parseSpreadKey } from "../src/fields.ts";
 import { ratio } from "../src/ratio.ts";
 import { type Game, type Point, beliefAt, points, type Seat } from "./corpus.ts";
-import { ROOT, realVocabulary, uniformPrior } from "./real.ts";
+import { OPEN_FORMAT, ROOT, realVocabulary, uniformPrior } from "./real.ts";
 import { alpha, config, hidingConfig, inert, input, prior, seen, text, vocabulary } from "./support.ts";
 
 const SW = (letter: "a" | "b", name: string, species: string) => `|switch|p2${letter}: ${name}|${species}, L50, M|100/100`;
@@ -488,7 +488,7 @@ describe("the sampler draws the sheet", () => {
 });
 
 describe("the committed open-regime games", () => {
-  const dir = join(ROOT, "fixtures", "showdown", "gen9championsvgc2026regmcbo3", "open-regime");
+  const dir = join(ROOT, "fixtures", "showdown", OPEN_FORMAT, "open-regime");
   const files = readdirSync(dir).filter((f) => /^o\d+\.json$/.test(f)).sort();
   const games: Game[] = files.map((f) => {
     const file = JSON.parse(readFileSync(join(dir, f), "utf8")) as { teams: Record<Seat, Game["teams"][Seat]>; channels: Record<Seat, { lines: string[] }> };

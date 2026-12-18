@@ -7,7 +7,7 @@ import { existsSync, readdirSync, mkdtempSync, readFileSync, rmSync } from "node
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ACTIVE_FORMAT, type GamePlan, loadEngine, type PokemonSet } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, type GamePlan, loadEngine, type PokemonSet, teamFixtures } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { WaveEvent, WaveHost } from "../src/native-wave-host.ts";
 import { processWaveHost } from "../src/native-wave-process.ts";
@@ -58,7 +58,7 @@ describe.skipIf(!available)("the inference service with Rust workers against the
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "wave-ring-"));
     const engine = loadEngine();
-    teams = ["legal-synthetic.txt", "legal-opponent.txt"].map((file) => engine.sim.Teams.import(readFileSync(root(`fixtures/teams/${FORMAT}/${file}`), "utf8")) as PokemonSet[]);
+    teams = ["legal-synthetic.txt", "legal-opponent.txt"].map((file) => engine.sim.Teams.import(teamFixtures(FORMAT).paste(file)) as PokemonSet[]);
     plan = Array.from({ length: GAMES }, (_, game) => ({ game, seed: `sodium,${String(game + 1).padStart(32, "0")}`, teams: { p1: game % 2, p2: (game + 1) % 2 }, opponent: "self", policy_seat: "both", baseline_seed: 0 }));
   }, 120_000);
   afterAll(() => {

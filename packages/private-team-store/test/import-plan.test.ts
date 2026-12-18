@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ACTIVE_FORMAT,
   canonicalTeamHash,
   checkPrivateRecordSet,
   type Engine,
@@ -19,9 +20,9 @@ import { assertNoActiveRecordLost, type ImportPlanInput, planImport } from "../s
 import type { StagedFile } from "../src/staged-file.ts";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const TEAMS = join(ROOT, "fixtures", "teams", "gen9championsvgc2026regmc");
+const TEAMS = join(ROOT, "fixtures", "teams", ACTIVE_FORMAT);
 const engine: Engine = loadEngine();
-const format = resolveFormat(engine, "gen9championsvgc2026regmc");
+const format = resolveFormat(engine, ACTIVE_FORMAT);
 
 // Committed synthetic teams only: the dev split of the fixture dataset (distinct teams) and the paste fixtures.
 const pool = readFileSync(join(TEAMS, "datasets", "fixtures-v1", "teams-dev.jsonl"), "utf8")
