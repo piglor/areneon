@@ -165,3 +165,17 @@ def summarise(record: dict[str, Any]) -> dict[str, Any]:
 def _baseline_name(results: Sequence[dict[str, Any]]) -> str | None:
     """The first case of the run is the baseline (``build_cases`` puts it first)."""
     return results[0].get("case") if results else None
+
+
+def parse_nvidia_smi(text: str) -> dict[str, Any]:
+    """The first GPU of ``nvidia-smi --query-gpu=name,memory.total,driver_version
+    --format=csv,noheader``: name, memory in MiB and driver version."""
+    lines = text.strip().splitlines()
+    fields = [f.strip() for f in lines[0].split(",")] if lines else []
+    if len(fields) != 3 or not fields[1].endswith(" MiB") or not fields[1][:-4].isdigit():  # noqa: PLR2004
+        raise ValueError("the nvidia-smi output is not 'name, N MiB, driver'")
+    return {
+        "gpu_name": fields[0],
+        "gpu_memory_mib": int(fields[1][:-4]),
+        "driver_version": fields[2],
+    }

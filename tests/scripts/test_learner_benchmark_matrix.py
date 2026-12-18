@@ -165,3 +165,21 @@ def test_a_summary_with_nothing_measured_has_no_best() -> None:
     assert summary["best"] is None
     assert summary["baseline"] is None
     assert summary["cases"] == []
+
+
+def test_nvidia_smi_output_is_read_into_the_gpu_facts_and_a_bad_one_refused() -> None:
+    found = m.parse_nvidia_smi("Tesla T4, 15360 MiB, 535.104.05\n")
+    assert found == {
+        "gpu_name": "Tesla T4",
+        "gpu_memory_mib": 15360,
+        "driver_version": "535.104.05",
+    }
+    assert (
+        m.parse_nvidia_smi("NVIDIA A100-SXM4-40GB, 40960 MiB, 550.54\nsecond line, 1 MiB, x")[
+            "gpu_name"
+        ]
+        == "NVIDIA A100-SXM4-40GB"
+    )
+    for bad in ("", "no commas here", "name, many MiB, 1", "name, 100 GB, 1"):
+        with pytest.raises(ValueError, match="nvidia-smi"):
+            m.parse_nvidia_smi(bad)
