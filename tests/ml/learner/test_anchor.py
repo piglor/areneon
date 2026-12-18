@@ -15,7 +15,7 @@ from areneon_contracts.contracts import jcs
 from areneon_ml.learner.config import AnchorSettings, RunConfig, RunConfigError, read_run_config
 from areneon_ml.learner.ppo import anchor_kl
 from areneon_ml.learner.state import LearnerStateError, pack_state, restore_state, state_hash
-from areneon_ml.learner.trainer import Learner, LearnerError, to_device
+from areneon_ml.learner.trainer import AnchorScores, Learner, LearnerError, to_device
 from areneon_ml.model.batch import collate
 from areneon_ml.model.network import ROLES, init_network
 
@@ -345,3 +345,54 @@ def test_the_anchor_networks_are_a_separate_frozen_pair() -> None:
     anchor_logits = student.anchors["battle"](batch).logits.clone()
     student.train(work)
     assert torch.equal(student.anchors["battle"](batch).logits, anchor_logits)
+
+
+# -- the dense anchor table -----------------------------------------------------------
+
+
+def _per_row_fill(scores: AnchorScores, index: list[int], mask: torch.Tensor) -> torch.Tensor:
+    """The anchor rows of a minibatch filled one decision at a time (the reference layout)."""
+    dense = torch.zeros(mask.shape)
+    for row, i in enumerate(index):
+        dense[row, mask[row]] = scores[i]
+    return dense
+
+
+def test_the_anchor_scores_are_one_dense_table_with_zeros_off_the_candidates() -> None:
+    config = anchored()
+    student = Learner(config, networks(config), torch.device("cpu"), other_anchors(), 3)
+    steps = [s for t in trajs(config) if t.role == "battle" for s in t.steps]
+    scores = student._anchor_scores("battle", steps)
+    assert isinstance(scores, AnchorScores)
+    assert len(scores) == len(steps) == scores.dense.shape[0]
+    net = student.anchors["battle"]
+    with torch.no_grad():
+        batch = collate([s.query for s in steps])
+        logits = net(batch).logits
+    for i, row in enumerate(scores):
+        mask = batch.cand_mask[i]
+        expected = torch.log_softmax(logits[i][mask], dim=-1)
+        assert torch.allclose(row, expected, atol=1e-5)
+        assert not scores.dense[i][~scores.mask[i]].any()
+
+
+def test_a_minibatchs_anchor_rows_equal_the_per_row_fill_at_any_width() -> None:
+    config = anchored()
+    student = Learner(config, networks(config), torch.device("cpu"), other_anchors(), 2)
+    steps = [s for t in trajs(config) if t.role == "battle" for s in t.steps]
+    scores = student._anchor_scores("battle", steps)
+    for index in ([0], [len(steps) - 1, 0], list(range(len(steps)))[::-1]):
+        mask = collate([steps[i].query for i in index]).cand_mask
+        got = scores.rows(torch.tensor(index), mask.shape[1])
+        assert torch.equal(got, _per_row_fill(scores, index, mask))
+        wider = torch.nn.functional.pad(mask, (0, 3))
+        got = scores.rows(torch.tensor(index), wider.shape[1])
+        assert torch.equal(got, _per_row_fill(scores, index, wider))
+
+
+def test_no_steps_give_an_empty_anchor_table() -> None:
+    config = anchored()
+    student = learner(config, other_anchors())
+    scores = student._anchor_scores("battle", [])
+    assert len(scores) == 0
+    assert list(scores) == []
