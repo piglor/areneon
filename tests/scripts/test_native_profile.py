@@ -464,6 +464,29 @@ def test_the_service_command_names_the_plans_slots_and_no_checkpoint() -> None:
     assert command[0] == "env" and command[1].startswith("PYTHONPATH=")
 
 
+def test_the_lineage_step_plays_two_generations_with_the_gpu_interpreter() -> None:
+    step = np.lineage_step(
+        ROOT, Path("/c.json"), Path("/run"), Path("/l.jsonl"), Path("/opt/node/bin"), 2
+    )
+    assert step.argv[0] == str(ROOT / ".tmp/gpu-venv/bin/python")
+    assert step.argv[1:4] == ("-m", "areneon_ml.loop", "run")
+    assert step.argv[step.argv.index("--generations") + 1] == "2"
+    assert step.argv[step.argv.index("--worker-python") + 1] == str(ROOT / ".venv/bin/python")
+    assert step.argv[step.argv.index("--backend-ledger") + 1] == "/l.jsonl"
+    assert step.env["ARENEON_NINJASK_DATA"].endswith(".tmp/ninjask/data")
+    assert "ARENEON_WAVE_SERVICE_COMMAND" not in step.env
+    with pytest.raises(np.Refused, match="at least 2"):
+        np.lineage_step(ROOT, Path("/c"), Path("/r"), Path("/l"), Path("/n"), 1)
+
+
+def test_the_processor_model_is_read_from_cpuinfo() -> None:
+    assert (
+        np.cpu_model("processor: 0\nmodel name\t: Intel(R) Xeon(R) CPU @ 2.20GHz\n")
+        == "Intel(R) Xeon(R) CPU @ 2.20GHz"
+    )
+    assert np.cpu_model("nothing") == ""
+
+
 def test_the_seat_stub_carries_the_plans_shadow_settings() -> None:
     plan = base_plan()
     stub = np.damage_aware_stub(plan)
@@ -501,8 +524,9 @@ def test_variants_are_environment_sets_the_harness_does_not_own() -> None:
     ):
         with pytest.raises(np.Refused, match="not one a variant may set"):
             np.parse_variants({"A": bad})
+    not_strings: Any = {"A": {"X": 1}}
     with pytest.raises(np.Refused, match="is a string"):
-        np.parse_variants({"A": {"X": 1}})  # type: ignore[dict-item]
+        np.parse_variants(not_strings)
     with pytest.raises(np.Refused, match="is a string"):
         np.parse_variants({"A": {"X": "a\0b"}})
     with pytest.raises(np.Refused, match="at least one variant"):
@@ -871,13 +895,18 @@ def test_a_run_is_sampled_by_role_and_its_record_read(tmp_path: Path) -> None:
         return FakeProcess(7, 0)
 
     samplers: list[FakeSampler] = []
+
+    def factory(pid: int) -> FakeSampler:
+        samplers.append(FakeSampler(pid))
+        return samplers[-1]
+
     result = np.run_one(
         ctx,
         np.RunSpec("nat-A-r1", "native-wave", 2, "A", 1, False),
         {"A": {"ARENEON_VARIANT": "a"}},
         spawn=spawn,
-        sampler_factory=lambda pid: samplers.append(FakeSampler(pid)) or samplers[-1],
-    )  # type: ignore[arg-type,func-returns-value]
+        sampler_factory=factory,
+    )
     assert calls[0]["env"]["ARENEON_VARIANT"] == "a" and calls[0]["env"]["ARENEON_BASE"] == "1"
     assert "NODE_OPTIONS" not in calls[0]["env"]
     assert samplers[0].started and samplers[0].stopped
@@ -912,7 +941,7 @@ def test_a_profile_run_makes_the_node_processes_write_cpu_profiles(tmp_path: Pat
         {"A": {}},
         spawn=spawn,
         sampler_factory=FakeSampler,
-    )  # type: ignore[arg-type]
+    )
     assert seen["env"]["NODE_OPTIONS"].startswith("--cpu-prof --cpu-prof-dir=")
     assert result["profile"]["buckets_ms"] == {"program": 3, "team_dataset": 1}
 
@@ -930,7 +959,7 @@ def test_a_void_or_failed_run_carries_its_reason_and_the_output_tail(tmp_path: P
         {"A": {}},
         spawn=lambda *a, **k: FakeProcess(7, 1, "x" * 400),
         sampler_factory=FakeSampler,
-    )  # type: ignore[arg-type]
+    )
     assert result["void"] == "not idle"
     assert result["tail"] == "x" * 300
     other = np.RunSpec("sd-A-r1", "showdown", 4, "A", 1, False)
@@ -940,7 +969,7 @@ def test_a_void_or_failed_run_carries_its_reason_and_the_output_tail(tmp_path: P
         {"A": {}},
         spawn=lambda *a, **k: FakeProcess(7, 2, ""),
         sampler_factory=FakeSampler,
-    )  # type: ignore[arg-type]
+    )
     assert result["void"] == "the launcher gave no record"
 
 
@@ -970,7 +999,7 @@ def test_a_sampler_that_lost_a_generations_boundaries_gives_no_roles(tmp_path: P
         {"A": {}},
         spawn=lambda *a, **k: FakeProcess(7, 0),
         sampler_factory=Blind,
-    )  # type: ignore[arg-type]
+    )
     assert result["roles"] == []
 
 

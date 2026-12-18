@@ -102,6 +102,7 @@ def test_the_release_is_named_for_the_commit_and_never_overwrites_one() -> None:
     assert '--target "$GITHUB_SHA"' in text
     assert "native-module-${GITHUB_SHA:0:12}" in text
     assert "--clobber" not in text
+    assert "--latest=false" in text, "the repository's latest release is the rules channel's"
     assert "gh release view" in text
     env = {k: v for s in steps for k, v in (s.get("env") or {}).items()}
     assert env["GH_TOKEN"] == "${{ github.token }}"

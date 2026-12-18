@@ -8,6 +8,7 @@ import json
 import re
 import subprocess
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -74,11 +75,10 @@ def test_the_notebook_pins_a_full_commit_and_names_its_parameters_in_the_first_c
     ):
         assert re.search(rf"^{name} = ", first, re.MULTILINE), name
     tree = ast.parse(first)
-    values = {
-        t.targets[0].id: ast.literal_eval(t.value)
-        for t in tree.body
-        if isinstance(t, ast.Assign) and isinstance(t.targets[0], ast.Name)
-    }  # type: ignore[attr-defined]
+    values: dict[str, Any] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name):
+            values[node.targets[0].id] = ast.literal_eval(node.value)
     assert values["REPO"] == "piglor/areneon"
     helper.parse_variants(values["VARIANTS"])
     assert values["GAMES"] >= 1280 and values["GAMES"] % 4 == 0
