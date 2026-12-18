@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Engine, importPaste, loadEngine, resolveFormat } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, type Engine, importPaste, loadEngine, resolveFormat } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { IMPORT_REFUSALS, ImportPlanError } from "../src/import-error.ts";
 import { assertNoActiveRecordLost, type ImportPlanInput, planImport } from "../src/import-plan.ts";
@@ -13,9 +13,9 @@ import type { StagedFile } from "../src/staged-file.ts";
 // summary, nor may the species, moves, items, abilities or nicknames of the team.
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-const TEAMS = join(ROOT, "fixtures", "teams", "gen9championsvgc2026regmc");
+const TEAMS = join(ROOT, "fixtures", "teams", ACTIVE_FORMAT);
 const engine: Engine = loadEngine();
-const format = resolveFormat(engine, "gen9championsvgc2026regmc");
+const format = resolveFormat(engine, ACTIVE_FORMAT);
 const pool = readFileSync(join(TEAMS, "datasets", "fixtures-v1", "teams-dev.jsonl"), "utf8")
   .split("\n")
   .filter(Boolean)

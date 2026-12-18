@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { checkRouting, readRoutingForm, routingView } from "@areneon/differential";
-import { PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { PINNED_NINJASK_COMMIT } from "../../showdown-bridge/src/ninjask-pin.ts";
 import { assetLocation } from "../src/native-campaign-ledger-asset.ts";
@@ -66,6 +66,6 @@ describe("the committed routing form of the full-tier native-battle ledger", () 
   });
   it("is small enough to commit: the full ledger lives in a Release asset named by the same hash", () => {
     expect(readFileSync(FORM).length).toBeLessThan(2 * 1024 * 1024);
-    expect(assetLocation("gen9championsvgc2026regmc", form.admission_hash).name).toContain(form.admission_hash.slice(0, 12));
+    expect(assetLocation(ACTIVE_FORMAT, form.admission_hash).name).toContain(form.admission_hash.slice(0, 12));
   });
 });

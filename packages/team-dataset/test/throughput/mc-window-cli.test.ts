@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
-import { jcs, type Json, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, ratesOf } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, jcs, type Json, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT, ratesOf } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { type McWindowIo, runMcWindowCli } from "../../src/throughput/mc-window-cli.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
@@ -160,7 +160,7 @@ describe("mc-window preconditions", () => {
     expect(runMcWindowCli(args(f), io(fakeProc([{ pid: 1, comm: "init", cmd: ["init"] }]), {}, { ARENEON_NATIVE_AUDIT: "sampled:13" }))).toBe(0);
     const call = verifyCalls[0] as string[];
     const forms = call[call.indexOf("--forms") + 1] as string;
-    expect(forms.endsWith("fixtures/showdown/gen9championsvgc2026regmc/form-table.json")).toBe(true);
+    expect(forms.endsWith(`fixtures/showdown/${ACTIVE_FORMAT}/form-table.json`)).toBe(true);
     expect(existsSync(forms)).toBe(true);
   });
   it("refuses, naming every failure: a live l1, other work, too many game processes, low RAM, a failed guard, a dirty tree", () => {

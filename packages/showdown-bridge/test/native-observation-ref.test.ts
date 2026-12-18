@@ -2,12 +2,13 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { assumedRecords, historyRecords, publicRecords, record, refusal, rowRecords, serve, type Setup, worldRecords } from "../scripts/native-observation-ref.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 // The TypeScript reference driver of the native observation harness (ADR-033 section 8): its streams follow the
 // record contract of crates/areneon-observe/src/harness.rs, and a refusal ends a stream as a reader stops.
 
-const battle = JSON.parse(readFileSync(new URL("../../../fixtures/showdown/gen9championsvgc2026regmc/illusion/battle.json", import.meta.url), "utf8")) as { channels: { p1: { lines: string[] } }; teams: { p1: unknown[] } };
-const plain = JSON.parse(readFileSync(new URL("../../../fixtures/showdown/gen9championsvgc2026regmc/random/b00.json", import.meta.url), "utf8")) as { channels: { p1: { lines: string[] } } };
+const battle = JSON.parse(readFileSync(new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/illusion/battle.json`, import.meta.url), "utf8")) as { channels: { p1: { lines: string[] } }; teams: { p1: unknown[] } };
+const plain = JSON.parse(readFileSync(new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/random/b00.json`, import.meta.url), "utf8")) as { channels: { p1: { lines: string[] } } };
 const lines = battle.channels.p1.lines;
 const plainLines = plain.channels.p1.lines;
 const requests = lines.flatMap((line, index) => (line.startsWith("|request|") ? [index] : []));
@@ -84,7 +85,7 @@ describe("native-observation-ref", () => {
 
   it("serves every job line in one process, one framed answer per job, and goes on after a job it cannot answer", async () => {
     const root = fileURLToPath(new URL("../../..", import.meta.url));
-    const job = (view: string) => JSON.stringify({ view, root, corpus: "illusion", file: "fixtures/showdown/gen9championsvgc2026regmc/illusion/battle.json", seat: "p1" });
+    const job = (view: string) => JSON.stringify({ view, root, corpus: "illusion", file: `fixtures/showdown/${ACTIVE_FORMAT}/illusion/battle.json`, seat: "p1" });
     async function* input(): AsyncGenerator<string> {
       yield job("public");
       yield "  ";

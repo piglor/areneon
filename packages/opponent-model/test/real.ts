@@ -9,7 +9,10 @@ import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-export const DIR = join(ROOT, "fixtures", "showdown", "gen9championsvgc2026regmc");
+// The active regulation record (`config/regulation/active.json`), read directly: opponent-model does not depend on showdown-bridge.
+const ACTIVE = JSON.parse(readFileSync(join(ROOT, "config", "regulation", "active.json"), "utf8")) as { format_id: string; open_format_id: string };
+export const OPEN_FORMAT: string = ACTIVE.open_format_id;
+export const DIR = join(ROOT, "fixtures", "showdown", ACTIVE.format_id);
 const summary = JSON.parse(readFileSync(join(DIR, "team-vocabulary.summary.json"), "utf8")) as { vocabulary_hash: string };
 /** The committed team vocabulary with its hash (`team-vocabulary.test.ts` holds both equal to a fresh export). */
 export const realVocabulary: TeamVocabulary & { readonly vocabulary_hash: string } = { ...(JSON.parse(readFileSync(join(DIR, "team-vocabulary.json"), "utf8")) as TeamVocabulary), vocabulary_hash: summary.vocabulary_hash };

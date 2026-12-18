@@ -11,6 +11,7 @@ import { type MechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.
 import { readMechanicsResult } from "../src/mechanics-result.ts";
 import { checkScenario } from "../src/mechanics-scenario.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 // ADR-016 slice 3: the damage probe. The fixtures are worked by hand outside
 // the probe; the real-battle test holds a result to what the engine deals.
@@ -21,7 +22,7 @@ interface Case {
   query: unknown;
   expected: Record<string, unknown>;
 }
-const fixture = JSON.parse(readFileSync(new URL("../../../fixtures/mechanics/gen9championsvgc2026regmc/damage/cases.json", import.meta.url), "utf8")) as { data_class: string; cases: Case[] };
+const fixture = JSON.parse(readFileSync(new URL(`../../../fixtures/mechanics/${ACTIVE_FORMAT}/damage/cases.json`, import.meta.url), "utf8")) as { data_class: string; cases: Case[] };
 
 let engine: Engine;
 let config: MechanicsConfig;

@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type NativeGameRecord, nativeEpisodeSource, NativeRecordError } from "../src/index.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 // A record the Rust loop wrote on its fake engine (crates/areneon-loop/tests/record_fixture.rs). Its shape is
 // the NativeGameRecord of native-episode.ts: the reader must get past its shape check, and the keys must be those
@@ -16,7 +17,7 @@ describe("the Rust loop's NativeGameRecord", () => {
   it("has exactly the keys of the TypeScript type", () => expect(Object.keys(record).sort()).toEqual(KEYS));
 
   it("passes the reader's shape check and stops at the first check that needs the real pool", () => {
-    const pool = { teams: [[], []], manifest: { showdown_commit: "x", format_id: "gen9championsvgc2026regmc" } } as never;
+    const pool = { teams: [[], []], manifest: { showdown_commit: "x", format_id: ACTIVE_FORMAT } } as never;
     let code = "";
     try {
       nativeEpisodeSource(record, pool);

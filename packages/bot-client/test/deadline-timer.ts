@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { loadEngine } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine } from "@areneon/showdown-bridge";
 import type { TimerRules } from "../src/index.ts";
 
 /**
@@ -20,7 +20,7 @@ export function pinnedServerTick(): number {
 /** The VGC Timer of the M-C format, read from the pinned engine's rule table. */
 export function vgcTimer(): TimerRules {
   const engine = loadEngine();
-  const format = engine.sim.Dex.formats.get("gen9championsvgc2026regmc");
+  const format = engine.sim.Dex.formats.get(ACTIVE_FORMAT);
   const values = engine.sim.Dex.formats.getRuleTable(format).valueRules;
   const read = (rule: string): number => {
     const value = values.get(rule);

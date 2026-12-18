@@ -12,6 +12,7 @@ import { type GamePlan, type GenerationOptions, planGeneration, playEntries, poo
 import { runBattle } from "../src/runner.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
+import { ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
 
 const engine: Engine = loadEngine();
 const sample = (name: string): unknown => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8"));
@@ -127,7 +128,7 @@ describe("the native play seam", () => {
   });
 
   it("plays a sheet_regimes generation's games natively, each under its own format's manifest", async () => {
-    const OPEN = "gen9championsvgc2026regmcbo3";
+    const OPEN = ACTIVE_OPEN_FORMAT;
     const regimes = readTrainingRunConfig({ ...(sample("tiny") as object), sheet_regimes: { open_format: OPEN, closed_share_ppm: 500_000, open_only_generations: 1, closed_sheet_source: "revealed-only/1" } });
     const plan = planGeneration(regimes, 2, poolShape(pool));
     expect(new Set(plan.map((e) => e.format_id))).toEqual(new Set([GOLDEN_FORMAT, OPEN]));

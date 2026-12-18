@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { ObservationError, playerChannel, stripServerLines } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ObservationError, playerChannel, stripServerLines } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { A2Channel, A2ChannelError, ProtocolReader } from "../src/index.ts";
 import { battle } from "./frames.ts";
@@ -13,7 +13,7 @@ const GOLDEN = (player: Player): string[] =>
     JSON.parse(
       readFileSync(
         fileURLToPath(
-          new URL(`../../../fixtures/showdown/gen9championsvgc2026regmc/channels/${player}.json`, import.meta.url),
+          new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/channels/${player}.json`, import.meta.url),
         ),
         "utf8",
       ),

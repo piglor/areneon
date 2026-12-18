@@ -132,8 +132,9 @@ WARM_START = {"battle": "b" * 64}
 #: The update index the learner is set to, so the value warm-up is over, as in the lineage run at
 #: generation 300 (``Learner.generation`` is the learner's own counter).
 PRODUCTION_GENERATION = 300
-#: The ``--learner-micro-batch`` of the lineage run.
-MICRO_BATCH = 64
+#: The ``--learner-micro-batch`` of a production run: the whole minibatch in one chunk. On an L4
+#: (24 GB) it trained 1.9 times as fast as 64 with an update equal to 64's (policy KL 6e-8).
+MICRO_BATCH = 256
 #: The teacher examples' policy id: a scripted-teacher shape (``<name>@<version>``).
 TEACHER_POLICY = "random-play-corpus@v1"
 #: Phases of the split, in the order they are reported; ``other`` is what the rest of the step took
