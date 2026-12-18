@@ -147,14 +147,27 @@ interface Mon {
 
 function readSide(request: JsonObject): Mon[] {
   const side = object(request.side, "request.side", SIDE_KEYS);
-  return array(side.pokemon, "side.pokemon").map((raw, i) => {
+  const team = array(side.pokemon, "side.pokemon").map((raw, i) => {
     const mon = object(raw, `side.pokemon[${i}]`, POKEMON_KEYS);
+    if (mon.commanding !== undefined && typeof mon.commanding !== "boolean") {
+      throw new EnumerationError(`side.pokemon[${i}].commanding must be a boolean`);
+    }
     return {
       reviving: mon.reviving === true,
       fainted: typeof mon.condition === "string" && mon.condition.endsWith(" fnt"),
       commanding: mon.commanding === true,
     };
   });
+  // Commander (sim/abilities: a Pokémon commands its active ally): only an active Pokémon commands,
+  // and an ally that is commanded cannot itself command. Anything else is not a request this
+  // enumerator understands.
+  if (team.some((m, i) => m.commanding && i >= ACTIVE_SLOTS)) {
+    throw new EnumerationError("a commanding Pokémon outside the active slots");
+  }
+  if (team.slice(0, ACTIVE_SLOTS).filter((m) => m.commanding).length > 1) {
+    throw new EnumerationError("more than one commanding Pokémon on the same side");
+  }
+  return team;
 }
 
 /** Bench slots (1-based, ascending) that can be switched in. */
