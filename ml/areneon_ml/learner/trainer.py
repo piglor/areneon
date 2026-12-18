@@ -321,9 +321,9 @@ class Learner:
         self.micro_batch = micro_batch
         #: Operational (not a config field): decisions per forward pass of the no-gradient scoring
         #: passes (frozen, anchor, uniform, teacher), independent of the micro-batch. ``None``
-        #: keeps ``_pass_size`` (the minibatch or micro-batch). Each row's output does not depend
-        #: on its neighbours on a CPU; a GPU kernel may differ at rounding level for another
-        #: batch size, so a run that must stay bit-identical to an earlier one leaves it unset.
+        #: keeps ``_pass_size`` (the minibatch or micro-batch). Another batch size changes a row's
+        #: output at float rounding (on a CPU and on a GPU), so a run that must stay bit-identical
+        #: to an earlier one leaves it unset.
         self.score_batch = score_batch
         if set(networks) != set(ROLES):
             raise LearnerError(f"one network per role is needed: {sorted(ROLES)}")

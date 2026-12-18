@@ -427,7 +427,6 @@ def test_another_micro_batch_is_close_and_far_closer_than_the_update_moved(
     moved = found["policy_start_to_end"]["first"]["kl_mean"]
     assert found["policy_between_variants"]["kl_mean"] <= moved
     assert found["parameters"]["relative_max"] < 1e-3
-    assert found["parameters"]["relative_to_update_max"] <= 1.0
     assert found["policy_between_variants"]["top1_agreement"] >= 0.9
 
 

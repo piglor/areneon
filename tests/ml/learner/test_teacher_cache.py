@@ -2,8 +2,8 @@
 no-gradient scoring passes may run in batches of their own size.
 
 The cache changes the time a fetch takes and never a value: the steps of any draw are the bytes
-the uncached path gives. The scoring batch is operational and off by default; on a CPU a row's
-output does not depend on how many rows ran with it."""
+the uncached path gives. The scoring batch is operational and off by default; another batch size
+changes a row's output at float rounding only."""
 
 from __future__ import annotations
 
@@ -29,6 +29,9 @@ from tests.ml.model.support import game
 
 CPU = torch.device("cpu")
 TEACHER_ID = "damage-aware@v3"
+#: Another batch size is not bit-equal even on a CPU (the matrix kernels sum in another order): the
+#: difference measured is of float32 rounding, far below what a decision or a gradient resolves.
+ROUNDING = 1e-5
 
 
 def encoders() -> dict[str, Encoder]:
@@ -327,7 +330,7 @@ def test_the_scoring_batch_is_validated_and_is_the_pass_size() -> None:
     assert Learner(tiny_config(), networks(tiny_config()), CPU, micro_batch=4)._pass_size() == 4
 
 
-def test_every_rows_frozen_score_is_the_same_in_any_batch_size() -> None:
+def test_every_rows_frozen_score_is_the_same_to_rounding_in_any_batch_size() -> None:
     small = Learner(tiny_config(), networks(tiny_config()), CPU, micro_batch=3)
     large = Learner(tiny_config(), networks(tiny_config()), CPU, micro_batch=3, score_batch=1000)
     steps = battle_steps(small)
@@ -335,11 +338,11 @@ def test_every_rows_frozen_score_is_the_same_in_any_batch_size() -> None:
     for role in ROLES:
         mine = [s for t in trajs(small.config) if t.role == role for s in t.steps]
         a, b = small._score(role, mine), large._score(role, mine)
-        assert torch.equal(a[0], b[0])
-        assert torch.equal(a[1], b[1])
+        assert torch.allclose(a[0], b[0], rtol=0, atol=ROUNDING)
+        assert torch.allclose(a[1], b[1], rtol=0, atol=ROUNDING)
 
 
-def test_every_rows_anchor_score_is_the_same_in_any_batch_size() -> None:
+def test_every_rows_anchor_score_is_the_same_to_rounding_in_any_batch_size() -> None:
     small = Learner(anchored(), networks(anchored()), CPU, other_anchors(), micro_batch=3)
     large = Learner(
         anchored(), networks(anchored()), CPU, other_anchors(), micro_batch=3, score_batch=1000
@@ -349,11 +352,18 @@ def test_every_rows_anchor_score_is_the_same_in_any_batch_size() -> None:
     b = large._anchor_scores("battle", steps)
     assert len(a) == len(b)
     for x, y in zip(a, b, strict=True):
-        assert torch.equal(x, y)
+        assert torch.allclose(x, y, rtol=0, atol=ROUNDING)
 
 
-def test_the_teacher_cross_entropy_is_the_same_in_any_batch_size(tmp_path: Path) -> None:
+def test_the_teacher_cross_entropy_is_the_same_to_rounding_in_any_batch_size(
+    tmp_path: Path,
+) -> None:
     steps = opened(tmp_path).fetch(range(40))
     small = Learner(tiny_config(), networks(tiny_config()), CPU, micro_batch=3)
     large = Learner(tiny_config(), networks(tiny_config()), CPU, micro_batch=3, score_batch=1000)
-    assert small._imitation_eval(steps) == large._imitation_eval(steps)
+    (ce_small, hits_small), (ce_large, hits_large) = (
+        small._imitation_eval(steps),
+        large._imitation_eval(steps),
+    )
+    assert ce_small == pytest.approx(ce_large, abs=ROUNDING)
+    assert hits_small == hits_large

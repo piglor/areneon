@@ -892,8 +892,8 @@ of the teacher manifest's JCS bytes (the same hash a clone config names); `coef_
   one-time build in its warm-up iteration, so keep `--warmup` at 1 or more.
 - **Scoring batch (operational, off by default):** `Learner(score_batch=N)` runs the no-gradient
   passes (frozen, anchor, uniform and teacher scoring) in forward passes of N decisions whatever the
-  micro-batch. On a CPU a row's output does not depend on its neighbours (a test compares them);
-  on a GPU a kernel may round differently for another batch size, so a run that must stay
+  micro-batch. Another batch size is not bit-equal even on a CPU (rows differ at float32 rounding,
+  a test bounds it at 1e-5); on a GPU a kernel may round differently too, so a run that must stay
   bit-identical to an earlier one leaves it unset. No command line or run config sets it; the
   benchmark takes `--score-batch`.
   `python -m scripts.learner_production_benchmark --equivalence 64,256:1024` runs one update under
