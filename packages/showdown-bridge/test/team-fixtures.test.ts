@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
-import { TEAMS_DIR, teamFixtureFiles, teamFixtureManifest } from "../src/golden.ts";
+import { syntheticFixtureHashes, syntheticTeam, TEAMS_DIR, teamFixtureFiles, teamFixtureManifest } from "../src/golden.ts";
+import { loadEngine } from "../src/index.ts";
 import { TeamFixturesError, teamFixtures } from "../src/team-fixtures.ts";
 
 describe("teamFixtures", () => {
@@ -17,6 +18,13 @@ describe("teamFixtures", () => {
     expect(live.manifest()).toEqual(teamFixtureManifest());
     expect(live.paste("legal-synthetic.txt")).toBe(readFileSync(join(TEAMS_DIR, "legal-synthetic.txt"), "utf8"));
     expect(live.datasetDir("fixtures-v1")).toBe(join(TEAMS_DIR, "datasets", "fixtures-v1"));
+  });
+
+  it("hashes the synthetic teams there are for the golden team it is given, as the live reader does", () => {
+    const engine = loadEngine();
+    const golden = syntheticTeam();
+    expect(live.syntheticHashes(engine, golden)).toEqual(syntheticFixtureHashes(engine, golden));
+    expect(live.syntheticHashes(engine, golden).size).toBeGreaterThan(live.files().length);
   });
 
   it("reads the format it is given, from the root it is given", () => {
@@ -81,5 +89,21 @@ describe("the tests that read team fixtures", () => {
     expect(liveTeamReads("const m = teamFixtureManifest();")).toEqual(["a live manifest reader"]);
     expect(liveTeamReads("const d = 'fixtures/teams/x';")).toEqual(["a team fixtures path"]);
     expect(liveTeamReads("// TEAMS_DIR is not read here\nconst t = teamFixtures(ACTIVE_FORMAT);")).toEqual([]);
+  });
+});
+
+// The tests that take the hashes of the synthetic teams from the helper, with the golden team named at the call site.
+const MOVED_HASHES = [
+  "candidate-features-2-transport", "candidate-features-outcome-transport", "candidate-features-transport", "chunked-file", "episode",
+  "hypothetical-preview", "jcs-fast", "observation", "own-team-stats", "policy-actor", "policy-worker.python", "private-records",
+  "private-training-loader", "spool-fast", "team-sheet-binding", "training-loader-routed", "training-loader", "verify-once",
+].map((name) => join(TEST_DIR, `${name}.test.ts`));
+
+describe("the tests that need the hashes of the synthetic teams", () => {
+  it("take them from the helper, and read no live reader", () => {
+    for (const file of MOVED_HASHES) {
+      const source = readFileSync(file, "utf8");
+      expect([file, /\bsyntheticFixtureHashes\b/.test(source), /\.syntheticHashes\(/.test(source)]).toEqual([file, false, true]);
+    }
   });
 });
