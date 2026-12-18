@@ -269,16 +269,42 @@ impl<'a> Reducer<'a> {
             }
             None => None,
         };
-        let mut own = Side::new(player);
-        let opponent = Side::new(if seat == 0 { "p2" } else { "p1" });
+        let mut reducer = Reducer {
+            vocab,
+            state: State::new(player),
+            sides: [
+                Side::new(player),
+                Side::new(if seat == 0 { "p2" } else { "p1" }),
+            ],
+            history,
+            preview_own: 0,
+            shown: [[None; POSITIONS]; 2],
+            disguise: [[None; POSITIONS]; 2],
+            pairs: FixedVec::new(),
+            next_pair: 0,
+            team: FixedVec::new(),
+            actions: 0,
+            actor: None,
+            stalling: None,
+            stalling_move: Id::new(),
+            stalling_side: 0,
+            guards: FixedVec::new(),
+        };
+        // Filled in place: a `Side` is about a hundred kilobytes, and a local of its own (built, filled, then moved into the
+        // reducer) is a copy more on the caller's stack at every build.
+        let [own, _] = &mut reducer.sides;
         for set in team {
             let mon = Self::own_mon(vocab, set)?;
             push(&mut own.roster, Field::Roster, mon)?;
         }
-        let mut refs: FixedVec<TeamRef, ROSTER> = FixedVec::new();
         for set in team {
-            push(&mut refs, Field::Roster, Self::team_ref(vocab, set)?)?;
+            push(
+                &mut reducer.team,
+                Field::Roster,
+                Self::team_ref(vocab, set)?,
+            )?;
         }
+        let [own, _] = &reducer.sides;
         let roster = own.roster.as_slice();
         for (at, mon) in roster.iter().enumerate() {
             if roster
@@ -292,24 +318,7 @@ impl<'a> Reducer<'a> {
                 );
             }
         }
-        Ok(Reducer {
-            vocab,
-            state: State::new(player),
-            sides: [own, opponent],
-            history,
-            preview_own: 0,
-            shown: [[None; POSITIONS]; 2],
-            disguise: [[None; POSITIONS]; 2],
-            pairs: FixedVec::new(),
-            next_pair: 0,
-            team: refs,
-            actions: 0,
-            actor: None,
-            stalling: None,
-            stalling_move: Id::new(),
-            stalling_side: 0,
-            guards: FixedVec::new(),
-        })
+        Ok(reducer)
     }
 
     /// What `_check_own_sheet` compares a sheet with: the given set as ids.
@@ -2721,6 +2730,24 @@ mod tests {
     use crate::history::{HistoryData, StallCounter};
     use crate::reducer::request::ReqMove;
 
+    /// The reducer is a fixed-capacity value that every caller holds, and a debug build holds several copies of it at once (the
+    /// build, the `Result` it is returned in, a move into a box); the bounds keep one copy a fraction of a 2 MB thread stack,
+    /// so a capacity raised without a thought for them fails here, not as a stack overflow in a worker.
+    #[test]
+    fn the_reducer_and_its_parts_stay_small_enough_for_a_thread_stack() {
+        use core::mem::size_of;
+        let sizes = format!(
+            "mon {} side {} reducer {}",
+            size_of::<Mon>(),
+            size_of::<Side>(),
+            size_of::<Reducer<'static>>()
+        );
+        assert!(size_of::<Mon>() <= 8 * 1024, "{sizes}");
+        assert!(size_of::<Side>() <= 128 * 1024, "{sizes}");
+        assert!(size_of::<Reducer<'static>>() <= 384 * 1024, "{sizes}");
+    }
+    use crate::reducer::state::PP;
+
     /// A reducer is a fixed-capacity value of hundreds of kilobytes: the tests run on a stack that holds it.
     fn big(body: impl FnOnce() + Send + 'static) {
         std::thread::Builder::new()
@@ -2741,6 +2768,19 @@ mod tests {
         (1..=count)
             .map(|n| &*Box::leak(format!("{prefix}{n:02}").into_boxed_str()))
             .collect()
+    }
+
+    /// `count` distinct moves the test vocabulary knows (a request naming another is refused as vocabulary before any capacity).
+    fn known_moves(count: usize) -> Vec<&'static str> {
+        let mut ids = numbered("m", 30);
+        ids.extend(numbered("qg", 10));
+        assert!(
+            count <= ids.len(),
+            "the test vocabulary knows {} moves",
+            ids.len()
+        );
+        ids.truncate(count);
+        ids
     }
 
     const HISTORY: HistoryData<'static> = HistoryData {
@@ -2989,7 +3029,7 @@ mod tests {
     fn a_request_larger_than_a_slot_refuses_as_an_overflow() {
         big(|| {
             let v = vocab(true, false);
-            let move_ids = numbered("m", 17);
+            let move_ids = known_moves(PP + 1);
             let rows: Vec<ReqMove<'_>> = move_ids
                 .iter()
                 .map(|id| ReqMove {
@@ -3004,7 +3044,7 @@ mod tests {
                 let mut reducer = start(&v);
                 reducer.feed_request("|request|{}", Ok(input))
             };
-            // move PP of one Pokemon (16)
+            // move PP of one Pokemon (PP)
             let entries = [entry(&[], &[])];
             let active = [ReqActive::Entry {
                 extra: &[],
@@ -3017,7 +3057,7 @@ mod tests {
             ));
             let ok = [ReqActive::Entry {
                 extra: &[],
-                moves: &rows[..16],
+                moves: &rows[..PP],
                 mega: true,
             }];
             assert!(run(&request_for(&entries, &ok)).is_ok());
@@ -3038,6 +3078,61 @@ mod tests {
             assert!(matches!(
                 run(&request_for(&entries, &[])),
                 Err(Fail::Cap(Field::Roster))
+            ));
+        });
+    }
+
+    #[test]
+    fn the_pp_of_every_move_a_copying_pokemon_listed_is_kept_and_written() {
+        big(|| {
+            let v = vocab(true, false);
+            let move_ids = known_moves(PP);
+            let entries = [entry(&[], &[])];
+            let mut reducer = start(&v);
+            // A Ditto that copied a new foe each time lists four new moves in each request.
+            for group in move_ids.chunks(4) {
+                let rows: Vec<ReqMove<'_>> = group
+                    .iter()
+                    .map(|id| ReqMove {
+                        object: true,
+                        extra: &[],
+                        id: Some(id),
+                        pp: Some(5),
+                        maxpp_numeric: true,
+                    })
+                    .collect();
+                let active = [ReqActive::Entry {
+                    extra: &[],
+                    moves: &rows,
+                    mega: false,
+                }];
+                reducer
+                    .feed_request("|request|{}", Ok(&request_for(&entries, &active)))
+                    .unwrap();
+            }
+            let mut text = String::new();
+            let mut writer = JsonWriter::new(&mut text);
+            reducer.write_state(&mut writer).unwrap();
+            // The keys are sorted, so the first listed move opens the entries of the Pokemon the requests named.
+            let (_, after_first) = text.split_once("\"m01\":5").unwrap();
+            let (rest, _) = after_first.split_once('}').unwrap();
+            assert_eq!(rest.matches(":5").count() + 1, PP);
+            // The next new move is a refusal, not a truncation.
+            let one = [ReqMove {
+                object: true,
+                extra: &[],
+                id: Some("tackle"),
+                pp: Some(5),
+                maxpp_numeric: true,
+            }];
+            let active = [ReqActive::Entry {
+                extra: &[],
+                moves: &one,
+                mega: false,
+            }];
+            assert!(matches!(
+                reducer.feed_request("|request|{}", Ok(&request_for(&entries, &active))),
+                Err(Fail::Cap(Field::Pp))
             ));
         });
     }
