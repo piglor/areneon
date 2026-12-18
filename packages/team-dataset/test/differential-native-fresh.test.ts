@@ -16,7 +16,7 @@ import { PoolSpecError } from "../src/native-engine-arm-cli.ts";
 const FORMAT = ACTIVE_FORMAT;
 const engine = loadEngine();
 const backend = { backend_commit: "c".repeat(40), backend_format: 1 };
-const FIXTURES = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
+const FIXTURES = new URL(`../../../fixtures/teams/${ACTIVE_FORMAT}/datasets/fixtures-v1/`, import.meta.url).pathname;
 const POOL = "9".repeat(64);
 
 describe("the feature sets of a fresh corpus", () => {

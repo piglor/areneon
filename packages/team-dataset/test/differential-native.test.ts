@@ -202,7 +202,7 @@ describe("6. the harness around a stand-in process (always runs: the stand-in an
       expect(() => refusedBuild(new TypeError("a defect"))).toThrow(TypeError);
       const ledger = nativeLedger(fake, [run, swept]);
       expect(ledger.entities.some((e) => e.admitted)).toBe(false);
-      const dir = new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url).pathname;
+      const dir = new URL(`../../../fixtures/teams/${ACTIVE_FORMAT}/datasets/fixtures-v1/`, import.meta.url).pathname;
       const pool = datasetPoolDetail(engine, { format_id: FORMAT, team_dataset: { path: dir, dataset_hash: datasetHash(readDataset(dir, loadFixtureInputs(engine, FORMAT, dir))) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
       const battle = await freshBattle(fake, pool, 0, 30);
       expect(battle.provenance).toBe("fresh");

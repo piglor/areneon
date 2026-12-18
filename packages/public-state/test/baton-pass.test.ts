@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fixtures, fullDex, loadInterpreter } from "./support.ts";
+import { FORMAT, fixtures, fullDex, loadInterpreter } from "./support.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -143,7 +143,7 @@ describe("a Baton Pass or Shed Tail switch", () => {
 
   it("the table of an unknown format is null", () => {
     expect(volatileCopyDex("gen9nothing")).toBeNull();
-    expect(volatileCopyDex("gen9championsvgc2026regmc")?.shed_tail_copies).toEqual(["substitute"]);
+    expect(volatileCopyDex(FORMAT)?.shed_tail_copies).toEqual(["substitute"]);
   });
 
   it("the committed baton-pass battle passes a Substitute on", () => {

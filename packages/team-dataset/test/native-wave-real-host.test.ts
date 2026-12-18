@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type GamePlan, loadEngine, type PokemonSet } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, type GamePlan, loadEngine, type PokemonSet } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { WaveHostError, type WaveEvent } from "../src/native-wave-host.ts";
 import { processWaveHost } from "../src/native-wave-process.ts";
@@ -40,7 +40,7 @@ describe.skipIf(!available)("the real wave host process", () => {
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "wave-host-"));
     const engine = loadEngine();
-    const teams = ["legal-synthetic.txt", "legal-opponent.txt"].map((file) => engine.sim.Teams.import(readFileSync(root(`fixtures/teams/gen9championsvgc2026regmc/${file}`), "utf8")) as PokemonSet[]);
+    const teams = ["legal-synthetic.txt", "legal-opponent.txt"].map((file) => engine.sim.Teams.import(readFileSync(root(`fixtures/teams/${ACTIVE_FORMAT}/${file}`), "utf8")) as PokemonSet[]);
     const plan: GamePlan[] = Array.from({ length: GAMES }, (_, game) => ({ game, seed: `sodium,${String(game + 1).padStart(32, "0")}`, teams: { p1: game % 2, p2: (game + 1) % 2 }, opponent: "self", policy_seat: "both", baseline_seed: 0 }));
     request = buildWaveRequest({
       engine,

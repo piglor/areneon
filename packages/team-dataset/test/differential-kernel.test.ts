@@ -10,7 +10,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, admissionLines, type Backend, freshSeed, MIN_FRESH_ITEMS, readAdmissionLines, readBackendAdmission } from "@areneon/differential";
-import { abstained, goldenTeamVocabulary, KernelAbstain, loadEngine, loadKernelEffects, type MechanicsResult, type ParsedMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, abstained, goldenTeamVocabulary, KernelAbstain, loadEngine, loadKernelEffects, type MechanicsResult, type ParsedMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { COMMITTED_CORPORA } from "../src/differential-mechanics.ts";
 import { freshBattle, importsKernel, interactionSweep, kernelSpecs, targetedSpecs, KERNEL_ADMISSION_HASH, KERNEL_INPUTS, KERNEL_KIND, KERNEL_LEDGER, kernelExportNames, type KernelHarness, kernelFresh, kernelHarness, kernelLedger, kernelRegression, poolHash } from "../src/differential-kernel.ts";
@@ -60,11 +60,11 @@ describe("1b. the targeted corpus and the interaction sweep: fully equal or abst
   }, 300_000);
 
   it("the interaction sweep is derived from the record and the engine's data, and a sample of it is fully equal or abstained", () => {
-    const sweep = interactionSweep(engine, "gen9championsvgc2026regmc");
+    const sweep = interactionSweep(engine, ACTIVE_FORMAT);
     expect(sweep.length).toBeGreaterThan(10_000);
     expect(new Set(sweep.map((s) => s.id)).size).toBe(sweep.length);
     // Every ability, item and condition of the record appears; the unusual moves are there (Body Press, Foul Play, Psyshock).
-    const effects = loadKernelEffects("gen9championsvgc2026regmc", engine.commit);
+    const effects = loadKernelEffects(ACTIVE_FORMAT, engine.commit);
     // An ability only a battle-only forme holds (a Mega's) has no holder a set can name: it cannot be swept.
     const holdable = new Set(goldenTeamVocabulary().roster.filter((r) => r.required_item === undefined).flatMap((r) => r.abilities));
     for (const id of Object.keys(effects.abilities)) if (holdable.has(id)) expect(sweep.some((s) => s.id.includes(`:${id}:`)), id).toBe(true);
@@ -123,10 +123,10 @@ describe("2. negative controls", () => {
 });
 
 describe("3. the ledger", () => {
-  const datasetDir = fileURLToPath(new URL("../../../fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1/", import.meta.url));
+  const datasetDir = fileURLToPath(new URL(`../../../fixtures/teams/${ACTIVE_FORMAT}/datasets/fixtures-v1/`, import.meta.url));
   it("a small fresh corpus, drawn by the kernel version's own seed, builds a ledger that admits nothing below the minimum size", async () => {
-    const dataset = readDataset(datasetDir, loadFixtureInputs(engine, "gen9championsvgc2026regmc", datasetDir));
-    const pool = datasetPoolDetail(engine, { format_id: "gen9championsvgc2026regmc", team_dataset: { path: datasetDir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
+    const dataset = readDataset(datasetDir, loadFixtureInputs(engine, ACTIVE_FORMAT, datasetDir));
+    const pool = datasetPoolDetail(engine, { format_id: ACTIVE_FORMAT, team_dataset: { path: datasetDir, dataset_hash: datasetHash(dataset) }, generation: { excluded_abilities: ["Illusion"] } } as never).pool;
     const battle = await freshBattle(h, pool, 0);
     expect(battle.channels.p1.lines.length).toBeGreaterThan(0);
     const fresh = await kernelFresh(h, pool, 400, 3);
@@ -174,7 +174,7 @@ describe("3. the ledger", () => {
       "packages/showdown-bridge/src/mechanics-result.ts",
       "packages/showdown-bridge/src/canonical-json.ts",
       "config/mechanics/gen9championsvgc2026regmc.json",
-      "fixtures/showdown/gen9championsvgc2026regmc/mechanics-inventory.json",
+      `fixtures/showdown/${ACTIVE_FORMAT}/mechanics-inventory.json`,
       "config/backends/gen9championsvgc2026regmc.damage-kernel.effects.27c735b6.json",
     ]) {
       expect(KERNEL_INPUTS).toContain(path);

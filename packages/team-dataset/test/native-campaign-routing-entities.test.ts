@@ -2,11 +2,11 @@
 // abilities, on the committed golden table; the composition root joins the bridge's table with the core's `routingEntities`.
 import { readFileSync } from "node:fs";
 import { routingEntities } from "@areneon/differential/battle";
-import { exportFormTable, GOLDEN_FORMAT, loadEngine, readFormTable } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, exportFormTable, GOLDEN_FORMAT, loadEngine, readFormTable } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 
 const engine = loadEngine();
-const forms = readFormTable(JSON.parse(readFileSync(new URL("../../../fixtures/showdown/gen9championsvgc2026regmc/form-table.json", import.meta.url), "utf8")), { showdown_commit: engine.commit, format_id: GOLDEN_FORMAT });
+const forms = readFormTable(JSON.parse(readFileSync(new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/form-table.json`, import.meta.url), "utf8")), { showdown_commit: engine.commit, format_id: GOLDEN_FORMAT });
 const team = (species: string, item: string, ability: string, moves: string[] = ["Protect"]) => ({ teams: { p1: [{ name: "", species, item, ability, moves }], p2: [{ name: "", species: "Pikachu", item: "", ability: "Static", moves: ["Protect"] }] } }) as never;
 
 describe("routing entities from the golden form table", () => {

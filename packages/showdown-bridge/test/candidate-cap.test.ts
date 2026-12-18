@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import { GOLDEN_DIR, type RequestFixture, syntheticTeam } from "../src/golden.ts";
 import { ACTIVE_SLOTS } from "../src/choices.ts";
 import { decodeRequest, enumerateCandidates, type JsonObject, loadEngine, loadRulesSnapshot } from "../src/index.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 /** Doubles: a move names at most 3 target locations (`targetsFor`): both foes and the ally, or the ally and self. */
 const TARGETS = 3;
@@ -123,7 +124,7 @@ describe("candidate count bound N_max", () => {
   });
 
   it("reads the Reg M-C values the ADR derived from the engine", () => {
-    const bound = bounds.find((b) => b.format === "gen9championsvgc2026regmc") as Bound;
+    const bound = bounds.find((b) => b.format === ACTIVE_FORMAT) as Bound;
     expect(bound.preview).toEqual({ n: 6, k: 4, count: 360 });
     expect(bound.battle).toMatchObject({ moves: 4, bench: 2, flags: { canMegaEvo: "mega" }, slot: 26, upper: 676 });
   });

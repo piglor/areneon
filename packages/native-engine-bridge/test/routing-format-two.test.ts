@@ -2,7 +2,7 @@
 // it to Showdown, an experiment arm at the provisional tier stops native play at its first difference, and the run counts what the
 // pairs left exposed.
 import { readFileSync } from "node:fs";
-import { GOLDEN_FORMAT, PINNED_SHOWDOWN_COMMIT, readFormTable } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, GOLDEN_FORMAT, PINNED_SHOWDOWN_COMMIT, readFormTable } from "@areneon/showdown-bridge";
 import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendEvents, readRoutingForm, type RoutingPolicy, routingForm, routingView } from "@areneon/differential";
 import { routingEntities, teamEntities } from "@areneon/differential/battle";
@@ -170,7 +170,7 @@ describe("a Mega forme's entities are routed on (the Shadow Tag gap), against th
   // taken out by hand so the gap holds whichever ledger is committed: Mega Gengar's species admitted and only its ability not,
   // so the refusal below is for the ability alone.
   const root = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
-  const forms = readFormTable(JSON.parse(readFileSync(root("fixtures/showdown/gen9championsvgc2026regmc/form-table.json"), "utf8")), { showdown_commit: PINNED_SHOWDOWN_COMMIT, format_id: GOLDEN_FORMAT });
+  const forms = readFormTable(JSON.parse(readFileSync(root(`fixtures/showdown/${ACTIVE_FORMAT}/form-table.json`), "utf8")), { showdown_commit: PINNED_SHOWDOWN_COMMIT, format_id: GOLDEN_FORMAT });
   const committed = routingView(readRoutingForm(readFileSync(root("config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl"), "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT }));
   const view = { ...committed, admitted: new Set([...committed.admitted].filter((id) => id !== "ability:shadowtag")) };
   const team = (item: string) => ({ teams: { p1: [{ name: "", species: "Gengar", item, ability: "Cursed Body", moves: ["Protect", "Shadow Ball"] }], p2: [{ name: "", species: "Pikachu", item: "", ability: "Static", moves: ["Protect"] }] } }) as never;
