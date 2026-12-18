@@ -130,6 +130,22 @@ def test_a_max_turns_that_is_not_a_positive_whole_number_is_refused(bad: Any) ->
         wh.parse_request(json.dumps(document))
 
 
+def test_an_open_entry_is_parsed_and_the_python_host_refuses_to_play_it() -> None:
+    document = copy.deepcopy(EXAMPLE)
+    assert not any(entry.open for entry in wh.parse_request(json.dumps(document)).entries)
+    document["entries"][0]["regime"] = "open"
+    with pytest.raises(wh.WaveRequestError, match="closed-sheet entries only"):
+        wh.parse_request(json.dumps(document))
+
+
+@pytest.mark.parametrize("bad", ["closed", "", 1, None])
+def test_an_entry_regime_is_open_or_absent(bad: Any) -> None:
+    document = copy.deepcopy(EXAMPLE)
+    document["entries"][0]["regime"] = bad
+    with pytest.raises(wh.WaveRequestError, match="regime is open"):
+        wh.parse_request(json.dumps(document))
+
+
 def mutate(path: str, value: Any) -> str:
     document = copy.deepcopy(EXAMPLE)
     target: Any = document

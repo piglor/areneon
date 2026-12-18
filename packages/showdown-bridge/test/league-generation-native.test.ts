@@ -119,15 +119,48 @@ describe("the native play seam", () => {
     expect(existsSync(join(dir, "dead", "episodes"))).toBe(false);
   }, 300_000);
 
-  it("refuses sheets, labels and sheet_regimes with the seam (candidate features are played: test/native-features.test.ts)", async () => {
+  it("refuses sheets and labels with the seam (candidate features are played: test/native-features.test.ts)", async () => {
     const native = { route: () => new Set<number>(), play: nativePlay, writers: 1 };
     const base = { routed_policy_id: ROUTED, native };
     await expect(playEntries(opts("s", { ...base, sheet: {} as never }))).rejects.toThrow(/sheets or labels/);
     await expect(playEntries(opts("l", { ...base, labels: {} as never }))).rejects.toThrow(/sheets or labels/);
-    // A valid sheet_regimes config, so checkRegimes passes and the seam's own refusal is the one reached.
-    const regimes = readTrainingRunConfig({ ...(sample("tiny") as object), sheet_regimes: { open_format: "gen9championsvgc2026regmcbo3", closed_share_ppm: 500_000, open_only_generations: 1, closed_sheet_source: "revealed-only/1" } });
-    await expect(playEntries(opts("r", { ...base, config: regimes }))).rejects.toThrow(/sheet_regimes/);
   });
+
+  it("plays a sheet_regimes generation's games natively, each under its own format's manifest", async () => {
+    const OPEN = "gen9championsvgc2026regmcbo3";
+    const regimes = readTrainingRunConfig({ ...(sample("tiny") as object), sheet_regimes: { open_format: OPEN, closed_share_ppm: 500_000, open_only_generations: 1, closed_sheet_source: "revealed-only/1" } });
+    const plan = planGeneration(regimes, 2, poolShape(pool));
+    expect(new Set(plan.map((e) => e.format_id))).toEqual(new Set([GOLDEN_FORMAT, OPEN]));
+    async function* byFormat(entries: readonly GamePlan[]): AsyncGenerator<NativeGameRecord> {
+      for (const entry of entries) {
+        const record = await runBattle({ engine, formatId: entry.format_id as string, seed: entry.seed, teams: { p1: pool.teams[entry.teams.p1] as never, p2: pool.teams[entry.teams.p2] as never }, actors: { p1: firstLegal, p2: firstLegal }, maxTurns: regimes.generation.max_turns });
+        yield {
+          plan_index: entry.game,
+          seed: record.seed,
+          attempt: 1,
+          ledger_hash: "0".repeat(64),
+          team_indices: { p1: entry.teams.p1, p2: entry.teams.p2 },
+          channels: structuredClone(record.channels),
+          team_hashes: { ...record.team_hashes },
+          request_hashes: { p1: record.requests.p1.map((r) => r.request_hash), p2: record.requests.p2.map((r) => r.request_hash) },
+          choices: structuredClone(record.choices),
+          decisions: [],
+          winner: record.winner,
+          turns: record.turns,
+        };
+      }
+    }
+    const all = new Set(plan.map((e) => e.game));
+    const played = await playEntries(opts("regimes", { config: regimes, generation: 2, routed_policy_id: ROUTED, native: { route: () => all, play: byFormat, writers: 1 } }));
+    expect(played.map((e) => e.row.engine)).toEqual(played.map(() => "native"));
+    for (const entry of played) {
+      const format = plan[entry.game]?.format_id;
+      for (const ref of entry.stored ?? []) {
+        const episode = JSON.parse(readFileSync(join(dir, "regimes", "episodes", `${ref.hash}.json`), "utf8")) as { manifest: { format_id: string } };
+        expect(episode.manifest.format_id).toBe(format);
+      }
+    }
+  }, 300_000);
 
   it("refuses an unknown or repeated game from the backend", async () => {
     const plan = planGeneration(config, 1, poolShape(pool));

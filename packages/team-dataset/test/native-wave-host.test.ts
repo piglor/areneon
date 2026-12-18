@@ -179,6 +179,24 @@ describe("waveBackend", () => {
   });
 });
 
+describe("a run with sheet_regimes", () => {
+  it("sends the entries of the open format as open entries, and every other entry as closed", async () => {
+    const plan = entries(3).map((entry, i) => ({ ...entry, format_id: i === 1 ? "open" : "closed" }) as GamePlan);
+    const sent: (string | undefined)[][] = [];
+    const host = (): WaveHost =>
+      scriptedHost((request) => {
+        sent.push(request.entries.map((e) => e.regime));
+        return [...request.entries.map((e) => record(plan.find((p) => p.game === e.game) as GamePlan)), done(request.entries.length)];
+      });
+    const { items } = await collect(host(), plan, { open_format: "open" });
+    expect(items.map((item) => item.plan_index)).toEqual(plan.map((entry) => entry.game));
+    expect(sent).toEqual([[undefined, "open", undefined]]);
+    // without the run's open format no entry is open, whatever format it names: the request is what it always was
+    await collect(host(), plan);
+    expect(sent[1]).toEqual([undefined, undefined, undefined]);
+  });
+});
+
 describe("parseWaveEvent", () => {
   it("passes the four kinds of line", () => {
     const sample = { kind: "sample", dt_ms: 1, live: 2, slots: 3, busy: true };
