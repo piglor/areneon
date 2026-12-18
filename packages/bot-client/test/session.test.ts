@@ -1,4 +1,4 @@
-import { continueChannel, EnumeratorDefectError, loadEngine, loadRulesSnapshot, UnsupportedFormatError } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, continueChannel, EnumeratorDefectError, loadEngine, loadRulesSnapshot, UnsupportedFormatError } from "@areneon/showdown-bridge";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   type A2BattleRecord,
@@ -136,7 +136,7 @@ describe("runA2Bot: start", () => {
 
   it("refuses an open-sheet format: the A2 client has no confirmready path for it", async () => {
     const connect = vi.fn();
-    await expect(runA2Bot({ ...base(), format: "gen9championsvgc2026regmcbo3", connect })).rejects.toThrow(/open-sheet format/);
+    await expect(runA2Bot({ ...base(), format: ACTIVE_OPEN_FORMAT, connect })).rejects.toThrow(/open-sheet format/);
     expect(connect).not.toHaveBeenCalled();
   });
 
@@ -1268,7 +1268,7 @@ describe("runA2Bot: a fatal error keeps the records of its battles (#807)", () =
     run.t().push(room("|tie"));
     expect(records).toHaveLength(1);
     // A second battle joins, then the server goes away for good.
-    const second = ">battle-gen9championsvgc2026regmc-2";
+    const second = `>battle-${ACTIVE_FORMAT}-2`;
     run.t().push(`${second}\n|init|battle\n|title|p1 vs. p2`);
     run.t().end(1006);
     await vi.waitFor(() => expect(run.transports).toHaveLength(2));
@@ -1276,7 +1276,7 @@ describe("runA2Bot: a fatal error keeps the records of its battles (#807)", () =
     await expect(run.result).rejects.toThrow(SessionError);
     expect(records).toHaveLength(2);
     expect(records[1]).toMatchObject({
-      room: "battle-gen9championsvgc2026regmc-2",
+      room: `battle-${ACTIVE_FORMAT}-2`,
       player: null,
       channels: [],
       decisions: [],

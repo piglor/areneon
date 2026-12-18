@@ -1,7 +1,7 @@
 // The pinned engine's own internal throw (#1636): the harness types it, so every loop that plays a game (a training generation, a progress
 // evaluation) sees an incident of a known class, never an untyped Error. The throw was reached by battle 172218 (unplayable-case.ts) on upstream
 // Showdown 7244fe8e; the pinned fork refuses the pass that led to it, so the throw is injected here into the engine's omniscient stream.
-import { EngineCrashError, type Engine, loadEngine, playGame, runBattle } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, EngineCrashError, type Engine, loadEngine, playGame, runBattle } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { scripted, UNPLAYABLE_CHOICES, UNPLAYABLE_SEED, UNPLAYABLE_TEAMS } from "./unplayable-case.ts";
 
@@ -34,7 +34,7 @@ const engine: Engine = {
 };
 const options = (over: { p2?: ReturnType<typeof scripted> | (() => never); engine?: Engine } = {}) => ({
   engine: over.engine ?? engine,
-  formatId: "gen9championsvgc2026regmc",
+  formatId: ACTIVE_FORMAT,
   seed: UNPLAYABLE_SEED,
   teams: UNPLAYABLE_TEAMS,
   actors: { p1: scripted(UNPLAYABLE_CHOICES.p1), p2: over.p2 ?? scripted(UNPLAYABLE_CHOICES.p2) },

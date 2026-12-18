@@ -9,10 +9,11 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { checkProjection, type SeatView } from "@areneon/differential/battle";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
-const FORMAT_DIR = join(ROOT, "fixtures/showdown/gen9championsvgc2026regmc");
+const FORMAT_DIR = join(ROOT, `fixtures/showdown/${ACTIVE_FORMAT}`);
 const SPEC = join(ROOT, "config/engine-state/gen9championsvgc2026regmc/battle-state-spec.v2.27c735b6.json");
 const skip = !existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1";
 
@@ -32,7 +33,7 @@ describe.skipIf(skip)("checkProjection against the Python projection", () => {
     const points = JSON.parse(readFileSync(join(FORMAT_DIR, "projection/points.json"), "utf8"));
     const battle = points.battles[0];
     const point = battle.points.find((p: any) => p.decisions.length > 0);
-    const frame = { format_id: "gen9championsvgc2026regmc", state: point.state, channels: { p1: battle.channels.p1.slice(0, point.cut.p1), p2: battle.channels.p2.slice(0, point.cut.p2) }, teams: battle.teams };
+    const frame = { format_id: ACTIVE_FORMAT, state: point.state, channels: { p1: battle.channels.p1.slice(0, point.cut.p1), p2: battle.channels.p2.slice(0, point.cut.p2) }, teams: battle.teams };
     const views = await Promise.all(["p1", "p2"].map(async (seat) => (await ask({ kind: "view", id: `${battle.battle_id}/${point.step}/${seat}`, point: frame, seat })).view));
     reference = { p1: views[0], p2: views[1] };
   });

@@ -6,7 +6,9 @@ import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 
 export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
-export const FORMAT = "gen9championsvgc2026regmc";
+// The active regulation record (`config/regulation/active.json`); read directly because public-state does not depend on showdown-bridge.
+const ACTIVE = JSON.parse(readFileSync(join(ROOT, "config", "regulation", "active.json"), "utf8")) as { format_id: string; open_format_id: string };
+export const FORMAT = ACTIVE.format_id;
 export const FORMAT_DIR = join(ROOT, "fixtures", "showdown", FORMAT);
 export const INTERPRETER = join(ROOT, "packages", "public-state", "src", "interpreter.cjs");
 
@@ -102,7 +104,7 @@ export function fixtures(): Fixture[] {
 }
 
 
-export const OPEN_FORMAT_DIR = join(ROOT, "fixtures", "showdown", "gen9championsvgc2026regmcbo3", "open-regime");
+export const OPEN_FORMAT_DIR = join(ROOT, "fixtures", "showdown", ACTIVE.open_format_id, "open-regime");
 
 /** Every committed open-regime own channel (ADR-027 slice 1's goldens), both seats of each game. */
 export function openFixtures(): Fixture[] {

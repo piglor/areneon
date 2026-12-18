@@ -10,12 +10,13 @@ import { probeMechanics } from "../src/mechanics-probe.ts";
 import { readMechanicsQuery } from "../src/mechanics-query.ts";
 import { readMechanicsResult } from "../src/mechanics-result.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 // ADR-016 slice 5: KO counts. The expected values were counted with Python
 // outside the probe (see the fixture's `source`); the probe's vectors are the
 // hand-worked ones of the damage fixture.
 
-const fixtureUrl = (path: string): URL => new URL(`../../../fixtures/mechanics/gen9championsvgc2026regmc/${path}`, import.meta.url);
+const fixtureUrl = (path: string): URL => new URL(`../../../fixtures/mechanics/${ACTIVE_FORMAT}/${path}`, import.meta.url);
 interface Counts {
   kind: "counts";
   ohko_no_crit: number;
