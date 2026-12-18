@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { actorRule, NoCandidateError } from "../src/actor-rule.ts";
 import { enumerateCandidates } from "../src/choices.ts";
 import { guardActor, type GuardOptions, playGame, PolicyWorkerError, UnsupportedCandidateError } from "../src/evaluation-harness.ts";
-import { GOLDEN_FORMAT, GOLDEN_SEED, syntheticFixtureHashes, syntheticTeam } from "../src/golden.ts";
+import { GOLDEN_FORMAT, GOLDEN_SEED, syntheticTeam } from "../src/golden.ts";
 import { type Actor, type ActorContext, type BattleRecord, loadEngine, type Player, type RequestRecord, runBattle } from "../src/index.ts";
 import { recordedChannel } from "../src/player-channel.ts";
 import { type PolicyActorOptions, policyActor, policyGame, sampleU } from "../src/policy-actor.ts";
@@ -14,10 +14,14 @@ import { type PolicyClient, PolicyReplyError, PolicyWorkerClient } from "../src/
 import { resolveFormat } from "../src/formats.ts";
 import { battleClass, stampTeam, teamHash } from "../src/team-class.ts";
 import { CHECKPOINTS, ENCODER_VERSION, ENGINE_DATA_HASH, MAX_LINE_BYTES } from "./policy-fake.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { teamFixtures } from "../src/team-fixtures.ts";
+
+const teamFx = teamFixtures(ACTIVE_FORMAT);
 
 const FAKE = fileURLToPath(new URL("./fake-policy-worker.ts", import.meta.url));
 const engine = loadEngine();
-const known = syntheticFixtureHashes(engine);
+const known = teamFx.syntheticHashes(engine, syntheticTeam());
 const sets = syntheticTeam();
 const team = stampTeam(sets as PrivateTeamSpec["team"], known);
 const manifest = resolveFormat(engine, GOLDEN_FORMAT).manifest;
