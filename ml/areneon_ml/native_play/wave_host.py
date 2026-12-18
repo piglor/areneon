@@ -46,9 +46,9 @@ from areneon_contracts.contracts import jcs
 from areneon_ml.model.encoder import EncodedQuery, Encoder, Layout, encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
+from areneon_ml.native_play import cuda_sync, rinv, rust_host, setup
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import queries as corpus
-from areneon_ml.native_play import rinv, rust_host, setup
 from areneon_ml.native_play import startup_cache as cache
 from areneon_ml.native_play.arena import ArenaQuerySource
 from areneon_ml.native_play.buckets import DEFAULT_ROWS, Bucket
@@ -630,6 +630,9 @@ def play(
     The last is each damage-aware seat's report (counts, routing, shadow check) by plan index and
     seat, empty when the plan seats none.
     """
+    sync = cuda_sync.set_blocking_sync(torch.device(args.device))  # before any CUDA context
+    if sync is not None and evidence is not None:
+        evidence(sync)
     nets, game = ports.networks_of(args)
     slots = slots_for(len(request.entries), args.slots)
     inference = _TimedInference(

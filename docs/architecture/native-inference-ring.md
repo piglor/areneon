@@ -43,6 +43,7 @@ The service is the parent of every worker. A worker (a) calls `prctl(PR_SET_PDEA
 - **Signals.** SIGTERM and SIGHUP stop the service cleanly (workers reaped, exit 128 + the signal); a signal that arrives while the service is already stopping is ignored, so the stop is never cut short. A SIGKILL, or the parent-death kill, cannot run that, and leaves nothing in `/dev/shm`: the rings are memfds, freed when the last process holding one is gone.
 - **Host usage.** Reload only between generations: a gate blocks answers for its whole duration, even when it starts idle (the first one of a run is the full check). The parent-death signal follows the spawning thread, not the process, so start the service from a thread that lives as long as the run.
 - **Stop.** `stop`, or the end of stdin (the driver exited), stops the service: the rings and eventfds are closed and the workers waited for (terminated after 5 s).
+- **GPU wait.** On a CUDA device the service (and the wave host) sets blocking-sync scheduling on the device's primary context before anything touches CUDA, so it waits on the GPU by sleeping, not spinning; it refuses to start if that cannot be set. The service prints one `cuda_sync` evidence line on stderr; `inference-env.json` is unchanged.
 - Without `--control` the service behaves as before: it serves until its workers exit.
 
 ## Run-lifetime host
