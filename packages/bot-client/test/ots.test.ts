@@ -11,6 +11,7 @@ import {
   userName,
 } from "../src/index.ts";
 import { battle, frameIndex, serverFrame } from "./frames.ts";
+import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 
 // Frames the pinned server sends around a rejection, written from its source:
 // - `/rejectopenteamsheets` (server/chat-commands/core.ts:980-1002) first
@@ -128,7 +129,7 @@ describe("OTS decline (ADR-005 §2)", () => {
 
   it("ignores other rooms and everything before the preview request", () => {
     const { transport, ots, errors } = session();
-    transport.push(`>battle-gen9championsvgc2026regmc-2\n|showteam|p2|x`);
+    transport.push(`>battle-${ACTIVE_FORMAT}-2\n|showteam|p2|x`);
     transport.push(`>${ROOM}\n|error|[Invalid choice] There's nothing to choose`);
     transport.push(rejected(BOT));
     expect(errors).toEqual([]);

@@ -11,6 +11,7 @@ import { type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-
 import { playerChannel } from "../src/player-channel.ts";
 import { exportPaste, importPaste } from "../src/teams.ts";
 import { capture, type Captured, config, corpus, engine, mechanics, snapshot, vocabulary } from "./damage-aware-support.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 // ADR-022 section 4, mitigation 4: the one-clone damage path answers with the same bytes as the per-roll path
 // (33 clones) on every query the project holds: the hand-worked damage fixtures, the KO cases, the calc
@@ -18,8 +19,8 @@ import { capture, type Captured, config, corpus, engine, mechanics, snapshot, vo
 
 const root = new URL("../../../fixtures/", import.meta.url);
 const read = (path: string): any => JSON.parse(readFileSync(new URL(path, root), "utf8"));
-const damage = read("mechanics/gen9championsvgc2026regmc/damage/cases.json") as { cases: { id: string; query: any }[] };
-const ko = read("mechanics/gen9championsvgc2026regmc/ko/cases.json") as { probe_cases: { id: string; base_case: string; defender_hp: number }[] };
+const damage = read(`mechanics/${ACTIVE_FORMAT}/damage/cases.json`) as { cases: { id: string; query: any }[] };
+const ko = read(`mechanics/${ACTIVE_FORMAT}/ko/cases.json`) as { probe_cases: { id: string; base_case: string; defender_hp: number }[] };
 
 /** The result bytes (or the refusal's words) of one path. */
 function answer(path: "one-clone" | "per-roll", context: Partial<MechanicsContext>, query: ParsedMechanicsQuery): string {
@@ -110,7 +111,7 @@ describe("the one-clone path equals the per-roll path", () => {
   }, 60_000);
 
   it("on queries over: each damaging move into the first foe", () => {
-    const dev = readFileSync(new URL("teams/gen9championsvgc2026regmc/datasets/fixtures-v1/teams-dev.jsonl", root), "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { paste: string }).paste);
+    const dev = readFileSync(new URL(`teams/${ACTIVE_FORMAT}/datasets/fixtures-v1/teams-dev.jsonl`, root), "utf8").trim().split("\n").map((l) => (JSON.parse(l) as { paste: string }).paste);
     const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod) as unknown as { moves: { get(name: string): { id: string; category: string } } };
     let queries = 0;
     // ARENEON_PATHS_TEAMS widens the sweep for a one-off check (the committed default of 100 keeps the test short).

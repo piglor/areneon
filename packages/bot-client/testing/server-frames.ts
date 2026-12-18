@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
+  ACTIVE_FORMAT,
   actorRule,
   decodeRequest,
   type Engine,
@@ -19,11 +20,11 @@ import {
 export const FRAMES_DIR = fileURLToPath(new URL("../../../fixtures/bot-client/frames", import.meta.url));
 
 const CORPUS_CASE = fileURLToPath(
-  new URL("../../../fixtures/showdown/gen9championsvgc2026regmc/choices/maybe-trapped.json", import.meta.url),
+  new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/choices/maybe-trapped.json`, import.meta.url),
 );
 
 /** A battle room id of the shape the server gives one (`server/rooms.ts`). */
-export const BATTLE_ROOM = "battle-gen9championsvgc2026regmc-1";
+export const BATTLE_ROOM = `battle-${ACTIVE_FORMAT}-1`;
 
 /**
  * A choice the engine refuses as `[Invalid choice]`: slot 1 has no move 9.
@@ -88,7 +89,7 @@ export type PlayerChunks = Record<Player, string[][]>;
 export async function captureFrames(engine: Engine): Promise<FrameFixtures> {
   const spec = JSON.parse(readFileSync(CORPUS_CASE, "utf8")) as CorpusCase;
   // The corpus case's teams are validated where the corpus is (showdown-bridge's choice corpus tests).
-  const format = resolveFormat(engine, "gen9championsvgc2026regmc");
+  const format = resolveFormat(engine, ACTIVE_FORMAT);
   const battleStream = new engine.sim.BattleStream();
   const streams = engine.sim.getPlayerStreams(battleStream);
   const queues: Record<Player, string[]> = {

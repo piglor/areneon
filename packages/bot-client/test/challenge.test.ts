@@ -1,4 +1,4 @@
-import { ACTIVE_FORMAT, loadEngine, loadRulesSnapshot, type RulesSnapshot } from "@areneon/showdown-bridge";
+import { ACTIVE_OPEN_FORMAT, ACTIVE_FORMAT, loadEngine, loadRulesSnapshot, type RulesSnapshot } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import {
   type ChallengeDecision,
@@ -58,8 +58,8 @@ describe("challenge filter (ADR-005 §2 and §4)", () => {
   });
 
   it("refuses the open-sheet Bo3 format the snapshot declares (no confirmready path)", () => {
-    expect(snapshot.formats["gen9championsvgc2026regmcbo3"]?.team_sheets).toBe("open");
-    const [decision] = decide(challengeLine(HUMAN, "gen9championsvgc2026regmcbo3"));
+    expect(snapshot.formats[ACTIVE_OPEN_FORMAT]?.team_sheets).toBe("open");
+    const [decision] = decide(challengeLine(HUMAN, ACTIVE_OPEN_FORMAT));
     expect(decision).toMatchObject({
       kind: "reject",
       reason: "format",
@@ -69,7 +69,7 @@ describe("challenge filter (ADR-005 §2 and §4)", () => {
   });
 
   it("refuses any other custom rule, an unknown format and a prototype key", () => {
-    for (const format of [`${FORMAT}@@@-Open Team Sheets`, "gen9ou", "gen9championsvgc2026regmcbo3", "__proto__"]) {
+    for (const format of [`${FORMAT}@@@-Open Team Sheets`, "gen9ou", ACTIVE_OPEN_FORMAT, "__proto__"]) {
       const [decision] = decide(challengeLine(HUMAN, format));
       expect(decision).toMatchObject({ kind: "reject", reason: "format" });
     }
@@ -113,7 +113,7 @@ describe("challenge filter (ADR-005 §2 and §4)", () => {
       `|pm| ${HUMAN}| ${BOT}|hello`,
       challengeLine(BOT, FORMAT, HUMAN), // the bot's own challenge
       challengeLine(HUMAN, FORMAT, "Someone Else"),
-      '|updatechallenges|{"challengesFrom":{"sparringhuman":"gen9championsvgc2026regmc"},"challengeTo":null}',
+      `|updatechallenges|{"challengesFrom":{"sparringhuman":"${ACTIVE_FORMAT}"},"challengeTo":null}`,
       serverFrame("global_updateuser"),
     ].join("\n");
     expect(decide(frame)).toEqual(Array(7).fill(null));

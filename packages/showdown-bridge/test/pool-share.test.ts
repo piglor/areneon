@@ -6,8 +6,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadEngine } from "../src/engine.ts";
 import { GenerationError, type PoolRequest, trainingTeamPool, type TrainingPool } from "../src/league-generation.ts";
 import { obtainPool, poolRequestKey, POOL_FILE_VERSION, readPoolFile, writePoolFile } from "../src/pool-share.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
-const request: PoolRequest = { format_id: "gen9championsvgc2026regmc", generation: { excluded_abilities: [] } };
+const request: PoolRequest = { format_id: ACTIVE_FORMAT, generation: { excluded_abilities: [] } };
 let dir: string;
 let pool: TrainingPool;
 beforeAll(() => {

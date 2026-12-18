@@ -35,6 +35,7 @@ import { startShard } from "../src/generation-cli.ts";
 import { readPoolFile, writePoolFile } from "../src/pool-share.ts";
 import { teamHash } from "../src/team-class.ts";
 import { fakePort } from "./damage-aware-world-support.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 const engine = loadEngine();
 const at = <T>(items: readonly T[], index: number): T => items[index] as T;
@@ -694,7 +695,7 @@ describe("damage-aware@v3 as a training opponent (#1183)", () => {
   }, 300_000);
 
   it("never hands a v1 record to a config that names v3", async () => {
-    await expect(play(v3Config(), { damage_aware_v3: damageAwareSetup(engine, "gen9championsvgc2026regmc") })).rejects.toThrow(/names another record version/);
+    await expect(play(v3Config(), { damage_aware_v3: damageAwareSetup(engine, ACTIVE_FORMAT) })).rejects.toThrow(/names another record version/);
   }, 120_000);
 });
 
@@ -721,7 +722,7 @@ describe("damage-aware@v4 as a training opponent (#1329)", () => {
   }, 400_000);
 
   it("never hands a v3 record to a config that names v4", async () => {
-    await expect(play(v4Config(), { damage_aware_v4: damageAwareSetup(engine, "gen9championsvgc2026regmc", "v3") })).rejects.toThrow(/names another record version/);
+    await expect(play(v4Config(), { damage_aware_v4: damageAwareSetup(engine, ACTIVE_FORMAT, "v3") })).rejects.toThrow(/names another record version/);
   }, 120_000);
 });
 
@@ -736,14 +737,14 @@ describe("damage-aware@v5 as a training opponent (#1344)", () => {
     const records = baselineRecords({ engine }, v5Config());
     const setup = records.damage_aware_v5 as ReturnType<typeof damageAwareSetup>;
     expect((setup.config as { success_scaling?: string }).success_scaling).toBe("engine");
-    expect(setup.outcome?.config.format_id).toBe("gen9championsvgc2026regmc");
+    expect(setup.outcome?.config.format_id).toBe(ACTIVE_FORMAT);
     expect(setup.mechanics.scope.query_kinds.some((entry) => entry.kind === "move_outcome")).toBe(true);
     expect(records.damage_aware).toBeUndefined();
-    expect(damageAwareSetup(engine, "gen9championsvgc2026regmc", "v4").outcome).toBeUndefined();
+    expect(damageAwareSetup(engine, ACTIVE_FORMAT, "v4").outcome).toBeUndefined();
   });
 
   it("never hands a v4 record to a config that names v5", async () => {
-    const play = playGeneration({ engine, config: v5Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v5: damageAwareSetup(engine, "gen9championsvgc2026regmc", "v4") });
+    const play = playGeneration({ engine, config: v5Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v5: damageAwareSetup(engine, ACTIVE_FORMAT, "v4") });
     await expect(play).rejects.toThrow(/names another record version|probe-outcome|only a record with success scaling/);
   }, 120_000);
 });
@@ -764,7 +765,7 @@ describe("damage-aware@v6 as a training opponent (#1380)", () => {
   });
 
   it("never hands a v5 record to a config that names v6", async () => {
-    const play = playGeneration({ engine, config: v6Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v6: damageAwareSetup(engine, "gen9championsvgc2026regmc", "v5") });
+    const play = playGeneration({ engine, config: v6Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v6: damageAwareSetup(engine, ACTIVE_FORMAT, "v5") });
     await expect(play).rejects.toThrow(/names another record version/);
   }, 120_000);
 });
@@ -785,7 +786,7 @@ describe("damage-aware@v7 as a training opponent (#1392)", () => {
   });
 
   it("never hands a v6 record to a config that names v7", async () => {
-    const play = playGeneration({ engine, config: v7Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v7: damageAwareSetup(engine, "gen9championsvgc2026regmc", "v6") });
+    const play = playGeneration({ engine, config: v7Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v7: damageAwareSetup(engine, ACTIVE_FORMAT, "v6") });
     await expect(play).rejects.toThrow(/names another record version/);
   }, 120_000);
 });
@@ -800,7 +801,7 @@ describe("damage-aware@v2 as a training opponent (ADR-025 section 6)", () => {
   const factory = (context: { config: { assumed_set: { prior_hash: string } } }) => fakePort(undefined, { prior_hash: context.config.assumed_set.prior_hash });
 
   it("builds the record's setup through the factory the composition root supplies, for the committed format only", () => {
-    const setup = damageAwareSetupV2(engine, "gen9championsvgc2026regmc", factory as never);
+    const setup = damageAwareSetupV2(engine, ACTIVE_FORMAT, factory as never);
     expect(setup.config.schema_version).toBe(2);
     expect(setup.worlds?.identity_hash).toBe("b".repeat(64));
     expect(() => damageAwareSetupV2(engine, "gen9other", factory as never)).toThrow(/vocabulary for/);
@@ -840,7 +841,7 @@ describe("damage-aware@v2 as a training opponent (ADR-025 section 6)", () => {
 
   it("refuses a config that names v2 when the records it is given are v1's: a v1 record never plays as damage-aware@v2", async () => {
     await expect(
-      playEntries({ engine, config: v2Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v2: damageAwareSetup(engine, "gen9championsvgc2026regmc") }),
+      playEntries({ engine, config: v2Config(), generation: 1, policy_id: POLICY, client: actorClient(), pool, damage_aware_v2: damageAwareSetup(engine, ACTIVE_FORMAT) }),
     ).rejects.toThrow(/another record version/);
   }, 120_000);
 });

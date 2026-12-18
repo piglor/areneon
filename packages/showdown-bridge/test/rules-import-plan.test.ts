@@ -6,6 +6,7 @@ import { loadRulesSnapshot, parseSnapshot } from "../src/rules-load.ts";
 // assets are byte for byte what a rules-publish run releases.
 import { channelArtifact, snapshotArtifact } from "../src/rules-publish.ts";
 import { jcsBytes, rulesSnapshotHash, type RulesSnapshot, sha256Hex, snapshotBytes } from "../src/rules.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 // Assets are built by rules-publish's own artifact builders, so they are
 // byte for byte what a rules-publish run releases for these records.
@@ -210,7 +211,7 @@ describe("planImport", () => {
   });
 
   it("refuses a snapshot that is not what its own records build", async () => {
-    const formatId = "gen9championsvgc2026regmc";
+    const formatId = ACTIVE_FORMAT;
     const format = snapshot.formats[formatId] as RulesSnapshot["formats"][string];
     const withFormat = (value: unknown) => rawSnapshot({ ...snapshot, formats: { ...snapshot.formats, [formatId]: value } });
     await refuses([rawSnapshot([snapshot])], /exactly the keys/);

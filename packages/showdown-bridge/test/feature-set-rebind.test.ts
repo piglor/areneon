@@ -17,6 +17,7 @@ import { loadEngine } from "../src/engine.ts";
 import { ALLOWED_DIFFERING_FIELDS, approvedFeatureSetRebind, FeatureSetRebindError, featureSetRebindSha256, readFeatureSetRebind, unchangedHash, withoutFields } from "../src/feature-set-rebind.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig, type TrainingRunConfig } from "../src/training-run-config.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
 const engine = loadEngine();
 const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
@@ -37,7 +38,7 @@ const identity = featureSetIdentity(engine, computed.configs, FEATURE_SET_OUTCOM
 function record(over: Record<string, unknown> = {}): Record<string, any> {
   return {
     schema_version: 1,
-    format_id: "gen9championsvgc2026regmc",
+    format_id: ACTIVE_FORMAT,
     feature_set: FEATURE_SET_OUTCOME,
     old: { showdown_commit: "1".repeat(40), engine_data_hash: hex("1"), feature_set_hash: OLD },
     new: { showdown_commit: engine.commit, engine_data_hash: hex("2"), feature_set_hash: NEW },
