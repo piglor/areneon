@@ -20,7 +20,7 @@ import type { TrainingExample } from "@areneon/schema/types/v1/training-example.
 import type { TrainingSet } from "@areneon/schema/types/v1/training-set.ts";
 import { type FeatureConfigs, createFeatureMemo, FeatureBuildError } from "./candidate-features.ts";
 import { buildFeatures, configuredSetHash } from "./feature-build.ts";
-import { jcs, type Json } from "./canonical-json.ts";
+import { jcs, jcsFast, type Json } from "./canonical-json.ts";
 import type { Engine } from "./engine.ts";
 import { featureRowsProblem } from "./feature-rows.ts";
 import { createSheetBuilder, sheetForChannel, type SheetSetup } from "./belief-features.ts";
@@ -448,15 +448,18 @@ export async function writeStoredTrainingStream(input: StoredTrainingInput, opti
 /** Every Episode as `[hash, Episode]`, validated, in the order the stream lists them (hash order). */
 export type EpisodeFeed = (evaluated: ReadonlySet<string>) => AsyncGenerator<[string, Episode] | [string, Episode, readonly Observation[] | undefined] | [string, Spooled]>;
 
-/** The stream lines of one Episode that were made when its persisted bytes were verified (`spoolExamples`). */
+/** The stream lines of one Episode (all of them, each ended by its newline, as one text) that were made when its persisted bytes were verified (`spoolExamples`). */
 export class Spooled {
-  readonly lines: readonly string[];
-  constructor(lines: readonly string[]) {
+  readonly text: string;
+  readonly lines: number;
+  constructor(text: string, lines: number) {
+    this.text = text;
     this.lines = lines;
   }
 }
 
-const SPOOL_FORMAT = "training-spool/1";
+// /2: the header counts the body's lines and characters, so a truncated or extended file is refused without reading it line by line.
+const SPOOL_FORMAT = "training-spool/2";
 
 /** What a spool file is made for besides its Episode: the trained policies, the formats, the run's feature set and sheet source, and the spool and example formats. */
 export function spoolSetupDigest(setup: {
@@ -479,24 +482,46 @@ export function spoolSetupDigest(setup: {
 }
 
 /**
- * The example lines (each ended by its newline) of a spool file, or undefined when there is none. A file is trusted only for what it says it
- * is for: its header names the Episode hash (and, when `setup` is given, the digest of the run's training setup) and every line carries that
- * Episode's hash. Anything else (a stale file, another Episode's, another run's) is refused.
+ * The body of a spool file (its example lines, each ended by its newline, as one text) and their count, or undefined when there is no
+ * file. A file is trusted only for what it says it is for: its header names the Episode hash (and, when `setup` is given, the digest of
+ * the run's training setup) and the body's exact length and line count. The file is written whole by `spoolExamples` (written aside, then
+ * renamed), so a header that matches and a body of the length it names is the file that was written; a stale file, another Episode's or
+ * another run's, one of an older format, and a truncated or extended one are refused.
  */
-export function readSpool(path: string, hash: string, setup?: string): string[] | undefined {
+export function readSpoolBody(path: string, hash: string, setup?: string): { text: string; lines: number } | undefined {
   if (!existsSync(path)) return undefined;
-  const [header, ...rest] = readFileSync(path, "utf8").split("\n");
-  const lines = rest.filter((line) => line !== "");
-  let head: { format?: unknown; episode_hash?: unknown; setup?: unknown } = {};
+  const file = readFileSync(path, "utf8");
+  const end = file.indexOf("\n");
+  let head: { format?: unknown; episode_hash?: unknown; setup?: unknown; lines?: unknown; chars?: unknown } = {};
   try {
-    head = JSON.parse(header as string) as typeof head;
+    head = JSON.parse(end < 0 ? file : file.slice(0, end)) as typeof head;
   } catch {
     // the refusal below
   }
-  const named = `"episode_hash":"${hash}"`;
-  if (head.format !== SPOOL_FORMAT || head.episode_hash !== hash || (setup !== undefined && head.setup !== setup) || lines.some((line) => !line.includes(named))) {
+  const body = end < 0 ? "" : file.slice(end + 1);
+  const { lines, chars } = head;
+  if (
+    head.format !== SPOOL_FORMAT ||
+    head.episode_hash !== hash ||
+    (setup !== undefined && head.setup !== setup) ||
+    typeof lines !== "number" ||
+    !Number.isSafeInteger(lines) ||
+    lines < 0 ||
+    chars !== body.length ||
+    (body !== "") !== (lines > 0) ||
+    (body !== "" && !body.endsWith("\n"))
+  ) {
     throw new TrainingLoaderError("a spooled Episode is not the one its name addresses, or was made for another training setup");
   }
+  return { text: body, lines };
+}
+
+/** The example lines (each ended by its newline) of a spool file, or undefined when there is none; refused as `readSpoolBody` refuses. */
+export function readSpool(path: string, hash: string, setup?: string): string[] | undefined {
+  const body = readSpoolBody(path, hash, setup);
+  if (body === undefined) return undefined;
+  const lines = body.text.split("\n");
+  lines.pop();
   return lines.map((line) => `${line}\n`);
 }
 
@@ -514,12 +539,13 @@ export async function spoolExamples(verified: { episode: Episode; observations: 
   checkRegime(episode, hash, setup.formats, setup.sheet);
   const lines: string[] = [];
   for (const example of await examplesOf(episode, hash, setup.features, setup.sheet, undefined, observations)) {
-    const line = `${jcs(example as unknown as Json)}\n`;
+    const line = `${jcsFast(example as unknown as Json)}\n`;
     checkStringLength(line, limits, "a stream line");
     lines.push(line);
   }
+  const body = lines.join("");
   const tmp = `${path}.tmp`;
-  writeFileSync(tmp, `${jcs({ format: SPOOL_FORMAT, episode_hash: hash, setup: spoolSetupDigest(setup) } as unknown as Json)}\n${lines.join("")}`);
+  writeFileSync(tmp, `${jcs({ format: SPOOL_FORMAT, episode_hash: hash, setup: spoolSetupDigest(setup), lines: lines.length, chars: body.length } as unknown as Json)}\n${body}`);
   renameSync(tmp, path);
 }
 
@@ -553,9 +579,9 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behav
     if (seen.size === 0) throw new TrainingLoaderError("no Episode to load");
     const order = episodes.map((stored, index) => ({ ...stored, index })).sort((a, b) => (a.hash < b.hash ? -1 : 1));
     for (const { hash, path, index } of order) {
-      const spooled = spool === undefined ? undefined : readSpool(join(spool, `${hash}.jsonl`), hash, digest);
+      const spooled = spool === undefined ? undefined : readSpoolBody(join(spool, `${hash}.jsonl`), hash, digest);
       if (spooled !== undefined) {
-        yield [hash, new Spooled(spooled)];
+        yield [hash, new Spooled(spooled.text, spooled.lines)];
         continue;
       }
       let stored: unknown;
@@ -601,16 +627,25 @@ export async function streamTraining(
     hashes.push(hash);
     if (episode instanceof Spooled) {
       // The per-Episode checks and the examples were made when its persisted bytes were verified; the lines are the stream's own.
-      for (const line of episode.lines) {
+      // Without a string limit the body goes on whole (one hash update, one write piece); with one, line by line as before.
+      count += episode.lines;
+      if (limits.max_string_chars === undefined) {
+        digest.update(episode.text, "utf8");
+        each(null, episode.text);
+        continue;
+      }
+      for (let at = 0; at < episode.text.length; ) {
+        const next = episode.text.indexOf("\n", at) + 1;
+        const line = episode.text.slice(at, next);
+        at = next;
         digest.update(line, "utf8");
-        count++;
         each(null, line);
       }
       continue;
     }
     checkRegime(episode, hash, formats, sheet);
     for (const example of await examplesOf(episode, hash, features, sheet, undefined, observed)) {
-      const line = `${jcs(example as unknown as Json)}\n`;
+      const line = `${jcsFast(example as unknown as Json)}\n`;
       checkStringLength(line, limits, "a stream line");
       digest.update(line, "utf8");
       count++;

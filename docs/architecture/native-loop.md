@@ -403,6 +403,7 @@ record without steps is shadow-checked as follows (`waveBackend`, option `natura
 - The replayed channels and request hashes must equal the record's for both seats, line for line. Otherwise (or when the replay cannot be played, or ends as a forfeit, or no
   `natural` backend was given) the attempt fails with `WaveHostError`: fail closed, no Episode comes from that attempt, and the error leaves the shadow port (nothing of that attempt is committed).
 - A record that carries steps keeps them and no replay happens (the fake host and the older in-process hosts).
+- Showdown's replay (`recordBattleTrace`, spec `unjudged_runner: true`) builds each mask once, with the trace's own per-step clone judge, which is what the shadow compares. The runner inside it does not run its second clone judgement (hidden verdicts): the replay actors read no legal set, so the runner records none, and the consistency check between the two judgements skips the verdict comparison while still comparing request hashes and legal sets. The replayed channels, the request hashes, and a refusal of an illegal recorded choice by the engine are unchanged.
 
 **What this changes in the claim.** ADR-032 and ADR-031 read as if the shadow compared the wave's own engine output with Showdown. It does not. The steps the
 shadow compares come from a second, sequential native run over the recorded choices; the wave's own run is tied to them only by channel equality (what each seat saw, which
