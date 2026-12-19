@@ -21,12 +21,13 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
-import { jcs, type Json, readLeagueRunRecord } from "@areneon/showdown-bridge";
+import { jcs, type Json, PHASE_LOG_ENV, readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { UsageError } from "./errors.ts";
 import { GenerationRefusal, generationChecks, readGenerationFacts, readLastCommitted, requireGenerationFacts } from "./generation-facts.ts";
 import { type GenerationReport, type GenerationRun, readWindowPlan } from "./mc-window.ts";
 import { type StandingServer, type StandingServerRequest, startStandingServer } from "./native-loop-arm.ts";
 import { Proc, sessionPids, stableTreeCpuMs, ticksToMs } from "./procfs.ts";
+import { type PhaseCost, PhaseLogReader, roleDelta, rolesOf, STANDING_ROLE, type Startup, sumPhases, treeCpuByRole } from "./startup.ts";
 import { parsePlayOutput, poolOf, type RunCommand, resolveIds } from "./showdown-arm.ts";
 import { routedPolicyIdOf } from "./loop-play.ts";
 import { auditCommandOf, parseHostCommand, parseServiceCommand, waveReport } from "./wave-launcher.ts";
@@ -35,6 +36,8 @@ import { auditCommandOf, parseHostCommand, parseServiceCommand, waveReport } fro
 export const RUN_FILE = "generation-run.json";
 export const VOID_FILE = "generation-void.json";
 export const COST_FILE = "generation-cost-run.json";
+/** The run's phase log in its work directory (`startup.ts`). */
+export const PHASE_LOG_FILE = "phases.jsonl";
 
 /** A generation's files that cannot be read as the rules need them: the run is void with this rule. */
 export class GenerationReadError extends Error {
@@ -77,6 +80,8 @@ export interface LaunchPorts {
   reapedMs(): number;
   /** A monotonic clock in ms (a measurement, never part of a hashed record). */
   mono(): number;
+  /** The session tree's CPU by process role (`treeCpuByRole`), read at each boundary for the run's start-up breakdown only; absent, the run has no `roles`. */
+  roles?(pid: number): Record<string, number> | null;
 }
 
 /** The promise's value, or null when it has not settled within `ms` (the timer is cleared, so it never holds the process up). */
@@ -141,6 +146,7 @@ export function realPorts(proc: Proc = new Proc(), killWaitMs = 10_000): LaunchP
       return ticksToMs(stat.cutime + stat.cstime);
     },
     mono: () => performance.now(),
+    roles: (pid) => treeCpuByRole(proc, pid),
   };
 }
 
@@ -171,6 +177,8 @@ export interface SessionSpec {
   tolerance: Tolerance;
   /** Ends a helper of the run (the standing server) once the session has ended and before the reaped total is read, or when the run is void. */
   close?: () => Promise<void>;
+  /** The phase lines the run's processes wrote since the last call (`PhaseLogReader.take`); absent, the run's start-up has no phases. */
+  phases?: () => PhaseCost[];
 }
 
 export type LaunchOutcome = { status: "ok"; run: GenerationRun } | { status: "void"; run_id: string; reason: string };
@@ -246,6 +254,11 @@ export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Pr
   const first = before.cpu ?? 0;
   const reports: GenerationReport[] = [];
   let extras = 0;
+  // The start-up breakdown (diagnostics only): each generation's CPU by role and the cold generation's phase lines.
+  const rolesAt = (): Record<string, number> => ports.roles?.(session.pid) ?? {};
+  let rolesBefore = rolesAt();
+  const roleGenerations: Record<string, number>[] = [];
+  let coldPhases: PhaseCost[] | undefined;
   for (const planned of spec.generations) {
     let extra = 0;
     if (planned.prepare !== undefined) {
@@ -280,6 +293,11 @@ export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Pr
     reports.push({ ...outcome, cpu_ms: after.cpu - before.cpu + extra, wall_ms: Math.round(after.wall - before.wall) });
     extras += extra;
     before = after;
+    const rolesAfter = rolesAt();
+    roleGenerations.push({ ...roleDelta(rolesBefore, rolesAfter), ...(planned.prepare === undefined ? {} : { [STANDING_ROLE]: extra }) });
+    rolesBefore = rolesAfter;
+    const phases = spec.phases?.();
+    coldPhases ??= phases;
   }
   const endedAt = ports.mono();
   session.send(`${JSON.stringify({ kind: "end" })}\n`);
@@ -300,7 +318,8 @@ export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Pr
   const counted = ((before.cpu ?? first) - first) + extras;
   const problem = cpuConsistencyProblem(counted, reaped, spec.tolerance);
   if (problem !== null) return { status: "void", run_id: spec.run_id, reason: problem };
-  return { status: "ok", run: { run_id: spec.run_id, arm: spec.arm, setting: spec.setting, generations: reports, teardown: { cpu_ms: Math.max(0, reaped - counted), wall_ms: wallTeardown } } };
+  const startup: Startup | undefined = ports.roles === undefined && spec.phases === undefined ? undefined : { roles: ports.roles === undefined ? [] : rolesOf(roleGenerations), phases: sumPhases(coldPhases ?? []) };
+  return { status: "ok", run: { run_id: spec.run_id, arm: spec.arm, setting: spec.setting, generations: reports, teardown: { cpu_ms: Math.max(0, reaped - counted), wall_ms: wallTeardown }, ...(startup === undefined ? {} : { startup }) } };
 }
 
 export interface NativeRead {
@@ -389,7 +408,7 @@ export interface GenerationLauncherIo {
   guard?: () => GuardResult;
 }
 
-const OPTIONS = {
+export const LAUNCHER_OPTIONS = {
   arm: { type: "string" }, setting: { type: "string" }, "run-id": { type: "string" }, out: { type: "string" }, "work-dir": { type: "string" },
   plan: { type: "string", default: "config/throughput/mc-window-generations.json" }, config: { type: "string" }, "run-dir": { type: "string" }, "engine-data": { type: "string" },
   "worker-python": { type: "string" }, "ids-python": { type: "string" }, "backend-ledger": { type: "string" }, "checkpoint-a": { type: "string" }, "checkpoint-b": { type: "string" },
@@ -412,11 +431,11 @@ export interface LauncherResult {
 export async function runGenerationLauncher(argv: readonly string[], io: GenerationLauncherIo): Promise<LauncherResult> {
   let values;
   try {
-    ({ values } = parseArgs({ args: [...argv], options: OPTIONS, strict: true }));
+    ({ values } = parseArgs({ args: [...argv], options: LAUNCHER_OPTIONS, strict: true }));
   } catch (error) {
     throw new UsageError((error as Error).message);
   }
-  const need = (name: keyof typeof OPTIONS): string => {
+  const need = (name: keyof typeof LAUNCHER_OPTIONS): string => {
     const value = values[name];
     if (typeof value !== "string" || value === "") throw new UsageError(`--${name} is required`);
     return value;
@@ -480,6 +499,10 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   mkdirSync(workDir, { recursive: true });
   rmSync(join(workDir, "play"), { recursive: true, force: true });
   mkdirSync(join(workDir, "play"), { recursive: true });
+  // Every process of the run appends its start-up phase lines here (`startup.ts`); the file is the run's own, written afresh.
+  const phaseLog = join(workDir, PHASE_LOG_FILE);
+  rmSync(phaseLog, { force: true });
+  const phaseReader = new PhaseLogReader(phaseLog);
   // The window's generations come after the run's last committed one, so the play takes each as the next generation of the run.
   const firstGeneration = readLastCommitted(runDir) + 1;
   const ledger = native ? resolve(need("backend-ledger")) : "";
@@ -488,7 +511,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   // ONE standing server for the run, as the real loop's driver is one process that reads the root ledger once. It is started inside the cold generation's window (its start and
   // the root's check are that generation's CPU, read from its /proc entry) and ended before the run's reaped total is read, so none of its work is outside the measured run.
   let server: StandingServer | undefined;
-  const standingServer = (): StandingServer => (server ??= (io.standing ?? startStandingServer)({ python: idsPython, repoRoot: io.repoRoot, config, engineData, ledger, runDir }));
+  const standingServer = (): StandingServer => (server ??= (io.standing ?? startStandingServer)({ python: idsPython, repoRoot: io.repoRoot, config, engineData, ledger, runDir, env: { [PHASE_LOG_ENV]: phaseLog } }));
   const generations: PlannedGeneration[] = Array.from({ length: total }, (_, index) => {
     const generation = firstGeneration + index;
     const own = index % 2 === 0 ? checkpoints.a : checkpoints.b;
@@ -508,8 +531,8 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   ];
   const auditCommand = io.env.ARENEON_AUDIT_COMMAND !== undefined && io.env.ARENEON_AUDIT_COMMAND !== "" ? io.env.ARENEON_AUDIT_COMMAND : auditCommandOf(idsPython, config, engineData);
   const env: Record<string, string | undefined> = native
-    ? { ...io.env, ARENEON_NATIVE_AUDIT: auditMode, ARENEON_AUDIT_COMMAND: auditCommand, RAYON_NUM_THREADS: String(setting), ARENEON_NATIVE_THREADS: String(setting), ...(workers === undefined ? { ARENEON_WAVE_HOST_COMMAND: hostCommand } : { ARENEON_WAVE_SERVICE_COMMAND: serviceCommand }) }
-    : { ...io.env };
-  const outcome = await playGenerations({ run_id: runId, arm, setting, command: values.node as string, args, cwd: io.repoRoot, env, generations, timeout_ms: timeoutMs, tolerance: { permille: plan.cpu_tolerance_permille, floor_ms: plan.cpu_tolerance_floor_ms }, close: async () => { await server?.close(); } }, io.ports ?? realPorts());
+    ? { ...io.env, [PHASE_LOG_ENV]: phaseLog, ARENEON_NATIVE_AUDIT: auditMode, ARENEON_AUDIT_COMMAND: auditCommand, RAYON_NUM_THREADS: String(setting), ARENEON_NATIVE_THREADS: String(setting), ...(workers === undefined ? { ARENEON_WAVE_HOST_COMMAND: hostCommand } : { ARENEON_WAVE_SERVICE_COMMAND: serviceCommand }) }
+    : { ...io.env, [PHASE_LOG_ENV]: phaseLog };
+  const outcome = await playGenerations({ run_id: runId, arm, setting, command: values.node as string, args, cwd: io.repoRoot, env, generations, timeout_ms: timeoutMs, tolerance: { permille: plan.cpu_tolerance_permille, floor_ms: plan.cpu_tolerance_floor_ms }, close: async () => { await server?.close(); }, phases: () => phaseReader.take() }, io.ports ?? realPorts());
   return write(outcome);
 }

@@ -78,6 +78,7 @@ from areneon_ml.native_play.inference import BucketedInference
 from areneon_ml.native_play.ring import ServiceRing, ring_name
 from areneon_ml.native_play.softmax import FULL_TEMPERATURE_PPM
 from areneon_ml.native_play.startup_cache import CROSS_PROBE_CHECKS
+from areneon_ml.phase_log import phase, started
 
 WORKER_STDIO_BASE = 3  # the driver's pipes for worker i are the service's fds 3 + 2i and 4 + 2i
 IDLE_SECONDS = 1.0
@@ -93,6 +94,7 @@ PR_SET_PDEATHSIG = 1  # prctl(2) option: the signal the kernel sends when the pa
 
 
 SERVICE_EVIDENCE_PREFIX = "areneon inference service: evidence "
+PHASE_PROCESS = "service"  # the process name of the service's start-up phase marks (phase_log)
 
 
 class ServiceError(RuntimeError):
@@ -523,11 +525,12 @@ class InferenceService:
         say = evidence or (lambda _event: None)
         began = time.perf_counter()
         probe_of = ports.probe_of if ports.probe_of is not None else ports.pool_of
-        fallback = probe_of(args, self.networks, self.game)
-        plan = cache.gate_plan(
-            self.inference, self._take_reservoirs(), fallback, sorted(self.networks)
-        )
-        probe = cache.gate_probe(self.inference, plan, _generation_seed(args.seed, generation))
+        with phase(PHASE_PROCESS, "gate_probe"):
+            fallback = probe_of(args, self.networks, self.game)
+            plan = cache.gate_plan(
+                self.inference, self._take_reservoirs(), fallback, sorted(self.networks)
+            )
+            probe = cache.gate_probe(self.inference, plan, _generation_seed(args.seed, generation))
         scheduled = not self._full_gate_done or reloaded.number % RELOAD_FULL_EVERY == 0
         full = scheduled or probe is None
         report: dict[str, Any] = {
@@ -554,21 +557,20 @@ class InferenceService:
                 cache.RinvCache(Path(args.rinv_cache)).record(event)
 
         if full:
-            result = rinv.run_rinv(
-                self.inference,
-                ports.pool_of(args, self.networks, self.game),
-                args.rinv_checks,
-                args.seed,
-            )
+            with phase(PHASE_PROCESS, "gate_rinv_pool"):
+                pool = ports.pool_of(args, self.networks, self.game)
+            with phase(PHASE_PROCESS, "gate_rinv"):
+                result = rinv.run_rinv(self.inference, pool, args.rinv_checks, args.seed)
             report["r_inv"] = {"queries": result.queries, "report_sha256": result.sha256()}
             if not result.passed:
                 finish(False)
                 raise RinvFailed("the row-invariance check did not pass after a reload")
             self._full_gate_done = True
             self._rinv_queries = result.queries
-        report["cross_checks"] = self._reload_cross(
-            reloaded, full, fallback, plan, args, generation
-        )
+        with phase(PHASE_PROCESS, "gate_cross"):
+            report["cross_checks"] = self._reload_cross(
+                reloaded, full, fallback, plan, args, generation
+            )
         report["batching"] = "mixed" if self.mix_workers else "per_worker"
         chained = sha256_hex(jcs({"prev": self._chain, "gate": report}))
         document = dict(started.document)
@@ -1091,23 +1093,25 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
     sync = cuda_sync.set_blocking_sync(torch.device(args.device))  # before any CUDA context
     if sync is not None:
         print(SERVICE_EVIDENCE_PREFIX + jcs(sync).decode(), file=sys.stderr, flush=True)
-    nets, game = ports.networks_of(args)
+    with phase(PHASE_PROCESS, "networks"):
+        nets, game = ports.networks_of(args)
     stops = {signal.SIGTERM, signal.SIGHUP}
     if args.control:  # held until the service is registered, so a signal cannot slip between
         signal.pthread_sigmask(signal.SIG_BLOCK, stops)
     try:
-        service = InferenceService(
-            nets,
-            setup.fillers(nets, game),
-            game,
-            run_id=args.run_id,
-            workers=args.workers,
-            device=torch.device(args.device),
-            rows=args.rows,
-            temperature_ppm=args.temperature_ppm,
-            gpus=args.gpus,
-            stdio_base=args.stdio_base,
-        )
+        with phase(PHASE_PROCESS, "init"):
+            service = InferenceService(
+                nets,
+                setup.fillers(nets, game),
+                game,
+                run_id=args.run_id,
+                workers=args.workers,
+                device=torch.device(args.device),
+                rows=args.rows,
+                temperature_ppm=args.temperature_ppm,
+                gpus=args.gpus,
+                stdio_base=args.stdio_base,
+            )
         running.append(service)
     except BaseException:
         if args.control:
@@ -1119,17 +1123,19 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
             signal.pthread_sigmask(signal.SIG_UNBLOCK, stops)  # a held signal arrives here
         directory = Path(args.environment_dir)
         directory.mkdir(parents=True, exist_ok=True)
-        service.ensure_environment(args, ports, directory)
+        with phase(PHASE_PROCESS, "environment"):
+            service.ensure_environment(args, ports, directory)
         config = directory / ENCODER_CONFIG_FILE
         config.write_text(
             json.dumps(service.networks["battle"].config.encoder.as_dict(), sort_keys=True),
             encoding="utf-8",
         )
-        service.spawn_workers(
-            args.worker_bin,
-            str(directory / fp.FINGERPRINT_FILE),
-            extra=worker_arguments(args, config, args.root or str(corpus.REPO)),
-        )
+        with phase(PHASE_PROCESS, "spawn"):
+            service.spawn_workers(
+                args.worker_bin,
+                str(directory / fp.FINGERPRINT_FILE),
+                extra=worker_arguments(args, config, args.root or str(corpus.REPO)),
+            )
         service.set_ready()
         if args.control:
             code = service.serve_control(Path(args.run_dir), *control_fds)
@@ -1143,4 +1149,5 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
 if __name__ == "__main__":  # pragma: no cover
     import sys
 
+    started(PHASE_PROCESS)  # the interpreter and every import, before the service starts
     raise SystemExit(main(sys.argv[1:]))

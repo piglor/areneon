@@ -12,6 +12,7 @@
 
 import type { GenerationRequest } from "./generation-cli.ts";
 import { type Json, jcs } from "./canonical-json.ts";
+import { recordStarted } from "./phase-log.ts";
 
 /** The version of the request and output lines. */
 export const GENERATION_SESSION_FORMAT = "generation-session/1";
@@ -80,6 +81,7 @@ export async function runSession(options: { input: AsyncIterable<string>; print:
   const { print, play } = options;
   const say = (value: Record<string, Json>): void => print(jcs(value));
   const lines = options.input[Symbol.asyncIterator]();
+  recordStarted("play");
   say({ kind: "session", format: GENERATION_SESSION_FORMAT });
   let next = lines.next();
   for (;;) {

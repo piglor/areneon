@@ -230,6 +230,9 @@ function membersOf(stats: ReadonlyMap<number, ProcStat>, root: number): ProcStat
   return [...found].sort((a, b) => a - b).map((pid) => stats.get(pid) as ProcStat);
 }
 
+/** The members of the tree of `root` (`membersOf`) from one reading of `source`; empty when the root is gone. */
+export const treeMembers = (source: TreeSource, root: number): ProcStat[] => membersOf(read(source), root);
+
 const cpuMsOf = (members: readonly ProcStat[]): number => ticksToMs(members.reduce((sum, m) => sum + m.utime + m.stime + m.cutime + m.cstime, 0));
 const signatureOf = (members: readonly ProcStat[]): string => members.map((m) => `${m.pid}:${m.starttime}:${m.ppid}`).join(",");
 

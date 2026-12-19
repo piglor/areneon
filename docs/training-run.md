@@ -1906,6 +1906,15 @@ node packages/team-dataset/scripts/mc-window.ts preconditions --plan config/thro
 
 Journal the output with `uptime`, `/proc/meminfo` and `nvidia-smi`. Fix every `FAIL` line and run it again; do not start a run while one is left.
 
+**1b. The cold-start preflight.** One short native run (the plan's cold generation and one warm one, about six minutes) measures the cold fixed CPU the window holds to `cold_fixed_cpu_ms_max`, and fails when it is above 90% of that ceiling, so a window that would miss it is never started. It takes the flags of one `mc-generations.ts` run (with `COMMON` from step 2), plus `--warm N` (warm generations, 1 by default) and `--max-permille P` (the share of the ceiling allowed, 900 by default):
+
+```bash
+node packages/team-dataset/scripts/mc-cold-preflight.ts --arm native-wave --setting 2 --run-id cold-preflight --work-dir .tmp/mc/work/cold-preflight $COMMON   # exit 0: under the limit; 1: above it, or void
+rm -rf .tmp/mc/work/cold-preflight
+```
+
+It prints the fixed CPU against the limit and the run's start-up breakdown (below). Do not start the window on exit 1: the breakdown says where the cold start went.
+
 **2. The full-audit cost run.** One native run with every decision audited, to say what the audit costs (reported apart, never judged). It plays the plan's `full_audit_cost_generations` (5) generations. Put the flags every run shares in a shell variable once:
 
 ```bash
@@ -1938,7 +1947,7 @@ measured_runs
 
 Each run leaves one file in `.tmp/mc/out/<run id>/`:
 
-- `generation-run.json`: the run's measurements, one record per generation (games, native games, decisions, CPU and wall time of the process tree, shadow and audit counts) and the teardown. This is what the verdict reads.
+- `generation-run.json`: the run's measurements, one record per generation (games, native games, decisions, CPU and wall time of the process tree, shadow and audit counts), the teardown and the start-up breakdown (`startup`). This is what the verdict reads.
 - `generation-void.json`: the run's id and the reason it has no measurement. The reason names the rule that broke (not idle before the run, a session that died or took too long, an unreadable generation, a shadow difference, a CPU total that does not agree, a process left behind). When the session's output did not close after its processes were ended, the reason also says so and lists the session pids still present: look for them with `ps`.
 - `generation-cost-run.json`: the full-audit cost run's record (reported apart in the verdict).
 
@@ -1952,7 +1961,9 @@ The exit code of `mc-generations.ts` is 0 for a record, 1 for a void run and 2 w
 node packages/team-dataset/scripts/mc-window.ts verdict .tmp/mc/out --plan config/throughput/mc-window-generations.json   # exit 0: K1 pass; 1: not passed; 3: void or incomplete
 ```
 
-It prints the four native-over-Showdown ratios in decisions per host-core-hour (warm generations, all generations, amortised, cold generation alone), each arm's best setting (by the median over its repeats, chosen once and used for every ratio), the cold generation's fixed cost against its ceilings, and the full-audit cost run apart. Its last reading is the K1 pass rule, printed as:
+It prints the four native-over-Showdown ratios in decisions per host-core-hour (warm generations, all generations, amortised, cold generation alone), each arm's best setting (by the median over its repeats, chosen once and used for every ratio), the cold generation's fixed cost against its ceilings, each native run's start-up breakdown, and the full-audit cost run apart.
+
+**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
 
 > K1: warm ratio at or above the floor 10.000x (target 20.000x); amortised ratio at 200 generations at or above 9.500x; ceilings hold: pass.
 
