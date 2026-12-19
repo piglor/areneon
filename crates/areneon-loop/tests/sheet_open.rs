@@ -108,7 +108,13 @@ fn every_block_and_refusal_equals_the_typescript_builders_on_both_seats() {
                     assert_eq!(*line, want["line"].as_i64().unwrap());
                     match outcome {
                         Ok(block) => {
-                            assert_eq!(digest(block), want["sha256"].as_str().unwrap());
+                            assert_eq!(
+                                digest(block),
+                                want["sha256"].as_str().unwrap(),
+                                "{group} {} {player} line {line}: Rust block {}",
+                                entry["id"],
+                                block.to_json()
+                            );
                             blocks += 1;
                         }
                         Err(message) => assert_eq!(message, want["refusal"].as_str().unwrap()),

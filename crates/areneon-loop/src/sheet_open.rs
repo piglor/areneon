@@ -112,7 +112,7 @@ impl EngineSheet {
 /// # Errors
 /// The opponent has no sheet, the sheet does not list one Pokémon per preview slot, a preview entry has no species, a
 /// Pokémon has no nature, or its moves are not one to four distinct ones.
-pub fn engine_sheet_of(opponent: &Side) -> Result<EngineSheet, SheetBuildError> {
+pub fn engine_sheet_of(opponent: &Side, shown: &[String]) -> Result<EngineSheet, SheetBuildError> {
     let Some(sheet) = &opponent.sheet else {
         return Err(SheetBuildError::new(
             "the channel holds no opponent team sheet",
@@ -126,8 +126,12 @@ pub fn engine_sheet_of(opponent: &Side) -> Result<EngineSheet, SheetBuildError> 
         ));
     }
     let mut slots = Vec::with_capacity(listed.len());
-    for (mon, entry) in listed.iter().zip(roster) {
-        let species = entry.base_species.as_str();
+    for (at, (mon, entry)) in listed.iter().zip(roster).enumerate() {
+        // The bridge's reader has no species table, so a preview entry's species is the forme the `|poke|` line shows; an
+        // entry the preview did not list (a Pokemon first seen in play) has the reducer's base species.
+        let species = shown
+            .get(at)
+            .map_or_else(|| entry.base_species.as_str(), String::as_str);
         if species.is_empty() {
             return Err(SheetBuildError::new("a sheet Pokemon has no preview entry"));
         }
@@ -166,6 +170,10 @@ mod tests {
     use areneon_observe_core::reducer::text::{Id, to_id};
     use sha2::{Digest, Sha256};
     use std::fmt::Write as _;
+
+    fn built(side: &Side) -> Result<EngineSheet, SheetBuildError> {
+        engine_sheet_of(side, &[])
+    }
 
     fn id(text: &str) -> Id {
         to_id(text).unwrap()
@@ -209,7 +217,7 @@ mod tests {
 
     #[test]
     fn a_sheet_that_is_not_one_set_per_preview_slot_has_no_block() {
-        let found = engine_sheet_of(&side(
+        let found = built(&side(
             &["altaria", "kingambit"],
             &[set(Some("adamant"), &["surf"])],
         ));
@@ -217,7 +225,7 @@ mod tests {
             found.unwrap_err().message(),
             "the opponent sheet does not list one Pokemon per preview slot"
         );
-        let found = engine_sheet_of(&side(&[""], &[set(Some("adamant"), &["surf"])]));
+        let found = built(&side(&[""], &[set(Some("adamant"), &["surf"])]));
         assert_eq!(
             found.unwrap_err().message(),
             "a sheet Pokemon has no preview entry"
@@ -225,15 +233,27 @@ mod tests {
     }
 
     #[test]
+    fn a_preview_entry_keeps_the_forme_the_preview_showed() {
+        let side = side(&["tauros"], &[set(Some("adamant"), &["surf"])]);
+        let shown = ["taurospaldeablaze".to_owned()];
+        let found = engine_sheet_of(&side, &shown).unwrap();
+        assert_eq!(found.slots[0].species, "taurospaldeablaze");
+        assert_eq!(
+            engine_sheet_of(&side, &[]).unwrap().slots[0].species,
+            "tauros"
+        );
+    }
+
+    #[test]
     fn a_set_with_no_nature_or_bad_moves_has_no_block() {
-        let found = engine_sheet_of(&side(&["altaria"], &[set(None, &["surf"])]));
+        let found = built(&side(&["altaria"], &[set(None, &["surf"])]));
         assert_eq!(
             found.unwrap_err().message(),
             "a sheet Pokemon has no nature"
         );
         let bad: [&[&str]; 3] = [&[], &["surf", "surf"], &["a", "b", "c", "d", "e"]];
         for moves in bad {
-            let found = engine_sheet_of(&side(&["altaria"], &[set(Some("adamant"), moves)]));
+            let found = built(&side(&["altaria"], &[set(Some("adamant"), moves)]));
             assert_eq!(
                 found.unwrap_err().message(),
                 "a sheet Pokemon holds one to four distinct moves"
@@ -243,7 +263,7 @@ mod tests {
 
     #[test]
     fn a_good_sheet_gives_sorted_moves_under_the_preview_species() {
-        let found = engine_sheet_of(&side(
+        let found = built(&side(
             &["altaria"],
             &[set(Some("adamant"), &["surf", "protect"])],
         ))
@@ -271,7 +291,7 @@ mod tests {
     #[test]
     fn a_side_without_a_sheet_has_no_block_and_the_error_prints_its_rule() {
         let side = Side::new("p2");
-        let error = engine_sheet_of(&side).unwrap_err();
+        let error = engine_sheet_of(&side, &[]).unwrap_err();
         assert_eq!(
             error.to_string(),
             "the channel holds no opponent team sheet"

@@ -957,6 +957,17 @@ pub struct SeatRows {
     last: Option<String>,
     /// The line number of `last`.
     last_at: Option<usize>,
+    /// The opponent's team preview formes as the `|poke|` lines show them, in order (what the bridge's reader keeps as the
+    /// preview entry's species: it has no species table, so the entry is the shown forme, not the engine's base species).
+    shown: Vec<String>,
+}
+
+/// The id of a forme name (`toId`): lower-case letters and digits only.
+fn id_of_name(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
 }
 
 impl SeatRows {
@@ -979,7 +990,29 @@ impl SeatRows {
             fed: 0,
             last: None,
             last_at: None,
+            shown: Vec::new(),
         })
+    }
+
+    /// Keep the opponent's preview formes: a `|poke|` line of the other seat adds one, `|clearpoke` clears them.
+    fn note_preview(&mut self, line: &str) {
+        if line.starts_with("|clearpoke") {
+            self.shown.clear();
+            return;
+        }
+        let mut parts = line.split('|').skip(1);
+        if parts.next() != Some("poke") {
+            return;
+        }
+        let (Some(side), Some(details)) = (parts.next(), parts.next()) else {
+            return;
+        };
+        if side == self.player {
+            return;
+        }
+        let name = details.split(", ").next().unwrap_or("");
+        let name = name.strip_suffix("-*").unwrap_or(name);
+        self.shown.push(id_of_name(name));
     }
 
     /// A reader for the plan's `player` with the pool's team at `team_index`.
@@ -1023,6 +1056,7 @@ impl SeatRows {
             self.channel.push(line).map_err(EncodeError::Channel)?;
             feed_line(&mut self.reducer, &self.player, at, line)
                 .map_err(|record| reader_error(&record))?;
+            self.note_preview(line);
             if line.starts_with(REQUEST) {
                 self.last = Some(line.clone());
                 self.last_at = Some(at);
@@ -1048,7 +1082,7 @@ impl SeatRows {
         let opponent = sides.get(1).ok_or(SheetBuildError::new(
             "the channel holds no opponent team sheet",
         ))?;
-        engine_sheet_of(opponent)
+        engine_sheet_of(opponent, &self.shown)
     }
 
     /// Whether the last line taken is a request: the channel of a parked seat ends in its request.
