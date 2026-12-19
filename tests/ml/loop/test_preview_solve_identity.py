@@ -18,7 +18,7 @@ from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = json.loads(
-    (ROOT / "config/preview/gen9championsvgc2026regmd/preview-solve-1.v1.a2eddd7d.json").read_text()
+    (ROOT / f"config/preview/{ACTIVE_FORMAT}/preview-solve-1.v1.a2eddd7d.json").read_text()
 )
 EXISTING = json.loads((ROOT / "fixtures/policy-ids/existing.json").read_text())
 H = "a" * 64
