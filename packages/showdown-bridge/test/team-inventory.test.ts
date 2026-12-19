@@ -310,11 +310,11 @@ describe("inventory over the port", () => {
     await expect(buildReport({ engine, source: memorySource([]), snapshot })).rejects.toThrow(/no teams/);
   });
 
-  it("needs --format when several formats are supported, and names the label on an unexpected failure", async () => {
+  it("defaults to the active format however many formats are supported, and names the label on an unexpected failure", async () => {
     const source = memorySource([{ name: "a", paste: fixture("legal-synthetic.txt") }]);
     const two = structuredClone(snapshot);
     two.formats["other"] = structuredClone(two.formats[FORMAT] as object) as (typeof two.formats)[string];
-    await expect(buildReport({ engine, source, snapshot: two })).rejects.toThrow(/pass --format/);
+    expect((await buildReport({ engine, source, snapshot: two })).format_id).toBe(FORMAT);
     const broken = { ...engine, sim: { ...engine.sim, Teams: { ...engine.sim.Teams, import: () => { throw new Error("SECRET Venusaur"); } } } };
     const failure = buildReport({ engine: broken, source, snapshot, formatId: FORMAT });
     await expect(failure).rejects.toThrow(/unexpected Error on a$/);
