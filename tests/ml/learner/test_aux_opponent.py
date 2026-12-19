@@ -451,7 +451,8 @@ def test_the_lookup_reads_the_vocabularies_by_id_and_puts_switch_after_the_moves
 
 def test_the_effect_ids_the_masks_name_are_in_the_engine_data() -> None:
     assert aux_opponent.SKILL_SWAP in game().moves.index
-    assert aux_opponent.NEUTRALIZING_GAS in game().abilities.index
+    # Neutralizing Gas is not checked here: it names a log line, and the engine data lists an
+    # ability only when a species of the format can hold it (Reg M-D has none).
     assert aux_opponent.STRUGGLE in game().moves.index
     assert to_id(aux_opponent.FRISK.partition(": ")[2]) in game().abilities.index
 

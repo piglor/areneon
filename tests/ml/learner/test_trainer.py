@@ -61,14 +61,14 @@ def test_a_generation_changes_both_networks_and_counts_itself() -> None:
     assert all(after[role] != before[role] for role in ROLES)
     assert set(report.roles) == set(ROLES)
     battle, preview = report.roles["battle"], report.roles["preview"]
-    # 55 battle decisions and 3 preview decisions; 2 epochs of minibatches of 16
-    assert (battle.steps, battle.optimiser_steps) == (55, 2 * math.ceil(55 / 16))
+    # 46 battle decisions and 3 preview decisions; 2 epochs of minibatches of 16
+    assert (battle.steps, battle.optimiser_steps) == (46, 2 * math.ceil(46 / 16))
     assert (preview.steps, preview.optimiser_steps) == (3, 2)
     stored = report.as_dict()["battle"]
     assert all(math.isfinite(v) for k, v in stored.items() if k != "value_calibration")
     assert math.isfinite(stored["explained_variance"])
     # every decision falls in exactly one calibration bin
-    assert sum(b["count"] for b in stored["value_calibration"]) == 55
+    assert sum(b["count"] for b in stored["value_calibration"]) == 46
 
 
 def test_the_same_inputs_give_the_same_weights_and_another_seed_does_not() -> None:
@@ -277,11 +277,11 @@ def test_the_stop_fires_after_the_epoch_whose_mean_kl_is_above_the_target(
 ) -> None:
     config = tiny_config(epochs=4, target_kl_micro=30000)
     assert config.ppo.target_kl == 0.03
-    # 55 decisions in minibatches of 16: 4 per epoch. Means: 0.01, 0.04 (above 0.03), ...
+    # 46 decisions in minibatches of 16: 3 per epoch. Means: 0.01, 0.04 (above 0.03), ...
     _scripted_kl(monkeypatch, [0.01] * 4 + [0.05, 0.07, 0.01, 0.03] + [0.9] * 8)
     report = learner(config).train(_battle_only(config)).roles["battle"]
     assert (report.epochs_run, report.kl_stopped) == (2, True)
-    assert report.optimiser_steps == 8
+    assert report.optimiser_steps == 6
 
 
 def test_a_mean_equal_to_the_target_does_not_stop_and_the_last_epoch_still_checks(
@@ -305,7 +305,7 @@ def test_the_stop_is_reproducible_and_skips_the_later_shuffles() -> None:
     assert weights_id(first) == weights_id(second)
     report = one.roles["battle"]
     assert (report.epochs_run, report.kl_stopped) == (1, True)
-    assert report.optimiser_steps == math.ceil(55 / 16)
+    assert report.optimiser_steps == math.ceil(46 / 16)
     full = learner(tiny_config(epochs=4))
     full.train(work)
     assert not first.generator.get_state().equal(full.generator.get_state())

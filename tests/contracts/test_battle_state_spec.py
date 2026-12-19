@@ -31,7 +31,7 @@ FORMAT = ACTIVE_FORMAT
 COMMITTED = ROOT / f"config/engine-state/{FORMAT}/battle-state-spec.v1.a2eddd7d.json"
 TABLE = json.loads((ROOT / f"fixtures/showdown/{FORMAT}/engine-data-2.json").read_text())
 # Pinned by the TS test too (`battle-state-spec.test.ts`): a change of the record is a new record.
-HASH = "d598169634bf5de120b136394b254954fda84581522588873cfc71c741b65741"
+HASH = "35c315ead8dae4534d974a0272589610ab0c7aa05d31894e6d2fb3ac27b10871"
 
 
 def load(path: Path) -> Any:

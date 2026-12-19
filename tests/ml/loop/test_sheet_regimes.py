@@ -199,6 +199,12 @@ def sheet_record() -> dict[str, Any]:
     body: dict[str, Any] = json.loads(
         (SAMPLES / "league-run-record/valid/sheet-regimes.json").read_text()
     )
+    # the sample is frozen at the sample format: it names the run's formats as the active ones
+    names = {body["game_manifests"][0]["format_id"]: ACTIVE_FORMAT}
+    names[body["game_manifests"][1]["format_id"]] = ACTIVE_OPEN_FORMAT
+    for manifest in body["game_manifests"]:
+        manifest["format_id"] = names[manifest["format_id"]]
+    body["game_manifests"].sort(key=jcs)
     return body
 
 
