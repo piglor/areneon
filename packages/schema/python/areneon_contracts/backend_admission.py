@@ -411,13 +411,42 @@ def _simple_json(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
 
 
-def _read_lines(text: str, showdown_commit: str) -> tuple[dict[str, Any], bool]:
-    """The ledger of the lines form, and whether every line was of the simple kind."""
-    if not text.endswith("\n"):
-        raise AdmissionError("the admission lines end with a newline")
+# a number of sixteen digits or more where a canonical line can hold a number: after a colon, a
+# comma or an opening bracket (the digits spelt out: faster to search than a counted repeat)
+_LONG_NUMBER = re.compile("[:,\\[]-?" + "[0-9]" * 16)
+
+
+def _parse_whole(lines: list[str], text: str) -> list[dict[str, Any]] | None:
+    """Every line's value when every line is of the simple kind and canonical, checked over the
+    whole file at once; None for anything else, which the per-line check then reads.
+
+    With no non-ASCII character and no number of sixteen digits where a canonical line holds a
+    number, no canonical line has a long integer, so each parses as ``_parse_line`` parses it (a
+    float or a constant still leaves); a line that is not canonical fails the comparison below.
+    Each line is parsed on its own, so value and line correspond; each value is an object, which
+    delimits itself, so the values dumped and joined equal the lines joined exactly when each
+    value dumped equals its line.
+    """
+    if not text.isascii() or _LONG_NUMBER.search(text) is not None:
+        return None
+    try:
+        values = [
+            json.loads(line, parse_float=_no_number, parse_constant=_no_number) for line in lines
+        ]
+    except (ValueError, _NotSimple):
+        return None
+    if not all(isinstance(v, dict) and len(v) == 1 for v in values):
+        return None
+    if _simple_json(values) != f"[{','.join(lines)}]":
+        return None
+    return values
+
+
+def _parse_each(lines: list[str]) -> tuple[list[dict[str, Any]], bool]:
+    """Every line's value, each checked on its own, and whether all were of the simple kind."""
     parsed: list[dict[str, Any]] = []
     simple = True
-    for line in text[:-1].split("\n"):
+    for line in lines:
         try:
             value, plain = _parse_line(line)
         except ValueError as exc:
@@ -429,6 +458,16 @@ def _read_lines(text: str, showdown_commit: str) -> tuple[dict[str, Any], bool]:
             raise AdmissionError("an admission line is not canonical (RFC 8785)")
         simple = simple and plain
         parsed.append(value)
+    return parsed, simple
+
+
+def _read_lines(text: str, showdown_commit: str) -> tuple[dict[str, Any], bool]:
+    """The ledger of the lines form, and whether every line was of the simple kind."""
+    if not text.endswith("\n"):
+        raise AdmissionError("the admission lines end with a newline")
+    lines = text[:-1].split("\n")
+    whole = _parse_whole(lines, text)
+    parsed, simple = (whole, True) if whole is not None else _parse_each(lines)
     if not parsed or "header" not in parsed[0]:
         raise AdmissionError("the admission lines start with the header")
     ledger: dict[str, Any] = {**parsed[0]["header"], "entities": [], "pairs": [], "revoked": []}
