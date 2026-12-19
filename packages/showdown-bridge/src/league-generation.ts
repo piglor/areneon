@@ -253,7 +253,7 @@ export function featureSetup(engine: Engine, config: TrainingRunConfig, beliefWo
 export type SearchSetupFactory = (engine: Engine, formatId: string, config: SearchConfig) => SearchSetup;
 
 /** The name of the label search config (`config/search/rerank-1-label.v1.a2eddd7d.json`) every run's `generation.search_labels` names. */
-export const LABEL_CONFIG_NAME = "rerank-1-label.v1.27c735b6";
+export const LABEL_CONFIG_NAME = "rerank-1-label.v1.a2eddd7d";
 
 /**
  * The labelling a run config asks for (`generation.search_labels`, ADR-026 erratum E2), set up through the composition root. None when

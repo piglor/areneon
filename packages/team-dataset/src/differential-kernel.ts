@@ -176,7 +176,7 @@ export function kernelLedger(h: KernelHarness, runs: readonly KernelCorpusRun[])
  * mechanics config the envelope reads, and its data.
  */
 export const KERNEL_INPUTS: readonly string[] = [
-  `config/backends/${ACTIVE_FORMAT}.damage-kernel.effects.27c735b6.json`,
+  `config/backends/${ACTIVE_FORMAT}.damage-kernel.effects.a2eddd7d.json`,
   `config/mechanics/${ACTIVE_FORMAT}.json`,
   `fixtures/showdown/${ACTIVE_FORMAT}/mechanics-inventory.json`,
   "packages/showdown-bridge/src/canonical-json.ts",
