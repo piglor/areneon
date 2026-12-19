@@ -44,6 +44,8 @@ jobs:
           run history-gate node packages/showdown-bridge/scripts/native-history-gate.ts
           run world-gate node packages/showdown-bridge/scripts/native-world-gate.ts
           run assumed-gate node packages/showdown-bridge/scripts/native-assumed-gate.ts
+          run legality-gate node packages/showdown-bridge/scripts/native-legality-gate.ts
+          run player-view node packages/showdown-bridge/scripts/native-player-view-cases.ts
           run reducer-gate uv run python -m scripts.native_reducer_gate
           run encoder-gate uv run python -m scripts.native_encoder_gate
           run encoder-features uv run python -m scripts.native_encoder_features
