@@ -114,7 +114,7 @@ export interface WorldContext {
   scenario_id: string;
   /** How a shown percentage becomes hit points (ADR-018 `assumedHp`). The Champions display is `floor(100 * hp / max)`, which `ceil` inverts for a maximum of 100 or more. */
   hp_rounding: DamageAwareConfig["hp_rounding"];
-  /** The reviewed record of the state classes and writers (`config/search/world-writers.v1.json`). */
+  /** The reviewed record of the state classes and writers (`config/search/world-writers.v1.a2eddd7d.json`). */
   writers: WorldWriters;
 }
 

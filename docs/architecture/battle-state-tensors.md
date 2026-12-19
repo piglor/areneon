@@ -60,7 +60,7 @@ No field is projected through a display rule: what another seat was shown of hit
 
 ## World-writer state items
 
-Every state item of `config/search/world-writers.v1.json` (`STATE_ITEM_IDS`) is `held` (the fields that hold it: the turn, faint counters, the item and ability changes, last moves, the per-turn flags, the volatiles with their durations and counters, the sleep and toxic counters, slot conditions, opponent PP, the bench order) or `not_held` with a reason: `unavailable_mechanics` (Terastallization, Z-Moves, Dynamax and Ultra Burst are not mechanics of the format).
+Every state item of `config/search/world-writers.v1.a2eddd7d.json` (`STATE_ITEM_IDS`) is `held` (the fields that hold it: the turn, faint counters, the item and ability changes, last moves, the per-turn flags, the volatiles with their durations and counters, the sleep and toxic counters, slot conditions, opponent PP, the bench order) or `not_held` with a reason: `unavailable_mechanics` (Terastallization, Z-Moves, Dynamax and Ultra Burst are not mechanics of the format).
 
 ## Drift and completeness gate
 

@@ -25,7 +25,7 @@ describe("the closed lists", () => {
   });
 });
 
-describe("the committed record (config/search/world-writers.v1.json)", () => {
+describe("the committed record (config/search/world-writers.v1.a2eddd7d.json)", () => {
   it("reads against the pinned engine, with every item classified once and the ids the fidelity oracle admits (slice F)", () => {
     const record = loadWorldWriters(engine, GOLDEN_FORMAT);
     expect(record.items.map((item) => item.id)).toEqual([...STATE_ITEM_IDS]);
