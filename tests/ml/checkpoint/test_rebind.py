@@ -39,12 +39,13 @@ from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import init_network
 from areneon_ml.model.options import read_options
 from areneon_ml.reducer import vocab
-from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.model.support import TINY_ENCODER, TINY_MODEL
 
 REPO = Path(__file__).resolve().parents[3]
-FORMAT_DIR = REPO / f"fixtures/showdown/{ACTIVE_FORMAT}"
+# The cut is the M-C lineage's: its records and tables are the frozen format's.
+M_C_FORMAT = "gen9championsvgc2026regmc"
+FORMAT_DIR = REPO / f"fixtures/showdown/{M_C_FORMAT}"
 SIDE_TABLES = FORMAT_DIR / "history" / "reducer-data.7244fe8e"
 OLD_FORMAT = "history-facts/2"
 TABLES = ("engine-data", "engine-data-2")
