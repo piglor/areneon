@@ -254,7 +254,7 @@ describe("megaPreviewSpecies reads the pinned engine's stone data", () => {
   it("refuses a stone that names only forms outside the roster, or a name the table lacks, and leaves out a form the roster does not hold", () => {
     expect(() => megaPreviewSpecies(fake({ Ghost: "Aaa-Mega" }), v, names)).toThrow(/exactly one/);
     expect(() => megaPreviewSpecies(fake({ Aaa: "Aaa-Mega", Nameless: "Aaa-Mega" }), v, names)).toThrow(/exactly one/);
-    const wide = { ...names, species: [...(names as { species: unknown[] }).species, { id: "outside", name: "Outside" }] } as never;
+    const wide = { ...(names as object), species: [...(names as { species: unknown[] }).species, { id: "outside", name: "Outside" }] } as never;
     expect(megaPreviewSpecies(fake({ Aaa: "Aaa-Mega", Outside: "Aaa-Mega" }), v, wide)).toEqual(new Map([["aaamega", "aaa"]]));
   });
 
