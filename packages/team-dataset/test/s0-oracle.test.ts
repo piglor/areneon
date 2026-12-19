@@ -13,7 +13,8 @@ import { pairGameSpec } from "./s0/games.ts";
 import { engine, FORMAT } from "./support.ts";
 import { manifest, playSearch, portFor, setupFor, snapshot, ValueStandInWorker, vocabulary } from "./search-actor-support.ts";
 
-const battle = loadRandomCorpus()[0] as OracleSpec & ReturnType<typeof loadRandomCorpus>[number];
+// the second battle: the first one has no request whose worlds the M-D writers admit (every decision falls back below the valid-world minimum)
+const battle = loadRandomCorpus()[1] as OracleSpec & ReturnType<typeof loadRandomCorpus>[number];
 
 describe("rollout helpers", () => {
   it("cuts the opponent's channel at its first request after the turn line", () => {

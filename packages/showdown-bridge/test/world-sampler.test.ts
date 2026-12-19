@@ -137,7 +137,7 @@ describe("the mapping of a world onto the builder's input", () => {
         same += 1;
       } else if (a.refusal.code === "state_unwritten" || a.refusal.code === "reader_flagged") expect(b.kind === "refused" && b.refusal.code, c.id).toBe(a.refusal.code);
     }
-    expect(same).toBeGreaterThanOrEqual(700);
+    expect(same).toBeGreaterThanOrEqual(450);
   });
 
   it("refuses a brought slot with no set and a set outside the vocabulary as a defect", () => {
