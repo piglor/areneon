@@ -203,12 +203,19 @@ def synthesized(game: GameData) -> dict[str, list[dict[str, Any] | None]]:
     }
 
 
-def _as_sent(block: dict[str, Any]) -> dict[str, Any]:
+def _as_sent(block: Any) -> Any:
     """The block as the encoder reads it: an engine-sheet block names the option's hash through the
     derived one (the worker's rule; the committed blocks keep the option's hash, which the Rust gate
     reads as is)."""
+    if not isinstance(block, dict):
+        return block
     source = block.get("source")
-    if not isinstance(source, dict) or source.get("kind") != "engine-sheet":
+    # Only a block naming the option's hash is rewritten: a case with another hash stays negative.
+    if (
+        not isinstance(source, dict)
+        or source.get("kind") != "engine-sheet"
+        or source.get("hash") != HASH
+    ):
         return block
     return {**block, "source": {**block["source"], "hash": sheet_of.engine_sheet_hash(HASH)}}
 
