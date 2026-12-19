@@ -783,8 +783,8 @@ fn opponents_that_differ_in_everything_unrevealed_change_nothing_and_a_forged_ch
                 }
             }
         }
-        // measured on the committed record (the nine equal-channel requests of its three pairs)
-        assert_eq!(compared, 9);
+        // measured on the committed record (the eleven equal-channel requests of its pairs)
+        assert_eq!(compared, 11);
         // negative control: a channel that carries the other seat's request is not a player's own view; the attempt fails
         let forged = play(&games, &cfg, &plan(&games, &[0]), 1, 1, true).unwrap_err();
         assert!(

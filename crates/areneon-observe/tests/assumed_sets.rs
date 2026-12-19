@@ -408,7 +408,10 @@ fn the_tables_of_a_named_format_are_that_formats_and_a_missing_one_is_refused() 
     let commit = vocabulary["showdown_commit"].as_str().unwrap();
     assert_eq!(
         files.config,
-        format!("config/baselines/damage-aware.v1.{}.json", &commit[..8])
+        format!(
+            "config/baselines/damage-aware.v1.{}.json",
+            commit.get(..8).unwrap()
+        )
     );
     let tables = AssumedTables::load_format(&root(), regmd).unwrap();
     assert_eq!(tables.format_id, regmd);
