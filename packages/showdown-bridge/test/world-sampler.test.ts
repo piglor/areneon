@@ -137,6 +137,9 @@ describe("the mapping of a world onto the builder's input", () => {
         same += 1;
       } else if (a.refusal.code === "state_unwritten" || a.refusal.code === "reader_flagged") expect(b.kind === "refused" && b.refusal.code, c.id).toBe(a.refusal.code);
     }
+    // 479 of 1124 requests at the M-D corpus (main's code on the frozen M-C corpus builds 870 of 1380). The drop is the corpus: a
+    // changed ability or item stays changed for the rest of a battle, and six of its 40 battles hold a Trace user (one of the M-C
+    // corpus's), so 191 requests refuse as a changed ability (11 in M-C) and the rest of each such battle with them.
     expect(same).toBeGreaterThanOrEqual(450);
   });
 
