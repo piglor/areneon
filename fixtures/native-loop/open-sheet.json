@@ -1,0 +1,7329 @@
+{
+ "format": "gen9championsvgc2026regmcbo3",
+ "open": [
+  {
+   "id": "o00",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 36,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 53,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 71,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 86,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 103,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 107,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 120,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 136,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 150,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 154,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 169,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 191,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 205,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 225,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 231,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 245,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 259,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      },
+      {
+       "line": 269,
+       "sha256": "f8a409f95d212b880ebc94644c0b11c169c88953660b574684726d1130a41f17"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "altaria",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "altarianite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "naturalcure",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "featherdance",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "firespin",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "hyperbeam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "substitute",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "delphox",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "pidgeotite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "blaze",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "blastburn",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "psychup",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sunnyday",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunderpunch",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "arbok",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "alakazite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "intimidate",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "acidspray",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "hyperbeam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "knockoff",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rocktomb",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "espathra",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "lucarionite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "opportunist",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "confuseray",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "luminacrash",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sandstorm",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "skillswap",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "golisopod",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "golisopite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "emergencyexit",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bugbuzz",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "nightslash",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rest",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "snarl",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "sableye",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sablenite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "stall",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "brickbreak",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "taunt",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "wonderroom",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "zenheadbutt",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 36,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 53,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 71,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 86,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 103,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 107,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 120,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 136,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 150,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 154,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 169,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 191,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 205,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 225,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 231,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 245,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 259,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      },
+      {
+       "line": 269,
+       "sha256": "6b33cdc0dad10abf3113c9993940b997298e764827456d217486bf08c5d85ebe"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "hatterene",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "scolipite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "healer",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "agility",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "facade",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "skillswap",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "trickroom",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "rotom",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "golurkite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "levitate",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "electroball",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "hypervoice",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunder",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunderwave",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "meowscarada",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "galladite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "protean",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "fling",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "lowsweep",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "suckerpunch",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "trailblaze",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "runerigus",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bigroot",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "wanderingspirit",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "confuseray",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "haze",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "taunt",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "willowisp",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "sandaconda",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "glimmoranite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "shedskin",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "coil",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "gigaimpact",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "round",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sandstorm",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "indeedee",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "heatrock",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "innerfocus",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "powersplit",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "round",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sleeptalk",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "triattack",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "o01",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 33,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 48,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 65,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 78,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 91,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 103,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 109,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 119,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 133,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 147,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 152,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 166,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 181,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 186,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 200,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 213,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 217,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 228,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 232,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 247,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 260,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 274,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 287,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 301,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      },
+      {
+       "line": 314,
+       "sha256": "2a2bb1dd55a420c728413822919ec04e3475cbeffbd30353ad511aaafc2f9b89"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "mimikyu",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "redcard",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "disguise",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "drainpunch",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "shadowball",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "spite",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunder",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "kangaskhan",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "charcoal",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "innerfocus",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bodyslam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "bulldoze",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "counter",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "outrage",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "hatterene",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "blazikenite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "anticipation",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "drainingkiss",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "endure",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "helpinghand",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "psychocut",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "tinkaton",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "icyrock",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "owntempo",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "endeavor",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "helpinghand",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "icehammer",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stealthrock",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "maushold",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "gardevoirite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "cheekpouch",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "batonpass",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "copycat",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "faketears",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rest",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "houndoom",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "kebiaberry",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "flashfire",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "destinybond",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "doubleedge",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "mudslap",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rest",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 33,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 48,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 65,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 78,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 91,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 103,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 109,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 119,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 133,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 147,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 152,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 166,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 181,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 186,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 200,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 213,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 217,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 228,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 232,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 247,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 260,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 274,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 287,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 301,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      },
+      {
+       "line": 314,
+       "sha256": "f3d473dafb84c3db5636ee85df9ad9fcb33ec28d428695daf44d59dbb37d12a9"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "tyrantrum",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "scovillainite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "strongjaw",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bodyslam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "brickbreak",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "earthpower",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stealthrock",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "mamoswine",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "gengarite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "snowcloak",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "icebeam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "mudshot",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rest",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stompingtantrum",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "serperior",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "charizarditex",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "overgrow",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "doubleedge",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "endure",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "meanlook",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "scaryface",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "azumarill",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "blastoisinite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "thickfat",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "copycat",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "dive",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "focuspunch",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "surf",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "taurospaldeablaze",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "dragoninite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "angerpoint",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bulkup",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "endure",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "firespin",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sandstorm",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "excadrill",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "icyrock",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sandrush",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bodyslam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "brutalswing",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "scaryface",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "shadowclaw",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "o02",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 33,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 49,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 60,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 64,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 79,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 90,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 101,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 115,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 119,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 143,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 159,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 173,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 193,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 206,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      },
+      {
+       "line": 210,
+       "sha256": "81d5e344ddd1cf0bb529d0f0eed26e60c4e3b2e7a0373b63a8ab437a767f7ea2"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "sirfetchd",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sharpbeak",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "steadfast",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "covet",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "doubleedge",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "dualwingbeat",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "leafblade",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "volcarona",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "glalitite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "flamebody",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "hurricane",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "hyperbeam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thrash",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "whirlwind",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "metagross",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "metagrossite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "clearbody",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "grassknot",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "gravity",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "mudslap",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "trick",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "sharpedo",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "medichamite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "roughskin",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "flipturn",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "screech",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sleeptalk",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thief",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "typhlosion",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "glimmoranite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "flashfire",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bodyslam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "endeavor",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "reversal",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunderpunch",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "roserade",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "shucaberry",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "poisonpoint",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "extrasensory",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "gigaimpact",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sleeppowder",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "venoshock",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 33,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 49,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 60,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 64,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 79,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 90,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 101,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 115,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 119,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 143,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 159,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 173,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 193,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 206,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      },
+      {
+       "line": 210,
+       "sha256": "0b9fd51d07da3d7b255382790928e015a4c1c20ced2b8c7ddbd74df31c7c32d5"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "charizard",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "charizarditex",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "blaze",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "crunch",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "fireblast",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "roost",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "slash",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "passimian",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "lucarionitez",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "defiant",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "focusenergy",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "gyroball",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rockslide",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "seedbomb",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "decidueyehisui",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "raichunitey",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "overgrow",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "batonpass",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "confuseray",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "gigaimpact",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "nightshade",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "tauros",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "malamarite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sheerforce",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bodyslam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "facade",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "protect",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thief",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "toxicroak",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "gengarite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "anticipation",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bulletpunch",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "focuspunch",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "helpinghand",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "substitute",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "aerodactyl",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "metronome",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "rockhead",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "dualwingbeat",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "endure",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "fly",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "substitute",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "o03",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 33,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 50,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 65,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 82,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 94,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 111,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 115,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 129,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 144,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 160,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 178,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 192,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 206,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 210,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 228,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 243,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      },
+      {
+       "line": 258,
+       "sha256": "9ed25ddb26b5146f815943e3d3b2c29efdea5f9276cfa429cb2e8ed92be729af"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "castform",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "glalitite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "forecast",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "hex",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "raindance",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thief",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunder",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "orthworm",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "heatrock",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sandveil",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bodyslam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "mudslap",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rocktomb",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stealthrock",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "basculegionf",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "normalgem",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "swiftswim",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "outrage",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "psychicfangs",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "waterfall",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "zenheadbutt",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "decidueye",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "clefablite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "longreach",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "aircutter",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "frenzyplant",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "knockoff",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "nightshade",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "kommoo",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "ampharosite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "overcoat",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "brickbreak",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "flamethrower",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "flashcannon",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stealthrock",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "cofagrigus",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "electricseed",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "mummy",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "energyball",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "gigaimpact",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "safeguard",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "skillswap",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 33,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 50,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 65,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 82,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 94,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 111,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 115,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 129,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 144,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 160,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 178,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 192,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 206,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 210,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 228,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 243,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      },
+      {
+       "line": 258,
+       "sha256": "24bf077dacfaf82ec81b18139d5f5ca825f4031343212a40cdf60fcb17cb68e5"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "blastoise",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "blastoisinite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "torrent",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "chillingwater",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "dig",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "irontail",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "wavecrash",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "passimian",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "hardstone",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "receiver",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "curse",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "earthquake",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "irontail",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "payback",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "ariados",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "golurkite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sniper",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "knockoff",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "round",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "substitute",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "toxicthread",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "toucannon",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "wiseglasses",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "skilllink",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "airslash",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "hurricane",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "hyperbeam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "throatchop",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "altaria",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "altarianite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "naturalcure",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "aerialace",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "roost",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "round",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sleeptalk",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "bastiodon",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "chopleberry",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "soundproof",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "facade",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "mudslap",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "screech",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "substitute",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "o04",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 33,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 48,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 63,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 78,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 95,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 99,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 112,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 130,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 150,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 169,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 186,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 201,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 205,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 217,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 232,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 248,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 252,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 267,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 280,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 284,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 300,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 314,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      },
+      {
+       "line": 330,
+       "sha256": "286f598a4e6a9706df2ef027c01ebb7ced4670b9d38f93a7eaf372911c9e1b09"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "mabosstiff",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "gardevoirite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "guarddog",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "playrough",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "reversal",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sleeptalk",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "spite",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "excadrill",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "excadrite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sandforce",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "brickbreak",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "round",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "snore",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "throatchop",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "sableye",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sablenite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "keeneye",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "darkpulse",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "feint",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "helpinghand",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "payback",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "annihilape",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "garchompitez",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "vitalspirit",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "lashout",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "outrage",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "ragefist",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunder",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "klefki",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "lifeorb",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "magician",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "foulplay",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "protect",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "reflect",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "storedpower",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "altaria",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "altarianite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "naturalcure",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "agility",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "dragondance",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "earthquake",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "flamethrower",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 33,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 48,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 63,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 78,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 95,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 99,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 112,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 130,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 150,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 169,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 186,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 201,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 205,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 217,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 232,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 248,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 252,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 267,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 280,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 284,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 300,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 314,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      },
+      {
+       "line": 330,
+       "sha256": "2d97b9b7df5b36ef9a073b9eb970ee286899e647990f9be8e8baebe3714903e3"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "clefable",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "clefablite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "cutecharm",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "airslash",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "snore",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "triattack",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "wonderroom",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "gallade",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "galladite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sharpness",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "confuseray",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "encore",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "skillswap",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "storedpower",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "rotom",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "habanberry",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "levitate",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "confuseray",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "nastyplot",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunderwave",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "willowisp",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "skarmory",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "charizarditey",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "weakarmor",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "gigaimpact",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "nightslash",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "round",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "spikes",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "tyrantrum",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "dragoninite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "strongjaw",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "dracometeor",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "roar",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rockpolish",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sandstorm",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "primarina",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "zoomlens",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "liquidvoice",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "amnesia",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "haze",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "helpinghand",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "mistyterrain",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "o05",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 33,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 51,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 68,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 72,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 87,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 101,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 115,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 131,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 146,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 150,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 167,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 171,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 185,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 205,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 221,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 225,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      },
+      {
+       "line": 240,
+       "sha256": "d3769fea395c1ea7e5e3800d8aaf68aff31e61d793c3d6cf2b9557a26485c8e5"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "reuniclus",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "brightpowder",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "overcoat",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "gravity",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "icepunch",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "reflect",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunderwave",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "scolipede",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "scolipite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "swarm",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "endure",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "hyperbeam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "round",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stompingtantrum",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "cinderace",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "metalcoat",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "blaze",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "blazekick",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "courtchange",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "snore",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "weatherball",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "incineroar",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "raichunitex",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "blaze",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "outrage",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "roar",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "shadowclaw",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "snarl",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "aegislash",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "starminite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "stancechange",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "attract",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rest",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "wideguard",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "zenheadbutt",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "scovillain",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "scovillainite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "moody",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "doublehit",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "endure",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "superfang",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "worryseed",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 33,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 51,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 68,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 72,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 87,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 101,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 115,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 131,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 146,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 150,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 167,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 171,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 185,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 205,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 221,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 225,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      },
+      {
+       "line": 240,
+       "sha256": "fd96afa9b55ef6fca6031bed1b676328418558b40ca2a33bfa69806f23ef5476"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "machamp",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "golurkite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "steadfast",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "crosschop",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "dynamicpunch",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rocktomb",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sleeptalk",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "meganium",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "meganiumite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "overgrow",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "faketears",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "gigaimpact",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "grassyglide",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "irontail",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "umbreon",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "dragalgite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "synchronize",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "moonlight",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "payback",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "round",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thief",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "leafeon",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "heatrock",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "leafguard",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bodyslam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "doubleedge",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "gigadrain",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "trailblaze",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "slowkinggalar",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "brightpowder",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "regenerator",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "fling",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "icebeam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "storedpower",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sunnyday",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "vileplume",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sitrusberry",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "effectspore",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "endure",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "petalblizzard",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "pollenpuff",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "round",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "o06",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 34,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 49,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 63,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 67,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 81,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 107,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 123,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 141,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 160,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 165,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 188,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 207,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 218,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      },
+      {
+       "line": 229,
+       "sha256": "5d9eec5f78f349329c93d50f2d400fe09a4a69bf8ecdcd96140a938cd6e9f935"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "tyranitar",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "tyranitarite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sandstream",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "ancientpower",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "brutalswing",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "scaryface",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thrash",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "altaria",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "altarianite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "cloudnine",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "dragondance",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "dualwingbeat",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "raindance",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "skyattack",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "venusaur",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "venusaurite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "overgrow",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bodyslam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "hyperbeam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sludgewave",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "toxic",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "garganacl",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "garchompitez",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sturdy",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "avalanche",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "gigaimpact",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stealthrock",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stoneedge",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "milotic",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "clefablite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "competitive",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "avalanche",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "icywind",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "safeguard",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "surf",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "eelektross",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "eelektrossite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "levitate",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "discharge",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "dragonclaw",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "focuspunch",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunderbolt",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 34,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 49,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 63,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 67,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 81,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 107,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 123,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 141,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 160,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 165,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 188,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 207,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 218,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      },
+      {
+       "line": 229,
+       "sha256": "da0f4557c9938bb6da891b34d8de1b097b091d73772b79f00bb73154a339dc64"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "vivillon",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "greninjite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "compoundeyes",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "hurricane",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "pollenpuff",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "substitute",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "tailwind",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "hippowdon",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "eelektrossite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sandstream",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "snore",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "spitup",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stompingtantrum",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "yawn",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "mamoswine",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "lightclay",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "thickfat",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bulldoze",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "hardpress",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "icefang",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "scaryface",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "aurorus",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "tyranitarite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "snowwarning",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "auroraveil",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "earthquake",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rockblast",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stealthrock",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "aggron",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "aggronite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sturdy",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "brutalswing",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "icebeam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "screech",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "taunt",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "scizor",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "starminite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "swarm",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "aerialace",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "helpinghand",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "knockoff",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "rest",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  {
+   "id": "o07",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 36,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 50,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 67,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 82,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 86,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 99,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 114,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 127,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 141,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 155,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 160,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 175,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 179,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 196,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 207,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 221,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      },
+      {
+       "line": 225,
+       "sha256": "d966f51a69266d02b05404959d119a8364a38fefad616610e049d21d91879b4c"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "emboar",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "chandelurite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "reckless",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "firespin",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "knockoff",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stoneedge",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stormthrow",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "absol",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "absolitez",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "justified",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "flamethrower",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "knockoff",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "throatchop",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "willowisp",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "staraptor",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "staraptite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "intimidate",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "bulkup",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "facade",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "quickattack",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sleeptalk",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "overqwil",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "venusaurite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "poisonpoint",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "fellstinger",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "scaryface",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sleeptalk",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "toxicspikes",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "perrserker",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "mentalherb",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "toughclaws",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "snore",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "stealthrock",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sunnyday",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunder",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "wyrdeer",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "leppaberry",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "sapsipper",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "agility",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sleeptalk",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "sunnyday",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunderbolt",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 36,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 50,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 67,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 82,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 86,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 99,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 114,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 127,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 141,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 155,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 160,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 175,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 179,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 196,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 207,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 221,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      },
+      {
+       "line": 225,
+       "sha256": "8bf72b2f5a1ae0503b95e70655bdaca59a8c41f9495eb1ff032b1339224e085d"
+      }
+     ],
+     "last": {
+      "source": {
+       "kind": "engine-sheet",
+       "hash": "bee995bef113369a0b2fe725fd70451854a62e449fe82542825d1b418224c9e5"
+      },
+      "slots": [
+       {
+        "species": "morpeko",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "brightpowder",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "hungerswitch",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "outrage",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "quickattack",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thrash",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "thunderbolt",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "gyarados",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "mysticwater",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "intimidate",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "dive",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "dragontail",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "icefang",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "whirlpool",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "heracross",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "psychicseed",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "guts",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "focusblast",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "lowkick",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "spikes",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "substitute",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "gholdengo",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "steelixite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "goodasgold",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "endure",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "flashcannon",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "heavyslam",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "protect",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "pyroar",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "icyrock",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "rivalry",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "darkpulse",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "hypervoice",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "snarl",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "taunt",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       },
+       {
+        "species": "infernape",
+        "brought_ppm": 0,
+        "brought_source": "unknown",
+        "item": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "chandelurite",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "ability": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "ironfist",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "nature": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "serious",
+           "ppm": 1000000
+          }
+         ],
+         "other_ppm": 0
+        },
+        "moves": {
+         "source": "sheet",
+         "entries": [
+          {
+           "id": "aurasphere",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "bulldoze",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "calmmind",
+           "inclusion_ppm": 1000000
+          },
+          {
+           "id": "facade",
+           "inclusion_ppm": 1000000
+          }
+         ],
+         "slots_known": 4
+        }
+       }
+      ]
+     }
+    }
+   ]
+  }
+ ],
+ "closed": [
+  {
+   "id": "b00",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 33,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 52,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 65,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 79,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 93,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 108,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 125,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 139,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 153,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 170,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 182,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 186,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 201,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 205,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 219,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 230,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 242,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 253,
+       "refusal": "the channel holds no opponent team sheet"
+      }
+     ],
+     "last": null
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 22,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 33,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 52,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 65,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 79,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 93,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 108,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 125,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 139,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 153,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 170,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 182,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 186,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 201,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 205,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 219,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 230,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 242,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 253,
+       "refusal": "the channel holds no opponent team sheet"
+      }
+     ],
+     "last": null
+    }
+   ]
+  },
+  {
+   "id": "b01",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 33,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 47,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 61,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 78,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 93,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 106,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 110,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 123,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 136,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 152,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 157,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 171,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 187,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 200,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 204,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 219,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 235,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 246,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 262,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 275,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 287,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 296,
+       "refusal": "the channel holds no opponent team sheet"
+      }
+     ],
+     "last": null
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 22,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 33,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 47,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 61,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 78,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 93,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 106,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 110,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 123,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 136,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 152,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 157,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 171,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 187,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 200,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 204,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 219,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 235,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 246,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 262,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 275,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 287,
+       "refusal": "the channel holds no opponent team sheet"
+      },
+      {
+       "line": 296,
+       "refusal": "the channel holds no opponent team sheet"
+      }
+     ],
+     "last": null
+    }
+   ]
+  }
+ ]
+}
