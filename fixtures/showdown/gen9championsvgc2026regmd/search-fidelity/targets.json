@@ -51,7 +51,8 @@
       "occurs": [
         "^\\|-start\\|p[12][ab]: [^|]*\\|Encore\\|?"
       ],
-      "min_turns": 24
+      "min_turns": 48,
+      "attempts": 300
     },
     {
       "id": "disable",
@@ -293,12 +294,12 @@
       "occurs": [
         "^\\|-start\\|p[12][ab]: [^|]*\\|ability: Flash Fire"
       ],
-      "min_turns": 12,
+      "min_turns": 30,
       "report": {
         "item": "volatile:flashfire",
         "min_equal": 24
       },
-      "attempts": 200
+      "attempts": 300
     },
     {
       "id": "focus-energy",

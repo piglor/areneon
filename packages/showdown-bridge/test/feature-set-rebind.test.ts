@@ -128,10 +128,8 @@ describe("featureSetup at the new pin", () => {
     expect(() => featureSetup(engine, withSet(OLD), undefined, undefined, tmp())).toThrow(/which this checkout computes as [0-9a-f]{64}/);
     expect(() => featureSetup(engine, withSet(OLD), undefined, undefined, dirWith(record()))).toThrow(/rebind record carries no approval/);
   });
-  it("accepts it through the committed record, which the owner approved (journal 24261)", () => {
-    const setup = featureSetup(engine, withSet(OLD)) as NonNullable<ReturnType<typeof featureSetup>>;
-    expect(setup.statement).toEqual({ feature_set: FEATURE_SET_OUTCOME, feature_set_hash: OLD });
-    expect(setup.configs.rebound).toEqual({ from: NEW, to: OLD });
+  it("has no committed record for this pin: the committed one binds the frozen Reg M-C pin, so the old hash is refused here", () => {
+    expect(() => featureSetup(engine, withSet(OLD))).toThrow(/which this checkout computes as [0-9a-f]{64}/);
   });
   it("accepts it through an approved record: the statement is the hash the run names and the rows carry it", () => {
     const setup = featureSetup(engine, withSet(OLD), undefined, undefined, dirWith(approve(record()))) as NonNullable<ReturnType<typeof featureSetup>>;
