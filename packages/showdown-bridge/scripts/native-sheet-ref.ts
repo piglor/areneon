@@ -1,4 +1,4 @@
-// The reference of the native open-sheet builder (crates/areneon-loop/src/sheet_open.rs): the TypeScript `sheetFromChannel`
+// The reference of the native open-sheet builder (the loop crate, src/sheet_open.rs): the TypeScript `sheetFromChannel`
 // run over the committed open-regime corpus (both seats) and over closed-regime channels, at every move request of each
 // channel. A file holds, per (battle, seat), the outcome at each request line: the SHA-256 of the JCS of the block it built, or the
 // words of the builder's refusal; and the whole block at the last request. The Rust test replays the same channels through the
