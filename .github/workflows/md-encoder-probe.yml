@@ -1,0 +1,63 @@
+name: md-encoder-probe
+
+# Temporary probe: prints the canary context and the full pinned values; removed before the pull request is final.
+run-name: md encoder probe @ ${{ github.ref_name }}
+
+on:
+  push:
+    branches: [1742-md-encoder-rebind]
+    paths: [.github/workflows/md-encoder-probe.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: canary context
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/canary.py" <<'PY'
+          import json
+          from areneon_ml.reducer import reduce_channel
+          from tests.ml.reducer.support import FORMAT_DIR, VOCAB, PERCENT
+          print("format dir", FORMAT_DIR.name)
+          b = json.loads((FORMAT_DIR / "random" / "b06.json").read_text())
+          lines = b["channels"]["p2"]["lines"]
+          end = 172
+          print("line 172 (index end-1):", lines[end - 1][:200])
+          st = reduce_channel("p2", lines[:end], b["teams"]["p2"], VOCAB).to_dict()
+          def walk(v, path):
+              if isinstance(v, bool): return
+              if isinstance(v, int):
+                  if v > PERCENT: print("PATH", path, v)
+              elif isinstance(v, dict):
+                  for k, x in v.items(): walk(x, path + "/" + k)
+              elif isinstance(v, list):
+                  for i, x in enumerate(v): walk(x, f"{path}[{i}]")
+          walk(st["opponent"], "opponent")
+          opp = st["opponent"]
+          for i, mon in enumerate(opp["roster"]):
+              big = {k: v for k, v in mon.items() if "103" in json.dumps(v)}
+              if big: print("MON", i, mon["name"], json.dumps(big)[:600])
+          print("lines mentioning 103:")
+          for i, l in enumerate(lines[:end]):
+              if "103" in l: print(i, l[:200])
+          print("p2 own-seat switch/damage lines tail:")
+          for l in lines[max(0, end - 14):end]: print("  ", l[:200])
+          print("p2 team p2 (own) first species:", [s["species"] for s in b["teams"]["p2"]])
+          print("recapture provenance:", (FORMAT_DIR / "random" / "manifest.json").read_text()[:400])
+          PY
+          PYTHONPATH=. uv run python "$RUNNER_TEMP/canary.py" 2>&1 | grep -v Warn | tee "$RUNNER_TEMP/canary.out"
