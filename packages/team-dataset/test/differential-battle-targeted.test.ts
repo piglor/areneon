@@ -14,7 +14,7 @@ describe("gate 1 on the targeted corpus", () => {
     const backend = battleBackend(replay);
     const corpus = newBattleCorpus({ id: "search-fidelity", kind: "regression", seed: "0".repeat(64), pool: "2".repeat(64) }, classes);
     const battles = committedBattles(["search-fidelity"]);
-    expect(battles.length).toBe(200);
+    expect(battles.length).toBe(171);
     // In chunks, so the traces of the whole corpus are never held at once.
     for (let first = 0; first < battles.length; first += 25) {
       const traces: BattleTrace[] = [];

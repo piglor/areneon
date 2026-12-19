@@ -140,7 +140,7 @@ describe("a played game: the blocks sent equal the blocks the loader recomputes"
 });
 
 describe("sheetSetup (the run config names the source)", () => {
-  const sample = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/opponent-sheet.json"), "utf8")) as Record<string, unknown>;
+  const sample = { ...(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/opponent-sheet.json"), "utf8")) as Record<string, unknown>), format_id: GOLDEN_FORMAT };
   const configOf = (hash: string): TrainingRunConfig => {
     const copy = structuredClone(sample) as { model: { encoder: { options: { opponent_sheet: { feature_set_hash: string } } } } };
     copy.model.encoder.options.opponent_sheet.feature_set_hash = hash;

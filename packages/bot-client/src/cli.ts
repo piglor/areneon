@@ -2,6 +2,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import type { LocalServer, LaunchOptions, RuntimeCopy, RuntimeCopyOptions } from "@areneon/local-server";
 import {
+  ACTIVE_FORMAT,
   type Engine,
   EpisodeError,
   importPaste,
@@ -111,9 +112,9 @@ export async function runCli(argv: string[], deps: CliDeps): Promise<number> {
     return 2;
   }
   const { challenger, team: teamPath, port: portText } = values;
-  // A2 plays closed-sheet formats only (decideChallenge refuses an open one), so the default is the only closed format.
+  // A2 plays closed-sheet formats only (decideChallenge refuses an open one), so the default is the active regulation's format when the snapshot has it, else the only closed format.
   const formats = Object.entries(deps.snapshot.formats).filter(([, spec]) => teamSheetsOf(spec) === "closed").map(([id]) => id);
-  const format = values.format ?? (formats.length === 1 ? formats[0] : undefined);
+  const format = values.format ?? (formats.includes(ACTIVE_FORMAT) ? ACTIVE_FORMAT : formats.length === 1 ? formats[0] : undefined);
   const port = Number(portText);
   const out = values.out ?? deps.defaultOutDir;
   const problem =

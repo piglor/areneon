@@ -17,7 +17,7 @@ import pytest
 from areneon_ml.reducer import ReducerError, reduce_channel
 from areneon_ml.reducer.vocab import to_id
 
-from .support import FORMAT_DIR, VOCAB, leaks, unattributed, unrevealed_ids
+from .support import FORMAT_DIR, VOCAB, leaks, public_hp_taken, unattributed, unrevealed_ids
 
 CORPUS = sorted((FORMAT_DIR / "random").glob("b*.json"))
 
@@ -70,7 +70,11 @@ def test_the_canary_holds_at_every_request_point_of_every_channel() -> None:
                 state = reduce_channel(player, prefix, battle["teams"][player], VOCAB)
                 secrets = unrevealed_ids(battle["teams"][other], "\n".join(prefix))
                 opponent = state.to_dict()["opponent"]
-                assert leaks(opponent, secrets) == [], (path.name, player, end)
+                assert leaks(opponent, secrets, public_hp_taken(prefix, other)) == [], (
+                    path.name,
+                    player,
+                    end,
+                )
                 assert unattributed(opponent, prefix, other) == [], (path.name, player, end)
                 checked += 1
     assert checked > 1000

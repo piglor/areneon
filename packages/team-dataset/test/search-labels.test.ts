@@ -44,6 +44,7 @@ import {
   type WorldSamplePort,
   writeLabelStream,
 } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT } from "../../showdown-bridge/src/active-regulation.ts";
 import { nodeSha256 } from "../../showdown-bridge/src/player-channel.ts";
 import { describe, expect, it } from "vitest";
 import { firstLegal } from "../../showdown-bridge/src/golden.ts";
@@ -208,7 +209,7 @@ describe("the labels of one Episode", () => {
 
 // ---- a generation that labels ----
 
-const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/search-distill.json"), "utf8")) as { generation: Record<string, unknown>; seeds: Record<string, unknown> };
+const raw = { ...JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/search-distill.json"), "utf8")), format_id: ACTIVE_FORMAT } as { generation: Record<string, unknown>; seeds: Record<string, unknown> };
 raw.seeds.run_key = RUN_KEY;
 raw.generation.games = 2;
 raw.generation.baseline_games = [{ actor: "random-legal", policy_id: "random-legal@tiny", games: 1 }];

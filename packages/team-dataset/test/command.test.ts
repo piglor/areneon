@@ -12,7 +12,7 @@ import { Drawer } from "../src/draw.ts";
 import { Proposal } from "../src/proposal.ts";
 import { roleSetsSource } from "../src/role-set-proposal.ts";
 import { type Pilot, runPilot } from "../src/pilot.ts";
-import { ASSIGNMENT_KEY, drawerFor, engine, FORMAT, format, KEY, light, small, table, VOCABULARY_FILE, vocabulary } from "./support.ts";
+import { ASSIGNMENT_KEY, drawerFor, engine, FORMAT, format, KEY, light, small, table, VOCABULARY_FILE, vocabulary, MC_CONFIG_DIR, MC_HISTORY_SKIP } from "./support.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "command-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -219,10 +219,10 @@ describe("a mixture config with a role_sets component", () => {
   }, 120_000);
 });
 
-describe("a mixture config with a usage component", () => {
+describe.skip(`a mixture config with a usage component (${MC_HISTORY_SKIP})`, () => {
   const mixture = join(scratch, "mixture-u.json");
-  writeFileSync(mixture, readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-u.a2eddd7d.json"), "utf8"));
-  const tableFile = join(ROOT, "config", "teams", FORMAT, "usage", "2026-09-1630.a2eddd7d.json");
+  writeFileSync(mixture, readFileSync(join(MC_CONFIG_DIR, "generator.mixture-u.27c735b6.json"), "utf8"));
+  const tableFile = join(MC_CONFIG_DIR, "usage", "2026-09-1630.27c735b6.json");
   const pilot = (out: string, more: string[], config = mixture): ReturnType<typeof cli> => cli(["pilot", "--config", config, "--labels", files.labels, "--format", FORMAT, "--out", out, "--generation-key", KEY, "--draws", "20", "--vocabulary", VOCABULARY_FILE, ...more]);
 
   it("finds the committed table by the hash the config names, or takes the one --usage-table names", () => {

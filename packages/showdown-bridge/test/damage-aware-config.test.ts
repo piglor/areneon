@@ -130,7 +130,7 @@ describe("the v2 record (the belief)", () => {
 
   it("is a new record: its hash is not v1's and v1's bytes are what they were", () => {
     expect(damageAwareConfigHash(second)).not.toBe(damageAwareConfigHash(config));
-    expect(damageAwareConfigHash(config)).toBe("1df63656d4747a06f3e8b47e18959c1f7763f83ac500d317e3ae0e4a5db9ec14");
+    expect(damageAwareConfigHash(config)).toBe("5381b64630773f975cee7b28723bd4d1e35fdef153624a667b7239c57530f135");
   });
 
   it("refuses a document that is not the contract, v1 field rules in its place and another format", () => {

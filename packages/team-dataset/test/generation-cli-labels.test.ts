@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { engineDataHash, jcs, readEngineDataAny, runGenerationCli, searchConfigHash, loadSearchConfig } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { ACTIVE_FORMAT } from "../../showdown-bridge/src/active-regulation.ts";
 import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
 import { trainingTeamPool } from "../../showdown-bridge/src/league-generation.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
@@ -33,7 +34,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const scratchLeft = (): string[] => readdirSync(tmpdir()).filter((name) => /^areneon-(shards|labels)-/.test(name)).sort();
 
 function configFile(): string {
-  const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/search-distill.json"), "utf8")) as { generation: Record<string, unknown>; seeds: Record<string, unknown> };
+  const raw = { ...JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/search-distill.json"), "utf8")), format_id: ACTIVE_FORMAT } as { generation: Record<string, unknown>; seeds: Record<string, unknown> };
   raw.seeds.run_key = "cli-labels";
   raw.generation.games = 4;
   raw.generation.baseline_games = [];

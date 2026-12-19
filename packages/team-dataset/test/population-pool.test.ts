@@ -2,7 +2,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { importPaste, planPopulation, readTrainingRunConfig, resolveFormat, teamHash, type TrainingRunConfig, validateTeam } from "@areneon/showdown-bridge";
+import { activeFormatSample, importPaste, planPopulation, readTrainingRunConfig, resolveFormat, teamHash, type TrainingRunConfig, validateTeam } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it } from "vitest";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { teamsFile } from "../src/dataset-reader.ts";
@@ -25,7 +25,7 @@ const pastes = (split: string, dir = SOURCE): string[] => readFileSync(join(dir,
 
 /** The population test config (two members, no past pool) on a dataset directory. */
 function configFor(dir: string): TrainingRunConfig {
-  const base = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/population.json"), "utf8"));
+  const base = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/population.json"), "utf8")));
   base.generation.excluded_abilities = [];
   base.generation.baseline_games = [{ actor: "random-legal", policy_id: "random-legal@tiny", games: 2 }];
   base.team_dataset = { path: dir, dataset_hash: verifiedDatasetHash(engine, dir, FORMAT) };
