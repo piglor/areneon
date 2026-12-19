@@ -165,20 +165,81 @@ fn first_or_last(rule: &Value, what: &str) -> Result<bool, AssumedError> {
     }
 }
 
+/// The three files of one format's assumed-set tables, relative to the repository root.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AssumedFiles {
+    /// The golden team vocabulary.
+    pub vocabulary: String,
+    /// The exported id and name tables.
+    pub names: String,
+    /// The reviewed assumption record.
+    pub config: String,
+}
+
+impl AssumedFiles {
+    /// The files of the frozen first format ([`VOCABULARY_FILE`], [`NAMES_FILE`], [`CONFIG_FILE`]).
+    #[must_use]
+    pub fn first_format() -> Self {
+        Self {
+            vocabulary: VOCABULARY_FILE.to_owned(),
+            names: NAMES_FILE.to_owned(),
+            config: CONFIG_FILE.to_owned(),
+        }
+    }
+
+    /// The files of `format_id`: its golden vocabulary and names under `fixtures/showdown/<format>/`, and the reviewed assumption
+    /// record named for the Showdown pin that vocabulary names (`config/baselines/damage-aware.v1.<first 8 digits>.json`).
+    ///
+    /// # Errors
+    /// The vocabulary is unreadable, or does not name a Showdown commit.
+    pub fn for_format(root: &Path, format_id: &str) -> Result<Self, AssumedError> {
+        let vocabulary = format!("fixtures/showdown/{format_id}/team-vocabulary.json");
+        let body = std::fs::read_to_string(root.join(&vocabulary))
+            .map_err(|e| AssumedError::Data(format!("{vocabulary}: {e}")))?;
+        let value: Value = serde_json::from_str(&body)
+            .map_err(|e| AssumedError::Data(format!("{vocabulary}: {e}")))?;
+        let commit = text(&value["showdown_commit"], "showdown_commit")?;
+        let short = commit
+            .get(..8)
+            .ok_or_else(|| AssumedError::Data("showdown_commit is too short".to_owned()))?;
+        Ok(Self {
+            vocabulary,
+            names: format!("fixtures/showdown/{format_id}/assumed-set-names.json"),
+            config: format!("config/baselines/damage-aware.v1.{short}.json"),
+        })
+    }
+}
+
 impl AssumedTables {
-    /// Read the three files under `root`.
+    /// Read the three files of the first format under `root`.
     ///
     /// # Errors
     /// A file is unreadable, or a field is not of the expected shape, or the files do not agree on the format or pin.
     pub fn load(root: &Path) -> Result<Self, AssumedError> {
+        Self::load_files(root, &AssumedFiles::first_format())
+    }
+
+    /// Read the three files of `format_id` under `root` (see [`AssumedFiles::for_format`]).
+    ///
+    /// # Errors
+    /// As [`AssumedTables::load`].
+    pub fn load_format(root: &Path, format_id: &str) -> Result<Self, AssumedError> {
+        Self::load_files(root, &AssumedFiles::for_format(root, format_id)?)
+    }
+
+    /// Read the given three files under `root`.
+    ///
+    /// # Errors
+    /// As [`AssumedTables::load`].
+    pub fn load_files(root: &Path, files: &AssumedFiles) -> Result<Self, AssumedError> {
         let read = |file: &str| -> Result<Value, AssumedError> {
             let text = std::fs::read_to_string(root.join(file))
                 .map_err(|e| AssumedError::Data(format!("{file}: {e}")))?;
             serde_json::from_str(&text).map_err(|e| AssumedError::Data(format!("{file}: {e}")))
         };
-        let vocabulary = read(VOCABULARY_FILE)?;
-        let names = read(NAMES_FILE)?;
-        let config = read(CONFIG_FILE)?;
+        let vocabulary = read(&files.vocabulary)?;
+        let names = read(&files.names)?;
+        let config = read(&files.config)?;
         let format_id = text(&vocabulary["format_id"], "format_id")?;
         let commit = text(&vocabulary["showdown_commit"], "showdown_commit")?;
         if names["format_id"] != vocabulary["format_id"]

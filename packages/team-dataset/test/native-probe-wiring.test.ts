@@ -151,7 +151,9 @@ describe("a native generation answered through the ledger router", () => {
     const summary = route.summary();
     expect(summary.native).toBeGreaterThan(0);
     expect(summary.ledger_routed).toBe(0);
-    expect(new Set(native.seen).size).toBe(summary.native);
+    // Every query the native side was sent counts once as native (a query repeated in another batch is sent and counted again).
+    expect(native.seen.length).toBe(summary.native);
+    expect(new Set(native.seen).size).toBeGreaterThan(0);
     // The stats line a run logs: the share answered natively.
     expect(JSON.parse(probeStatsLine(route).slice("native probe: ".length))).toMatchObject({ queries: summary.queries, native: summary.native, ledger_routed: 0, abstained: 0, frames: 0, restarts: 0 });
   }, 600_000);

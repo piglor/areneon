@@ -392,6 +392,35 @@ fn the_tables_are_the_vocabularys_and_refuse_a_file_of_another_pin() {
     assert!(matches!(missing, Err(AssumedError::Data(_))));
 }
 
+#[test]
+fn the_tables_of_a_named_format_are_that_formats_and_a_missing_one_is_refused() {
+    let regmd = "gen9championsvgc2026regmd";
+    let files = assumed_driver::AssumedFiles::for_format(&root(), regmd).unwrap();
+    assert_eq!(
+        files.vocabulary,
+        format!("fixtures/showdown/{regmd}/team-vocabulary.json")
+    );
+    assert_eq!(
+        files.names,
+        format!("fixtures/showdown/{regmd}/assumed-set-names.json")
+    );
+    let vocabulary = json(&files.vocabulary);
+    let commit = vocabulary["showdown_commit"].as_str().unwrap();
+    assert_eq!(
+        files.config,
+        format!("config/baselines/damage-aware.v1.{}.json", &commit[..8])
+    );
+    let tables = AssumedTables::load_format(&root(), regmd).unwrap();
+    assert_eq!(tables.format_id, regmd);
+    assert_eq!(tables.commit, commit);
+    assert_eq!(
+        assumed_driver::AssumedFiles::first_format().vocabulary,
+        assumed_driver::VOCABULARY_FILE
+    );
+    let unknown = AssumedTables::load_format(&root(), "gen9nosuchformat");
+    assert!(matches!(unknown, Err(AssumedError::Data(_))));
+}
+
 /// What a doctored-files case does to the names, the config and the vocabulary.
 type Mutate = Box<dyn FnOnce(&mut Value, &mut Value, &mut Value)>;
 

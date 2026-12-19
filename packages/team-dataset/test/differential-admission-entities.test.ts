@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { admissionRouter, mechanicsEntities, readAdmissionLines } from "@areneon/differential";
 import { ACTIVE_FORMAT, GOLDEN_FORMAT, loadEngine, nativeLedgerPath, queryFacts, readMechanicsQuery } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
@@ -9,11 +9,14 @@ import { describe, expect, it } from "vitest";
 // `admission-entities.json` (the Rust LedgerAdmission is held to the same file), and the committed ledger admits the count the file names
 // (`admitted_by_committed_ledger`; when every move of a set counted, it admitted far fewer).
 // A declared Mega Evolution names the Mega forme from the engine's `megaStone` data (#1687).
+// The file is rebuilt with one command, after a recapture of `games.json` or a new probe ledger:
+//   ADMISSION_ENTITIES_WRITE=1 pnpm exec vitest run packages/team-dataset/test/differential-admission-entities.test.ts --coverage.enabled=false
+// (the first test then writes the file instead of reading it; a plain run fails while the file is stale).
 
 const ROOT = new URL("../../../", import.meta.url);
 const read = (path: string) => readFileSync(new URL(path, ROOT), "utf8");
 const games = JSON.parse(read(`fixtures/loop/${ACTIVE_FORMAT}/damage-aware-v3/games.json`)) as { probe: Record<string, unknown> };
-const expected = JSON.parse(read(`fixtures/loop/${ACTIVE_FORMAT}/damage-aware-v3/admission-entities.json`)) as { queries: number; admitted_by_committed_ledger: number; entities: Record<string, string[] | null> };
+const expected = JSON.parse(read(`fixtures/loop/${ACTIVE_FORMAT}/damage-aware-v3/admission-entities.json`)) as { queries: number; admitted_by_committed_ledger: number; entities: Record<string, string[] | null>; [other: string]: unknown };
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
 describe("the entities of the recorded damage-aware queries", () => {
@@ -24,17 +27,24 @@ describe("the entities of the recorded damage-aware queries", () => {
   const router = admissionRouter(ledger);
 
   it("are the committed ones, and the ledger admits what the committed count says", () => {
-    let queries = 0;
+    const computed: Record<string, string[] | null> = {};
     let admitted = 0;
     for (const key of Object.keys(games.probe)) {
-      queries += 1;
       const query = JSON.parse(key) as Record<string, unknown>;
-      const hash = sha(key);
-      const named = expected.entities[hash];
       const entities = mechanicsEntities(facts.describe(readMechanicsQuery({ schema_version: 1, data_class: "synthetic", format_id: GOLDEN_FORMAT, query })));
-      expect(entities, key).toEqual(named);
+      computed[sha(key)] = entities;
       if (router.route(entities) === null) admitted += 1;
     }
+    const queries = Object.keys(games.probe).length;
+    if (process.env.ADMISSION_ENTITIES_WRITE === "1") {
+      const sorted = Object.fromEntries(Object.entries(computed).sort(([a], [b]) => (a < b ? -1 : 1)));
+      const { admitted_by_committed_ledger: _a, entities: _e, queries: _q, ...rest } = expected;
+      const out = { admitted_by_committed_ledger: admitted, ...rest, entities: sorted, queries };
+      writeFileSync(new URL(`fixtures/loop/${ACTIVE_FORMAT}/damage-aware-v3/admission-entities.json`, ROOT), JSON.stringify(Object.fromEntries(Object.entries(out).sort(([a], [b]) => (a < b ? -1 : 1)))));
+      return;
+    }
+    for (const [hash, entities] of Object.entries(computed)) expect(entities, `a query of the recorded games (hash ${hash}): the file is stale, rebuild it (see the top of this file)`).toEqual(expected.entities[hash]);
+    expect(Object.keys(expected.entities).length).toBe(queries);
     expect(queries).toBe(expected.queries);
     expect(admitted).toBe(expected.admitted_by_committed_ledger);
   });
