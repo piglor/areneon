@@ -1,0 +1,69 @@
+name: md-recapture
+
+# Temporary: re-captures the engine-facing artefacts after a Showdown/Ninjask pin bump and uploads the changed files as one
+# artifact, to be reviewed and committed by hand. Removed before the pin-bump pull request is final.
+# Dispatch with `gh workflow run md-recapture.yml --ref <branch>`.
+run-name: md recapture @ ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  recapture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          fetch-depth: 0
+          persist-credentials: false
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - uses: ./.github/actions/showdown
+      - uses: ./.github/actions/sample-showdown
+      - name: the ordered capture and export scripts (each logged, none stops the run)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
+          B=packages/showdown-bridge/scripts
+          run export-engine-data node $B/export-engine-data.ts
+          run export-engine-data-2 node $B/export-engine-data-2.ts
+          run export-team-vocabulary node $B/export-team-vocabulary.ts
+          run export-role-sets node $B/export-role-sets.ts
+          run export-move-classes node $B/export-move-classes.ts
+          run export-volatile-copy node $B/export-volatile-copy.ts
+          run export-field-conditions node $B/export-field-conditions.ts
+          run capture-golden node $B/capture-golden.ts
+          run capture-choices node $B/capture-choices.ts
+          run capture-choice-channels node $B/capture-choice-channels.ts
+          run capture-samples node $B/capture-samples.ts
+          run capture-random-corpus node $B/capture-random-corpus.ts
+          run capture-open-regime-corpus node $B/capture-open-regime-corpus.ts
+          run capture-projection-points node $B/capture-projection-points.ts
+          run native-player-view-cases node $B/native-player-view-cases.ts
+          run mechanics-inventory node $B/mechanics-inventory.ts
+          run check-rules node $B/check-rules.ts
+      - name: the changed files
+        if: always()
+        shell: bash
+        run: |
+          git status --porcelain > "$RUNNER_TEMP/logs/_changed.txt"
+          git status --porcelain | grep -v '^ D' | awk '{print $2}' | grep -v '^vendor' > "$RUNNER_TEMP/list.txt" || true
+          tar -czf "$RUNNER_TEMP/changed.tgz" -T "$RUNNER_TEMP/list.txt" || true
+          cat "$RUNNER_TEMP/logs/_status"
+          wc -l "$RUNNER_TEMP/logs/_changed.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: md-recapture
+          path: |
+            ${{ runner.temp }}/changed.tgz
+            ${{ runner.temp }}/logs
