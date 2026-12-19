@@ -29,6 +29,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line.
+  NATIVE_LEDGER_SUFFIX: a2eddd7d-d6b6f660
+
 jobs:
   plan:
     runs-on: ubuntu-24.04
@@ -211,14 +215,14 @@ jobs:
           if (( TOTAL < 200000 )); then floor=(--min-decisions 1); full=false; fi
           mkdir -p out
           cargo run --locked --release -p areneon-loop --example native_seat_admission -- \
-            --games "$games" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmc.json" \
-            --mechanics config/mechanics/gen9championsvgc2026regmc.json \
-            --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl \
-            --forms fixtures/showdown/gen9championsvgc2026regmc/form-table.json \
+            --games "$games" --bin "$ARENEON_NINJASK_PROBE" --dex "$ARENEON_NINJASK_DATA/format/gen9championsvgc2026regmd.json" \
+            --mechanics config/mechanics/gen9championsvgc2026regmd.json \
+            --ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.${NATIVE_LEDGER_SUFFIX}.jsonl \
+            --forms fixtures/showdown/gen9championsvgc2026regmd/form-table.json \
             --ninjask-commit "$ninjask" --showdown-commit "$showdown" --backend-commit "$SHA" --out out/seat-record.json ${floor[@]+"${floor[@]}"}
           if [[ "$full" == true ]]; then
             node packages/team-dataset/scripts/differential-native-seat.ts verify --backend-commit "$SHA" --probe-commit "$ninjask" --showdown-commit "$showdown" \
-              --ledger config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl --forms fixtures/showdown/gen9championsvgc2026regmc/form-table.json --record out/seat-record.json | tee out/verify.txt
+              --ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.${NATIVE_LEDGER_SUFFIX}.jsonl --forms fixtures/showdown/gen9championsvgc2026regmd/form-table.json --record out/seat-record.json | tee out/verify.txt
           else
             echo "smoke run (fewer than 200000 decisions): not an admission, verify skipped" | tee out/verify.txt
           fi

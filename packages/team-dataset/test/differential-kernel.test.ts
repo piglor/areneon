@@ -10,7 +10,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, admissionLines, type Backend, freshSeed, MIN_FRESH_ITEMS, readAdmissionLines, readBackendAdmission } from "@areneon/differential";
-import { ACTIVE_FORMAT, abstained, goldenTeamVocabulary, KernelAbstain, loadEngine, loadKernelEffects, type MechanicsResult, type ParsedMechanicsQuery, type Settled, teamFixtures } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, abstained, goldenTeamVocabulary, KERNEL_LEDGER_SUFFIX, KernelAbstain, loadEngine, loadKernelEffects, type MechanicsResult, type ParsedMechanicsQuery, type Settled, teamFixtures } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { COMMITTED_CORPORA } from "../src/differential-mechanics.ts";
 import { freshBattle, importsKernel, interactionSweep, kernelSpecs, targetedSpecs, KERNEL_ADMISSION_HASH, KERNEL_INPUTS, KERNEL_KIND, KERNEL_LEDGER, kernelExportNames, type KernelHarness, kernelFresh, kernelHarness, kernelLedger, kernelRegression, poolHash } from "../src/differential-kernel.ts";
@@ -169,9 +169,9 @@ describe("3. the ledger", () => {
   it("the committed admission ledger is this kernel version's, built at the live Showdown pin; the one of the pin before #1636 is history and refused", () => {
     // The committed lines form; no silent pass when it is missing (readFileSync throws).
     const text = readFileSync(fileURLToPath(new URL(`../../../${KERNEL_LEDGER}`, import.meta.url)), "utf8");
-    // Showdown moved to the fork 27c735b6 (#1636), the effects record and the inventory fixture moved with it, and the ledger was rebuilt there
-    // (200,000 distinct covered queries, `gen9championsvgc2026regmc.damage-kernel.admission.27c735b6.jsonl`). The ledger built at 7244fe8e stays
-    // beside it unchanged as history: the live pin refuses it and nothing is admitted from it.
+    // The ledger of the live Showdown pin (200,000 distinct covered queries, `<format>.damage-kernel.admission.<showdown8>.jsonl`). The
+    // ledger built at 7244fe8e (Regulation M-C, before the fork pin) stays beside it unchanged as history: the live pin refuses it and
+    // nothing is admitted from it.
     const history = readFileSync(fileURLToPath(new URL("../../../config/backends/gen9championsvgc2026regmc.damage-kernel.admission.jsonl", import.meta.url)), "utf8");
     expect(() => readAdmissionLines(history, { showdown_commit: engine.commit })).toThrow("another pinned engine");
     expect(history).not.toBe(text);
@@ -195,9 +195,9 @@ describe("3. the ledger", () => {
       "packages/showdown-bridge/src/mechanics-query.ts",
       "packages/showdown-bridge/src/mechanics-result.ts",
       "packages/showdown-bridge/src/canonical-json.ts",
-      "config/mechanics/gen9championsvgc2026regmc.json",
+      `config/mechanics/${ACTIVE_FORMAT}.json`,
       `fixtures/showdown/${ACTIVE_FORMAT}/mechanics-inventory.json`,
-      "config/backends/gen9championsvgc2026regmc.damage-kernel.effects.27c735b6.json",
+      `config/backends/${ACTIVE_FORMAT}.damage-kernel.effects.${KERNEL_LEDGER_SUFFIX}.json`,
     ]) {
       expect(KERNEL_INPUTS).toContain(path);
     }

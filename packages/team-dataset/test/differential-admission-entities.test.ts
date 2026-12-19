@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { admissionRouter, mechanicsEntities, readAdmissionLines } from "@areneon/differential";
-import { ACTIVE_FORMAT, GOLDEN_FORMAT, loadEngine, queryFacts, readMechanicsQuery } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, GOLDEN_FORMAT, loadEngine, nativeLedgerPath, queryFacts, readMechanicsQuery } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 
 // #1614: a query's admission entities are exactly what its answer can depend on. The recorded damage-aware@v3 probe queries
@@ -20,7 +20,7 @@ describe("the entities of the recorded damage-aware queries", () => {
   const engine = loadEngine();
   const facts = queryFacts(engine);
   // The committed ledger is the one of the live pin (#1636).
-  const ledger = readAdmissionLines(read(`config/backends/${ACTIVE_FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl`), { showdown_commit: engine.commit });
+  const ledger = readAdmissionLines(read(nativeLedgerPath(ACTIVE_FORMAT, "probe-ledger")), { showdown_commit: engine.commit });
   const router = admissionRouter(ledger);
 
   it("are the committed ones, and the ledger admits what the committed count says", () => {

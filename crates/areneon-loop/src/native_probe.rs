@@ -45,6 +45,10 @@ pub const MAX_DEATHS: u32 = 3;
 /// How long a child may take to open its pipes.
 /// How long a child may take to connect.
 pub const START_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The suffix of the native ledgers of the live pins (`config/backends/<format>.native-probe.admission.<suffix>.jsonl`): the Showdown
+/// commit then the fork's, eight hex digits each. A pin bump moves this one line (a TypeScript test holds it to the pins).
+pub const LEDGER_SUFFIX: &str = "a2eddd7d-d6b6f660";
 /// Linux's `O_NONBLOCK`, for opening a pipe's write end before its reader exists.
 const O_NONBLOCK: i32 = 0o4000;
 
@@ -589,7 +593,7 @@ const MIN_FRESH_ITEMS: u64 = 200_000;
 /// Fresh exercising items an entity needs, all equal (`N_EXERCISED`).
 const N_EXERCISED: u64 = 20;
 
-/// The ledger's verdict, read from its lines form (`config/backends/<format>.native-probe.admission.27c735b6-f1623a2d.jsonl`).
+/// The ledger's verdict, read from its lines form (`config/backends/<format>.native-probe.admission.<LEDGER_SUFFIX>.jsonl`).
 #[derive(Debug, Default)]
 pub struct LedgerAdmission {
     admitted: HashSet<String>,
@@ -1374,7 +1378,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let format = crate::active::format_id().unwrap();
         let path = root.join(format!(
-            "config/backends/{format}.native-probe.admission.27c735b6-f1623a2d.jsonl"
+            "config/backends/{format}.native-probe.admission.{LEDGER_SUFFIX}.jsonl"
         ));
         let header: Value =
             serde_json::from_str(fs::read_to_string(&path).unwrap().lines().next().unwrap())

@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use areneon_loop::native_port::{Probe, ProbeFailure, ProbeQuery, ProbeResult, Routed};
 use areneon_loop::native_probe::{
-    LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
+    LEDGER_SUFFIX, LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT,
+    read_ko_blockers,
 };
 use areneon_loop::observed::SeatTables;
 use areneon_loop::replay::{
@@ -31,7 +32,7 @@ use areneon_loop::shadow::ShadowPolicy;
 use areneon_loop::wire::WireProbe;
 use serde_json::Value;
 
-const FORMAT: &str = "gen9championsvgc2026regmc";
+const FORMAT: &str = "gen9championsvgc2026regmd";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -99,7 +100,7 @@ fn process() -> Option<(ProcessSpec, Blockers)> {
 
 fn ledger_path() -> PathBuf {
     root().join(format!(
-        "config/backends/{FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl"
+        "config/backends/{FORMAT}.native-probe.admission.{LEDGER_SUFFIX}.jsonl"
     ))
 }
 

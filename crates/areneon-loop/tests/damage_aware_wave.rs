@@ -41,7 +41,8 @@ use areneon_loop::native_port::{
     Admission, NativeFailure, NativeProbe, ProbeFailure, ProbeQuery, ProbeResult,
 };
 use areneon_loop::native_probe::{
-    LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
+    LEDGER_SUFFIX, LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT,
+    read_ko_blockers,
 };
 use areneon_loop::observed::SeatTables;
 use areneon_loop::plan::{PlanEntry, SeatKind};
@@ -57,7 +58,7 @@ use areneon_observe::player_view::Regime;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const FORMAT: &str = "gen9championsvgc2026regmc";
+const FORMAT: &str = "gen9championsvgc2026regmd";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn root() -> PathBuf {
@@ -828,7 +829,7 @@ fn built_probe() -> Option<(ProcessSpec, (Vec<String>, Vec<String>), LedgerAdmis
         .expect("the mechanics config's ko blockers");
     let ledger = LedgerAdmission::read(
         &root().join(format!(
-            "config/backends/{FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl"
+            "config/backends/{FORMAT}.native-probe.admission.{LEDGER_SUFFIX}.jsonl"
         )),
         &commit,
         &engine,
