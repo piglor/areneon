@@ -31,11 +31,12 @@ jobs:
       - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
-      - name: batch 5 (each script logged, none stops the run)
+      - name: batch 6 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
+          B=packages/showdown-bridge/scripts
           run mechanics-inventory node $B/mechanics-inventory.ts
           run mechanics-parity node $B/mechanics-parity.ts
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
