@@ -15,7 +15,7 @@ import {
 import { afterAll, describe, expect, it } from "vitest";
 import { recordHashes, recordsFile, writeDataset } from "../src/dataset-io.ts";
 import { KnownHashes, referencePoolHash, sortedUnique } from "../src/dedupe.ts";
-import { checkRecord, generate, GenerateError, type GenerateInput } from "../src/generate.ts";
+import { checkRecord, checkRecordSets, generate, GenerateError, type GenerateInput } from "../src/generate.ts";
 import { cellOf } from "../src/labeller.ts";
 import { type Pilot, runPilot } from "../src/pilot.ts";
 import { ASSIGNMENT_KEY, config, drawerFor, engine, format, KEY, light as labelSet, small, table, vocabulary } from "./support.ts";
@@ -152,6 +152,12 @@ describe("the last gate on a record", () => {
     const wrong = { ...record, labels: [{ label_id: first.label_id, value: other }, ...record.labels.slice(1)] };
     expect(() => checkRecord(engine, wrong, labelSet)).toThrow(GenerateError);
     expect(() => checkRecord(engine, wrong, labelSet)).toThrow(/not the labeller's output/);
+    expect(() => checkRecordSets(engine, wrong, labelSet)).toThrow(/not the labeller's output/);
+  });
+
+  it("hands over the sets it checked: the engine's import of the paste, untouched by the checks", () => {
+    const record = (run.records.dev as TeamRecord[])[0] as TeamRecord;
+    expect(checkRecordSets(engine, record, labelSet)).toEqual(importPaste(engine, record.paste));
   });
 });
 

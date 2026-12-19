@@ -483,3 +483,17 @@ describe("examplesOf shares the observations it was given and changes none (#168
     expect(second.map((example) => jcs(example as unknown as Json))).toEqual(lines);
   });
 });
+
+describe("an oracle-diagnostic block is never training data (ADR-027 section 7)", () => {
+  it("the loader refuses a block of the oracle kind a builder hands it, whatever built it", async () => {
+    const oracle = { source: { kind: "oracle-diagnostic", hash: "a".repeat(64) }, slots: [] } as never;
+    const sheet = {
+      engine: loadEngine(),
+      vocabulary: { format_id: ACTIVE_FORMAT } as never,
+      scenario_id: "x",
+      port: { prior_format_id: ACTIVE_FORMAT, features_hash: "a".repeat(64), sheet: () => oracle } as never,
+    };
+    const hash = await episodeHash(p1, nodeSha256);
+    await expect(examplesOf(p1, hash, undefined, sheet)).rejects.toThrow("an oracle-diagnostic opponent sheet is never training data");
+  });
+});

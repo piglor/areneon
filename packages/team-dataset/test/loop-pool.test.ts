@@ -129,6 +129,19 @@ describe("the committed fixtures as a team pool", () => {
     expect(takeJudgedTeam(record, FORMAT)).toBeUndefined();
   });
 
+  it("imports each paste once, and the team it hands over is the engine's import as the validator left it", () => {
+    const imports = vi.spyOn(engine.sim.Teams, "import");
+    const read = readDataset(SOURCE, inputs);
+    const calls = imports.mock.calls.length;
+    imports.mockRestore();
+    expect(calls).toBe([read.splits.dev, read.splits.validation, read.training ?? []].reduce((n, list) => n + list.length, 0));
+    for (const record of [...read.splits.dev, ...read.splits.validation]) {
+      const fresh = importPaste(engine, record.paste);
+      validateTeam(engine, format, fresh);
+      expect(takeJudgedTeam(record, FORMAT)).toEqual(fresh);
+    }
+  });
+
   it("pools a directory whose hash the caller does not know: the same pool and the hash the reader computes", () => {
     const config = configFor(SOURCE);
     const named = datasetPoolDetail(engine, config);

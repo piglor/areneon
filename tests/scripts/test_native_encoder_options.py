@@ -30,6 +30,10 @@ def test_the_option_less_encoder_and_the_ported_options_are_taken() -> None:
         "probe-outcome/1",
         "lineage-combination",
         "lineage-combination-damage-2",
+        "lineage-combination-damage-2-sheet",
+        "lineage-combination-sheet",
+        "sheet-with-the-outcome-set",
+        "opponent_sheet",
         "candidate_matchup",
         "candidate_target",
         "recent_history",
@@ -58,12 +62,12 @@ def test_the_option_less_encoder_and_the_ported_options_are_taken() -> None:
     }
 
 
-def test_the_predicate_of_adr_032_section_7_refuses_the_sheet_and_the_belief_set() -> None:
+def test_the_predicate_of_adr_032_section_7_refuses_the_belief_set_and_takes_the_sheet() -> None:
     sheet = {"opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": HASH}}
-    assert refusal(sheet) == options.SHEET_REFUSED
+    assert refusal(sheet) is None
+    assert option_result(sheet) == {"ok": True}
     assert refusal(features("probe-damage-belief/1")) == options.BELIEF_REFUSED
     assert refusal(features("probe-damage/3")) == options.NOT_SERVED
-    assert "ADR-032 section 7" in options.SHEET_REFUSED
     assert "ADR-032 section 7" in options.BELIEF_REFUSED
 
 
@@ -96,7 +100,10 @@ def test_the_first_refused_option_by_name_decides() -> None:
     assert refusal({**lineage, **features("probe-damage/3")}) == options.NOT_SERVED
     assert refusal(lineage) is None
     sheet = {"opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": HASH}}
-    assert refusal({**sheet, "recent_history": True}) == options.SHEET_REFUSED
+    assert refusal({**sheet, "recent_history": True}) is None
+    assert refusal({**sheet, "exact_volatiles": True}) == options.NOT_PORTED.format(
+        "exact_volatiles"
+    )
     assert refusal({**sheet, **features("probe-damage/3")}) == options.NOT_SERVED
 
 

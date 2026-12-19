@@ -15,6 +15,7 @@ from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
 from areneon_ml.progress.run import progress_generation
 from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.report import move_use as move_use_module
 from areneon_ml.report.model import read_report_model
 from areneon_ml.report.move_use import (
     CLASS_ORDER,
@@ -28,6 +29,7 @@ from areneon_ml.report.move_use import (
     progress_move_use,
     read_move_classes,
     share_ppm,
+    stored_games,
     to_id,
 )
 from areneon_ml.report.render import build_report
@@ -375,10 +377,15 @@ def test_the_page_shows_the_table_the_label_and_the_class_table_hash(run: Path, 
     text = build_report(model)
     assert LABEL in text
     assert "Move-use diagnostic" in text
-    assert CLASSES.table_sha256 in text
-    assert CLASSES.engine_data_hash in text
+    # the run's config is the contract sample's, frozen at its own format: the table shown is
+    # that format's
+    shown = read_run_config(layout.read_json(run / layout.CONFIG)).format_id
+    classes = committed_move_classes(shown)
+    assert classes is not None
+    assert classes.table_sha256 in text
+    assert classes.engine_data_hash in text
     assert "Protect family" in text
-    assert f"fixtures/showdown/{ACTIVE_FORMAT}/move-classes.json" in model.inputs
+    assert f"fixtures/showdown/{shown}/move-classes.json" in model.inputs
     assert_inert(text, ())
 
 
@@ -445,3 +452,21 @@ def test_the_progress_command_prints_the_diagnostic(run: Path, tmp_path: Path) -
     assert used is not None
     assert used["stored_games"] == len(used["matches"])  # one stored game per match
     assert json.loads(jcs(used))["label"] == LABEL
+
+
+def test_an_oracle_sheet_game_stays_out_of_the_stored_games_and_so_out_of_every_tally(
+    run: Path, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An oracle game stored beside plain ones leaves the results equal to plain-only."""
+    config = config_of(run)
+    everything = list(stored_games(root, 1, config))
+    assert len({g.match_id for g in everything}) > 1
+    hidden = everything[0].match_id
+    monkeypatch.setattr(move_use_module, "is_oracle", lambda match: match["match_id"] == hidden)
+    kept = list(stored_games(root, 1, config))
+    plain_only = [g for g in everything if g.match_id != hidden]
+    assert kept
+    assert [(g.match_id, g.game) for g in kept] == [(g.match_id, g.game) for g in plain_only]
+    classes = committed_move_classes(config.format_id)
+    assert classes is not None
+    assert move_use(kept, classes) == move_use(plain_only, classes)

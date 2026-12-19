@@ -386,3 +386,55 @@ def test_a_simple_ledger_is_read_and_hashed_without_a_call_of_the_rfc8785_module
         jcs(json.loads(line))
     admission_hash(read_backend_admission_lines(text, KERNEL_PIN))
     assert calls >= lines + 1 + 1
+
+
+def _each_line(text: str) -> tuple[dict[str, Any], bool]:
+    """The reader with the whole-file check left out: every line checked on its own."""
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(module, "_parse_whole", lambda _lines, _text: None)
+        return module._read_lines(text, PIN)
+
+
+def _sample_text() -> str:
+    name = sorted(p.name for p in (SAMPLES / DIR / "valid").iterdir())[0]
+    return backend_admission_lines(read_backend_admission(load(f"{DIR}/valid/{name}"), PIN))
+
+
+@pytest.mark.parametrize("name", sorted(p.name for p in (SAMPLES / DIR / "valid").iterdir()))
+def test_the_whole_file_check_reads_what_the_line_check_reads(name: str) -> None:
+    text = backend_admission_lines(read_backend_admission(load(f"{DIR}/valid/{name}"), PIN))
+    assert module._read_lines(text, PIN) == _each_line(text)
+    kernel = KERNEL_LEDGER.read_text(encoding="utf-8")
+    assert module._read_lines(kernel, PIN) == _each_line(kernel)
+
+
+def test_the_whole_file_check_takes_a_simple_file() -> None:
+    text = _sample_text()
+    assert module._parse_whole(text[:-1].split("\n"), text) is not None
+
+
+def test_the_whole_file_check_hands_every_other_file_to_the_line_check() -> None:
+    """Anything it cannot vouch for line by line goes to the per-line reader, so the refusal
+    (and its message) is the same one."""
+    text = _sample_text()
+    lines = text[:-1].split("\n")
+    header, *rest = lines
+    for other in (
+        # one value split over two lines and two values on one line: the lines joined still
+        # read as the same number of values, each dumped as the lines joined
+        [header, '{"entity":[1', "2]}", '{"pair":1},{"pair":2}'],
+        [header, *rest[:-1], " " + rest[-1]],  # not canonical
+        [header, *rest, "not json"],
+        [header, *rest, "[]"],
+        [header, *rest, ""],
+        [header, *rest[:-1], rest[-1].replace("}", ',"x":1.5}', 1)],  # a float
+        [header, *rest[:-1], rest[-1].replace("}", ',"x":1234567890123456}', 1)],  # long
+        [header, *rest[:-1], rest[-1].replace("}", ',"x":[1,-1234567890123456]}', 1)],
+        [header, *rest[:-1], rest[-1].replace("}", ',"x":[-1234567890123456]}', 1)],
+        [header, *rest[:-1], rest[-1].replace("}", ',"x":"\u00e9"}', 1)],  # not ASCII
+    ):
+        assert module._parse_whole(other, "\n".join(other) + "\n") is None, other[1:3]
+    with pytest.raises(AdmissionError, match="not JSON"):
+        read_backend_admission_lines(f'{header}\n{{"entity":[1\n2]}}\n', PIN)
+    with pytest.raises(AdmissionError, match=r"holds one kind of value$"):
+        read_backend_admission_lines(f"{header}\n[]\n", PIN)

@@ -479,10 +479,14 @@ fn the_option_sets_are_refused_or_laid_out_as_the_reference_states() {
             "history_facts+recent_history",
             "lineage-combination",
             "lineage-combination-damage-2",
+            "lineage-combination-damage-2-sheet",
+            "lineage-combination-sheet",
+            "opponent_sheet",
             "probe-damage/1",
             "probe-damage/2",
             "probe-outcome/1",
             "recent_history",
+            "sheet-with-the-outcome-set",
         ],
         "the option-less set and the ported options are taken"
     );

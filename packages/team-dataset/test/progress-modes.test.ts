@@ -49,4 +49,10 @@ describe("the command's --extra-mode flag", () => {
     await expect(run("--team-sheets", "open", "--ablation-preview", "0,a,c", "--ablation-random-policy-id", "r")).rejects.toThrow(/open-sheet matches are played against the scripted baselines/);
     await expect(run("--team-sheets", "open", "--anchor", "0,a,b,c,d", "--anchor-games", "2")).rejects.toThrow(/open-sheet matches are played against the scripted baselines/);
   });
+
+  it("takes --oracle-sheet diagnostic only, for a pair that reads opponent_sheet, alone of the other kinds of candidate", async () => {
+    await expect(run("--oracle-sheet", "open")).rejects.toThrow(/--oracle-sheet must be diagnostic/);
+    await expect(run("--oracle-sheet", "diagnostic")).rejects.toThrow(/needs a pair that reads opponent_sheet/);
+    await expect(run("--oracle-sheet", "diagnostic", "--ablation-preview", "0,a,c", "--ablation-random-policy-id", "r")).rejects.toThrow(/not played with the Preview ablation, search or solver/);
+  });
 });

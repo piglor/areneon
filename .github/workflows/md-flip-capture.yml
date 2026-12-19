@@ -36,21 +36,12 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked
-      - name: batch 21 (each script logged, none stops the run)
+      - name: batch 22 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
-          cat > "$RUNNER_TEMP/golden.py" <<'PY'
-          import json, sys
-          sys.path.insert(0, ".")
-          from tests.scripts import test_learner_golden as g
-          g.write_reference()
-          print("cpu", g.cpu_model())
-          for mb in g.MICRO_BATCHES:
-              print("digest", mb, g.pinned_record(mb)["digest"])
-          PY
-          run learner-golden uv run python "$RUNNER_TEMP/golden.py"
+          run differential-report node packages/team-dataset/scripts/differential-report.ts
       - name: the changed files
         if: always()
         shell: bash

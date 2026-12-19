@@ -676,3 +676,16 @@ def test_a_stored_game_that_belongs_to_no_match_is_refused(
     layout.write_json(target / layout.MANIFEST, manifest)
     with pytest.raises(ProgressError, match="belongs to no match"):
         run_module.verify_progress_dir(target, dataset_config(), a, 1)
+
+
+def test_an_oracle_sheet_pair_has_no_gap_row_and_a_plain_pair_still_does() -> None:
+    """The oracle diagnostic is a labelled non-result: its argmax/sample pair is not a gap."""
+    record = record_of(
+        [
+            ("a-argmax", "argmax", ARGMAX, {}),
+            ("a-sample", "sample", SAMPLE, {}),
+            ("oracle-a-argmax", "argmax", ARGMAX, {}),
+            ("oracle-a-sample", "sample", SAMPLE, {}),
+        ]
+    )
+    assert [r["match_id"] for r in play_mode_gap(record)["rows"]] == ["a-sample"]
