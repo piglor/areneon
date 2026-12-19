@@ -369,6 +369,21 @@ mod tests {
         Encoder::new(vocab, config, &[0, 0], &[], None).unwrap()
     }
 
+    static ITEMS: [SheetEntry<'static>; 2] = [
+        SheetEntry {
+            id: Some("leftovers"),
+            ppm: 600_000,
+        },
+        SheetEntry {
+            id: None,
+            ppm: 300_000,
+        },
+    ];
+    static MOVES: [SheetEntry<'static>; 1] = [SheetEntry {
+        id: Some("surf"),
+        ppm: 1_000_000,
+    }];
+
     fn field(
         source: usize,
         entries: &'static [SheetEntry<'static>],
