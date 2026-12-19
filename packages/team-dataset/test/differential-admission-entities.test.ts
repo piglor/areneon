@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 
 // #1614: a query's admission entities are exactly what its answer can depend on. The recorded damage-aware@v3 probe queries
 // (fixtures/loop/<format>/damage-aware-v3/games.json) are the evidence: the entities the TypeScript rule names are the committed
-// `admission-entities.json` (the Rust LedgerAdmission is held to the same file), and the committed ledger admits 1,717 of the
-// 1,794 queries (1,274 of the 1,336 without a declared Mega Evolution, where it admitted 3 when every move of a set counted).
+// `admission-entities.json` (the Rust LedgerAdmission is held to the same file), and the committed ledger admits the count the file names
+// (`admitted_by_committed_ledger`; when every move of a set counted, it admitted far fewer).
 // A declared Mega Evolution names the Mega forme from the engine's `megaStone` data (#1687).
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -37,8 +37,6 @@ describe("the entities of the recorded damage-aware queries", () => {
     }
     expect(queries).toBe(expected.queries);
     expect(admitted).toBe(expected.admitted_by_committed_ledger);
-    // the Mega forme is the species entity of a declared Mega Evolution (the ledger of the live fork is a smaller corpus than the one before, so it admits fewer of the recorded queries)
-    expect(admitted).toBe(1318);
   });
 
   it("refused only for an unused move before: a recorded damage query whose used move and combatants are admitted now routes", () => {
