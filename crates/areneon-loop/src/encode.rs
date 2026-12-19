@@ -1349,7 +1349,7 @@ impl SeatRows {
         // block is not served (the game's routing keeps such a request out of a native game).
         if check.as_ref().is_some_and(ProbedCheck::declined) {
             return Err(BlockError::Unserved(
-                "the engine declined a candidate of the own trapping check",
+                "the engine cannot model the own side of the trapping check",
             ));
         }
         Ok((mons, found))
