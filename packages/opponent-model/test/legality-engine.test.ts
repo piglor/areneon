@@ -40,6 +40,13 @@ describe("sampled worlds on the committed random-play channels", () => {
       const battle = JSON.parse(readFileSync(join(DIR, "random", file), "utf8")) as { channels: Record<"p1" | "p2", { lines: string[] }> };
       for (const player of ["p1", "p2"] as const) {
         const run = interpretChannel(player, battle.channels[player].lines);
+        // A Pokemon that copied an ability (Trace, Role Play) shows the copy: the set's own ability is another, and the belief treats it so.
+        const copied = new Set(
+          battle.channels[player].lines.flatMap((line) => {
+            const m = /^\|-ability\|p\d[ab]: ([^|]+)\|.*\[from\] (?:ability: Trace|move: Role Play)/.exec(line);
+            return m === null ? [] : [m[1] as string];
+          }),
+        );
         const states = run.frames.filter((f) => f.kind === "request").map((f) => f.state);
         for (const state of [states[0]!, states[Math.floor(states.length / 2)]!, states[states.length - 1]!]) {
           const ids = state.opponent.roster.map((m) => m.base_species);
@@ -60,7 +67,7 @@ describe("sampled worlds on the committed random-play channels", () => {
               const pool = new Set((roster.get(slot.set.forme) as { moves: string[] }).moves);
               for (const move of mon.moves_revealed.filter((m) => pool.has(m))) expect(slot.set.moves, `${mon.name} revealed ${move}`).toContain(move);
               if (mon.item_known && mon.item !== null) expect(slot.set.item).toBe(mon.item);
-              if (mon.ability !== null && !mon.mega) expect(slot.set.ability).toBe(mon.ability);
+              if (mon.ability !== null && !mon.mega && !copied.has(mon.name)) expect(slot.set.ability, `${file} ${player} ${mon.name} as ${slot.set.forme}`).toBe(mon.ability);
             });
           }
         }

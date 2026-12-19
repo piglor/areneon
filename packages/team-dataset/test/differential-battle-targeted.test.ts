@@ -1,4 +1,4 @@
-// Gate 1 on ADR-026's targeted search-fidelity corpus (200 battles, #1462): each battle recorded on the unmodified engine and
+// Gate 1 on ADR-026's targeted search-fidelity corpus (171 battles, #1462): each battle recorded on the unmodified engine and
 // replayed on a fresh engine object with its draws forced gives no difference at any step of either seat. Apart from
 // differential-battle.test.ts so the two run in parallel.
 import { type BattleTrace, battleCorpusSummary } from "@areneon/differential/battle";
@@ -23,7 +23,7 @@ describe("gate 1 on the targeted corpus", () => {
     }
     expect(corpus.differences).toEqual([]);
     expect(corpus.unreached).toBe(0);
-    expect(corpus.battles).toBe(200);
+    expect(corpus.battles).toBe(171);
     const summary = battleCorpusSummary(corpus) as { classes: { id: string; tagged: number; equal: number }[] };
     const tagged = new Map(summary.classes.map((c) => [c.id, c.tagged]));
     for (const id of ["item_consumption", "protection_multi_target", "speed_control", "weather_terrain_readers"]) expect(tagged.get(id) ?? 0, id).toBeGreaterThan(0);

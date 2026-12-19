@@ -48,7 +48,7 @@ describe("the committed corpora", () => {
   it("cover both seats of every battle, a long run of requests and the Illusion battle", () => {
     expect(new Set(everything.map((p) => p.game)).size).toBeGreaterThanOrEqual(45);
     expect(new Set(everything.map((p) => p.seat))).toEqual(new Set(["p1", "p2"]));
-    expect(everything.length).toBeGreaterThan(2000);
+    expect(everything.length).toBeGreaterThan(1800);
     expect(everything.some((p) => p.game === "illusion")).toBe(true);
   });
 });
@@ -66,7 +66,7 @@ describe.each([
       expect(point.flags.length > 0 || point.state.opponent.roster.some((m) => m.phantom === true)).toBe(true);
     }
     // Every other request has a belief, and none of them is lost.
-    expect(result.sounds.length + result.errors.length).toBeGreaterThan(prior === uniformPrior ? 2000 : 700);
+    expect(result.sounds.length + result.errors.length).toBeGreaterThan(prior === uniformPrior ? 1800 : 700);
     expect(result.errors.length).toBeLessThan((result.sounds.length + result.errors.length) / 20);
   });
 

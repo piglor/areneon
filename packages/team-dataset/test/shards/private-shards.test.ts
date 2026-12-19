@@ -163,8 +163,17 @@ describe("the private layout", () => {
   });
 
   it("refuses a shard that would be empty", () => {
-    const rows = staged(2);
-    expect(() => layoutPrivate(rows, SHARD_KEY, 1)).toThrow(/received no row/);
+    // one row per shard asked for: the HMAC puts two rows in one shard for some counts, which leaves another empty
+    const refused = [2, 3, 4, 5, 6].flatMap((n) => {
+      try {
+        layoutPrivate(staged(n), SHARD_KEY, 1);
+        return [];
+      } catch (error) {
+        return [(error as Error).message];
+      }
+    });
+    expect(refused.length).toBeGreaterThan(0);
+    expect(refused.every((message) => /received no row/.test(message))).toBe(true);
   });
 
   it("counts active rows per cell range", () => {
