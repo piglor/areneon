@@ -54,7 +54,6 @@ use crate::engine::Request;
 use crate::policy::{NULL_DIGEST, Observer};
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
-use areneon_observe_core::reducer::text::tag as tag_of;
 
 use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
 use crate::belief::slot::{BeliefError, SlotEvidence};
@@ -965,16 +964,6 @@ pub struct SeatRows {
     /// The opponent's team preview formes as the `|poke|` lines show them, in order (what the bridge's reader keeps as the
     /// preview entry's species: it has no species table, so the entry is the shown forme, not the engine's base species).
     shown: Vec<String>,
-    /// Per opponent roster position: the item or ability came from another Pokemon or effect (`-item` and `-ability` with a
-    /// `[from]` or `[of]` tag the reader reads as a gift or a copy), as the bridge's reader keeps it. Sticky.
-    received: Vec<Received>,
-}
-
-/// What of an opponent Pokemon's item and ability is not its own.
-#[derive(Clone, Copy, Default)]
-struct Received {
-    item: bool,
-    ability: bool,
 }
 
 /// Why the block of a request was not given.
@@ -1017,61 +1006,7 @@ impl SeatRows {
             last: None,
             last_at: None,
             shown: Vec::new(),
-            received: Vec::new(),
         })
-    }
-
-    /// Mark an opponent's item or ability as received: `|-item|` with a `[from]` tag other than Frisk's, `|-ability|` with a
-    /// `[from]` or an `[of]` tag (the bridge reader's rules).
-    fn note_received(&mut self, line: &str) {
-        let mut parts = line.split('|').skip(1);
-        let kind = parts.next().unwrap_or("");
-        if kind != "-item" && kind != "-ability" {
-            return;
-        }
-        let Some(ident) = parts.next() else { return };
-        let (tag, name) = match ident.split_once(": ") {
-            Some((tag, name)) => (tag, name),
-            None => return,
-        };
-        if tag.starts_with(self.player.as_str()) {
-            return;
-        }
-        let mut from = None;
-        let mut of = false;
-        for part in parts.skip(1) {
-            match tag_of(part) {
-                Some(("from", rest)) => from = Some(rest),
-                Some(("of", _)) => of = true,
-                _ => {}
-            }
-        }
-        let flagged = if kind == "-item" {
-            from.is_some_and(|f| id_of_name(f) != "abilityfrisk")
-        } else {
-            from.is_some() || of
-        };
-        if !flagged {
-            return;
-        }
-        let (_, sides) = self.reducer.view();
-        let Some(at) = sides.get(1).and_then(|opponent| {
-            opponent
-                .roster
-                .as_slice()
-                .iter()
-                .position(|m| m.name.as_ref().is_some_and(|n| n.as_str() == name))
-        }) else {
-            return;
-        };
-        if self.received.len() <= at {
-            self.received.resize(at + 1, Received::default());
-        }
-        if kind == "-item" {
-            self.received[at].item = true;
-        } else {
-            self.received[at].ability = true;
-        }
     }
 
     /// Keep the opponent's preview formes: a `|poke|` line of the other seat adds one, `|clearpoke` clears them.
@@ -1137,7 +1072,6 @@ impl SeatRows {
             feed_line(&mut self.reducer, &self.player, at, line)
                 .map_err(|record| reader_error(&record))?;
             self.note_preview(line);
-            self.note_received(line);
             if line.starts_with(REQUEST) {
                 self.last = Some(line.clone());
                 self.last_at = Some(at);
@@ -1169,6 +1103,9 @@ impl SeatRows {
     /// The closed-regime `opponent_sheet` block at the request the seat's channel ends in, from the belief over the setup's
     /// prior, or a refused block with the fixed code of the belief's refusal.
     ///
+    /// A line the reader flags makes the reducer refuse the channel when it is taken in, so such a game never reaches this
+    /// call: it fails closed and the game goes to Showdown (the belief's `reader_flagged` is not a block here).
+    ///
     /// # Errors
     /// The channel does not end in a request; the channel is one the native belief does not serve (an engine-sent sheet, or a
     /// move request whose own trapping flags the belief would read through the engine); a defect of the run.
@@ -1194,7 +1131,6 @@ impl SeatRows {
             .iter()
             .enumerate()
             .map(|(at, mon)| {
-                let received = self.received.get(at).copied().unwrap_or_default();
                 let transformed = mon
                     .volatiles
                     .as_slice()
@@ -1204,11 +1140,12 @@ impl SeatRows {
                     id.as_ref().map(|i| i.as_str().to_owned())
                 };
                 OpponentMon {
+                    // The shown `|poke|` forme; an entry the preview did not list (an Illusion twin) is the forme it shows.
                     base_species: self
                         .shown
                         .get(at)
                         .cloned()
-                        .unwrap_or_else(|| mon.base_species.as_str().to_owned()),
+                        .unwrap_or_else(|| id_of_name(&text(&mon.species).unwrap_or_default())),
                     species: text(&mon.species),
                     phantom: mon.phantom,
                     evidence: SlotEvidence {
@@ -1216,12 +1153,12 @@ impl SeatRows {
                         settled: mon.brought == Some(true)
                             || mon.fainted
                             || mon.active_slot.is_some(),
-                        item: if mon.item_known && !received.item {
+                        item: if mon.item_known && !mon.item_received {
                             text(&mon.item)
                         } else {
                             None
                         },
-                        ability: if received.ability {
+                        ability: if mon.ability_received {
                             None
                         } else {
                             text(&mon.ability)
