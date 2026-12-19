@@ -1,4 +1,4 @@
-// The reference of the native belief's field distributions, move model and Item Clause (crates/areneon-loop/src/belief/
+// The reference of the native belief's field distributions, move model and Item Clause (the loop crate, src/belief/
 // {fields,moves,item_clause}.rs): the TypeScript functions of `@areneon/opponent-model` over seeded inputs, as the Rust
 // tests read them, with every result as decimal text.
 //
