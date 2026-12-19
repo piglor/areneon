@@ -15,7 +15,7 @@ writeFileSync(out, "");
 for (const index of INDEXES) {
   const log: { mode: string; handle: string; seed?: string; teams?: unknown; steps: unknown[] }[] = [];
   const native = (engine: Parameters<typeof nativeBattleBackend>[0], mode: "natural" | "forced", judge: "all" | "none"): BattleBackend & { close(): void } => {
-    const real = nativeBattleBackend(engine, { command: nativeServerCommand({ repoRoot: root, python, module: mod, data, format: ACTIVE_FORMAT, threads: DEFAULT_NATIVE_THREADS }), backend_commit: fork, mode, judge, start_ms: 1 } as never) as BattleBackend & { close(): void };
+    const real = nativeBattleBackend(engine, { command: nativeServerCommand({ repoRoot: root, python, module: mod, data, format: ACTIVE_FORMAT, threads: DEFAULT_NATIVE_THREADS }), backend_commit: fork, mode, judge, start_ms: 30000 } as never) as BattleBackend & { close(): void };
     const byHandle = new Map<string, (typeof log)[number]>();
     return {
       id: real.id,
