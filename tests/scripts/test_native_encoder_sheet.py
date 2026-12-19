@@ -81,6 +81,25 @@ def test_every_sheet_case_reads_a_value_or_a_reasoned_refusal() -> None:
     }
 
 
+def test_an_illusion_phantom_has_no_slot_and_a_long_species_is_the_encoders_refusal() -> None:
+    game = GameData.from_table(gate._read(reducer_gate.ENGINE_FILE))
+    encoder = Encoder(game, config_with(HARNESS_CONFIG, read_options("encoder", sheet.SHEET)))
+    illusion = gate.case_queries(
+        gate._read(sheet.CASES_DIR / "an-illusion-phantom-has-no-slot.json")
+    )
+    [record] = subset.query_records(encoder, illusion, subset.Mode())
+    # Seven opponent entries (the phantom last), six slots: a value, not a refusal.
+    assert "value" in record, record
+    assert record["value"]["n_own"] == 6
+    assert record["value"]["tensors"]["mon_cat"]["shape"][0] == 6 + 7
+    assert len(illusion[0]["opponent_sheet"]["slots"]) == 6
+    long_species = gate.case_queries(gate._read(sheet.CASES_DIR / "a-species-of-56-bytes.json"))
+    [record] = subset.query_records(encoder, long_species, subset.Mode())
+    assert record["refusal"]["message"] == (
+        "an opponent_sheet slot is of another species than its entry"
+    )
+
+
 def test_the_constants_equal_the_rust_ones() -> None:
     source = _rust("sheet.rs")
 
