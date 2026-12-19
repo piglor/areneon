@@ -1,0 +1,5 @@
+//! The opponent belief of the closed regime, natively (ADR-025 section 3, ADR-027): a port of `@areneon/opponent-model`,
+//! built from the seat's own channel, the hashed prior and the engine data only. Exact arithmetic throughout: no float.
+
+pub mod prior;
+pub mod ratio;
