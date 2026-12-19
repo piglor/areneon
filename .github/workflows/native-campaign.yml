@@ -3,14 +3,14 @@ name: Native campaign
 # The shards of a native-ledger campaign, on Actions (Redmine #1636, parent #1539; docs/architecture/native-battle.md "Ledgers at the
 # #1636 pin"). Manual only. One of three campaigns per dispatch, on the commit it is dispatched on (the vendored pins are that commit's):
 #
-#   battle  the native-battle campaign: shards K/S of the fresh corpus (`native-campaign.ts shard`) on the verified dataset train-v1
+#   battle  the native-battle campaign: shards K/S of the fresh corpus (`native-campaign.ts shard`) on the verified dataset train-md-v1
 #           (a Release asset, synthetic, CC0). The corpus has the learned-pair mix, battle i taking the mix i mod 4, so a shard K/S
 #           with S a multiple of 4 holds one mix alone: K mod 4 = 3 is the pair's and is NOT run here (the pair's weights never leave
 #           the owner's machine; `--pair-identity` carries the identity, which is hashes only, and the corpus's source, into the
 #           scripted shards). The pair's shards are run locally and the ledger is built from all of them.
 #           With an empty `pair_identity` the run is scripted: the corpus has the 3 scripted mixes (battle i takes the mix i mod 3),
 #           every shard K/S runs here, S need not be a multiple of 4, and no pair is named (a smoke or a scripted-only run).
-#   probe   the native-probe campaign: shards of the fresh corpus (`differential-native-admission.ts fresh`) on train-v1, then the
+#   probe   the native-probe campaign: shards of the fresh corpus (`differential-native-admission.ts fresh`) on train-md-v1, then the
 #           ledger (`ledger`) from them, here.
 #   kernel  the damage kernel's campaign (`differential-kernel-admission.ts fresh`, then `ledger`), no native code.
 #
@@ -67,9 +67,9 @@ permissions:
 # ---- Pinned inputs: the verified dataset (a Release asset, checked against this SHA-256 before it is read) and the format. ----
 # Edit here only, with the dataset's own release: no dispatch input can change them.
 env:
-  DATASET_TAG: dataset-train-v1-40016f7f1036
-  DATASET_TARBALL_SHA256: f91565472ecd121e31c64f86998ed49a845d5acfddbb1fd61d34e8b972f44aa2
-  FORMAT_ID: gen9championsvgc2026regmc
+  DATASET_TAG: dataset-train-md-v1-4424e6a854a5
+  DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
+  FORMAT_ID: gen9championsvgc2026regmd
 # ---- End of the pinned inputs. ----
 
 jobs:
@@ -283,7 +283,7 @@ jobs:
           test "$built" = "$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)"
           test "$(node -p "require('./.tmp/ninjask/build.json').fork_clean")" = "true"
       - if: ${{ inputs.campaign != 'kernel' }}
-        name: the dataset train-v1, from the release, checked before it is read
+        name: the dataset train-md-v1, from the release, checked before it is read
         id: data
         env:
           GH_TOKEN: ${{ github.token }}
@@ -293,16 +293,16 @@ jobs:
           set -euo pipefail
           dl="$RUNNER_TEMP/dataset-download"
           mkdir -p "$dl"
-          gh release download "$DATASET_TAG" --repo "$REPO" --dir "$dl" --pattern train-v1.tar.gz --pattern SHA256SUMS
-          echo "$DATASET_TARBALL_SHA256  train-v1.tar.gz" > "$dl/pinned.sha256"
+          gh release download "$DATASET_TAG" --repo "$REPO" --dir "$dl" --pattern train-md-v1.tar.gz --pattern SHA256SUMS
+          echo "$DATASET_TARBALL_SHA256  train-md-v1.tar.gz" > "$dl/pinned.sha256"
           (cd "$dl" && sha256sum --check pinned.sha256 && sha256sum --check SHA256SUMS)
-          tar -tzf "$dl/train-v1.tar.gz" | grep -Ev '^train-v1/?$|^train-v1/[A-Za-z0-9_][A-Za-z0-9._-]*$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
-          tar -tvzf "$dl/train-v1.tar.gz" | cut -c1 | grep -Ev '^[-d]$' && { echo "the tarball holds a link or special file" >&2; exit 1; } || true
+          tar -tzf "$dl/train-md-v1.tar.gz" | grep -Ev '^train-md-v1/?$|^train-md-v1/[A-Za-z0-9_][A-Za-z0-9._-]*$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
+          tar -tvzf "$dl/train-md-v1.tar.gz" | cut -c1 | grep -Ev '^[-d]$' && { echo "the tarball holds a link or special file" >&2; exit 1; } || true
           out="$RUNNER_TEMP/dataset"
           mkdir -p "$out"
-          tar -xzf "$dl/train-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
-          [[ "$(node -p "require('$out/train-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
-          echo "dir=$out/train-v1" >> "$GITHUB_OUTPUT"
+          tar -xzf "$dl/train-md-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
+          [[ "$(node -p "require('$out/train-md-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
+          echo "dir=$out/train-md-v1" >> "$GITHUB_OUTPUT"
       - name: the shards of this group, one process each, in parallel
         id: run
         env:
@@ -459,7 +459,7 @@ jobs:
           test "$(node -p "require('./.tmp/ninjask/build.json').fork_commit")" = "$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)"
           test "$(node -p "require('./.tmp/ninjask/build.json').fork_clean")" = "true"
       - if: ${{ inputs.campaign != 'kernel' }}
-        name: the dataset train-v1, from the release, checked before it is read
+        name: the dataset train-md-v1, from the release, checked before it is read
         id: data
         env:
           GH_TOKEN: ${{ github.token }}
@@ -469,16 +469,16 @@ jobs:
           set -euo pipefail
           dl="$RUNNER_TEMP/dataset-download"
           mkdir -p "$dl"
-          gh release download "$DATASET_TAG" --repo "$REPO" --dir "$dl" --pattern train-v1.tar.gz --pattern SHA256SUMS
-          echo "$DATASET_TARBALL_SHA256  train-v1.tar.gz" > "$dl/pinned.sha256"
+          gh release download "$DATASET_TAG" --repo "$REPO" --dir "$dl" --pattern train-md-v1.tar.gz --pattern SHA256SUMS
+          echo "$DATASET_TARBALL_SHA256  train-md-v1.tar.gz" > "$dl/pinned.sha256"
           (cd "$dl" && sha256sum --check pinned.sha256 && sha256sum --check SHA256SUMS)
-          tar -tzf "$dl/train-v1.tar.gz" | grep -Ev '^train-v1/?$|^train-v1/[A-Za-z0-9_][A-Za-z0-9._-]*$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
-          tar -tvzf "$dl/train-v1.tar.gz" | cut -c1 | grep -Ev '^[-d]$' && { echo "the tarball holds a link or special file" >&2; exit 1; } || true
+          tar -tzf "$dl/train-md-v1.tar.gz" | grep -Ev '^train-md-v1/?$|^train-md-v1/[A-Za-z0-9_][A-Za-z0-9._-]*$' && { echo "the tarball holds an unexpected entry" >&2; exit 1; } || true
+          tar -tvzf "$dl/train-md-v1.tar.gz" | cut -c1 | grep -Ev '^[-d]$' && { echo "the tarball holds a link or special file" >&2; exit 1; } || true
           out="$RUNNER_TEMP/dataset"
           mkdir -p "$out"
-          tar -xzf "$dl/train-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
-          [[ "$(node -p "require('$out/train-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
-          echo "dir=$out/train-v1" >> "$GITHUB_OUTPUT"
+          tar -xzf "$dl/train-md-v1.tar.gz" -C "$out" --no-same-owner --no-same-permissions
+          [[ "$(node -p "require('$out/train-md-v1/manifest.json').data_class")" == "synthetic" ]] || { echo "the dataset is not synthetic" >&2; exit 1; }
+          echo "dir=$out/train-md-v1" >> "$GITHUB_OUTPUT"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: ${{ inputs.campaign }}-shards-*
