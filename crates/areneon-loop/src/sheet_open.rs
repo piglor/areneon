@@ -105,6 +105,10 @@ impl EngineSheet {
 
 /// `engineSheetOf`: the block of the reader's opponent half.
 ///
+/// The bridge refuses a channel whose reader raised a flag (`the reader flagged a line of the channel`). The native reducer
+/// has no flags: it refuses the line itself, so a seat whose channel the reader could not take never reaches this function
+/// (`SeatRows::sync` fails first). The corpus the gate replays has no flagged channel.
+///
 /// # Errors
 /// The opponent has no sheet, the sheet does not list one Pokémon per preview slot, a preview entry has no species, a
 /// Pokémon has no nature, or its moves are not one to four distinct ones.
