@@ -117,7 +117,7 @@ describe("the teams port and the worlds port share one identity", () => {
   const context = { engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest, arm: "generator-matched" } as const;
   const files = searchWorldsFiles(FORMAT);
 
-  it.each(["belief.v1.json", "belief.damage-v1.json", "belief.speed-v1.json"])("equal identity_hash for %s (evidence checks on or off)", (name) => {
+  it.each(["belief.v1.json", "belief.damage-v1.json", "belief.damage-v2.json", "belief.speed-v1.json"])("equal identity_hash for %s (evidence checks on or off)", (name) => {
     const model = join(scratch, name);
     cpSync(files.model_dir, model, { recursive: true });
     writeFileSync(join(model, "belief.v1.json"), readFileSync(join(files.model_dir, name)));
@@ -129,13 +129,13 @@ describe("the teams port and the worlds port share one identity", () => {
     expect(teams.belief_config_hash).toBe(worlds.belief_config_hash);
   });
 
-  it("the three configs give three identities", () => {
-    const ids = ["belief.v1.json", "belief.damage-v1.json", "belief.speed-v1.json"].map((name) => {
+  it("the four configs give four identities", () => {
+    const ids = ["belief.v1.json", "belief.damage-v1.json", "belief.damage-v2.json", "belief.speed-v1.json"].map((name) => {
       const model = join(scratch, `distinct-${name}`);
       cpSync(files.model_dir, model, { recursive: true });
       writeFileSync(join(model, "belief.v1.json"), readFileSync(join(files.model_dir, name)));
       return createOpponentTeams(context, { files: { ...files, model_dir: model } }).identity_hash;
     });
-    expect(new Set(ids).size).toBe(3);
+    expect(new Set(ids).size).toBe(4);
   });
 });

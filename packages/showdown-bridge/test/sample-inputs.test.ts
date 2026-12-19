@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { battleStateSpecSamples } from "../src/battle-state-spec-samples.ts";
-import { SAMPLE_FORMAT } from "../src/sample-inputs.ts";
 import { loadSampleEngine, SAMPLE_SHOWDOWN_COMMIT } from "../src/sample-engine.ts";
 import {
   parseSampleInputs,

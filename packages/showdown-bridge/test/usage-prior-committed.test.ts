@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import type { TeamVocabulary } from "../src/team-vocabulary.ts";
 import { readUsagePrior, usagePriorHash } from "../src/usage-prior.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import { SAMPLE_FORMAT, sampleTeamVocabulary } from "../src/sample-inputs.ts";
@@ -13,7 +14,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const FORMAT = SAMPLE_FORMAT;
 const text = readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "usage-prior.2026-09-1630.json"), "utf8");
 const text2 = readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "usage-prior.2026-09-1630.v2.27c735b6.json"), "utf8");
-const vocabulary = sampleTeamVocabulary();
+const vocabulary = sampleTeamVocabulary() as TeamVocabulary;
 
 describe("the committed usage prior record", () => {
   it("keeps the first record as history: its own JCS bytes, its pinned hash, refused by the current vocabulary (#1636)", () => {

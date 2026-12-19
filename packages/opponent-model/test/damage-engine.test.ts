@@ -19,7 +19,7 @@ import { DIR, ROOT, realVocabulary, uniformPrior } from "./real.ts";
 import { text } from "./support.ts";
 
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
-const beliefConfig = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", GOLDEN_FORMAT, "belief.damage-v1.json"), "utf8")), realVocabulary);
+const beliefConfig = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", GOLDEN_FORMAT, "belief.damage-v2.json"), "utf8")), realVocabulary);
 const rules = beliefConfig.damage_evidence as NonNullable<typeof beliefConfig.damage_evidence>;
 
 let engine: Engine;

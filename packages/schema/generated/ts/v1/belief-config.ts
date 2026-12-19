@@ -82,6 +82,23 @@ export interface BeliefConfig {
        * @maxItems 64
        */
       items: string[];
+      /**
+       * Optional (a minor change within v1; absent keeps every byte and hash of the config, and the probe then states every own Pokemon). Ability and item ids of the player's own Pokemon that the probe cannot state because their effect reads the turn order or a counter the probe does not declare (Analytic, Stakeout, Supreme Overlord, Metronome): a hit by or on an own Pokemon that holds one gives no constraint on the foe's candidate. An ability that reads the own Pokemon's exact hit points is not listed, the probe states those.
+       */
+      own_declined?: {
+        /**
+         * Ability ids of the team vocabulary, sorted and unique.
+         *
+         * @maxItems 64
+         */
+        abilities: string[];
+        /**
+         * Item ids of the team vocabulary, sorted and unique.
+         *
+         * @maxItems 64
+         */
+        items: string[];
+      };
     };
   };
   /**
