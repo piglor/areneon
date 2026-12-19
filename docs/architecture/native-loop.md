@@ -161,8 +161,10 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   the open regime's blocks name it through the derived engine-sheet hash, as the Python encoder and the worker check it. The own trapping check
   is answered by the native engine. A game starts natively only when the routing ledger admits every engine entity its blocks can ask about
   (both teams' entities and every forme the opponent's species can show): `RowEncoder::unadmitted` names the first one that is not. A game
-  that is not guaranteed is never started and never dropped: the host fails the attempt with `EncodeError::Unrouted`, so the games that play on
-  Showdown have to be routed out of the plan beforehand with that call. A request whose block still
+  that is not guaranteed is routed before the run: the generation's router applies the same screen (`routePlan` with the belief's data as `sheet`;
+  `sheetEntities` is the TypeScript twin of `RowEncoder::unadmitted`, held equal to it by `fixtures/native-loop/sheet-route.json`), so the game plays
+  on Showdown in the same run (counted under the reason `entity`, or `sheet` for a species the belief's data lacks). The host's own check is the
+  backstop: a game that reaches it unguaranteed fails the attempt with `EncodeError::Unrouted`, never started natively and never dropped. A request whose block still
   cannot be served (a probe that cannot model the own side, or a sheet the builder does not serve) is `EncodeError::Sheet`, which fails the
   attempt: the row is never encoded over a block that shows less, and no single game falls back on its own.
 - **The binding builds it (MC-2, #1538).** `encoder=(root, config_json, team_sets_json, candidate_budget)` on `Host`:
