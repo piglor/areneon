@@ -40,6 +40,8 @@ from tests.ml.loop.support import MANIFEST, FakePlayer, make_loop
 from tests.ml.model.support import SAMPLES
 
 OPEN = ACTIVE_OPEN_FORMAT
+# the closed regime's manifest of a run on the active format (the loop support's is the sample's)
+CLOSED = {**MANIFEST, "format_id": ACTIVE_FORMAT}
 
 
 def raw_config(**sheet: Any) -> dict[str, Any]:
@@ -380,13 +382,16 @@ class MixedPlayer(FakePlayer):
     """A stand-in that names each game's format, as the real simulator side does."""
 
     def __init__(self, config: RunConfig, *, report_manifests: bool = True) -> None:
-        super().__init__(config=config)
+        super().__init__(
+            change=lambda summary, _training_set: summary.update(manifest=dict(CLOSED)),
+            config=config,
+        )
         self.mixed = config
         self.report_manifests = report_manifests
         self.open = {**MANIFEST, "format_id": OPEN, "format_rules_hash": "3" * 64}
 
     def manifest(self, format_id: str) -> dict[str, Any]:
-        return dict(self.open) if format_id == OPEN else dict(MANIFEST)
+        return dict(self.open) if format_id == OPEN else dict(CLOSED)
 
     def play(self, request: PlayRequest) -> None:
         super().play(request)
@@ -398,7 +403,7 @@ class MixedPlayer(FakePlayer):
         record = json.loads((out / "league-run.json").read_text())
         record["plan_hash"] = sha256_hex(jcs(plan))
         if self.report_manifests:
-            both = sorted([dict(MANIFEST), self.open], key=jcs)
+            both = sorted([dict(CLOSED), self.open], key=jcs)
             opened = formats.count(OPEN)
             record["regimes"] = {"open": opened, "closed": len(formats) - opened}
             record["game_manifests"] = both
@@ -413,13 +418,13 @@ def test_a_mixed_format_run_records_both_formats_in_every_checkpoint(tmp_path: P
     config = mixed_config()
     make_loop(tmp_path, config, MixedPlayer(config)).run(2)
     opened = {**MANIFEST, "format_id": OPEN, "format_rules_hash": "3" * 64}
-    both = tuple(sorted([dict(MANIFEST), opened], key=jcs))
+    both = tuple(sorted([dict(CLOSED), opened], key=jcs))
     for generation in range(3):
         for role in ("battle", "preview"):
             path = layout.generation_dir(tmp_path, generation) / "records" / f"{role}.json"
             record = read_record(json.loads(path.read_text()))
             assert record.game_manifests == both
-            assert record.manifest == dict(MANIFEST)
+            assert record.manifest == dict(CLOSED)
     # A resumed run reads the same files and goes on.
     resumed = make_loop(tmp_path, config, MixedPlayer(config))
     resumed.run(3)

@@ -20,4 +20,5 @@
 !packages/schema/rules
 !packages/schema/contracts
 !config/regulation
+!fixtures/contracts/sample-engine.json
 !fixtures/rules-releases

@@ -480,7 +480,7 @@ def test_a_fetched_step_has_the_tensors_the_whole_stream_read_gives_it(tmp_path:
         for s in t.steps
     ]
     assert len(whole) == len(source)
-    picked = [54, 0, 17, 17]  # any order, a repeat too
+    picked = [len(source) - 1, 0, 17, 17]  # any order, a repeat too
     for got, index in zip(source.fetch(picked), picked, strict=True):
         assert got.chosen == whole[index].chosen
         assert got.query.tensors().keys() == whole[index].query.tensors().keys()
@@ -559,7 +559,7 @@ def test_a_parallel_fetch_is_the_serial_fetch_in_the_same_order(
 ) -> None:
     monkeypatch.setattr(imitation, "MIN_FETCH_PER_WORKER", 1)
     source = teacher_steps(imitating(), tmp_path)
-    picked = [54, 0, 17, 17, 3, 40, 41, 9]  # any order, a repeat too
+    picked = [len(source) - 1, 0, 17, 17, 3, 40, 41, 9]  # any order, a repeat too
     serial = source.fetch(picked)
     source.processes = workers
     same_steps(source.fetch(picked), serial)
