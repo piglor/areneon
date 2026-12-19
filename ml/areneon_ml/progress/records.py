@@ -316,6 +316,10 @@ def _check_sheet_source_of_match(match: dict[str, Any]) -> None:
             raise ProgressRecordError(
                 f"{name}: an oracle match plays a scripted baseline or another run's pair"
             )
+        if "search" in match or "solve" in match or match.get("candidate_preview") is not None:
+            raise ProgressRecordError(
+                f"{name}: an oracle match is not a search, solver or ablation match"
+            )
         if "sheet" not in match or kind != "oracle-diagnostic":
             raise ProgressRecordError(
                 f"{name}: an oracle match carries sheet counts of source oracle-diagnostic"
@@ -779,10 +783,10 @@ def _check_match_v2(  # noqa: PLR0913, PLR0917
 ) -> None:
     opponent = match["opponent"]
     _check_team_sheets_of_match(match)
+    _check_sheet_source_of_match(match)
     _check_search_of_match(match, rows, search_identities)
     _check_solve_of_match(match, rows, solve_identities)
     _check_sheet_of_match(match, rows)
-    _check_sheet_source_of_match(match)
     # The usual opponent-and-mode name; a search candidate's match carries the prefix `search-`.
     name = _usual_name(match)
     _check_ablation_match(match, generation)

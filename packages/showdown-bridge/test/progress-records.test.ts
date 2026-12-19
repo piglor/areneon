@@ -390,6 +390,7 @@ describe("the block source of a match and the oracle-sheet diagnostic (ADR-027 s
     expect(() => readProgressEvaluationRecordV2(notOracle)).toThrow("the oracle notice is present exactly on an oracle-<name> match");
     expect(() => readProgressEvaluationRecordV2(oracle((r) => (r.matches[0].sheet_source.kind = "belief")))).toThrow("carries sheet counts of source oracle-diagnostic");
     expect(() => readProgressEvaluationRecordV2(oracle((r) => { r.matches[0].opponent = { kind: "previous", policy_id: `policy:${HASH}`, checkpoints: { preview: "1".repeat(64), battle: "2".repeat(64) } }; }))).toThrow("plays a scripted baseline or another run's pair");
+    expect(() => readProgressEvaluationRecordV2(oracle((r) => { r.matches[0].candidate_preview = { kind: "random" }; }))).toThrow("not a search, solver or ablation match");
     const wrongNotice = oracle();
     wrongNotice.matches[0].diagnostic = "a result";
     expect(() => readProgressEvaluationRecordV2(wrongNotice)).toThrow(/invalid ProgressEvaluationRecordV2/);

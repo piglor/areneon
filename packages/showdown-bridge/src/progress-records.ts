@@ -286,10 +286,10 @@ export function readProgressEvaluationRecordV2(value: unknown): ProgressEvaluati
     const name = searched ? bare.slice("search-".length) : solved ? bare.slice("psolve-".length) : bare;
     if (searched !== bare.startsWith("search-")) fail(`${match.match_id}: a match is named search-<opponent>-<mode> exactly when it carries search counts`);
     if (solved !== bare.startsWith("psolve-")) fail(`${match.match_id}: a match is named psolve-<opponent>-<mode> exactly when it carries solver counts`);
+    checkSheetSourceOfMatch(match, opened);
     checkSearchOfMatch(match, rows, searchIdentities);
     checkSolveOfMatch(match, rows, solveIdentities);
     checkSheetOfMatch(match, rows);
-    checkSheetSourceOfMatch(match, opened);
     // An extra play mode (ADR-023 section 1, #1044): a sample at a declared temperature and/or threshold, against a scripted
     // baseline or another run's pair (both sides in the mode), named <opponent>-sample[-t<ppm>][-th<ppm>].
     const declared = match.temperature_ppm !== undefined || match.truncation !== undefined;
@@ -344,7 +344,7 @@ export const ORACLE_NOTICE = "oracle sheet: hidden information, diagnostic only,
 /**
  * A match's `team_sheets` (ADR-027 section 5a): absent means closed and the writer never states it; an open match is named
  * open-<name>, plays a scripted baseline or another run's pair (the opponents that are the same in both formats), and is no
- * search, solver, ablation or sheet-block match. Returns whether the match is open.
+ * search, solver or ablation match. Returns whether the match is open.
  */
 function checkTeamSheetsOfMatch(match: MatchV2): boolean {
   if (match.team_sheets === "closed") fail(`${match.match_id}: team_sheets is absent for a closed match, never stated`);
@@ -369,6 +369,7 @@ function checkSheetSourceOfMatch(match: MatchV2, open: boolean): void {
   const kind = match.sheet_source?.kind;
   if (oracle) {
     if (match.opponent.kind !== "baseline" && match.opponent.kind !== "run") fail(`${match.match_id}: an oracle match plays a scripted baseline or another run's pair`);
+    if (match.search !== undefined || match.solve !== undefined || match.candidate_preview !== undefined) fail(`${match.match_id}: an oracle match is not a search, solver or ablation match`);
     if (match.sheet === undefined || kind !== "oracle-diagnostic") fail(`${match.match_id}: an oracle match carries sheet counts of source oracle-diagnostic`);
     return;
   }

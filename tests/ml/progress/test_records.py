@@ -463,6 +463,10 @@ def test_the_oracle_notice_rules_are_each_refused() -> None:
         copy.deepcopy(sample(f"{EVALUATION2}/valid/baseline-match")), "oracle-actor-rule-argmax"
     )
     no_counts["matches"][0]["diagnostic"] = ORACLE_NOTICE
+    mixed = _oracle()
+    mixed["matches"][0]["candidate_preview"] = {"kind": "random"}
+    with pytest.raises(ProgressRecordError, match="not a search, solver or ablation match"):
+        read_progress_record(mixed)
     cases = [
         (no_notice, "the oracle notice is present exactly on an oracle-<name> match"),
         (stray, "the oracle notice is present exactly on an oracle-<name> match"),
