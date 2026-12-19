@@ -288,7 +288,7 @@ describe("the bytes of a native attempt are pinned (#1686)", () => {
     expect({ episodes: names.length, files: digest(files), stream: digest([readFileSync(stream, "utf8")]), examples: set.examples, set: set.stream_sha256 }).toEqual(PINNED);
   }, 120_000);
 });
-const PINNED = { episodes: 8, files: "e09aa373709a652017b24f75b37e1e5c7c4e198b04568f7080947b9c3351d67e", stream: "07726faa745dbc2a6c5d76a5f1e753e6bc49ca02aa936bc8d635aa915cf7f0d7", examples: 129, set: "07726faa745dbc2a6c5d76a5f1e753e6bc49ca02aa936bc8d635aa915cf7f0d7" };
+const PINNED = { episodes: 8, files: "7b7f42c95a83a23bf6448fe6647b6e177bc9df9743ddcbcb25d756ea85b7e5a4", stream: "23b4917afd045740b44d9283620d554f41b4a8c94fd987ba0aa198cc7d047ab4", examples: 133, set: "23b4917afd045740b44d9283620d554f41b4a8c94fd987ba0aa198cc7d047ab4" };
 
 // The Episode is verified once, from its persisted bytes, before anything is derived from it (rows, audit, the spooled training examples).
 describe("the writer checks the persisted Episode before it derives anything", () => {
