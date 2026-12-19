@@ -182,10 +182,8 @@ def test_the_shard_run_passes_the_pair_identity_only_when_a_pair_is_given() -> N
 
 def test_the_dataset_pins_are_one_marked_env_block_in_the_file() -> None:
     assert doc()["env"] == {
-        "DATASET_TAG": "dataset-train-v1-40016f7f1036",
-        "DATASET_TARBALL_SHA256": (
-            "f91565472ecd121e31c64f86998ed49a845d5acfddbb1fd61d34e8b972f44aa2"
-        ),
+        "DATASET_TAG": "dataset-train-md-v1-PENDING",
+        "DATASET_TARBALL_SHA256": "PENDING",
         "FORMAT_ID": ACTIVE_FORMAT,
     }
     text = PATH.read_text(encoding="utf-8")
@@ -265,5 +263,5 @@ def test_the_ledger_step_aborts_on_an_empty_shard_in_bash() -> None:
 
 def test_every_dataset_download_checks_the_manifest_is_synthetic() -> None:
     for job in ("shard", "ledger"):
-        data = step(job, "the dataset train-v1")
+        data = step(job, "the dataset train-md-v1")
         assert 'data_class")" == "synthetic"' in data["run"], job
