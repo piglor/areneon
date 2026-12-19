@@ -1276,49 +1276,105 @@ def test_a_stored_pool_reads_back_exactly_and_only_the_newest_is_kept(tmp_path: 
     store.store_pool(second, pool()[:3])
     assert store.lookup_pool(first) is None
     assert same_queries(store.lookup_pool(second) or [], pool()[:3])
-    assert sorted(p.name for p in (tmp_path / "cache").glob("pool-*")) == [f"pool-{second}.pt"]
+    assert sorted(p.name for p in (tmp_path / "cache").glob("pool-*")) == [
+        f"pool-{second}.safetensors"
+    ]
     with pytest.raises(ValueError, match="64 lower-case hex"):
         store.lookup_pool("nope")
     with pytest.raises(ValueError, match="64 lower-case hex"):
         store.store_pool("nope", [])
 
 
+def write_pool(
+    path: Path, document: object, tensors: dict[str, torch.Tensor], metadata: object = None
+) -> None:
+    """A pool file in the stored layout, with whatever document and tensors a case needs."""
+    meta = {sc.POOL_METADATA: json.dumps(document)} if metadata is None else metadata
+    path.write_bytes(sc._pack_tensors(tensors, meta))  # type: ignore[arg-type]
+
+
+def test_the_stored_pool_keeps_every_dtype_shape_and_optional_row(tmp_path: Path) -> None:
+    store = sc.RinvCache(tmp_path)
+    k = "7" * 64
+    base = pool()[0]
+    n = int(base.pending.shape[0])
+    # the optional rows of the probe options, one query with three threat rows and none of the foes
+    rich = dataclasses.replace(
+        base,
+        cand_num=torch.rand(n, 3, 2),
+        thr_idx=torch.arange(9).reshape(3, 3),
+        thr_cat=torch.arange(6).reshape(3, 2),
+        thr_num=torch.rand(3, 4),
+        foe_idx=torch.zeros(0, 1, dtype=torch.int64),
+        foe_cat=torch.zeros(0, 2, dtype=torch.int64),
+        foe_num=torch.zeros(0, 3),
+    )
+    stored = [*pool(), rich]
+    store.store_pool(k, stored)
+    found = store.lookup_pool(k) or []
+    assert same_queries(found, stored)
+    dtypes = {t.dtype for q in found for t in q.tensors().values()}
+    assert dtypes == {torch.int64, torch.float32}
+    assert found[-1].foe_num is not None
+    assert found[-1].foe_num.shape == (0, 3)
+    assert all(
+        sorted(a.tensors()) == sorted(b.tensors()) for a, b in zip(found, stored, strict=True)
+    )
+
+
 def test_a_pool_file_that_is_not_exactly_a_pool_is_not_used(tmp_path: Path) -> None:
     store = sc.RinvCache(tmp_path)
     k = "3" * 64
-    path = tmp_path / f"pool-{k}.pt"
-    path.write_bytes(b"not a pickle")
+    path = tmp_path / f"pool-{k}.safetensors"
+    path.write_bytes(b"not a safetensors file")
     assert store.lookup_pool(k) is None
     query = pool()[0]
-    good = {"kind": query.kind, "n_own": query.n_own, "tensors": query.tensors()}
-    bodies: tuple[object, ...] = (
-        [],
-        {"format": sc.POOL_FORMAT, "key": k},
-        {"format": "rinv-pool/0", "key": k, "queries": [good]},
-        {"format": sc.POOL_FORMAT, "key": "4" * 64, "queries": [good]},
-        {"format": sc.POOL_FORMAT, "key": k, "queries": {}},
-        {"format": sc.POOL_FORMAT, "key": k, "queries": [[]]},
-        {"format": sc.POOL_FORMAT, "key": k, "queries": [{**good, "extra": 1}]},
-        {"format": sc.POOL_FORMAT, "key": k, "queries": [{**good, "kind": 1}]},
-        {"format": sc.POOL_FORMAT, "key": k, "queries": [{**good, "n_own": True}]},
-        {"format": sc.POOL_FORMAT, "key": k, "queries": [{**good, "tensors": []}]},
-        {"format": sc.POOL_FORMAT, "key": k, "queries": [{**good, "tensors": {"x": 1}}]},
-        {
-            "format": sc.POOL_FORMAT,
-            "key": k,
-            "queries": [{**good, "tensors": {"nope": query.pending}}],
-        },
-        {
-            "format": sc.POOL_FORMAT,
-            "key": k,
-            "queries": [{**good, "tensors": {"pending": query.pending}}],
-        },
+    entry = {"kind": query.kind, "n_own": query.n_own}
+    own = {f"q000000.{name}": t.clone() for name, t in query.tensors().items()}
+    second = {f"q000001.{name}": t.clone() for name, t in query.tensors().items()}
+    gap = {f"q000002.{name}": t.clone() for name, t in query.tensors().items()}
+
+    def doc(**changes: object) -> dict[str, object]:
+        return {"format": sc.POOL_FORMAT, "key": k, "queries": [entry], **changes}
+
+    cases: tuple[tuple[object, dict[str, torch.Tensor], object], ...] = (
+        (doc(), own, {}),  # no metadata
+        (doc(), own, {sc.POOL_METADATA: "not json"}),  # a bad header
+        ([], own, None),
+        ({"format": sc.POOL_FORMAT, "key": k}, own, None),
+        (doc(format="rinv-pool/1"), own, None),
+        (doc(key="4" * 64), own, None),
+        (doc(queries={}), own, None),
+        (doc(queries=[[]]), own, None),
+        (doc(queries=[{**entry, "extra": 1}]), own, None),
+        (doc(queries=[{**entry, "kind": 1}]), own, None),
+        (doc(queries=[{**entry, "n_own": True}]), own, None),
+        (doc(queries=[{**entry, "n_own": "1"}]), own, None),
+        (doc(), {k2: v for k2, v in own.items() if not k2.endswith(".pending")}, None),
+        (doc(), {**own, "q000000.nope": query.pending.clone()}, None),  # an unknown field
+        (doc(), {**own, "stray": query.pending.clone()}, None),  # not a query tensor
+        (doc(), {**own, **second}, None),  # a query the document does not name
+        (doc(queries=[entry, entry]), {**own, **gap}, None),  # a gap in the indexes
     )
-    for body in bodies:
-        torch.save(body, path)
-        assert store.lookup_pool(k) is None, body
-    torch.save({"format": sc.POOL_FORMAT, "key": k, "queries": [good]}, path)
-    assert store.lookup_pool(k) is not None
+    for document, tensors, metadata in cases:
+        write_pool(path, document, tensors, metadata)
+        assert store.lookup_pool(k) is None, (document, sorted(tensors))
+    write_pool(path, doc(queries=[entry, entry]), {**own, **second})
+    assert len(store.lookup_pool(k) or []) == 2
+    # a tensor of a dtype the pool never holds (uint8), in an otherwise good file
+    body = sc._pack_tensors(own, {sc.POOL_METADATA: json.dumps(doc())})
+    size = int.from_bytes(body[:8], "little")
+    header = json.loads(body[8 : 8 + size])
+    header["q000000.zzz"] = {
+        "dtype": "U8",
+        "shape": [1],
+        "data_offsets": [len(body) - 8 - size] * 2,
+    }
+    header["q000000.zzz"]["data_offsets"][1] += 1
+    text = json.dumps(header).encode()
+    text += b" " * (-len(text) % 8)
+    path.write_bytes(len(text).to_bytes(8, "little") + text + body[8 + size :] + b"\x00")
+    assert store.lookup_pool(k) is None
 
 
 def test_a_pool_is_neither_read_nor_written_in_an_untrusted_directory(tmp_path: Path) -> None:
@@ -1330,7 +1386,9 @@ def test_a_pool_is_neither_read_nor_written_in_an_untrusted_directory(tmp_path: 
     k = "5" * 64
     store.store_pool(k, pool()[:1])
     assert not list(shared.iterdir())
-    torch.save({"format": sc.POOL_FORMAT, "key": k, "queries": []}, shared / f"pool-{k}.pt")
+    write_pool(
+        shared / f"pool-{k}.safetensors", {"format": sc.POOL_FORMAT, "key": k, "queries": []}, {}
+    )
     assert store.lookup_pool(k) is None
     assert notes
 
@@ -1369,7 +1427,7 @@ def test_the_default_pool_is_encoded_once_and_then_read_from_the_cache(
     assert same_queries(first, plain)
     assert same_queries(again, plain)
     key = sc.pool_key(wh.rinv_pool_identity(args, nets, g))
-    assert (tmp_path / "cache" / f"pool-{key}.pt").is_file()
+    assert (tmp_path / "cache" / f"pool-{key}.safetensors").is_file()
     other = wh.parse_args(
         ["--dex", "d", "--rinv-views", "6", "--rinv-cache", str(tmp_path / "cache")]
     )

@@ -55,6 +55,7 @@ from typing import Any, Protocol
 
 import torch
 from areneon_contracts.contracts import jcs, sha256_hex
+from safetensors import deserialize
 
 from areneon_ml.model.encoder import EncodedQuery
 from areneon_ml.model.gamedata import GameData
@@ -80,8 +81,11 @@ PROBE_MODES = ("rows", "alone", "partial", "full")
 CROSS_PROBE_CHECKS = 12
 EVIDENCE_FILE = "rinv-cache-events.jsonl"
 CROSS_PREFIX = "cross-"
-POOL_FORMAT = "rinv-pool/1"
+POOL_FORMAT = "rinv-pool/2"
 POOL_PREFIX = "pool-"
+POOL_SUFFIX = ".safetensors"
+POOL_METADATA = "pool"
+POOL_TENSOR = re.compile(r"q(?P<index>[0-9]{6})\.(?P<field>[a-z_]+)")
 POOL_REQUIRED = frozenset(
     ("mon_cat", "mon_num", "field_cat", "field_num", "cand_cat", "cand_tok", "team_tok", "pending")
 )
@@ -131,21 +135,89 @@ def pool_key(pool_identity: str) -> str:
     )
 
 
-def _pool_query(entry: Any) -> EncodedQuery | None:
-    """One stored query, or None unless it is exactly a kind, an own count and its tensors."""
-    if not isinstance(entry, dict) or set(entry) != {"kind", "n_own", "tensors"}:
-        return None
-    kind, n_own, tensors = entry["kind"], entry["n_own"], entry["tensors"]
-    if not isinstance(kind, str) or not isinstance(n_own, int) or isinstance(n_own, bool):
-        return None
-    if not isinstance(tensors, dict) or not all(
-        isinstance(v, torch.Tensor) for v in tensors.values()
+_POOL_DTYPES = {torch.int64: "I64", torch.float32: "F32"}
+_POOL_DTYPE_OF = {name: dtype for dtype, name in _POOL_DTYPES.items()}
+
+
+def _pack_tensors(tensors: Mapping[str, torch.Tensor], metadata: Mapping[str, str]) -> bytes:
+    """A safetensors file of int64 and float32 host tensors, in the documented layout: the
+    8-byte little-endian header length, the JSON header (padded to 8), the bytes in name order."""
+    header: dict[str, Any] = {"__metadata__": dict(metadata)}
+    chunks = []
+    offset = 0
+    for name, tensor in sorted(tensors.items()):
+        size = tensor.numel() * tensor.element_size()
+        header[name] = {
+            "dtype": _POOL_DTYPES[tensor.dtype],
+            "shape": list(tensor.shape),
+            "data_offsets": [offset, offset + size],
+        }
+        chunks.append(ctypes.string_at(tensor.data_ptr(), size) if size else b"")
+        offset += size
+    text = json.dumps(header, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    text += b" " * (-len(text) % 8)
+    return len(text).to_bytes(8, "little") + text + b"".join(chunks)
+
+
+def _unpack_tensors(data: bytes) -> dict[str, torch.Tensor] | None:
+    """The tensors of a safetensors file (the library's bounds-checked reader), or None when one
+    is not int64 or float32."""
+    out: dict[str, torch.Tensor] = {}
+    for name, view in deserialize(data):  # type: ignore[no-untyped-call]
+        dtype = _POOL_DTYPE_OF.get(view["dtype"])
+        if dtype is None:
+            return None
+        shape = list(view["shape"])
+        raw = bytearray(view["data"])
+        out[name] = (
+            torch.frombuffer(raw, dtype=dtype).reshape(shape).clone()
+            if raw
+            else torch.empty(shape, dtype=dtype)
+        )
+    return out
+
+
+def _safetensors_metadata(data: bytes) -> dict[str, Any]:
+    """The ``__metadata__`` of a safetensors file's JSON header (empty when it has none)."""
+    size = int.from_bytes(data[:8], "little")
+    header = json.loads(data[8 : 8 + size])
+    meta = header.get("__metadata__", {}) if isinstance(header, dict) else {}
+    return meta if isinstance(meta, dict) else {}
+
+
+def _pool_of(
+    document: Any, tensors: Mapping[str, torch.Tensor], key: str
+) -> list[EncodedQuery] | None:
+    """The queries of a stored pool, or None unless the file is exactly one stored under ``key``:
+    the format and key, each query a kind and an own count, its tensors indexed 0..n-1 with no
+    gap, every required field and no field outside the allowed ones."""
+    if (
+        not isinstance(document, dict)
+        or set(document) != {"format", "key", "queries"}
+        or document["format"] != POOL_FORMAT
+        or document["key"] != key
+        or not isinstance(document["queries"], list)
     ):
         return None
-    names = set(tensors)
-    if not names >= POOL_REQUIRED or not names <= POOL_REQUIRED | POOL_OPTIONAL:
-        return None
-    return EncodedQuery(kind=kind, n_own=n_own, **tensors)
+    entries = document["queries"]
+    fields: list[dict[str, torch.Tensor]] = [{} for _ in entries]
+    for name, tensor in tensors.items():
+        match = POOL_TENSOR.fullmatch(name)
+        if match is None or int(match["index"]) >= len(entries):
+            return None
+        fields[int(match["index"])][match["field"]] = tensor
+    found: list[EncodedQuery] = []
+    for entry, own in zip(entries, fields, strict=True):
+        if not isinstance(entry, dict) or set(entry) != {"kind", "n_own"}:
+            return None
+        kind, n_own = entry["kind"], entry["n_own"]
+        if not isinstance(kind, str) or not isinstance(n_own, int) or isinstance(n_own, bool):
+            return None
+        names = set(own)
+        if not names >= POOL_REQUIRED or not names <= POOL_REQUIRED | POOL_OPTIONAL:
+            return None
+        found.append(EncodedQuery(kind=kind, n_own=n_own, **own))
+    return found
 
 
 def weights_digest(network: PolicyNetwork) -> str:
@@ -705,46 +777,51 @@ class RinvCache:
 
     def lookup_pool(self, key: str) -> list[EncodedQuery] | None:
         """The encoded pool stored under ``key`` if the file is exactly one, else None."""
-        path = self.directory / f"{POOL_PREFIX}{key}.pt"
         if KEY_PATTERN.fullmatch(key) is None:
             raise ValueError("a cache key is 64 lower-case hex digits")
+        path = self.directory / f"{POOL_PREFIX}{key}{POOL_SUFFIX}"
         if not self.trusted():
             return None
         try:
-            document = torch.load(path, map_location="cpu", weights_only=True)
-        except Exception:
+            data = path.read_bytes()
+            document = json.loads(_safetensors_metadata(data).get(POOL_METADATA, ""))
+            tensors = _unpack_tensors(data)
+        except Exception:  # an unreadable or foreign file is a miss, whatever it is
             return None
-        if (
-            not isinstance(document, dict)
-            or set(document) != {"format", "key", "queries"}
-            or document["format"] != POOL_FORMAT
-            or document["key"] != key
-            or not isinstance(document["queries"], list)
-        ):
+        if tensors is None:
             return None
-        found = [_pool_query(entry) for entry in document["queries"]]
-        return None if any(q is None for q in found) else [q for q in found if q is not None]
+        return _pool_of(document, tensors, key)
 
     def store_pool(self, key: str, pool: Sequence[EncodedQuery]) -> None:
-        """Write an encoded pool (atomically) and remove every other stored pool: one is kept."""
+        """Write an encoded pool (atomically) and remove every other stored pool: one is kept.
+
+        A safetensors file: tensor ``q{index:06d}.{field}`` is that field of that query, and the
+        metadata holds the format, the key and each query's kind and own count as one JSON text.
+        """
         if KEY_PATTERN.fullmatch(key) is None:
             raise ValueError("a cache key is 64 lower-case hex digits")
         if not self.trusted():
             return
-        path = self.directory / f"{POOL_PREFIX}{key}.pt"
+        path = self.directory / f"{POOL_PREFIX}{key}{POOL_SUFFIX}"
         document = {
             "format": POOL_FORMAT,
             "key": key,
-            "queries": [{"kind": q.kind, "n_own": q.n_own, "tensors": q.tensors()} for q in pool],
+            "queries": [{"kind": q.kind, "n_own": q.n_own} for q in pool],
         }
+        tensors = {
+            f"q{index:06d}.{name}": tensor.detach().cpu().contiguous()
+            for index, query in enumerate(pool)
+            for name, tensor in query.tensors().items()
+        }
+        body = _pack_tensors(tensors, {POOL_METADATA: json.dumps(document, sort_keys=True)})
         scratch = path.with_name(f".{POOL_PREFIX}{key}.{os.getpid()}.tmp")
         try:
             self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
             descriptor = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(descriptor, "wb") as handle:
-                torch.save(document, handle)
+                handle.write(body)
             os.replace(scratch, path)
-            for other in self.directory.glob(f"{POOL_PREFIX}*.pt"):
+            for other in self.directory.glob(f"{POOL_PREFIX}*{POOL_SUFFIX}"):
                 if other != path:
                     other.unlink(missing_ok=True)
         except OSError:
