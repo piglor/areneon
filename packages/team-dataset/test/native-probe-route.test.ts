@@ -6,7 +6,7 @@ import { readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { addItem, AdmissionError, admissionHash, admissionLines, type BackendAdmission, buildLedger, freshSeed, MIN_FRESH_ITEMS, N_EXERCISED, newTally } from "@areneon/differential";
-import { batchRunnerOf, GOLDEN_FORMAT, loadEngine, mechanicsQueryHash, NativeAbstain, type NativeProbeBackend, type ParsedMechanicsQuery, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, batchRunnerOf, GOLDEN_FORMAT, loadEngine, mechanicsQueryHash, NativeAbstain, type NativeProbeBackend, type ParsedMechanicsQuery, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { harnessConfigs } from "../src/differential-mechanics.ts";
 import { nativeProbeRoute, readProbeLedger, refusalReason } from "../src/native-probe-route.ts";
@@ -228,7 +228,7 @@ function ledgerOpen(): BackendAdmission {
 
 describe("the committed probe ledger", () => {
   it("reads at the live pin (#1636), is refused at the one before, and routes to the native probe a query it admits", () => {
-    const text = readFileSync(fileURLToPath(new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl", import.meta.url)), "utf8");
+    const text = readFileSync(fileURLToPath(new URL(`../../../config/backends/${ACTIVE_FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl`, import.meta.url)), "utf8");
     const { backend: identity } = (JSON.parse(text.slice(0, text.indexOf("\n"))) as { header: { backend: { backend_format: number; backend_commit: string }; showdown_commit: string } }).header;
     expect(() => readProbeLedger(text, { commit: "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b" }, identity)).toThrow("another pinned engine");
     const ledger = readProbeLedger(text, engine, identity);

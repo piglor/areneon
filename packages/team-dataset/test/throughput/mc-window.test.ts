@@ -1,7 +1,7 @@
 // The M-C window's gates: the plan reader, every precondition (pass and refuse), and the verdict (go, no-go, void, incomplete).
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { jcs, type Json } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, jcs, type Json } from "@areneon/showdown-bridge";
 import type { ThroughputRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { auditModeOf, auditStrideOf, checkPreconditions, evaluateWindow, type Facts, planHashOf, readWindowPlan, renderVerdict, WindowPlanError } from "../../src/throughput/mc-window.ts";
@@ -68,7 +68,7 @@ describe("auditModeOf", () => {
 });
 
 // A coherent world: a small full-tier battle ledger, the real probe ledger, a seat record over it, all at one pair of pins.
-const PROBE = readFileSync(new URL("config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl", root), "utf8");
+const PROBE = readFileSync(new URL(`config/backends/${ACTIVE_FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl`, root), "utf8");
 const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
 const NINJASK = probeHeader.backend.backend_commit;
 const SHOWDOWN = probeHeader.showdown_commit;

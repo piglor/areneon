@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines } from "@areneon/differential";
-import { ACTIVE_FORMAT, loadEngine, readArmReport, readEpisode, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, loadEngine, readArmReport, readEpisode, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
@@ -48,7 +48,7 @@ createInterface({ input: child.stdout }).on("line", (line) => {
 child.on("close", (code) => process.exit(code ?? 1));
 `;
 
-const OPEN_FORMAT = "gen9championsvgc2026regmcbo3";
+const OPEN_FORMAT = ACTIVE_OPEN_FORMAT;
 // Two runs: the closed format on the in-process host, and a run with `sheet_regimes` (half the games in the open-sheet format) on the inference service with a Rust worker.
 const VARIANTS = [{ name: "a tiny native-wave generation end to end", regimes: false }, { name: "a tiny native-wave generation end to end with sheet_regimes", regimes: true }] as const;
 
