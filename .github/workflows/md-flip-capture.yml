@@ -1,0 +1,70 @@
+name: md-flip-capture
+
+# Temporary: re-captures the regmd fixtures with the regmd regulation active and uploads the changed files as one artifact,
+# to be reviewed and committed by hand. Removed before the pull request is final.
+run-name: md flip capture @ ${{ github.ref_name }}
+
+on:
+  push:
+    branches: [1742-md-flip]
+    paths: [.github/workflows/md-flip-capture.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  capture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          fetch-depth: 0
+          persist-credentials: false
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - run: git submodule update --init vendor/pokemon-showdown
+      - uses: ./.github/actions/showdown
+      - uses: ./.github/actions/sample-showdown
+      - name: batch 1 (each script logged, none stops the run)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
+          B=packages/showdown-bridge/scripts
+          run capture-golden node $B/capture-golden.ts
+          run capture-choices node $B/capture-choices.ts
+          run capture-choice-channels node $B/capture-choice-channels.ts
+          run capture-random-corpus node $B/capture-random-corpus.ts
+          run capture-open-regime-corpus node $B/capture-open-regime-corpus.ts
+          run capture-unavailable-corpus node $B/capture-unavailable-corpus.ts
+          run capture-illusion-battle node $B/capture-illusion-battle.ts
+          run capture-fling-battle node $B/capture-fling-battle.ts
+          run capture-baton-pass-battle node $B/capture-baton-pass-battle.ts
+          run capture-revival-battle node $B/capture-revival-battle.ts
+          run capture-revival-attacked-battle node $B/capture-revival-attacked-battle.ts
+          run capture-side-guard-battle node $B/capture-side-guard-battle.ts
+          run capture-projection-points node $B/capture-projection-points.ts
+          run native-player-view-cases node $B/native-player-view-cases.ts
+          run mechanics-inventory node $B/mechanics-inventory.ts
+          run check-rules node $B/check-rules.ts
+      - name: the changed files
+        if: always()
+        shell: bash
+        run: |
+          git status --porcelain > "$RUNNER_TEMP/logs/_changed.txt"
+          git status --porcelain | grep -v '^ D' | awk '{print $2}' | grep -v '^vendor' > "$RUNNER_TEMP/list.txt" || true
+          tar -czf "$RUNNER_TEMP/changed.tgz" -T "$RUNNER_TEMP/list.txt" || true
+          cat "$RUNNER_TEMP/logs/_status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: md-flip-capture
+          path: |
+            ${{ runner.temp }}/changed.tgz
+            ${{ runner.temp }}/logs
