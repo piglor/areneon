@@ -207,7 +207,8 @@ def _as_sent(block: dict[str, Any]) -> dict[str, Any]:
     """The block as the encoder reads it: an engine-sheet block names the option's hash through the
     derived one (the worker's rule; the committed blocks keep the option's hash, which the Rust gate
     reads as is)."""
-    if block["source"]["kind"] != "engine-sheet":
+    source = block.get("source")
+    if not isinstance(source, dict) or source.get("kind") != "engine-sheet":
         return block
     return {**block, "source": {**block["source"], "hash": sheet_of.engine_sheet_hash(HASH)}}
 
