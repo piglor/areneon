@@ -33,6 +33,7 @@ jobs:
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
+          run reducer-gate uv run python -m scripts.native_reducer_gate
           run encoder-gate uv run python -m scripts.native_encoder_gate
           run encoder-features uv run python -m scripts.native_encoder_features
           sha256sum fixtures/native-observation/encoder-view/expected.json > "$RUNNER_TEMP/logs/expected.sha256"
