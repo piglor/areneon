@@ -358,8 +358,9 @@ fn an_option_set_outside_the_native_predicate_is_refused_when_the_encoder_is_bui
         },
         ..harness()
     };
-    let error = RowEncoder::load(&root(), sheet, Vec::new(), Regime::Closed, 0).err();
-    assert!(matches!(error, Some(EncodeError::Options(_))), "{error:?}");
+    // The option is accepted: the block is the sheet belief's (`tests/sheet_rows.rs`), and a row without one fails by rule.
+    let served = RowEncoder::load(&root(), sheet, Vec::new(), Regime::Closed, 0).unwrap();
+    assert!(!served.serves_sheets());
     let belief = Config {
         options: Options {
             candidate_features: Some(FeatureSet {

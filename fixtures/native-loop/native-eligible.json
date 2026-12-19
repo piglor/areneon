@@ -117,7 +117,7 @@
    ]
   },
   {
-   "name": "the opponent sheet is refused",
+   "name": "the opponent sheet is eligible",
    "config": {
     "generation": {},
     "model": {
@@ -131,9 +131,7 @@
      }
     }
    },
-   "refusals": [
-    "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)"
-   ]
+   "refusals": []
   },
   {
    "name": "sheet regimes are eligible",
@@ -227,7 +225,6 @@
     }
    },
    "refusals": [
-    "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)",
     "the candidate feature set is not served natively (ADR-032 section 7)",
     "generation.search_labels is refused for native-wave runs (ADR-032 section 7)"
    ]
@@ -254,7 +251,6 @@
    "search": true,
    "preview_solve": true,
    "refusals": [
-    "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)",
     "the candidate feature set is not served natively (ADR-032 section 7)",
     "generation.search_labels is refused for native-wave runs (ADR-032 section 7)",
     "a search candidate is refused for native-wave runs (ADR-032 section 7)",
@@ -262,7 +258,7 @@
    ]
   },
   {
-   "name": "a null opponent_sheet is present, so refused",
+   "name": "a null opponent_sheet is eligible",
    "config": {
     "generation": {},
     "model": {
@@ -273,9 +269,7 @@
      }
     }
    },
-   "refusals": [
-    "the opponent_sheet encoder option is refused for native-wave runs (ADR-032 section 7)"
-   ]
+   "refusals": []
   },
   {
    "name": "a null feature_set is not a served set, so refused",

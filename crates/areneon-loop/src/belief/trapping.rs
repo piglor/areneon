@@ -98,8 +98,8 @@ pub struct TrapInput {
 }
 
 impl TrapInput {
-    /// The engine entities the own side of the scenario touches (`species:`, `item:` and `ability:` ids): what a routing rule
-    /// reads to decide whether the check may be answered natively.
+    /// The engine entities the own side of the scenario touches (`species:`, `item:`, `ability:` and `move:` ids): what a routing
+    /// rule reads to decide whether the check may be answered natively.
     #[must_use]
     pub fn entities(&self) -> BTreeSet<String> {
         let mut found = BTreeSet::new();
@@ -108,6 +108,14 @@ impl TrapInput {
             found.insert(format!("ability:{}", mon.ability));
             if !mon.item.is_empty() {
                 found.insert(format!("item:{}", mon.item));
+            }
+            let moves = mon.set.get("moves").and_then(serde_json::Value::as_array);
+            for name in moves
+                .into_iter()
+                .flatten()
+                .filter_map(serde_json::Value::as_str)
+            {
+                found.insert(format!("move:{}", crate::routing::to_id(name)));
             }
         }
         found
@@ -567,7 +575,11 @@ mod tests {
     #[test]
     fn the_entities_a_scenario_touches_are_named_by_kind() {
         let mon = |species: &str, item: &str| OwnMon {
-            set: serde_json::Value::Null,
+            set: if species == "alpha" {
+                serde_json::json!({"moves": ["Tackle", "Protect"]})
+            } else {
+                serde_json::Value::Null
+            },
             gender: None,
             item: item.to_owned(),
             ability: "pressure".to_owned(),
@@ -586,7 +598,9 @@ mod tests {
                 "species:alpha",
                 "species:beta",
                 "ability:pressure",
-                "item:leftovers"
+                "item:leftovers",
+                "move:tackle",
+                "move:protect"
             ])
         );
         let candidate = TrapCandidate {

@@ -1,0 +1,388 @@
+//! The rows of the loop with the `opponent_sheet` option: each request's block is built from the seat's own channel, in the
+//! regime's way, and the row is encoded over it. The blocks themselves are held equal to the TypeScript builders by
+//! `belief_blocks` and `open_blocks`; this test holds the wiring: the option's hash is the blocks' source hash, a block that
+//! cannot be served is a typed error (never a row without it), a probe that declines fails the row, and a game is routed by the
+//! native routing ledger before it starts.
+#![allow(
+    clippy::pedantic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+
+use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
+use areneon_loop::belief::trapping::{TrapCandidate, TrapInput, TrapLevel, TrapProbe};
+use areneon_loop::belief::vocab::BeliefVocabulary;
+use areneon_loop::encode::{EncodeError, RowArena, RowEncoder, SeatRows, SheetServing};
+use areneon_loop::routing::RoutingLedger;
+use areneon_observe::encoder_driver::decision_kind;
+use areneon_observe::player_view::Regime;
+use areneon_observe_core::encoder::options::hash_of;
+use areneon_observe_core::encoder::{Config, MAX_CANDIDATES};
+use serde_json::Value;
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn read(path: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(root().join(path)).unwrap()).unwrap()
+}
+
+fn setup(reference: &Value) -> BeliefSetup {
+    let format = read("config/regulation/active.json")["format_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    BeliefSetup {
+        prior: UsagePrior::read(&read(&format!(
+            "config/opponent-model/{format}/{}",
+            reference["prior"].as_str().unwrap()
+        )))
+        .unwrap(),
+        vocabulary: BeliefVocabulary::read(&read(&format!(
+            "fixtures/showdown/{format}/team-vocabulary.json"
+        )))
+        .unwrap(),
+        config: BeliefConfig::read(&read(&format!(
+            "config/opponent-model/{format}/{}",
+            reference["config"].as_str().unwrap()
+        )))
+        .unwrap(),
+        features_hash: reference["block_hash"].as_str().unwrap().to_owned(),
+        k: SHEET_K,
+    }
+}
+
+fn levels(list: &Value) -> Vec<TrapLevel> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|n| match n.as_u64().unwrap() {
+            0 => TrapLevel::No,
+            1 => TrapLevel::Maybe,
+            _ => TrapLevel::Trapped,
+        })
+        .collect()
+}
+
+/// A probe over the recorded answers of the request being encoded (set before each row), or one that declines.
+#[derive(Clone)]
+struct Recorded {
+    shows: Arc<Mutex<Value>>,
+    decline: bool,
+}
+
+impl TrapProbe for Recorded {
+    fn shows(&self, _: &TrapInput, c: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+        if self.decline {
+            return None;
+        }
+        let key = format!(
+            "{}|{}|{}",
+            c.species,
+            c.ability,
+            c.item.clone().unwrap_or_default()
+        );
+        let table = self.shows.lock().unwrap();
+        Some(levels(table.get(&key).unwrap_or_else(|| {
+            panic!("the reference never asked about {key}")
+        })))
+    }
+}
+
+/// A ledger that admits every entity the real one lists, and the real header's form.
+fn ledger() -> RoutingLedger {
+    RoutingLedger::read_file(
+        &root()
+            .join("config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl"),
+    )
+    .unwrap()
+}
+
+struct Built {
+    encoder: RowEncoder,
+    plain: RowEncoder,
+    shows: Arc<Mutex<Value>>,
+}
+
+fn build(reference: &Value, regime: Regime, decline: bool, teams: Vec<Vec<Value>>) -> Built {
+    let shows = Arc::new(Mutex::new(Value::Null));
+    let serving = SheetServing::new(
+        setup(reference),
+        Box::new(Recorded {
+            shows: shows.clone(),
+            decline,
+        }),
+        ledger(),
+    );
+    let mut config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
+    let plain = RowEncoder::load(&root(), config, teams.clone(), regime, 0).unwrap();
+    config.options.opponent_sheet = hash_of(&serving.source_hash(regime).unwrap());
+    let encoder = RowEncoder::load(&root(), config, teams, regime, 0)
+        .unwrap()
+        .with_sheets(serving)
+        .unwrap();
+    Built {
+        encoder,
+        plain,
+        shows,
+    }
+}
+
+/// One request of a corpus: the battle's id, the seat, its team, its channel and the recorded outcome.
+type Request = (String, String, Vec<Value>, Vec<String>, Value);
+
+/// Every request of the corpus's seats: `(id, player, team, lines, outcome)`.
+fn requests(path: &str, dir: &str) -> (Value, Vec<Request>) {
+    let reference = read(path);
+    let format = read("config/regulation/active.json");
+    let format = format[dir].as_str().unwrap().to_owned();
+    let folder = if dir == "format_id" {
+        "random"
+    } else {
+        "open-regime"
+    };
+    let mut out = Vec::new();
+    for battle in reference["battles"].as_array().unwrap() {
+        let id = battle["id"].as_str().unwrap();
+        let file = read(&format!("fixtures/showdown/{format}/{folder}/{id}.json"));
+        for seat in battle["seats"].as_array().unwrap() {
+            let player = seat["player"].as_str().unwrap();
+            let team = file["teams"][player].as_array().unwrap().clone();
+            let lines: Vec<String> = file["channels"][player]["lines"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|l| l.as_str().unwrap().to_owned())
+                .collect();
+            for want in seat["outcomes"].as_array().unwrap() {
+                out.push((
+                    id.to_owned(),
+                    player.to_owned(),
+                    team.clone(),
+                    lines.clone(),
+                    want.clone(),
+                ));
+            }
+        }
+    }
+    (reference, out)
+}
+
+fn run(path: &str, dir: &str, regime: Regime) {
+    let (reference, list) = requests(path, dir);
+    let built = build(&reference, regime, false, Vec::new());
+    let mut arena = RowArena::new(&built.encoder, 1, MAX_CANDIDATES);
+    let (mut served, mut loud, mut differs, mut declined) = (0, 0, 0, 0);
+    let mut last: Option<(String, String)> = None;
+    let refusing = build(&reference, regime, true, Vec::new());
+    let mut spare = RowArena::new(&refusing.encoder, 1, MAX_CANDIDATES);
+    let mut seat: Option<SeatRows> = None;
+    let mut plain: Option<SeatRows> = None;
+    for (id, player, team, lines, want) in &list {
+        if last.as_ref() != Some(&(id.clone(), player.clone())) {
+            seat = Some(SeatRows::open(&built.encoder, player, team).unwrap());
+            plain = Some(SeatRows::open(&built.plain, player, team).unwrap());
+            last = Some((id.clone(), player.clone()));
+        }
+        let (seat, plain) = (seat.as_mut().unwrap(), plain.as_mut().unwrap());
+        let line = want["line"].as_u64().unwrap() as usize;
+        seat.sync(&lines[..=line]).unwrap();
+        plain.sync(&lines[..=line]).unwrap();
+        let kind = decision_kind(&lines[line]).unwrap();
+        let at = format!("{id} {player} line {line}");
+        *built.shows.lock().unwrap() = if want["trap"].is_null() {
+            Value::Null
+        } else {
+            want["trap"]["shows"].clone()
+        };
+        let found = seat.encode(&built.encoder, kind, &[], &mut arena, 0, 0);
+        if want.get("error").is_some() {
+            // The builder refuses this channel: the row is a typed error, never one without the block.
+            assert!(
+                matches!(found, Err(EncodeError::Sheet(_))),
+                "{at}: {found:?}"
+            );
+            loud += 1;
+            continue;
+        }
+        let digest = found.unwrap_or_else(|e| panic!("{at}: {e}")).digest;
+        let bare = plain
+            .encode(&built.plain, kind, &[], &mut arena, 0, 0)
+            .unwrap()
+            .digest;
+        if digest != bare {
+            differs += 1;
+        }
+        served += 1;
+        // A probe that declines a candidate fails the row of a request the check informs.
+        if !want["trap"].is_null() && !want["trap"]["shows"].as_object().unwrap().is_empty() {
+            let mut other = SeatRows::open(&refusing.encoder, player, team).unwrap();
+            other.sync(&lines[..=line]).unwrap();
+            let found = other.encode(&refusing.encoder, kind, &[], &mut spare, 0, 0);
+            assert!(
+                matches!(found, Err(EncodeError::Sheet(_))),
+                "{at}: {found:?}"
+            );
+            declined += 1;
+        }
+    }
+    assert!(served >= 100, "{served} {loud}");
+    // The block is part of the row: it changes the digest of the requests it describes.
+    assert!(differs * 10 >= served * 9, "{differs} of {served}");
+    assert!(declined >= 1, "no request asked the probe anything");
+}
+
+#[test]
+fn the_closed_regimes_rows_carry_the_belief_block() {
+    run(
+        "fixtures/native-loop/belief-blocks.json",
+        "format_id",
+        Regime::Closed,
+    );
+}
+
+#[test]
+fn the_open_regimes_rows_carry_the_engine_sheet_with_the_belief_share() {
+    run(
+        "fixtures/native-loop/open-blocks.json",
+        "open_format_id",
+        Regime::Open,
+    );
+}
+
+#[test]
+fn an_encoder_with_the_option_and_no_belief_fails_every_row_by_rule() {
+    let (reference, list) = requests("fixtures/native-loop/belief-blocks.json", "format_id");
+    let built = build(&reference, Regime::Closed, false, Vec::new());
+    let mut config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
+    config.options.opponent_sheet = hash_of(reference["block_hash"].as_str().unwrap());
+    let bare = RowEncoder::load(&root(), config, Vec::new(), Regime::Closed, 0).unwrap();
+    assert!(!bare.serves_sheets());
+    assert!(built.encoder.serves_sheets());
+    let (_, player, team, lines, want) = &list[0];
+    let mut seat = SeatRows::open(&bare, player, team).unwrap();
+    let line = want["line"].as_u64().unwrap() as usize;
+    seat.sync(&lines[..=line]).unwrap();
+    let mut arena = RowArena::new(&bare, 1, MAX_CANDIDATES);
+    let found = seat.encode(
+        &bare,
+        decision_kind(&lines[line]).unwrap(),
+        &[],
+        &mut arena,
+        0,
+        0,
+    );
+    assert!(matches!(found, Err(EncodeError::Sheet(_))), "{found:?}");
+}
+
+#[test]
+fn the_option_must_name_the_source_hash_of_the_regimes_blocks() {
+    let (reference, _) = requests("fixtures/native-loop/belief-blocks.json", "format_id");
+    let serving = |decline| {
+        SheetServing::new(
+            setup(&reference),
+            Box::new(Recorded {
+                shows: Arc::default(),
+                decline,
+            }),
+            ledger(),
+        )
+    };
+    let mut config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
+    // No option at all.
+    let none = RowEncoder::load(&root(), config, Vec::new(), Regime::Closed, 0).unwrap();
+    assert!(matches!(
+        none.with_sheets(serving(false)),
+        Err(EncodeError::Options(_))
+    ));
+    // The open regime's hash is derived; the belief's own hash is not it.
+    config.options.opponent_sheet = hash_of(reference["block_hash"].as_str().unwrap());
+    let open = RowEncoder::load(&root(), config, Vec::new(), Regime::Open, 0).unwrap();
+    assert!(matches!(
+        open.with_sheets(serving(false)),
+        Err(EncodeError::Options(_))
+    ));
+    // A closed encoder takes the belief's hash.
+    let closed = RowEncoder::load(&root(), config, Vec::new(), Regime::Closed, 0).unwrap();
+    assert!(closed.with_sheets(serving(false)).is_ok());
+}
+
+#[test]
+fn a_game_is_routed_by_the_ledger_before_it_starts() {
+    let (reference, list) = requests("fixtures/native-loop/belief-blocks.json", "format_id");
+    let teams: Vec<Vec<Value>> = {
+        let mut seen: Vec<Vec<Value>> = Vec::new();
+        for (_, _, team, _, _) in &list {
+            if !seen.contains(team) {
+                seen.push(team.clone());
+            }
+        }
+        seen
+    };
+    assert!(teams.len() >= 2);
+    let built = build(&reference, Regime::Closed, false, teams.clone());
+    // The plain encoder builds no block, so every game is servable.
+    assert_eq!(built.plain.unadmitted(0, 1), Ok(None));
+    assert!(matches!(
+        built.plain.unadmitted(0, 99),
+        Err(EncodeError::Team(99))
+    ));
+    let mut admitted = 0;
+    let mut gaps = 0;
+    for own in 0..teams.len() {
+        for foe in 0..teams.len() {
+            match built.encoder.unadmitted(own, foe) {
+                Ok(None) => admitted += 1,
+                Ok(Some(entity)) => {
+                    assert!(entity.contains(':'), "{entity}");
+                    assert!(!ledger().admitted(&entity));
+                    gaps += 1;
+                }
+                Err(EncodeError::Unrouted(_)) => gaps += 1,
+                Err(other) => panic!("{other}"),
+            }
+        }
+    }
+    assert!(admitted >= 1, "{admitted} {gaps}");
+    // A ledger that admits nothing the teams need names a gap for every game.
+    let empty = RoutingLedger::read(
+        "{\"header\":{\"form\":\"routing/1\",\"schema_version\":1}}\n{\"entity\":{\"admitted\":true,\"exercised\":1,\"id\":\"species:none\"}}\n",
+    )
+    .unwrap();
+    let shows = Arc::default();
+    let serving = SheetServing::new(
+        setup(&reference),
+        Box::new(Recorded {
+            shows,
+            decline: false,
+        }),
+        empty,
+    );
+    let mut config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
+    config.options.opponent_sheet = hash_of(&serving.source_hash(Regime::Closed).unwrap());
+    let strict = RowEncoder::load(&root(), config, teams, Regime::Closed, 0)
+        .unwrap()
+        .with_sheets(serving)
+        .unwrap();
+    let gap = strict
+        .unadmitted(0, 1)
+        .unwrap()
+        .expect("nothing is admitted");
+    assert!(
+        gap.starts_with("ability:")
+            || gap.starts_with("item:")
+            || gap.starts_with("move:")
+            || gap.starts_with("species:"),
+        "{gap}"
+    );
+}

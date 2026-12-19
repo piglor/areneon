@@ -32,10 +32,10 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::damage_seat::GameReport;
-use crate::encode::{RowRef, RowTensor};
+use crate::encode::{EncodeError, RowRef, RowTensor};
 use crate::engine::{Engine, Role, Slot};
-use crate::plan::PlanEntry;
-use crate::policy::Policy;
+use crate::plan::{PlanEntry, SeatKind};
+use crate::policy::{Observer, Policy};
 use crate::record::NativeGameRecord;
 use crate::sampler::Player;
 use crate::wave::{AttemptError, Config, Half, Handle, RecordMode, Stats, infer_half, skip_cap};
@@ -59,7 +59,7 @@ pub const EXPORTS: [&str; 11] = [
 /// The methods of [`Host`] the Rust worker calls and the extension does not export: the opt-in to skipping a game whose
 /// reader refuses a line for capacity, and the plan indices skipped. A source scan holds the public methods to
 /// [`EXPORTS`] and these.
-pub const WORKER_ONLY: [&str; 2] = ["skipping", "skipped"];
+pub const WORKER_ONLY: [&str; 3] = ["skipping", "skipped", "unrouted"];
 
 /// Why a call on the host failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,6 +222,10 @@ pub struct Host<E: Engine> {
     records: Vec<NativeGameRecord>,
     /// The plan indices of the games skipped for a reader capacity refusal.
     skipped: Vec<u32>,
+    /// The plan indices of the games not started because the routing ledger does not guarantee their `opponent_sheet` blocks
+    /// (`RowEncoder::unadmitted`); only while skipping is on. They are in [`Host::skipped`] too, and outside its cap.
+    unrouted: Vec<u32>,
+    observer: Arc<dyn Observer>,
     /// The most games the attempt may skip; zero while skipping is off (every refusal then fails the attempt).
     skip_cap: usize,
     stats: Stats,
@@ -271,6 +275,8 @@ impl<E: Engine> Host<E> {
             ],
             records: Vec::new(),
             skipped: Vec::new(),
+            unrouted: Vec::new(),
+            observer: cfg.observer.clone(),
             skip_cap: 0,
             stats: Stats::default(),
         })
@@ -291,12 +297,49 @@ impl<E: Engine> Host<E> {
         self
     }
 
-    /// The plan indices of the games skipped so far, ascending.
+    /// The plan indices of the games skipped so far, ascending: those a reader refused for capacity and those that were not
+    /// started for want of a routing guarantee ([`Host::unrouted`]).
     #[must_use]
     pub fn skipped(&self) -> Vec<u32> {
         let mut skipped = self.skipped.clone();
+        skipped.extend(&self.unrouted);
         skipped.sort_unstable();
         skipped
+    }
+
+    /// The plan indices of the games not started natively because the native routing ledger does not admit an engine entity
+    /// their `opponent_sheet` blocks need, ascending. A game is screened when it would take a slot, so none of these ever
+    /// reached a request: the block of a game that did start is never served "less" or by another path. They are skipped
+    /// ([`Host::skipping`] on) or fail the attempt (off).
+    #[must_use]
+    pub fn unrouted(&self) -> Vec<u32> {
+        let mut unrouted = self.unrouted.clone();
+        unrouted.sort_unstable();
+        unrouted
+    }
+
+    /// Whether the game of `entry` may start natively: the first engine entity the ledger does not admit, if the game's blocks
+    /// need one. A game whose blocks cannot be guaranteed at all (a species the belief does not know) is unrouted as well.
+    fn screen(&self, entry: &PlanEntry) -> Result<Option<String>, EncodeError> {
+        let Some(rows) = self.observer.rows() else {
+            return Ok(None);
+        };
+        if !rows.serves_sheets() {
+            return Ok(None);
+        }
+        let [t1, t2] = entry.team_indices;
+        for (seat, own, foe) in [(0, t1, t2), (1, t2, t1)] {
+            if entry.seats[seat] != SeatKind::Policy {
+                continue;
+            }
+            match rows.unadmitted(own, foe) {
+                Ok(None) => {}
+                Ok(Some(entity)) => return Ok(Some(entity)),
+                Err(EncodeError::Unrouted(why)) => return Ok(Some(why)),
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(None)
     }
 
     fn phase(&self, half: usize) -> Result<&Phase<E>, HostError> {
@@ -340,12 +383,23 @@ impl<E: Engine> Host<E> {
             other => return Err(self.refuse(half, other, "advance")),
         };
         let mut starts = Vec::new();
-        for slot in current.free_slots() {
-            let Some(entry) = self.plan.get(self.cursor) else {
-                break;
-            };
-            self.cursor += 1;
-            starts.push((slot, entry.clone()));
+        'slots: for slot in current.free_slots() {
+            loop {
+                let Some(entry) = self.plan.get(self.cursor).cloned() else {
+                    break 'slots;
+                };
+                self.cursor += 1;
+                match self.screen(&entry).map_err(AttemptError::Rows)? {
+                    None => {
+                        starts.push((slot, entry));
+                        break;
+                    }
+                    Some(entity) if self.skip_cap == 0 => {
+                        return Err(AttemptError::Rows(EncodeError::Unrouted(entity)).into());
+                    }
+                    Some(_) => self.unrouted.push(entry.index),
+                }
+            }
         }
         if current.live() == 0 && starts.is_empty() {
             self.stats.merge(current.stats());

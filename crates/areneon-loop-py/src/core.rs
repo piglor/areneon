@@ -10,11 +10,14 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
+use areneon_loop::belief::vocab::BeliefVocabulary;
 use areneon_loop::damage_seat::{
     AdmissionExpect, DamageAwareError, LazyLine, LazyService, NativeSeatMaker, SeatAdmission,
     SeatMaker, SeatParts, Seated, SharedSource, SharedTransport, pinned_probe,
 };
-use areneon_loop::encode::{EncodeError, Per, RowEncoder, RowTensor};
+use areneon_loop::encode::{EncodeError, Per, RowEncoder, RowTensor, SheetServing};
 use areneon_loop::engine::{
     Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start, Tail,
 };
@@ -28,9 +31,11 @@ use areneon_loop::plan::{PlanEntry, Scripted, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, Observer};
 use areneon_loop::policy_id::Bucket;
 use areneon_loop::priors::{Priored, PriorsSink};
+use areneon_loop::routing::RoutingLedger;
 use areneon_loop::sampler::Player;
 use areneon_loop::shadow::ShadowPolicy;
 use areneon_loop::wave::{Config, RecordMode, SamplingMode, Stats};
+use areneon_loop_ninjask::trap::NinjaskTrap;
 use areneon_observe::encoder_options::config_with;
 use areneon_observe::player_view::Regime;
 use areneon_observe_core::encoder::Config as EncoderConfig;
@@ -390,7 +395,7 @@ fn scale(value: &Value, key: &str) -> Result<f64, SetupError> {
         .ok_or_else(|| SetupError::Encoder(format!("config {key} is a number")))
 }
 
-const CONFIG_KEYS: [&str; 8] = [
+const CONFIG_KEYS: [&str; 9] = [
     "volatile_buckets",
     "condition_buckets",
     "max_moves",
@@ -399,6 +404,17 @@ const CONFIG_KEYS: [&str; 8] = [
     "stat_scale",
     "turn_scale",
     "options",
+    "sheet",
+];
+
+/// The members of the encoder configuration's `sheet`: the files, relative to the engine-data root, that the `opponent_sheet`
+/// option's blocks are built from, and the hash the blocks name as their source.
+const SHEET_KEYS: [&str; 5] = [
+    "prior",
+    "vocabulary",
+    "belief_config",
+    "features_hash",
+    "routing_ledger",
 ];
 
 /// The encoder configuration of its JSON.
@@ -436,11 +452,75 @@ pub fn encoder_config(text: &str) -> Result<EncoderConfig, SetupError> {
 ///
 /// # Errors
 /// [`SetupError::Encoder`]: a configuration or option set the encoder refuses (`candidate_features` among them),
-/// team sets that are not one array of sets per team of the pool, or engine data that cannot be loaded.
+/// team sets that are not one array of sets per team of the pool, or engine data that cannot be loaded; an
+/// `opponent_sheet` option, which needs the format export ([`row_encoder_on`]).
 pub fn row_encoder(
     setup: &EncoderSetup,
     regime: Regime,
     pool: usize,
+) -> Result<RowEncoder, SetupError> {
+    row_encoder_on(setup, regime, pool, None)
+}
+
+/// A belief record of another shape than its reader takes; the message states the rule, never a value of the file.
+fn shape<E>(_: E) -> SetupError {
+    refuse("a sheet belief file is not of its record's shape")
+}
+
+fn read_json(path: &Path) -> Result<Value, SetupError> {
+    let text =
+        std::fs::read_to_string(path).map_err(|_| refuse("a sheet belief file cannot be read"))?;
+    serde_json::from_str(&text).map_err(|_| refuse("a sheet belief file is not JSON"))
+}
+
+/// The sheet belief of an encoder configuration's `sheet` member: the belief's setup, the engine probe over the format export
+/// at `dex_path` and the routing ledger, all from files under the engine-data root.
+fn sheet_serving(root: &Path, sheet: &Value, dex_path: &str) -> Result<SheetServing, SetupError> {
+    let Some(map) = sheet.as_object() else {
+        return Err(refuse("config sheet is an object"));
+    };
+    if map.len() != SHEET_KEYS.len() || SHEET_KEYS.iter().any(|key| !map.contains_key(*key)) {
+        return Err(refuse("config sheet holds exactly its known keys"));
+    }
+    let text = |key: &str| {
+        sheet
+            .get(key)
+            .and_then(Value::as_str)
+            .ok_or_else(|| refuse("config sheet members are strings"))
+    };
+    let file = |key: &str| read_json(&root.join(text(key)?));
+    let vocabulary = BeliefVocabulary::read(&file("vocabulary")?).map_err(shape)?;
+    let setup = BeliefSetup {
+        prior: UsagePrior::read(&file("prior")?).map_err(shape)?,
+        vocabulary: vocabulary.clone(),
+        config: BeliefConfig::read(&file("belief_config")?).map_err(shape)?,
+        features_hash: text("features_hash")?.to_owned(),
+        k: SHEET_K,
+    };
+    let ledger = RoutingLedger::read_file(&root.join(text("routing_ledger")?))
+        .map_err(|e| SetupError::Encoder(e.to_string()))?;
+    let export = std::fs::read_to_string(dex_path)
+        .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
+    let dex = Arc::new(Dex::from_json(&export).map_err(SetupError::Dex)?);
+    Ok(SheetServing::new(
+        setup,
+        Box::new(NinjaskTrap::owned(dex, vocabulary)),
+        ledger,
+    ))
+}
+
+/// [`row_encoder`] over the format export at `dex_path`, which the `opponent_sheet` option's engine probe reads. With the
+/// option, the configuration's `sheet` member is required (and without it, refused), and the encoder builds each request's
+/// block; the open regime's `dex_path` is the open format's export.
+///
+/// # Errors
+/// As [`row_encoder`], and [`SetupError::Encoder`] for an option without a `sheet` (or the reverse), a `sheet` that is not
+/// readable or of its shape, or an option hash that is not the blocks' source hash.
+pub fn row_encoder_on(
+    setup: &EncoderSetup,
+    regime: Regime,
+    pool: usize,
+    dex_path: Option<&str>,
 ) -> Result<RowEncoder, SetupError> {
     let config = encoder_config(&setup.config)?;
     let teams: Vec<Vec<Value>> = serde_json::from_str(&setup.team_sets)
@@ -448,14 +528,26 @@ pub fn row_encoder(
     if teams.len() != pool {
         return Err(refuse("team sets are one team per team of the pool"));
     }
-    RowEncoder::load(
-        std::path::Path::new(&setup.root),
-        config,
-        teams,
-        regime,
-        setup.candidate_budget,
-    )
-    .map_err(|e| encoder_error(&e))
+    let root = Path::new(&setup.root);
+    let sheet = serde_json::from_str::<Value>(&setup.config)
+        .ok()
+        .and_then(|v| v.get("sheet").cloned());
+    let wants = config.options.opponent_sheet.is_some();
+    let encoder = RowEncoder::load(root, config, teams, regime, setup.candidate_budget)
+        .map_err(|e| encoder_error(&e))?;
+    match (wants, sheet, dex_path) {
+        (false, None, _) => Ok(encoder),
+        (false, Some(_), _) => Err(refuse("config sheet needs the opponent_sheet option")),
+        (true, None, _) => Err(refuse(
+            "the opponent_sheet option needs the config's sheet belief",
+        )),
+        (true, Some(_), None) => Err(refuse(
+            "the opponent_sheet option needs the format export of the host",
+        )),
+        (true, Some(sheet), Some(dex)) => encoder
+            .with_sheets(sheet_serving(root, &sheet, dex)?)
+            .map_err(|e| encoder_error(&e)),
+    }
 }
 
 const DAMAGE_AWARE_KEYS: [&str; 12] = [
@@ -689,7 +781,12 @@ impl Setup {
                 let RecordMode::Branded(regime) = record else {
                     return Err(refuse("rows need a closed or open record"));
                 };
-                Arc::new(row_encoder(spec, regime, self.teams.len())?)
+                Arc::new(row_encoder_on(
+                    spec,
+                    regime,
+                    self.teams.len(),
+                    Some(&self.dex_path),
+                )?)
             }
         };
         if let Some(text) = damage_aware {
@@ -1245,6 +1342,61 @@ mod tests {
         let why = refused(&nowhere, 2);
         assert_eq!(why, "the engine data cannot be loaded");
         assert!(!why.contains("no/such"));
+    }
+
+    #[test]
+    fn the_sheet_option_and_the_sheet_belief_come_together_or_not_at_all() {
+        let hash = "a".repeat(64);
+        let option = format!(
+            r#""options":{{"opponent_sheet":{{"feature_set":"opponent-sheet/1","feature_set_hash":"{hash}"}}}}"#
+        );
+        let sheet = |extra: &str| {
+            format!(
+                r#""sheet":{{"prior":"p","vocabulary":"v","belief_config":"c","features_hash":"{hash}","routing_ledger":"l"{extra}}}"#
+            )
+        };
+        let with = |parts: &[&str]| CONFIG.replace('}', &format!(",{}}}", parts.join(",")));
+        let sets = r"[[],[]]";
+        let on = |config: &str, dex: Option<&str>| match row_encoder_on(
+            &spec(config, sets),
+            Regime::Closed,
+            2,
+            dex,
+        ) {
+            Err(SetupError::Encoder(why)) => why,
+            Err(other) => panic!("{other}"),
+            Ok(_) => panic!("the encoder was built"),
+        };
+        assert_eq!(
+            on(&with(&[&option]), Some("d")),
+            "the opponent_sheet option needs the config's sheet belief"
+        );
+        assert_eq!(
+            on(&with(&[&sheet("")]), Some("d")),
+            "config sheet needs the opponent_sheet option"
+        );
+        assert_eq!(
+            on(&with(&[&option, &sheet("")]), None),
+            "the opponent_sheet option needs the format export of the host"
+        );
+        assert_eq!(
+            on(&with(&[&option, &sheet(r#","more":"x""#)]), Some("d")),
+            "config sheet holds exactly its known keys"
+        );
+        assert_eq!(
+            on(&with(&[&option, r#""sheet":3"#]), Some("d")),
+            "config sheet is an object"
+        );
+        assert_eq!(
+            on(&with(&[&option, &sheet("")]), Some("d")),
+            "a sheet belief file cannot be read"
+        );
+        // a member that is not text
+        let numbers = sheet("").replace(r#""vocabulary":"v""#, r#""vocabulary":1"#);
+        assert_eq!(
+            on(&with(&[&option, &numbers]), Some("d")),
+            "config sheet members are strings"
+        );
     }
 
     fn damage_config(mend: impl FnOnce(&mut Value)) -> String {

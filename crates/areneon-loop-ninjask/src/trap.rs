@@ -15,6 +15,7 @@
 //!   vocabulary's first move, first nature and adjusted level, no Stat Points;
 //! * a switch-in effect of the start that changed an ability or an item that the request or the candidate declares declines.
 
+use std::borrow::Cow;
 use std::sync::Arc;
 
 use areneon_loop::belief::trapping::{OwnMon, TrapCandidate, TrapInput, TrapLevel, TrapProbe};
@@ -30,13 +31,25 @@ const SEED: u64 = 0;
 /// The probe over a loaded format and the belief's vocabulary.
 pub struct NinjaskTrap<'a> {
     dex: Arc<Dex>,
-    vocabulary: &'a BeliefVocabulary,
+    vocabulary: Cow<'a, BeliefVocabulary>,
 }
 
 impl<'a> NinjaskTrap<'a> {
     #[must_use]
     pub const fn new(dex: Arc<Dex>, vocabulary: &'a BeliefVocabulary) -> Self {
-        Self { dex, vocabulary }
+        Self {
+            dex,
+            vocabulary: Cow::Borrowed(vocabulary),
+        }
+    }
+
+    /// A probe that owns its vocabulary, for one a run keeps for its whole life (the encoder's sheet belief).
+    #[must_use]
+    pub fn owned(dex: Arc<Dex>, vocabulary: BeliefVocabulary) -> NinjaskTrap<'static> {
+        NinjaskTrap {
+            dex,
+            vocabulary: Cow::Owned(vocabulary),
+        }
     }
 
     /// The level of the format: the engine's own when it fixes one, else `fallback`.
