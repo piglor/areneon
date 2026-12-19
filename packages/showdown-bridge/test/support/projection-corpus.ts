@@ -90,8 +90,8 @@ const EXPECTED_SHARDS: readonly { battles: number; decisions: number; preview: n
  * The requests where the projection of the engine's state and the encoder (which reads the public lines) differ, and why. Fairy Lock
  * (search-fidelity b92, used on turn 6) is a field condition the engine holds for the next turn, but the engine announces it only as
  * `-fieldactivate|move: Fairy Lock`, a line that carries no start or end, so the reducer's field has no Fairy Lock while the engine's
- * has: the difference is the one `field_num` column of that condition, at the one request of turn 7, for both seats. Any other
- * difference fails.
+ * has: the difference is the one `field_num` column of that condition, at the one request of turn 7, for both seats. Tracked in the
+ * issue tracker. Any other difference fails.
  */
 const EXPECTED_DIFFERENCES: readonly string[] = ["search-fidelity/b92/9/p1", "search-fidelity/b92/9/p2"];
 

@@ -62,6 +62,7 @@ COPY packages/schema/src packages/schema/src
 COPY packages/schema/rules packages/schema/rules
 COPY packages/schema/contracts packages/schema/contracts
 COPY config/regulation config/regulation
+COPY fixtures/contracts/sample-engine.json fixtures/contracts/sample-engine.json
 
 # The runtime holds only node, gh, the CA bundle and /app: no apt step, no
 # curl, npm, corepack or pnpm. The node binary needs only glibc and libstdc++,

@@ -31,6 +31,7 @@ from areneon_ml.report.dominated import (
 )
 from areneon_ml.report.model import read_report_model
 from areneon_ml.report.move_use import (
+    REPO,
     StoredGame,
     class_files,
     committed_move_classes,
@@ -366,7 +367,7 @@ def test_the_page_shows_the_label_the_config_hash_and_the_interval_label(
     assert table.config_hash in text
     assert table.engine_data_hash in text
     assert INTERVAL_LABEL in text
-    assert config_file(shown).relative_to(module.REPO).as_posix() in model.inputs
+    assert config_file(shown).relative_to(REPO).as_posix() in model.inputs
     assert_inert(text, ())
 
 
