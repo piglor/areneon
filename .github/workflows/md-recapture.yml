@@ -3,7 +3,7 @@ name: md-recapture
 # Temporary: re-captures the engine-facing artefacts after a Showdown/Ninjask pin bump and uploads the changed files as one
 # artifact, to be reviewed and committed by hand. Removed before the pin-bump pull request is final.
 # Dispatch with `gh workflow run md-recapture.yml --ref <branch>`.
-# Round 3: validator-refused role sets dropped and reported, regmd rules records, regmd exports.
+# Round 4: reducer data (stall moves, history facts), form table, assumed set names.
 run-name: md recapture @ ${{ github.ref_name }}
 
 on:
@@ -51,6 +51,10 @@ jobs:
           run export-move-classes node $B/export-move-classes.ts
           run export-volatile-copy node $B/export-volatile-copy.ts
           run export-field-conditions node $B/export-field-conditions.ts
+          run export-stall-moves node $B/export-stall-moves.ts
+          run export-history-facts-data node $B/export-history-facts-data.ts
+          run export-form-table node $B/export-form-table.ts
+          run export-assumed-set-names node $B/export-assumed-set-names.ts
           run capture-golden node $B/capture-golden.ts
           run capture-choices node $B/capture-choices.ts
           run capture-choice-channels node $B/capture-choice-channels.ts
@@ -71,6 +75,10 @@ jobs:
           run md-export-move-classes node $B/export-move-classes.ts
           run md-export-volatile-copy node $B/export-volatile-copy.ts
           run md-export-field-conditions node $B/export-field-conditions.ts
+          run md-export-stall-moves node $B/export-stall-moves.ts
+          run md-export-history-facts-data node $B/export-history-facts-data.ts
+          run md-export-form-table node $B/export-form-table.ts
+          run md-export-assumed-set-names node $B/export-assumed-set-names.ts
           cp "$RUNNER_TEMP/active.json" config/regulation/active.json
       - name: the changed files
         if: always()
