@@ -36,35 +36,21 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked
-      - name: batch 20 (each script logged, none stops the run)
+      - name: batch 21 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
-          cat > packages/showdown-bridge/scripts/tmp-greninja-probe.ts <<'TS'
-          import { readFileSync } from "node:fs";
-          import { loadEngine } from "../src/engine.ts";
-          import { importPaste } from "../src/teams.ts";
-          import { playRandomBattle } from "../src/random-corpus.ts";
-          const engine = loadEngine();
-          const rows = readFileSync("fixtures/teams/gen9championsvgc2026regmd/datasets/fixtures-v1/teams-dev.jsonl", "utf8").trim().split("\n").map((l) => JSON.parse(l) as { paste: string });
-          let shown = 0;
-          for (const [i, row] of rows.entries()) {
-            if (!/Greninja|Charizard-Mega/.test(row.paste) || shown >= 14) continue;
-            const team = importPaste(engine, row.paste);
-            const record = await playRandomBattle(engine, { id: `p${i}`, seed: `sodium,${i.toString(16).padStart(32, "0")}`, actor_seeds: { p1: 1, p2: 2 }, teams: { p1: team, p2: team } });
-            const first = record.channels.p1.find((l: string) => l.startsWith("|request|") && l.includes("teamPreview")) as string;
-            const mons = (JSON.parse(first.slice(9)) as { side: { pokemon: { ident: string; details: string; item: string; baseAbility: string }[] } }).side.pokemon;
-            for (const set of team) {
-              if (!/Greninja|Charizard/.test(set.species)) continue;
-              const mon = mons.find((m) => m.ident.endsWith(set.name === "" ? "" : set.name));
-              console.log(JSON.stringify({ set: [set.species, set.name, set.item, set.ability], mons: mons.filter((m) => /Greninja|Charizard/.test(m.details)).map((m) => [m.ident, m.details, m.item, m.baseAbility]) }), mon === undefined ? "" : "");
-            }
-            shown += 1;
-          }
-          TS
-          run greninja-probe node packages/showdown-bridge/scripts/tmp-greninja-probe.ts
-          rm packages/showdown-bridge/scripts/tmp-greninja-probe.ts
+          cat > "$RUNNER_TEMP/golden.py" <<'PY'
+          import json, sys
+          sys.path.insert(0, ".")
+          from tests.scripts import test_learner_golden as g
+          g.write_reference()
+          print("cpu", g.cpu_model())
+          for mb in g.MICRO_BATCHES:
+              print("digest", mb, g.pinned_record(mb)["digest"])
+          PY
+          run learner-golden uv run python "$RUNNER_TEMP/golden.py"
       - name: the changed files
         if: always()
         shell: bash
