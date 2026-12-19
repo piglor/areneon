@@ -31,12 +31,103 @@ jobs:
       - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
-      - name: batch 15 (each script logged, none stops the run)
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: batch 16 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
-          run oracle-sanity node packages/showdown-bridge/test/fidelity/oracle-sanity-cli.ts
+          F=fixtures/loop/gen9championsvgc2026regmd
+          D=$F/damage-aware-v3
+          mkdir -p $D
+          run da-games node packages/showdown-bridge/test/support/damage-aware-games-cli.ts --out $D/games.json
+          run da-regression node packages/showdown-bridge/scripts/damage-aware-regression.ts --out $D/regression.json
+          run da-branches node packages/showdown-bridge/scripts/damage-aware-regression.ts --branches --out $D/branches.json
+          cat > "$RUNNER_TEMP/loop_fixture.py" <<'PY'
+          import hashlib, json, os, shutil, subprocess, sys
+          from pathlib import Path
+
+          SRC = Path("fixtures/loop/gen9championsvgc2026regmc")
+          DST = Path("fixtures/loop/gen9championsvgc2026regmd")
+          FORMAT = "gen9championsvgc2026regmd"
+          ENGINE = f"fixtures/showdown/{FORMAT}/engine-data.json"
+          NAMES = {"manifest.json", "team-set.json", "past-pool.json", "plan.json", "generation.json", "league-run.json", "ladder.json"}
+
+
+          def keep(rel: Path, inspector: bool) -> bool:
+              parts = rel.parts
+              if len(parts) == 1:
+                  return rel.name in NAMES
+              if parts[0] == "episodes":
+                  return True
+              if parts[0] == "members":
+                  return not inspector and (parts[2] == "episodes" or rel.name in ("battle.json", "preview.json") and parts[2] == "records")
+              return False
+
+
+          def run_once(name: str, key: str, work: Path) -> Path:
+              config = json.loads((SRC / name / "run-config.json").read_text())
+              config["format_id"] = FORMAT
+              config["seeds"]["run_key"] = key
+              shutil.rmtree(work, ignore_errors=True)
+              work.mkdir(parents=True)
+              (work / "run-config.json").write_text(json.dumps(config, sort_keys=True, separators=(",", ":")) + "\n")
+              run_dir = work / "RUN"
+              subprocess.run(["uv", "run", "python", "-m", "areneon_ml.loop", "run", "--config", str(work / "run-config.json"), "--run-dir", str(run_dir), "--engine-data", ENGINE, "--generations", "2"], check=True)
+              return run_dir
+
+
+          def copy_fired(run_dir: Path) -> bool:
+              g1 = (run_dir / "generations/g000001/ladder.json").read_text()
+              g2 = (run_dir / "generations/g000002/ladder.json").read_text()
+              return '"donor":"m0"' in g1 and '"kind":"copy"' in g1 and '"loser":"m1"' in g1 and '"failed":"lower_bound","kind":"none"' in g2
+
+
+          def prune(run_dir: Path, out: Path, inspector: bool) -> None:
+              shutil.rmtree(out, ignore_errors=True)
+              shutil.copy  # keep the import used
+              out.mkdir(parents=True)
+              shutil.copyfile(run_dir.parent / "run-config.json", out / "run-config.json")
+              for gen in sorted((run_dir / "generations").iterdir()):
+                  kept = []
+                  for f in sorted(gen.rglob("*")):
+                      rel = f.relative_to(gen)
+                      if f.is_file() and keep(rel, inspector):
+                          kept.append(rel)
+                  for rel in kept:
+                      (out / "generations" / gen.name / rel).parent.mkdir(parents=True, exist_ok=True)
+                      shutil.copyfile(gen / rel, out / "generations" / gen.name / rel)
+                  manifest = json.loads((gen / "manifest.json").read_text())
+                  names = {str(r) for r in kept}
+                  manifest["files"] = {k: v for k, v in manifest["files"].items() if k in names}
+                  for k, v in manifest["files"].items():
+                      assert hashlib.sha256((gen / k).read_bytes()).hexdigest() == v, k
+                  (out / "generations" / gen.name / "manifest.json").write_text(json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n")
+              pool = subprocess.run(["node", "packages/team-dataset/scripts/print-pool.ts", "--config", str(out / "run-config.json")], check=True, capture_output=True, text=True).stdout
+              (out / "pool.json").write_text(pool)
+
+
+          work = Path(os.environ["RUNNER_TEMP"]) / "loopfix"
+          run_dir = run_once("inspector-run", "inspector-fixture", work / "inspector")
+          prune(run_dir, DST / "inspector-run", True)
+          chosen = None
+          for suffix in "abcdefghijklmnopqrstuvwxyz":
+              key = f"popfix-{suffix}"
+              run_dir = run_once("population-run", key, work / "population")
+              if copy_fired(run_dir):
+                  chosen = key
+                  break
+              print("no copy with", key, flush=True)
+          if chosen is None:
+              sys.exit("no run key fired the copy")
+          print("population key", chosen)
+          prune(run_dir, DST / "population-run", False)
+          PY
+          run loop-fixtures uv run python "$RUNNER_TEMP/loop_fixture.py"
       - name: the changed files
         if: always()
         shell: bash
