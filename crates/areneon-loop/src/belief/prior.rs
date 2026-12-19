@@ -740,7 +740,7 @@ mod tests {
             value["source"] = source.clone();
             assert_eq!(UsagePrior::read(&value).unwrap().to_json(), value);
         }
-        let broken: Vec<Box<dyn Fn(&mut Value)>> = vec![
+        let broken: Vec<Change> = vec![
             Box::new(|c| c["month"] = json!("2026-13")),
             Box::new(|c| c["month"] = json!("2026-9")),
             Box::new(|c| c["cutoff"] = json!(100_001)),
@@ -797,7 +797,7 @@ mod tests {
                 Err(PriorError::Unserved(_))
             ));
         }
-        let broken: Vec<Box<dyn Fn(&mut Value)>> = vec![
+        let broken: Vec<Change> = vec![
             Box::new(|c| c["extra"] = json!(1)),
             Box::new(|c| c["schema_version"] = json!(2)),
             Box::new(|c| c["identity_hiding_abilities"] = json!(["b", "a"])),
