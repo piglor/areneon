@@ -10,7 +10,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { jcs } from "../src/canonical-json.ts";
+import { type Json, jcs } from "../src/canonical-json.ts";
 import { loadOpenSheetCorpus, OPEN_SHEET_FORMAT } from "../src/open-sheet-corpus.ts";
 import { playerChannel } from "../src/player-channel.ts";
 import { loadRandomCorpus, type RandomBattleFile } from "../src/random-corpus.ts";
@@ -32,7 +32,7 @@ function reference(file: RandomBattleFile, player: "p1" | "p2", regime: "open" |
     const channel = playerChannel({ ...log, lines: log.lines.slice(0, line + 1) }, regime);
     try {
       const block = sheetFromChannel(channel, { team_sheets: "open" });
-      outcomes.push({ line, sha256: createHash("sha256").update(jcs(block)).digest("hex") });
+      outcomes.push({ line, sha256: createHash("sha256").update(jcs(block as unknown as Json)).digest("hex") });
       last = block;
     } catch (error) {
       if (!(error instanceof SheetBuildError)) throw error;

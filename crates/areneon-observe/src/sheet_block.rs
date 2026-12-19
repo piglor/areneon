@@ -400,7 +400,7 @@ mod tests {
             }),
             Box::new(|b| b["slots"][0]["item"]["entries"] = json!([7])),
             Box::new(|b| {
-                b["slots"][0]["nature"]["entries"] = json!([{"id": "n".repeat(56), "ppm": 1}])
+                b["slots"][0]["nature"]["entries"] = json!([{"id": "n".repeat(56), "ppm": 1}]);
             }),
             Box::new(|b| b["slots"][0]["item"]["entries"] = json!([{"id": "x"}])),
             Box::new(|b| b["slots"][0]["item"]["entries"] = json!([{"ppm": 1}])),
