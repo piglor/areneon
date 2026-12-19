@@ -20,11 +20,8 @@ INPUTS = ROOT / "config" / "opponent-model" / FORMAT / "smogon-chaos.2026-09-163
 LATER = ROOT / "config" / "teams" / FORMAT / "usage" / "2026-10-1630.27c735b6.json"
 LATER_INPUTS = ROOT / "config" / "opponent-model" / FORMAT / "smogon-chaos.2026-10-1630.inputs.json"
 LATER_HASH = "65ff5e2cc0c947c55ab258b6c8647580f99796c7d5e707031ec90aa091b7eed5"
-# The tables are bound to the frozen pin's vocabulary, kept under history/ byte for byte.
 VOCABULARY = json.loads(
-    (
-        ROOT / "fixtures" / "showdown" / FORMAT / "history" / "team-vocabulary.27c735b6.json"
-    ).read_text(encoding="utf-8")
+    (ROOT / "fixtures" / "showdown" / FORMAT / "team-vocabulary.json").read_text(encoding="utf-8")
 )
 TABLE_HASH = "bb6d858cbcd275acb09a1131269d54a7c0d5b818a9d85609eb1a41cf1175535a"
 
