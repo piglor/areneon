@@ -11,8 +11,8 @@
 //!
 //! **Options (steps A3b to A3d).** [`Config`] carries the encoder [`Options`] and [`Layout`] derives the width of each
 //! column table from them. The columns of `candidate_matchup`, `candidate_target`, `recent_history` and
-//! `history_facts` are written here; the other options' (`exact_volatiles`, `candidate_features`, `opponent_sheet`)
-//! are not yet:
+//! `history_facts` are written here, and those of `opponent_sheet` ([`sheet`]) and the `candidate_features` rows; the
+//! other options' (`exact_volatiles`) are not yet:
 //! an option set that needs them is refused when the encoder is built ([`BadConfig`], [`Options::refusal`]). The
 //! value-only encoding ([`Input::value_only`], ADR-026 erratum E2 decision 7) is here.
 //!
@@ -41,6 +41,7 @@ pub mod features;
 pub mod options;
 mod probe;
 pub mod sha256;
+pub mod sheet;
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -56,6 +57,7 @@ use choice::{Parsed, Slot};
 use features::Features;
 pub use options::{FeatureSet, FeatureSetId, Options};
 use probe::Probe;
+use sheet::{SHEET_CAT, SHEET_NUM, Sheet, SheetColumns};
 
 /// The reserved vocabulary indices (`gamedata.py`): none, unknown, then the engine's ids.
 pub const NONE: i64 = 0;
@@ -341,6 +343,7 @@ impl Layout {
             (_, found) => found.unwrap_or(0),
         };
         let probe = config.options.candidate_features.is_some();
+        let sheet = config.options.opponent_sheet.is_some();
         let set = config.options.candidate_features.map(|set| set.id);
         let arrays = set.is_some_and(FeatureSetId::reads_arrays);
         let outcomes = set.is_some_and(FeatureSetId::reads_outcomes);
@@ -349,6 +352,7 @@ impl Layout {
                 + config.max_moves
                 + usize::from(recent)
                 + if history { HISTORY_MON_CAT } else { 0 }
+                + if sheet { SHEET_CAT } else { 0 }
                 + if arrays { SLOTS } else { 0 },
             mon_num: MON_NUM_BASE
                 + config.max_moves
@@ -358,7 +362,8 @@ impl Layout {
                     HISTORY_MON_NUM + config.max_moves
                 } else {
                     0
-                },
+                }
+                + if sheet { SHEET_NUM } else { 0 },
             field_cat: FIELD_CAT + if history { HISTORY_FIELD_CAT } else { 0 },
             field_num: 2
                 + 3 * config.condition_buckets
@@ -469,8 +474,10 @@ pub struct Input<'a> {
     pub features_sent: bool,
     /// The query's `candidate_features` as the driver read them (`None` when it carries none).
     pub features: Option<&'a Features<'a>>,
-    /// The query carries a non-null `opponent_sheet`: this encoder reads none, so it refuses.
+    /// The query carries a non-null `opponent_sheet`: an encoder without the option refuses it.
     pub sheet_sent: bool,
+    /// The query's `opponent_sheet` as the driver read it (`None` when it carries none).
+    pub sheet: Option<&'a Sheet<'a>>,
     /// `encode(query, value_only=True)`: the state alone, no candidates and no rows (a query that carries any is
     /// refused).
     pub value_only: bool,
@@ -709,11 +716,12 @@ impl<'a> Encoder<'a> {
         // `Layout.value_reads_candidates`: the sets with the four arrays put their rows on the tokens, so a value-only
         // query is refused; `probe-damage/1` has the rows on the candidates alone, which a value-only query lacks.
         if input.value_only
-            && self
-                .config
-                .options
-                .candidate_features
-                .is_some_and(|set| set.id.reads_arrays())
+            && (self.config.options.opponent_sheet.is_some()
+                || self
+                    .config
+                    .options
+                    .candidate_features
+                    .is_some_and(|set| set.id.reads_arrays()))
         {
             return refuse(
                 Class::Encoding,
@@ -755,12 +763,7 @@ impl<'a> Encoder<'a> {
         } else {
             self.feature_rows(input)?
         };
-        if input.sheet_sent {
-            return refuse(
-                Class::Encoding,
-                format_args!("the query carries opponent_sheet this encoder does not read"),
-            );
-        }
+        let sheet = self.sheet_columns(input)?;
         let candidates = input.candidates.len();
         let (cand_cat, cand_tok) = (self.layout.cand_cat, self.layout.cand_tok);
         if out.cand_cat.len() < candidates * SLOTS * cand_cat
@@ -784,7 +787,12 @@ impl<'a> Encoder<'a> {
                 format_args!("the outcomes name a move part no candidate has"),
             );
         }
-        self.assemble(input, out, preview, candidates, &hist, probe.as_ref())
+        self.assemble(
+            input,
+            out,
+            (preview, candidates),
+            (&hist, probe.as_ref(), sheet.as_ref()),
+        )
     }
 
     /// The facts `history_facts` reads (`Encoder._history_view`).
@@ -1299,10 +1307,8 @@ impl<'a> Encoder<'a> {
         &self,
         input: &Input<'_>,
         out: &mut Out<'_>,
-        preview: bool,
-        candidates: usize,
-        hist: &Hist<'_>,
-        probe: Option<&Probe<'_>>,
+        (preview, candidates): (bool, usize),
+        (hist, probe, sheet): (&Hist<'_>, Option<&Probe<'_>>, Option<&SheetColumns>),
     ) -> Res<Shape> {
         let own = input.sides.first().ok_or(Fail::Crash)?;
         let opponent = input.sides.get(1).ok_or(Fail::Crash)?;
@@ -1349,6 +1355,42 @@ impl<'a> Encoder<'a> {
                 for (r, mon) in side.roster.as_slice().iter().enumerate() {
                     self.history_mon(hist, index == 0, (side, r, mon), out, at)?;
                     at += 1;
+                }
+            }
+        }
+        if let Some(found) = sheet {
+            // The sheet's columns of each token, before the speed columns (when there are any): a token of the own
+            // side, and an opponent entry with no slot, read nothing of the sheet.
+            let speed = if self
+                .config
+                .options
+                .candidate_features
+                .is_some_and(|set| set.id.reads_arrays())
+            {
+                SLOTS
+            } else {
+                0
+            };
+            let cat_first = cat_width - speed - SHEET_CAT;
+            let num_first = num_width - SHEET_NUM;
+            for row in 0..rows {
+                let columns = match row.checked_sub(own.roster.len()) {
+                    Some(position) => found.of(position),
+                    None => sheet::Columns::NOTHING,
+                };
+                let cat = out
+                    .mon_cat
+                    .get_mut(row * cat_width + cat_first..row * cat_width + cat_first + SHEET_CAT)
+                    .ok_or(Fail::Crash)?;
+                for (place, value) in cat.iter_mut().zip(columns.cat) {
+                    *place = value;
+                }
+                let num = out
+                    .mon_num
+                    .get_mut(row * num_width + num_first..(row + 1) * num_width)
+                    .ok_or(Fail::Crash)?;
+                for (place, value) in num.iter_mut().zip(columns.num) {
+                    *place = value;
                 }
             }
         }
@@ -1987,6 +2029,7 @@ mod tests {
                 features_sent,
                 features: None,
                 sheet_sent,
+                sheet: None,
                 value_only: true,
                 history: None,
             };
@@ -2125,6 +2168,7 @@ mod tests {
             features_sent: false,
             features: None,
             sheet_sent: false,
+            sheet: None,
             value_only: false,
             history: None,
         }
