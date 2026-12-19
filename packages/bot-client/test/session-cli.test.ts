@@ -286,8 +286,15 @@ describe("runCli (the A2 sparring entry point)", () => {
     expect(f.calls).toEqual([]);
   });
 
-  it("needs --format when the rules snapshot has more than one", async () => {
+  it("defaults to the active regulation's format when the snapshot holds it beside another", async () => {
     const two = { ...snapshot, formats: { ...snapshot.formats, other: snapshot.formats[FORMAT] } } as typeof snapshot;
+    const f = fake({ snapshot: two });
+    expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(0);
+  });
+
+  it("needs --format when the rules snapshot has more than one and none is the active one", async () => {
+    const spec = snapshot.formats[FORMAT];
+    const two = { ...snapshot, formats: { other: spec, another: spec } } as typeof snapshot;
     const f = fake({ snapshot: two });
     expect(await runCli(["--challenger", "h", "--team", TEAM], f.deps)).toBe(2);
     expect(f.err[0]).toContain("--format is required: the rules snapshot has 2 closed-sheet formats");
