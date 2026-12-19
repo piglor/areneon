@@ -17,7 +17,7 @@ function mutated(value: unknown, change: (copy: any) => void): Record<string, un
 const row = (copy: any, id: string): any => copy.items.find((item: any) => item.id === id);
 
 export function worldWritersSamples(engine: Engine, formatId: string): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
-  const base = loadWorldWriters(engine, formatId);
+  const base = loadWorldWriters(engine, formatId, new URL("../../../config/search/world-writers.v1.json", import.meta.url));
   const change = (fn: (copy: any) => void) => mutated(base, fn);
   return {
     valid: {

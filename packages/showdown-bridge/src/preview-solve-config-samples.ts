@@ -13,7 +13,7 @@ function mutated(value: unknown, change: (copy: any) => void): Record<string, un
 }
 
 export function previewSolveConfigSamples(formatId: string): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
-  const base = loadPreviewSolveConfig(formatId);
+  const base = loadPreviewSolveConfig(formatId, "preview-solve-1.v1.27c735b6");
   const change = (fn: (copy: any) => void) => mutated(base, fn);
   return {
     valid: {
