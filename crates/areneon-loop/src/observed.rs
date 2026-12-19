@@ -228,9 +228,7 @@ impl SeatTables {
         let copy = read_json(root, &volatile_copy_file()?)?;
         let names = read_json(root, DATA_FILE)?;
         let baseline = read_json(root, BASELINE_FILE)?;
-        let format = active::format_id().map_err(ObservedError::Data)?;
-        let assumed = AssumedTables::load_format(root, format)
-            .map_err(|e| ObservedError::Data(e.to_string()))?;
+        let assumed = AssumedTables::load(root).map_err(|e| ObservedError::Data(e.to_string()))?;
         let public: &'static PublicData<'static> = Box::leak(Box::new(PublicData {
             species: &[],
             terrains: &[],

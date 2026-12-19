@@ -383,29 +383,34 @@ fn a_missing_answer_and_a_failing_oracle_are_errors_never_guesses() {
 #[test]
 fn the_tables_are_the_vocabularys_and_refuse_a_file_of_another_pin() {
     let env = env();
-    assert_eq!(env.tables.format_id, "gen9championsvgc2026regmc");
+    assert_eq!(
+        env.tables.format_id,
+        areneon_observe::active::format_id().unwrap()
+    );
     assert_eq!(env.tables.commit.len(), 40);
     assert_eq!(env.tables.vocabulary_hash.len(), 64);
-    let names = json("fixtures/showdown/gen9championsvgc2026regmc/assumed-set-names.json");
+    let names = json(&areneon_observe::active::fixture_file("assumed-set-names.json").unwrap());
     assert_eq!(names["vocabulary_hash"], env.tables.vocabulary_hash);
     let missing = AssumedTables::load(&root().join("no-such-root"));
     assert!(matches!(missing, Err(AssumedError::Data(_))));
 }
 
 #[test]
-fn the_tables_of_a_named_format_are_that_formats_and_a_missing_one_is_refused() {
-    let regmd = "gen9championsvgc2026regmd";
-    let files = assumed_driver::AssumedFiles::for_format(&root(), regmd).unwrap();
+fn the_files_of_the_active_format_are_its_vocabulary_names_and_pinned_baseline() {
+    let format = areneon_observe::active::format_id().unwrap();
+    let files = assumed_driver::AssumedFiles::active(&root()).unwrap();
     assert_eq!(
         files.vocabulary,
-        format!("fixtures/showdown/{regmd}/team-vocabulary.json")
+        format!("fixtures/showdown/{format}/team-vocabulary.json")
     );
     assert_eq!(
         files.names,
-        format!("fixtures/showdown/{regmd}/assumed-set-names.json")
+        format!("fixtures/showdown/{format}/assumed-set-names.json")
     );
-    let vocabulary = json(&files.vocabulary);
-    let commit = vocabulary["showdown_commit"].as_str().unwrap();
+    let commit = json(&files.vocabulary)["showdown_commit"]
+        .as_str()
+        .unwrap()
+        .to_owned();
     assert_eq!(
         files.config,
         format!(
@@ -413,15 +418,10 @@ fn the_tables_of_a_named_format_are_that_formats_and_a_missing_one_is_refused() 
             commit.get(..8).unwrap()
         )
     );
-    let tables = AssumedTables::load_format(&root(), regmd).unwrap();
-    assert_eq!(tables.format_id, regmd);
-    assert_eq!(tables.commit, commit);
     assert_eq!(
-        assumed_driver::AssumedFiles::first_format().vocabulary,
-        assumed_driver::VOCABULARY_FILE
+        AssumedTables::load_files(&root(), &files).unwrap().commit,
+        commit
     );
-    let unknown = AssumedTables::load_format(&root(), "gen9nosuchformat");
-    assert!(matches!(unknown, Err(AssumedError::Data(_))));
 }
 
 /// What a doctored-files case does to the names, the config and the vocabulary.
@@ -433,14 +433,15 @@ fn doctored(
     mutate: impl FnOnce(&mut Value, &mut Value, &mut Value),
 ) -> Result<AssumedTables, AssumedError> {
     let dir = std::env::temp_dir().join(format!("areneon-assumed-{name}-{}", std::process::id()));
-    let mut names = json(assumed_driver::NAMES_FILE);
-    let mut config = json(assumed_driver::CONFIG_FILE);
-    let mut vocabulary = json(assumed_driver::VOCABULARY_FILE);
+    let files = assumed_driver::AssumedFiles::active(&root()).unwrap();
+    let mut names = json(&files.names);
+    let mut config = json(&files.config);
+    let mut vocabulary = json(&files.vocabulary);
     mutate(&mut names, &mut config, &mut vocabulary);
     for (file, value) in [
-        (assumed_driver::NAMES_FILE, &names),
-        (assumed_driver::CONFIG_FILE, &config),
-        (assumed_driver::VOCABULARY_FILE, &vocabulary),
+        (&files.names, &names),
+        (&files.config, &config),
+        (&files.vocabulary, &vocabulary),
     ] {
         let path = dir.join(file);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();

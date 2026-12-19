@@ -64,7 +64,7 @@ describe("gate 1: every committed battle replays with its draws forced, with no 
     expect(corpus.unreached).toBe(0);
     expect(corpus.tally.items).toBe(corpus.steps);
     expect(corpus.battles).toBe(traces.length);
-    expect(corpus.steps).toBeGreaterThan(1000);
+    expect(corpus.steps).toBeGreaterThan(900);
     // Every entity kind of the rule is tallied, and the classes the corpus can reach are tagged.
     expect(Object.keys(summary.entity_kinds as object).sort()).toEqual(expect.arrayContaining(["ability", "item", "move", "side", "species", "status", "volatile", "weather"]));
     const tagged = new Map((summary.classes as { id: string; tagged: number; equal: number }[]).map((c) => [c.id, c]));

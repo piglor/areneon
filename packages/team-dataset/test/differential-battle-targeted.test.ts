@@ -1,4 +1,4 @@
-// Gate 1 on ADR-026's targeted search-fidelity corpus (171 battles, #1462): each battle recorded on the unmodified engine and
+// Gate 1 on ADR-026's targeted search-fidelity corpus (191 battles, #1462): each battle recorded on the unmodified engine and
 // replayed on a fresh engine object with its draws forced gives no difference at any step of either seat. Apart from
 // differential-battle.test.ts so the two run in parallel.
 import { type BattleTrace, battleCorpusSummary } from "@areneon/differential/battle";
@@ -14,7 +14,7 @@ describe("gate 1 on the targeted corpus", () => {
     const backend = battleBackend(replay);
     const corpus = newBattleCorpus({ id: "search-fidelity", kind: "regression", seed: "0".repeat(64), pool: "2".repeat(64) }, classes);
     const battles = committedBattles(["search-fidelity"]);
-    expect(battles.length).toBe(171);
+    expect(battles.length).toBe(191);
     // In chunks, so the traces of the whole corpus are never held at once.
     for (let first = 0; first < battles.length; first += 25) {
       const traces: BattleTrace[] = [];
@@ -23,7 +23,7 @@ describe("gate 1 on the targeted corpus", () => {
     }
     expect(corpus.differences).toEqual([]);
     expect(corpus.unreached).toBe(0);
-    expect(corpus.battles).toBe(171);
+    expect(corpus.battles).toBe(191);
     const summary = battleCorpusSummary(corpus) as { classes: { id: string; tagged: number; equal: number }[] };
     const tagged = new Map(summary.classes.map((c) => [c.id, c.tagged]));
     for (const id of ["item_consumption", "protection_multi_target", "speed_control", "weather_terrain_readers"]) expect(tagged.get(id) ?? 0, id).toBeGreaterThan(0);

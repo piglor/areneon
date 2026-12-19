@@ -28,14 +28,6 @@ use serde_json::Value;
 use std::fmt::Write as _;
 use std::path::Path;
 
-/// The golden team vocabulary, relative to the repository root.
-pub const VOCABULARY_FILE: &str =
-    "fixtures/showdown/gen9championsvgc2026regmc/team-vocabulary.json";
-/// The exported id and name tables.
-pub const NAMES_FILE: &str = "fixtures/showdown/gen9championsvgc2026regmc/assumed-set-names.json";
-/// The reviewed assumption record.
-pub const CONFIG_FILE: &str = "config/baselines/damage-aware.v1.json";
-
 /// Why a channel could not be answered.
 #[derive(Debug)]
 pub enum AssumedError {
@@ -177,23 +169,14 @@ pub struct AssumedFiles {
 }
 
 impl AssumedFiles {
-    /// The files of the frozen first format ([`VOCABULARY_FILE`], [`NAMES_FILE`], [`CONFIG_FILE`]).
-    #[must_use]
-    pub fn first_format() -> Self {
-        Self {
-            vocabulary: VOCABULARY_FILE.to_owned(),
-            names: NAMES_FILE.to_owned(),
-            config: CONFIG_FILE.to_owned(),
-        }
-    }
-
-    /// The files of `format_id`: its golden vocabulary and names under `fixtures/showdown/<format>/`, and the reviewed assumption
-    /// record named for the Showdown pin that vocabulary names (`config/baselines/damage-aware.v1.<first 8 digits>.json`).
+    /// The files of the active format: its golden vocabulary and names under `fixtures/showdown/<format>/`, and the reviewed
+    /// assumption record named for the Showdown pin that vocabulary names (`config/baselines/damage-aware.v1.<first 8 digits>.json`).
     ///
     /// # Errors
-    /// The vocabulary is unreadable, or does not name a Showdown commit.
-    pub fn for_format(root: &Path, format_id: &str) -> Result<Self, AssumedError> {
-        let vocabulary = format!("fixtures/showdown/{format_id}/team-vocabulary.json");
+    /// The active regulation record is malformed, or the vocabulary is unreadable or does not name a Showdown commit.
+    pub fn active(root: &Path) -> Result<Self, AssumedError> {
+        let vocabulary =
+            crate::active::fixture_file("team-vocabulary.json").map_err(AssumedError::Data)?;
         let body = std::fs::read_to_string(root.join(&vocabulary))
             .map_err(|e| AssumedError::Data(format!("{vocabulary}: {e}")))?;
         let value: Value = serde_json::from_str(&body)
@@ -203,28 +186,21 @@ impl AssumedFiles {
             .get(..8)
             .ok_or_else(|| AssumedError::Data("showdown_commit is too short".to_owned()))?;
         Ok(Self {
-            vocabulary,
-            names: format!("fixtures/showdown/{format_id}/assumed-set-names.json"),
+            names: crate::active::fixture_file("assumed-set-names.json")
+                .map_err(AssumedError::Data)?,
             config: format!("config/baselines/damage-aware.v1.{short}.json"),
+            vocabulary,
         })
     }
 }
 
 impl AssumedTables {
-    /// Read the three files of the first format under `root`.
+    /// Read the three files of the active format under `root` (see [`AssumedFiles::active`]).
     ///
     /// # Errors
     /// A file is unreadable, or a field is not of the expected shape, or the files do not agree on the format or pin.
     pub fn load(root: &Path) -> Result<Self, AssumedError> {
-        Self::load_files(root, &AssumedFiles::first_format())
-    }
-
-    /// Read the three files of `format_id` under `root` (see [`AssumedFiles::for_format`]).
-    ///
-    /// # Errors
-    /// As [`AssumedTables::load`].
-    pub fn load_format(root: &Path, format_id: &str) -> Result<Self, AssumedError> {
-        Self::load_files(root, &AssumedFiles::for_format(root, format_id)?)
+        Self::load_files(root, &AssumedFiles::active(root)?)
     }
 
     /// Read the given three files under `root`.
