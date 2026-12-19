@@ -364,7 +364,9 @@ describe("a generation scored again at batch 1", () => {
     expect(log.queries.every((q) => q.candidate_features?.feature_set_hash === hash)).toBe(true);
     // The play's sidecars do not stay in a committed generation: scoring its Episodes needs the rows, so it fails closed, and so does a game the plan does not hold.
     const hashes = readdirSync(join(out, "episodes")).map((name) => name.replace(/\.json$/, ""));
-    const written = { games: [{ plan_index: 0, stored: [{ hash: hashes[0] as string, behaviour_policy_id: POLICY }] }], audit: { checked: 0, mismatched: [] } };
+    // The first Episode of the M-D pool holds no decision the run's own policy made, so the case names an Episode that holds one.
+    const held = hashes.find((h) => (JSON.parse(readFileSync(join(out, "episodes", `${h}.json`), "utf8")) as { decisions: { source_policy_id?: string; refused?: string }[] }).decisions.some((d) => d.source_policy_id === POLICY && d.refused === undefined)) as string;
+    const written = { games: [{ plan_index: 0, stored: [{ hash: held, behaviour_policy_id: POLICY }] }], audit: { checked: 0, mismatched: [] } };
     const base = { attempt: 1, bound_ppm: 500, played: playedWith(0), dir: out, engine, pool, policy_id: POLICY, features, written, seeds: new Map([[0, "seed"]]), worker: batch1(logOf()) };
     await expect(rescoreAttempt(base)).rejects.toThrow("the rows a sampled decision was played with are missing");
     await expect(rescoreAttempt({ ...base, seeds: new Map() })).rejects.toThrow("not in the plan");
