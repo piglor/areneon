@@ -388,11 +388,11 @@ def test_a_simple_ledger_is_read_and_hashed_without_a_call_of_the_rfc8785_module
     assert calls >= lines + 1 + 1
 
 
-def _each_line(text: str) -> tuple[dict[str, Any], bool]:
+def _each_line(text: str, pin: str = PIN) -> tuple[dict[str, Any], bool]:
     """The reader with the whole-file check left out: every line checked on its own."""
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(module, "_parse_whole", lambda _lines, _text: None)
-        return module._read_lines(text, PIN)
+        return module._read_lines(text, pin)
 
 
 def _sample_text() -> str:
@@ -405,7 +405,7 @@ def test_the_whole_file_check_reads_what_the_line_check_reads(name: str) -> None
     text = backend_admission_lines(read_backend_admission(load(f"{DIR}/valid/{name}"), PIN))
     assert module._read_lines(text, PIN) == _each_line(text)
     kernel = KERNEL_LEDGER.read_text(encoding="utf-8")
-    assert module._read_lines(kernel, PIN) == _each_line(kernel)
+    assert module._read_lines(kernel, KERNEL_PIN) == _each_line(kernel, KERNEL_PIN)
 
 
 def test_the_whole_file_check_takes_a_simple_file() -> None:

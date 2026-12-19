@@ -54,7 +54,7 @@ function files(): { dir: string; config: string; ledger: string; form: string; s
   writeFileSync(join(dir, "module", "target", "release", "ninjask-probe"), "#!/bin/sh\n");
   chmodSync(join(dir, "module", "target", "release", "ninjask-probe"), 0o755);
   mkdirSync(join(dir, "module", "data", "format"), { recursive: true });
-  writeFileSync(join(dir, "module", "data", "format", "gen9championsvgc2026regmc.json"), "{}");
+  writeFileSync(join(dir, "module", "data", "format", `${ACTIVE_FORMAT}.json`), "{}");
   return { dir, config: join(dir, "config.json"), ledger: join(dir, "ledger.jsonl"), form: join(dir, "form.jsonl"), seat: join(dir, "seat.json"), build: join(dir, "module"), ext: join(dir, "ext") };
 }
 
@@ -384,7 +384,7 @@ describe("mc-window preflight: the host's own preconditions with an mc-window/4 
     rmSync(join(h.build, "data"), { recursive: true });
     const noDex = run(h);
     expect(failedOf(noDex)).toEqual(["ninjask build"]);
-    expect(noDex.lines.find((l) => l.startsWith("FAIL ninjask build"))).toContain("gen9championsvgc2026regmc.json");
+    expect(noDex.lines.find((l) => l.startsWith("FAIL ninjask build"))).toContain(`${ACTIVE_FORMAT}.json`);
   });
   it("names the worker record rule: no worker to hash, or an install without a fork commit", () => {
     const f = files();

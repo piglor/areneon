@@ -2,7 +2,7 @@
 import type { BattleBackend } from "@areneon/differential/battle";
 import type { GenerationTeamPool } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
-import { filterRefused, type NativeRefusal, parseRefusal, RefusalError, refusalsOf } from "../src/native-refusal.ts";
+import { filterRefused, type NativeRefusal, parseRefusal, RefusalError, refusalsOf } from "../src/native-campaign-refusal.ts";
 
 const ITEM = "the server refused the call (unsupported item mirrorherb (Garchomp): the engine does not simulate mirrorherb)";
 const ABILITY = "the server refused the call (unsupported ability illusion (Zoroark): the engine does not simulate illusion)";
