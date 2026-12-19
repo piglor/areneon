@@ -533,6 +533,18 @@ mod tests {
         }
     }
 
+    struct Unmodelled;
+
+    impl TrapProbe for Unmodelled {
+        fn shows(&self, _: &TrapInput, _: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+            None
+        }
+
+        fn unmodelled(&self, _: &TrapInput) -> bool {
+            true
+        }
+    }
+
     #[test]
     fn a_probed_check_memoises_and_a_candidate_it_cannot_judge_shows_what_was_observed() {
         let input = TrapInput {
@@ -571,15 +583,6 @@ mod tests {
         // a candidate the scenario cannot judge is not an own side the probe cannot model: the TypeScript check shows the same
         assert!(!declining.declined());
         assert!(!check.declined());
-        struct Unmodelled;
-        impl TrapProbe for Unmodelled {
-            fn shows(&self, _: &TrapInput, _: &TrapCandidate) -> Option<Vec<TrapLevel>> {
-                None
-            }
-            fn unmodelled(&self, _: &TrapInput) -> bool {
-                true
-            }
-        }
         assert!(ProbedCheck::new(&input, &Unmodelled).declined());
     }
 
