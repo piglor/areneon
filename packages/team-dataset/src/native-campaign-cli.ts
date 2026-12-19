@@ -375,7 +375,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     native_share_ppm,
     native_share_basis: "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
     cost_ms: { record: sum((b) => b.ms.record), natural: sum((b) => b.ms.natural), forced: sum((b) => b.ms.forced) },
-    regression: regression.map((c) => ({ id: c.tally.spec.id, battles: c.battles, steps: c.steps, differences: c.differences.length, ...(regressionRefused === 0 ? {} : { refused_battles: regressionRefused }) })),
+    regression: regression.map((c) => ({ id: c.tally.spec.id, battles: c.battles, steps: c.steps, differences: c.differences.length, ...(c.differences.length === 0 ? {} : { first_differences: c.differences.slice(0, 3) }), ...(regressionRefused === 0 ? {} : { refused_battles: regressionRefused }) })),
     ...ledgerCounts(ledger),
   };
   writeFileSync(values.report as string, `${JSON.stringify(report, null, 2)}\n`);
