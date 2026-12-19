@@ -38,6 +38,10 @@ FORCED_TIE_LINES = ["|", "|tie"]
 Draws = list[tuple[str, list[str], list[str]]]
 
 
+# What ninjask's refusal of an unported team starts with (its UNPORTED_REFUSAL_PREFIX).
+UNPORTED_REFUSAL_PREFIX = "unsupported "
+
+
 def draws_out(raw: Draws) -> list[dict[str, Any]]:
     return [{"method": m, "args": list(a), "result": list(r)} for m, a, r in raw]
 
@@ -169,7 +173,13 @@ class Server:
             try:
                 items.append({"ok": True, **run(item)})
             except Exception as error:  # one battle's failure is that battle's outcome
-                items.append({"ok": False, "error": type(error).__name__})
+                failed: dict[str, Any] = {"ok": False, "error": type(error).__name__}
+                if str(error).startswith(UNPORTED_REFUSAL_PREFIX):
+                    # The engine's typed refusal of a team (an ability or item it does not
+                    # simulate): its text names the entity, so a caller can leave such teams
+                    # out. No other error text leaves the server.
+                    failed["refusal"] = str(error)
+                items.append(failed)
         return {"items": items}
 
 
