@@ -501,15 +501,48 @@ def load_networks(args: argparse.Namespace) -> tuple[dict[str, PolicyNetwork], G
 def rinv_pool(
     args: argparse.Namespace, nets: dict[str, PolicyNetwork], game: GameData
 ) -> list[EncodedQuery]:
-    """The committed and fresh queries of both roles, encoded for the networks' own encoders."""
-    views = corpus.sample_views() + corpus.corpus_views(args.rinv_views)
+    """The committed and fresh queries of both roles, encoded for the networks' own encoders.
+
+    With ``--rinv-cache`` the encoded pool is kept in that directory under ``pool_key`` of its
+    identity, so a later process with the same views, seed, encoders, code and torch reads it
+    back, tensor for tensor, instead of encoding it again.
+    """
+    views = _rinv_views(args)
+    store = cache.RinvCache(Path(args.rinv_cache)) if args.rinv_cache else None
+    key = cache.pool_key(_pool_identity(views, args.seed, nets, game)) if store else None
+    if store is not None and key is not None and (found := store.lookup_pool(key)) is not None:
+        return found
     pool: list[EncodedQuery] = []
     for role, net in nets.items():
         encoder = Encoder(game, net.config.encoder)
         pool += corpus.encode_pool(
             encoder, [v for v in views if v["observation"]["kind"] == role], args.seed
         )
+    if store is not None and key is not None:
+        store.store_pool(key, pool)
     return pool
+
+
+def _rinv_views(args: argparse.Namespace) -> list[dict[str, Any]]:
+    return corpus.sample_views() + corpus.corpus_views(args.rinv_views)
+
+
+def _pool_identity(
+    views: list[dict[str, Any]], seed: int, nets: dict[str, PolicyNetwork], game: GameData
+) -> str:
+    # an identity, not a hashed record: plain sorted-key JSON is enough (and faster than JCS)
+    document = json.dumps(
+        {
+            "views": views,
+            "seed": seed,
+            "encoders": {
+                role: encoder_version(game, nets[role].config.encoder) for role in sorted(nets)
+            },
+        },
+        sort_keys=True,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(document.encode()).hexdigest()
 
 
 def rinv_pool_identity(
@@ -520,20 +553,7 @@ def rinv_pool_identity(
     The pool is a pure function of these (and of the encoder's code, which the cache key's code
     digest covers), so equal identities mean equal pools.
     """
-    views = corpus.sample_views() + corpus.corpus_views(args.rinv_views)
-    # an identity, not a hashed record: plain sorted-key JSON is enough (and faster than JCS)
-    document = json.dumps(
-        {
-            "views": views,
-            "seed": args.seed,
-            "encoders": {
-                role: encoder_version(game, nets[role].config.encoder) for role in sorted(nets)
-            },
-        },
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    return hashlib.sha256(document.encode()).hexdigest()
+    return _pool_identity(_rinv_views(args), args.seed, nets, game)
 
 
 def rinv_probe(

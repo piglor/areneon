@@ -6,6 +6,7 @@ import { type Engine, loadEngine, type PokemonSet } from "../src/engine.ts";
 import { GOLDEN_DIR, GOLDEN_FORMAT, syntheticTeam } from "../src/golden.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { teamHash } from "../src/team-class.ts";
+import { importPaste } from "../src/teams.ts";
 import {
   canonicalTeamHash,
   labelCellCount,
@@ -14,6 +15,7 @@ import {
   readTeamGeneratorConfig,
   readTeamLabelSet,
   readTeamRecord,
+  readTeamRecordSets,
   readTeamSnapshotManifest,
   recordHash,
   shardLogicalHash,
@@ -134,6 +136,13 @@ describe("readTeamRecord", () => {
     const fewer = edit(record, (r) => r.labels.pop());
     expect(() => readTeamRecord(engine, fewer, labelSet)).toThrow(/one per label/);
     expect(() => readTeamRecord(engine, edit(record, (r) => r.labels.reverse()), labelSet)).toThrow(/labels\[0\] is sun_setter/);
+  });
+
+  it("hands over the sets the engine imported from the paste, fresh on every read", () => {
+    const { record: read, sets } = readTeamRecordSets(engine, record, labelSet);
+    expect(read).toEqual(record);
+    expect(sets).toEqual(importPaste(engine, record.paste));
+    expect(readTeamRecordSets(engine, record).sets).not.toBe(sets);
   });
 
   it("accepts a label's default value as well as its listed ones", () => {
