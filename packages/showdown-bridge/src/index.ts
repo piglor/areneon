@@ -266,6 +266,7 @@ export {
   readTeamGeneratorConfig,
   readTeamLabelSet,
   readTeamRecord,
+  readTeamRecordSets,
   readTeamSnapshotManifest,
   recordHash,
   shardLogicalHash,

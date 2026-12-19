@@ -128,6 +128,11 @@ function followsLabelSet(record: TeamRecord, set: TeamLabelSet): void {
  * label's value is the labeller's output is the labeller's check, not this one.
  */
 export function readTeamRecord(engine: Engine, value: unknown, labelSet?: TeamLabelSet): TeamRecord {
+  return readTeamRecordSets(engine, value, labelSet).record;
+}
+
+/** `readTeamRecord`, also handing over the sets the engine imported from the paste: fresh on every read, only read by the checks, the caller's to change. */
+export function readTeamRecordSets(engine: Engine, value: unknown, labelSet?: TeamLabelSet): { record: TeamRecord; sets: PokemonSet[] } {
   const record = parsed<TeamRecord>(validators.record, value, "team record");
   let sets: PokemonSet[];
   try {
@@ -141,7 +146,7 @@ export function readTeamRecord(engine: Engine, value: unknown, labelSet?: TeamLa
   if (canonicalTeamHash(sets) !== record.canonical_team_hash) bad("canonical_team_hash is not the hash of the paste's sets in canonical order");
   distinct(record.labels.map((l) => l.label_id), "label ids");
   if (labelSet !== undefined) followsLabelSet(record, labelSet);
-  return record;
+  return { record, sets };
 }
 
 /** Each leaf kind's id list, and the engine-data table those ids must be in. */
