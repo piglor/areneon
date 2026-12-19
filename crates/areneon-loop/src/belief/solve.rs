@@ -2,9 +2,9 @@
 //! distribution over its forme, ability, item, spread and move set, coupled across slots only by the Item Clause and the
 //! brought set. Exact arithmetic throughout.
 //!
-//! Served here: a channel with no engine-sent sheet, no trapping flags and no damage or speed evidence, and no disguise
-//! mixture (an identity-hiding member unsettled while a position is shown is [`Outcome::Unserved`] until the mixture is
-//! ported).
+//! Served here: a channel with no engine-sent sheet, no trapping flags and no damage or speed evidence. A disguise mixture
+//! (an identity-hiding member unsettled while a position is shown) is [`Outcome::Mixture`]: the assignments and their
+//! weights, which the opponent sheet block does not serve (it is left to Showdown).
 //!
 //! # What the caller refuses first
 //!
