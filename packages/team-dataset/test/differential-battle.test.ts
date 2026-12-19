@@ -34,8 +34,9 @@ import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetTeamPool } from "../src/loop-pool.ts";
 import { engine, FORMAT } from "./support.ts";
 import tinyConfig from "../../../fixtures/contracts/v1/training-run-config/valid/tiny.json" with { type: "json" };
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
-const TINY = tinyConfig as unknown as Record<string, unknown>;
+const TINY = activeFormatSample(tinyConfig as unknown as Record<string, unknown>);
 
 const classes = loadInteractionClasses();
 const SPEC = { id: "committed", kind: "regression" as const, seed: "0".repeat(64), pool: "1".repeat(64) };

@@ -33,7 +33,7 @@ from areneon_ml.loop.sheet_regimes import (
     regime_digest,
     self_play_regimes,
 )
-from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, active_format_sample
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.loop.support import MANIFEST, FakePlayer, make_loop
@@ -43,7 +43,9 @@ OPEN = ACTIVE_OPEN_FORMAT
 
 
 def raw_config(**sheet: Any) -> dict[str, Any]:
-    body: dict[str, Any] = json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+    body: dict[str, Any] = active_format_sample(
+        json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+    )
     body["sheet_regimes"] = {
         "open_format": OPEN,
         "closed_share_ppm": 500000,

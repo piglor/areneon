@@ -25,12 +25,13 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetValidationPool } from "../src/progress-pool.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = new URL("../../..", import.meta.url).pathname;
 const OWN = join(DATASETS_DIR(FORMAT), "fixtures-v1");
 const scratch = mkdtempSync(join(tmpdir(), "progress-key-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as { seeds: Record<string, unknown>; generation: object };
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as { seeds: Record<string, unknown>; generation: object };
 const runConfig = (run_key: string) => readTrainingRunConfig({ ...tiny, seeds: { ...tiny.seeds, run_key }, generation: { ...tiny.generation, max_turns: 100 }, team_dataset: { path: OWN, dataset_hash: verifiedDatasetHash(engine, OWN, FORMAT) } });
 const configA = runConfig("key-run-a");
 const configB = runConfig("key-run-b");

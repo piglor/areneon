@@ -41,9 +41,10 @@ import { datasetTeamPool } from "../src/loop-pool.ts";
 import { playSweepBattle } from "../src/reducer-sweep.ts";
 import { measureSheetCost, SHEET_COST_CAPS } from "../scripts/sheet-cost.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const POLICY = `policy:${"d".repeat(64)}`;
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } }; sheet_regimes?: unknown };
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { model: { encoder: { options?: unknown } }; sheet_regimes?: unknown };
 const manifest = resolveFormat(engine, GOLDEN_FORMAT).manifest;
 const newPort = () => createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest });
 const factory = (context: Parameters<typeof createBeliefFeatures>[0]) => createBeliefFeatures(context);

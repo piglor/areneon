@@ -28,6 +28,7 @@ import { datasetTeamPool } from "../../src/loop-pool.ts";
 import { createSearchWorlds } from "../../src/search-worlds.ts";
 import { pairGameSpec } from "./games.ts";
 import { measureBattle, summarise, type BattleMeasure } from "./measure.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../../..", import.meta.url));
 const option = (name: string): string | undefined => (process.argv.indexOf(`--${name}`) >= 0 ? process.argv[process.argv.indexOf(`--${name}`) + 1] : undefined);
@@ -120,7 +121,7 @@ try {
     }
   } else {
     // The committed dev-split teams of fixtures-v1 (Illusion excluded, as the run configs do), the pair alternating seats.
-    const raw = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+    const raw = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
     (raw.generation as Record<string, unknown>).excluded_abilities = ["Illusion"];
     const dataset = join(DATASETS_DIR(GOLDEN_FORMAT), "fixtures-v1");
     raw.team_dataset = { path: dataset, dataset_hash: verifiedDatasetHash(engine, dataset, GOLDEN_FORMAT) };
