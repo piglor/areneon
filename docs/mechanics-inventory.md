@@ -43,61 +43,61 @@ ADR-030 counted 382 damage-relevant handler definitions with an unfiltered `grep
 
 ## What a build order covers
 
-A backend that implements the top N damage-relevant entities covers a team when every such entity of the team is among them. Dataset: 124 teams of `fixtures-v1` (dev split). Two teams make a game, so the share of games is about the square of the share of teams.
+A backend that implements the top N damage-relevant entities covers a team when every such entity of the team is among them. Dataset: 127 teams of `fixtures-v1` (dev split). Two teams make a game, so the share of games is about the square of the share of teams.
 
 | Teams covered | Entities (dataset) | Handler names (dataset) |
 | --- | --- | --- |
-| 50.00% | 122 | 10 |
-| 75.00% | 142 | 12 |
-| 90.00% | 156 | 13 |
-| 95.00% | 162 | 15 |
-| 99.00% | 167 | 16 |
-| 100.00% | 168 | 17 |
+| 50.00% | 127 | 10 |
+| 75.00% | 144 | 12 |
+| 90.00% | 158 | 13 |
+| 95.00% | 164 | 15 |
+| 99.00% | 169 | 15 |
+| 100.00% | 170 | 16 |
 
 | Top N entities | Teams covered | Games covered (about) |
 | --- | --- | --- |
 | 5 | 0.00% | 0.00% |
 | 10 | 0.00% | 0.00% |
 | 25 | 0.00% | 0.00% |
-| 50 | 2.41% | 0.05% |
-| 100 | 27.41% | 7.51% |
+| 50 | 0.00% | 0.00% |
+| 100 | 15.74% | 2.47% |
 
-The order has 168 damage-relevant entities held by at least one dataset team and 210 in the roster. Of the 17 damage handler names, 17 are held by at least one dataset team (the handler-name column counts names among those; the rest appear only on roster entities no dataset team holds).
+The order has 170 damage-relevant entities held by at least one dataset team and 210 in the roster. Of the 17 damage handler names, 16 are held by at least one dataset team (the handler-name column counts names among those; the rest appear only on roster entities no dataset team holds).
 
 ## Top entities by dataset teams
 
 | Rank | Entity | Damage handlers | Dataset teams |
 | --- | --- | --- | --- |
-| 1 | `move:round` | basePowerCallback | 38 |
-| 2 | `move:facade` | onBasePower | 33 |
-| 3 | `condition:frz` | onModifyMove | 30 |
-| 4 | `condition:sandstorm` | onModifySpD | 21 |
-| 5 | `move:helpinghand` | onBasePower | 21 |
-| 6 | `move:lightscreen` | onAnyModifyDamage | 20 |
-| 7 | `move:solarbeam` | onBasePower | 20 |
-| 8 | `move:reflect` | onAnyModifyDamage | 19 |
-| 9 | `condition:snowscape` | onModifyDef | 17 |
-| 10 | `move:curse` | onModifyMove | 16 |
-| 11 | `move:flail` | basePowerCallback | 16 |
-| 12 | `move:stompingtantrum` | basePowerCallback | 16 |
-| 13 | `move:dig` | onSourceModifyDamage | 15 |
-| 14 | `move:payback` | basePowerCallback | 15 |
-| 15 | `move:thunder` | onModifyMove | 13 |
-| 16 | `ability:friendguard` | onAnyModifyDamage | 12 |
-| 17 | `ability:toughclaws` | onBasePower | 12 |
-| 18 | `move:knockoff` | onBasePower | 12 |
-| 19 | `item:passhoberry` | onSourceModifyDamage | 11 |
-| 20 | `move:blizzard` | onModifyMove | 11 |
-| 21 | `ability:blaze` | onModifyAtk, onModifySpA | 10 |
-| 22 | `ability:moldbreaker` | onModifyMove | 10 |
-| 23 | `ability:sheerforce` | onBasePower, onModifyMove | 9 |
-| 24 | `ability:technician` | onBasePower | 9 |
-| 25 | `condition:healblock` | onModifyMove | 9 |
-| 26 | `item:choicespecs` | onModifyMove, onModifySpA | 9 |
-| 27 | `item:chopleberry` | onSourceModifyDamage | 9 |
-| 28 | `item:ironball` | onEffectiveness | 9 |
-| 29 | `item:kebiaberry` | onSourceModifyDamage | 9 |
-| 30 | `move:grassknot` | basePowerCallback | 9 |
+| 1 | `move:round` | basePowerCallback | 43 |
+| 2 | `move:facade` | onBasePower | 34 |
+| 3 | `condition:frz` | onModifyMove | 32 |
+| 4 | `move:helpinghand` | onBasePower | 30 |
+| 5 | `move:lightscreen` | onAnyModifyDamage | 23 |
+| 6 | `condition:sandstorm` | onModifySpD | 22 |
+| 7 | `ability:friendguard` | onAnyModifyDamage | 21 |
+| 8 | `move:acrobatics` | basePowerCallback | 21 |
+| 9 | `move:solarbeam` | onBasePower | 21 |
+| 10 | `move:dig` | onSourceModifyDamage | 17 |
+| 11 | `move:payback` | basePowerCallback | 17 |
+| 12 | `item:babiriberry` | onSourceModifyDamage | 14 |
+| 13 | `move:blizzard` | onModifyMove | 14 |
+| 14 | `move:thunder` | onModifyMove | 14 |
+| 15 | `ability:sheerforce` | onBasePower, onModifyMove | 13 |
+| 16 | `condition:snowscape` | onModifyDef | 13 |
+| 17 | `move:hurricane` | onModifyMove | 13 |
+| 18 | `move:stompingtantrum` | basePowerCallback | 13 |
+| 19 | `item:blackbelt` | onBasePower | 12 |
+| 20 | `move:grassknot` | basePowerCallback | 12 |
+| 21 | `move:weatherball` | onModifyMove, onModifyType | 12 |
+| 22 | `ability:blaze` | onModifyAtk, onModifySpA | 11 |
+| 23 | `ability:technician` | onBasePower | 11 |
+| 24 | `item:passhoberry` | onSourceModifyDamage | 11 |
+| 25 | `move:curse` | onModifyMove | 11 |
+| 26 | `move:flail` | basePowerCallback | 11 |
+| 27 | `move:reversal` | basePowerCallback | 11 |
+| 28 | `ability:flashfire` | onModifyAtk, onModifySpA | 10 |
+| 29 | `item:kebiaberry` | onSourceModifyDamage | 10 |
+| 30 | `item:leek` | onModifyCritRatio | 10 |
 
 ## Entities grouped by handler set
 
@@ -105,21 +105,21 @@ Entities with the same set of damage handler names need the same engine branches
 
 | Handler set | Entities | Sum of dataset team counts |
 | --- | --- | --- |
-| onBasePower | 53 | 300 |
-| basePowerCallback | 30 | 184 |
-| onSourceModifyDamage | 30 | 140 |
-| onModifyMove | 25 | 162 |
-| onModifyAtk, onModifySpA | 10 | 50 |
-| onModifyCritRatio | 8 | 26 |
-| onEffectiveness | 6 | 14 |
-| onModifyAtk | 5 | 20 |
-| onModifyType | 5 | 5 |
-| onAnyModifyDamage | 4 | 53 |
-| onBasePower, onModifyType | 4 | 16 |
-| onModifyDamage | 4 | 13 |
-| onModifyDef | 4 | 22 |
-| onModifySpA | 3 | 4 |
-| onSourceModifyAtk, onSourceModifySpA | 3 | 10 |
+| onBasePower | 53 | 327 |
+| basePowerCallback | 30 | 207 |
+| onSourceModifyDamage | 30 | 166 |
+| onModifyMove | 25 | 173 |
+| onModifyAtk, onModifySpA | 10 | 58 |
+| onModifyCritRatio | 8 | 37 |
+| onEffectiveness | 6 | 13 |
+| onModifyAtk | 5 | 17 |
+| onModifyType | 5 | 3 |
+| onAnyModifyDamage | 4 | 56 |
+| onBasePower, onModifyType | 4 | 13 |
+| onModifyDamage | 4 | 18 |
+| onModifyDef | 4 | 16 |
+| onModifySpA | 3 | 6 |
+| onSourceModifyAtk, onSourceModifySpA | 3 | 7 |
 
 ## Simulation-code references
 
@@ -210,25 +210,25 @@ Ids the engine's simulation code tests directly (`hasAbility`, `.id ===`, a swit
 
 ## Pairs
 
-Pairs of damage-relevant moves, abilities and items (191 entities): 3069 pairs are held together by at least one of the 124 dataset teams. The most frequent dataset pairs:
+Pairs of damage-relevant moves, abilities and items (191 entities): 3449 pairs are held together by at least one of the 127 dataset teams. The most frequent dataset pairs:
 
 | Entity | Entity | Dataset teams |
 | --- | --- | --- |
-| `move:curse` | `move:round` | 8 |
-| `move:reflect` | `move:round` | 8 |
-| `move:facade` | `move:round` | 7 |
-| `move:flail` | `move:lightscreen` | 7 |
-| `item:lightball` | `move:round` | 6 |
-| `item:wiseglasses` | `move:facade` | 6 |
-| `move:avalanche` | `move:lightscreen` | 6 |
-| `move:helpinghand` | `move:round` | 6 |
-| `move:payback` | `move:round` | 6 |
-| `ability:blaze` | `move:round` | 5 |
-| `ability:moldbreaker` | `move:facade` | 5 |
-| `ability:torrent` | `move:round` | 5 |
-| `ability:toughclaws` | `move:facade` | 5 |
-| `item:choicespecs` | `move:round` | 5 |
-| `item:chopleberry` | `move:reflect` | 5 |
+| `move:facade` | `move:round` | 10 |
+| `ability:friendguard` | `move:round` | 9 |
+| `move:round` | `move:solarbeam` | 9 |
+| `item:blackbelt` | `move:facade` | 8 |
+| `move:acrobatics` | `move:round` | 8 |
+| `move:facade` | `move:solarbeam` | 8 |
+| `move:helpinghand` | `move:payback` | 8 |
+| `ability:sheerforce` | `move:facade` | 7 |
+| `move:helpinghand` | `move:round` | 7 |
+| `ability:friendguard` | `move:lightscreen` | 6 |
+| `ability:friendguard` | `move:solarbeam` | 6 |
+| `item:babiriberry` | `move:round` | 6 |
+| `move:dig` | `move:facade` | 6 |
+| `move:facade` | `move:lightscreen` | 6 |
+| `move:facade` | `move:payback` | 6 |
 
 ## Limits
 

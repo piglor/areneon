@@ -137,7 +137,8 @@ describe("exportRoleSets fails closed on a doctored source", () => {
   it("drops a set whose move the validator does not accept on the species, and reports it", () => {
     const { table: fresh, dropped } = droppedBy((s) => ((firstSet(s).movepool as string[])[0] = outsidePool.name));
     expect(dropped).toEqual([{ species: "venusaur", set: 0, field: "movepool", name: outsidePool.name, reason: `move ${outsidePool.name} is not accepted by the validator on venusaur` }]);
-    expect(fresh.species.find((x) => x.id === "venusaur")?.sets.length).toBe((golden.species.find((x) => x.id === "venusaur")?.sets.length as number) - 1);
+    // the M-D table holds one Venusaur set: dropping it leaves no Venusaur entry
+    expect(fresh.species.find((x) => x.id === "venusaur")?.sets.length ?? 0).toBe((golden.species.find((x) => x.id === "venusaur")?.sets.length as number) - 1);
     expect(roleSetSummary(fresh, dropped).dropped.count).toBe(1);
   });
 

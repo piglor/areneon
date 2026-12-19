@@ -174,7 +174,7 @@ describe("fallback to ADR-018's assumed sets", () => {
       throw refusal("format_mismatch");
     };
     expect(() => build(c, { belief: setup(defect) })).toThrow("refused");
-    expect(() => build(c, { belief: setup(fakePort(undefined, { prior_format_id: "gen9championsvgc2026regmd" })) })).toThrow("another format");
+    expect(() => build(c, { belief: setup(fakePort(undefined, { prior_format_id: "gen9championsvgc2026regmc" })) })).toThrow("another format");
     expect(() => build(c, { belief: undefined as never })).toThrow(DamageAwareError);
     expect(() => build(c, { belief: setup(fakePort(), 0) })).toThrow("positive integer");
     expect(configV2.format_id).toBe(config.format_id);

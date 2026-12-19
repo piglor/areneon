@@ -31,7 +31,7 @@ FORMAT = ACTIVE_FORMAT
 COMMITTED = ROOT / f"config/engine-state/{FORMAT}/battle-state-spec.v1.a2eddd7d.json"
 TABLE = json.loads((ROOT / f"fixtures/showdown/{FORMAT}/engine-data-2.json").read_text())
 # Pinned by the TS test too (`battle-state-spec.test.ts`): a change of the record is a new record.
-HASH = "35c315ead8dae4534d974a0272589610ab0c7aa05d31894e6d2fb3ac27b10871"
+HASH = "8f9113bdd953ac4bf96b43d490286d67a11acd2911bc8c74c41360422a67f86c"
 
 
 def load(path: Path) -> Any:
@@ -75,12 +75,10 @@ READER_INVALID = {
 def test_the_committed_record_reads_against_its_table_and_hash() -> None:
     spec = read_battle_state_spec(committed(), TABLE)
     assert battle_state_spec_hash(spec) == HASH
-    # the frozen sample is the same record for the sample engine: only what binds it to its
-    # format differs
-    bound = ("format_id", "vocabulary_hash", "engine_data_hash")
-    assert {k: v for k, v in spec.items() if k not in bound} == {
-        k: v for k, v in load(SAMPLES / "valid/v1.json").items() if k not in bound
-    }
+    # the frozen sample is the record of the sample engine (it holds a Gen 2 field the live pin
+    # dropped): it reads on its own
+    sample = read_battle_state_spec(load(SAMPLES / "valid/v1.json"))
+    assert sample["format_id"] != spec["format_id"]
     assert [w["id"] for w in spec["world_items"]] == state_item_ids()
 
 
