@@ -83,7 +83,8 @@ export interface WBattle {
   queue: { list: unknown[] };
   initEffectState(state: { id: string; target: WMon }): EffectState;
   singleEvent(event: string, effect: unknown, state: EffectState, target: WMon, source: null, sourceEffect: null): unknown;
-  resolveFaints(): unknown;
+  resolveFaints?(): unknown;
+  faintMessages?(): unknown;
   endTurn(): void;
 }
 

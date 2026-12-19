@@ -67,6 +67,7 @@ import {
   writeToxicStage,
 } from "./world-state.ts";
 import { STATE_CLASSES, STATE_ITEM_IDS, type StateClass, type StateItemId, type WorldWriters } from "./world-writers.ts";
+import { settleFaints } from "./engine-faints.ts";
 
 export { WORLD_CHECKS, WORLD_REFUSAL_CODES };
 export type { Resample, WorldCheck, WorldRefusal, WorldRefusalCode };
@@ -467,7 +468,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       if (foe.mon.fainted) down.push(foeSide.pokemon[index] as WMon);
     });
     for (const mon of down) mon.faint();
-    if (down.length > 0) battle.resolveFaints();
+    if (down.length > 0) settleFaints(battle);
     need(!battle.ended, "start_failed", "the world ended the battle");
     need(down.every((mon) => mon.fainted), "engine_refused", "the engine did not faint a Pokemon");
     // The engine puts a fainted Pokemon back to its set's species (a busted Disguise); the real one keeps the forme it fainted in, which the player's request shows.
