@@ -54,6 +54,11 @@ use crate::engine::Request;
 use crate::policy::{NULL_DIGEST, Observer};
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
+use areneon_observe_core::reducer::text::tag as tag_of;
+
+use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
+use crate::belief::slot::{BeliefError, SlotEvidence};
+use crate::belief::solve::{OpponentMon, belief};
 use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
 const REQUEST: &str = "|request|";
@@ -960,6 +965,27 @@ pub struct SeatRows {
     /// The opponent's team preview formes as the `|poke|` lines show them, in order (what the bridge's reader keeps as the
     /// preview entry's species: it has no species table, so the entry is the shown forme, not the engine's base species).
     shown: Vec<String>,
+    /// Per opponent roster position: the item or ability came from another Pokemon or effect (`-item` and `-ability` with a
+    /// `[from]` or `[of]` tag the reader reads as a gift or a copy), as the bridge's reader keeps it. Sticky.
+    received: Vec<Received>,
+}
+
+/// What of an opponent Pokemon's item and ability is not its own.
+#[derive(Clone, Copy, Default)]
+struct Received {
+    item: bool,
+    ability: bool,
+}
+
+/// Why the block of a request was not given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockError {
+    /// The channel does not end in a request.
+    NotAtRequest,
+    /// The channel is not one the native belief serves: the run plays it on Showdown. Never a refusal of the block.
+    Unserved(&'static str),
+    /// A defect of the run (a prior of another format, an Item Clause the engine does not have).
+    Defect(BeliefError),
 }
 
 /// The id of a forme name (`toId`): lower-case letters and digits only.
@@ -991,7 +1017,61 @@ impl SeatRows {
             last: None,
             last_at: None,
             shown: Vec::new(),
+            received: Vec::new(),
         })
+    }
+
+    /// Mark an opponent's item or ability as received: `|-item|` with a `[from]` tag other than Frisk's, `|-ability|` with a
+    /// `[from]` or an `[of]` tag (the bridge reader's rules).
+    fn note_received(&mut self, line: &str) {
+        let mut parts = line.split('|').skip(1);
+        let kind = parts.next().unwrap_or("");
+        if kind != "-item" && kind != "-ability" {
+            return;
+        }
+        let Some(ident) = parts.next() else { return };
+        let (tag, name) = match ident.split_once(": ") {
+            Some((tag, name)) => (tag, name),
+            None => return,
+        };
+        if tag.starts_with(self.player.as_str()) {
+            return;
+        }
+        let mut from = None;
+        let mut of = false;
+        for part in parts.skip(1) {
+            match tag_of(part) {
+                Some(("from", rest)) => from = Some(rest),
+                Some(("of", _)) => of = true,
+                _ => {}
+            }
+        }
+        let flagged = if kind == "-item" {
+            from.is_some_and(|f| id_of_name(f) != "abilityfrisk")
+        } else {
+            from.is_some() || of
+        };
+        if !flagged {
+            return;
+        }
+        let (_, sides) = self.reducer.view();
+        let Some(at) = sides.get(1).and_then(|opponent| {
+            opponent
+                .roster
+                .as_slice()
+                .iter()
+                .position(|m| m.name.as_ref().is_some_and(|n| n.as_str() == name))
+        }) else {
+            return;
+        };
+        if self.received.len() <= at {
+            self.received.resize(at + 1, Received::default());
+        }
+        if kind == "-item" {
+            self.received[at].item = true;
+        } else {
+            self.received[at].ability = true;
+        }
     }
 
     /// Keep the opponent's preview formes: a `|poke|` line of the other seat adds one, `|clearpoke` clears them.
@@ -1057,6 +1137,7 @@ impl SeatRows {
             feed_line(&mut self.reducer, &self.player, at, line)
                 .map_err(|record| reader_error(&record))?;
             self.note_preview(line);
+            self.note_received(line);
             if line.starts_with(REQUEST) {
                 self.last = Some(line.clone());
                 self.last_at = Some(at);
@@ -1083,6 +1164,111 @@ impl SeatRows {
             "the channel holds no opponent team sheet",
         ))?;
         engine_sheet_of(opponent, &self.shown)
+    }
+
+    /// The closed-regime `opponent_sheet` block at the request the seat's channel ends in, from the belief over the setup's
+    /// prior, or a refused block with the fixed code of the belief's refusal.
+    ///
+    /// # Errors
+    /// The channel does not end in a request; the channel is one the native belief does not serve (an engine-sent sheet, or a
+    /// move request whose own trapping flags the belief would read through the engine); a defect of the run.
+    pub fn belief_sheet(&self, setup: &BeliefSetup) -> Result<Value, BlockError> {
+        if !self.ends_in_request() {
+            return Err(BlockError::NotAtRequest);
+        }
+        let (_, sides) = self.reducer.view();
+        let opponent = sides.get(1).ok_or(BlockError::NotAtRequest)?;
+        if opponent.sheet.is_some() {
+            return Err(BlockError::Unserved(
+                "an engine-sent sheet belongs to the open regime's builder",
+            ));
+        }
+        if self.is_move_request() {
+            return Err(BlockError::Unserved(
+                "the own trapping flags of a move request are read through the engine",
+            ));
+        }
+        let mons: Vec<OpponentMon> = opponent
+            .roster
+            .as_slice()
+            .iter()
+            .enumerate()
+            .map(|(at, mon)| {
+                let received = self.received.get(at).copied().unwrap_or_default();
+                let transformed = mon
+                    .volatiles
+                    .as_slice()
+                    .iter()
+                    .any(|v| v.as_str() == "transform");
+                let text = |id: &Option<areneon_observe_core::reducer::text::Id>| {
+                    id.as_ref().map(|i| i.as_str().to_owned())
+                };
+                OpponentMon {
+                    base_species: self
+                        .shown
+                        .get(at)
+                        .cloned()
+                        .unwrap_or_else(|| mon.base_species.as_str().to_owned()),
+                    species: text(&mon.species),
+                    phantom: mon.phantom,
+                    evidence: SlotEvidence {
+                        shown: text(&mon.species),
+                        settled: mon.brought == Some(true)
+                            || mon.fainted
+                            || mon.active_slot.is_some(),
+                        item: if mon.item_known && !received.item {
+                            text(&mon.item)
+                        } else {
+                            None
+                        },
+                        ability: if received.ability {
+                            None
+                        } else {
+                            text(&mon.ability)
+                        },
+                        moves: if transformed {
+                            Vec::new()
+                        } else {
+                            mon.moves_revealed
+                                .as_slice()
+                                .iter()
+                                .map(|m| m.as_str().to_owned())
+                                .collect()
+                        },
+                        transformed,
+                        mega: mon.mega,
+                        mega_stone: if mon.mega {
+                            text(&mon.mega_stone)
+                        } else {
+                            None
+                        },
+                    },
+                }
+            })
+            .collect();
+        let found = belief(&setup.prior, &setup.vocabulary, &setup.config, &mons);
+        Ok(match found {
+            Ok(outcome) => closed_block(&outcome, &mons, &setup.features_hash, setup.k),
+            Err(e) => match refusal_of(e) {
+                Ok(code) => refused_block(&mons, code, &setup.features_hash),
+                Err(defect) => return Err(BlockError::Defect(defect)),
+            },
+        })
+    }
+
+    /// Whether the last request is a move request: it has `active` and is not a wait, a team preview or a forced switch.
+    fn is_move_request(&self) -> bool {
+        let Some(raw) = self.last.as_deref().and_then(|l| l.strip_prefix(REQUEST)) else {
+            return false;
+        };
+        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) else {
+            return false;
+        };
+        let truthy = |k: &str| map.get(k).is_some_and(|v| v == &Value::Bool(true));
+        map.contains_key("active")
+            && !truthy("wait")
+            && !truthy("teamPreview")
+            && !map.contains_key("forceSwitch")
     }
 
     /// Whether the last line taken is a request: the channel of a parked seat ends in its request.

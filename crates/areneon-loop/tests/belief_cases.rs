@@ -14,9 +14,11 @@
 use std::path::PathBuf;
 
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+use areneon_loop::belief::sheet::{SHEET_K, closed_block, refusal_of, refused_block};
 use areneon_loop::belief::slot::{BeliefError, SlotEvidence};
 use areneon_loop::belief::solve::{Marginal, OpponentMon, Outcome, SlotBelief, belief};
 use areneon_loop::belief::vocab::BeliefVocabulary;
+use areneon_observe::jcs::canonicalize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -139,6 +141,18 @@ fn the_belief_is_the_bridges_on_every_case() {
             })
             .collect();
         let got = belief(&prior, &vocabulary, &config, &mons);
+        // The block of the belief, or the refused block of its refusal, has the bridge's bytes.
+        let hash = "c".repeat(64);
+        let block = match &got {
+            Ok(outcome) => closed_block(outcome, &mons, &hash, SHEET_K),
+            Err(e) => refused_block(&mons, refusal_of(*e).unwrap(), &hash),
+        };
+        let bytes = canonicalize(&block).unwrap();
+        let sha: String = Sha256::digest(bytes.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(sha, case["block"].as_str().unwrap(), "block of case {at}");
         if let Some(wanted) = case.get("assignments") {
             let Outcome::Mixture(list) = got.unwrap_or_else(|e| panic!("case {at}: {}", e.code()))
             else {
