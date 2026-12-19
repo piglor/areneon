@@ -19,6 +19,7 @@ import { declareHistory, type HBattle, type HistoryDeclaration } from "./mechani
 import type { MechanicsQuery } from "./mechanics-query.ts";
 import type { Outcome } from "./mechanics-result.ts";
 import { keptScenario } from "./mechanics-scenario.ts";
+import { settleFaints } from "./engine-faints.ts";
 
 type SpeedOrderQuery = Extract<MechanicsQuery["query"], { kind: "speed_order" }>;
 
@@ -87,7 +88,8 @@ export interface ProbeBattle {
   actions: { runMegaEvo(pokemon: Mon): boolean };
   initEffectState(state: { id: string; target: Mon }): unknown;
   dex: { items: { get(name: string): { id: string } }; moves: { get(id: string): { exists: boolean } }; conditions: { get(id: string): Condition } };
-  faintMessages(): unknown;
+  resolveFaints?(): unknown;
+  faintMessages?(): unknown;
   getRandomTarget(...args: unknown[]): unknown;
   getActionSpeed(action: Queued): void;
   comparePriority(a: Queued, b: Queued): number;
@@ -113,7 +115,7 @@ export function retireCopies(battle: ProbeBattle, query: DeclaredQuery): void {
   for (const [index, combatants] of query.sides.entries()) {
     if (combatants.length === 1) (battle.sides[index]?.pokemon[1] as Mon).faint();
   }
-  battle.faintMessages();
+  settleFaints(battle);
 }
 
 /**

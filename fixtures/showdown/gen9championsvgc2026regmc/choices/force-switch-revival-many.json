@@ -2,7 +2,7 @@
   "id": "force-switch-revival-many",
   "kind": "force-switch-revival-many",
   "purpose": "Revival Blessing used with two or more fainted allies: the engine's reviving request",
-  "seed": "sodium,0000000000000000000000000000000f",
+  "seed": "sodium,00000000000000000000000000000009",
   "teams": {
     "p1": [
       {
@@ -389,19 +389,51 @@
     },
     {
       "player": "p2",
-      "choice": "team 4563"
+      "choice": "team 4123"
     },
     {
       "player": "p1",
-      "choice": "move 2, move 1 2"
+      "choice": "move 2, switch 4"
     },
     {
       "player": "p2",
-      "choice": "move 4 -2, move 1 -1"
+      "choice": "move 4 -2, move 1 1"
     },
     {
       "player": "p2",
-      "choice": "switch 3, pass"
+      "choice": "switch 4, pass"
+    },
+    {
+      "player": "p1",
+      "choice": "move 2, move 2 -1"
+    },
+    {
+      "player": "p2",
+      "choice": "move 4 2, move 2 2"
+    },
+    {
+      "player": "p1",
+      "choice": "pass, switch 3"
+    },
+    {
+      "player": "p2",
+      "choice": "move 1, move 3"
+    },
+    {
+      "player": "p1",
+      "choice": "move 2, move 1"
+    },
+    {
+      "player": "p2",
+      "choice": "switch 4, switch 3"
+    },
+    {
+      "player": "p1",
+      "choice": "move 2, switch 4"
+    },
+    {
+      "player": "p2",
+      "choice": "move 4 1, move 2 1"
     },
     {
       "player": "p1",
@@ -409,71 +441,15 @@
     },
     {
       "player": "p2",
-      "choice": "move 4, move 1 1"
+      "choice": "move 4 2, move 1 2"
     },
     {
       "player": "p1",
-      "choice": "move 2, switch 4"
+      "choice": "move 2, move 2 1"
     },
     {
       "player": "p2",
-      "choice": "move 4, move 3"
-    },
-    {
-      "player": "p1",
-      "choice": "move 2, move 1 -1"
-    },
-    {
-      "player": "p2",
-      "choice": "move 4, switch 4"
-    },
-    {
-      "player": "p1",
-      "choice": "move 2, move 4 1"
-    },
-    {
-      "player": "p2",
-      "choice": "move 4, move 1"
-    },
-    {
-      "player": "p1",
-      "choice": "pass, switch 3"
-    },
-    {
-      "player": "p2",
-      "choice": "move 4, move 2 2"
-    },
-    {
-      "player": "p1",
-      "choice": "move 2, move 4 1"
-    },
-    {
-      "player": "p2",
-      "choice": "move 4, switch 3"
-    },
-    {
-      "player": "p1",
-      "choice": "move 2, move 2 2"
-    },
-    {
-      "player": "p2",
-      "choice": "move 4, move 2 2"
-    },
-    {
-      "player": "p1",
-      "choice": "move 2, switch 4"
-    },
-    {
-      "player": "p2",
-      "choice": "move 4, move 1 2"
-    },
-    {
-      "player": "p1",
-      "choice": "move 4 2, move 2 2"
-    },
-    {
-      "player": "p2",
-      "choice": "pass, switch 3"
+      "choice": "switch 4, pass"
     },
     {
       "player": "p1",
@@ -481,20 +457,28 @@
     },
     {
       "player": "p2",
-      "choice": "move 4, move 4 2"
+      "choice": "move 4 -2, move 2 2"
     },
     {
       "player": "p1",
-      "choice": "move 1, move 2 -1"
+      "choice": "move 1, move 4 -1"
+    },
+    {
+      "player": "p2",
+      "choice": "move 2 1, move 1 1"
+    },
+    {
+      "player": "p1",
+      "choice": "move 1, move 2 1"
     }
   ],
   "provenance": "synthetic: Areneon choice corpus, seeded search over synthetic CC0 teams",
   "hidden_state": "`legal` and `error` of a pending candidate are hidden information: evaluation only, never a policy input",
   "manifest": {
-    "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+    "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
     "format_id": "gen9championsvgc2026regmc",
     "regulation": "M-C",
-    "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
+    "ruleset_hash": "3836af7837e7559f43823fa2f3f53c59bc9972699353647af7c982e73f477b63",
     "format_rules_hash": "549cd2aa97324be093c567324676d46a5eff19d6b0c9d8491c483dab746d5dcc"
   },
   "format_rules": {
@@ -507,7 +491,7 @@
     ]
   },
   "phase": "forceSwitch",
-  "request_hash": "4ed65205e6a1ee717f7db0e71f3edefb80b0b53734efcb36a39b1f12f16717be",
+  "request_hash": "bc80c81babe786206796a910ad9bb8cc5757dfd7905a2d0ef32057e78b07fa29",
   "candidates": [
     {
       "choice": "switch 3, pass",

@@ -1,55 +1,55 @@
 {
   "schema_version": 1,
-  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
   "format_id": "gen9championsvgc2026regmc",
   "sources": [
     {
       "path": "data/abilities.ts",
-      "sha256": "53d8558979e337c675907b76b5375185b28a0877f770d7456025b94535e1064d"
+      "sha256": "f254a559224412c9a46fccb6ee4d18afe31ead87245e8a474552b23a982bf0c3"
     },
     {
       "path": "data/conditions.ts",
-      "sha256": "015909443db5138b7981b1a28c69fe1ec346bda0bf0f06b24b4cd4d024babb14"
+      "sha256": "58dbc48efbf3630e74a4ddb0aef19ab3128e1644fed893e7d6885328cb235e85"
     },
     {
       "path": "data/items.ts",
-      "sha256": "5f2c11b38e7b78708357812cbfb0feca7df7c6a7f4de298c07ed20d77b694116"
+      "sha256": "2e723c4972af88b555e30308e63b3ff2db405ff58cbc57e60490ef7afa6bae03"
     },
     {
       "path": "data/mods/champions/abilities.ts",
-      "sha256": "5c10f24808e26605d2a104139cd25ae76cb9ba12c3cd5331e29cb70659b37bb0"
+      "sha256": "938220f1903ff295f02759a29ae007abad71216c5a37f5e950681cea9e36873f"
     },
     {
       "path": "data/mods/champions/conditions.ts",
-      "sha256": "851507309dde0b58807e33b17d8ce7e607dad70893546f67bad294ad70249005"
+      "sha256": "42f814656a23a386398fc66f20915f9d4df1dd9f23c5ad0071dc50a799faa738"
     },
     {
       "path": "data/mods/champions/items.ts",
-      "sha256": "b39dafa66d136ebb1a8576367ced2c9f4519aa1c17d5d65c59b368ac15d7de77"
+      "sha256": "6ef65fb0c302465dd9e72036b0d3db2440bf6f572944e0e77c017999fa92b769"
     },
     {
       "path": "data/mods/champions/moves.ts",
-      "sha256": "7830b5386ef0aad255ec8d02f9f2d35c1b89a5ecbb44c7ecb000892127b55e19"
+      "sha256": "714ecbf5dd6f029b286dd944c5f6366d40a6f2958d624c737aefba461d6d3cc8"
     },
     {
       "path": "data/moves.ts",
-      "sha256": "8bf68a2f0032ca21fc1de78a5bbcfcf1c5a704991eea912c9c546ff193743837"
+      "sha256": "2f65fb16bc8431e14c6032149ae8790b8926562b44eda6cc47a9feee7a922fa2"
     },
     {
       "path": "sim/battle-actions.ts",
-      "sha256": "4342d03aa909875ce0a4c4f3f54027ae1933b60e22be778409cef992300ecb9d"
+      "sha256": "b9ccc12accdaa1189dcfdd6807c8d4a955756d46f8299ac9b0ab08edb38f7236"
     },
     {
       "path": "sim/battle.ts",
-      "sha256": "eb931b6e705521203793ac01f003d7889759f3e99cf7196506b6056b2dffa951"
+      "sha256": "e64d60e5a89b145644cd47b222e7754228d3347a656e49a7d84c34d52cae9df9"
     },
     {
       "path": "sim/field.ts",
-      "sha256": "3c46a9923736a9a0aaa35791e99d491308c255934553c9d104a0cc2ea453aa79"
+      "sha256": "73ff8950ef5e327b1e79671aa0d34e22bd198dfee01c95a86216e37a97bc5ffd"
     },
     {
       "path": "sim/side.ts",
-      "sha256": "da451fdca4073d60d6e6cf27415b13aeb8c4dd94e691d67656a8bf0498c14ca7"
+      "sha256": "512cd254f609daead5ab836f741531b397cde1a1d46bd1d8dcb6be17063069bd"
     }
   ],
   "side_conditions": [
@@ -88,5 +88,5 @@
     "watersport",
     "wonderroom"
   ],
-  "field_conditions_hash": "fe797772bd3010f9328ee50451b72617923b4f1a907ddd59a20230fe27df20af"
+  "field_conditions_hash": "2432cbe3ba515b28e4ffbfb83c351a5b4862ada202743cb2e6a69c4636746816"
 }

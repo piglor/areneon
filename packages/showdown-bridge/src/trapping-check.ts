@@ -31,6 +31,7 @@ import { startScenario } from "./mechanics-scenario.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
 import type { WBattle, WMon, WSide } from "./world-engine.ts";
 import { toId } from "./world-engine.ts";
+import { settleFaints } from "./engine-faints.ts";
 
 /** Bumped when the check changes how it builds the scenario or reads a flag. */
 export const TRAPPING_CHECK_FORMAT = 1;
@@ -162,7 +163,7 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
       if (mon.species.id !== shown) return null;
     }
     for (const mon of down) mon.faint();
-    if (down.length > 0) battle.faintMessages();
+    if (down.length > 0) settleFaints(battle);
     if (battle.ended) return null;
     battle.endTurn();
     const made = side.activeRequest as { active?: { trapped?: boolean; maybeTrapped?: boolean }[] } | null | undefined;

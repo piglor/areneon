@@ -1,9 +1,9 @@
 {
-  "move_class_table_hash": "3ffd482bcae2912857de8687a60b39023b1ca9085e3e9e0cb656437dab0dc7d0",
-  "engine_data_hash": "ed2e3d2e33d816e59845a65509716090ea916070c941033892a6056a037116fc",
-  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+  "move_class_table_hash": "b5fdbe04eada0e8d05e5f4a11c31ac5bff12dbdb967ae8d8a31186ca059a9d78",
+  "engine_data_hash": "7d6f94a60700a5a74f1d18b8791f3ecdbcc39558413dab5763322ea0eddfb0d2",
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
   "counts": {
-    "status": 180,
+    "status": 183,
     "lowers_target_stat": 41,
     "raises_own_stat": 34,
     "side_condition": 11,
