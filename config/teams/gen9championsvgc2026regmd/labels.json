@@ -54,16 +54,10 @@
           "when": {
             "kind": "has_ability",
             "abilities": [
-              "deltastream",
-              "desolateland",
               "drizzle",
               "drought",
               "electricsurge",
               "grassysurge",
-              "hadronengine",
-              "mistysurge",
-              "orichalcumpulse",
-              "primordialsea",
               "psychicsurge",
               "sandstream",
               "snowwarning"
