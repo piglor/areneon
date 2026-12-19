@@ -62,6 +62,8 @@ jobs:
     timeout-minutes: 120
     strategy:
       fail-fast: true
+      # At most 8 record jobs at once (the 16 shards of the real run play in two waves).
+      max-parallel: 8
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
