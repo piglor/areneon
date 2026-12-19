@@ -1,7 +1,7 @@
 name: md-teams
 
 # Temporary: generates the regmd team artefacts in CI (verdicts, fixtures-v1, train-md-v1) and uploads the changed files.
-# Removed before the pull request is final. (Run 3: a Mega stone held by two roster formes shows as the one the validator picks.)
+# Removed before the pull request is final. (Run 4: gate P4 evaluated against the uniform pilot, with --publish.)
 run-name: md teams @ ${{ github.ref_name }}
 
 on:
@@ -50,7 +50,10 @@ jobs:
           sed -i 's/^          //' "$RUNNER_TEMP/verdicts.ts"
           run verdicts node "$RUNNER_TEMP/verdicts.ts"
           run fixtures-v1 node packages/team-dataset/scripts/fixtures.ts write --full
-          run train-md-v1 node packages/team-dataset/scripts/generate.ts generate --config config/teams/$F/generator.mixture-r.a2eddd7d.json --labels config/teams/$F/labels.json --format $F --out "$RUNNER_TEMP/train-md-v1" --dataset-id train-md-v1 --generation-key db3a650f6bc09a7f0956fe99196ead9266a4914a78a2e07811ae9f417c0de4e8 --assignment-key 2ee96d3d46e76b1bc4421b79a5f57661ae773223a5a593d1ace67dd906156a14 --dev 200 --validation 200 --training 20000
+          run pilot-uniform node packages/team-dataset/scripts/generate.ts pilot --config config/teams/$F/generator.mixture-r.a2eddd7d.json --labels config/teams/$F/labels.json --format $F --out "$RUNNER_TEMP/uniform-pilot.json" --generation-key db3a650f6bc09a7f0956fe99196ead9266a4914a78a2e07811ae9f417c0de4e8 --without-proposal
+          run train-md-v1 node packages/team-dataset/scripts/generate.ts generate --config config/teams/$F/generator.mixture-r.a2eddd7d.json --labels config/teams/$F/labels.json --format $F --out "$RUNNER_TEMP/train-md-v1" --dataset-id train-md-v1 --generation-key db3a650f6bc09a7f0956fe99196ead9266a4914a78a2e07811ae9f417c0de4e8 --assignment-key 2ee96d3d46e76b1bc4421b79a5f57661ae773223a5a593d1ace67dd906156a14 --dev 200 --validation 200 --training 20000 --uniform-pilot "$RUNNER_TEMP/uniform-pilot.json" --publish
+          cp "$RUNNER_TEMP/train-md-v1/coverage.json" "$RUNNER_TEMP/logs/train-md-v1.coverage.json" 2>/dev/null || true
+          cp "$RUNNER_TEMP/uniform-pilot.json" "$RUNNER_TEMP/logs/uniform-pilot.json" 2>/dev/null || true
           run train-md-v1-hash node packages/team-dataset/scripts/dataset-hash.ts --dir "$RUNNER_TEMP/train-md-v1" --format $F
           cp "$RUNNER_TEMP/active.json" config/regulation/active.json
           ls -la "$RUNNER_TEMP/train-md-v1" > "$RUNNER_TEMP/logs/train-md-v1.ls" 2>&1 || true
