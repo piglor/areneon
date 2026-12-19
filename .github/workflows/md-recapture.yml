@@ -6,6 +6,10 @@ name: md-recapture
 run-name: md recapture @ ${{ github.ref_name }}
 
 on:
+  # A dispatch finds a workflow only once it is on main, so a push that changes this file on the pin branch runs it.
+  push:
+    branches: [1742-md-pins]
+    paths: [.github/workflows/md-recapture.yml]
   workflow_dispatch:
 
 permissions:
