@@ -16,6 +16,7 @@ import { resolveFormat } from "../src/formats.ts";
 import { featureSetup } from "../src/league-generation.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
@@ -144,7 +145,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "areneon-population-features-"));
-    const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as TinyConfig;
+    const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as TinyConfig;
     const sample = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/population.json"), "utf8")) as { population: PopulationBlock };
     const population = sample.population;
     population.members = 2;

@@ -25,12 +25,13 @@ import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import type { PublicMon } from "@areneon/public-state";
 import { mutated } from "./damage-aware-invariance-support.ts";
 import { toId } from "./damage-aware-support.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 // The post-game pass is a no-op here: every rows file this test finds was left by the game itself.
 vi.mock("../src/feature-recompute.ts", async (original) => ({ ...(await original<typeof import("../src/feature-recompute.ts")>()), writeFeatureRows: () => Promise.resolve(0) }));
 
 const engine: Engine = loadEngine();
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown>; model: { encoder: { options?: unknown } } };
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown>; model: { encoder: { options?: unknown } } };
 const POLICY = `policy:${"c".repeat(64)}`;
 const ROUTED = `policy:${"d".repeat(64)}`;
 const SET = "probe-damage/1";

@@ -22,6 +22,7 @@ import { loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixt
 import { datasetValidationPool } from "../src/progress-pool.ts";
 import { engine, FORMAT } from "./support.ts";
 import { DATA, DATA2, PYTHON, ROOT, SOURCE, describeProgress, env, gen, json, loop, tree } from "./support/progress-run.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 describeProgress("the progress evaluation with the preview solver, a second dataset, other runs and extra modes, tiny and on CPU", (fx, progress) => {
   it("evaluates the pair with the Team Preview solver (ADR-029 section 8): both sides' counts, the control, byte-identical on rerun, refusals", () => {
@@ -91,7 +92,7 @@ describeProgress("the progress evaluation with the preview solver, a second data
 
   it("plays another run's frozen pair with the real workers: one worker per run, both seats, the other run untouched", () => {
     const otherDir = join(fx.dir, "other-run");
-    const tiny = json<{ seeds: Record<string, unknown> }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json");
+    const tiny = activeFormatSample(json<{ seeds: Record<string, unknown> }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"));
     const otherConfig = join(fx.dir, "other-config.json");
     writeFileSync(otherConfig, JSON.stringify({ ...tiny, seeds: { ...tiny.seeds, run_key: "other-run", init_preview: 21, init_battle: 22 }, team_dataset: { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) } }));
     loop("run", "--config", otherConfig, "--run-dir", otherDir, "--engine-data", DATA, "--generations", "1", "--node", process.execPath, "--worker-python", PYTHON);
@@ -124,7 +125,7 @@ describeProgress("the progress evaluation with the preview solver, a second data
 
   it("plays a run made for the version 2 engine-data table against a version 1 run with --versus-engine-data, byte-identical on rerun, refused without it (#1306)", () => {
     const otherDir = join(fx.dir, "v2-run");
-    const tiny = json<{ seeds: Record<string, unknown>; model: { encoder: object } }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json");
+    const tiny = activeFormatSample(json<{ seeds: Record<string, unknown>; model: { encoder: object } }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"));
     const otherConfig = join(fx.dir, "v2-config.json");
     const model = { ...tiny.model, encoder: { ...tiny.model.encoder, options: { exact_volatiles: true } } };
     writeFileSync(otherConfig, JSON.stringify({ ...tiny, model, seeds: { ...tiny.seeds, run_key: "v2-table-run", init_preview: 31, init_battle: 32 }, team_dataset: { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) } }));
@@ -159,7 +160,7 @@ describeProgress("the progress evaluation with the preview solver, a second data
   it("plays extra modes with the real workers (--modes): head to head in the mode on both sides, byte-identical on rerun, today's bytes without the flag (#1044)", () => {
     const otherDir = join(fx.dir, "other-run");
     if (!existsSync(otherDir)) {
-      const tiny = json<{ seeds: Record<string, unknown> }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json");
+      const tiny = activeFormatSample(json<{ seeds: Record<string, unknown> }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"));
       const otherConfig = join(fx.dir, "other-config.json");
       writeFileSync(otherConfig, JSON.stringify({ ...tiny, seeds: { ...tiny.seeds, run_key: "other-run", init_preview: 21, init_battle: 22 }, team_dataset: { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) } }));
       loop("run", "--config", otherConfig, "--run-dir", otherDir, "--engine-data", DATA, "--generations", "1", "--node", process.execPath, "--worker-python", PYTHON);

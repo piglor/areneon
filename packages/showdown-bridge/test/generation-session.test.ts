@@ -17,6 +17,7 @@ import { trainingTeamPool } from "../src/league-generation.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { SERVED_WEIGHTS_FILE, servedWeights } from "../src/served-weights.ts";
 import { writeCheckpoint } from "./checkpoint-store.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const FAKE = fileURLToPath(new URL("./fake-policy-worker.ts", import.meta.url));
 const SHARD = fileURLToPath(new URL("./session-shard-script.ts", import.meta.url));
@@ -33,7 +34,7 @@ beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "areneon-session-"));
   A = writeCheckpoint(dir, "A");
   B = writeCheckpoint(dir, "B");
-  const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown>; seeds: Record<string, unknown> };
+  const raw = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown>; seeds: Record<string, unknown> };
   raw.seeds.run_key = "session-test";
   raw.generation.games = 4;
   raw.generation.baseline_games = [];

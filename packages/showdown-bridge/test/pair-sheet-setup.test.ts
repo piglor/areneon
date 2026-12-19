@@ -7,9 +7,10 @@ import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine, readTrainingRunConfig } from "../src/index.ts";
 import { frozenPairClient, pairSheetSetup, UsageError } from "../src/progress-cli.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const engine = loadEngine();
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } } };
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { model: { encoder: { options?: unknown } } };
 const named = (hash: string) => {
   const raw = structuredClone(tiny);
   raw.model.encoder.options = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hash } };

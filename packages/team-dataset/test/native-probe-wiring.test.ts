@@ -18,13 +18,14 @@ import { readFeatureRows } from "../../showdown-bridge/src/feature-recompute.ts"
 import { episodeFeatureRows } from "../../showdown-bridge/src/training-loader.ts";
 import { defaultProbeBackend, probeStatsLine } from "../src/native-run.ts";
 import { nativeProbeRoute, type NativeProbeRoute, readProbeLedger } from "../src/native-probe-route.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 // The post-game pass is a no-op here: every rows file this test finds was left by the game itself.
 vi.mock("../../showdown-bridge/src/feature-recompute.ts", async (original) => ({ ...(await original<typeof import("../../showdown-bridge/src/feature-recompute.ts")>()), writeFeatureRows: () => Promise.resolve(0) }));
 
 const engine: Engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
-const tiny = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown>; model: { encoder: { options?: unknown } } };
+const tiny = activeFormatSample(JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown>; model: { encoder: { options?: unknown } } };
 const POLICY = `policy:${"c".repeat(64)}`;
 const SET = "probe-damage/1";
 const PROBE = process.env.ARENEON_NINJASK_PROBE;

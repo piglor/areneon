@@ -22,13 +22,14 @@ import { datasetTeamPool } from "../src/loop-pool.ts";
 import { datasetValidationPool } from "../src/progress-pool.ts";
 import { runCli } from "../src/command.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
 const inputs = loadFixtureInputs(engine, FORMAT);
 const scratch = mkdtempSync(join(tmpdir(), "evaluation-only-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 
 describe("the Binner's near-reference check", () => {
   const draw = (hash: string, stratum = 0) => ({ status: "accepted", k: 0, canonical_team_hash: hash, team_hash: hash, paste: hash, labels: [], cell: stratum }) as never;

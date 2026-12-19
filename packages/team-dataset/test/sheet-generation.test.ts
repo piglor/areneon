@@ -27,8 +27,9 @@ import { trainingTeamPool } from "../../showdown-bridge/src/league-generation.ts
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { engine } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } } };
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { model: { encoder: { options?: unknown } } };
 const POLICY = `policy:${"a".repeat(64)}`;
 const factory = (context: Parameters<typeof createBeliefFeatures>[0]) => createBeliefFeatures(context);
 

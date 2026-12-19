@@ -34,10 +34,11 @@ import { type FeatureConfigs, featureSetHash, featureSetIdentity } from "../../s
 import { config as baselineConfig, mechanics, snapshot as featureSnapshot, vocabulary as featureVocabulary } from "../../showdown-bridge/test/damage-aware-support.ts";
 import { StandInWorker } from "./search-actor-support.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = new URL("../../..", import.meta.url).pathname;
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 const config = readTrainingRunConfig({ ...tiny, generation: { ...(tiny.generation as object), max_turns: 2 }, team_dataset: { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) } });
 const pool = datasetValidationPool(engine, config);
 const checkpoints = { preview: "1".repeat(64), battle: "2".repeat(64) };

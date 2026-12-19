@@ -35,6 +35,7 @@ import { type BeliefWorldsFiles, beliefWorldsFactory, beliefWorldsFiles, createB
 import { DATASETS_DIR } from "../src/fixtures.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const vocabulary = goldenTeamVocabulary();
@@ -281,7 +282,7 @@ describe("determinism", () => {
 describe("damage-aware@v2 as a training opponent", () => {
   it("is played by the composition root's factory and recorded under its own policy id and identity", async () => {
     const dir = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-    const raw = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+    const raw = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
     (raw.generation as Record<string, unknown>).excluded_abilities = [];
     raw.team_dataset = { path: dir, dataset_hash: verifiedDatasetHash(engine, dir, FORMAT) };
     (raw.generation as Record<string, unknown>).games = 1;

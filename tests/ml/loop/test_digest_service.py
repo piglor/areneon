@@ -14,6 +14,7 @@ import pytest
 from areneon_ml.loop import digest_service
 from areneon_ml.loop.digest_service import DigestRefused, DigestService
 from areneon_ml.model.query_digest import query_digest
+from areneon_ml.regulation import active_format_sample
 
 from tests.ml.model.support import FORMAT_DIR, encoder, sample
 
@@ -179,11 +180,13 @@ def test_serve_ends_on_a_frame_it_cannot_read(line: str) -> None:
 
 def test_main_builds_the_encoder_of_the_run_config(tmp_path: Path) -> None:
     config = tmp_path / "config.json"
-    raw = json.loads(
-        (
-            Path(__file__).resolve().parents[3]
-            / "fixtures/contracts/v1/training-run-config/valid/tiny.json"
-        ).read_text()
+    raw = active_format_sample(
+        json.loads(
+            (
+                Path(__file__).resolve().parents[3]
+                / "fixtures/contracts/v1/training-run-config/valid/tiny.json"
+            ).read_text()
+        )
     )
     config.write_text(json.dumps(raw))
     out = io.StringIO()

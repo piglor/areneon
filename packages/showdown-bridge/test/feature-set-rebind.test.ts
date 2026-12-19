@@ -18,9 +18,10 @@ import { ALLOWED_DIFFERING_FIELDS, approvedFeatureSetRebind, FeatureSetRebindErr
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig, type TrainingRunConfig } from "../src/training-run-config.ts";
 import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const engine = loadEngine();
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 const OLD = "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512";
 const withSet = (hash: string): TrainingRunConfig => {
   const raw = structuredClone(tiny) as { model: { encoder: { options?: unknown } } };
