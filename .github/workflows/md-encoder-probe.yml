@@ -27,6 +27,32 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked
+      - name: regenerate the digest fixtures
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/regen.py" <<'PY'
+          import json
+          from pathlib import Path
+          from areneon_ml.model.query_digest import query_digest
+          from tests.ml.model.support import encoder
+          from tests.ml.loop.test_digest_service_stream import stream
+          root = Path("fixtures/native-loop")
+          queries = json.loads((root / "audit-queries.json").read_text())
+          for item in queries["queries"]:
+              item["digest"] = query_digest(encoder().encode(item["query"]))
+          (root / "audit-queries.json").write_text(json.dumps(queries, indent=1) + "\n")
+          streams = json.loads((root / "audit-stream-digests.json").read_text())
+          streams["digests"] = {n: [query_digest(encoder().encode(q)) for q in qs] for n, qs in stream().items()}
+          (root / "audit-stream-digests.json").write_text(json.dumps(streams, indent=1) + "\n")
+          PY
+          PYTHONPATH=. uv run python "$RUNNER_TEMP/regen.py"
+          git diff --stat
+          git diff --stat | tail -1
+          tar -czf "$RUNNER_TEMP/changed.tgz" fixtures/native-loop
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: md-encoder-probe
+          path: ${{ runner.temp }}/changed.tgz
       - name: pins
         shell: bash
         run: |

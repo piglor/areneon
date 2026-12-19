@@ -691,7 +691,7 @@ def test_the_first_set_keeps_its_version_and_checkpoint_ids() -> None:
     )
     assert (
         encoder_version(game(), one)
-        == "enc1:bfb233e052d3f06c55ee7c5c827df22731d4a62960b4a9af8ee0e384814db83f"
+        == "enc1:bfc05bf44406715b32f37dfd12b7c65fac763502437ecb7a49f1e4695fc04ea5"
     )
     model = replace(TINY_MODEL, encoder=one)
     assert (

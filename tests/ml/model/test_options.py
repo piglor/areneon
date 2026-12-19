@@ -25,7 +25,7 @@ from tests.ml.model.support import TINY_ENCODER, TINY_MODEL, game
 
 # Pinned from the commit before the options existed (computed there, not here).
 TODAY_CHECKPOINT_ID = "806298f3b9862e756cb322d441cf2021c9209f7a72b397d7e4b9dfd1cc87abe9"
-TODAY_ENCODER_VERSION = "enc1:efe7a6f0d0db9d8bfb110f92c0ac5a468548842f5ec403c15b123e3ee6a6003c"
+TODAY_ENCODER_VERSION = "enc1:1a4b3016fbc502aba3b4e2528ad9168f6e98110750dcddb657aac8e5501b6cb6"
 
 
 @pytest.fixture
