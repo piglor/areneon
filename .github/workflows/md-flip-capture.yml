@@ -36,25 +36,21 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked
-      - name: batch 18 (each script logged, none stops the run)
+      - name: batch 19 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
-          run gaps-doc node packages/showdown-bridge/scripts/gaps-doc.ts
-          run native-legality node packages/showdown-bridge/scripts/native-legality-gate.ts
           ARENEON_PRINT_DIVERGENCES=1 run calc-print pnpm exec vitest run packages/showdown-bridge/test/mechanics-differential.test.ts --coverage.enabled=false
           cat > "$RUNNER_TEMP/divergences.py" <<'PY'
           import json, os, re, sys
           from pathlib import Path
 
-          log = (Path(os.environ["RUNNER_TEMP"]) / "logs" / "calc-print.log").read_text()
+          log = re.sub(r"\x1b\[[0-9;]*m", "", (Path(os.environ["RUNNER_TEMP"]) / "logs" / "calc-print.log").read_text())
           found = None
-          for m in re.finditer(r"^\[\n(?:.*\n)*?^\]$", log, re.M):
-              try:
-                  found = json.loads(m.group(0))
-              except ValueError:
-                  continue
+          m = re.search(r"^\[\n.*?^\]$", log, re.S | re.M)
+          if m:
+              found = json.loads(m.group(0))
           if found is None:
               sys.exit("no printed divergences")
           path = Path("fixtures/mechanics/gen9championsvgc2026regmd/calc-divergences.json")
