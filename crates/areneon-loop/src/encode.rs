@@ -56,6 +56,9 @@ use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
 
 const REQUEST: &str = "|request|";
+/// Why a configuration with `opponent_sheet` is refused when the row encoder is built.
+const SHEET_NOT_SERVED: &str =
+    "encoder option opponent_sheet is refused for native-wave runs (ADR-032 section 7)";
 
 /// Why a seat's request could not become a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -400,6 +403,10 @@ impl RowEncoder {
     ) -> Result<Self, EncodeError> {
         if let Some(set) = &config.options.candidate_features {
             return Err(EncodeError::Features(set.id.name()));
+        }
+        // The encoder reads an `opponent_sheet` block, but no seat of the native wave builds one yet.
+        if config.options.opponent_sheet.is_some() {
+            return Err(EncodeError::Options(SHEET_NOT_SERVED.to_owned()));
         }
         let shared = statics(root, config)?;
         Ok(Self {
@@ -1107,6 +1114,7 @@ impl SeatRows {
             features_sent: false,
             features: None,
             sheet_sent: false,
+            sheet: None,
             value_only: false,
             history: self.reducer.history(),
         };
