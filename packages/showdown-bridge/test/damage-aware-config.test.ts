@@ -31,7 +31,7 @@ const edited = (change: (copy: DamageAwareConfig) => void): DamageAwareConfig =>
 
 describe("the committed config", () => {
   it("holds the v1 to v5 records in config/baselines, reads against the vocabulary and equals the corpus sample", () => {
-    expect(readdirSync(DAMAGE_AWARE_CONFIG_DIR)).toEqual(["damage-aware.v1.json", "damage-aware.v2.a2eddd7d.json", "damage-aware.v2.json", "damage-aware.v3.json", "damage-aware.v4.json", "damage-aware.v5.json", "damage-aware.v6.json", "damage-aware.v7.json"]);
+    expect(readdirSync(DAMAGE_AWARE_CONFIG_DIR)).toEqual(["damage-aware.v1.a2eddd7d.json", "damage-aware.v1.json", "damage-aware.v2.27c735b6.json", "damage-aware.v2.a2eddd7d.json", "damage-aware.v2.json", "damage-aware.v3.a2eddd7d.json", "damage-aware.v3.json", "damage-aware.v4.a2eddd7d.json", "damage-aware.v4.json", "damage-aware.v5.a2eddd7d.json", "damage-aware.v5.json", "damage-aware.v6.a2eddd7d.json", "damage-aware.v6.json", "damage-aware.v7.a2eddd7d.json", "damage-aware.v7.json"]);
     expect(config).toEqual(sample("valid", "v1"));
   });
 
