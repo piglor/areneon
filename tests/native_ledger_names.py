@@ -8,7 +8,7 @@ ledgers are rebuilt at the new pins; the files of the pins before stay beside th
 
 from __future__ import annotations
 
-NATIVE_LEDGER_SUFFIX = "a2eddd7d-d6b6f660"
+NATIVE_LEDGER_SUFFIX = "a2eddd7d-e6f9c2ba"
 
 _FILES = {
     "probe-ledger": ("native-probe.admission", "jsonl"),

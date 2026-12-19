@@ -27,7 +27,7 @@ env:
   PYTHON_SHARDS: "8"
   TS_SHARDS: "12"
   # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line (packages/showdown-bridge/test/native-ledger-names.test.ts holds it to the pins).
-  NATIVE_LEDGER_SUFFIX: a2eddd7d-d6b6f660
+  NATIVE_LEDGER_SUFFIX: a2eddd7d-e6f9c2ba
 
 jobs:
   # Trunk Dynamic CI records a verdict per job for each pull request and Trunk merge-queue test pull request. It starts
