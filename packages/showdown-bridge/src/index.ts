@@ -266,6 +266,7 @@ export {
   readTeamGeneratorConfig,
   readTeamLabelSet,
   readTeamRecord,
+  readTeamRecordSets,
   readTeamSnapshotManifest,
   recordHash,
   shardLogicalHash,
@@ -908,3 +909,5 @@ export { ActiveSampleError, activeFormatSample, FORMAT_BOUND_KEYS } from "./acti
 export { loadSampleEngine } from "./sample-engine.ts";
 export { SAMPLE_FORMAT } from "./sample-inputs.ts";
 export { loadUnsupportedSet, readUnsupportedSet, restrictVocabulary, UNSUPPORTED_SET_FILE, UnsupportedSetError, type UnsupportedSet } from "./unsupported-set.ts";
+// Start-up phase marks of a process, read back by the M-C window's launcher (`team-dataset/src/throughput/startup.ts`).
+export { PHASE_LOG_ENV, phased, recordPhase, recordStarted } from "./phase-log.ts";

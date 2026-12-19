@@ -2,15 +2,16 @@
 states them.
 
 The native encoder reads the option-less configuration and, since steps A3c and A3d, the options
-``candidate_matchup``, ``candidate_target``, ``recent_history`` and ``history_facts``, and since
-step A6 ``candidate_features`` with ``probe-outcome/1`` and, since step A5b, with ``probe-damage/1``
-and ``/2``. Every other option set is refused when the
-encoder is built, never when a query is read, with a
+``candidate_matchup``, ``candidate_target``, ``recent_history`` and ``history_facts``, the
+``opponent_sheet`` columns (step B1), and since step A6 ``candidate_features`` with
+``probe-outcome/1`` and, since step A5b, with ``probe-damage/1`` and ``/2``. Every other option set
+is refused when the encoder is built, never when a query is read, with a
 ``BadConfig`` record ``{"class", "message"}`` that Rust and this module give the same. The reasons:
 
-* ADR-032 section 7's predicate refuses ``opponent_sheet`` and the ``probe-damage-belief/1`` feature
-  set for ``native-wave`` runs, and the plan of record refuses ``probe-damage/3`` (it needs the
-  belief's threats); none is ported;
+* ADR-032 section 7's predicate refuses the ``probe-damage-belief/1`` feature set for
+  ``native-wave`` runs, and the plan of record refuses ``probe-damage/3`` (it needs the belief's
+  threats); neither is ported (the run-level predicate refuses ``opponent_sheet`` until the sheet
+  blocks are built natively too);
 * every other option (``exact_volatiles``) changes the layout, and its columns arrive in a later
   slice: it is refused as not ported yet. The first refused option by name decides the message; a
   ported option never refuses.
@@ -38,13 +39,18 @@ from areneon_ml.model.options import (
 HASH = "c0ba6961" + "0" * 56
 OTHER_HASH = "5" * 64
 NOT_PORTED = "encoder option {} is not ported by the native encoder yet"
-SHEET_REFUSED = "encoder option opponent_sheet is refused for native-wave runs (ADR-032 section 7)"
 BELIEF_REFUSED = (
     "feature set probe-damage-belief/1 is refused for native-wave runs (ADR-032 section 7)"
 )
 NOT_SERVED = "feature set probe-damage/3 is not served natively"
-# The options whose columns the native encoder writes (steps A3c and A3d).
-PORTED = ("candidate_matchup", "candidate_target", "history_facts", "recent_history")
+# The options whose columns the native encoder writes (steps A3c and A3d, and opponent_sheet).
+PORTED = (
+    "candidate_matchup",
+    "candidate_target",
+    "history_facts",
+    "opponent_sheet",
+    "recent_history",
+)
 # The feature sets ``candidate_features`` may name (steps A5b and A6).
 PORTED_FEATURE_SETS = ("probe-damage/1", "probe-damage/2", "probe-outcome/1")
 OUTSIDE = "an option value outside the native subset"
@@ -91,6 +97,40 @@ OPTION_SETS: tuple[tuple[str, Any], ...] = (
             "history_facts": True,
             "recent_history": True,
             **_features("probe-damage/2"),
+        },
+    ),
+    (
+        "lineage-combination-damage-2-sheet",
+        {
+            "candidate_matchup": True,
+            "candidate_target": True,
+            "history_facts": True,
+            "recent_history": True,
+            **_features("probe-damage/2"),
+            "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": HASH},
+        },
+    ),
+    (
+        "lineage-combination-sheet",
+        {
+            "candidate_matchup": True,
+            "history_facts": True,
+            "recent_history": True,
+            "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": HASH},
+        },
+    ),
+    (
+        "sheet-with-the-outcome-set",
+        {
+            **_features("probe-outcome/1"),
+            "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": HASH},
+        },
+    ),
+    (
+        "sheet-with-a-refused-option",
+        {
+            "exact_volatiles": True,
+            "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": HASH},
         },
     ),
     (
@@ -215,8 +255,6 @@ def native_refusal(options: Options) -> str | None:
     """Why the native encoder refuses ``options``, or None. The first refused option by name
     decides; a ported option never refuses."""
     for name, _ in options:
-        if name == OPPONENT_SHEET:
-            return SHEET_REFUSED
         if name == CANDIDATE_FEATURES:
             named = feature_set(options)
             assert named is not None

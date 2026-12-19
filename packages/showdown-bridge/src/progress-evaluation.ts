@@ -19,6 +19,8 @@ import { readerSha256 } from "@areneon/public-state";
 import { enumerateCandidates } from "./choices.ts";
 import { type Json, jcs } from "./canonical-json.ts";
 import { createSheetBuilder, type SheetBuilder, type SheetSetup } from "./belief-features.ts";
+import { oracleSeatSheet } from "./oracle-sheet.ts";
+import { type ClosedSheetSource, createRevealedOnlyBuilder, type SheetSource, sheetSourceOf } from "./sheet-sources.ts";
 import type { FeatureConfigs } from "./candidate-features.ts";
 import { type SheetCounts, sumSheetCounts } from "./sheet-counts.ts";
 import { type DamageAwareActor, damageAwareActor } from "./damage-aware-actor.ts";
@@ -36,7 +38,7 @@ import { type PolicyClient } from "./policy-worker.ts";
 import { type ActorFeatures, policyGame, type PolicySeat } from "./policy-actor.ts";
 import { type ExtraPlay, matchSuffix } from "./progress-modes.ts";
 import { PROGRESS_PAIRING, PROGRESS_SEED_DERIVATION, progressGameStreams, progressPairs } from "./progress-seed.ts";
-import { OPEN_PREFIX, type BaselineCounts, omniscientLogHash, type SearchCounts, type SolveCounts, sumSearchCounts, sumSolveCounts, progressRecordHash, sumBaselineCounts, tallyRows, type ProgressEvaluationRecordV2, type ProgressGameRecord, readProgressEvaluationRecordV2, readProgressGameRecord } from "./progress-records.ts";
+import { OPEN_PREFIX, ORACLE_NOTICE, ORACLE_PREFIX, type BaselineCounts, omniscientLogHash, type SearchCounts, type SolveCounts, sumSearchCounts, sumSolveCounts, progressRecordHash, sumBaselineCounts, tallyRows, type ProgressEvaluationRecordV2, type ProgressGameRecord, readProgressEvaluationRecordV2, readProgressGameRecord } from "./progress-records.ts";
 import { randomLegalActor } from "./random-legal.ts";
 import type { Actor, Player } from "./runner.ts";
 import { searchPolicy, type SearchActor, type SearchSetup } from "./search-actor.ts";
@@ -197,10 +199,23 @@ export interface ProgressOptions {
    * the engine's open-sheet variant of the run's closed format (`checkSheetVariants` must pass). Each match against a scripted
    * baseline or another run's pair is played a second time as `open-<match id>` with `team_sheets: open`, on the same pairs, seeds
    * and seats, and the record lists both formats' manifests in `game_manifests`. The closed matches and their bytes are unchanged;
-   * the regimes are never pooled. Refused with the search, solver and ablation candidates, anchors, a previous generation and a
-   * pair that reads `opponent_sheet` (the open block's builder is a later slice). Absent: today's record.
+   * the regimes are never pooled. Refused with the search, solver and ablation candidates, anchors and a previous generation. A
+   * pair that reads `opponent_sheet` is given `engine-sheet/1` blocks in the open matches (the engine's sheet, the belief's share
+   * brought). Absent: today's record.
    */
   open_format?: string;
+  /**
+   * The source of the blocks a pair that reads `opponent_sheet` is given in closed matches (ADR-027 section 5a): `belief` (the
+   * default) or `revealed-only` (what the battle has shown; the worker states that source). Named in each match's `sheet_source`.
+   */
+  closed_sheet_source?: ClosedSheetSource;
+  /**
+   * The E2 oracle-sheet diagnostic (ADR-027 section 7): also plays `oracle-<match id>` closed matches in which the candidate seat's
+   * block holds the TRUE opponent sheet (source `oracle-diagnostic`), built here from the plan's team and never from a channel. Needs a
+   * pair that reads `opponent_sheet` whose worker runs in the diagnostic mode; refused with the search, solver and ablation
+   * candidates. Its games are never Episodes or training data and its matches say they are hidden information, diagnostic only.
+   */
+  oracle_sheet?: true;
   /**
    * The Team Preview ablation (ticket #940): instead of the usual matches, the generation's Battle network plays
    * `random-legal` and `actor-rule` (argmax) with (i) its own learned Preview, (ii) a uniformly random Preview and
@@ -475,7 +490,6 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   if (openFormat !== undefined) {
     if (options.ablation !== undefined || options.search !== undefined || options.preview_solve !== undefined) throw new ProgressError("open-sheet matches are not played with the Preview ablation, the search candidate or the Team Preview solver candidate");
     if (options.previous !== undefined || anchors.length > 0) throw new ProgressError("open-sheet matches are played against the scripted baselines and another run's pair: no anchors and no previous-generation matches");
-    if (options.sheet !== undefined || options.versus?.sheet !== undefined) throw new ProgressError("a pair that reads opponent_sheet is not played in the open format here: its open block is a later slice");
     try {
       checkSheetVariants(engine, config.format_id, openFormat);
     } catch (error) {
@@ -486,6 +500,11 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     openManifest = resolveFormat(engine, openFormat, snapshot).manifest;
   }
   // The solver builds its table inside the Team Preview decision: its games run with at least the config's budget there (the control's too).
+  if (options.oracle_sheet !== undefined) {
+    if (options.sheet === undefined) throw new ProgressError("the oracle-sheet diagnostic needs a pair that reads opponent_sheet");
+    if (options.ablation !== undefined || options.search !== undefined || options.preview_solve !== undefined) throw new ProgressError("the oracle-sheet diagnostic is not played with the Preview ablation, the search candidate or the Team Preview solver candidate");
+  }
+  const closedSource: ClosedSheetSource = options.closed_sheet_source ?? "belief";
   const solveBudgetMs = options.preview_solve === undefined ? undefined : previewSolveBudgetMs(options.preview_solve.setup);
   const gameBudget: LatencyBudget = solveBudgetMs === undefined ? budget : { preview_ms: Math.max(budget.preview_ms, solveBudgetMs), battle_ms: budget.battle_ms };
   const matches: ProgressEvaluationRecordV2["matches"] = [];
@@ -504,7 +523,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     extras?: true;
     budget_ms?: number;
     opponent: (mode: ProgressMode, extra?: ExtraMode) => Match["opponent"];
-    seat: (mode: ProgressMode, game: number, extra?: ExtraMode) => Seat;
+    seat: (mode: ProgressMode, game: number, extra?: ExtraMode, open?: boolean) => Seat;
     policies: (mode: ProgressMode, extra?: ExtraMode) => string;
     begin: () => Promise<void>;
   };
@@ -582,11 +601,17 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   // Rows are built per seat from the seat's own run config; a seat of a pair without the option carries none.
   const ownFeatures: { features?: ActorFeatures } = options.features === undefined ? {} : { features: { configs: options.features } };
   // The sheet builder of a seat, fresh per game; the candidate seat's are kept for the game's counts.
-  const sheetSeat = (setup: SheetSetup | undefined, keep?: SheetBuilder[]): Pick<PolicySeat, "sheet"> => {
+  const sheetSeat = (setup: SheetSetup | undefined, keep?: SheetBuilder[], open = false, source: ClosedSheetSource = "belief"): Pick<PolicySeat, "sheet"> => {
     if (setup === undefined) return {};
-    const builder = createSheetBuilder(setup);
+    const builder = !open && source === "revealed-only" ? createRevealedOnlyBuilder() : createSheetBuilder(setup, open ? "open" : "closed");
     keep?.push(builder);
     return { sheet: { builder } };
+  };
+  // The oracle diagnostic's seat (E2 only): the true opponent team of the plan, never a channel; its counts are kept like any seat's.
+  const oracleSeat = (opponentTeam: readonly PokemonSet[], keep: SheetBuilder[]): Pick<PolicySeat, "sheet"> => {
+    const made = oracleSeatSheet(opponentTeam, (options.sheet as SheetSetup).port.features_hash);
+    keep.push(made.builder);
+    return { sheet: made.sheet };
   };
   // The candidates: the generation's own pair, or the three Previews of the ablation (argmax only, against the baselines).
   type Candidate = { prefix: string; client: PolicyClient & { beginGame?: () => Promise<void> }; policy_ids: Record<ProgressMode, string>; random_preview?: true; candidate_preview?: Match["candidate_preview"]; search?: { identity_hash: string }; solve?: { identity_hash: string } };
@@ -651,7 +676,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
       extras: true,
       opponent: (mode, extra) => ({ kind: "run", run_id: versus.run_id, run_config_hash: versus.run_config_hash, generation: versus.generation, policy_id: versusId(mode, extra), checkpoints: versus.checkpoints, ...(versus.member === undefined ? {} : { member: versus.member }) }),
       // Both sides play the extra mode: the other run's pair samples at the same temperature and threshold.
-      seat: (mode, _game, extra) => ({ seat: { client: versus.client, policy_id: versusId(mode, extra), sampling: mode, ...(extra === undefined ? {} : { play: extra.play }), ...(versus.features === undefined ? {} : { features: { configs: versus.features } }), ...sheetSeat(versus.sheet) } }),
+      seat: (mode, _game, extra, open) => ({ seat: { client: versus.client, policy_id: versusId(mode, extra), sampling: mode, ...(extra === undefined ? {} : { play: extra.play }), ...(versus.features === undefined ? {} : { features: { configs: versus.features } }), ...sheetSeat(versus.sheet, undefined, open === true) } }),
       policies: (mode, extra) => versusId(mode, extra),
       begin: async () => {
         await versus.client.beginGame?.();
@@ -666,10 +691,16 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     // The plain modes, then (against the opponents that take them) each extra mode: a sample with declared play settings.
     const closedRuns: { mode: ProgressMode; extra?: ExtraMode }[] = [...modes.map((mode) => ({ mode })), ...(baseline.extras === true ? extraModes.map((extra) => ({ mode: "sample" as const, extra })) : [])];
     // The open twins (ADR-027 section 5a): the same matches in the open-sheet format, for the opponents that play it as they play the closed one.
-    const runs = [...closedRuns.map((run) => ({ ...run, open: false })), ...(openFormat !== undefined && baseline.extras === true ? closedRuns.map((run) => ({ ...run, open: true })) : [])];
-    for (const { mode, extra, open } of runs) {
+    const plainRuns = closedRuns.filter((run) => run.extra === undefined);
+    const runs = [
+      ...closedRuns.map((run) => ({ ...run, open: false, oracle: false })),
+      ...(openFormat !== undefined && baseline.extras === true ? closedRuns.map((run) => ({ ...run, open: true, oracle: false })) : []),
+      // The E2 diagnostic: the same closed matches again, the candidate seat reading the true opponent sheet.
+      ...(options.oracle_sheet !== undefined ? plainRuns.map((run) => ({ ...run, open: false, oracle: true })) : []),
+    ];
+    for (const { mode, extra, open, oracle } of runs) {
       const formatId = open ? (openFormat as string) : config.format_id;
-      const match_id = `${open ? OPEN_PREFIX : ""}${candidateKind.prefix}${baseline.id}-${mode}${extra === undefined ? "" : matchSuffix(extra.play)}`;
+      const match_id = `${open ? OPEN_PREFIX : ""}${oracle ? ORACLE_PREFIX : ""}${candidateKind.prefix}${baseline.id}-${mode}${extra === undefined ? "" : matchSuffix(extra.play)}`;
       const policy_id = extra?.policy_id ?? candidateKind.policy_ids[mode];
       const opponent_policy = baseline.policies(mode, extra);
       const matchRows: Row[] = [];
@@ -698,10 +729,10 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
             ? solveSeat({ setup: solve.setup, client: candidateKind.client as PolicyClient & Parameters<typeof solveSeat>[0]["client"], policy_id, identity_hash: candidateKind.solve.identity_hash, mode, ...ownFeatures, ...(solve.play === undefined ? {} : { play: solve.play }), onActor: (made) => (solver = made) })
             : candidateKind.search !== undefined && search !== undefined
             ? searchSeat({ setup: search.setup, client: candidateKind.client as PolicyClient & Parameters<typeof searchSeat>[0]["client"], policy_id, identity_hash: candidateKind.search.identity_hash, mode, pair: options.checkpoints, ...ownFeatures, ...(search.play === undefined ? {} : { play: search.play }), onActor: (made) => (searcher = made) })
-            : { client: candidateKind.client, policy_id, sampling: mode, ...(extra === undefined ? {} : { play: extra.play }), ...ownFeatures, ...sheetSeat(options.sheet, candidateBuilders), ...(candidateKind.random_preview === undefined ? {} : { random_preview: true }) };
+            : { client: candidateKind.client, policy_id, sampling: mode, ...(extra === undefined ? {} : { play: extra.play }), ...ownFeatures, ...(oracle ? oracleSeat(teams[rival(candidate)], candidateBuilders) : sheetSeat(options.sheet, candidateBuilders, open, closedSource)), ...(candidateKind.random_preview === undefined ? {} : { random_preview: true }) };
         await candidateKind.client.beginGame?.();
         await baseline.begin();
-        const opposing = baseline.seat(mode, pair, extra);
+        const opposing = baseline.seat(mode, pair, extra, open);
         const played = await policyGame({
           engine,
           formatId,
@@ -769,8 +800,9 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
       rowsByMatch.set(match_id, matchRows);
       wall_ms[match_id] = Math.round(clock() - started);
       game_ms[match_id] = { mean: Math.round(gameMs.reduce((a, b) => a + b, 0) / gameMs.length), max: Math.round(Math.max(...gameMs)) };
-      const summary = summarise(match_id, policy_id, baseline.opponent(mode, extra), mode, matchRows, hashes, config.generation.max_turns, candidateKind.candidate_preview, reports, candidateKind.search === undefined ? undefined : { identity_hash: candidateKind.search.identity_hash, searches, controls }, extra?.play, sheets, candidateKind.solve === undefined ? undefined : { identity_hash: candidateKind.solve.identity_hash, solves, controls: solveControls });
-      matches.push(open ? { ...summary, team_sheets: "open" } : summary);
+      const sourced: { source: SheetSource; oracle: boolean } | undefined = options.sheet === undefined || sheets.length === 0 ? undefined : { source: oracle ? { kind: "oracle-diagnostic", hash: options.sheet.port.features_hash } : sheetSourceOf(open ? "open" : "closed", closedSource, options.sheet.port.features_hash), oracle };
+      const summary = summarise(match_id, policy_id, baseline.opponent(mode, extra), mode, matchRows, hashes, config.generation.max_turns, candidateKind.candidate_preview, reports, candidateKind.search === undefined ? undefined : { identity_hash: candidateKind.search.identity_hash, searches, controls }, extra?.play, sheets, sourced, candidateKind.solve === undefined ? undefined : { identity_hash: candidateKind.solve.identity_hash, solves, controls: solveControls });
+      matches.push({ ...summary, ...(open ? { team_sheets: "open" as const } : {}) });
     }
     }
   }
@@ -811,7 +843,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   return { record, game_records: stored, wall_ms, game_ms };
 }
 
-function summarise(match_id: string, policy_id: string, opponent: Match["opponent"], mode: ProgressMode, rows: readonly Row[], hashes: string[], maxTurns: number, candidate_preview: Match["candidate_preview"] | undefined, reports: readonly BaselineReport[], search?: { identity_hash: string; searches: readonly SearchCounts[]; controls: readonly SearchCounts[] }, play?: ExtraPlay, sheets: readonly SheetCounts[] = [], solve?: { identity_hash: string; solves: readonly SolveCounts[]; controls: readonly SolveCounts[] }): Match {
+function summarise(match_id: string, policy_id: string, opponent: Match["opponent"], mode: ProgressMode, rows: readonly Row[], hashes: string[], maxTurns: number, candidate_preview: Match["candidate_preview"] | undefined, reports: readonly BaselineReport[], search?: { identity_hash: string; searches: readonly SearchCounts[]; controls: readonly SearchCounts[] }, play?: ExtraPlay, sheets: readonly SheetCounts[] = [], sheetSource?: { source: SheetSource; oracle: boolean }, solve?: { identity_hash: string; solves: readonly SolveCounts[]; controls: readonly SolveCounts[] }): Match {
   return {
     match_id,
     policy_id,
@@ -826,6 +858,8 @@ function summarise(match_id: string, policy_id: string, opponent: Match["opponen
     ...(reports.length === 0 ? {} : { baseline: { identity_hash: (reports[0] as BaselineReport).identity_hash, counts: sumBaselineCounts(reports.map((report) => report.counts)) } }),
     ...(search === undefined ? {} : { search: { identity_hash: search.identity_hash, counts: sumSearchCounts(search.searches) } }),
     ...(sheets.length === 0 ? {} : { sheet: sumSheetCounts(sheets) }),
+    ...(sheetSource === undefined ? {} : { sheet_source: sheetSource.source }),
+    ...(sheetSource?.oracle === true ? { diagnostic: ORACLE_NOTICE } : {}),
     ...(search === undefined || search.controls.length === 0 ? {} : { opponent_search: { identity_hash: search.identity_hash, counts: sumSearchCounts(search.controls) } }),
     ...(solve === undefined ? {} : { solve: { identity_hash: solve.identity_hash, counts: sumSolveCounts(solve.solves) } }),
     ...(solve === undefined || solve.controls.length === 0 ? {} : { opponent_solve: { identity_hash: solve.identity_hash, counts: sumSolveCounts(solve.controls) } }),

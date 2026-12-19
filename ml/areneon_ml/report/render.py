@@ -20,6 +20,7 @@ from areneon_ml.loop.metrics import answered_on
 from areneon_ml.loop.share import loop_share
 from areneon_ml.progress.gap import GAP_LABEL, SAME_MODE_NOTE
 from areneon_ml.progress.records import (
+    ORACLE_NOTICE,
     SEARCH_EVIDENCE_NOTE,
     SEARCH_LABEL,
     SEARCH_PRIOR_LABEL,
@@ -306,6 +307,7 @@ def _progress_section(model: ReportModel, tips: Tips) -> str:  # noqa: PLR0915
             f"Score vs {stem}"
             + (f" ({seen_label})" if seen_label else "")
             + (" (open-sheet format)" if stem.startswith("open-") else "")
+            + (f" ({ORACLE_NOTICE})" if stem.startswith("oracle-") else "")
         )
         charts.append(
             line_chart(
@@ -336,6 +338,11 @@ def _progress_section(model: ReportModel, tips: Tips) -> str:  # noqa: PLR0915
                     + (
                         f' <span class="muted">({esc(OPEN_LABEL)})</span>'
                         if m.team_sheets == "open"
+                        else ""
+                    )
+                    + (
+                        f' <span class="muted">({esc(ORACLE_NOTICE)})</span>'
+                        if m.team_sheets == "oracle"
                         else ""
                     )
                     + (f' <span class="muted">({esc(SEARCH_LABEL)})</span>' if m.search else "")
@@ -606,9 +613,12 @@ def _progress_sheet_section(model: ReportModel) -> str:
             if m.sheet is None:
                 continue
             by_code = ", ".join(f"{code} {n}" for code, n in m.sheet.refusals) or "none"
+            source = m.sheet_source
             body.append(
                 [
                     f"g{g} {m.match_id}",
+                    esc(f"{source['kind']} {source['hash'][:12]}" if source else "not stated")
+                    + (f" ({esc(ORACLE_NOTICE)})" if m.team_sheets == "oracle" else ""),
                     str(m.sheet.requests),
                     str(m.sheet.refused),
                     pct(m.sheet.refused_share_ppm),
@@ -621,6 +631,7 @@ def _progress_sheet_section(model: ReportModel) -> str:
     return "<h2>Opponent sheet blocks in the progress evaluation</h2>" + _table(
         [
             ("Match", False),
+            ("Source", False),
             ("Blocks", True),
             ("Refused", True),
             ("Refused share", True),

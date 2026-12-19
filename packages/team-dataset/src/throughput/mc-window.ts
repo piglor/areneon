@@ -13,6 +13,7 @@ import { jcs, type Json, type ThroughputRecord } from "@areneon/showdown-bridge"
 import { type GenerationFacts, generationChecks } from "./generation-facts.ts";
 import { medianInt } from "./summary.ts";
 import { hostChecks, type HostFacts } from "./window-host.ts";
+import { readStartup, renderStartup, type Startup } from "./startup.ts";
 
 export class WindowPlanError extends Error {
   override name = "WindowPlanError";
@@ -604,6 +605,8 @@ export interface GenerationRun {
   generations: GenerationReport[];
   /** What the session's end cost after the last generation, in ms (reported, never part of a generation or a gate). */
   teardown?: { cpu_ms: number; wall_ms: number };
+  /** Where the cold start went, by process role and by phase (`startup.ts`; reported, never part of a gate). */
+  startup?: Startup;
 }
 
 export class WindowReportError extends Error {
@@ -616,7 +619,8 @@ const REPORT_FIELDS = ["games", "native_games", "decisions", "cpu_ms", "wall_ms"
 export function readGenerationRuns(value: unknown): GenerationRun[] {
   if (!Array.isArray(value)) throw new WindowReportError("the generation reports are a list of runs");
   return value.map((run: unknown) => {
-    if (!isObject(run) || Object.keys(run).length !== (run.teardown === undefined ? 4 : 5) || typeof run.run_id !== "string" || (run.arm !== "showdown" && run.arm !== "native-wave") || !isCount(run.setting) || !Array.isArray(run.generations)) throw new WindowReportError("a run has exactly a run_id, an arm, a setting, its generations and optionally its teardown");
+    if (!isObject(run) || Object.keys(run).length !== 4 + (run.teardown === undefined ? 0 : 1) + (run.startup === undefined ? 0 : 1) || typeof run.run_id !== "string" || (run.arm !== "showdown" && run.arm !== "native-wave") || !isCount(run.setting) || !Array.isArray(run.generations)) throw new WindowReportError("a run has exactly a run_id, an arm, a setting, its generations and optionally its teardown");
+    if (run.startup !== undefined && readStartup(run.startup) === null) throw new WindowReportError(`${run.run_id}: the startup has exactly roles and phases, each entry its fields with whole numbers`);
     if (run.teardown !== undefined && (!isObject(run.teardown) || Object.keys(run.teardown).length !== 2 || !isCount(run.teardown.cpu_ms, 0) || !isCount(run.teardown.wall_ms, 0))) throw new WindowReportError(`${run.run_id}: the teardown has exactly cpu_ms and wall_ms, whole numbers`);
     for (const gen of run.generations as unknown[]) {
       if (!isObject(gen) || Object.keys(gen).length !== REPORT_FIELDS.length || !REPORT_FIELDS.every((key) => isCount(gen[key], 0))) throw new WindowReportError(`${run.run_id}: a generation has exactly ${REPORT_FIELDS.join(", ")}, whole numbers`);
@@ -642,6 +646,8 @@ export interface ColdRun {
   cold_wall_ms: number;
   fixed_cpu_ms: number;
   fixed_wall_ms: number;
+  /** The run's start-up breakdown, when its record has one. */
+  startup?: Startup;
 }
 
 export interface GenerationVerdict {
@@ -686,7 +692,7 @@ const atLeast = (native: Frac, showdown: Frac, permille: number): boolean => sho
  * (so it is within a ceiling exactly when the unrounded figure is). The median is over the warm generations' exact per-game fractions (the mean of the middle two for an even count, as an exact
  * fraction), so one slow warm generation cannot lower the fixed cost.
  */
-function coldFixed(cold: GenerationReport, warm: readonly GenerationReport[], pick: (g: GenerationReport) => number): number {
+export function coldFixed(cold: GenerationReport, warm: readonly GenerationReport[], pick: (g: GenerationReport) => number): number {
   const sorted = warm.map((g): Frac => ({ n: BigInt(pick(g)), d: BigInt(g.games) })).sort(cmp);
   const hi = sorted[sorted.length >> 1] as Frac;
   const lo = sorted[(sorted.length - 1) >> 1] as Frac;
@@ -810,7 +816,7 @@ export function evaluateGenerationWindow(plan: WindowPlanV4, input: readonly Gen
   const cold_runs = runs.map((r): ColdRun => {
     const cold = r.generations[0] as GenerationReport;
     const m = metrics.get(r) as RunMetrics;
-    return { run_id: r.run_id, arm: r.arm, setting: r.setting, cold_cpu_ms: cold.cpu_ms, cold_wall_ms: cold.wall_ms, fixed_cpu_ms: m.fixed_cpu_ms, fixed_wall_ms: m.fixed_wall_ms };
+    return { run_id: r.run_id, arm: r.arm, setting: r.setting, cold_cpu_ms: cold.cpu_ms, cold_wall_ms: cold.wall_ms, fixed_cpu_ms: m.fixed_cpu_ms, fixed_wall_ms: m.fixed_wall_ms, ...(r.startup === undefined ? {} : { startup: r.startup }) };
   });
   const nativeCold = cold_runs.filter((c) => c.arm === "native-wave");
   const cpuMax = Math.max(...nativeCold.map((c) => c.fixed_cpu_ms));
@@ -821,6 +827,13 @@ export function evaluateGenerationWindow(plan: WindowPlanV4, input: readonly Gen
   const amortised_ok = planned.ok(plan.amortised_floor_permille);
   const pass = warm_ok && amortised_ok && ceilings_ok;
   return { status: pass ? "go" : "no-go", reasons: [], warm: plain(warm), all: plain(point((m) => m.all)), cold: plain(point((m) => m.cold)), amortised: amortisedPoints.map(({ ok: _ok, ...rest }) => rest), cold_runs, native_cold_fixed_cpu_ms_max: cpuMax, native_cold_fixed_wall_ms_max: wallMax, ceilings_ok, k1: { warm_ok, amortised_ok, ceilings_ok, pass }, ...base };
+}
+
+/** The start-up breakdown of each native run that has one (`startup.ts`), under its own heading; nothing when none has. */
+function startupLines(runs: readonly ColdRun[]): string[] {
+  const shown = runs.filter((c) => c.arm === "native-wave" && c.startup !== undefined);
+  if (shown.length === 0) return [];
+  return ["## Native cold start, by role and phase", "", ...shown.flatMap((c) => renderStartup(c.run_id, c.startup as Startup))];
 }
 
 /** The journal text of a generation verdict: every ratio, the cold breakdown and the K1 reading, from whole numbers only. */
@@ -849,6 +862,7 @@ export function renderGenerationVerdict(verdict: GenerationVerdict, plan: Window
       "",
       `Native cold fixed CPU, largest: ${num(verdict.native_cold_fixed_cpu_ms_max)} ms against the ceiling ${num(plan.cold_fixed_cpu_ms_max)} ms. Native cold fixed wall, largest: ${num(verdict.native_cold_fixed_wall_ms_max)} ms against the ceiling ${num(plan.cold_fixed_wall_ms_max)} ms. Ceilings ${verdict.ceilings_ok ? "hold" : "BREACHED"}.`,
       "",
+      ...startupLines(verdict.cold_runs),
       `K1: warm ratio ${verdict.k1.warm_ok ? "at or above" : "below"} the floor ${x(plan.floor_permille)} (target ${x(plan.target_permille)}); amortised ratio at ${plan.planned_run_generations} generations ${verdict.k1.amortised_ok ? "at or above" : "below"} ${x(plan.amortised_floor_permille)}; ceilings ${verdict.k1.ceilings_ok ? "hold" : "breached"}: ${verdict.k1.pass ? "pass" : "not passed"}.`,
       "",
     );

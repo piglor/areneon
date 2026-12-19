@@ -14,6 +14,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use areneon_observe_core::encoder::features::{self, MAX_FOE_PRIORITIES, MAX_THREATS, Reason};
+use areneon_observe_core::encoder::sheet as sheet_of;
 use areneon_observe_core::encoder::{
     self, BadConfig, Candidate, Chart, Config, Encoder, Fail, FeatureSet, FeatureSetId, Input,
     Layout, MAX_CANDIDATES, MAX_ROWS, Out, Request, SLOTS,
@@ -30,6 +31,7 @@ use crate::history_driver::Record;
 use crate::jcs::canonicalize;
 use crate::query_digest::{self, Data, Tensor};
 use crate::reducer_driver::{ENGINE_FILE, ReducerData, feed_line, make_reducer};
+use crate::sheet_block;
 
 /// `ENCODER_FORMAT`: bumped when a value is computed differently with the same names and widths.
 pub const ENCODER_FORMAT: i64 = 1;
@@ -288,6 +290,9 @@ fn layout(config: &Config, history: Option<&HistoryData<'_>>) -> Value {
             mon_cat.push(json!([name, kind]));
         }
     }
+    if options.opponent_sheet.is_some() {
+        mon_cat.extend(sheet_cat());
+    }
     let named = options.candidate_features.map(|found| found.id);
     let arrays = named.is_some_and(FeatureSetId::reads_arrays);
     let outcomes = named.is_some_and(FeatureSetId::reads_outcomes);
@@ -392,6 +397,9 @@ fn layout(config: &Config, history: Option<&HistoryData<'_>>) -> Value {
             .iter()
             .map(|s| (*s).to_owned()),
         );
+    }
+    if options.opponent_sheet.is_some() {
+        mon_num.extend(sheet_num());
     }
     let mut field_num: Vec<String> = vec!["turn".to_owned(), "started".to_owned()];
     for prefix in ["field_", "own_side_", "opponent_side_"] {
@@ -532,6 +540,56 @@ fn layout(config: &Config, history: Option<&HistoryData<'_>>) -> Value {
     out
 }
 
+/// The name of an entry column: `sheet_<field>_<j>`, the field `moves` named `move`.
+fn entry_name(field: &str, j: usize) -> String {
+    format!(
+        "sheet_{}_{j}",
+        if field == "moves" { "move" } else { field }
+    )
+}
+
+/// The entry fields of a slot with their vocabulary kind, `k` and whether they have an `other` share
+/// (`ENTRY_FIELDS`).
+fn entry_fields() -> [(&'static str, &'static str, usize, bool); 4] {
+    [
+        ("item", "item", sheet_of::K_ITEM, true),
+        ("ability", "ability", sheet_of::K_ABILITY, true),
+        ("nature", "sheet_nature", sheet_of::K_NATURE, true),
+        ("moves", "move", sheet_of::K_MOVES, false),
+    ]
+}
+
+/// `CAT_COLUMNS`: the categorical columns `opponent_sheet` adds to a Pokemon token.
+fn sheet_cat() -> Vec<Value> {
+    let mut cat = vec![json!(["sheet_refusal", "sheet_refusal"])];
+    for field in sheet_of::FIELDS {
+        cat.push(json!([format!("sheet_{field}_source"), "sheet_source"]));
+    }
+    for (field, kind, k, _) in entry_fields() {
+        for j in 0..k {
+            cat.push(json!([entry_name(field, j), kind]));
+        }
+    }
+    cat
+}
+
+/// `NUM_COLUMNS`: the numeric columns `opponent_sheet` adds to a Pokemon token.
+fn sheet_num() -> Vec<String> {
+    let mut num = vec!["sheet_brought".to_owned()];
+    for (field, _, _, _) in entry_fields() {
+        num.push(format!("sheet_{field}_top"));
+    }
+    for (field, _, k, other) in entry_fields() {
+        for j in 0..k {
+            num.push(format!("{}_ppm", entry_name(field, j)));
+        }
+        if other {
+            num.push(format!("sheet_{field}_other"));
+        }
+    }
+    num
+}
+
 /// `rows_of.NUMBERS`: the numbers of a damage row per foe location.
 const DAMAGE_NUMBERS: [&str; 5] = ["mean", "max", "min", "ohko_known", "ohko"];
 
@@ -553,6 +611,20 @@ fn reason_name(reason: Reason) -> &'static str {
         .copied()
         .find(|name| Reason::parse(name) == Some(reason))
         .unwrap_or("")
+}
+
+/// `sheet.CONSTANTS`: the words, `k` values and scales of the `opponent_sheet` columns.
+fn sheet_constants() -> Value {
+    json!({
+        "encoding": "per field: sum of ppm/10^6 times the embedding of each entry id, plus other/10^6 times a learned per-field embedding (not for moves), concatenated to the token's categories; scalars: brought and the top probability of each field",
+        "k": [sheet_of::K_ITEM, sheet_of::K_ABILITY, sheet_of::K_NATURE, sheet_of::K_MOVES],
+        "sources": sheet_of::SOURCES,
+        "refusals": sheet_of::REFUSALS,
+        "ppm": sheet_of::PPM,
+        "move_slots": 4,
+        "nature": format!("sha256 first 4 bytes big-endian modulo {}, offset by RESERVED", sheet_of::NATURE_BUCKETS),
+        "no_item": "an item entry with a null id is NONE",
+    })
 }
 
 /// The words of the feature set the `encoder_version` hashes (`features` of the reference's constants): the damage
@@ -714,6 +786,16 @@ pub fn encoder_version(
             }),
         );
     }
+    if let Some(hash) = &options.opponent_sheet {
+        set(
+            &mut chosen,
+            "opponent_sheet",
+            json!({
+                "feature_set": encoder::options::SHEET_SET,
+                "feature_set_hash": std::str::from_utf8(hash).map_err(|e| e.to_string())?,
+            }),
+        );
+    }
     for (named, on) in [
         ("candidate_matchup", options.candidate_matchup),
         ("candidate_target", options.candidate_target),
@@ -778,6 +860,9 @@ pub fn encoder_version(
             "units": "move actions, remaining turns, volatile age over turn_scale; hits taken and volatile count over count_scale; stall counter over its maximum; faints over max_team",
         });
         set(&mut constants, "history_facts", facts);
+    }
+    if options.opponent_sheet.is_some() {
+        set(&mut constants, "opponent_sheet", sheet_constants());
     }
     if let Some(named) = &options.candidate_features {
         set(&mut constants, "features", feature_constants(named.id));
@@ -1000,6 +1085,8 @@ pub struct Query<'q> {
     pub features: Option<&'q Value>,
     /// A non-null `opponent_sheet` is on the query.
     pub sheet_sent: bool,
+    /// The query's `opponent_sheet` object, read only by an encoder with the option.
+    pub sheet: Option<&'q Value>,
 }
 
 /// A query that owns its data.
@@ -1014,6 +1101,8 @@ pub struct OwnedQuery {
     /// The query's `candidate_features` object (`Some` exactly when `features_sent`).
     pub features: Option<Value>,
     pub sheet_sent: bool,
+    /// The query's `opponent_sheet` object (`Some` exactly when `sheet_sent`).
+    pub sheet: Option<Value>,
 }
 
 impl OwnedQuery {
@@ -1029,6 +1118,7 @@ impl OwnedQuery {
             features_sent: self.features_sent,
             features: self.features.as_ref(),
             sheet_sent: self.sheet_sent,
+            sheet: self.sheet.as_ref(),
         }
     }
 }
@@ -1297,6 +1387,19 @@ impl<'a> Session<'a> {
             _ => None,
         };
         let features = parsed.as_ref().map(feature_rows::Parsed::features);
+        // Likewise the block under `opponent_sheet`: any other shape is the crash refusal, after the rows' and before the
+        // capacities.
+        let block = match q.sheet {
+            Some(value) if self.encoder.config().options.opponent_sheet.is_some() => {
+                Some(sheet_block::parse(value).map_err(|_| crash())?)
+            }
+            _ => None,
+        };
+        let block_slots = block
+            .as_ref()
+            .map(sheet_block::Parsed::slots)
+            .unwrap_or_default();
+        let sheet = block.as_ref().map(|found| found.sheet(&block_slots));
         let candidates: Vec<Candidate<'_>> = q
             .candidates
             .iter()
@@ -1315,6 +1418,7 @@ impl<'a> Session<'a> {
             features_sent: q.features_sent,
             features: features.as_ref(),
             sheet_sent: q.sheet_sent,
+            sheet: sheet.as_ref(),
             value_only: self.mode.value_only,
             history: reducer.history(),
         };
@@ -1519,6 +1623,7 @@ pub fn channel_records(
             features_sent: empty.is_some(),
             features: empty.as_ref(),
             sheet_sent: false,
+            sheet: None,
         };
         let rec = session.encode(index, &query);
         let refused = rec.jcs.contains("\"refusal\"");
@@ -1640,6 +1745,7 @@ pub fn pair_queries(doc: &Value, side: &str) -> Result<Vec<OwnedQuery>, String> 
             features_sent: false,
             features: None,
             sheet_sent: false,
+            sheet: None,
         });
     }
     Ok(out)
@@ -1693,6 +1799,7 @@ pub fn choice_query(case: &Value, lines: &Value) -> Result<OwnedQuery, String> {
         features_sent: false,
         features: None,
         sheet_sent: false,
+        sheet: None,
     })
 }
 
@@ -1733,6 +1840,7 @@ pub fn case_queries(doc: &Value) -> Result<Vec<OwnedQuery>, String> {
                     .filter(|v| !v.is_null())
                     .cloned(),
                 sheet_sent: sent(q, "opponent_sheet"),
+                sheet: q.get("opponent_sheet").filter(|v| !v.is_null()).cloned(),
             })
         })
         .collect()

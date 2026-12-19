@@ -306,7 +306,7 @@ describe("the open-sheet matches and game_manifests (ADR-027 section 5a, ADR-017
     ["open-manifests-one-format", "must hold two formats"],
     ["open-manifests-other-commit", "share one engine commit and one regulation"],
     ["open-vs-anchor", "scripted baseline or another run's pair"],
-    ["open-with-sheet-counts", "not a search, solver, ablation or sheet-block match"]
+    ["open-with-sheet-counts", "names its source engine-sheet"]
   ])("refuses the reader-invalid sample %s", (name, message) => {
     expect(() => readProgressEvaluationRecordV2(sample(`${V2}/reader-invalid/${name}`))).toThrow(message);
   });
@@ -323,6 +323,84 @@ describe("the open-sheet matches and game_manifests (ADR-027 section 5a, ADR-017
     twin.temperature_ppm = 500000;
     record.games.forEach((g: { match_id: string }, i: number) => i >= 4 && (g.match_id = twin.match_id));
     expect(readProgressEvaluationRecordV2(record).matches[1]?.temperature_ppm).toBe(500000);
+  });
+});
+
+describe("the block source of a match and the oracle-sheet diagnostic (ADR-027 sections 5a and 7)", () => {
+  type Loose = ReturnType<typeof sample>;
+  const V2 = "progress-evaluation-record-2";
+  const NOTICE = "oracle sheet: hidden information, diagnostic only, never a result";
+  const HASH = "ab".repeat(32);
+  /** The closed sheet match, with the given source named. */
+  const closed = (source?: { kind: string; hash: string }): Loose => {
+    const record = sample(`${V2}/valid/sheet-match`);
+    if (source !== undefined) record.matches[0].sheet_source = source;
+    return record;
+  };
+  /** The same match renamed (summary and rows). */
+  const named = (record: Loose, id: string): Loose => {
+    record.matches[0].match_id = id;
+    for (const row of record.games) row.match_id = id;
+    return record;
+  };
+  /** The open twin of the sample, with sheet counts in its rows and summary. */
+  const openWithSheet = (source?: { kind: string; hash: string }): Loose => {
+    const record = sample(`${V2}/valid/open-match`);
+    const sheet = { requests: 40, refused: 4, refusals: [{ code: "reader_flagged", count: 4 }] };
+    record.matches[1].sheet = sheet;
+    if (source !== undefined) record.matches[1].sheet_source = source;
+    for (const row of record.games) if (row.match_id === "open-actor-rule-argmax") row.sheet = { requests: 10, refused: 1, refusals: [{ code: "reader_flagged", count: 1 }] };
+    return record;
+  };
+
+  it("reads a closed match naming belief or revealed-only, an open match naming engine-sheet, and a match that names none (an older record)", () => {
+    expect(readProgressEvaluationRecordV2(closed({ kind: "belief", hash: HASH })).matches[0]?.sheet_source).toEqual({ kind: "belief", hash: HASH });
+    expect(readProgressEvaluationRecordV2(closed({ kind: "revealed-only", hash: HASH })).matches[0]?.sheet_source?.kind).toBe("revealed-only");
+    expect(readProgressEvaluationRecordV2(closed()).matches[0]?.sheet_source).toBeUndefined();
+    expect(readProgressEvaluationRecordV2(openWithSheet({ kind: "engine-sheet", hash: HASH })).matches[1]?.sheet_source?.kind).toBe("engine-sheet");
+  });
+
+  it("reads an oracle match: closed, source oracle-diagnostic, the notice; the match is named oracle-<name>", () => {
+    const record = named(closed({ kind: "oracle-diagnostic", hash: HASH }), "oracle-actor-rule-argmax");
+    record.matches[0].diagnostic = NOTICE;
+    const read = readProgressEvaluationRecordV2(record);
+    expect(read.matches[0]?.diagnostic).toBe(NOTICE);
+    expect(read.matches[0]?.sheet_source?.kind).toBe("oracle-diagnostic");
+  });
+
+  it("refuses a source that does not fit its match", () => {
+    const sourceWithoutCounts = sample(`${V2}/valid/baseline-match`);
+    sourceWithoutCounts.matches[0].sheet_source = { kind: "belief", hash: HASH };
+    expect(() => readProgressEvaluationRecordV2(sourceWithoutCounts)).toThrow("sheet_source is present only with sheet counts");
+    expect(() => readProgressEvaluationRecordV2(openWithSheet({ kind: "belief", hash: HASH }))).toThrow("names its source engine-sheet");
+    expect(() => readProgressEvaluationRecordV2(closed({ kind: "engine-sheet", hash: HASH }))).toThrow("only an open-sheet match carries the engine-sheet source");
+    expect(() => readProgressEvaluationRecordV2(closed({ kind: "oracle-diagnostic", hash: HASH }))).toThrow("only an oracle-<name> match carries the oracle-diagnostic source");
+  });
+
+  it("refuses an oracle match without its notice, the notice on any other match, and an oracle match that is not a closed baseline or run match with oracle counts", () => {
+    const oracle = (change: (record: Loose) => void = () => undefined): Loose => {
+      const record = named(closed({ kind: "oracle-diagnostic", hash: HASH }), "oracle-actor-rule-argmax");
+      record.matches[0].diagnostic = NOTICE;
+      change(record);
+      return record;
+    };
+    expect(() => readProgressEvaluationRecordV2(oracle((r) => delete r.matches[0].diagnostic))).toThrow("the oracle notice is present exactly on an oracle-<name> match");
+    const notOracle = closed({ kind: "belief", hash: HASH });
+    notOracle.matches[0].diagnostic = NOTICE;
+    expect(() => readProgressEvaluationRecordV2(notOracle)).toThrow("the oracle notice is present exactly on an oracle-<name> match");
+    expect(() => readProgressEvaluationRecordV2(oracle((r) => (r.matches[0].sheet_source.kind = "belief")))).toThrow("carries sheet counts of source oracle-diagnostic");
+    expect(() => readProgressEvaluationRecordV2(oracle((r) => { r.matches[0].opponent = { kind: "previous", policy_id: `policy:${HASH}`, checkpoints: { preview: "1".repeat(64), battle: "2".repeat(64) } }; }))).toThrow("plays a scripted baseline or another run's pair");
+    expect(() => readProgressEvaluationRecordV2(oracle((r) => { r.matches[0].candidate_preview = { kind: "random" }; }))).toThrow("not a search, solver or ablation match");
+    const wrongNotice = oracle();
+    wrongNotice.matches[0].diagnostic = "a result";
+    expect(() => readProgressEvaluationRecordV2(wrongNotice)).toThrow(/invalid ProgressEvaluationRecordV2/);
+  });
+
+  it("refuses an oracle match that has no sheet counts", () => {
+    const noCounts = sample(`${V2}/valid/baseline-match`);
+    named(noCounts, "oracle-actor-rule-argmax");
+    noCounts.matches[0].diagnostic = NOTICE;
+    expect(() => readProgressEvaluationRecordV2(noCounts)).toThrow("carries sheet counts of source oracle-diagnostic");
   });
 });
 

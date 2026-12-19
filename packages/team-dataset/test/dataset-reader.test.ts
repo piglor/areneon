@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   canonicalTeamHash,
+  type Engine,
   exportPaste,
   importPaste,
   jcs,
@@ -11,7 +12,7 @@ import {
   type TeamRecord,
   teamHash,
 } from "@areneon/showdown-bridge";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import {
   COMMITTED_SPLITS,
   DatasetReadError,
@@ -224,6 +225,26 @@ describe("the training pool", () => {
     const twice = fresh();
     twice.splits.dev[1] = twice.splits.dev[0] as TeamRecord;
     expect(() => trainingPool([twice], engine)).toThrow(/twice/);
+  });
+  it("takes each hash the reader checked from the paste, importing nothing again, while the paste and the engine are the ones it read with", () => {
+    const own = fresh();
+    const imports = vi.spyOn(engine.sim.Teams, "import");
+    const pool = trainingPool([own], engine);
+    const read = imports.mock.calls.length;
+    trainingPool([own], { ...engine } as Engine);
+    const other = imports.mock.calls.length - read;
+    imports.mockRestore();
+    expect(read).toBe(0);
+    expect(other).toBe(own.splits.dev.length + own.splits.validation.length + (own.training ?? []).length);
+    expect(pool.records).toHaveLength(own.splits.dev.length);
+  });
+  it("recomputes the hash of a record whose paste changed after it was read, and ignores a hash field changed in place", () => {
+    const own = fresh();
+    const v = validation[0] as TeamRecord;
+    (own.splits.dev[0] as TeamRecord).canonical_team_hash = v.canonical_team_hash;
+    expect(trainingPool([own], engine).records).toHaveLength(own.splits.dev.length);
+    (own.splits.dev[0] as TeamRecord).paste = v.paste;
+    expect(() => trainingPool([own], engine)).toThrow(/duplicates a validation team/);
   });
   it("refuses no dataset and an empty pool", () => {
     expect(() => trainingPool([], engine)).toThrow(/no dataset/);
