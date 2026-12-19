@@ -98,7 +98,7 @@ writeFileSync(
       provenance: "synthetic: see b*.json; found by capture-search-fidelity-corpus.ts from the sources below",
       format: GOLDEN_FORMAT,
       sources: datasets,
-      battles: files.map((b) => ({ id: b.id, seed: b.seed, turns: b.turns, winner: b.winner, actors: b.actors })),
+      battles: [...files].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)).map((b) => ({ id: b.id, seed: b.seed, turns: b.turns, winner: b.winner, actors: b.actors })),
     },
     null,
     2,

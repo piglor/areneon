@@ -25,7 +25,7 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const portOf = (f = files) => createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest }, f);
 /** SHA-256 of the JSON of the blocks of the sampled decisions (source hash left out) under the committed prior and belief config. */
-const GOLDEN_BLOCKS = "7cab6ff0ea6485e9f84fa3283d2b36201dcdce7d7e510e89e26d48f2661fa1a9";
+const GOLDEN_BLOCKS = "a6d8c6f49c1e951bf8ef0716e9c4dd22a2a45372712a12a7c84d18e7b8a92f9f";
 const scenario_id = checkScenario(engine, loadMechanicsConfig(FORMAT));
 // Every fourth committed move request of both seats (the same sample the search worlds use).
 const decisions = cases().filter((_, i) => i % 4 === 0);

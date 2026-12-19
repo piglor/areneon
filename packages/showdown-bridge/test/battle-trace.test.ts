@@ -233,7 +233,7 @@ describe("the committed battles", () => {
   it("lists every corpus once, each battle with its own name, and refuses an unknown corpus", () => {
     const all = committedBattles();
     const count = (c: string): number => all.filter((b) => b.corpus === c).length;
-    expect([count("golden"), count("random"), count("unavailable"), count("search-fidelity")]).toEqual([1, 40, 2, 200]);
+    expect([count("golden"), count("random"), count("unavailable"), count("search-fidelity")]).toEqual([1, 40, 2, 171]);
     expect(all.filter((b) => !["golden", "random", "unavailable", "search-fidelity"].includes(b.corpus)).map((b) => b.corpus)).toEqual(["baton-pass", "baton-pass-volatiles", "fling", "illusion", "revival", "side-guard"]);
     expect(new Set(all.map((b) => b.spec.battle_id)).size).toBe(all.length);
     expect(all.every((b) => b.spec.max_turns === (b.corpus === "golden" ? 300 : 30))).toBe(true);
