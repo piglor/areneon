@@ -4,13 +4,13 @@
     {
       "id": "o00",
       "seed": "sodium,0000000000000000000000000000e000",
-      "turns": 13,
-      "winner": "p1"
+      "turns": 15,
+      "winner": "p2"
     },
     {
       "id": "o01",
       "seed": "sodium,0000000000000000000000000000e001",
-      "turns": 15,
+      "turns": 20,
       "winner": "p1"
     },
     {
@@ -22,31 +22,31 @@
     {
       "id": "o03",
       "seed": "sodium,0000000000000000000000000000e003",
-      "turns": 9,
+      "turns": 15,
       "winner": "p2"
     },
     {
       "id": "o04",
       "seed": "sodium,0000000000000000000000000000e004",
-      "turns": 24,
-      "winner": "p1"
+      "turns": 19,
+      "winner": "p2"
     },
     {
       "id": "o05",
       "seed": "sodium,0000000000000000000000000000e005",
       "turns": 13,
-      "winner": "p1"
+      "winner": "p2"
     },
     {
       "id": "o06",
       "seed": "sodium,0000000000000000000000000000e006",
-      "turns": 11,
+      "turns": 12,
       "winner": "p1"
     },
     {
       "id": "o07",
       "seed": "sodium,0000000000000000000000000000e007",
-      "turns": 10,
+      "turns": 13,
       "winner": "p2"
     }
   ]

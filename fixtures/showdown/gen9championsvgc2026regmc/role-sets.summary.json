@@ -1,26 +1,14 @@
 {
-  "role_set_table_hash": "032f4aef2929d5b15ec09636609acbcdb5cc198616f632ddc144d11f714c1dc2",
-  "vocabulary_hash": "1ab83a8f7bf77c22edfb7fdae5c558d70a88fa5b2f66829d6a9036e8098bd5f1",
-  "engine_data_hash": "7d6f94a60700a5a74f1d18b8791f3ecdbcc39558413dab5763322ea0eddfb0d2",
-  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
-  "source_sha256": "72bba6245ffa647d2f094139c83dd727270ed7a90ad617f58a8a19bae138f4fa",
+  "role_set_table_hash": "037dcf8432aa8ac20fcae483a42968775f4bcb38a495815855a37c5205512120",
+  "vocabulary_hash": "65b9f2f2e77eb16b32c3d71e295d9920bfbd79f85b5b49f8a7dd606c8de8a433",
+  "engine_data_hash": "ed2e3d2e33d816e59845a65509716090ea916070c941033892a6056a037116fc",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+  "source_sha256": "45e02b5ed8475c178007c28185ed1604ab8bc98b544668dff8696340b5f71590",
   "counts": {
-    "species": 340,
-    "sets": 520,
+    "species": 342,
+    "sets": 495,
     "roles": 8,
-    "set_moves": 2432,
-    "set_abilities": 531
-  },
-  "dropped": {
-    "count": 1,
-    "sets": [
-      {
-        "species": "greninjamega",
-        "set": 0,
-        "field": "abilities",
-        "name": "Battle Bond",
-        "reason": "ability Battle Bond is not accepted by the validator on greninjamega"
-      }
-    ]
+    "set_moves": 2323,
+    "set_abilities": 505
   }
 }
