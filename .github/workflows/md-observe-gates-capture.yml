@@ -49,6 +49,7 @@ jobs:
           run reducer-gate uv run python -m scripts.native_reducer_gate
           run encoder-gate uv run python -m scripts.native_encoder_gate
           run encoder-features uv run python -m scripts.native_encoder_features
+          run encoder-sheet uv run python -m scripts.native_encoder_sheet
       - name: the changed files
         if: always()
         shell: bash

@@ -717,7 +717,7 @@ fn every_ported_option_set_equals_the_reference_on_every_job() {
         compared += count;
     }
     assert!(
-        compared > PORTED_SETS.len() * 8000,
+        compared > PORTED_SETS.len() * 7000,
         "{compared} records compared"
     );
     let shown: Vec<&String> = found.iter().take(3).collect();

@@ -123,7 +123,8 @@ fn the_gate_is_the_committed_size_and_covers_the_hand_written_cases() {
         .iter()
         .filter(|e| e.outcome_json["verdict"] == "refused")
         .count();
-    assert!((5..g.entries.len()).contains(&refused));
+    // the four hand-written refusals (the regmd corpus sets are all legal), and not every entry
+    assert!((4..g.entries.len()).contains(&refused));
     assert!(
         g.entries
             .iter()
