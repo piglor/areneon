@@ -1,10 +1,10 @@
 {
   "provenance": "synthetic: Areneon golden battle, each side plays its first legal choice (ADR-006)",
   "manifest": {
-    "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+    "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
     "format_id": "gen9championsvgc2026regmc",
     "regulation": "M-C",
-    "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
+    "ruleset_hash": "3836af7837e7559f43823fa2f3f53c59bc9972699353647af7c982e73f477b63",
     "format_rules_hash": "549cd2aa97324be093c567324676d46a5eff19d6b0c9d8491c483dab746d5dcc"
   },
   "format_rules": {
@@ -19,7 +19,7 @@
   "seed": "sodium,000102030405060708090a0b0c0d0e0f",
   "winner": "p2",
   "turns": 7,
-  "omniscient_log_sha256": "bd0aa3006cbd338a68630ea19059bf0824cea72ad98f468da35213b4e4e9f63e",
+  "omniscient_log_sha256": "eb152d9427ccf76c9463220066cf6878df500ae1c06f91d7c952f06640266c1b",
   "choices": [
     {
       "player": "p1",

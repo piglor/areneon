@@ -439,10 +439,10 @@
   "provenance": "synthetic: Areneon choice corpus, seeded search over synthetic CC0 teams",
   "hidden_state": "`legal` and `error` of a pending candidate are hidden information: evaluation only, never a policy input",
   "manifest": {
-    "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+    "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
     "format_id": "gen9championsvgc2026regmc",
     "regulation": "M-C",
-    "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
+    "ruleset_hash": "3836af7837e7559f43823fa2f3f53c59bc9972699353647af7c982e73f477b63",
     "format_rules_hash": "549cd2aa97324be093c567324676d46a5eff19d6b0c9d8491c483dab746d5dcc"
   },
   "format_rules": {

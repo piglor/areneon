@@ -82,8 +82,9 @@ export function roleSetSourcePath(format: SimFormat): string {
  * (it defaults to the pinned checkout; a test passes a doctored copy).
  * `vocabulary` is the team vocabulary of the same format and `table` its
  * engine-data table (exported here when omitted). Refuses a missing or
- * malformed source, a name that does not resolve, a species outside the
- * roster, and an ability or move the roster does not list for the species.
+ * malformed source, a name that does not resolve, and an ability or move the
+ * roster does not list for the species. A species outside the roster is skipped
+ * (a mod's sets file is shared by the formats of the mod).
  */
 export function exportRoleSets(engine: Engine, formatId: string, vocabulary: TeamVocabulary, table?: EngineData, dir: string = DEFAULT_SHOWDOWN_DIR): RoleSetTable {
   const format = engine.sim.Dex.formats.get(formatId);
@@ -128,7 +129,9 @@ export function exportRoleSets(engine: Engine, formatId: string, vocabulary: Tea
     for (const key of Object.keys(entry)) if (!ENTRY_KEYS.includes(key)) bad(`species ${id}: unknown field ${key}`);
     if (!Number.isSafeInteger(entry.level)) bad(`species ${id}: level is not an integer`);
     if (!speciesIds.has(id)) bad(`species ${id} is not in the engine-data table`);
-    const known = roster.get(id) ?? bad(`species ${id} is not in the team vocabulary roster`);
+    // The mod's sets file is shared by every format of the mod: a species another format of the mod admits is not this format's.
+    const known = roster.get(id);
+    if (known === undefined) continue;
     const list = entry.sets;
     if (!Array.isArray(list) || list.length === 0) bad(`species ${id}: no sets`);
     const allowed = new Set([...known.abilities, ...(known.required_item === undefined ? [] : preMegaAbilities(id, known.required_item))]);

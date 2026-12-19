@@ -1,9 +1,9 @@
 {
   "schema_version": 1,
-  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
   "format_id": "gen9championsvgc2026regmc",
   "source_path": "sim/pokemon.ts",
-  "source_sha256": "e36493e502858c7f7fa8e899f4b4439295fefa452f96c5017e974494f1c4a688",
+  "source_sha256": "d94a6fdee0990f49f800fdf7320e17ea3aeb5c1cd0fff6133fe10ed3077504aa",
   "not_copied": [
     "attract",
     "choicelock",
@@ -40,5 +40,5 @@
   "shed_tail_copies": [
     "substitute"
   ],
-  "volatile_copy_hash": "4b69cdf2a308ca3a7876e9b62059518fc5e00cbdc125ae51b7f2eca56b7ab20a"
+  "volatile_copy_hash": "9e4f0943d0baa315833a1190b600d0be2773c74ac9583e2ddae9755cea19a92a"
 }

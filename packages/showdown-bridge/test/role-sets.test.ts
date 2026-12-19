@@ -109,8 +109,10 @@ describe("exportRoleSets fails closed on a doctored source", () => {
     refused((s) => ((s as Record<string, unknown>).notaspecies = s.venusaur), "species notaspecies is not in the engine-data table");
   });
 
-  it("refuses a species outside the roster", () => {
-    refused((s) => ((s as Record<string, unknown>)[outsideRoster.id] = s.venusaur), `species ${outsideRoster.id} is not in the team vocabulary roster`);
+  it("skips a species outside the roster: the sets file is shared by the formats of its mod", () => {
+    const fresh = doctored((s) => ((s as Record<string, unknown>)[outsideRoster.id] = s.venusaur));
+    expect(fresh.species.some((x) => x.id === outsideRoster.id)).toBe(false);
+    expect({ ...fresh, source_sha256: golden.source_sha256 }).toEqual(golden);
   });
 
   it("refuses a move name the table does not know, and a move the validator does not accept on the species", () => {

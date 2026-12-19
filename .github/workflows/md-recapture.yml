@@ -3,6 +3,7 @@ name: md-recapture
 # Temporary: re-captures the engine-facing artefacts after a Showdown/Ninjask pin bump and uploads the changed files as one
 # artifact, to be reviewed and committed by hand. Removed before the pin-bump pull request is final.
 # Dispatch with `gh workflow run md-recapture.yml --ref <branch>`.
+# Round 2: role sets and move classes after the target-kind and shared-sets-file fixes.
 run-name: md recapture @ ${{ github.ref_name }}
 
 on:
