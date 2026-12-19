@@ -3,9 +3,9 @@
   "data_class": "synthetic",
   "dataset_id": "fixtures-v1",
   "generator": {
-    "config_hash": "de2f06b2547de57401fb4072b172386f906f2988f73cf2d12a929b27b8c80def",
-    "generator_commit": "b7cda7af2f1744ad4934d38fb379b1d3cfc3ffc2",
-    "label_set_hash": "1a71554f75ccfac3e7e4fc71211fca820b3d78eb2e31395bfcf8027480dc9d08",
+    "config_hash": "f7f648c616e3455443c22a0c07ea775b0cd5adae3d5d2ce800cd3684175d0a51",
+    "generator_commit": "14a992eee2fbfc926762f79b4d51f5fb0d1ef535",
+    "label_set_hash": "d87e95f6a883f9e121e57a6579fcc9717713c3bbd9327a8d021760f46f85f436",
     "manifest": {
       "format_id": "gen9championsvgc2026regmd",
       "format_rules_hash": "2c9a14b3d52d46e786b1f30f3b7cc7d0cc5de2b717ff8bac15c29ad214201e7a",
@@ -100,13 +100,6 @@
     },
     {
       "cells": [
-        44,
-        45
-      ],
-      "stratum": 44
-    },
-    {
-      "cells": [
         48,
         49,
         50,
@@ -126,11 +119,11 @@
   "plan_id": "fixtures-v1",
   "reference_pool_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
   "rejection_log": {
-    "draws": 13033,
+    "draws": 29432,
     "duplicates": 0,
-    "log_sha256": "0868b52a1d74c0f17aacd92a269eb0524ca7ad89a268037b627ce53708737afd",
-    "overflows": 11824,
-    "rejections": 837
+    "log_sha256": "a67ba1ec68f17759290f5af95f706fc21df5ca551daae6b7210c180dcd02b82d",
+    "overflows": 27050,
+    "rejections": 2001
   },
   "schema_version": 1,
   "splits": [
@@ -142,123 +135,128 @@
           "stratum": 0
         },
         {
-          "pilot_hits": 114,
+          "pilot_hits": 100,
           "quota": 2,
           "stratum": 8
         },
         {
-          "pilot_hits": 289,
+          "pilot_hits": 279,
           "quota": 2,
           "stratum": 16
         },
         {
-          "pilot_hits": 67,
+          "pilot_hits": 69,
           "quota": 2,
           "stratum": 24
         },
         {
-          "pilot_hits": 72,
+          "pilot_hits": 76,
           "quota": 2,
           "stratum": 28
         },
         {
-          "pilot_hits": 1248,
+          "pilot_hits": 1310,
           "quota": 3,
           "stratum": 30
         },
         {
-          "pilot_hits": 462,
+          "pilot_hits": 400,
           "quota": 2,
           "stratum": 31
         },
         {
-          "pilot_hits": 298,
+          "pilot_hits": 285,
           "quota": 2,
           "stratum": 32
         },
         {
-          "pilot_hits": 103,
+          "pilot_hits": 93,
           "quota": 2,
           "stratum": 40
         },
         {
-          "pilot_hits": 61,
+          "pilot_hits": 51,
           "quota": 2,
           "stratum": 44
         },
         {
-          "pilot_hits": 1215,
-          "quota": 3,
+          "pilot_hits": 22,
+          "quota": 2,
+          "stratum": 45
+        },
+        {
+          "pilot_hits": 1367,
+          "quota": 4,
           "stratum": 46
         },
         {
-          "pilot_hits": 493,
+          "pilot_hits": 414,
           "quota": 2,
           "stratum": 47
         },
         {
-          "pilot_hits": 142,
+          "pilot_hits": 147,
           "quota": 2,
           "stratum": 48
         },
         {
-          "pilot_hits": 185,
+          "pilot_hits": 165,
           "quota": 2,
           "stratum": 52
         },
         {
-          "pilot_hits": 41,
+          "pilot_hits": 31,
           "quota": 2,
           "stratum": 53
         },
         {
-          "pilot_hits": 3765,
+          "pilot_hits": 3822,
           "quota": 10,
           "stratum": 54
         },
         {
-          "pilot_hits": 823,
+          "pilot_hits": 812,
           "quota": 2,
           "stratum": 55
         },
         {
-          "pilot_hits": 34,
+          "pilot_hits": 35,
           "quota": 2,
           "stratum": 56
         },
         {
-          "pilot_hits": 644,
+          "pilot_hits": 641,
           "quota": 2,
           "stratum": 58
         },
         {
-          "pilot_hits": 270,
+          "pilot_hits": 246,
           "quota": 2,
           "stratum": 59
         },
         {
-          "pilot_hits": 800,
+          "pilot_hits": 793,
           "quota": 2,
           "stratum": 60
         },
         {
-          "pilot_hits": 291,
+          "pilot_hits": 304,
           "quota": 2,
           "stratum": 61
         },
         {
-          "pilot_hits": 18951,
-          "quota": 51,
+          "pilot_hits": 19707,
+          "quota": 53,
           "stratum": 62
         },
         {
-          "pilot_hits": 7007,
-          "quota": 19,
+          "pilot_hits": 6248,
+          "quota": 17,
           "stratum": 63
         }
       ],
       "split": "dev",
-      "teams": 124
+      "teams": 127
     },
     {
       "cells": [
@@ -268,123 +266,128 @@
           "stratum": 0
         },
         {
-          "pilot_hits": 114,
+          "pilot_hits": 100,
           "quota": 2,
           "stratum": 8
         },
         {
-          "pilot_hits": 289,
+          "pilot_hits": 279,
           "quota": 2,
           "stratum": 16
         },
         {
-          "pilot_hits": 67,
+          "pilot_hits": 69,
           "quota": 2,
           "stratum": 24
         },
         {
-          "pilot_hits": 72,
+          "pilot_hits": 76,
           "quota": 2,
           "stratum": 28
         },
         {
-          "pilot_hits": 1248,
+          "pilot_hits": 1310,
           "quota": 3,
           "stratum": 30
         },
         {
-          "pilot_hits": 462,
+          "pilot_hits": 400,
           "quota": 2,
           "stratum": 31
         },
         {
-          "pilot_hits": 298,
+          "pilot_hits": 285,
           "quota": 2,
           "stratum": 32
         },
         {
-          "pilot_hits": 103,
+          "pilot_hits": 93,
           "quota": 2,
           "stratum": 40
         },
         {
-          "pilot_hits": 61,
+          "pilot_hits": 51,
           "quota": 2,
           "stratum": 44
         },
         {
-          "pilot_hits": 1215,
-          "quota": 3,
+          "pilot_hits": 22,
+          "quota": 2,
+          "stratum": 45
+        },
+        {
+          "pilot_hits": 1367,
+          "quota": 4,
           "stratum": 46
         },
         {
-          "pilot_hits": 493,
+          "pilot_hits": 414,
           "quota": 2,
           "stratum": 47
         },
         {
-          "pilot_hits": 142,
+          "pilot_hits": 147,
           "quota": 2,
           "stratum": 48
         },
         {
-          "pilot_hits": 185,
+          "pilot_hits": 165,
           "quota": 2,
           "stratum": 52
         },
         {
-          "pilot_hits": 41,
+          "pilot_hits": 31,
           "quota": 2,
           "stratum": 53
         },
         {
-          "pilot_hits": 3765,
+          "pilot_hits": 3822,
           "quota": 10,
           "stratum": 54
         },
         {
-          "pilot_hits": 823,
+          "pilot_hits": 812,
           "quota": 2,
           "stratum": 55
         },
         {
-          "pilot_hits": 34,
+          "pilot_hits": 35,
           "quota": 2,
           "stratum": 56
         },
         {
-          "pilot_hits": 644,
+          "pilot_hits": 641,
           "quota": 2,
           "stratum": 58
         },
         {
-          "pilot_hits": 270,
+          "pilot_hits": 246,
           "quota": 2,
           "stratum": 59
         },
         {
-          "pilot_hits": 800,
+          "pilot_hits": 793,
           "quota": 2,
           "stratum": 60
         },
         {
-          "pilot_hits": 291,
+          "pilot_hits": 304,
           "quota": 2,
           "stratum": 61
         },
         {
-          "pilot_hits": 18951,
-          "quota": 51,
+          "pilot_hits": 19707,
+          "quota": 53,
           "stratum": 62
         },
         {
-          "pilot_hits": 7007,
-          "quota": 19,
+          "pilot_hits": 6248,
+          "quota": 17,
           "stratum": 63
         }
       ],
       "split": "validation",
-      "teams": 124
+      "teams": 127
     },
     {
       "cells": [
@@ -394,123 +397,128 @@
           "stratum": 0
         },
         {
-          "pilot_hits": 114,
+          "pilot_hits": 100,
           "quota": 2,
           "stratum": 8
         },
         {
-          "pilot_hits": 289,
+          "pilot_hits": 279,
           "quota": 2,
           "stratum": 16
         },
         {
-          "pilot_hits": 67,
+          "pilot_hits": 69,
           "quota": 2,
           "stratum": 24
         },
         {
-          "pilot_hits": 72,
+          "pilot_hits": 76,
           "quota": 2,
           "stratum": 28
         },
         {
-          "pilot_hits": 1248,
+          "pilot_hits": 1310,
           "quota": 3,
           "stratum": 30
         },
         {
-          "pilot_hits": 462,
+          "pilot_hits": 400,
           "quota": 2,
           "stratum": 31
         },
         {
-          "pilot_hits": 298,
+          "pilot_hits": 285,
           "quota": 2,
           "stratum": 32
         },
         {
-          "pilot_hits": 103,
+          "pilot_hits": 93,
           "quota": 2,
           "stratum": 40
         },
         {
-          "pilot_hits": 61,
+          "pilot_hits": 51,
           "quota": 2,
           "stratum": 44
         },
         {
-          "pilot_hits": 1215,
-          "quota": 3,
+          "pilot_hits": 22,
+          "quota": 2,
+          "stratum": 45
+        },
+        {
+          "pilot_hits": 1367,
+          "quota": 4,
           "stratum": 46
         },
         {
-          "pilot_hits": 493,
+          "pilot_hits": 414,
           "quota": 2,
           "stratum": 47
         },
         {
-          "pilot_hits": 142,
+          "pilot_hits": 147,
           "quota": 2,
           "stratum": 48
         },
         {
-          "pilot_hits": 185,
+          "pilot_hits": 165,
           "quota": 2,
           "stratum": 52
         },
         {
-          "pilot_hits": 41,
+          "pilot_hits": 31,
           "quota": 2,
           "stratum": 53
         },
         {
-          "pilot_hits": 3765,
+          "pilot_hits": 3822,
           "quota": 10,
           "stratum": 54
         },
         {
-          "pilot_hits": 823,
+          "pilot_hits": 812,
           "quota": 2,
           "stratum": 55
         },
         {
-          "pilot_hits": 34,
+          "pilot_hits": 35,
           "quota": 2,
           "stratum": 56
         },
         {
-          "pilot_hits": 644,
+          "pilot_hits": 641,
           "quota": 2,
           "stratum": 58
         },
         {
-          "pilot_hits": 270,
+          "pilot_hits": 246,
           "quota": 2,
           "stratum": 59
         },
         {
-          "pilot_hits": 800,
+          "pilot_hits": 793,
           "quota": 2,
           "stratum": 60
         },
         {
-          "pilot_hits": 291,
+          "pilot_hits": 304,
           "quota": 2,
           "stratum": 61
         },
         {
-          "pilot_hits": 18951,
-          "quota": 51,
+          "pilot_hits": 19707,
+          "quota": 53,
           "stratum": 62
         },
         {
-          "pilot_hits": 7007,
-          "quota": 19,
+          "pilot_hits": 6248,
+          "quota": 17,
           "stratum": 63
         }
       ],
       "split": "training",
-      "teams": 124
+      "teams": 127
     }
   ]
 }

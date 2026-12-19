@@ -44,11 +44,11 @@
     {
       "cell": 2,
       "held": {
-        "dev": 1,
+        "dev": 0,
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 1,
+      "pilot_hits": 0,
       "stratum": 0,
       "values": [
         "both",
@@ -65,7 +65,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 0,
+      "pilot_hits": 1,
       "stratum": 0,
       "values": [
         "both",
@@ -79,10 +79,10 @@
       "cell": 4,
       "held": {
         "dev": 0,
-        "training": 0,
+        "training": 1,
         "validation": 0
       },
-      "pilot_hits": 0,
+      "pilot_hits": 1,
       "stratum": 0,
       "values": [
         "both",
@@ -112,9 +112,9 @@
     {
       "cell": 6,
       "held": {
-        "dev": 1,
-        "training": 2,
-        "validation": 2
+        "dev": 2,
+        "training": 1,
+        "validation": 1
       },
       "pilot_hits": 15,
       "stratum": 0,
@@ -131,9 +131,9 @@
       "held": {
         "dev": 0,
         "training": 0,
-        "validation": 0
+        "validation": 1
       },
-      "pilot_hits": 4,
+      "pilot_hits": 3,
       "stratum": 0,
       "values": [
         "both",
@@ -184,7 +184,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 5,
+      "pilot_hits": 3,
       "stratum": 8,
       "values": [
         "both",
@@ -201,7 +201,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 2,
+      "pilot_hits": 0,
       "stratum": 8,
       "values": [
         "both",
@@ -214,11 +214,11 @@
     {
       "cell": 12,
       "held": {
-        "dev": 1,
+        "dev": 0,
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 4,
+      "pilot_hits": 2,
       "stratum": 8,
       "values": [
         "both",
@@ -235,7 +235,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 0,
+      "pilot_hits": 2,
       "stratum": 8,
       "values": [
         "both",
@@ -249,10 +249,10 @@
       "cell": 14,
       "held": {
         "dev": 1,
-        "training": 2,
+        "training": 1,
         "validation": 1
       },
-      "pilot_hits": 70,
+      "pilot_hits": 68,
       "stratum": 8,
       "values": [
         "both",
@@ -265,11 +265,11 @@
     {
       "cell": 15,
       "held": {
-        "dev": 0,
-        "training": 0,
+        "dev": 1,
+        "training": 1,
         "validation": 1
       },
-      "pilot_hits": 33,
+      "pilot_hits": 25,
       "stratum": 8,
       "values": [
         "both",
@@ -320,7 +320,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 9,
+      "pilot_hits": 6,
       "stratum": 16,
       "values": [
         "trick_room",
@@ -354,7 +354,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 13,
+      "pilot_hits": 10,
       "stratum": 16,
       "values": [
         "trick_room",
@@ -368,10 +368,10 @@
       "cell": 21,
       "held": {
         "dev": 0,
-        "training": 1,
-        "validation": 0
+        "training": 0,
+        "validation": 1
       },
-      "pilot_hits": 4,
+      "pilot_hits": 1,
       "stratum": 16,
       "values": [
         "trick_room",
@@ -388,7 +388,7 @@
         "training": 1,
         "validation": 1
       },
-      "pilot_hits": 223,
+      "pilot_hits": 208,
       "stratum": 16,
       "values": [
         "trick_room",
@@ -402,10 +402,10 @@
       "cell": 23,
       "held": {
         "dev": 0,
-        "training": 0,
-        "validation": 1
+        "training": 1,
+        "validation": 0
       },
-      "pilot_hits": 39,
+      "pilot_hits": 53,
       "stratum": 16,
       "values": [
         "trick_room",
@@ -422,7 +422,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 4,
+      "pilot_hits": 1,
       "stratum": 24,
       "values": [
         "trick_room",
@@ -456,7 +456,7 @@
         "training": 1,
         "validation": 2
       },
-      "pilot_hits": 41,
+      "pilot_hits": 54,
       "stratum": 24,
       "values": [
         "trick_room",
@@ -473,7 +473,7 @@
         "training": 1,
         "validation": 0
       },
-      "pilot_hits": 21,
+      "pilot_hits": 13,
       "stratum": 24,
       "values": [
         "trick_room",
@@ -487,10 +487,10 @@
       "cell": 28,
       "held": {
         "dev": 2,
-        "training": 1,
-        "validation": 0
+        "training": 2,
+        "validation": 2
       },
-      "pilot_hits": 56,
+      "pilot_hits": 58,
       "stratum": 28,
       "values": [
         "trick_room",
@@ -504,10 +504,10 @@
       "cell": 29,
       "held": {
         "dev": 0,
-        "training": 1,
-        "validation": 2
+        "training": 0,
+        "validation": 0
       },
-      "pilot_hits": 16,
+      "pilot_hits": 18,
       "stratum": 28,
       "values": [
         "trick_room",
@@ -524,7 +524,7 @@
         "training": 3,
         "validation": 3
       },
-      "pilot_hits": 1248,
+      "pilot_hits": 1310,
       "stratum": 30,
       "values": [
         "trick_room",
@@ -541,7 +541,7 @@
         "training": 2,
         "validation": 2
       },
-      "pilot_hits": 462,
+      "pilot_hits": 400,
       "stratum": 31,
       "values": [
         "trick_room",
@@ -558,7 +558,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 1,
+      "pilot_hits": 0,
       "stratum": 32,
       "values": [
         "tailwind",
@@ -588,11 +588,11 @@
     {
       "cell": 34,
       "held": {
-        "dev": 0,
+        "dev": 1,
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 11,
+      "pilot_hits": 7,
       "stratum": 32,
       "values": [
         "tailwind",
@@ -626,7 +626,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 6,
+      "pilot_hits": 8,
       "stratum": 32,
       "values": [
         "tailwind",
@@ -656,9 +656,9 @@
     {
       "cell": 38,
       "held": {
-        "dev": 2,
-        "training": 2,
-        "validation": 2
+        "dev": 1,
+        "training": 1,
+        "validation": 1
       },
       "pilot_hits": 217,
       "stratum": 32,
@@ -674,10 +674,10 @@
       "cell": 39,
       "held": {
         "dev": 0,
-        "training": 0,
-        "validation": 0
+        "training": 1,
+        "validation": 1
       },
-      "pilot_hits": 59,
+      "pilot_hits": 49,
       "stratum": 32,
       "values": [
         "tailwind",
@@ -690,11 +690,11 @@
     {
       "cell": 40,
       "held": {
-        "dev": 0,
+        "dev": 1,
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 3,
+      "pilot_hits": 0,
       "stratum": 40,
       "values": [
         "tailwind",
@@ -711,7 +711,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 2,
+      "pilot_hits": 1,
       "stratum": 40,
       "values": [
         "tailwind",
@@ -724,11 +724,11 @@
     {
       "cell": 42,
       "held": {
-        "dev": 2,
-        "training": 1,
-        "validation": 2
+        "dev": 1,
+        "training": 2,
+        "validation": 1
       },
-      "pilot_hits": 71,
+      "pilot_hits": 60,
       "stratum": 40,
       "values": [
         "tailwind",
@@ -742,10 +742,10 @@
       "cell": 43,
       "held": {
         "dev": 0,
-        "training": 1,
-        "validation": 0
+        "training": 0,
+        "validation": 1
       },
-      "pilot_hits": 27,
+      "pilot_hits": 32,
       "stratum": 40,
       "values": [
         "tailwind",
@@ -760,9 +760,9 @@
       "held": {
         "dev": 2,
         "training": 2,
-        "validation": 1
+        "validation": 2
       },
-      "pilot_hits": 42,
+      "pilot_hits": 51,
       "stratum": 44,
       "values": [
         "tailwind",
@@ -775,12 +775,12 @@
     {
       "cell": 45,
       "held": {
-        "dev": 0,
-        "training": 0,
-        "validation": 1
+        "dev": 2,
+        "training": 2,
+        "validation": 2
       },
-      "pilot_hits": 19,
-      "stratum": 44,
+      "pilot_hits": 22,
+      "stratum": 45,
       "values": [
         "tailwind",
         "no",
@@ -792,11 +792,11 @@
     {
       "cell": 46,
       "held": {
-        "dev": 3,
-        "training": 3,
-        "validation": 3
+        "dev": 4,
+        "training": 4,
+        "validation": 4
       },
-      "pilot_hits": 1215,
+      "pilot_hits": 1367,
       "stratum": 46,
       "values": [
         "tailwind",
@@ -813,7 +813,7 @@
         "training": 2,
         "validation": 2
       },
-      "pilot_hits": 493,
+      "pilot_hits": 414,
       "stratum": 47,
       "values": [
         "tailwind",
@@ -827,10 +827,10 @@
       "cell": 48,
       "held": {
         "dev": 0,
-        "training": 0,
+        "training": 1,
         "validation": 0
       },
-      "pilot_hits": 8,
+      "pilot_hits": 5,
       "stratum": 48,
       "values": [
         "neither",
@@ -847,7 +847,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 1,
+      "pilot_hits": 2,
       "stratum": 48,
       "values": [
         "neither",
@@ -861,10 +861,10 @@
       "cell": 50,
       "held": {
         "dev": 2,
-        "training": 2,
+        "training": 1,
         "validation": 2
       },
-      "pilot_hits": 98,
+      "pilot_hits": 116,
       "stratum": 48,
       "values": [
         "neither",
@@ -881,7 +881,7 @@
         "training": 0,
         "validation": 0
       },
-      "pilot_hits": 35,
+      "pilot_hits": 24,
       "stratum": 48,
       "values": [
         "neither",
@@ -898,7 +898,7 @@
         "training": 2,
         "validation": 2
       },
-      "pilot_hits": 185,
+      "pilot_hits": 165,
       "stratum": 52,
       "values": [
         "neither",
@@ -915,7 +915,7 @@
         "training": 2,
         "validation": 2
       },
-      "pilot_hits": 41,
+      "pilot_hits": 31,
       "stratum": 53,
       "values": [
         "neither",
@@ -932,7 +932,7 @@
         "training": 10,
         "validation": 10
       },
-      "pilot_hits": 3765,
+      "pilot_hits": 3822,
       "stratum": 54,
       "values": [
         "neither",
@@ -949,7 +949,7 @@
         "training": 2,
         "validation": 2
       },
-      "pilot_hits": 823,
+      "pilot_hits": 812,
       "stratum": 55,
       "values": [
         "neither",
@@ -962,11 +962,11 @@
     {
       "cell": 56,
       "held": {
-        "dev": 1,
+        "dev": 0,
         "training": 2,
         "validation": 1
       },
-      "pilot_hits": 27,
+      "pilot_hits": 23,
       "stratum": 56,
       "values": [
         "neither",
@@ -979,11 +979,11 @@
     {
       "cell": 57,
       "held": {
-        "dev": 1,
+        "dev": 2,
         "training": 0,
         "validation": 1
       },
-      "pilot_hits": 7,
+      "pilot_hits": 12,
       "stratum": 56,
       "values": [
         "neither",
@@ -1000,7 +1000,7 @@
         "training": 2,
         "validation": 2
       },
-      "pilot_hits": 644,
+      "pilot_hits": 641,
       "stratum": 58,
       "values": [
         "neither",
@@ -1017,7 +1017,7 @@
         "training": 2,
         "validation": 2
       },
-      "pilot_hits": 270,
+      "pilot_hits": 246,
       "stratum": 59,
       "values": [
         "neither",
@@ -1034,7 +1034,7 @@
         "training": 2,
         "validation": 2
       },
-      "pilot_hits": 800,
+      "pilot_hits": 793,
       "stratum": 60,
       "values": [
         "neither",
@@ -1051,7 +1051,7 @@
         "training": 2,
         "validation": 2
       },
-      "pilot_hits": 291,
+      "pilot_hits": 304,
       "stratum": 61,
       "values": [
         "neither",
@@ -1064,11 +1064,11 @@
     {
       "cell": 62,
       "held": {
-        "dev": 51,
-        "training": 51,
-        "validation": 51
+        "dev": 53,
+        "training": 53,
+        "validation": 53
       },
-      "pilot_hits": 18951,
+      "pilot_hits": 19707,
       "stratum": 62,
       "values": [
         "neither",
@@ -1081,11 +1081,11 @@
     {
       "cell": 63,
       "held": {
-        "dev": 19,
-        "training": 19,
-        "validation": 19
+        "dev": 17,
+        "training": 17,
+        "validation": 17
       },
-      "pilot_hits": 7007,
+      "pilot_hits": 6248,
       "stratum": 63,
       "values": [
         "neither",
@@ -1096,15 +1096,15 @@
       ]
     }
   ],
-  "config_hash": "de2f06b2547de57401fb4072b172386f906f2988f73cf2d12a929b27b8c80def",
+  "config_hash": "f7f648c616e3455443c22a0c07ea775b0cd5adae3d5d2ce800cd3684175d0a51",
   "dataset_id": "fixtures-v1",
   "dedupe": {
     "exact_checks": 0,
     "prefix_bytes": 0,
-    "prefix_misses": 372,
+    "prefix_misses": 381,
     "reference_hashes": 0
   },
-  "label_set_hash": "1a71554f75ccfac3e7e4fc71211fca820b3d78eb2e31395bfcf8027480dc9d08",
+  "label_set_hash": "d87e95f6a883f9e121e57a6579fcc9717713c3bbd9327a8d021760f46f85f436",
   "labels": [
     {
       "label_id": "speed_control",
@@ -1146,7 +1146,7 @@
   ],
   "pilot": {
     "draws": 40000,
-    "rejected": 2605
+    "rejected": 2563
   },
   "plan_id": "fixtures-v1",
   "provisioning": {
@@ -1161,17 +1161,17 @@
     {
       "requested": 100,
       "split": "dev",
-      "teams": 124
+      "teams": 127
     },
     {
       "requested": 100,
       "split": "validation",
-      "teams": 124
+      "teams": 127
     },
     {
       "requested": 100,
       "split": "training",
-      "teams": 124
+      "teams": 127
     }
   ],
   "strata": [
@@ -1189,7 +1189,7 @@
     {
       "cells": 8,
       "level": 3,
-      "pilot_hits": 114,
+      "pilot_hits": 100,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1200,7 +1200,7 @@
     {
       "cells": 8,
       "level": 3,
-      "pilot_hits": 289,
+      "pilot_hits": 279,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1211,7 +1211,7 @@
     {
       "cells": 4,
       "level": 2,
-      "pilot_hits": 67,
+      "pilot_hits": 69,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1222,7 +1222,7 @@
     {
       "cells": 2,
       "level": 1,
-      "pilot_hits": 72,
+      "pilot_hits": 76,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1233,7 +1233,7 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 1248,
+      "pilot_hits": 1310,
       "quotas": {
         "dev": 3,
         "training": 3,
@@ -1244,7 +1244,7 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 462,
+      "pilot_hits": 400,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1255,7 +1255,7 @@
     {
       "cells": 8,
       "level": 3,
-      "pilot_hits": 298,
+      "pilot_hits": 285,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1266,7 +1266,7 @@
     {
       "cells": 4,
       "level": 2,
-      "pilot_hits": 103,
+      "pilot_hits": 93,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1275,9 +1275,9 @@
       "stratum": 40
     },
     {
-      "cells": 2,
-      "level": 1,
-      "pilot_hits": 61,
+      "cells": 1,
+      "level": 0,
+      "pilot_hits": 51,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1288,18 +1288,29 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 1215,
+      "pilot_hits": 22,
       "quotas": {
-        "dev": 3,
-        "training": 3,
-        "validation": 3
+        "dev": 2,
+        "training": 2,
+        "validation": 2
+      },
+      "stratum": 45
+    },
+    {
+      "cells": 1,
+      "level": 0,
+      "pilot_hits": 1367,
+      "quotas": {
+        "dev": 4,
+        "training": 4,
+        "validation": 4
       },
       "stratum": 46
     },
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 493,
+      "pilot_hits": 414,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1310,7 +1321,7 @@
     {
       "cells": 4,
       "level": 2,
-      "pilot_hits": 142,
+      "pilot_hits": 147,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1321,7 +1332,7 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 185,
+      "pilot_hits": 165,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1332,7 +1343,7 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 41,
+      "pilot_hits": 31,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1343,7 +1354,7 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 3765,
+      "pilot_hits": 3822,
       "quotas": {
         "dev": 10,
         "training": 10,
@@ -1354,7 +1365,7 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 823,
+      "pilot_hits": 812,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1365,7 +1376,7 @@
     {
       "cells": 2,
       "level": 1,
-      "pilot_hits": 34,
+      "pilot_hits": 35,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1376,7 +1387,7 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 644,
+      "pilot_hits": 641,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1387,7 +1398,7 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 270,
+      "pilot_hits": 246,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1398,7 +1409,7 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 800,
+      "pilot_hits": 793,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1409,7 +1420,7 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 291,
+      "pilot_hits": 304,
       "quotas": {
         "dev": 2,
         "training": 2,
@@ -1420,32 +1431,32 @@
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 18951,
+      "pilot_hits": 19707,
       "quotas": {
-        "dev": 51,
-        "training": 51,
-        "validation": 51
+        "dev": 53,
+        "training": 53,
+        "validation": 53
       },
       "stratum": 62
     },
     {
       "cells": 1,
       "level": 0,
-      "pilot_hits": 7007,
+      "pilot_hits": 6248,
       "quotas": {
-        "dev": 19,
-        "training": 19,
-        "validation": 19
+        "dev": 17,
+        "training": 17,
+        "validation": 17
       },
       "stratum": 63
     }
   ],
   "stream": {
-    "accepted": 12196,
-    "draws": 13033,
+    "accepted": 27431,
+    "draws": 29432,
     "duplicates": 0,
-    "overflows": 11824,
-    "rejections": 837
+    "overflows": 27050,
+    "rejections": 2001
   },
   "vocabulary_hash": "e8f1c530b1e34dc49196a8acc078ea4678bcb97b1f1a5d7b2ef5f9374edf2fbf"
 }
