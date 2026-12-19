@@ -59,7 +59,7 @@ pub const EXPORTS: [&str; 11] = [
 /// The methods of [`Host`] the Rust worker calls and the extension does not export: the opt-in to skipping a game whose
 /// reader refuses a line for capacity, and the plan indices skipped. A source scan holds the public methods to
 /// [`EXPORTS`] and these.
-pub const WORKER_ONLY: [&str; 3] = ["skipping", "skipped", "unrouted"];
+pub const WORKER_ONLY: [&str; 2] = ["skipping", "skipped"];
 
 /// Why a call on the host failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,9 +222,6 @@ pub struct Host<E: Engine> {
     records: Vec<NativeGameRecord>,
     /// The plan indices of the games skipped for a reader capacity refusal.
     skipped: Vec<u32>,
-    /// The plan indices of the games not started because the routing ledger does not guarantee their `opponent_sheet` blocks
-    /// (`RowEncoder::unadmitted`); only while skipping is on. They are in [`Host::skipped`] too, and outside its cap.
-    unrouted: Vec<u32>,
     observer: Arc<dyn Observer>,
     /// The most games the attempt may skip; zero while skipping is off (every refusal then fails the attempt).
     skip_cap: usize,
@@ -275,7 +272,6 @@ impl<E: Engine> Host<E> {
             ],
             records: Vec::new(),
             skipped: Vec::new(),
-            unrouted: Vec::new(),
             observer: cfg.observer.clone(),
             skip_cap: 0,
             stats: Stats::default(),
@@ -297,25 +293,12 @@ impl<E: Engine> Host<E> {
         self
     }
 
-    /// The plan indices of the games skipped so far, ascending: those a reader refused for capacity and those that were not
-    /// started for want of a routing guarantee ([`Host::unrouted`]).
+    /// The plan indices of the games skipped so far, ascending.
     #[must_use]
     pub fn skipped(&self) -> Vec<u32> {
         let mut skipped = self.skipped.clone();
-        skipped.extend(&self.unrouted);
         skipped.sort_unstable();
         skipped
-    }
-
-    /// The plan indices of the games not started natively because the native routing ledger does not admit an engine entity
-    /// their `opponent_sheet` blocks need, ascending. A game is screened when it would take a slot, so none of these ever
-    /// reached a request: the block of a game that did start is never served "less" or by another path. They are skipped
-    /// ([`Host::skipping`] on) or fail the attempt (off).
-    #[must_use]
-    pub fn unrouted(&self) -> Vec<u32> {
-        let mut unrouted = self.unrouted.clone();
-        unrouted.sort_unstable();
-        unrouted
     }
 
     /// Whether the game of `entry` may start natively: the first engine entity the ledger does not admit, if the game's blocks
@@ -383,23 +366,17 @@ impl<E: Engine> Host<E> {
             other => return Err(self.refuse(half, other, "advance")),
         };
         let mut starts = Vec::new();
-        'slots: for slot in current.free_slots() {
-            loop {
-                let Some(entry) = self.plan.get(self.cursor).cloned() else {
-                    break 'slots;
-                };
-                self.cursor += 1;
-                match self.screen(&entry).map_err(AttemptError::Rows)? {
-                    None => {
-                        starts.push((slot, entry));
-                        break;
-                    }
-                    Some(entity) if self.skip_cap == 0 => {
-                        return Err(AttemptError::Rows(EncodeError::Unrouted(entity)).into());
-                    }
-                    Some(_) => self.unrouted.push(entry.index),
-                }
+        for slot in current.free_slots() {
+            let Some(entry) = self.plan.get(self.cursor).cloned() else {
+                break;
+            };
+            self.cursor += 1;
+            // A game the ledger does not guarantee is never started natively and never dropped: the attempt fails, and the
+            // driver plays it again on Showdown (a plan routes such games beforehand with `RowEncoder::unadmitted`).
+            if let Some(entity) = self.screen(&entry).map_err(AttemptError::Rows)? {
+                return Err(AttemptError::Rows(EncodeError::Unrouted(entity)).into());
             }
+            starts.push((slot, entry));
         }
         if current.live() == 0 && starts.is_empty() {
             self.stats.merge(current.stats());

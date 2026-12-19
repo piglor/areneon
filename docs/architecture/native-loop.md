@@ -157,12 +157,13 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
 - **The opponent sheet.** With the `opponent_sheet` option the rows carry the sheet block of each request, built from the seat's own channel
   and its own team: the closed regime's belief block, or the open regime's engine-sent sheet with the belief's share brought. The encoder
   configuration's `sheet` member names the files (relative to the data root) the blocks are built from: `prior`, `vocabulary`,
-  `belief_config`, `features_hash` and `routing_ledger`; the option's hash is the blocks' source hash (the closed block's `features_hash`, or
-  for the open regime the engine sheet's hash derived from it). The own trapping check is answered by the native engine. A game starts
-  natively only when the routing ledger admits every engine entity its blocks can ask about (both teams' entities and every forme the
-  opponent's species can show): `Host::unrouted` lists the plan indices of the games that did not start (they are in `Host::skipped` too and
-  outside its cap; without `skipping()` the first such game fails the attempt with `EncodeError::Unrouted`). A request whose block still
-  cannot be served (the engine declines a scenario, or the sheet is one the builder does not serve) is `EncodeError::Sheet`, which fails the
+  `belief_config`, `features_hash` and `routing_ledger`; the option names the belief's feature set hash (`features_hash`) in both regimes, and
+  the open regime's blocks name it through the derived engine-sheet hash, as the Python encoder and the worker check it. The own trapping check
+  is answered by the native engine. A game starts natively only when the routing ledger admits every engine entity its blocks can ask about
+  (both teams' entities and every forme the opponent's species can show): `RowEncoder::unadmitted` names the first one that is not. A game
+  that is not guaranteed is never started and never dropped: the host fails the attempt with `EncodeError::Unrouted`, so the games that play on
+  Showdown have to be routed out of the plan beforehand with that call. A request whose block still
+  cannot be served (a probe that cannot model the own side, or a sheet the builder does not serve) is `EncodeError::Sheet`, which fails the
   attempt: the row is never encoded over a block that shows less, and no single game falls back on its own.
 - **The binding builds it (MC-2, #1538).** `encoder=(root, config_json, team_sets_json, candidate_budget)` on `Host`:
   `root` holds the committed engine data, `config_json` is the `EncoderConfig` (`volatile_buckets`, `condition_buckets`,

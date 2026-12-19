@@ -42,6 +42,7 @@ use areneon_observe::player_view::Regime;
 use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
 use areneon_observe::reducer_driver::{feed_line, make_reducer};
 use areneon_observe_core::encoder::sha256::first4;
+use areneon_observe_core::encoder::sheet::Sheet;
 use areneon_observe_core::encoder::{
     Candidate as EncCandidate, Chart, Config, Encoder, Input, Layout, MAX_ROWS, Out,
     Request as EncRequest, SLOTS,
@@ -424,7 +425,8 @@ impl SheetServing {
     }
 
     /// The `source.hash` of the blocks of `regime`: the belief's feature set hash (closed), or the engine sheet's derived one
-    /// (open). It is the hash the encoder option must name.
+    /// (open). The encoder option names the belief's feature set hash in both regimes; the observe encoder is given that hash
+    /// for the block once the block's own source has been checked against this one.
     ///
     /// # Errors
     /// The belief's feature set hash is not a SHA-256 in lower-case hexadecimal.
@@ -578,9 +580,9 @@ impl RowEncoder {
                 "a sheet belief needs the opponent_sheet encoder option".to_owned(),
             ));
         };
-        if named.as_slice() != serving.source_hash(self.regime)?.as_bytes() {
+        if named.as_slice() != serving.setup.features_hash.as_bytes() {
             return Err(EncodeError::Options(
-                "the opponent_sheet hash is not the source hash of the regime's blocks".to_owned(),
+                "the opponent_sheet hash is not the sheet belief's feature set hash".to_owned(),
             ));
         }
         self.sheets = Some(serving);
@@ -1783,7 +1785,19 @@ impl SeatRows {
             .as_ref()
             .map(areneon_observe::sheet_block::Parsed::slots)
             .unwrap_or_default();
-        let sheet = parsed.as_ref().map(|found| found.sheet(&block_slots));
+        // The block's source was checked against the regime's (`sheet_block`); the observe encoder compares it with the option's
+        // hash, which in the open regime is the belief's, not the block's derived one.
+        let named = encoder.encoder.config().options.opponent_sheet;
+        let named_text = named
+            .as_ref()
+            .and_then(|hash| std::str::from_utf8(hash).ok());
+        let sheet = parsed.as_ref().map(|found| {
+            let sheet = found.sheet(&block_slots);
+            Sheet {
+                hash: named_text.unwrap_or(sheet.hash),
+                ..sheet
+            }
+        });
         let (state, sides) = self.reducer.view();
         let input = Input {
             state,

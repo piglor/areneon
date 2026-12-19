@@ -253,6 +253,24 @@ def test_the_tensors_are_the_same_alone_and_after_others() -> None:
 # -- the refusals ------------------------------------------------------------------------------
 
 
+def test_an_open_regime_block_names_the_option_through_its_derived_hash() -> None:
+    open_block = query()
+    source = open_block["opponent_sheet"]["source"]
+    source.update(kind="engine-sheet", hash=sheet_of.engine_sheet_hash(HASH))
+    assert ENCODE.encode(open_block).mon_cat.shape[0] > 0
+    # the option's own hash is not an open block's source, nor is a derived hash of another belief
+    source["hash"] = HASH
+    with pytest.raises(EncodingError, match="another feature set"):
+        ENCODE.encode(open_block)
+    source["hash"] = sheet_of.engine_sheet_hash("7" * 64)
+    with pytest.raises(EncodingError, match="another feature set"):
+        ENCODE.encode(open_block)
+    # a block of another kind does not take the derived hash
+    source.update(kind="belief", hash=sheet_of.engine_sheet_hash(HASH))
+    with pytest.raises(EncodingError, match="another feature set"):
+        ENCODE.encode(open_block)
+
+
 def broken(change: Any) -> dict[str, Any]:
     q = query()
     change(q["opponent_sheet"])

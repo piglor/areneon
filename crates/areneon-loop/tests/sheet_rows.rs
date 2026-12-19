@@ -148,7 +148,7 @@ fn build(reference: &Value, regime: Regime, decline: bool, teams: Vec<Vec<Value>
     );
     let mut config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
     let plain = RowEncoder::load(&root(), config, teams.clone(), regime, 0).unwrap();
-    config.options.opponent_sheet = hash_of(&serving.source_hash(regime).unwrap());
+    config.options.opponent_sheet = hash_of(reference["block_hash"].as_str().unwrap());
     let encoder = RowEncoder::load(&root(), config, teams, regime, 0)
         .unwrap()
         .with_sheets(serving)
@@ -308,7 +308,7 @@ fn an_encoder_with_the_option_and_no_belief_fails_every_row_by_rule() {
 }
 
 #[test]
-fn the_option_must_name_the_source_hash_of_the_regimes_blocks() {
+fn the_option_must_name_the_sheet_beliefs_feature_set_hash() {
     let (reference, _) = requests("fixtures/native-loop/belief-blocks.json", "format_id");
     let serving = |decline| {
         SheetServing::new(
@@ -327,13 +327,17 @@ fn the_option_must_name_the_source_hash_of_the_regimes_blocks() {
         none.with_sheets(serving(false)),
         Err(EncodeError::Options(_))
     ));
-    // The open regime's hash is derived; the belief's own hash is not it.
+    // Both regimes take the belief's own hash; the derived hash of the open blocks is not the option's.
     config.options.opponent_sheet = hash_of(reference["block_hash"].as_str().unwrap());
     let open = RowEncoder::load(&root(), config, Vec::new(), Regime::Open, 0).unwrap();
+    assert!(open.with_sheets(serving(false)).is_ok());
+    config.options.opponent_sheet = hash_of(&serving(false).source_hash(Regime::Open).unwrap());
+    let derived = RowEncoder::load(&root(), config, Vec::new(), Regime::Open, 0).unwrap();
     assert!(matches!(
-        open.with_sheets(serving(false)),
+        derived.with_sheets(serving(false)),
         Err(EncodeError::Options(_))
     ));
+    config.options.opponent_sheet = hash_of(reference["block_hash"].as_str().unwrap());
     // A closed encoder takes the belief's hash.
     let closed = RowEncoder::load(&root(), config, Vec::new(), Regime::Closed, 0).unwrap();
     assert!(closed.with_sheets(serving(false)).is_ok());
@@ -391,7 +395,7 @@ fn a_game_is_routed_by_the_ledger_before_it_starts() {
         empty,
     );
     let mut config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
-    config.options.opponent_sheet = hash_of(&serving.source_hash(Regime::Closed).unwrap());
+    config.options.opponent_sheet = hash_of(reference["block_hash"].as_str().unwrap());
     let strict = RowEncoder::load(&root(), config, teams, Regime::Closed, 0)
         .unwrap()
         .with_sheets(serving)

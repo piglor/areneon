@@ -1224,9 +1224,8 @@ fn sheet_encoder(games: &[Recorded], ledger: RoutingLedger) -> RowEncoder {
     };
     let serving = SheetServing::new(setup, Box::new(Echo), ledger);
     let mut config = encoder_config();
-    config.options.opponent_sheet = areneon_observe_core::encoder::options::hash_of(
-        &serving.source_hash(Regime::Closed).unwrap(),
-    );
+    config.options.opponent_sheet =
+        areneon_observe_core::encoder::options::hash_of(reference["block_hash"].as_str().unwrap());
     let teams = games
         .iter()
         .flat_map(|g| [g.teams[0].clone(), g.teams[1].clone()])
@@ -1238,7 +1237,7 @@ fn sheet_encoder(games: &[Recorded], ledger: RoutingLedger) -> RowEncoder {
 }
 
 #[test]
-fn a_game_the_ledger_does_not_guarantee_never_starts_and_the_others_are_served() {
+fn a_game_the_ledger_does_not_guarantee_fails_the_attempt_and_the_others_are_served() {
     let mut games = belief_games(3);
     // Game 1's own first Pokemon holds an item no other team of the pool holds, and the ledger does not list it.
     let held: Vec<String> = games
@@ -1279,26 +1278,33 @@ fn a_game_the_ledger_does_not_guarantee_never_starts_and_the_others_are_served()
     assert!(expected.len() < 3, "{expected:?}: some game is guaranteed");
     let cfg = config(encoder);
     let games = Arc::new(games);
+    let guaranteed: Vec<u32> = (0..3).filter(|g| !expected.contains(g)).collect();
     for slots in [1, 2, 3] {
-        let mut h = host_of(&cfg, &games, &[0, 1, 2], slots).skipping();
+        // The games the ledger guarantees play as they do on a plan without the others.
+        let mut h = host_of(&cfg, &games, &guaranteed, slots).skipping();
         let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
-        assert_eq!(h.unrouted(), expected, "slots {slots}");
-        assert_eq!(h.skipped(), expected, "slots {slots}");
-        let played: Vec<u32> = (0..3).filter(|g| !expected.contains(g)).collect();
         assert_eq!(
             records.iter().map(|r| r.plan_index).collect::<Vec<_>>(),
-            played,
+            guaranteed,
             "slots {slots}"
         );
-        // Without the opt-in a game that is not guaranteed fails the attempt loudly: it is never silently dropped.
-        let mut strict = host_of(&cfg, &games, &[0, 1, 2], slots);
-        let error = run_with_policy(&mut strict, &mut NullPolicy).unwrap_err();
-        assert!(
-            matches!(
-                error,
-                HostError::Attempt(AttemptError::Rows(EncodeError::Unrouted(_)))
-            ),
-            "{error:?}"
-        );
+        assert!(h.skipped().is_empty(), "slots {slots}");
+        // A plan with a game the ledger does not guarantee fails the attempt loudly, with or without the skip opt-in: the
+        // game is never started natively and never dropped (a biased sample).
+        for skipping in [false, true] {
+            let mut h = host_of(&cfg, &games, &[0, 1, 2], slots);
+            if skipping {
+                h = h.skipping();
+            }
+            let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    HostError::Attempt(AttemptError::Rows(EncodeError::Unrouted(_)))
+                ),
+                "{error:?}"
+            );
+            assert!(h.skipped().is_empty());
+        }
     }
 }
