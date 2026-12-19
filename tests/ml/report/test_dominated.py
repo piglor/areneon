@@ -361,7 +361,7 @@ def test_the_page_shows_the_label_the_config_hash_and_the_interval_label(
     assert TABLE.config_hash in text
     assert TABLE.engine_data_hash in text
     assert INTERVAL_LABEL in text
-    assert f"config/diagnostics/{FORMAT}/dominated-move.v1.a2eddd7d.json" in model.inputs
+    assert f"config/diagnostics/{FORMAT}/dominated-move.v1.27c735b6.json" in model.inputs
     assert_inert(text, ())
 
 

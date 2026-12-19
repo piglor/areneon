@@ -1,5 +1,5 @@
 // The battle-state tensor schema (ADR-030 step 5 groundwork, ADR-028 section 5): the reviewed, versioned list of
-// the fields a batched battle-state tensor holds for one format (`config/engine-state/<format>/battle-state-spec.v1.a2eddd7d.json`,
+// the fields a batched battle-state tensor holds for one format (`config/engine-state/<format>/battle-state-spec.v1.27c735b6.json`,
 // the `BattleStateSpec` contract). Each field names its dtype, shape, value range or engine-data vocabulary, its
 // source (a path into the pinned engine's `Battle.toJSON()` or a named derivation) and its visibility class. This
 // module reads the record and states the projection rules; it builds no engine and produces no tensor (that is the
@@ -283,7 +283,7 @@ export function bindingFor(engine: Engine, formatId: string, read: (name: string
 }
 
 /** The committed record for a format, read through the reader against the pinned engine. */
-export function loadBattleStateSpec(engine: Engine, formatId: string, path: URL = new URL(`../../../config/engine-state/${formatId}/battle-state-spec.v1.a2eddd7d.json`, import.meta.url), read?: (name: string) => string): BattleStateSpec {
+export function loadBattleStateSpec(engine: Engine, formatId: string, path: URL = new URL(`../../../config/engine-state/${formatId}/battle-state-spec.v1.27c735b6.json`, import.meta.url), read?: (name: string) => string): BattleStateSpec {
   const spec = readBattleStateSpec(JSON.parse(readFileSync(path, "utf8")), bindingFor(engine, formatId, read));
   if (spec.format_id !== formatId) throw new BattleStateSpecError(`the record is for ${spec.format_id}, not ${formatId}`);
   return spec;

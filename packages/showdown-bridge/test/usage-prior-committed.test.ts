@@ -11,7 +11,7 @@ import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const FORMAT = ACTIVE_FORMAT;
 const text = readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "usage-prior.2026-09-1630.json"), "utf8");
-const text2 = readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "usage-prior.2026-09-1630.v2.a2eddd7d.json"), "utf8");
+const text2 = readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "usage-prior.2026-09-1630.v2.27c735b6.json"), "utf8");
 const vocabulary = JSON.parse(readFileSync(join(ROOT, "fixtures", "showdown", FORMAT, "team-vocabulary.json"), "utf8"));
 
 describe("the committed usage prior record", () => {

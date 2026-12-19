@@ -86,7 +86,7 @@ def test_a_search_evaluation_plays_one_mode_with_the_control_and_says_what_it_is
 def test_the_labels_are_the_committed_search_policy_and_prior_labels() -> None:
     config = json.loads(
         (
-            Path(__file__).resolve().parents[3] / "config/search/rerank-1.v1.a2eddd7d.json"
+            Path(__file__).resolve().parents[3] / "config/search/rerank-1.v1.27c735b6.json"
         ).read_text()
     )
     assert config["worlds"]["prior"]["label"] == SEARCH_PRIOR_LABEL

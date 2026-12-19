@@ -12,7 +12,7 @@ from areneon_ml.loop.records import policy_id, search_identity_hash
 from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
-CONFIG = json.loads((ROOT / "config/search/rerank-1.v1.a2eddd7d.json").read_text())
+CONFIG = json.loads((ROOT / "config/search/rerank-1.v1.27c735b6.json").read_text())
 EXISTING = json.loads((ROOT / "fixtures/policy-ids/existing.json").read_text())
 H = "a" * 64
 # Vectors shared with packages/showdown-bridge/test/search-config.test.ts.

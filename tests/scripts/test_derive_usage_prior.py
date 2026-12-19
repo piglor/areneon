@@ -319,7 +319,7 @@ def make_inputs(tmp: Path, chaos_text: str = CHAOS_TEXT, battles: int = 1000) ->
         "month": "2026-09",
         "cutoff": 1630,
         "format_id": FORMAT,
-        "preview_map": "generator-matched.uniform-v1.a2eddd7d.json",
+        "preview_map": "generator-matched.uniform-v1.27c735b6.json",
         "files": entries,
     }
     path = tmp / "inputs.json"
@@ -387,11 +387,11 @@ def test_run_refuses_a_map_built_for_another_vocabulary(tmp_path: Path) -> None:
             / "config"
             / "opponent-model"
             / FORMAT
-            / "generator-matched.uniform-v1.a2eddd7d.json"
+            / "generator-matched.uniform-v1.27c735b6.json"
         ).read_text()
     )
     other["vocabulary_hash"] = "0" * 64
-    (shutil_tree / "generator-matched.uniform-v1.a2eddd7d.json").write_text(json.dumps(other))
+    (shutil_tree / "generator-matched.uniform-v1.27c735b6.json").write_text(json.dumps(other))
     inputs = make_inputs(tmp_path)
     with pytest.raises(DerivationError, match="another vocabulary"):
         run(inputs, tmp_path, root, tmp_path / "o.json", None)
@@ -446,7 +446,7 @@ def test_names_with_no_id_or_outside_the_forme_are_unmapped_never_remapped() -> 
 
 PREVIEW = json.loads(
     (
-        ROOT / "config" / "opponent-model" / FORMAT / "generator-matched.uniform-v1.a2eddd7d.json"
+        ROOT / "config" / "opponent-model" / FORMAT / "generator-matched.uniform-v1.27c735b6.json"
     ).read_text()
 )
 FULL_SHOWS_AS = {f["id"]: s["id"] for s in PREVIEW["species"] for f in s["formes"]}
