@@ -28,7 +28,7 @@ from areneon_ml.regulation import ACTIVE_FORMAT
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "fixtures/contracts/v1/battle-state-spec"
 FORMAT = ACTIVE_FORMAT
-COMMITTED = ROOT / f"config/engine-state/{FORMAT}/battle-state-spec.v1.27c735b6.json"
+COMMITTED = ROOT / f"config/engine-state/{FORMAT}/battle-state-spec.v1.a2eddd7d.json"
 TABLE = json.loads((ROOT / f"fixtures/showdown/{FORMAT}/engine-data-2.json").read_text())
 # Pinned by the TS test too (`battle-state-spec.test.ts`): a change of the record is a new record.
 HASH = "d598169634bf5de120b136394b254954fda84581522588873cfc71c741b65741"
