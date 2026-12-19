@@ -1,0 +1,524 @@
+{
+  "d_max": 4000000,
+  "data_class": "synthetic",
+  "dataset_id": "fixtures-v1",
+  "generator": {
+    "config_hash": "f7f648c616e3455443c22a0c07ea775b0cd5adae3d5d2ce800cd3684175d0a51",
+    "generator_commit": "14a992eee2fbfc926762f79b4d51f5fb0d1ef535",
+    "label_set_hash": "d87e95f6a883f9e121e57a6579fcc9717713c3bbd9327a8d021760f46f85f436",
+    "manifest": {
+      "format_id": "gen9championsvgc2026regmd",
+      "format_rules_hash": "2c9a14b3d52d46e786b1f30f3b7cc7d0cc5de2b717ff8bac15c29ad214201e7a",
+      "regulation": "M-D",
+      "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
+      "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16"
+    },
+    "vocabulary_hash": "e8f1c530b1e34dc49196a8acc078ea4678bcb97b1f1a5d7b2ef5f9374edf2fbf"
+  },
+  "key": {
+    "assignment_key": "d0b56458ea47add3c8a5f577cd5d55562f8699849af72b59bb6be486410be726",
+    "generation_key": "372cc1a98b1ae8c29ea8fc7a166b84de1d9c4ad81e23e831d9af7713e73a3ce7",
+    "kind": "public"
+  },
+  "merged_cells": [
+    {
+      "cells": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ],
+      "stratum": 0
+    },
+    {
+      "cells": [
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15
+      ],
+      "stratum": 8
+    },
+    {
+      "cells": [
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23
+      ],
+      "stratum": 16
+    },
+    {
+      "cells": [
+        24,
+        25,
+        26,
+        27
+      ],
+      "stratum": 24
+    },
+    {
+      "cells": [
+        28,
+        29
+      ],
+      "stratum": 28
+    },
+    {
+      "cells": [
+        32,
+        33,
+        34,
+        35,
+        36,
+        37,
+        38,
+        39
+      ],
+      "stratum": 32
+    },
+    {
+      "cells": [
+        40,
+        41,
+        42,
+        43
+      ],
+      "stratum": 40
+    },
+    {
+      "cells": [
+        48,
+        49,
+        50,
+        51
+      ],
+      "stratum": 48
+    },
+    {
+      "cells": [
+        56,
+        57
+      ],
+      "stratum": 56
+    }
+  ],
+  "pilot_draws": 40000,
+  "plan_id": "fixtures-v1",
+  "reference_pool_hash": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+  "rejection_log": {
+    "draws": 29432,
+    "duplicates": 0,
+    "log_sha256": "a67ba1ec68f17759290f5af95f706fc21df5ca551daae6b7210c180dcd02b82d",
+    "overflows": 27050,
+    "rejections": 2001
+  },
+  "schema_version": 1,
+  "splits": [
+    {
+      "cells": [
+        {
+          "pilot_hits": 20,
+          "quota": 2,
+          "stratum": 0
+        },
+        {
+          "pilot_hits": 100,
+          "quota": 2,
+          "stratum": 8
+        },
+        {
+          "pilot_hits": 279,
+          "quota": 2,
+          "stratum": 16
+        },
+        {
+          "pilot_hits": 69,
+          "quota": 2,
+          "stratum": 24
+        },
+        {
+          "pilot_hits": 76,
+          "quota": 2,
+          "stratum": 28
+        },
+        {
+          "pilot_hits": 1310,
+          "quota": 3,
+          "stratum": 30
+        },
+        {
+          "pilot_hits": 400,
+          "quota": 2,
+          "stratum": 31
+        },
+        {
+          "pilot_hits": 285,
+          "quota": 2,
+          "stratum": 32
+        },
+        {
+          "pilot_hits": 93,
+          "quota": 2,
+          "stratum": 40
+        },
+        {
+          "pilot_hits": 51,
+          "quota": 2,
+          "stratum": 44
+        },
+        {
+          "pilot_hits": 22,
+          "quota": 2,
+          "stratum": 45
+        },
+        {
+          "pilot_hits": 1367,
+          "quota": 4,
+          "stratum": 46
+        },
+        {
+          "pilot_hits": 414,
+          "quota": 2,
+          "stratum": 47
+        },
+        {
+          "pilot_hits": 147,
+          "quota": 2,
+          "stratum": 48
+        },
+        {
+          "pilot_hits": 165,
+          "quota": 2,
+          "stratum": 52
+        },
+        {
+          "pilot_hits": 31,
+          "quota": 2,
+          "stratum": 53
+        },
+        {
+          "pilot_hits": 3822,
+          "quota": 10,
+          "stratum": 54
+        },
+        {
+          "pilot_hits": 812,
+          "quota": 2,
+          "stratum": 55
+        },
+        {
+          "pilot_hits": 35,
+          "quota": 2,
+          "stratum": 56
+        },
+        {
+          "pilot_hits": 641,
+          "quota": 2,
+          "stratum": 58
+        },
+        {
+          "pilot_hits": 246,
+          "quota": 2,
+          "stratum": 59
+        },
+        {
+          "pilot_hits": 793,
+          "quota": 2,
+          "stratum": 60
+        },
+        {
+          "pilot_hits": 304,
+          "quota": 2,
+          "stratum": 61
+        },
+        {
+          "pilot_hits": 19707,
+          "quota": 53,
+          "stratum": 62
+        },
+        {
+          "pilot_hits": 6248,
+          "quota": 17,
+          "stratum": 63
+        }
+      ],
+      "split": "dev",
+      "teams": 127
+    },
+    {
+      "cells": [
+        {
+          "pilot_hits": 20,
+          "quota": 2,
+          "stratum": 0
+        },
+        {
+          "pilot_hits": 100,
+          "quota": 2,
+          "stratum": 8
+        },
+        {
+          "pilot_hits": 279,
+          "quota": 2,
+          "stratum": 16
+        },
+        {
+          "pilot_hits": 69,
+          "quota": 2,
+          "stratum": 24
+        },
+        {
+          "pilot_hits": 76,
+          "quota": 2,
+          "stratum": 28
+        },
+        {
+          "pilot_hits": 1310,
+          "quota": 3,
+          "stratum": 30
+        },
+        {
+          "pilot_hits": 400,
+          "quota": 2,
+          "stratum": 31
+        },
+        {
+          "pilot_hits": 285,
+          "quota": 2,
+          "stratum": 32
+        },
+        {
+          "pilot_hits": 93,
+          "quota": 2,
+          "stratum": 40
+        },
+        {
+          "pilot_hits": 51,
+          "quota": 2,
+          "stratum": 44
+        },
+        {
+          "pilot_hits": 22,
+          "quota": 2,
+          "stratum": 45
+        },
+        {
+          "pilot_hits": 1367,
+          "quota": 4,
+          "stratum": 46
+        },
+        {
+          "pilot_hits": 414,
+          "quota": 2,
+          "stratum": 47
+        },
+        {
+          "pilot_hits": 147,
+          "quota": 2,
+          "stratum": 48
+        },
+        {
+          "pilot_hits": 165,
+          "quota": 2,
+          "stratum": 52
+        },
+        {
+          "pilot_hits": 31,
+          "quota": 2,
+          "stratum": 53
+        },
+        {
+          "pilot_hits": 3822,
+          "quota": 10,
+          "stratum": 54
+        },
+        {
+          "pilot_hits": 812,
+          "quota": 2,
+          "stratum": 55
+        },
+        {
+          "pilot_hits": 35,
+          "quota": 2,
+          "stratum": 56
+        },
+        {
+          "pilot_hits": 641,
+          "quota": 2,
+          "stratum": 58
+        },
+        {
+          "pilot_hits": 246,
+          "quota": 2,
+          "stratum": 59
+        },
+        {
+          "pilot_hits": 793,
+          "quota": 2,
+          "stratum": 60
+        },
+        {
+          "pilot_hits": 304,
+          "quota": 2,
+          "stratum": 61
+        },
+        {
+          "pilot_hits": 19707,
+          "quota": 53,
+          "stratum": 62
+        },
+        {
+          "pilot_hits": 6248,
+          "quota": 17,
+          "stratum": 63
+        }
+      ],
+      "split": "validation",
+      "teams": 127
+    },
+    {
+      "cells": [
+        {
+          "pilot_hits": 20,
+          "quota": 2,
+          "stratum": 0
+        },
+        {
+          "pilot_hits": 100,
+          "quota": 2,
+          "stratum": 8
+        },
+        {
+          "pilot_hits": 279,
+          "quota": 2,
+          "stratum": 16
+        },
+        {
+          "pilot_hits": 69,
+          "quota": 2,
+          "stratum": 24
+        },
+        {
+          "pilot_hits": 76,
+          "quota": 2,
+          "stratum": 28
+        },
+        {
+          "pilot_hits": 1310,
+          "quota": 3,
+          "stratum": 30
+        },
+        {
+          "pilot_hits": 400,
+          "quota": 2,
+          "stratum": 31
+        },
+        {
+          "pilot_hits": 285,
+          "quota": 2,
+          "stratum": 32
+        },
+        {
+          "pilot_hits": 93,
+          "quota": 2,
+          "stratum": 40
+        },
+        {
+          "pilot_hits": 51,
+          "quota": 2,
+          "stratum": 44
+        },
+        {
+          "pilot_hits": 22,
+          "quota": 2,
+          "stratum": 45
+        },
+        {
+          "pilot_hits": 1367,
+          "quota": 4,
+          "stratum": 46
+        },
+        {
+          "pilot_hits": 414,
+          "quota": 2,
+          "stratum": 47
+        },
+        {
+          "pilot_hits": 147,
+          "quota": 2,
+          "stratum": 48
+        },
+        {
+          "pilot_hits": 165,
+          "quota": 2,
+          "stratum": 52
+        },
+        {
+          "pilot_hits": 31,
+          "quota": 2,
+          "stratum": 53
+        },
+        {
+          "pilot_hits": 3822,
+          "quota": 10,
+          "stratum": 54
+        },
+        {
+          "pilot_hits": 812,
+          "quota": 2,
+          "stratum": 55
+        },
+        {
+          "pilot_hits": 35,
+          "quota": 2,
+          "stratum": 56
+        },
+        {
+          "pilot_hits": 641,
+          "quota": 2,
+          "stratum": 58
+        },
+        {
+          "pilot_hits": 246,
+          "quota": 2,
+          "stratum": 59
+        },
+        {
+          "pilot_hits": 793,
+          "quota": 2,
+          "stratum": 60
+        },
+        {
+          "pilot_hits": 304,
+          "quota": 2,
+          "stratum": 61
+        },
+        {
+          "pilot_hits": 19707,
+          "quota": 53,
+          "stratum": 62
+        },
+        {
+          "pilot_hits": 6248,
+          "quota": 17,
+          "stratum": 63
+        }
+      ],
+      "split": "training",
+      "teams": 127
+    }
+  ]
+}

@@ -17,6 +17,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  ACTIVE_FORMAT,
   type Engine,
   type EngineData,
   exportEngineData,
@@ -99,15 +100,21 @@ function usageProblems(config: TeamGeneratorConfig, dir: string, vocabulary: Tea
   return ["usage component: no table committed under usage/ has the hash it names"];
 }
 
-/** Check every format directory under `root`; returns the problems, one line each. */
+/**
+ * Check the active regulation's directory under `root` (named by the active record); returns the problems, one line each.
+ * The other regulations' directories are history: they were built against an earlier engine pin, so the live pin is
+ * not the one to check them against.
+ */
 export function checkTeamConfigs(
   engine: Engine,
   root: string = TEAMS_CONFIG_DIR,
   vocabularyOf: (engine: Engine, format: string, table: EngineData) => TeamVocabulary = exportTeamVocabulary,
   fixtures: string = GOLDEN_FIXTURES_DIR,
+  active: string = ACTIVE_FORMAT,
 ): string[] {
   const problems: string[] = [];
-  for (const format of readdirSync(root).sort()) {
+  if (!existsSync(join(root, active))) return [`${active}: the active regulation has no config directory`];
+  for (const format of [active]) {
     const dir = join(root, format);
     const table = exportEngineData(engine, format);
     const vocabulary = vocabularyOf(engine, format, table);
