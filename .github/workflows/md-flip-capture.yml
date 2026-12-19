@@ -31,13 +31,17 @@ jobs:
       - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
-      - name: batch 10 (each script logged, none stops the run)
+      - name: batch 11 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
           B=packages/showdown-bridge/scripts
-          run capture-transform-battle node $B/capture-transform-battle.ts
+          OM=config/opponent-model/gen9championsvgc2026regmd; TM=config/teams/gen9championsvgc2026regmd
+          run prior-uniform node $B/export-generator-prior.ts --commit b7cda7af2f1744ad4934d38fb379b1d3cfc3ffc2 --out $OM/generator-matched.uniform-v1.a2eddd7d.json
+          run prior-mixture-r node $B/export-generator-prior.ts --commit 26a1256302bdf1fecbac68b322624e7608b72352 --config $TM/generator.mixture-r.a2eddd7d.json --out $OM/generator-matched.mixture-r-v1.a2eddd7d.json
+          run role-sets-prior node $B/export-role-sets-prior.ts --fill $OM/generator-matched.uniform-v1.a2eddd7d.json --out $OM/role-sets.fill-uniform-v1.a2eddd7d.json
+          run md-identities node packages/team-dataset/scripts/md-identities.ts
       - name: the changed files
         if: always()
         shell: bash
