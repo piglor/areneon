@@ -31,7 +31,7 @@ on:
         description: Which campaign
         required: true
         type: choice
-        options: [battle, probe, kernel, dump]
+        options: [battle, probe, kernel]
       shards:
         description: The shard count S (battle - a multiple of 4 with a pair, any count without one, the real run is 24; probe and kernel - the real run is 8)
         required: true
@@ -114,7 +114,7 @@ jobs:
                 # The pair's mix is battle i mod 4 = 3: those shards are the owner's, run locally.
                 for ((k = 0; k < SHARDS; k++)); do (( k % 4 == 3 )) || ids+=("$k"); done
               fi ;;
-            probe | kernel | dump)
+            probe | kernel)
               for ((k = 0; k < SHARDS; k++)); do ids+=("$k"); done ;;
             *) echo "unknown campaign" >&2; exit 1 ;;
           esac
@@ -339,8 +339,6 @@ jobs:
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/differential-native-admission.ts fresh --fork-commit "$fork" --shard "$k/$S" --size "$COUNT" \
                   --pool "dataset:$DATASET_DIR" --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" ;;
-              dump)
-                node packages/team-dataset/scripts/tmp-dump-draws.ts "$fork" "$DATASET_DIR" "$(command -v python3)" "$PWD/.tmp/ninjask/data" "$PWD/.tmp/ninjask/python" "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" ;;
               kernel)
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/differential-kernel-admission.ts fresh --commit "$COMMIT" --shard "$k/$S" --size "$COUNT" \
@@ -406,7 +404,7 @@ jobs:
   # Probe and kernel: the ledger from the shards, here (no pair, so nothing needs the owner's machine). A difference stops the run.
   ledger:
     needs: [plan, native, shard]
-    if: ${{ !cancelled() && needs.shard.result == 'success' && inputs.campaign != 'dump' && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
+    if: ${{ !cancelled() && needs.shard.result == 'success' && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 300
     steps:
