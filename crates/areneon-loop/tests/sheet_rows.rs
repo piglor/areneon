@@ -74,7 +74,7 @@ fn levels(list: &Value) -> Vec<TrapLevel> {
         .collect()
 }
 
-/// A probe over the recorded answers of the request being encoded (set before each row), or one that declines.
+/// A probe over the recorded answers of the request being encoded (set before each row), or one that cannot model the own side.
 #[derive(Clone)]
 struct Recorded {
     shows: Arc<Mutex<Value>>,
@@ -82,6 +82,10 @@ struct Recorded {
 }
 
 impl TrapProbe for Recorded {
+    fn unmodelled(&self, _: &TrapInput) -> bool {
+        self.decline
+    }
+
     fn shows(&self, _: &TrapInput, c: &TrapCandidate) -> Option<Vec<TrapLevel>> {
         if self.decline {
             return None;
@@ -224,7 +228,7 @@ fn run(path: &str, dir: &str, regime: Regime) {
             differs += 1;
         }
         served += 1;
-        // A probe that declines a candidate fails the row of a request the check informs.
+        // A probe that cannot model the own side fails the row of a request the check informs.
         if !want["trap"].is_null() && !want["trap"]["shows"].as_object().unwrap().is_empty() {
             let mut other = SeatRows::open(&refusing.encoder, player, team).unwrap();
             other.sync(&lines[..=line]).unwrap();
