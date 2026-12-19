@@ -21,7 +21,8 @@ import {
   type Engine,
   importPaste,
   readTeamDatasetManifest,
-  readTeamRecord,
+  readTeamRecordSets,
+  type PokemonSet,
   type ResolvedFormat,
   recordHash,
   type TeamDatasetManifest,
@@ -383,7 +384,13 @@ function fillSplits(input: FillInput): Partial<Record<Split, TeamRecord[]>> {
 
 /** The last gate on a record: the bridge's reader (schema, engine round trip, both hashes, labels follow the set) and the labeller's own output. */
 export function checkRecord(engine: Engine, record: TeamRecord, labelSet: TeamLabelSet): void {
-  readTeamRecord(engine, record, labelSet);
-  const again = labelTeam(labelSet, importPaste(engine, record.paste));
+  checkRecordSets(engine, record, labelSet);
+}
+
+/** `checkRecord`, handing over the sets it checked: the engine's one import of the paste, only read by the checks. */
+export function checkRecordSets(engine: Engine, record: TeamRecord, labelSet: TeamLabelSet): PokemonSet[] {
+  const { sets } = readTeamRecordSets(engine, record, labelSet);
+  const again = labelTeam(labelSet, sets);
   if (JSON.stringify(again) !== JSON.stringify(record.labels)) throw new GenerateError(`record ${record.canonical_team_hash}: its labels are not the labeller's output`);
+  return sets;
 }

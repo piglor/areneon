@@ -126,12 +126,10 @@ pub fn engine_sheet_of(opponent: &Side, shown: &[String]) -> Result<EngineSheet,
         ));
     }
     let mut slots = Vec::with_capacity(listed.len());
-    for (at, (mon, entry)) in listed.iter().zip(roster).enumerate() {
-        // The bridge's reader has no species table, so a preview entry's species is the forme the `|poke|` line shows; an
-        // entry the preview did not list (a Pokemon first seen in play) has the reducer's base species.
-        let species = shown
-            .get(at)
-            .map_or_else(|| entry.base_species.as_str(), String::as_str);
+    for (at, mon) in listed.iter().enumerate() {
+        // The bridge's reader has no species table, so a preview entry's species is the forme the `|poke|` line shows. An entry
+        // the preview did not list has none: the block is refused rather than filled from the engine's base species.
+        let species = shown.get(at).map_or("", String::as_str);
         if species.is_empty() {
             return Err(SheetBuildError::new("a sheet Pokemon has no preview entry"));
         }
@@ -172,7 +170,13 @@ mod tests {
     use std::fmt::Write as _;
 
     fn built(side: &Side) -> Result<EngineSheet, SheetBuildError> {
-        engine_sheet_of(side, &[])
+        let shown: Vec<String> = side
+            .roster
+            .as_slice()
+            .iter()
+            .map(|m| m.base_species.as_str().to_owned())
+            .collect();
+        engine_sheet_of(side, &shown)
     }
 
     fn id(text: &str) -> Id {
@@ -238,9 +242,10 @@ mod tests {
         let shown = ["taurospaldeablaze".to_owned()];
         let found = engine_sheet_of(&side, &shown).unwrap();
         assert_eq!(found.slots[0].species, "taurospaldeablaze");
+        // Fail closed: an entry the preview did not list is refused, not filled from the engine's base species.
         assert_eq!(
-            engine_sheet_of(&side, &[]).unwrap().slots[0].species,
-            "tauros"
+            engine_sheet_of(&side, &[]).unwrap_err().message(),
+            "a sheet Pokemon has no preview entry"
         );
     }
 

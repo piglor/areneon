@@ -18,7 +18,7 @@ import torch
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import host as host_module
-from areneon_ml.native_play import rinv, setup
+from areneon_ml.native_play import queries, rinv, setup
 from areneon_ml.native_play import startup_cache as sc
 from areneon_ml.native_play import wave_host as wh
 from areneon_ml.native_play.buckets import make_buckets
@@ -1230,3 +1230,206 @@ def test_a_row_that_is_not_contiguous_ranks_like_its_contiguous_copy() -> None:
     spread = dataclasses.replace(row, mon_cat=row.mon_cat.t().contiguous().t())
     assert not spread.mon_cat.is_contiguous()
     assert sc.cheap_rank(spread, 3) == sc.cheap_rank(row, 3)
+
+
+# -- the encoded R-inv pool, kept beside the results ----------------------------------------------
+
+
+def same_queries(a: list[Any], b: list[Any]) -> bool:
+    if len(a) != len(b):
+        return False
+    for x, y in zip(a, b, strict=True):
+        tx, ty = x.tensors(), y.tensors()
+        if (x.kind, x.n_own, sorted(tx)) != (y.kind, y.n_own, sorted(ty)):
+            return False
+        for name, tensor in tx.items():
+            other = ty[name]
+            if tensor.dtype != other.dtype or tensor.shape != other.shape:
+                return False
+            if not torch.equal(tensor, other):
+                return False
+    return True
+
+
+def test_the_pool_key_covers_the_identity_the_code_and_torch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    base = sc.pool_key("pool")
+    assert sc.KEY_PATTERN.fullmatch(base)
+    assert sc.pool_key("pool") == base
+    assert sc.pool_key("other") != base
+    monkeypatch.setattr(sc, "code_digest", lambda: "f" * 64)
+    assert sc.pool_key("pool") != base
+    code = sc.pool_key("pool")
+    monkeypatch.setattr(torch, "__version__", "0.0.0")
+    assert sc.pool_key("pool") != code
+
+
+def test_a_stored_pool_reads_back_exactly_and_only_the_newest_is_kept(tmp_path: Path) -> None:
+    store = sc.RinvCache(tmp_path / "cache")
+    first, second = "1" * 64, "2" * 64
+    assert store.lookup_pool(first) is None
+    store.store_pool(first, pool())
+    found = store.lookup_pool(first)
+    assert found is not None
+    assert same_queries(found, pool())
+    store.store_pool(second, pool()[:3])
+    assert store.lookup_pool(first) is None
+    assert same_queries(store.lookup_pool(second) or [], pool()[:3])
+    assert sorted(p.name for p in (tmp_path / "cache").glob("pool-*")) == [
+        f"pool-{second}.safetensors"
+    ]
+    with pytest.raises(ValueError, match="64 lower-case hex"):
+        store.lookup_pool("nope")
+    with pytest.raises(ValueError, match="64 lower-case hex"):
+        store.store_pool("nope", [])
+
+
+def write_pool(
+    path: Path, document: object, tensors: dict[str, torch.Tensor], metadata: object = None
+) -> None:
+    """A pool file in the stored layout, with whatever document and tensors a case needs."""
+    meta = {sc.POOL_METADATA: json.dumps(document)} if metadata is None else metadata
+    path.write_bytes(sc._pack_tensors(tensors, meta))  # type: ignore[arg-type]
+
+
+def test_the_stored_pool_keeps_every_dtype_shape_and_optional_row(tmp_path: Path) -> None:
+    store = sc.RinvCache(tmp_path)
+    k = "7" * 64
+    base = pool()[0]
+    n = int(base.pending.shape[0])
+    # the optional rows of the probe options, one query with three threat rows and none of the foes
+    rich = dataclasses.replace(
+        base,
+        cand_num=torch.rand(n, 3, 2),
+        thr_idx=torch.arange(9).reshape(3, 3),
+        thr_cat=torch.arange(6).reshape(3, 2),
+        thr_num=torch.rand(3, 4),
+        foe_idx=torch.zeros(0, 1, dtype=torch.int64),
+        foe_cat=torch.zeros(0, 2, dtype=torch.int64),
+        foe_num=torch.zeros(0, 3),
+    )
+    stored = [*pool(), rich]
+    store.store_pool(k, stored)
+    found = store.lookup_pool(k) or []
+    assert same_queries(found, stored)
+    dtypes = {t.dtype for q in found for t in q.tensors().values()}
+    assert dtypes == {torch.int64, torch.float32}
+    assert found[-1].foe_num is not None
+    assert found[-1].foe_num.shape == (0, 3)
+    assert all(
+        sorted(a.tensors()) == sorted(b.tensors()) for a, b in zip(found, stored, strict=True)
+    )
+
+
+def test_a_pool_file_that_is_not_exactly_a_pool_is_not_used(tmp_path: Path) -> None:
+    store = sc.RinvCache(tmp_path)
+    k = "3" * 64
+    path = tmp_path / f"pool-{k}.safetensors"
+    path.write_bytes(b"not a safetensors file")
+    assert store.lookup_pool(k) is None
+    query = pool()[0]
+    entry = {"kind": query.kind, "n_own": query.n_own}
+    own = {f"q000000.{name}": t.clone() for name, t in query.tensors().items()}
+    second = {f"q000001.{name}": t.clone() for name, t in query.tensors().items()}
+    gap = {f"q000002.{name}": t.clone() for name, t in query.tensors().items()}
+
+    def doc(**changes: object) -> dict[str, object]:
+        return {"format": sc.POOL_FORMAT, "key": k, "queries": [entry], **changes}
+
+    cases: tuple[tuple[object, dict[str, torch.Tensor], object], ...] = (
+        (doc(), own, {}),  # no metadata
+        (doc(), own, {sc.POOL_METADATA: "not json"}),  # a bad header
+        ([], own, None),
+        ({"format": sc.POOL_FORMAT, "key": k}, own, None),
+        (doc(format="rinv-pool/1"), own, None),
+        (doc(key="4" * 64), own, None),
+        (doc(queries={}), own, None),
+        (doc(queries=[[]]), own, None),
+        (doc(queries=[{**entry, "extra": 1}]), own, None),
+        (doc(queries=[{**entry, "kind": 1}]), own, None),
+        (doc(queries=[{**entry, "n_own": True}]), own, None),
+        (doc(queries=[{**entry, "n_own": "1"}]), own, None),
+        (doc(), {k2: v for k2, v in own.items() if not k2.endswith(".pending")}, None),
+        (doc(), {**own, "q000000.nope": query.pending.clone()}, None),  # an unknown field
+        (doc(), {**own, "stray": query.pending.clone()}, None),  # not a query tensor
+        (doc(), {**own, **second}, None),  # a query the document does not name
+        (doc(queries=[entry, entry]), {**own, **gap}, None),  # a gap in the indexes
+    )
+    for document, tensors, metadata in cases:
+        write_pool(path, document, tensors, metadata)
+        assert store.lookup_pool(k) is None, (document, sorted(tensors))
+    write_pool(path, doc(queries=[entry, entry]), {**own, **second})
+    assert len(store.lookup_pool(k) or []) == 2
+    # a tensor of a dtype the pool never holds (uint8), in an otherwise good file
+    body = sc._pack_tensors(own, {sc.POOL_METADATA: json.dumps(doc())})
+    size = int.from_bytes(body[:8], "little")
+    header = json.loads(body[8 : 8 + size])
+    header["q000000.zzz"] = {
+        "dtype": "U8",
+        "shape": [1],
+        "data_offsets": [len(body) - 8 - size] * 2,
+    }
+    header["q000000.zzz"]["data_offsets"][1] += 1
+    text = json.dumps(header).encode()
+    text += b" " * (-len(text) % 8)
+    path.write_bytes(len(text).to_bytes(8, "little") + text + body[8 + size :] + b"\x00")
+    assert store.lookup_pool(k) is None
+
+
+def test_a_pool_is_neither_read_nor_written_in_an_untrusted_directory(tmp_path: Path) -> None:
+    notes: list[str] = []
+    shared = tmp_path / "shared"
+    shared.mkdir(mode=0o777)
+    shared.chmod(0o777)
+    store = sc.RinvCache(shared, notes.append)
+    k = "5" * 64
+    store.store_pool(k, pool()[:1])
+    assert not list(shared.iterdir())
+    write_pool(
+        shared / f"pool-{k}.safetensors", {"format": sc.POOL_FORMAT, "key": k, "queries": []}, {}
+    )
+    assert store.lookup_pool(k) is None
+    assert notes
+
+
+def test_a_pool_that_cannot_be_written_is_not_stored(tmp_path: Path) -> None:
+    notes: list[str] = []
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o500)
+    try:
+        sc.RinvCache(locked / "cache", notes.append).store_pool("6" * 64, pool()[:1])
+    finally:
+        locked.chmod(0o700)
+    assert notes == ["the R-inv pool cannot be written: not stored"]
+
+
+def test_the_default_pool_is_encoded_once_and_then_read_from_the_cache(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    nets, g = networks(), game()
+    plain = wh.rinv_pool(wh.parse_args(["--dex", "d", "--rinv-views", "5"]), nets, g)
+    args = wh.parse_args(
+        ["--dex", "d", "--rinv-views", "5", "--rinv-cache", str(tmp_path / "cache")]
+    )
+    calls: list[int] = []
+    encode = queries.encode_pool
+
+    def counted(*a: Any, **k: Any) -> Any:
+        calls.append(1)
+        return encode(*a, **k)
+
+    monkeypatch.setattr(queries, "encode_pool", counted)
+    first = wh.rinv_pool(args, nets, g)
+    assert calls == [1, 1]
+    again = wh.rinv_pool(args, nets, g)
+    assert calls == [1, 1]
+    assert same_queries(first, plain)
+    assert same_queries(again, plain)
+    key = sc.pool_key(wh.rinv_pool_identity(args, nets, g))
+    assert (tmp_path / "cache" / f"pool-{key}.safetensors").is_file()
+    other = wh.parse_args(
+        ["--dex", "d", "--rinv-views", "6", "--rinv-cache", str(tmp_path / "cache")]
+    )
+    wh.rinv_pool(other, nets, g)
+    assert calls == [1, 1, 1, 1]

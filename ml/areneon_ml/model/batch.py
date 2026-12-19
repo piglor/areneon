@@ -62,6 +62,60 @@ def check_layout(queries: Sequence[EncodedQuery]) -> None:
         raise ValueError("a batch holds queries of one candidate token layout")
 
 
+def pad_stack(tensors: Sequence[torch.Tensor], pad_to: Sequence[int], value: float) -> torch.Tensor:
+    """``[len(tensors), *pad_to]`` filled with ``value`` (in the first tensor's dtype), tensor
+    ``b`` copied into the corner ``[b, :n0, :n1, ...]``: the same bytes as padding each tensor to
+    ``pad_to`` and stacking them.
+
+    When every tensor has ``pad_to``'s trailing shape and they concatenate to that dtype (the
+    case of every field the encoder makes, whose rows alone vary), the rows go in with one
+    concatenation and one indexed copy instead of one indexing per tensor; otherwise each tensor
+    is copied into its corner in turn (``pad_stack_each``). Either way every value is the
+    tensor's own or the padding, so the result is the same.
+    """
+    dtype = tensors[0].dtype
+    out = torch.full((len(tensors), *pad_to), value, dtype=dtype)
+    rest = tuple(pad_to[1:])
+    try:
+        flat = torch.cat(list(tensors))
+    except RuntimeError:  # trailing shapes that differ (or tensors of no rows axis)
+        flat = None
+    lengths = [int(t.shape[0]) if t.dim() > 0 else -1 for t in tensors]
+    if (
+        flat is None
+        or flat.dtype != dtype
+        or tuple(flat.shape[1:]) != rest
+        or min(lengths) < 0
+        or max(lengths) > pad_to[0]
+    ):
+        return pad_stack_each(tensors, pad_to, value)
+    sizes = torch.tensor(lengths)
+    # row j of tensor b goes to row b * pad_to[0] + j of the flattened output
+    shift = torch.arange(len(tensors)) * pad_to[0] - (torch.cumsum(sizes, 0) - sizes)
+    index = torch.repeat_interleave(shift, sizes) + torch.arange(int(flat.shape[0]))
+    out.view(len(tensors) * pad_to[0], *rest).index_copy_(0, index, flat)
+    return out
+
+
+def pad_stack_each(
+    tensors: Sequence[torch.Tensor], pad_to: Sequence[int], value: float
+) -> torch.Tensor:
+    """``pad_stack`` one tensor at a time: each copied into its corner of the filled output."""
+    out = torch.full((len(tensors), *pad_to), value, dtype=tensors[0].dtype)
+    for b, tensor in enumerate(tensors):
+        corner: tuple[int | slice, ...] = (b, *(slice(0, n) for n in tensor.shape))
+        out[corner] = tensor
+    return out
+
+
+def _prefix_mask(counts: Sequence[int], width: int) -> torch.Tensor:
+    """``[len(counts), width]`` bools, row ``b`` True on ``[:counts[b]]`` with Python's slice
+    rules (a count past the width is the whole row, a negative one counts from the end)."""
+    given = torch.tensor(list(counts), dtype=torch.long)
+    ends = torch.where(given < 0, (given + width).clamp(min=0), given)
+    return torch.arange(width) < ends[:, None]
+
+
 def collate(
     queries: Sequence[EncodedQuery],
     token_rows: int | None = None,
@@ -84,26 +138,15 @@ def collate(
         count = max(count, candidates)
 
     def stack(name: str, pad_to: Sequence[int], value: float) -> torch.Tensor:
-        # one allocation per field with each query copied into its corner: the same bytes as
-        # padding every query to ``pad_to`` and stacking them, without a temporary per query
-        out = torch.full((len(queries), *pad_to), value, dtype=getattr(queries[0], name).dtype)
-        for b, q in enumerate(queries):
-            tensor = getattr(q, name)
-            corner: tuple[int | slice, ...] = (b, *(slice(0, n) for n in tensor.shape))
-            out[corner] = tensor
-        return out
+        return pad_stack([getattr(q, name) for q in queries], pad_to, value)
 
     mon_cat_width = queries[0].mon_cat.shape[1]
     mon_num_width = queries[0].mon_num.shape[1]
     slots, parts = queries[0].cand_cat.shape[1], queries[0].cand_cat.shape[2]
     picks = queries[0].team_tok.shape[1]
-    token_mask = torch.zeros(len(queries), rows, dtype=torch.bool)
-    own_mask = torch.zeros(len(queries), rows, dtype=torch.bool)
-    cand_mask = torch.zeros(len(queries), count, dtype=torch.bool)
-    for b, q in enumerate(queries):
-        token_mask[b, : q.mon_cat.shape[0]] = True
-        own_mask[b, : q.n_own] = True
-        cand_mask[b, : q.pending.shape[0]] = True
+    token_mask = _prefix_mask([q.mon_cat.shape[0] for q in queries], rows)
+    own_mask = _prefix_mask([q.n_own for q in queries], rows)
+    cand_mask = _prefix_mask([q.pending.shape[0] for q in queries], count)
     with_rows = {q.thr_idx is not None for q in queries}
     tok_width = queries[0].cand_tok.shape[2]
     first = queries[0].cand_num
