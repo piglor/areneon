@@ -156,7 +156,98 @@ pub fn engine_sheet_of(opponent: &Side) -> Result<EngineSheet, SheetBuildError> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use areneon_observe_core::error::Field;
+    use areneon_observe_core::fixed::FixedVec;
+    use areneon_observe_core::reducer::state::{Mon, SHEET, SheetMon};
+    use areneon_observe_core::reducer::text::{Id, to_id};
     use sha2::{Digest, Sha256};
+
+    fn id(text: &str) -> Id {
+        to_id(text).unwrap()
+    }
+
+    fn mon(species: &str) -> Mon {
+        Mon {
+            base_species: id(species),
+            ..Mon::default()
+        }
+    }
+
+    fn set(nature: Option<&str>, moves: &[&str]) -> SheetMon {
+        let mut list = FixedVec::default();
+        for name in moves {
+            list.push(Field::Roster, id(name)).unwrap();
+        }
+        SheetMon {
+            species: id("altaria"),
+            item: Some(id("leftovers")),
+            ability: id("naturalcure"),
+            moves: list,
+            nature: nature.map(id),
+            ..SheetMon::default()
+        }
+    }
+
+    /// An opponent half with the roster `species` and the sheet `sets`.
+    fn side(species: &[&str], sets: &[SheetMon]) -> Side {
+        let mut side = Side::new("p2");
+        for name in species {
+            side.roster.push(Field::Roster, mon(name)).unwrap();
+        }
+        let mut sheet: FixedVec<SheetMon, SHEET> = FixedVec::default();
+        for one in sets {
+            sheet.push(Field::Roster, *one).unwrap();
+        }
+        side.sheet = Some(sheet);
+        side
+    }
+
+    #[test]
+    fn a_sheet_that_is_not_one_set_per_preview_slot_has_no_block() {
+        let found = engine_sheet_of(&side(
+            &["altaria", "kingambit"],
+            &[set(Some("adamant"), &["surf"])],
+        ));
+        assert_eq!(
+            found.unwrap_err().message(),
+            "the opponent sheet does not list one Pokemon per preview slot"
+        );
+        let found = engine_sheet_of(&side(&[""], &[set(Some("adamant"), &["surf"])]));
+        assert_eq!(
+            found.unwrap_err().message(),
+            "a sheet Pokemon has no preview entry"
+        );
+    }
+
+    #[test]
+    fn a_set_with_no_nature_or_bad_moves_has_no_block() {
+        let found = engine_sheet_of(&side(&["altaria"], &[set(None, &["surf"])]));
+        assert_eq!(
+            found.unwrap_err().message(),
+            "a sheet Pokemon has no nature"
+        );
+        let bad: [&[&str]; 3] = [&[], &["surf", "surf"], &["a", "b", "c", "d", "e"]];
+        for moves in bad {
+            let found = engine_sheet_of(&side(&["altaria"], &[set(Some("adamant"), moves)]));
+            assert_eq!(
+                found.unwrap_err().message(),
+                "a sheet Pokemon holds one to four distinct moves"
+            );
+        }
+    }
+
+    #[test]
+    fn a_good_sheet_gives_sorted_moves_under_the_preview_species() {
+        let found = engine_sheet_of(&side(
+            &["altaria"],
+            &[set(Some("adamant"), &["surf", "protect"])],
+        ))
+        .unwrap();
+        assert_eq!(found.slots.len(), 1);
+        assert_eq!(found.slots[0].moves, ["protect", "surf"]);
+        assert_eq!(found.slots[0].species, "altaria");
+        assert_eq!(found.slots[0].item.as_deref(), Some("leftovers"));
+    }
 
     #[test]
     fn the_source_hash_names_the_feature_set_and_the_builders_format() {
