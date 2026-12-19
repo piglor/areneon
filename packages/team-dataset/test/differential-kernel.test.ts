@@ -175,7 +175,7 @@ describe("3. the ledger", () => {
       "packages/showdown-bridge/src/canonical-json.ts",
       "config/mechanics/gen9championsvgc2026regmc.json",
       `fixtures/showdown/${ACTIVE_FORMAT}/mechanics-inventory.json`,
-      "config/backends/gen9championsvgc2026regmc.damage-kernel.effects.27c735b6.json",
+      "config/backends/gen9championsvgc2026regmc.damage-kernel.effects.a2eddd7d.json",
     ]) {
       expect(KERNEL_INPUTS).toContain(path);
     }

@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FORMAT = ACTIVE_FORMAT
 DIR = ROOT / "config" / "opponent-model" / FORMAT
 RECORD = DIR / "usage-prior.2026-09-1630.json"
-RECORD2 = DIR / "usage-prior.2026-09-1630.v2.27c735b6.json"
+RECORD2 = DIR / "usage-prior.2026-09-1630.v2.a2eddd7d.json"
 INPUTS = DIR / "smogon-chaos.2026-09-1630.inputs.json"
 RAW = ROOT / ".tmp" / "chaos"
 PRIOR_HASH = "1949b487e7685c94f0ec9d96ee39889d04396d64c1665483e18ed18906ebc846"
@@ -66,7 +66,7 @@ def test_the_second_record_covers_every_preview_species_and_labels_the_fallback(
     first: dict[str, Any] = load()
     second: dict[str, Any] = json.loads(RECORD2.read_text(encoding="utf-8"))
     generator = json.loads(
-        (DIR / "generator-matched.uniform-v1.27c735b6.json").read_text(encoding="utf-8")
+        (DIR / "generator-matched.uniform-v1.a2eddd7d.json").read_text(encoding="utf-8")
     )
     ids = [s["id"] for s in second["species"]]
     assert ids == [s["id"] for s in generator["species"]]  # all 300 preview species

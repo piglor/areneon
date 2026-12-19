@@ -31,7 +31,7 @@ jobs:
       - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
-      - name: batch 2 (each script logged, none stops the run)
+      - name: batch 3 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
@@ -49,6 +49,11 @@ jobs:
           run capture-revival-battle node $B/capture-revival-battle.ts
           run capture-revival-attacked-battle node $B/capture-revival-attacked-battle.ts
           run capture-side-guard-battle node $B/capture-side-guard-battle.ts
+          OM=config/opponent-model/gen9championsvgc2026regmd; TM=config/teams/gen9championsvgc2026regmd
+          run prior-uniform node $B/export-generator-prior.ts --commit b7cda7af2f1744ad4934d38fb379b1d3cfc3ffc2 --out $OM/generator-matched.uniform-v1.a2eddd7d.json
+          run prior-mixture-r node $B/export-generator-prior.ts --commit 26a1256302bdf1fecbac68b322624e7608b72352 --config $TM/generator.mixture-r.a2eddd7d.json --out $OM/generator-matched.mixture-r-v1.a2eddd7d.json
+          run role-sets-prior node $B/export-role-sets-prior.ts --fill $OM/generator-matched.uniform-v1.a2eddd7d.json --out $OM/role-sets.fill-uniform-v1.a2eddd7d.json
+          run record-a2 node packages/local-server/scripts/record-a2.ts
           run capture-encoder-pairs node packages/bot-client/scripts/capture-encoder-pairs.ts
           run capture-projection-points node $B/capture-projection-points.ts
           run native-player-view-cases node $B/native-player-view-cases.ts
