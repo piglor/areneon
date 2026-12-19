@@ -274,6 +274,7 @@ fn expected(game: &Recorded, seat: Player) -> Vec<String> {
             features_sent: false,
             features: None,
             sheet_sent: false,
+            sheet: None,
         })
         .collect();
     let mode = Mode {

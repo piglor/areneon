@@ -276,6 +276,37 @@ Rust test `tests/assumed_sets.rs` (both-direction key checks, an exact case coun
 equal, no more and no fewer legality answers than recorded). Reference branches the real engine and reader cannot reach, so only the core unit tests cover them: every ability of an entry blocked (`NoAbility` after rounds), an empty ability or move pool (`NoAbility`, `NoMove`), a hit-point denominator other than 100 (the reader flags it and keeps 100, `ShownDenominator`) and a legal set whose paste does not round-trip (`NotCanonical`). Not here: the production declared oracle (the probe through
 the service) and the encoder rows that read the sets (L4b).
 
+## Encoder option `opponent_sheet`
+
+The encoder takes the `opponent_sheet` option (`{"feature_set": "opponent-sheet/1", "feature_set_hash": ...}`) and writes its
+columns, bit-equal to `model/sheet.py` and `Encoder._sheet_columns`. The block is a value its builder made from the
+player's own channel (the engine-sent sheet in the open regime, the belief's marginals in the closed one); the encoder
+only places it: one slot per previewed opponent (an added Illusion entry has none), each slot on the token of its
+roster entry. Own tokens and an entry with no slot read nothing (`NONE`, zeros).
+
+* A Pokémon token gets 24 categories (the block's refusal code, the five sources, then the entry ids of item, ability,
+  nature and moves, padded with `NONE` to `k` 4, 3, 3 and 8) and 26 numbers (the brought share and the top share of
+  each entry field, then the entries' shares, padded with zeros, and the `other` shares of item, ability and nature),
+  after the columns of `history_facts` and before the speed columns of the sets with the four arrays. A nature has no
+  vocabulary in the engine data: its id is the SHA-256 bucket (4096) of the id; an item entry with a null id is `NONE`.
+* The refusals are the reference's, in its order: a block missing, of another feature set, with not one slot per
+  previewed opponent, a slot of another species than its entry, a field with more entries than its `k` or an id the
+  engine data lacks. A value-only query is refused under the option, as the reference does.
+* `areneon-observe-core/src/encoder/sheet.rs` holds the typed block and the column function (no panic path);
+  `areneon-observe/src/sheet_block.rs` reads the JSON in the closed shape of the contract, and any other shape (an
+  unknown field, a float where an integer is, a number out of its range, a word outside its enum, an array past its
+  bound) is the CRASH refusal on both sides (`scripts/native_encoder_subset.py`, `sheet_shape_ok`).
+* `encoder_version` gains the option and the sheet constants (words, `k` values, bucket count).
+* The gate (`scripts/native_encoder_sheet.py`, `fixtures/native-observation/encoder-view/sheet/`,
+  `crates/areneon-observe/tests/encoder_sheet.rs`) holds Rust equal to the reference, per-tensor SHA-256 and
+  whole-query digest, on the pairs and choice corpora with a synthetic block per query (every source, between none and
+  `k` entries per field, a null item id, a refusal code on about one block in eleven) for three option sets (the
+  sheet alone, with the lineage's options, and with `probe-damage/2` so the speed columns after the sheet's are
+  checked in place), and on hand-written cases for every refusal of the encoder and of the block reader.
+
+The native loop does not build blocks yet: the row encoder of the loop still refuses a configuration with
+`opponent_sheet`, and the run-level predicate (`native_wave_refusals`) still refuses the option.
+
 ## Release identity (ADR-033 section 7)
 
 `config/native-observation/bit-equality.json` lists every corpus file with its SHA-256, the feature sets, the harness

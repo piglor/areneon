@@ -220,6 +220,7 @@ fn expected(data: &EncoderData, teams: &[Vec<Value>], seat: usize, parks: &[Seen
             features_sent: false,
             features: None,
             sheet_sent: false,
+            sheet: None,
         })
         .collect();
     let mode = Mode {
