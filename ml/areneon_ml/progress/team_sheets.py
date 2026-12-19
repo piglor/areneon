@@ -16,7 +16,7 @@ from __future__ import annotations
 from typing import Any
 
 from areneon_ml.progress.modes import match_extra
-from areneon_ml.progress.records import OPEN_PREFIX, is_damage_aware, is_open
+from areneon_ml.progress.records import OPEN_PREFIX, is_damage_aware, is_open, is_oracle
 from areneon_ml.progress.stats import (
     PAIR_INTERVAL_LABEL,
     PPM,
@@ -44,8 +44,11 @@ class TeamSheetsError(ValueError):
 
 
 def closed_view(record: dict[str, Any]) -> dict[str, Any]:
-    """The record without its open matches: what the checks written for closed matches read."""
-    return record | {"matches": [m for m in record["matches"] if not is_open(m)]}
+    """The record without its open and oracle matches: what the checks written for closed matches
+    read (an oracle match is a labelled diagnostic, never one of the evaluation's results)."""
+    return record | {
+        "matches": [m for m in record["matches"] if not is_open(m) and not is_oracle(m)]
+    }
 
 
 def twin_of(match: dict[str, Any]) -> str:
@@ -69,7 +72,7 @@ def check_team_sheets(record: dict[str, Any], asked: bool, *, legacy: bool) -> N
     eligible = {
         twin_of(m): m
         for m in record["matches"]
-        if not is_open(m) and m["opponent"]["kind"] in ("baseline", "run")
+        if not is_open(m) and not is_oracle(m) and m["opponent"]["kind"] in ("baseline", "run")
     }
     if set(open_matches) != set(eligible):
         raise TeamSheetsError(

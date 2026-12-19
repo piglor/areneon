@@ -47,6 +47,7 @@ from areneon_ml.progress.modes import ExtraMode, match_extra, match_stem, mode_l
 from areneon_ml.progress.records import (
     CONTROL_LABEL,
     DAMAGE_AWARE_LABEL,
+    ORACLE_NOTICE,
     RANDOM_PREVIEW_POLICY,
     SCHEMA_V2,
     SEARCH_EVIDENCE_NOTE,
@@ -66,6 +67,7 @@ from areneon_ml.progress.records import (
     game_manifest,
     is_damage_aware,
     is_open,
+    is_oracle,
     is_v2,
     read_game_record,
     read_progress_record,
@@ -1340,6 +1342,8 @@ def summary_of(record: dict[str, Any]) -> list[dict[str, Any]]:
                 else {}
             )
             | ({"sheet": _sheet_summary(match["sheet"])} if "sheet" in match else {})
+            | ({"sheet_source": match["sheet_source"]} if "sheet_source" in match else {})
+            | ({"diagnostic": ORACLE_NOTICE} if is_oracle(match) else {})
             | ({"team_sheets": "open", "format": OPEN_LABEL} if is_open(match) else {})
             | (
                 {

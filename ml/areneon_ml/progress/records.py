@@ -103,6 +103,11 @@ SOLVE_PREFIX = "psolve-"
 #: The prefix of an open-sheet match's id (ADR-027 section 5a, ADR-017 erratum E4); the rest is
 #: the name of its closed twin.
 OPEN_PREFIX = "open-"
+#: The prefix of an oracle-sheet match's id (the E2 diagnostic, ADR-027 section 7); the rest is the
+#: name of the closed match it repeats with the true opponent sheet in the block.
+ORACLE_PREFIX = "oracle-"
+#: What every record and page of an oracle-sheet match says.
+ORACLE_NOTICE = "oracle sheet: hidden information, diagnostic only, never a result"
 #: The numeric counts of a Team Preview solver policy's game, in the record's order.
 SOLVE_COUNT_KEYS = (
     "decisions",
@@ -286,10 +291,54 @@ def is_open(match: dict[str, Any]) -> bool:
     return match.get("team_sheets") == "open"
 
 
+def is_oracle(match: dict[str, Any]) -> bool:
+    """Whether a match is the oracle-sheet diagnostic (the true opponent sheet in the block)."""
+    return str(match["match_id"]).startswith(ORACLE_PREFIX)
+
+
+def _check_sheet_source_of_match(match: dict[str, Any]) -> None:
+    """ADR-027 sections 5a and 7: ``sheet_source`` names the block source and is present only with
+    ``sheet`` counts; an open match's is ``engine-sheet``, a closed one's ``belief`` or
+    ``revealed-only``. An oracle match (``oracle-<name>``) is closed, plays a scripted baseline or
+    another run's pair, carries ``oracle-diagnostic`` and the notice; no other match carries
+    either. A closed match of an older record may state no source."""
+    name = match["match_id"]
+    oracle = is_oracle(match)
+    if "sheet_source" in match and "sheet" not in match:
+        raise ProgressRecordError(f"{name}: sheet_source is present only with sheet counts")
+    if ("diagnostic" in match) != oracle:
+        raise ProgressRecordError(
+            f"{name}: the oracle notice is present exactly on an oracle-<name> match"
+        )
+    kind = match.get("sheet_source", {}).get("kind")
+    if oracle:
+        if match["opponent"]["kind"] not in ("baseline", "run"):
+            raise ProgressRecordError(
+                f"{name}: an oracle match plays a scripted baseline or another run's pair"
+            )
+        if "sheet" not in match or kind != "oracle-diagnostic":
+            raise ProgressRecordError(
+                f"{name}: an oracle match carries sheet counts of source oracle-diagnostic"
+            )
+        return
+    if kind == "oracle-diagnostic":
+        raise ProgressRecordError(
+            f"{name}: only an oracle-<name> match carries the oracle-diagnostic source"
+        )
+    if is_open(match) and "sheet" in match and kind != "engine-sheet":
+        raise ProgressRecordError(
+            f"{name}: an open-sheet match with sheet counts names its source engine-sheet"
+        )
+    if not is_open(match) and kind == "engine-sheet":
+        raise ProgressRecordError(
+            f"{name}: only an open-sheet match carries the engine-sheet source"
+        )
+
+
 def _check_team_sheets_of_match(match: dict[str, Any]) -> None:
     """ADR-027 section 5a: ``team_sheets`` is absent for a closed match and never stated; an open
     match is named ``open-<name>``, plays a scripted baseline or another run's pair and is no
-    search, solver, ablation or sheet-block match."""
+    search, solver or ablation match."""
     name = match["match_id"]
     if match.get("team_sheets") == "closed":
         raise ProgressRecordError(f"{name}: team_sheets is absent for a closed match, never stated")
@@ -303,14 +352,9 @@ def _check_team_sheets_of_match(match: dict[str, Any]) -> None:
         raise ProgressRecordError(
             f"{name}: an open-sheet match plays a scripted baseline or another run's pair"
         )
-    if (
-        "search" in match
-        or "solve" in match
-        or "sheet" in match
-        or match.get("candidate_preview") is not None
-    ):
+    if "search" in match or "solve" in match or match.get("candidate_preview") is not None:
         raise ProgressRecordError(
-            f"{name}: an open-sheet match is not a search, solver, ablation or sheet-block match"
+            f"{name}: an open-sheet match is not a search, solver or ablation match"
         )
 
 
@@ -714,6 +758,8 @@ def _usual_name(match: dict[str, Any]) -> str:
     name: str = match["match_id"]
     if is_open(match):
         return name.removeprefix(OPEN_PREFIX)
+    if is_oracle(match):
+        return name.removeprefix(ORACLE_PREFIX)
     if "search" in match:
         return name.removeprefix(SEARCH_PREFIX)
     if "solve" in match:
@@ -736,6 +782,7 @@ def _check_match_v2(  # noqa: PLR0913, PLR0917
     _check_search_of_match(match, rows, search_identities)
     _check_solve_of_match(match, rows, solve_identities)
     _check_sheet_of_match(match, rows)
+    _check_sheet_source_of_match(match)
     # The usual opponent-and-mode name; a search candidate's match carries the prefix `search-`.
     name = _usual_name(match)
     _check_ablation_match(match, generation)

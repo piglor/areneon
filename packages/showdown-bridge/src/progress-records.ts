@@ -282,13 +282,14 @@ export function readProgressEvaluationRecordV2(value: unknown): ProgressEvaluati
     const solved = match.solve !== undefined;
     // An open-sheet match (ADR-027 section 5a) is named open-<its closed twin's name>.
     const opened = checkTeamSheetsOfMatch(match);
-    const bare = opened ? match.match_id.slice(OPEN_PREFIX.length) : match.match_id;
+    const bare = opened ? match.match_id.slice(OPEN_PREFIX.length) : match.match_id.startsWith(ORACLE_PREFIX) ? match.match_id.slice(ORACLE_PREFIX.length) : match.match_id;
     const name = searched ? bare.slice("search-".length) : solved ? bare.slice("psolve-".length) : bare;
     if (searched !== bare.startsWith("search-")) fail(`${match.match_id}: a match is named search-<opponent>-<mode> exactly when it carries search counts`);
     if (solved !== bare.startsWith("psolve-")) fail(`${match.match_id}: a match is named psolve-<opponent>-<mode> exactly when it carries solver counts`);
     checkSearchOfMatch(match, rows, searchIdentities);
     checkSolveOfMatch(match, rows, solveIdentities);
     checkSheetOfMatch(match, rows);
+    checkSheetSourceOfMatch(match, opened);
     // An extra play mode (ADR-023 section 1, #1044): a sample at a declared temperature and/or threshold, against a scripted
     // baseline or another run's pair (both sides in the mode), named <opponent>-sample[-t<ppm>][-th<ppm>].
     const declared = match.temperature_ppm !== undefined || match.truncation !== undefined;
@@ -335,6 +336,10 @@ type MatchV2 = ProgressEvaluationRecordV2["matches"][number];
 
 /** The prefix of an open-sheet match's id (ADR-027 section 5a, ADR-017 erratum E4). */
 export const OPEN_PREFIX = "open-";
+/** The prefix of an oracle-sheet match's id (the E2 diagnostic, ADR-027 section 7). */
+export const ORACLE_PREFIX = "oracle-";
+/** What every record and page of an oracle-sheet match says. */
+export const ORACLE_NOTICE = "oracle sheet: hidden information, diagnostic only, never a result" as const;
 
 /**
  * A match's `team_sheets` (ADR-027 section 5a): absent means closed and the writer never states it; an open match is named
@@ -347,8 +352,29 @@ function checkTeamSheetsOfMatch(match: MatchV2): boolean {
   if (open !== match.match_id.startsWith(OPEN_PREFIX)) fail(`${match.match_id}: a match is named open-<name> exactly when it carries team_sheets: open`);
   if (!open) return false;
   if (match.opponent.kind !== "baseline" && match.opponent.kind !== "run") fail(`${match.match_id}: an open-sheet match plays a scripted baseline or another run's pair`);
-  if (match.search !== undefined || match.solve !== undefined || match.candidate_preview !== undefined || match.sheet !== undefined) fail(`${match.match_id}: an open-sheet match is not a search, solver, ablation or sheet-block match`);
+  if (match.search !== undefined || match.solve !== undefined || match.candidate_preview !== undefined) fail(`${match.match_id}: an open-sheet match is not a search, solver or ablation match`);
   return true;
+}
+
+/**
+ * The block source of a match (ADR-027 sections 5, 5a and 7): `sheet_source` names it and is present only with `sheet` counts; an
+ * open match's is `engine-sheet`, a closed one's `belief` or `revealed-only`. An oracle match (`oracle-<name>`, the E2 diagnostic) is
+ * closed (its name cannot also be open-<name>), plays a scripted baseline or another run's pair, carries `oracle-diagnostic` and
+ * the notice, and no other match carries either. A closed match of an older record may state no source.
+ */
+function checkSheetSourceOfMatch(match: MatchV2, open: boolean): void {
+  const oracle = match.match_id.startsWith(ORACLE_PREFIX);
+  if (match.sheet_source !== undefined && match.sheet === undefined) fail(`${match.match_id}: sheet_source is present only with sheet counts`);
+  if ((match.diagnostic !== undefined) !== oracle) fail(`${match.match_id}: the oracle notice is present exactly on an oracle-<name> match`);
+  const kind = match.sheet_source?.kind;
+  if (oracle) {
+    if (match.opponent.kind !== "baseline" && match.opponent.kind !== "run") fail(`${match.match_id}: an oracle match plays a scripted baseline or another run's pair`);
+    if (match.sheet === undefined || kind !== "oracle-diagnostic") fail(`${match.match_id}: an oracle match carries sheet counts of source oracle-diagnostic`);
+    return;
+  }
+  if (kind === "oracle-diagnostic") fail(`${match.match_id}: only an oracle-<name> match carries the oracle-diagnostic source`);
+  if (open && match.sheet !== undefined && kind !== "engine-sheet") fail(`${match.match_id}: an open-sheet match with sheet counts names its source engine-sheet`);
+  if (!open && kind === "engine-sheet") fail(`${match.match_id}: only an open-sheet match carries the engine-sheet source`);
 }
 
 /**

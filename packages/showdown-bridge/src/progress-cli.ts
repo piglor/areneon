@@ -98,8 +98,12 @@ const FLAGS = {
   // against a scripted baseline or another run's pair, on the same pairs, seeds and seats; the open format is the engine's open-sheet
   // variant of the run's format, read from the rules snapshot.
   "team-sheets": { type: "string" },
+  // The E2 oracle-sheet diagnostic (ADR-027 section 7): `diagnostic` also plays `oracle-<match id>` closed matches whose candidate seat reads
+  // the TRUE opponent sheet (hidden information: a labelled diagnostic, never a result and never training data). The candidate's
+  // worker is started in its diagnostic-sheet mode; the pair must read `opponent_sheet`.
+  "oracle-sheet": { type: "string" },
 } as const;
-const OPTIONAL = new Set<string>(["extra-mode", "previous-preview", "previous-battle", "previous-policy-id-sample", "previous-policy-id-argmax", "anchor", "anchor-games", "versus", "versus-dir", "versus-encoder-version", "versus-team-set", "versus-engine-data", "versus-member", "run-games", "ablation-preview", "ablation-random-policy-id", "damage-aware-budget-ms", "damage-aware-version", "eval-dataset-dir", "eval-dataset-hash", "evaluation-key", "search-mode", "preview-solve", "team-sheets"]);
+const OPTIONAL = new Set<string>(["oracle-sheet", "extra-mode", "previous-preview", "previous-battle", "previous-policy-id-sample", "previous-policy-id-argmax", "anchor", "anchor-games", "versus", "versus-dir", "versus-encoder-version", "versus-team-set", "versus-engine-data", "versus-member", "run-games", "ablation-preview", "ablation-random-policy-id", "damage-aware-budget-ms", "damage-aware-version", "eval-dataset-dir", "eval-dataset-hash", "evaluation-key", "search-mode", "preview-solve", "team-sheets"]);
 const VERSUS = ["versus", "versus-dir", "versus-encoder-version", "versus-team-set", "run-games"] as const;
 const PREVIOUS = ["previous-preview", "previous-battle", "previous-policy-id-sample", "previous-policy-id-argmax"] as const;
 
@@ -171,6 +175,8 @@ export interface FrozenPairClientOptions {
   features?: FeatureSetup["statement"];
   /** The opponent sheet source the pair's checkpoints read (`sheetSetup(...).statement`; absent: none). */
   sheet?: RunSheetSetup["statement"];
+  /** Start the worker in its diagnostic-sheet mode, which reads an `oracle-diagnostic` block (the E2 diagnostic's candidate only). */
+  diagnostic_sheet?: true;
 }
 
 /**
@@ -198,7 +204,7 @@ export function pairSheetSetup(engine: Engine, config: TrainingRunConfig, factor
 export function frozenPairClient(o: FrozenPairClientOptions): PolicyWorkerClient {
   return new PolicyWorkerClient({
     command: o.python,
-    args: ["-I", "-m", "areneon_ml.worker", "--run-dir", o.runDir, "--preview", o.pair.preview, "--battle", o.pair.battle, "--engine-data", o.engineDataFile, "--max-line-bytes", String(o.max_line_bytes)],
+    args: ["-I", "-m", "areneon_ml.worker", "--run-dir", o.runDir, "--preview", o.pair.preview, "--battle", o.pair.battle, "--engine-data", o.engineDataFile, "--max-line-bytes", String(o.max_line_bytes), ...(o.diagnostic_sheet === true ? ["--diagnostic-sheet"] : [])],
     env: {},
     max_line_bytes: o.max_line_bytes,
     n_parallel: 1, // evaluation never batches (ADR-010 section 2)
@@ -290,6 +296,10 @@ export async function runProgressCli(argv: readonly string[], print: (line: stri
   }
   if (values["team-sheets"] !== undefined && values["team-sheets"] !== "open") throw new UsageError("--team-sheets must be open (closed is what an evaluation plays without it)");
   if (values["team-sheets"] !== undefined && (ablationParts !== undefined || searchMode !== undefined || solveMode !== undefined || anchorSpecs.length > 0 || given.length > 0)) throw new UsageError("open-sheet matches are played against the scripted baselines and another run's pair: no Preview ablation, search, solver, anchors or previous generation");
+  if (values["oracle-sheet"] !== undefined && values["oracle-sheet"] !== "diagnostic") throw new UsageError("--oracle-sheet must be diagnostic (the oracle block is hidden information: a diagnostic, never a result)");
+  const oracleSheet = values["oracle-sheet"] !== undefined;
+  if (oracleSheet && (ablationParts !== undefined || searchMode !== undefined || solveMode !== undefined)) throw new UsageError("--oracle-sheet is not played with the Preview ablation, search or solver candidate");
+  if (oracleSheet && config.model.encoder.options?.opponent_sheet === undefined) throw new UsageError("--oracle-sheet needs a pair that reads opponent_sheet");
   const evalDataset = readEvalDataset(values);
   if (evalDataset !== undefined && evalDataset.dataset_hash === config.team_dataset.dataset_hash) throw new UsageError("--eval-dataset-hash is the run's own training dataset: leave the option out to evaluate on its validation split");
   const teamSet = JSON.parse(readFileSync(need("team-set"), "utf8")) as { teams: string[] };
@@ -321,9 +331,9 @@ export async function runProgressCli(argv: readonly string[], print: (line: stri
   const preview = need("preview");
   const battle = need("battle");
   // One worker session holds one frozen pair, so the previous generation's pair gets a worker of its own.
-  const workerFor = (pair: { preview: string; battle: string }, runDir: string = need("run-dir"), encoderVersion: string = need("encoder-version"), setup: FeatureSetup | null = features ?? null, sheetOf: RunSheetSetup | null = sheet ?? null, data: { file: string; hash: string } = { file: dataFile, hash: dataHash }): PolicyWorkerClient =>
-    frozenPairClient({ python: need("worker-python"), runDir, pair, encoderVersion, engineDataFile: data.file, engineDataHash: data.hash, max_line_bytes, handshake_timeout_ms, ...(setup === null ? {} : { features: setup.statement }), ...(sheetOf === null ? {} : { sheet: sheetOf.statement }) });
-  const client = workerFor({ preview, battle });
+  const workerFor = (pair: { preview: string; battle: string }, runDir: string = need("run-dir"), encoderVersion: string = need("encoder-version"), setup: FeatureSetup | null = features ?? null, sheetOf: RunSheetSetup | null = sheet ?? null, data: { file: string; hash: string } = { file: dataFile, hash: dataHash }, diagnostic = false): PolicyWorkerClient =>
+    frozenPairClient({ python: need("worker-python"), runDir, pair, encoderVersion, engineDataFile: data.file, engineDataHash: data.hash, max_line_bytes, handshake_timeout_ms, ...(setup === null ? {} : { features: setup.statement }), ...(sheetOf === null ? {} : { sheet: sheetOf.statement }), ...(diagnostic ? { diagnostic_sheet: true as const } : {}) });
+  const client = workerFor({ preview, battle }, undefined, undefined, undefined, undefined, undefined, oracleSheet);
   const previousPair = given.length === 0 ? undefined : { preview: need("previous-preview"), battle: need("previous-battle") };
   let previousClient: PolicyWorkerClient | undefined;
   // The ablation's third variant: this generation's Battle with an earlier generation's Preview, behind a worker of its own.
@@ -383,6 +393,7 @@ export async function runProgressCli(argv: readonly string[], print: (line: stri
       client,
       ...(features === undefined ? {} : { features: features.configs }),
       ...(sheet === undefined ? {} : { sheet: sheet.setup }),
+      ...(oracleSheet ? { oracle_sheet: true as const } : {}),
       ...(previousPair === undefined || previousClient === undefined
         ? {}
         : {
