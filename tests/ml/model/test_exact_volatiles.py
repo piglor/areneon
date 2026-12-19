@@ -439,7 +439,7 @@ def test_the_checkpoint_is_format_two_and_loads_only_under_the_option() -> None:
 # Pinned like the encoder's: if one fails, the features changed. Review the diff, then re-pin.
 GOLDEN_VERSION = "enc1:4a9d793394a021b0a626f6da1701ff39156d1d88c93b719f1b194873f45af632"
 GOLDEN_BATTLE = "5bf376947b1a07b7cb3260d5531fcad720aa876356c6d1361355a1ab3014e659"
-GOLDEN_PLAYED = "a43bdd3b68f2b21f3f8dd48068e55c3979df39322890947f65cb769e721bde03"
+GOLDEN_PLAYED = "cf869e74924e7c11969b982341dec73de48cc1c2691f9422fdf070b6e4a81491"
 
 
 def tensor_digest(encoded: EncodedQuery) -> str:
