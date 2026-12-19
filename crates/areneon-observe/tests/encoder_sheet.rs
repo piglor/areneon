@@ -26,7 +26,6 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const GATE: &str = "fixtures/native-observation/encoder-view";
-const FORMAT_DIR: &str = "fixtures/showdown/gen9championsvgc2026regmc";
 /// The hand-written cases of `sheet/cases/`: a new case is an edit to this count and to the fixtures.
 const SHEET_CASES: usize = 8;
 /// The sets of `sheet/`: a new set is an edit to this list and to the fixtures.
@@ -43,6 +42,13 @@ fn root() -> PathBuf {
         .join("../..")
         .canonicalize()
         .unwrap()
+}
+
+/// The corpus directory of the live format, named by the active regulation record.
+fn format_dir() -> String {
+    let active = read("config/regulation/active.json");
+    let id = active["format_id"].as_str().expect("the active format id");
+    format!("fixtures/showdown/{id}")
 }
 
 fn read(path: &str) -> Value {
@@ -159,7 +165,8 @@ fn run_jobs(config: Config, with_rows: bool, mode: Mode) -> Jobs {
     let rows = read(&format!("{GATE}/features/rows.json"));
     let rows = &rows["rows"];
     let mut jobs: Jobs = Vec::new();
-    let pairs_path = format!("{FORMAT_DIR}/a2-pairs.json");
+    let format_dir = format_dir();
+    let pairs_path = format!("{format_dir}/a2-pairs.json");
     let pairs = read(&pairs_path);
     for side in ["a1", "a2"] {
         let key = format!("pairs-{side}");
@@ -173,9 +180,9 @@ fn run_jobs(config: Config, with_rows: bool, mode: Mode) -> Jobs {
             queries_records(&data, &forms, mode).unwrap(),
         ));
     }
-    let channel_lines = read(&format!("{FORMAT_DIR}/choice-channels/channels.json"));
-    for name in json_files(&format!("{FORMAT_DIR}/choices")) {
-        let path = format!("{FORMAT_DIR}/choices/{name}");
+    let channel_lines = read(&format!("{format_dir}/choice-channels/channels.json"));
+    for name in json_files(&format!("{format_dir}/choices")) {
+        let path = format!("{format_dir}/choices/{name}");
         let case = read(&path);
         let query = choice_query(&case, &channel_lines[&name]["lines"]).unwrap();
         let seat = case["player"].as_str().unwrap();
