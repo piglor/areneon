@@ -18,6 +18,8 @@ type Row = Map<String, Value>;
 pub const MAX_SLOTS: usize = 8;
 /// The most entries a field holds.
 pub const MAX_ENTRIES: usize = 8;
+/// The longest entry id.
+const MAX_ID: usize = 55;
 /// The most a ppm value can be.
 const PPM_MAX: i64 = 1_000_000;
 /// The sources a slot's `brought_source` may be (`sheet` is for the fields).
@@ -120,10 +122,10 @@ fn int(row: &Row, key: &str, low: i64, high: i64) -> Result<i64, String> {
         .ok_or_else(|| format!("an opponent_sheet field {key} is not an integer in range"))
 }
 
-/// An id: `^[a-z0-9]+$`, at most 64 bytes.
+/// An entry id: `^[a-z0-9]+$`, at most 55 bytes (the native hash of a nature takes no more).
 fn word(value: &Value) -> Option<&str> {
     value.as_str().filter(|text| {
-        (1..=64).contains(&text.len())
+        (1..=MAX_ID).contains(&text.len())
             && text
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
@@ -329,6 +331,15 @@ mod tests {
     }
 
     #[test]
+    fn an_id_of_55_bytes_is_read_and_one_of_56_is_not() {
+        let mut value = block();
+        value["slots"][0]["nature"]["entries"] = json!([{"id": "n".repeat(55), "ppm": 1}]);
+        assert!(parse(&value).is_ok());
+        value["slots"][0]["nature"]["entries"] = json!([{"id": "n".repeat(56), "ppm": 1}]);
+        assert!(parse(&value).is_err());
+    }
+
+    #[test]
     fn every_other_shape_is_refused() {
         let broken: Vec<Change> = vec![
             Box::new(|b| *b = json!([])),
@@ -370,6 +381,9 @@ mod tests {
                 b["slots"][0]["item"]["entries"] = json!(vec![json!({"id": "x", "ppm": 1}); 9]);
             }),
             Box::new(|b| b["slots"][0]["item"]["entries"] = json!([7])),
+            Box::new(|b| {
+                b["slots"][0]["nature"]["entries"] = json!([{"id": "n".repeat(56), "ppm": 1}])
+            }),
             Box::new(|b| b["slots"][0]["item"]["entries"] = json!([{"id": "x"}])),
             Box::new(|b| b["slots"][0]["item"]["entries"] = json!([{"ppm": 1}])),
             Box::new(|b| b["slots"][0]["item"]["entries"] = json!([{"id": "X", "ppm": 1}])),

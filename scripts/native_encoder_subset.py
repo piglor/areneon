@@ -243,13 +243,19 @@ _SHEET_REFUSALS = (
     "disguise_unsettled",
 )
 _SHEET_ENTRY_PPM = ("int", 1, 1_000_000)
+# An entry id is hashed (a nature) or looked up; the native hash takes 55 bytes at most.
+_SHEET_ID = re.compile(r"[a-z0-9]{1,55}")
 
 
 def _sheet_entry_ok(entry: Any, weight: str, nullable: bool) -> bool:
     if not isinstance(entry, dict) or set(entry) != {"id", weight}:
         return False
-    named = ("null_word",) if nullable else ("word",)
-    return _value_ok(named, entry["id"]) and _value_ok(_SHEET_ENTRY_PPM, entry[weight])
+    ident = entry["id"]
+    if ident is None:
+        id_ok = nullable
+    else:
+        id_ok = isinstance(ident, str) and _SHEET_ID.fullmatch(ident) is not None
+    return id_ok and _value_ok(_SHEET_ENTRY_PPM, entry[weight])
 
 
 def _sheet_field_ok(field: Any, name: str) -> bool:

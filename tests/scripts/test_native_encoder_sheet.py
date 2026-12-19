@@ -144,6 +144,10 @@ def test_the_block_shape_guard_is_the_closed_contract_shape() -> None:
 
     assert not sheet_shape_ok(changed(["source", "kind"], "x"))
     assert not sheet_shape_ok(changed(["source", "hash"], "AB"))
+    assert sheet_shape_ok(changed(["slots", 0, "nature", "entries"], [{"id": "n" * 55, "ppm": 1}]))
+    assert not sheet_shape_ok(
+        changed(["slots", 0, "nature", "entries"], [{"id": "n" * 56, "ppm": 1}])
+    )
     assert not sheet_shape_ok(changed(["source", "refusal"], "x"))
     assert sheet_shape_ok(changed(["source", "refusal"], "team_size"))
     assert not sheet_shape_ok(changed(["source"], {"kind": "belief"}))

@@ -27,7 +27,7 @@ use sha2::{Digest, Sha256};
 
 const GATE: &str = "fixtures/native-observation/encoder-view";
 /// The hand-written cases of `sheet/cases/`: a new case is an edit to this count and to the fixtures.
-const SHEET_CASES: usize = 8;
+const SHEET_CASES: usize = 10;
 /// The sets of `sheet/`: a new set is an edit to this list and to the fixtures.
 const SHEET_SETS: [&str; 3] = [
     "matchup-target-recent-history-damage-2-sheet",
