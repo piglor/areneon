@@ -440,20 +440,6 @@ mod tests {
     fn a_slot_is_written_field_by_field() {
         let vocab = vocab();
         let encoder = encoder(&vocab);
-        static ITEMS: [SheetEntry<'static>; 2] = [
-            SheetEntry {
-                id: Some("leftovers"),
-                ppm: 600_000,
-            },
-            SheetEntry {
-                id: None,
-                ppm: 300_000,
-            },
-        ];
-        static MOVES: [SheetEntry<'static>; 1] = [SheetEntry {
-            id: Some("surf"),
-            ppm: 1_000_000,
-        }];
         let slot = SheetSlot {
             species: "altaria",
             brought_ppm: 500_000,

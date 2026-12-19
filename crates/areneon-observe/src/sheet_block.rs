@@ -284,6 +284,8 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    type Change = Box<dyn Fn(&mut Value)>;
+
     const HASH: &str = "c0ba696100000000000000000000000000000000000000000000000000000000";
 
     fn slot() -> Value {
@@ -328,7 +330,7 @@ mod tests {
 
     #[test]
     fn every_other_shape_is_refused() {
-        let broken: Vec<Box<dyn Fn(&mut Value)>> = vec![
+        let broken: Vec<Change> = vec![
             Box::new(|b| *b = json!([])),
             Box::new(|b| b["extra"] = json!(1)),
             Box::new(|b| {
@@ -365,7 +367,7 @@ mod tests {
             Box::new(|b| b["slots"][0]["item"]["other_ppm"] = json!(-1)),
             Box::new(|b| b["slots"][0]["item"]["entries"] = json!("none")),
             Box::new(|b| {
-                b["slots"][0]["item"]["entries"] = json!(vec![json!({"id": "x", "ppm": 1}); 9])
+                b["slots"][0]["item"]["entries"] = json!(vec![json!({"id": "x", "ppm": 1}); 9]);
             }),
             Box::new(|b| b["slots"][0]["item"]["entries"] = json!([7])),
             Box::new(|b| b["slots"][0]["item"]["entries"] = json!([{"id": "x"}])),
