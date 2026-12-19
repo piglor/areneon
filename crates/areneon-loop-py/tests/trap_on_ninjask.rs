@@ -107,9 +107,11 @@ fn compare(
 
 /// The engine's answers, kept per (own side, candidate): the own side repeats across a game's requests, the answer is a function
 /// of the two, and the debug build of the engine is slow.
+type Answers = HashMap<(String, TrapCandidate), Option<Vec<TrapLevel>>>;
+
 struct Kept<'a> {
     probe: &'a NinjaskTrap<'a>,
-    answers: RefCell<HashMap<(String, TrapCandidate), Option<Vec<TrapLevel>>>>,
+    answers: RefCell<Answers>,
     engine_calls: Cell<usize>,
 }
 
