@@ -165,6 +165,7 @@ mod tests {
     use areneon_observe_core::reducer::state::{Mon, SHEET, SheetMon};
     use areneon_observe_core::reducer::text::{Id, to_id};
     use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
 
     fn id(text: &str) -> Id {
         to_id(text).unwrap()
@@ -258,10 +259,12 @@ mod tests {
         let text = format!(
             "{{\"feature_set\":\"{ENGINE_SHEET_FEATURE_SET}\",\"sheet_builders_format\":\"sheet-builders/1\"}}"
         );
-        let hex: String = Sha256::digest(text.as_bytes())
+        let hex = Sha256::digest(text.as_bytes())
             .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
+            .fold(String::new(), |mut out, b| {
+                let _ = write!(out, "{b:02x}");
+                out
+            });
         assert_eq!(hex, ENGINE_SHEET_HASH);
     }
 

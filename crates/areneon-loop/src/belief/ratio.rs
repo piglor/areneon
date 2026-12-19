@@ -129,10 +129,7 @@ impl Ratio {
         if other.num.is_zero() {
             return None;
         }
-        Some(Self::reduced(
-            &self.num * &other.den,
-            &self.den * &other.num,
-        ))
+        Self::new(&self.num * &other.den, &self.den * &other.num)
     }
 
     /// Strictly greater, by cross-multiplication.
