@@ -55,7 +55,7 @@ from areneon_ml.model.encoder import (
 )
 from areneon_ml.model.features import array_names
 from areneon_ml.model.gamedata import GameDataError
-from areneon_ml.model.options import feature_set
+from areneon_ml.model.options import feature_set, sheet_set
 from areneon_ml.model.query_digest import query_digest
 from areneon_ml.reducer import ReducerError
 from areneon_ml.reducer.reducer import ChannelReducer
@@ -220,6 +220,89 @@ def feature_shape_ok(features: Any) -> bool:  # noqa: PLR0911
         if not all(_row_ok(row, shared, computed, reasons) for row in rows):
             return False
     return True
+
+
+# The closed shape of ``opponent_sheet`` (the contract's ``OpponentSheet``), as
+# ``crates/areneon-observe/src/sheet_block.rs`` reads it. A slot count has no lower bound here: a
+# block with too few slots is the encoder's own refusal.
+SHEET_MAX_SLOTS = 8
+SHEET_MAX_ENTRIES = 8
+_SHEET_FIELD_SOURCES = ("sheet", "revealed", "predicted", "unknown")
+_SHEET_BROUGHT_SOURCES = ("revealed", "predicted", "unknown")
+_SHEET_KINDS = ("engine-sheet", "belief", "revealed-only", "oracle-diagnostic")
+_SHEET_REFUSALS = (
+    "reader_flagged",
+    "team_size",
+    "species_not_in_prior",
+    "forme_not_in_prior",
+    "brought_exceeds_picked",
+    "disguise_assignments_exceeded",
+    "evidence_has_no_support",
+    "legality_redraws_exhausted",
+    "empty_distribution",
+    "disguise_unsettled",
+)
+_SHEET_ENTRY_PPM = ("int", 1, 1_000_000)
+
+
+def _sheet_entry_ok(entry: Any, weight: str, nullable: bool) -> bool:
+    if not isinstance(entry, dict) or set(entry) != {"id", weight}:
+        return False
+    named = ("null_word",) if nullable else ("word",)
+    return _value_ok(named, entry["id"]) and _value_ok(_SHEET_ENTRY_PPM, entry[weight])
+
+
+def _sheet_field_ok(field: Any, name: str) -> bool:
+    last = "slots_known" if name == "moves" else "other_ppm"
+    if not isinstance(field, dict) or set(field) != {"source", "entries", last}:
+        return False
+    entries = field["entries"]
+    if type(field["source"]) is not str or field["source"] not in _SHEET_FIELD_SOURCES:
+        return False
+    if not isinstance(entries, list) or len(entries) > SHEET_MAX_ENTRIES:
+        return False
+    weight = "inclusion_ppm" if name == "moves" else "ppm"
+    if not all(_sheet_entry_ok(e, weight, name == "item") for e in entries):
+        return False
+    return _value_ok(("int", 0, 4) if name == "moves" else _PPM, field[last])
+
+
+def _sheet_slot_ok(slot: Any) -> bool:
+    names = {"species", "brought_ppm", "brought_source", "item", "ability", "nature", "moves"}
+    if not isinstance(slot, dict) or set(slot) != names:
+        return False
+    return (
+        _value_ok(("word",), slot["species"])
+        and _value_ok(_PPM, slot["brought_ppm"])
+        and type(slot["brought_source"]) is str
+        and slot["brought_source"] in _SHEET_BROUGHT_SOURCES
+        and all(
+            _sheet_field_ok(slot[name], name) for name in ("item", "ability", "nature", "moves")
+        )
+    )
+
+
+def sheet_shape_ok(sheet: Any) -> bool:  # noqa: PLR0911
+    """Whether ``opponent_sheet`` has the closed shape the native driver reads."""
+    if not isinstance(sheet, dict) or set(sheet) != {"source", "slots"}:
+        return False
+    source, slots = sheet["source"], sheet["slots"]
+    if not isinstance(source, dict) or not {"kind", "hash"} <= set(source) <= {
+        "kind",
+        "hash",
+        "refusal",
+    }:
+        return False
+    if type(source["kind"]) is not str or source["kind"] not in _SHEET_KINDS:
+        return False
+    if not isinstance(source["hash"], str) or _HASH.fullmatch(source["hash"]) is None:
+        return False
+    refusal = source.get("refusal", _SHEET_REFUSALS[0])
+    if type(refusal) is not str or refusal not in _SHEET_REFUSALS:
+        return False
+    if not isinstance(slots, list) or len(slots) > SHEET_MAX_SLOTS:
+        return False
+    return all(_sheet_slot_ok(slot) for slot in slots)
 
 
 def empty_features(options: Any) -> dict[str, Any]:
@@ -387,6 +470,14 @@ class Session:
             sent is not None
             and feature_set(self.encoder.config.options) is not None
             and not feature_shape_ok(sent)
+        ):
+            self._reset()
+            return _refusal_record(position, "Unsupported", CRASH, None)
+        sheet = query.get("opponent_sheet")
+        if (
+            sheet is not None
+            and sheet_set(self.encoder.config.options) is not None
+            and not sheet_shape_ok(sheet)
         ):
             self._reset()
             return _refusal_record(position, "Unsupported", CRASH, None)
