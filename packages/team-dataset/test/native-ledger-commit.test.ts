@@ -5,11 +5,12 @@ import { PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { PINNED_NINJASK_COMMIT } from "../../showdown-bridge/src/ninjask-pin.ts";
 
-// Always runs (no engine, no build): the committed ledger of the native probe is for the live pins (fork b50684fa, Showdown 27c735b6,
-// #1656), built by a 600,000-answer campaign at them. The ledger of the pins before (fork 10f88a12, Showdown 7244fe8e) stays beside it
+// Always runs (no engine, no build): the committed ledger of the native probe was built by a campaign on Actions at the live fork (open-sheet channels)
+// and Showdown 27c735b6. A fork bump needs a campaign at the new fork, committed beside this one: the router's reader refuses a ledger of another fork
+// (`readProbeLedger` checks the fork commit). The ledger of the fork before (b50684fa) and of the pins before (fork 10f88a12, Showdown 7244fe8e) stay beside it
 // unchanged as history, and the readers refuse it: every query routes to the engine, nothing is admitted from it.
-const LEDGER = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-b50684fa.jsonl", import.meta.url);
-const REPORT = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission-report.27c735b6-b50684fa.json", import.meta.url);
+const LEDGER = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl", import.meta.url);
+const REPORT = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission-report.27c735b6-f1623a2d.json", import.meta.url);
 const HISTORY = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl", import.meta.url);
 const ROOT = new URL("../../../", import.meta.url).pathname;
 const HISTORY_FORK = "10f88a127830f30d96995f2f7cd431b4658529be";
@@ -20,7 +21,7 @@ describe("the committed native-probe ledger", () => {
   const header = JSON.parse(text.split("\n")[0] as string) as { header: { backend: { backend_commit: string; backend_format: number; kind: string }; showdown_commit?: string } };
   const gitlink = (path: string): string | undefined => /^160000 commit ([0-9a-f]{40})\t/.exec(execFileSync("git", ["ls-tree", "HEAD", path], { cwd: ROOT, encoding: "utf8" }))?.[1];
 
-  it("is for the fork commit and the Showdown pin of the gitlinks", () => {
+  it("is for the live fork commit and the Showdown pin of the gitlink", () => {
     expect(header.header.backend.kind).toBe("native-probe");
     expect(header.header.backend.backend_commit).toBe(PINNED_NINJASK_COMMIT);
     expect(gitlink("vendor/ninjask")).toBe(PINNED_NINJASK_COMMIT);
@@ -47,10 +48,10 @@ describe("the committed native-probe ledger", () => {
     const report = JSON.parse(readFileSync(REPORT, "utf8")) as { admission_hash: string; revoked: number; fresh: { differences: number; count_mismatches: number; answered: number } };
     const lines = text.split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(report.fresh.count_mismatches).toBe(0);
-    expect(report.fresh.answered).toBe(600_000);
+    expect(report.fresh.answered).toBe(200_000);
     expect(report.admission_hash).toBe(admissionHash(readAdmissionLines(text, { showdown_commit: PINNED_SHOWDOWN_COMMIT })));
     // A difference keeps the ledger valid but revokes every entity present at it (docs/architecture/differential.md). The ledger of the fork
-    // before had 14 differences, all move_outcome (#1656), and 59 revoked entities; this one, at the fork with the fix (b50684fa), has none,
+    // before had 14 differences, all move_outcome (#1656), and 59 revoked entities; this one, at the live fork, has none,
     // so nothing is revoked and `kind:move_outcome` is admitted.
     const entities = lines.flatMap((l) => (l.entity === undefined ? [] : [l.entity as { id: string; admitted: boolean; counts: { differing: number }[] }]));
     const revoked = lines.flatMap((l) => (l.revoked === undefined ? [] : [(l.revoked as { id: string }).id]));

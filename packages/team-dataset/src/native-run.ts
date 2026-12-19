@@ -248,6 +248,10 @@ export const waveSampling = (config: TrainingRunConfig): WaveSampling => {
   return { mode: "sample", temperature_ppm: play?.temperature_ppm ?? 1_000_000, truncation_min_ppm: play?.truncation?.min_ppm ?? 0 };
 };
 
+/** The server commands of the run's formats (the closed one, and the open one of a run with `sheet_regimes`), read once. */
+const commandsOf = (config: TrainingRunConfig, command: (format: string) => ReturnType<typeof nativeServerCommand>): Map<string, ReturnType<typeof nativeServerCommand>> =>
+  new Map([config.format_id, ...(config.sheet_regimes === undefined ? [] : [config.sheet_regimes.open_format])].map((format) => [format, command(format)]));
+
 async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void, wave_host?: (budget: ThreadBudget) => WaveHost, audit_port?: () => DigestPort): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
   const backend = (config.generation.backends ?? [])[0];
@@ -259,7 +263,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const standing = resumeStanding({ ...state, ledger });
   const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, "fixtures/showdown", config.format_id, "form-table.json"), "utf8")), { showdown_commit: engine.commit, format_id: config.format_id });
   const classes = readInteractionClasses(JSON.parse(readFileSync(join(ROOT, "config/differential/battle-interaction-classes.v1.json"), "utf8")));
-  const command = (): ReturnType<typeof nativeServerCommand> => nativeServerCommand({ repoRoot: ROOT, python: need("ARENEON_NINJASK_PYTHON"), module: need("ARENEON_NINJASK_PYTHONPATH"), data: need("ARENEON_NINJASK_DATA"), format: config.format_id, threads: state.threads });
+  const command = (format: string = config.format_id): ReturnType<typeof nativeServerCommand> => nativeServerCommand({ repoRoot: ROOT, python: need("ARENEON_NINJASK_PYTHON"), module: need("ARENEON_NINJASK_PYTHONPATH"), data: need("ARENEON_NINJASK_DATA"), format, threads: state.threads });
   const writers = state.writers ?? 2;
   const wave = context.native_wave;
   // The wave path (ADR-032 section 7): the thread budget leaves the Rust pool what the Python host, the writers and the routed processes do not take.
@@ -291,8 +295,10 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             team_hashes: context.pool.hashes,
             sampling: waveSampling(config),
             inference_env_path: resolve(out, "inference-env.json"),
-            natural: ((naturalCommand) => (): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: naturalCommand, backend_commit: backend.backend_commit, mode: "natural", judge: PLAY_JUDGE }))(command()),
-            forced: ((forcedCommand) => (): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: forcedCommand, backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(command()),
+            ...(config.sheet_regimes === undefined ? {} : { open_format: config.sheet_regimes.open_format }),
+            // Each format's engine reads its own export: the commands are read now (a missing variable fails before the first game), the engines are built when the shadow asks.
+            natural: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "natural", judge: PLAY_JUDGE }))(commandsOf(config, command)),
+            forced: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(commandsOf(config, command)),
             counters,
           });
     const ran = await playNativeGeneration({

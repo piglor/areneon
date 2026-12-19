@@ -48,7 +48,11 @@ createInterface({ input: child.stdout }).on("line", (line) => {
 child.on("close", (code) => process.exit(code ?? 1));
 `;
 
-describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
+const OPEN_FORMAT = "gen9championsvgc2026regmcbo3";
+// Two runs: the closed format on the in-process host, and a run with `sheet_regimes` (half the games in the open-sheet format) on the inference service with a Rust worker.
+const VARIANTS = [{ name: "a tiny native-wave generation end to end", regimes: false }, { name: "a tiny native-wave generation end to end with sheet_regimes", regimes: true }] as const;
+
+for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes && (process.env.ARENEON_WAVE_WORKER === undefined || data === undefined || !existsSync(`${data}/format/${OPEN_FORMAT}.json`))))(variant.name, () => {
   let dir: string;
   let runDir: string;
   let configPath: string;
@@ -60,11 +64,11 @@ describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
   const launch = (work: string, host: string[]): Promise<void> =>
     runWaveLauncher(
       [
-        "--native-wave", "--native-threads", "2", "--arm-report", join(work, "report.json"), "--work-dir", join(work, "work"), "--config", configPath, "--run-dir", runDir,
+        "--native-wave", "--native-threads", "2", ...(variant.regimes ? ["--native-workers", "1"] : []), "--arm-report", join(work, "report.json"), "--work-dir", join(work, "work"), "--config", configPath, "--run-dir", runDir,
         "--preview", preview, "--battle", battle, "--engine-data", ENGINE_DATA, "--worker-python", python as string, "--ids-python", python as string, "--backend-ledger", ledgerPath as string,
-        "--wave-host-command", JSON.stringify(host),
+        ...(variant.regimes ? [] : ["--wave-host-command", JSON.stringify(host)]),
       ],
-      { repoRoot: ROOT, env: process.env, run },
+      { repoRoot: ROOT, env: variant.regimes ? { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(host) } : process.env, run },
     );
   let preview = "";
   let battle = "";
@@ -76,14 +80,17 @@ describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
     const ledger = readAdmissionLines(readFileSync(ledgerPath as string, "utf8"), { showdown_commit: engine.commit });
     const source = join(DATASETS_DIR(FORMAT), "fixtures-v1");
     const tiny = json<{ generation: Record<string, unknown>; seeds: Record<string, unknown> }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json");
-    const backends = [{ kind: "battle-native", backend_format: ledger.backend.backend_format, backend_commit: ledger.backend.backend_commit, admission_hash: admissionHash(ledger), routing_format: 2, tier: "full" }];
+    const backends = [{ kind: "battle-native", backend_format: ledger.backend.backend_format, backend_commit: ledger.backend.backend_commit, admission_hash: admissionHash(ledger), routing_format: 2, tier: ledger.tier }];
     const config = {
       ...tiny,
       seeds: { ...tiny.seeds, run_key: "native-wave-e2e" },
+      // A provisional ledger routes entities in an experiment arm only.
+      ...(ledger.tier === "provisional" ? { experiment_arm: true } : {}),
       team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) },
       // The config's max_turns reaches the engine through the wave request, and the shadow replays under the same number. It stays 100, as the production configs do:
       // a game the engine's limit stops ends without the runner's `|tie` (docs/architecture/native-loop.md), so a limit these games reach would diverge from the shadow.
       generation: { ...tiny.generation, games: GAMES, max_turns: 100, backends },
+      ...(variant.regimes ? { sheet_regimes: { open_format: OPEN_FORMAT, closed_share_ppm: 500_000, open_only_generations: 0, closed_sheet_source: "revealed-only/1" } } : {}),
     };
     configPath = join(dir, "config.json");
     writeFileSync(configPath, JSON.stringify(config));
@@ -93,7 +100,12 @@ describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
     const made = JSON.parse(run(python as string, ["-I", "-m", "areneon_ml.loop", "run", "--config", configPath, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", "0", "--node", process.execPath, "--worker-python", python as string, "--backend-ledger", ledgerPath as string], {})) as { checkpoints: { preview: string; battle: string } };
     preview = made.checkpoints.preview;
     battle = made.checkpoints.battle;
-    hostArgs = [
+    hostArgs = variant.regimes
+      ? [
+          "-m", "areneon_ml.native_play.service", "--worker-bin", process.env.ARENEON_WAVE_WORKER as string, "--dex", `${data}/format/${FORMAT}.json`, "--open-dex", `${data}/format/${OPEN_FORMAT}.json`, "--root", ROOT,
+          "--run-dir", runDir, "--preview", preview, "--battle", battle, "--engine-data", ENGINE_DATA, "--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4",
+        ]
+      : [
       "-m", "areneon_ml.native_play.wave_host", "--dex", `${data}/format/${FORMAT}.json`, "--root", ROOT, "--run-dir", runDir, "--preview", preview, "--battle", battle,
       "--engine-data", ENGINE_DATA, "--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4",
     ];
@@ -131,9 +143,11 @@ describe.skipIf(!available)("a tiny native-wave generation end to end", () => {
     const names = readdirSync(episodes).filter((name) => name.endsWith(".json"));
     expect(names.length).toBeGreaterThan(0);
     for (const name of names) await readEpisode(json(episodes, name), { known_synthetic: pool.known_synthetic, engine });
+    // A sheet_regimes run's native games are played in both formats, each Episode under its own format's manifest.
+    if (variant.regimes) expect(new Set(names.map((name) => json<{ provenance: { manifest: { format_id: string } } }>(episodes, name).provenance.manifest.format_id))).toEqual(new Set([FORMAT, OPEN_FORMAT]));
   }, 1_200_000);
 
-  it("voids the attempt when a recorded digest is corrupted: the canary fires, no report, and no native game's Episode is written", async () => {
+  it.skipIf(variant.regimes)("voids the attempt when a recorded digest is corrupted: the canary fires, no report, and no native game's Episode is written", async () => {
     const work = join(dir, "bad");
     mkdirSync(work);
     const wrapper = join(work, "corrupting-host.cjs");

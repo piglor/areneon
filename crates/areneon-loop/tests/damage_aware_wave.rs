@@ -397,6 +397,7 @@ fn config(maker: Arc<dyn SeatMaker>) -> Arc<Config> {
 fn pool(threads: usize) -> rayon::ThreadPool {
     rayon::ThreadPoolBuilder::new()
         .num_threads(threads)
+        .stack_size(16 << 20)
         .build()
         .unwrap()
 }
@@ -827,7 +828,7 @@ fn built_probe() -> Option<(ProcessSpec, (Vec<String>, Vec<String>), LedgerAdmis
         .expect("the mechanics config's ko blockers");
     let ledger = LedgerAdmission::read(
         &root().join(format!(
-            "config/backends/{FORMAT}.native-probe.admission.27c735b6-b50684fa.jsonl"
+            "config/backends/{FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl"
         )),
         &commit,
         &engine,

@@ -65,6 +65,12 @@ ninjask:
 		mv $(NINJASK_OUT)/data/format/$$f.json.part $(NINJASK_OUT)/data/format/$$f.json; \
 	done
 	python3 vendor/ninjask/scripts/repin.py provenance check-data $(NINJASK_OUT)/data
+	# The open-sheet formats of the rules records (`team_sheets: open`) are exported the same way, for the native games of a run with sheet_regimes. The
+	# fork's provenance record holds its bundled formats only; an export of any other format names the engine's pin and the engine refuses another one.
+	for f in $$(node -p "require('fs').readdirSync('rules/formats').map((n) => require('./rules/formats/' + n)).filter((r) => r.team_sheets === 'open').map((r) => r.format_id).join(' ')"); do \
+		NINJASK_SHOWDOWN=$(NINJASK_REFEREE) node vendor/ninjask/refsim/export_format.js $$f > $(NINJASK_OUT)/data/format/$$f.json.part; \
+		mv $(NINJASK_OUT)/data/format/$$f.json.part $(NINJASK_OUT)/data/format/$$f.json; \
+	done
 	# The build record the native campaign checks (docs/architecture/native-battle.md): the fork commit the module and the probe were built
 	# from, and whether that checkout was clean. `make ninjask` starts with `git submodule update`, so the build is of the gitlink commit.
 	node -e "const {execFileSync:x}=require('child_process');const g=(...a)=>x('git',['-C','vendor/ninjask',...a],{encoding:'utf8'}).trim();process.stdout.write(JSON.stringify({fork_clean:g('status','--porcelain')==='',fork_commit:g('rev-parse','HEAD')})+'\\n')" > $(NINJASK_OUT)/build.json

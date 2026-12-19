@@ -214,6 +214,7 @@ ROOT_FILE_JOBS: dict[str, frozenset[str]] = {
     "tsconfig.json": frozenset({"ts_static", "ninjask"}),
     "vitest.config.ts": frozenset({"ts_static", "ninjask"}),
     "Cargo.toml": frozenset({"rust", "ninjask"}),
+    ".cargo": frozenset({"rust", "ninjask"}),
     "Cargo.lock": frozenset({"rust", "ninjask"}),
     "clippy.toml": frozenset({"rust", "ninjask"}),
     "deny.toml": frozenset({"rust", "ninjask"}),

@@ -28,6 +28,16 @@ use serde_json::Value;
 
 const CONFIG: &str = r#"{"volatile_buckets":4,"condition_buckets":4,"max_moves":4,"max_team":6,"max_picks":4,"stat_scale":500.0,"turn_scale":100.0}"#;
 
+/// Runs a test body on a thread with a stack of its own: the observation tables are large fixed-capacity values.
+fn on_a_worker(body: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(body)
+        .expect("a worker thread")
+        .join()
+        .expect("the test body passed");
+}
+
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../..")
@@ -83,38 +93,40 @@ fn setup(inputs: &common::Inputs, games: u32, config: &str) -> Setup {
 
 #[test]
 fn the_host_hands_out_eight_buffers_and_each_parked_rows_place() {
-    let Some(inputs) = common::inputs() else {
-        return;
-    };
-    let mut host = setup(&inputs, 4, CONFIG).build().unwrap();
-    for half in 0..2 {
-        let tensors = host.row_tensors(half).unwrap();
-        assert_eq!(tensors.len(), 8);
-        assert!(tensors.iter().all(|t| t.address != 0 && t.capacity > 0));
-    }
-    assert!(host.advance(0).unwrap());
-    let waited = host.wait(0).unwrap();
-    assert!(waited.rows > 0, "the first step parks rows");
-    let rows = host.rows(0).unwrap();
-    assert_eq!(rows.len(), waited.rows);
-    for (n, info) in rows.iter().enumerate() {
-        let place = info.row.expect("every parked row has a place");
-        assert!(place.mon_rows > 0 && place.n_own > 0 && place.ordinal == n);
-        assert!(place.preview, "the first decision is Team Preview");
-        let tuple = row_tuple(info);
-        assert_eq!(tuple.7, Some((n, place.mon_rows, place.n_own, true)));
-    }
-    // the same host without an encoder encodes no rows
-    let mut plain = Setup {
-        encoder: None,
-        ..setup(&inputs, 4, CONFIG)
-    }
-    .build()
-    .unwrap();
-    assert!(plain.row_tensors(0).is_err());
-    assert!(plain.advance(0).unwrap());
-    plain.wait(0).unwrap();
-    assert!(plain.rows(0).unwrap().iter().all(|r| r.row.is_none()));
+    on_a_worker(|| {
+        let Some(inputs) = common::inputs() else {
+            return;
+        };
+        let mut host = setup(&inputs, 4, CONFIG).build().unwrap();
+        for half in 0..2 {
+            let tensors = host.row_tensors(half).unwrap();
+            assert_eq!(tensors.len(), 8);
+            assert!(tensors.iter().all(|t| t.address != 0 && t.capacity > 0));
+        }
+        assert!(host.advance(0).unwrap());
+        let waited = host.wait(0).unwrap();
+        assert!(waited.rows > 0, "the first step parks rows");
+        let rows = host.rows(0).unwrap();
+        assert_eq!(rows.len(), waited.rows);
+        for (n, info) in rows.iter().enumerate() {
+            let place = info.row.expect("every parked row has a place");
+            assert!(place.mon_rows > 0 && place.n_own > 0 && place.ordinal == n);
+            assert!(place.preview, "the first decision is Team Preview");
+            let tuple = row_tuple(info);
+            assert_eq!(tuple.7, Some((n, place.mon_rows, place.n_own, true)));
+        }
+        // the same host without an encoder encodes no rows
+        let mut plain = Setup {
+            encoder: None,
+            ..setup(&inputs, 4, CONFIG)
+        }
+        .build()
+        .unwrap();
+        assert!(plain.row_tensors(0).is_err());
+        assert!(plain.advance(0).unwrap());
+        plain.wait(0).unwrap();
+        assert!(plain.rows(0).unwrap().iter().all(|r| r.row.is_none()));
+    });
 }
 
 /// What one park showed a seat: the game it was in, its own team, the engine's channel (ending in the request) and
@@ -229,72 +241,76 @@ fn expected(data: &EncoderData, teams: &[Vec<Value>], seat: usize, parks: &[Seen
 
 #[test]
 fn the_records_carry_the_digest_of_the_engines_own_channel_and_candidates() {
-    let Some(inputs) = common::inputs() else {
-        return;
-    };
-    // through the extension's own setup: a digest is neither the null digest nor missing
-    let mut host = setup(&inputs, 4, CONFIG).build().unwrap();
-    let records = run_with_policy(&mut host, &mut NullPolicy).unwrap();
-    assert_eq!(records.len(), 4);
-    let mut found: Vec<String> = records
-        .iter()
-        .flat_map(|r| r.decisions.iter().map(|d| d.tensor_sha256.clone()))
-        .collect();
-    assert!(found.len() > 8, "every game has decisions");
-    assert!(found.iter().all(|d| d != NULL_DIGEST));
+    on_a_worker(|| {
+        let Some(inputs) = common::inputs() else {
+            return;
+        };
+        // through the extension's own setup: a digest is neither the null digest nor missing
+        let mut host = setup(&inputs, 4, CONFIG).build().unwrap();
+        let records = run_with_policy(&mut host, &mut NullPolicy).unwrap();
+        assert_eq!(records.len(), 4);
+        let mut found: Vec<String> = records
+            .iter()
+            .flat_map(|r| r.decisions.iter().map(|d| d.tensor_sha256.clone()))
+            .collect();
+        assert!(found.len() > 8, "every game has decisions");
+        assert!(found.iter().all(|d| d != NULL_DIGEST));
 
-    // the reference: the same plan on the same engine with each park's channel and request kept
-    let spec = encoder(&inputs, CONFIG);
-    let observer = Arc::new(row_encoder(&spec, Regime::Closed, inputs.teams.len()).unwrap());
-    let cfg = Arc::new(Config {
-        policy_id: "policy:test".to_owned(),
-        sampling: SamplingMode::Argmax,
-        buckets: DEFAULT_BUCKETS.to_vec(),
-        record: RecordMode::Branded(Regime::Closed),
-        observer,
+        // the reference: the same plan on the same engine with each park's channel and request kept
+        let spec = encoder(&inputs, CONFIG);
+        let observer = Arc::new(row_encoder(&spec, Regime::Closed, inputs.teams.len()).unwrap());
+        let cfg = Arc::new(Config {
+            policy_id: "policy:test".to_owned(),
+            sampling: SamplingMode::Argmax,
+            buckets: DEFAULT_BUCKETS.to_vec(),
+            record: RecordMode::Branded(Regime::Closed),
+            observer,
+        });
+        let dex =
+            Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
+        let pool = Arc::new(inputs.teams.clone());
+        let seen: Arc<Mutex<Sessions>> = Arc::default();
+        let kept = seen.clone();
+        let entries: Vec<Arc<PlanEntry>> =
+            areneon_loop_py::core::plan_of(plan(4, inputs.teams.len()), inputs.teams.len())
+                .unwrap();
+        let threads = Arc::new(
+            rayon::ThreadPoolBuilder::new()
+                .num_threads(2)
+                .stack_size(16 << 20)
+                .build()
+                .unwrap(),
+        );
+        let mut reference = Host::new(threads, &cfg, entries, 4, move |n| Recording {
+            inner: PortEngine::new(&dex, &pool, n, true, 100),
+            seen: kept.clone(),
+            game: vec![0; n],
+            teams: vec![[0, 0]; n],
+            last: BTreeMap::new(),
+        })
+        .unwrap();
+        let replay = run_with_policy(&mut reference, &mut NullPolicy).unwrap();
+        let again: Vec<String> = replay
+            .iter()
+            .flat_map(|r| r.decisions.iter().map(|d| d.tensor_sha256.clone()))
+            .collect();
+        let sets: Vec<Vec<Value>> = serde_json::from_str(&inputs.team_sets).unwrap();
+        let data = EncoderData::load(&root(), encoder_config()).unwrap();
+        let mut wanted: Vec<String> = seen
+            .lock()
+            .unwrap()
+            .iter()
+            .flat_map(|((_, _, seat), parks)| expected(&data, &sets, *seat, parks))
+            .collect();
+        found.sort();
+        wanted.sort();
+        assert_eq!(
+            found.len(),
+            again.len(),
+            "the same plan, the same decisions"
+        );
+        assert_eq!(found, wanted, "the digests of the observation crates");
     });
-    let dex =
-        Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
-    let pool = Arc::new(inputs.teams.clone());
-    let seen: Arc<Mutex<Sessions>> = Arc::default();
-    let kept = seen.clone();
-    let entries: Vec<Arc<PlanEntry>> =
-        areneon_loop_py::core::plan_of(plan(4, inputs.teams.len()), inputs.teams.len()).unwrap();
-    let threads = Arc::new(
-        rayon::ThreadPoolBuilder::new()
-            .num_threads(2)
-            .build()
-            .unwrap(),
-    );
-    let mut reference = Host::new(threads, &cfg, entries, 4, move |n| Recording {
-        inner: PortEngine::new(&dex, &pool, n, true, 100),
-        seen: kept.clone(),
-        game: vec![0; n],
-        teams: vec![[0, 0]; n],
-        last: BTreeMap::new(),
-    })
-    .unwrap();
-    let replay = run_with_policy(&mut reference, &mut NullPolicy).unwrap();
-    let again: Vec<String> = replay
-        .iter()
-        .flat_map(|r| r.decisions.iter().map(|d| d.tensor_sha256.clone()))
-        .collect();
-    let sets: Vec<Vec<Value>> = serde_json::from_str(&inputs.team_sets).unwrap();
-    let data = EncoderData::load(&root(), encoder_config()).unwrap();
-    let mut wanted: Vec<String> = seen
-        .lock()
-        .unwrap()
-        .iter()
-        .flat_map(|((_, _, seat), parks)| expected(&data, &sets, *seat, parks))
-        .collect();
-    found.sort();
-    wanted.sort();
-    assert_eq!(
-        found.len(),
-        again.len(),
-        "the same plan, the same decisions"
-    );
-    assert_eq!(found, wanted, "the digests of the observation crates");
 }
 
 #[test]
