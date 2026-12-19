@@ -25,7 +25,7 @@ const golden = syntheticTeam();
 const ditto: PokemonSet = {
   name: "",
   species: "Ditto",
-  item: "Leftovers",
+  item: "Scope Lens",
   ability: "Imposter",
   moves: ["Transform"],
   nature: "Serious",
