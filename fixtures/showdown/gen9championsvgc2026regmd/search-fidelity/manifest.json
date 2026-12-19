@@ -40,46 +40,16 @@
     },
     {
       "id": "b01",
-      "seed": "sodium,00000000000000000000000000006a34",
-      "turns": 18,
+      "seed": "sodium,00000000000000000000000000006d13",
+      "turns": 12,
       "winner": "p2",
       "actors": {
-        "p1": "random-legal",
-        "p2": "random-legal"
+        "p1": "pending-first",
+        "p2": "pending-first"
       }
     },
     {
       "id": "b02",
-      "seed": "sodium,000000000000000000000000000067ea",
-      "turns": 19,
-      "winner": "p1",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b03",
-      "seed": "sodium,000000000000000000000000000066af",
-      "turns": 9,
-      "winner": "p2",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b04",
-      "seed": "sodium,0000000000000000000000000000671b",
-      "turns": 15,
-      "winner": "p1",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b05",
       "seed": "sodium,000000000000000000000000000069e9",
       "turns": 11,
       "winner": "p1",
@@ -89,9 +59,9 @@
       }
     },
     {
-      "id": "b06",
-      "seed": "sodium,00000000000000000000000000006a9e",
-      "turns": 10,
+      "id": "b03",
+      "seed": "sodium,000000000000000000000000000067ea",
+      "turns": 19,
       "winner": "p1",
       "actors": {
         "p1": "random-legal",
@@ -99,13 +69,43 @@
       }
     },
     {
-      "id": "b07",
+      "id": "b04",
       "seed": "sodium,00000000000000000000000000006b85",
       "turns": 11,
       "winner": "p1",
       "actors": {
         "p1": "pending-first",
         "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b05",
+      "seed": "sodium,000000000000000000000000000066af",
+      "turns": 9,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b06",
+      "seed": "sodium,0000000000000000000000000000671b",
+      "turns": 15,
+      "winner": "p1",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b07",
+      "seed": "sodium,00000000000000000000000000006a9e",
+      "turns": 10,
+      "winner": "p1",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
       }
     },
     {
@@ -150,6 +150,16 @@
     },
     {
       "id": "b12",
+      "seed": "sodium,00000000000000000000000000006d01",
+      "turns": 26,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b13",
       "seed": "sodium,00000000000000000000000000006b03",
       "turns": 7,
       "winner": "p1",
@@ -159,7 +169,7 @@
       }
     },
     {
-      "id": "b13",
+      "id": "b14",
       "seed": "sodium,00000000000000000000000000006bd2",
       "turns": 13,
       "winner": "p2",
@@ -169,19 +179,9 @@
       }
     },
     {
-      "id": "b14",
+      "id": "b15",
       "seed": "sodium,00000000000000000000000000006043",
       "turns": 12,
-      "winner": "p1",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b15",
-      "seed": "sodium,00000000000000000000000000006b47",
-      "turns": 15,
       "winner": "p1",
       "actors": {
         "p1": "pending-first",
@@ -240,16 +240,6 @@
     },
     {
       "id": "b21",
-      "seed": "sodium,0000000000000000000000000000686e",
-      "turns": 14,
-      "winner": "p2",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b22",
       "seed": "sodium,00000000000000000000000000006025",
       "turns": 18,
       "winner": "p1",
@@ -259,7 +249,7 @@
       }
     },
     {
-      "id": "b23",
+      "id": "b22",
       "seed": "sodium,0000000000000000000000000000681b",
       "turns": 13,
       "winner": "p1",
@@ -269,13 +259,23 @@
       }
     },
     {
-      "id": "b24",
+      "id": "b23",
       "seed": "sodium,00000000000000000000000000006008",
       "turns": 15,
       "winner": "p2",
       "actors": {
         "p1": "random-legal",
         "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b24",
+      "seed": "sodium,00000000000000000000000000006b47",
+      "turns": 15,
+      "winner": "p1",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
       }
     },
     {
@@ -310,6 +310,16 @@
     },
     {
       "id": "b28",
+      "seed": "sodium,0000000000000000000000000000686e",
+      "turns": 14,
+      "winner": "p2",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b29",
       "seed": "sodium,000000000000000000000000000069ed",
       "turns": 16,
       "winner": "p1",
@@ -319,7 +329,7 @@
       }
     },
     {
-      "id": "b29",
+      "id": "b30",
       "seed": "sodium,0000000000000000000000000000618c",
       "turns": 27,
       "winner": "p2",
@@ -329,7 +339,7 @@
       }
     },
     {
-      "id": "b30",
+      "id": "b31",
       "seed": "sodium,00000000000000000000000000006728",
       "turns": 19,
       "winner": "p2",
@@ -339,7 +349,7 @@
       }
     },
     {
-      "id": "b31",
+      "id": "b32",
       "seed": "sodium,00000000000000000000000000006672",
       "turns": 15,
       "winner": "p2",
@@ -349,7 +359,7 @@
       }
     },
     {
-      "id": "b32",
+      "id": "b33",
       "seed": "sodium,000000000000000000000000000064e4",
       "turns": 13,
       "winner": "p1",
@@ -359,7 +369,7 @@
       }
     },
     {
-      "id": "b33",
+      "id": "b34",
       "seed": "sodium,00000000000000000000000000006961",
       "turns": 13,
       "winner": "p2",
@@ -369,7 +379,7 @@
       }
     },
     {
-      "id": "b34",
+      "id": "b35",
       "seed": "sodium,0000000000000000000000000000645c",
       "turns": 22,
       "winner": "p2",
@@ -379,7 +389,7 @@
       }
     },
     {
-      "id": "b35",
+      "id": "b36",
       "seed": "sodium,00000000000000000000000000006899",
       "turns": 11,
       "winner": "p1",
@@ -389,7 +399,7 @@
       }
     },
     {
-      "id": "b36",
+      "id": "b37",
       "seed": "sodium,00000000000000000000000000006051",
       "turns": 16,
       "winner": "p2",
@@ -399,7 +409,7 @@
       }
     },
     {
-      "id": "b37",
+      "id": "b38",
       "seed": "sodium,00000000000000000000000000006103",
       "turns": 16,
       "winner": "p2",
@@ -409,7 +419,7 @@
       }
     },
     {
-      "id": "b38",
+      "id": "b39",
       "seed": "sodium,000000000000000000000000000067dc",
       "turns": 16,
       "winner": "p1",
@@ -419,7 +429,17 @@
       }
     },
     {
-      "id": "b39",
+      "id": "b40",
+      "seed": "sodium,00000000000000000000000000006d03",
+      "turns": 7,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b41",
       "seed": "sodium,00000000000000000000000000006477",
       "turns": 12,
       "winner": "p1",
@@ -429,7 +449,7 @@
       }
     },
     {
-      "id": "b40",
+      "id": "b42",
       "seed": "sodium,0000000000000000000000000000683e",
       "turns": 12,
       "winner": "p2",
@@ -439,7 +459,7 @@
       }
     },
     {
-      "id": "b41",
+      "id": "b43",
       "seed": "sodium,00000000000000000000000000006087",
       "turns": 25,
       "winner": "p1",
@@ -449,7 +469,7 @@
       }
     },
     {
-      "id": "b42",
+      "id": "b44",
       "seed": "sodium,00000000000000000000000000006383",
       "turns": 15,
       "winner": "p1",
@@ -459,7 +479,7 @@
       }
     },
     {
-      "id": "b43",
+      "id": "b45",
       "seed": "sodium,00000000000000000000000000006804",
       "turns": 10,
       "winner": "p1",
@@ -469,7 +489,7 @@
       }
     },
     {
-      "id": "b44",
+      "id": "b46",
       "seed": "sodium,000000000000000000000000000068a9",
       "turns": 5,
       "winner": "p1",
@@ -479,7 +499,37 @@
       }
     },
     {
-      "id": "b45",
+      "id": "b47",
+      "seed": "sodium,00000000000000000000000000006ce7",
+      "turns": 10,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b48",
+      "seed": "sodium,00000000000000000000000000006cef",
+      "turns": 10,
+      "winner": "p1",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b49",
+      "seed": "sodium,00000000000000000000000000006d1a",
+      "turns": 10,
+      "winner": "p1",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b50",
       "seed": "sodium,000000000000000000000000000061d9",
       "turns": 18,
       "winner": "p1",
@@ -489,7 +539,7 @@
       }
     },
     {
-      "id": "b46",
+      "id": "b51",
       "seed": "sodium,000000000000000000000000000061bc",
       "turns": 13,
       "winner": "p1",
@@ -499,7 +549,7 @@
       }
     },
     {
-      "id": "b47",
+      "id": "b52",
       "seed": "sodium,00000000000000000000000000006423",
       "turns": 13,
       "winner": "p1",
@@ -509,7 +559,7 @@
       }
     },
     {
-      "id": "b48",
+      "id": "b53",
       "seed": "sodium,000000000000000000000000000067ac",
       "turns": 13,
       "winner": "p2",
@@ -519,7 +569,7 @@
       }
     },
     {
-      "id": "b49",
+      "id": "b54",
       "seed": "sodium,00000000000000000000000000006815",
       "turns": 13,
       "winner": "p2",
@@ -529,7 +579,7 @@
       }
     },
     {
-      "id": "b50",
+      "id": "b55",
       "seed": "sodium,000000000000000000000000000060e6",
       "turns": 16,
       "winner": "p2",
@@ -539,7 +589,7 @@
       }
     },
     {
-      "id": "b51",
+      "id": "b56",
       "seed": "sodium,00000000000000000000000000006209",
       "turns": 24,
       "winner": "p2",
@@ -549,7 +599,7 @@
       }
     },
     {
-      "id": "b52",
+      "id": "b57",
       "seed": "sodium,000000000000000000000000000064fa",
       "turns": 16,
       "winner": "p2",
@@ -559,7 +609,7 @@
       }
     },
     {
-      "id": "b53",
+      "id": "b58",
       "seed": "sodium,00000000000000000000000000006579",
       "turns": 16,
       "winner": "p2",
@@ -569,27 +619,7 @@
       }
     },
     {
-      "id": "b54",
-      "seed": "sodium,000000000000000000000000000069ba",
-      "turns": 24,
-      "winner": "p2",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b55",
-      "seed": "sodium,00000000000000000000000000006527",
-      "turns": 19,
-      "winner": "p1",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b56",
+      "id": "b59",
       "seed": "sodium,000000000000000000000000000067f5",
       "turns": 11,
       "winner": "p1",
@@ -599,7 +629,27 @@
       }
     },
     {
-      "id": "b57",
+      "id": "b60",
+      "seed": "sodium,00000000000000000000000000006cd7",
+      "turns": 11,
+      "winner": "p1",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b61",
+      "seed": "sodium,00000000000000000000000000006cd8",
+      "turns": 11,
+      "winner": "p2",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b62",
       "seed": "sodium,000000000000000000000000000063c5",
       "turns": 14,
       "winner": "p1",
@@ -609,7 +659,7 @@
       }
     },
     {
-      "id": "b58",
+      "id": "b63",
       "seed": "sodium,00000000000000000000000000006418",
       "turns": 14,
       "winner": "p1",
@@ -619,17 +669,7 @@
       }
     },
     {
-      "id": "b59",
-      "seed": "sodium,000000000000000000000000000067ad",
-      "turns": 14,
-      "winner": "p1",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "random-legal"
-      }
-    },
-    {
-      "id": "b60",
+      "id": "b64",
       "seed": "sodium,0000000000000000000000000000620c",
       "turns": 15,
       "winner": "p2",
@@ -639,7 +679,7 @@
       }
     },
     {
-      "id": "b61",
+      "id": "b65",
       "seed": "sodium,00000000000000000000000000006371",
       "turns": 27,
       "winner": "p1",
@@ -649,7 +689,7 @@
       }
     },
     {
-      "id": "b62",
+      "id": "b66",
       "seed": "sodium,00000000000000000000000000006bfc",
       "turns": 12,
       "winner": "p1",
@@ -659,7 +699,7 @@
       }
     },
     {
-      "id": "b63",
+      "id": "b67",
       "seed": "sodium,00000000000000000000000000006b21",
       "turns": 19,
       "winner": "p1",
@@ -669,7 +709,7 @@
       }
     },
     {
-      "id": "b64",
+      "id": "b68",
       "seed": "sodium,00000000000000000000000000006cba",
       "turns": 19,
       "winner": "p2",
@@ -679,7 +719,7 @@
       }
     },
     {
-      "id": "b65",
+      "id": "b69",
       "seed": "sodium,00000000000000000000000000006200",
       "turns": 16,
       "winner": "p2",
@@ -689,7 +729,7 @@
       }
     },
     {
-      "id": "b66",
+      "id": "b70",
       "seed": "sodium,0000000000000000000000000000686b",
       "turns": 13,
       "winner": "p1",
@@ -699,7 +739,7 @@
       }
     },
     {
-      "id": "b67",
+      "id": "b71",
       "seed": "sodium,000000000000000000000000000060c2",
       "turns": 20,
       "winner": "p2",
@@ -709,7 +749,7 @@
       }
     },
     {
-      "id": "b68",
+      "id": "b72",
       "seed": "sodium,000000000000000000000000000067b4",
       "turns": 10,
       "winner": "p1",
@@ -719,247 +759,7 @@
       }
     },
     {
-      "id": "b69",
-      "seed": "sodium,000000000000000000000000000066f9",
-      "turns": 17,
-      "winner": "p2",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "random-legal"
-      }
-    },
-    {
-      "id": "b70",
-      "seed": "sodium,000000000000000000000000000067ec",
-      "turns": 17,
-      "winner": "p1",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "random-legal"
-      }
-    },
-    {
-      "id": "b71",
-      "seed": "sodium,000000000000000000000000000067de",
-      "turns": 7,
-      "winner": "p1",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b72",
-      "seed": "sodium,00000000000000000000000000006afa",
-      "turns": 7,
-      "winner": "p1",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
       "id": "b73",
-      "seed": "sodium,00000000000000000000000000006b0a",
-      "turns": 11,
-      "winner": "p1",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b74",
-      "seed": "sodium,000000000000000000000000000067a3",
-      "turns": 15,
-      "winner": "p2",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b75",
-      "seed": "sodium,00000000000000000000000000006bed",
-      "turns": 15,
-      "winner": "p2",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "random-legal"
-      }
-    },
-    {
-      "id": "b76",
-      "seed": "sodium,00000000000000000000000000006c9f",
-      "turns": 15,
-      "winner": "p2",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b77",
-      "seed": "sodium,000000000000000000000000000066c2",
-      "turns": 19,
-      "winner": "p2",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b78",
-      "seed": "sodium,00000000000000000000000000006c07",
-      "turns": 19,
-      "winner": "p2",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b79",
-      "seed": "sodium,000000000000000000000000000060a4",
-      "turns": 27,
-      "winner": "p1",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "random-legal"
-      }
-    },
-    {
-      "id": "b80",
-      "seed": "sodium,00000000000000000000000000006080",
-      "turns": 31,
-      "winner": null,
-      "actors": {
-        "p1": "random-legal",
-        "p2": "random-legal"
-      }
-    },
-    {
-      "id": "b81",
-      "seed": "sodium,00000000000000000000000000006169",
-      "turns": 20,
-      "winner": "p2",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "random-legal"
-      }
-    },
-    {
-      "id": "b82",
-      "seed": "sodium,00000000000000000000000000006190",
-      "turns": 16,
-      "winner": "p1",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "random-legal"
-      }
-    },
-    {
-      "id": "b83",
-      "seed": "sodium,0000000000000000000000000000636e",
-      "turns": 16,
-      "winner": "p2",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b84",
-      "seed": "sodium,000000000000000000000000000067f7",
-      "turns": 12,
-      "winner": "p2",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b85",
-      "seed": "sodium,0000000000000000000000000000681f",
-      "turns": 12,
-      "winner": "p1",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b86",
-      "seed": "sodium,0000000000000000000000000000683f",
-      "turns": 8,
-      "winner": "p1",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b87",
-      "seed": "sodium,000000000000000000000000000069ce",
-      "turns": 12,
-      "winner": "p1",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b88",
-      "seed": "sodium,00000000000000000000000000006a4e",
-      "turns": 8,
-      "winner": "p2",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b89",
-      "seed": "sodium,00000000000000000000000000006a63",
-      "turns": 12,
-      "winner": "p1",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b90",
-      "seed": "sodium,00000000000000000000000000006b98",
-      "turns": 12,
-      "winner": "p2",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "random-legal"
-      }
-    },
-    {
-      "id": "b91",
-      "seed": "sodium,0000000000000000000000000000622d",
-      "turns": 25,
-      "winner": "p1",
-      "actors": {
-        "p1": "pending-first",
-        "p2": "random-legal"
-      }
-    },
-    {
-      "id": "b92",
-      "seed": "sodium,000000000000000000000000000067c2",
-      "turns": 21,
-      "winner": "p2",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b93",
       "seed": "sodium,000000000000000000000000000064e5",
       "turns": 17,
       "winner": "p1",
@@ -969,7 +769,257 @@
       }
     },
     {
+      "id": "b74",
+      "seed": "sodium,000000000000000000000000000066f9",
+      "turns": 17,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b75",
+      "seed": "sodium,000000000000000000000000000067ec",
+      "turns": 17,
+      "winner": "p1",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b76",
+      "seed": "sodium,000000000000000000000000000069ba",
+      "turns": 24,
+      "winner": "p2",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b77",
+      "seed": "sodium,000000000000000000000000000067ad",
+      "turns": 14,
+      "winner": "p1",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b78",
+      "seed": "sodium,000000000000000000000000000067de",
+      "turns": 7,
+      "winner": "p1",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b79",
+      "seed": "sodium,00000000000000000000000000006afa",
+      "turns": 7,
+      "winner": "p1",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b80",
+      "seed": "sodium,00000000000000000000000000006b0a",
+      "turns": 11,
+      "winner": "p1",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b81",
+      "seed": "sodium,000000000000000000000000000067a3",
+      "turns": 15,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b82",
+      "seed": "sodium,00000000000000000000000000006bed",
+      "turns": 15,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b83",
+      "seed": "sodium,00000000000000000000000000006c9f",
+      "turns": 15,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b84",
+      "seed": "sodium,000000000000000000000000000066c2",
+      "turns": 19,
+      "winner": "p2",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b85",
+      "seed": "sodium,00000000000000000000000000006c07",
+      "turns": 19,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b86",
+      "seed": "sodium,00000000000000000000000000006080",
+      "turns": 31,
+      "winner": null,
+      "actors": {
+        "p1": "random-legal",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b87",
+      "seed": "sodium,00000000000000000000000000006169",
+      "turns": 20,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b88",
+      "seed": "sodium,00000000000000000000000000006190",
+      "turns": 16,
+      "winner": "p1",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b89",
+      "seed": "sodium,000000000000000000000000000062e6",
+      "turns": 16,
+      "winner": "p1",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b90",
+      "seed": "sodium,0000000000000000000000000000636e",
+      "turns": 16,
+      "winner": "p2",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b91",
+      "seed": "sodium,000000000000000000000000000067f7",
+      "turns": 12,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b92",
+      "seed": "sodium,0000000000000000000000000000681f",
+      "turns": 12,
+      "winner": "p1",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b93",
+      "seed": "sodium,0000000000000000000000000000683f",
+      "turns": 8,
+      "winner": "p1",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
       "id": "b94",
+      "seed": "sodium,000000000000000000000000000069ce",
+      "turns": 12,
+      "winner": "p1",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b95",
+      "seed": "sodium,00000000000000000000000000006a4e",
+      "turns": 8,
+      "winner": "p2",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b96",
+      "seed": "sodium,00000000000000000000000000006a63",
+      "turns": 12,
+      "winner": "p1",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b97",
+      "seed": "sodium,0000000000000000000000000000622d",
+      "turns": 25,
+      "winner": "p1",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b98",
+      "seed": "sodium,000000000000000000000000000067c2",
+      "turns": 21,
+      "winner": "p2",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b99",
       "seed": "sodium,000000000000000000000000000068c7",
       "turns": 13,
       "winner": "p2",
@@ -979,7 +1029,7 @@
       }
     },
     {
-      "id": "b95",
+      "id": "b100",
       "seed": "sodium,00000000000000000000000000006773",
       "turns": 18,
       "winner": "p2",
@@ -989,7 +1039,7 @@
       }
     },
     {
-      "id": "b96",
+      "id": "b101",
       "seed": "sodium,000000000000000000000000000069a5",
       "turns": 9,
       "winner": "p2",
@@ -999,7 +1049,7 @@
       }
     },
     {
-      "id": "b97",
+      "id": "b102",
       "seed": "sodium,00000000000000000000000000006a3d",
       "turns": 9,
       "winner": "p1",
@@ -1009,7 +1059,7 @@
       }
     },
     {
-      "id": "b98",
+      "id": "b103",
       "seed": "sodium,000000000000000000000000000067aa",
       "turns": 23,
       "winner": "p2",
@@ -1019,7 +1069,7 @@
       }
     },
     {
-      "id": "b99",
+      "id": "b104",
       "seed": "sodium,000000000000000000000000000067e8",
       "turns": 23,
       "winner": "p2",
@@ -1029,7 +1079,7 @@
       }
     },
     {
-      "id": "b100",
+      "id": "b105",
       "seed": "sodium,0000000000000000000000000000674e",
       "turns": 14,
       "winner": "p1",
@@ -1039,7 +1089,7 @@
       }
     },
     {
-      "id": "b101",
+      "id": "b106",
       "seed": "sodium,0000000000000000000000000000678a",
       "turns": 14,
       "winner": "p1",
@@ -1049,7 +1099,7 @@
       }
     },
     {
-      "id": "b102",
+      "id": "b107",
       "seed": "sodium,000000000000000000000000000067d7",
       "turns": 14,
       "winner": "p1",
@@ -1059,7 +1109,7 @@
       }
     },
     {
-      "id": "b103",
+      "id": "b108",
       "seed": "sodium,00000000000000000000000000006969",
       "turns": 14,
       "winner": "p1",
@@ -1069,7 +1119,7 @@
       }
     },
     {
-      "id": "b104",
+      "id": "b109",
       "seed": "sodium,00000000000000000000000000006971",
       "turns": 14,
       "winner": "p1",
@@ -1079,7 +1129,7 @@
       }
     },
     {
-      "id": "b105",
+      "id": "b110",
       "seed": "sodium,00000000000000000000000000006a13",
       "turns": 14,
       "winner": "p2",
@@ -1089,7 +1139,7 @@
       }
     },
     {
-      "id": "b106",
+      "id": "b111",
       "seed": "sodium,00000000000000000000000000006a22",
       "turns": 14,
       "winner": "p2",
@@ -1099,7 +1149,7 @@
       }
     },
     {
-      "id": "b107",
+      "id": "b112",
       "seed": "sodium,00000000000000000000000000006b42",
       "turns": 14,
       "winner": "p1",
@@ -1109,7 +1159,7 @@
       }
     },
     {
-      "id": "b108",
+      "id": "b113",
       "seed": "sodium,0000000000000000000000000000645a",
       "turns": 19,
       "winner": "p1",
@@ -1119,7 +1169,7 @@
       }
     },
     {
-      "id": "b109",
+      "id": "b114",
       "seed": "sodium,000000000000000000000000000067ee",
       "turns": 19,
       "winner": "p1",
@@ -1129,7 +1179,7 @@
       }
     },
     {
-      "id": "b110",
+      "id": "b115",
       "seed": "sodium,000000000000000000000000000069a7",
       "turns": 24,
       "winner": "p2",
@@ -1139,7 +1189,7 @@
       }
     },
     {
-      "id": "b111",
+      "id": "b116",
       "seed": "sodium,0000000000000000000000000000622f",
       "turns": 10,
       "winner": "p1",
@@ -1149,7 +1199,7 @@
       }
     },
     {
-      "id": "b112",
+      "id": "b117",
       "seed": "sodium,0000000000000000000000000000682b",
       "turns": 10,
       "winner": "p1",
@@ -1159,7 +1209,7 @@
       }
     },
     {
-      "id": "b113",
+      "id": "b118",
       "seed": "sodium,00000000000000000000000000006a0e",
       "turns": 10,
       "winner": "p1",
@@ -1169,7 +1219,7 @@
       }
     },
     {
-      "id": "b114",
+      "id": "b119",
       "seed": "sodium,00000000000000000000000000006a4d",
       "turns": 20,
       "winner": "p2",
@@ -1179,7 +1229,7 @@
       }
     },
     {
-      "id": "b115",
+      "id": "b120",
       "seed": "sodium,00000000000000000000000000006405",
       "turns": 16,
       "winner": "p2",
@@ -1189,7 +1239,7 @@
       }
     },
     {
-      "id": "b116",
+      "id": "b121",
       "seed": "sodium,00000000000000000000000000006aa0",
       "turns": 16,
       "winner": "p1",
@@ -1199,7 +1249,7 @@
       }
     },
     {
-      "id": "b117",
+      "id": "b122",
       "seed": "sodium,00000000000000000000000000006c79",
       "turns": 16,
       "winner": "p1",
@@ -1209,7 +1259,17 @@
       }
     },
     {
-      "id": "b118",
+      "id": "b123",
+      "seed": "sodium,00000000000000000000000000006005",
+      "turns": 11,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "random-legal"
+      }
+    },
+    {
+      "id": "b124",
       "seed": "sodium,00000000000000000000000000006a53",
       "turns": 22,
       "winner": "p2",
@@ -1219,7 +1279,7 @@
       }
     },
     {
-      "id": "b119",
+      "id": "b125",
       "seed": "sodium,00000000000000000000000000006b69",
       "turns": 11,
       "winner": "p1",
@@ -1229,7 +1289,7 @@
       }
     },
     {
-      "id": "b120",
+      "id": "b126",
       "seed": "sodium,00000000000000000000000000006a8a",
       "turns": 17,
       "winner": "p1",
@@ -1239,7 +1299,7 @@
       }
     },
     {
-      "id": "b121",
+      "id": "b127",
       "seed": "sodium,00000000000000000000000000006216",
       "turns": 12,
       "winner": "p2",
@@ -1249,7 +1309,7 @@
       }
     },
     {
-      "id": "b122",
+      "id": "b128",
       "seed": "sodium,0000000000000000000000000000630e",
       "turns": 12,
       "winner": "p2",
@@ -1259,7 +1319,7 @@
       }
     },
     {
-      "id": "b123",
+      "id": "b129",
       "seed": "sodium,000000000000000000000000000063e6",
       "turns": 12,
       "winner": "p1",
@@ -1269,7 +1329,7 @@
       }
     },
     {
-      "id": "b124",
+      "id": "b130",
       "seed": "sodium,00000000000000000000000000006788",
       "turns": 12,
       "winner": "p1",
@@ -1279,7 +1339,7 @@
       }
     },
     {
-      "id": "b125",
+      "id": "b131",
       "seed": "sodium,00000000000000000000000000006921",
       "turns": 12,
       "winner": "p1",
@@ -1289,7 +1349,7 @@
       }
     },
     {
-      "id": "b126",
+      "id": "b132",
       "seed": "sodium,00000000000000000000000000006a08",
       "turns": 6,
       "winner": "p1",
@@ -1299,7 +1359,7 @@
       }
     },
     {
-      "id": "b127",
+      "id": "b133",
       "seed": "sodium,00000000000000000000000000006b8e",
       "turns": 12,
       "winner": "p2",
@@ -1309,7 +1369,7 @@
       }
     },
     {
-      "id": "b128",
+      "id": "b134",
       "seed": "sodium,00000000000000000000000000006b9e",
       "turns": 19,
       "winner": "p2",
@@ -1319,7 +1379,7 @@
       }
     },
     {
-      "id": "b129",
+      "id": "b135",
       "seed": "sodium,0000000000000000000000000000620a",
       "turns": 7,
       "winner": "p2",
@@ -1329,7 +1389,7 @@
       }
     },
     {
-      "id": "b130",
+      "id": "b136",
       "seed": "sodium,0000000000000000000000000000620f",
       "turns": 7,
       "winner": "p1",
@@ -1339,7 +1399,7 @@
       }
     },
     {
-      "id": "b131",
+      "id": "b137",
       "seed": "sodium,000000000000000000000000000069e8",
       "turns": 14,
       "winner": "p1",
@@ -1349,7 +1409,7 @@
       }
     },
     {
-      "id": "b132",
+      "id": "b138",
       "seed": "sodium,00000000000000000000000000006ad8",
       "turns": 7,
       "winner": "p1",
@@ -1359,7 +1419,7 @@
       }
     },
     {
-      "id": "b133",
+      "id": "b139",
       "seed": "sodium,00000000000000000000000000006ae3",
       "turns": 14,
       "winner": "p1",
@@ -1369,7 +1429,7 @@
       }
     },
     {
-      "id": "b134",
+      "id": "b140",
       "seed": "sodium,00000000000000000000000000006255",
       "turns": 15,
       "winner": "p1",
@@ -1379,7 +1439,7 @@
       }
     },
     {
-      "id": "b135",
+      "id": "b141",
       "seed": "sodium,00000000000000000000000000006b26",
       "turns": 15,
       "winner": "p1",
@@ -1389,7 +1449,7 @@
       }
     },
     {
-      "id": "b136",
+      "id": "b142",
       "seed": "sodium,00000000000000000000000000006beb",
       "turns": 15,
       "winner": "p2",
@@ -1399,7 +1459,7 @@
       }
     },
     {
-      "id": "b137",
+      "id": "b143",
       "seed": "sodium,00000000000000000000000000006016",
       "turns": 8,
       "winner": "p1",
@@ -1409,7 +1469,7 @@
       }
     },
     {
-      "id": "b138",
+      "id": "b144",
       "seed": "sodium,0000000000000000000000000000624a",
       "turns": 24,
       "winner": "p2",
@@ -1419,7 +1479,7 @@
       }
     },
     {
-      "id": "b139",
+      "id": "b145",
       "seed": "sodium,000000000000000000000000000069c9",
       "turns": 8,
       "winner": "p2",
@@ -1429,17 +1489,17 @@
       }
     },
     {
-      "id": "b140",
-      "seed": "sodium,00000000000000000000000000006a7d",
+      "id": "b146",
+      "seed": "sodium,000000000000000000000000000069fe",
       "turns": 16,
       "winner": "p1",
       "actors": {
-        "p1": "pending-first",
-        "p2": "random-legal"
+        "p1": "random-legal",
+        "p2": "pending-first"
       }
     },
     {
-      "id": "b141",
+      "id": "b147",
       "seed": "sodium,00000000000000000000000000006bc7",
       "turns": 8,
       "winner": "p2",
@@ -1449,7 +1509,7 @@
       }
     },
     {
-      "id": "b142",
+      "id": "b148",
       "seed": "sodium,00000000000000000000000000006c9c",
       "turns": 8,
       "winner": "p2",
@@ -1459,7 +1519,7 @@
       }
     },
     {
-      "id": "b143",
+      "id": "b149",
       "seed": "sodium,0000000000000000000000000000695f",
       "turns": 17,
       "winner": "p2",
@@ -1469,7 +1529,7 @@
       }
     },
     {
-      "id": "b144",
+      "id": "b150",
       "seed": "sodium,0000000000000000000000000000697b",
       "turns": 9,
       "winner": "p1",
@@ -1479,7 +1539,7 @@
       }
     },
     {
-      "id": "b145",
+      "id": "b151",
       "seed": "sodium,00000000000000000000000000006ae9",
       "turns": 9,
       "winner": "p2",
@@ -1489,7 +1549,7 @@
       }
     },
     {
-      "id": "b146",
+      "id": "b152",
       "seed": "sodium,00000000000000000000000000006b13",
       "turns": 9,
       "winner": "p2",
@@ -1499,7 +1559,7 @@
       }
     },
     {
-      "id": "b147",
+      "id": "b153",
       "seed": "sodium,00000000000000000000000000006b9a",
       "turns": 9,
       "winner": "p1",
@@ -1509,7 +1569,7 @@
       }
     },
     {
-      "id": "b148",
+      "id": "b154",
       "seed": "sodium,00000000000000000000000000006bc4",
       "turns": 9,
       "winner": "p1",
@@ -1519,7 +1579,7 @@
       }
     },
     {
-      "id": "b149",
+      "id": "b155",
       "seed": "sodium,00000000000000000000000000006c34",
       "turns": 9,
       "winner": "p1",
@@ -1529,7 +1589,7 @@
       }
     },
     {
-      "id": "b150",
+      "id": "b156",
       "seed": "sodium,00000000000000000000000000006c4d",
       "turns": 18,
       "winner": "p1",
@@ -1539,7 +1599,7 @@
       }
     },
     {
-      "id": "b151",
+      "id": "b157",
       "seed": "sodium,00000000000000000000000000006c5c",
       "turns": 9,
       "winner": "p1",
@@ -1549,7 +1609,7 @@
       }
     },
     {
-      "id": "b152",
+      "id": "b158",
       "seed": "sodium,00000000000000000000000000006c71",
       "turns": 9,
       "winner": "p2",
@@ -1559,7 +1619,7 @@
       }
     },
     {
-      "id": "b153",
+      "id": "b159",
       "seed": "sodium,00000000000000000000000000006692",
       "turns": 10,
       "winner": "p1",
@@ -1569,17 +1629,7 @@
       }
     },
     {
-      "id": "b154",
-      "seed": "sodium,000000000000000000000000000068f2",
-      "turns": 20,
-      "winner": "p2",
-      "actors": {
-        "p1": "random-legal",
-        "p2": "pending-first"
-      }
-    },
-    {
-      "id": "b155",
+      "id": "b160",
       "seed": "sodium,00000000000000000000000000006a8b",
       "turns": 10,
       "winner": "p2",
@@ -1589,7 +1639,7 @@
       }
     },
     {
-      "id": "b156",
+      "id": "b161",
       "seed": "sodium,00000000000000000000000000006a91",
       "turns": 10,
       "winner": "p1",
@@ -1599,7 +1649,7 @@
       }
     },
     {
-      "id": "b157",
+      "id": "b162",
       "seed": "sodium,00000000000000000000000000006a99",
       "turns": 10,
       "winner": "p2",
@@ -1609,7 +1659,7 @@
       }
     },
     {
-      "id": "b158",
+      "id": "b163",
       "seed": "sodium,00000000000000000000000000006aa1",
       "turns": 10,
       "winner": "p2",
@@ -1619,7 +1669,7 @@
       }
     },
     {
-      "id": "b159",
+      "id": "b164",
       "seed": "sodium,00000000000000000000000000006ab4",
       "turns": 10,
       "winner": "p2",
@@ -1629,7 +1679,7 @@
       }
     },
     {
-      "id": "b160",
+      "id": "b165",
       "seed": "sodium,00000000000000000000000000006abf",
       "turns": 10,
       "winner": "p2",
@@ -1639,7 +1689,7 @@
       }
     },
     {
-      "id": "b161",
+      "id": "b166",
       "seed": "sodium,00000000000000000000000000006b4e",
       "turns": 10,
       "winner": "p2",
@@ -1649,7 +1699,7 @@
       }
     },
     {
-      "id": "b162",
+      "id": "b167",
       "seed": "sodium,00000000000000000000000000006b5f",
       "turns": 10,
       "winner": "p2",
@@ -1659,13 +1709,33 @@
       }
     },
     {
-      "id": "b163",
+      "id": "b168",
       "seed": "sodium,00000000000000000000000000006b76",
       "turns": 10,
       "winner": "p2",
       "actors": {
         "p1": "random-legal",
         "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b169",
+      "seed": "sodium,00000000000000000000000000006ba3",
+      "turns": 10,
+      "winner": "p2",
+      "actors": {
+        "p1": "pending-first",
+        "p2": "pending-first"
+      }
+    },
+    {
+      "id": "b170",
+      "seed": "sodium,00000000000000000000000000006bb4",
+      "turns": 10,
+      "winner": "p1",
+      "actors": {
+        "p1": "random-legal",
+        "p2": "random-legal"
       }
     }
   ]
