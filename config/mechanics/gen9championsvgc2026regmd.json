@@ -53,6 +53,7 @@
   },
   "ko_blockers": {
     "abilities": [
+      "colorchange",
       "disguise",
       "emergencyexit",
       "flamebody",
@@ -65,6 +66,7 @@
       "stamina",
       "sturdy",
       "wanderingspirit",
+      "watercompaction",
       "weakarmor"
     ],
     "items": [
@@ -254,6 +256,10 @@
         "reason": "Chance-based effect on the attacker; failing to act by chance is outside the count, as a miss is, and no damage input of a repeat changes."
       },
       {
+        "id": "stormdrain",
+        "reason": "Immunity or absorb step of the hit (the probe's own hit steps give sixteen zeros); the holder's heal or boost leaves the damage inputs of a later hit unchanged."
+      },
+      {
         "id": "telepathy",
         "reason": "Ally-targeted damage is ignored; the holder's own damage inputs are untouched."
       },
@@ -314,6 +320,10 @@
       {
         "id": "rockyhelmet",
         "reason": "Acts on the attacker only (recoil, damage, stat drop, status or ability swap that leaves the damage inputs alone); the holder's HP and presence are unchanged."
+      },
+      {
+        "id": "weaknesspolicy",
+        "reason": "Raises the holder's Attack and Special Attack, which do not enter the damage it takes (it is consumed by a super effective hit); a later hit is unchanged."
       }
     ]
   }

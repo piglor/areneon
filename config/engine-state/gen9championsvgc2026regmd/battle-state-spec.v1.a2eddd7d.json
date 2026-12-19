@@ -202,25 +202,6 @@
       "description": "Turns since the switch-in (the world facts' active_turns)."
     },
     {
-      "id": "active.dragged_in",
-      "group": "active",
-      "extra": [],
-      "dtype": "int8",
-      "value": {
-        "kind": "range",
-        "min": 0,
-        "max": 1
-      },
-      "source": {
-        "kind": "engine",
-        "path": "active.draggedIn",
-        "read": "bool"
-      },
-      "visibility": "own-exact",
-      "projection": "none",
-      "description": "Whether it was dragged in this turn."
-    },
-    {
       "id": "active.last_move",
       "group": "active",
       "extra": [],
@@ -3069,6 +3050,16 @@
       "reason": "cosmetic"
     },
     {
+      "level": "battle",
+      "key": "switchRequestsThisTurn",
+      "reason": "internal"
+    },
+    {
+      "level": "effect",
+      "key": "boosts",
+      "reason": "internal"
+    },
+    {
       "level": "effect",
       "key": "boundDivisor",
       "reason": "hidden_input"
@@ -3110,13 +3101,13 @@
     },
     {
       "level": "effect",
-      "key": "fallen",
+      "key": "gluttony",
       "reason": "internal"
     },
     {
       "level": "effect",
-      "key": "gluttony",
-      "reason": "internal"
+      "key": "hasDragonType",
+      "reason": "derived"
     },
     {
       "level": "effect",
@@ -3156,11 +3147,6 @@
     {
       "level": "effect",
       "key": "moveData",
-      "reason": "internal"
-    },
-    {
-      "level": "effect",
-      "key": "multiplier",
       "reason": "internal"
     },
     {
@@ -3400,6 +3386,11 @@
     },
     {
       "level": "pokemon",
+      "key": "pursuitActivated",
+      "reason": "internal"
+    },
+    {
+      "level": "pokemon",
       "key": "set",
       "reason": "hidden_input"
     },
@@ -3410,7 +3401,7 @@
     },
     {
       "level": "pokemon",
-      "key": "skipBeforeSwitchOutEventFlag",
+      "key": "skipPursuit",
       "reason": "internal"
     },
     {

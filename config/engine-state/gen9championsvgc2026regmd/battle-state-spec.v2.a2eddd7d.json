@@ -222,25 +222,6 @@
       "description": "The stat stages of the Pokemon in each slot (the shown boost lines). Another seat reads them at the entry it was shown in the slot (seat_active.shown_roster_index), so a disguised Pokemon's stages sit at its disguise's entry; a Pokemon out of play has none."
     },
     {
-      "id": "active.dragged_in",
-      "group": "active",
-      "extra": [],
-      "dtype": "int8",
-      "value": {
-        "kind": "range",
-        "min": 0,
-        "max": 1
-      },
-      "source": {
-        "kind": "engine",
-        "path": "active.draggedIn",
-        "read": "bool"
-      },
-      "visibility": "own-exact",
-      "projection": "none",
-      "description": "Whether it was dragged in this turn."
-    },
-    {
       "id": "active.last_move",
       "group": "active",
       "extra": [],
@@ -3395,6 +3376,16 @@
       "reason": "cosmetic"
     },
     {
+      "level": "battle",
+      "key": "switchRequestsThisTurn",
+      "reason": "internal"
+    },
+    {
+      "level": "effect",
+      "key": "boosts",
+      "reason": "internal"
+    },
+    {
       "level": "effect",
       "key": "boundDivisor",
       "reason": "hidden_input"
@@ -3436,13 +3427,13 @@
     },
     {
       "level": "effect",
-      "key": "fallen",
+      "key": "gluttony",
       "reason": "internal"
     },
     {
       "level": "effect",
-      "key": "gluttony",
-      "reason": "internal"
+      "key": "hasDragonType",
+      "reason": "derived"
     },
     {
       "level": "effect",
@@ -3482,11 +3473,6 @@
     {
       "level": "effect",
       "key": "moveData",
-      "reason": "internal"
-    },
-    {
-      "level": "effect",
-      "key": "multiplier",
       "reason": "internal"
     },
     {
@@ -3726,6 +3712,11 @@
     },
     {
       "level": "pokemon",
+      "key": "pursuitActivated",
+      "reason": "internal"
+    },
+    {
+      "level": "pokemon",
       "key": "set",
       "reason": "hidden_input"
     },
@@ -3736,7 +3727,7 @@
     },
     {
       "level": "pokemon",
-      "key": "skipBeforeSwitchOutEventFlag",
+      "key": "skipPursuit",
       "reason": "internal"
     },
     {

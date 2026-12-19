@@ -9,7 +9,7 @@ import {
   loadSampleEngine,
   parseSampleEngine,
   SAMPLE_ENGINE_FILE,
-  SAMPLE_SHOWDOWN_COMMIT,
+  sampleShowdownCommit,
   SampleEngineError,
 } from "../src/sample-engine.ts";
 import { exportTeamVocabulary, teamVocabularyHash } from "../src/team-vocabulary.ts";
@@ -24,7 +24,7 @@ const doctor = (change: (r: Record<string, unknown>) => void): string => {
 describe("the sample engine record", () => {
   it("names the commit the samples are captured at", () => {
     const record = parseSampleEngine(text);
-    expect(SAMPLE_SHOWDOWN_COMMIT).toBe(record.showdown_commit);
+    expect(sampleShowdownCommit()).toBe(record.showdown_commit);
     expect(record.showdown_commit).toMatch(/^[0-9a-f]{40}$/);
   });
 
