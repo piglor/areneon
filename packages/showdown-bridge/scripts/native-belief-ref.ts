@@ -111,7 +111,7 @@ function sample(): Evidence[] {
     return {
       base_species: species.id,
       species: shown,
-      evidence: { name: null, shown, level: 50, gender: null, settled: true, item, ability, moves, transformed: false, mega, megaStone: mega ? (entry.required_item ?? null) : null },
+      evidence: { name: null, shown, level: 50, gender: null, settled: true, item, ability, moves, transformed: false, mega, megaStone: mega ? (chance(20) ? pick(vocabulary.items) : (entry.required_item ?? null)) : null },
     };
   });
 }

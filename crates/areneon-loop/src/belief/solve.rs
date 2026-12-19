@@ -3,8 +3,20 @@
 //! brought set. Exact arithmetic throughout.
 //!
 //! Served here: a channel with no engine-sent sheet, no trapping flags and no damage or speed evidence, and no disguise
-//! mixture (an identity-hiding member unsettled while a position is shown is [`BeliefError::Mixture`] until the mixture is
+//! mixture (an identity-hiding member unsettled while a position is shown is [`Outcome::Unserved`] until the mixture is
 //! ported).
+//!
+//! # What the caller refuses first
+//!
+//! [`belief`] takes only what the closed regime may give it: the preview entries and the evidence of each ([`OpponentMon`]
+//! has no field for a sheet, a reader flag or a trapping flag). The caller MUST therefore, before calling it, refuse
+//! (with the TypeScript belief's own outcome, never by calling this function)
+//!
+//! * a channel the reader flagged a line of (`reader_flagged`),
+//! * an opponent half that carries an engine-sent sheet (the open regime has its own builder), and
+//! * a request whose own trapping flags the belief would read (those runs stay on Showdown).
+//!
+//! `tests/belief_cases.rs` pins the input type to exactly these fields.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -28,6 +40,23 @@ pub struct OpponentMon {
     /// An Illusion twin the reader holds.
     pub phantom: bool,
     pub evidence: SlotEvidence,
+}
+
+/// What the native belief gives: a belief, or the answer that this channel is not served natively.
+///
+/// [`Outcome::Unserved`] is not a refusal of the block: it means the run plays this channel on Showdown, and nothing of it may
+/// ever be written as a refusal code of the `opponent_sheet` contract.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    Slots(Vec<SlotBelief>),
+    Unserved(Unserved),
+}
+
+/// Why a channel is not served natively.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unserved {
+    /// An identity-hiding member is unsettled while a position is shown: the disguise mixture is not ported.
+    Mixture,
 }
 
 /// A marginal: an id with its probability.
@@ -225,7 +254,8 @@ fn solve(
     Ok(Some(Solved { slots }))
 }
 
-/// The belief at a request of a closed-regime channel.
+/// The belief at a request of a closed-regime channel. The caller refuses reader flags, a present sheet and trapping flags first
+/// (see the module documentation).
 ///
 /// # Errors
 /// A [`BeliefError`] for a prior, vocabulary or team the belief refuses, evidence that leaves no world, or a disguise mixture
@@ -235,7 +265,7 @@ pub fn belief(
     vocabulary: &BeliefVocabulary,
     config: &BeliefConfig,
     mons: &[OpponentMon],
-) -> Result<Vec<SlotBelief>, BeliefError> {
+) -> Result<Outcome, BeliefError> {
     if prior.format_id != vocabulary.format_id
         || prior.engine_data_hash != vocabulary.engine_data_hash
         || prior.vocabulary_hash != vocabulary.vocabulary_hash
@@ -297,7 +327,7 @@ pub fn belief(
         .enumerate()
         .any(|(i, (_, hides))| *hides && !mons[i].evidence.settled);
     if unsettled && !shown.is_empty() {
-        return Err(BeliefError::Mixture);
+        return Ok(Outcome::Unserved(Unserved::Mixture));
     }
 
     let mut works = Vec::with_capacity(mons.len());
@@ -307,6 +337,6 @@ pub fn belief(
     let species: Vec<&Species> = chosen.iter().map(|(s, _)| *s).collect();
     let required: BTreeSet<usize> = shown.into_iter().collect();
     solve(&species, &works, &required, picked, clause)?
-        .map(|s| s.slots)
+        .map(|s| Outcome::Slots(s.slots))
         .ok_or(BeliefError::EvidenceHasNoSupport)
 }

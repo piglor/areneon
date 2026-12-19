@@ -28,8 +28,6 @@ pub enum BeliefError {
     EvidenceHasNoSupport,
     EmptyDistribution,
     DisguiseAssignmentsExceeded,
-    /// An identity-hiding member is unsettled while a position is shown: the mixture is not served natively yet.
-    Mixture,
 }
 
 impl BeliefError {
@@ -47,7 +45,6 @@ impl BeliefError {
             Self::EvidenceHasNoSupport => "evidence_has_no_support",
             Self::EmptyDistribution => "empty_distribution",
             Self::DisguiseAssignmentsExceeded => "disguise_assignments_exceeded",
-            Self::Mixture => "mixture",
         }
     }
 }
@@ -388,4 +385,267 @@ pub fn slot_work(
         return Err(BeliefError::EvidenceHasNoSupport);
     }
     Ok(work)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::belief::prior::{IdList, MoveList, SpreadList, Weighted};
+
+    fn weighted(id: &str, weight: i64) -> Weighted {
+        Weighted {
+            id: id.to_owned(),
+            weight,
+        }
+    }
+
+    fn forme(id: &str, items: IdList) -> Forme {
+        Forme {
+            id: id.to_owned(),
+            weight: 1,
+            abilities: IdList {
+                denominator: 1,
+                entries: vec![weighted("a1", 1)],
+                no_item: None,
+                residual: 1,
+                unmapped: 0,
+            },
+            holder_abilities: None,
+            items,
+            spreads: SpreadList {
+                denominator: 1,
+                entries: vec![],
+                residual: 1,
+                unmapped: 0,
+            },
+            moves: MoveList {
+                denominator: 1,
+                slots: 4,
+                entries: ["m1", "m2", "m3", "m4"]
+                    .iter()
+                    .map(|m| weighted(m, 1))
+                    .collect(),
+                empty_slots: 0,
+                residual: 0,
+                unmapped: 0,
+            },
+        }
+    }
+
+    fn items(entries: &[(&str, i64)], none: i64) -> IdList {
+        IdList {
+            denominator: 1,
+            entries: entries.iter().map(|(i, w)| weighted(i, *w)).collect(),
+            no_item: Some(none),
+            residual: 0,
+            unmapped: 0,
+        }
+    }
+
+    fn species() -> Species {
+        Species {
+            id: "alpha".to_owned(),
+            denominator: 2,
+            formes: vec![
+                forme("alpha", items(&[("x1", 1), ("x2", 1)], 0)),
+                forme("alphamega", items(&[], 0)),
+            ],
+        }
+    }
+
+    fn vocabulary() -> BeliefVocabulary {
+        let entry = |id: &str, abilities: &[&str], stone: Option<&str>| RosterEntry {
+            id: id.to_owned(),
+            abilities: abilities.iter().map(|a| (*a).to_owned()).collect(),
+            moves: ["m1", "m2", "m3", "m4"].map(str::to_owned).to_vec(),
+            required_item: stone.map(str::to_owned),
+        };
+        BeliefVocabulary {
+            format_id: "f".to_owned(),
+            engine_data_hash: String::new(),
+            vocabulary_hash: String::new(),
+            adjust_level: 50,
+            min_team_size: 6,
+            max_team_size: 6,
+            picked_team_size: 4,
+            item_clause: Some(1),
+            items: ["alphite", "x1", "x2"].map(str::to_owned).to_vec(),
+            natures: None,
+            roster: vec![
+                entry("alpha", &["a1", "a2"], None),
+                entry("alphamega", &["am"], Some("alphite")),
+            ],
+        }
+    }
+
+    fn work(ev: &SlotEvidence) -> Result<Vec<FormeWork>, BeliefError> {
+        let vocabulary = vocabulary();
+        slot_work(&species(), ev, &Context::new(&vocabulary, 0), None)
+    }
+
+    fn seen(shown: &str) -> SlotEvidence {
+        SlotEvidence {
+            shown: Some(shown.to_owned()),
+            settled: true,
+            ..SlotEvidence::default()
+        }
+    }
+
+    #[test]
+    fn a_mega_evolution_needs_a_mega_forme_with_that_stone() {
+        let mega = |shown: &str, stone: Option<&str>| SlotEvidence {
+            mega: true,
+            mega_stone: stone.map(str::to_owned),
+            ..seen(shown)
+        };
+        // Shown as the species itself: no Mega forme explains it.
+        assert_eq!(
+            work(&mega("alpha", None)).unwrap_err(),
+            BeliefError::FormeNotInPrior
+        );
+        // The wrong stone.
+        assert_eq!(
+            work(&mega("alphamega", Some("x1"))).unwrap_err(),
+            BeliefError::FormeNotInPrior
+        );
+        let kept = work(&mega("alphamega", Some("alphite"))).unwrap();
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].mega);
+        // An unknown stone (the line did not name it) keeps the Mega forme.
+        assert_eq!(work(&mega("alphamega", None)).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_forme_the_prior_does_not_list_keeps_every_forme() {
+        let kept = work(&seen("zzz")).unwrap();
+        assert_eq!(kept.len(), 2);
+        // Before the Evolution a stone holder is shown as the species: both formes stay.
+        assert_eq!(work(&seen("alpha")).unwrap().len(), 2);
+        assert_eq!(work(&seen("alphamega")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_vocabulary_without_a_forme_of_the_prior_is_refused() {
+        let mut vocabulary = vocabulary();
+        vocabulary.roster.pop();
+        let result = slot_work(
+            &species(),
+            &SlotEvidence::default(),
+            &Context::new(&vocabulary, 0),
+            None,
+        );
+        assert_eq!(result.unwrap_err(), BeliefError::FormeNotInPrior);
+    }
+
+    #[test]
+    fn a_real_move_no_forme_can_hold_is_evidence_against_the_slot_under_a_disguise() {
+        let vocabulary = vocabulary();
+        let ctx = Context::new(&vocabulary, 0);
+        let ev = SlotEvidence {
+            moves: vec!["m1".to_owned(), "elsewhere".to_owned()],
+            ..seen("alpha")
+        };
+        // Without a possible disguise the move adds nothing (Struggle, a copied move).
+        assert!(slot_work(&species(), &ev, &ctx, None).is_ok());
+        let known: BTreeSet<String> = ["m1", "elsewhere"].map(str::to_owned).into();
+        assert_eq!(
+            slot_work(&species(), &ev, &ctx, Some(&known)).unwrap_err(),
+            BeliefError::EvidenceHasNoSupport
+        );
+        let known: BTreeSet<String> = ["m1"].map(str::to_owned).into();
+        assert!(slot_work(&species(), &ev, &ctx, Some(&known)).is_ok());
+    }
+
+    #[test]
+    fn an_item_list_with_no_mass_is_an_empty_distribution() {
+        let vocabulary = BeliefVocabulary {
+            items: vec![],
+            ..vocabulary()
+        };
+        let lone = Species {
+            id: "alpha".to_owned(),
+            denominator: 1,
+            formes: vec![forme("alpha", items(&[], 0))],
+        };
+        let result = slot_work(
+            &lone,
+            &SlotEvidence::default(),
+            &Context::new(&vocabulary, 0),
+            None,
+        );
+        assert_eq!(result.unwrap_err(), BeliefError::EmptyDistribution);
+    }
+
+    #[test]
+    fn a_revealed_item_keeps_only_that_item_and_an_unknown_one_none() {
+        let keys = |ev: &SlotEvidence| -> Vec<Option<String>> {
+            work(ev).unwrap()[0].items.keys().cloned().collect()
+        };
+        let with = |item: &str| SlotEvidence {
+            item: Some(item.to_owned()),
+            ..seen("alpha")
+        };
+        assert_eq!(keys(&with("x1")), [Some("x1".to_owned())]);
+        // An item outside the vocabulary is no evidence.
+        assert_eq!(
+            keys(&with("nothing")),
+            [Some("x1".to_owned()), Some("x2".to_owned())]
+        );
+        // A stone only the Mega forme can hold: the species' own forme is left out.
+        let stone = work(&with("alphite")).unwrap();
+        assert_eq!(stone.len(), 1);
+        assert!(stone[0].mega);
+        // An item no consistent forme can hold leaves the slot with no support.
+        let lone = SlotEvidence {
+            item: Some("x1".to_owned()),
+            ..seen("alphamega")
+        };
+        assert_eq!(work(&lone).unwrap_err(), BeliefError::EvidenceHasNoSupport);
+    }
+
+    #[test]
+    fn a_revealed_ability_fixes_excludes_or_stays_ambiguous() {
+        let with = |shown: &str, ability: &str| SlotEvidence {
+            ability: Some(ability.to_owned()),
+            ..seen(shown)
+        };
+        let fixed = work(&with("alpha", "a1")).unwrap();
+        assert!(fixed.iter().all(|w| w.abilities.options.len() == 1));
+        // No forme lists it: the reveal is skipped and the lists stay.
+        let skipped = work(&with("alpha", "unlisted")).unwrap();
+        assert!(skipped.iter().any(|w| w.abilities.options.len() > 1));
+        // An evolved Mega with an ability of the species' own list: ambiguous, not excluded.
+        let mega = SlotEvidence {
+            mega: true,
+            mega_stone: Some("alphite".to_owned()),
+            ..with("alphamega", "a1")
+        };
+        assert_eq!(work(&mega).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn the_codes_are_the_belief_errors() {
+        use BeliefError::{
+            BroughtExceedsPicked, DisguiseAssignmentsExceeded, EmptyDistribution,
+            EvidenceHasNoSupport, FormatMismatch, FormeNotInPrior, ItemClauseUnsupported,
+            ReaderFlagged, SpeciesNotInPrior, TeamSize,
+        };
+        let codes: Vec<&str> = [
+            ReaderFlagged,
+            FormatMismatch,
+            ItemClauseUnsupported,
+            TeamSize,
+            SpeciesNotInPrior,
+            FormeNotInPrior,
+            BroughtExceedsPicked,
+            EvidenceHasNoSupport,
+            EmptyDistribution,
+            DisguiseAssignmentsExceeded,
+        ]
+        .iter()
+        .map(|e| e.code())
+        .collect();
+        assert_eq!(codes.len(), 10);
+        assert!(!codes.contains(&"mixture"));
+    }
 }

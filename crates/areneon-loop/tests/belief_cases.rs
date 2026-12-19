@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
 use areneon_loop::belief::slot::{BeliefError, SlotEvidence};
-use areneon_loop::belief::solve::{Marginal, OpponentMon, SlotBelief, belief};
+use areneon_loop::belief::solve::{Marginal, OpponentMon, Outcome, SlotBelief, Unserved, belief};
 use areneon_loop::belief::vocab::BeliefVocabulary;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -96,16 +96,15 @@ fn the_belief_is_the_bridges_on_every_case() {
         .as_str()
         .unwrap()
         .to_owned();
-    let vocabulary = BeliefVocabulary::read(
-        &read(
-            &root
-                .join("fixtures/showdown")
-                .join(format)
-                .join("team-vocabulary.json"),
-        ),
-        &vocabulary_hash,
-    )
+    let vocabulary = BeliefVocabulary::read(&read(
+        &root
+            .join("fixtures/showdown")
+            .join(format)
+            .join("team-vocabulary.json"),
+    ))
     .unwrap();
+    // The hash is computed from the record, and is the one the engine export names.
+    assert_eq!(vocabulary.vocabulary_hash, vocabulary_hash);
     let prior = UsagePrior::read(&read(
         &root
             .join("config/opponent-model")
@@ -141,13 +140,20 @@ fn the_belief_is_the_bridges_on_every_case() {
             .collect();
         let got = belief(&prior, &vocabulary, &config, &mons);
         if case.get("mixture").is_some() {
-            assert_eq!(got.unwrap_err(), BeliefError::Mixture, "case {at}");
+            assert_eq!(
+                got.unwrap(),
+                Outcome::Unserved(Unserved::Mixture),
+                "case {at}"
+            );
             mixed += 1;
         } else if let Some(code) = case.get("error") {
             assert_eq!(got.unwrap_err().code(), code.as_str().unwrap(), "case {at}");
             refused += 1;
         } else {
-            let slots = got.unwrap_or_else(|e| panic!("case {at}: {}", e.code()));
+            let Outcome::Slots(slots) = got.unwrap_or_else(|e| panic!("case {at}: {}", e.code()))
+            else {
+                panic!("case {at} is unserved");
+            };
             let want = case["slots"].as_array().unwrap();
             assert_eq!(slots.len(), want.len(), "case {at}");
             for (i, (slot, w)) in slots.iter().zip(want).enumerate() {
@@ -184,15 +190,12 @@ fn a_belief_refuses_what_it_should_without_evidence_of_a_world() {
         .as_str()
         .unwrap()
         .to_owned();
-    let mut vocabulary = BeliefVocabulary::read(
-        &read(
-            &root
-                .join("fixtures/showdown")
-                .join(format)
-                .join("team-vocabulary.json"),
-        ),
-        &hash,
-    )
+    let mut vocabulary = BeliefVocabulary::read(&read(
+        &root
+            .join("fixtures/showdown")
+            .join(format)
+            .join("team-vocabulary.json"),
+    ))
     .unwrap();
     let prior = UsagePrior::read(&read(
         &root
@@ -251,9 +254,38 @@ fn a_belief_refuses_what_it_should_without_evidence_of_a_world() {
         BeliefError::FormatMismatch
     );
     vocabulary.vocabulary_hash = hash;
+    vocabulary.natures = None;
     vocabulary.item_clause = Some(2);
     assert_eq!(
         belief(&prior, &vocabulary, &config, &mons).unwrap_err(),
         BeliefError::ItemClauseUnsupported
     );
+}
+
+/// The belief's input has no field for a sheet, a reader flag or a trapping flag: these are what the caller refuses before
+/// calling it (see the documentation of `belief`). A new field breaks this test and must be argued for.
+#[test]
+fn the_belief_input_carries_no_sheet_flag_or_trapping_field() {
+    let mon = OpponentMon {
+        base_species: String::new(),
+        species: None,
+        phantom: false,
+        evidence: SlotEvidence::default(),
+    };
+    let OpponentMon {
+        base_species: _,
+        species: _,
+        phantom: _,
+        evidence,
+    } = mon;
+    let SlotEvidence {
+        shown: _,
+        settled: _,
+        item: _,
+        ability: _,
+        moves: _,
+        transformed: _,
+        mega: _,
+        mega_stone: _,
+    } = evidence;
 }
