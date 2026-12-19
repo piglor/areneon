@@ -17,6 +17,17 @@ describe("check-team-labels (ADR-013 section 3)", () => {
     expect(checkTeamConfigs(engine, TEAMS_CONFIG_DIR, golden)).toEqual([]);
   });
 
+  it("checks only the active regulation's directory, and reports one that is missing", () => {
+    const root = join(scratch, "history");
+    mkdirSync(join(root, "gen9championsvgc2020history"), { recursive: true });
+    writeFileSync(join(root, "gen9championsvgc2020history", "labels.json"), "not json");
+    expect(checkTeamConfigs(engine, root, golden)).toEqual([`${FORMAT}: the active regulation has no config directory`]);
+    mkdirSync(join(root, FORMAT), { recursive: true });
+    cpSync(join(CONFIG_DIR, "labels.json"), join(root, FORMAT, "labels.json"));
+    cpSync(join(CONFIG_DIR, "generator.json"), join(root, FORMAT, "generator.json"));
+    expect(checkTeamConfigs(engine, root, golden)).toEqual([]);
+  });
+
   it("finds no problem in the committed label set against the vocabulary", () => {
     expect(labelProblems(labelSet, vocabulary)).toEqual([]);
   });
