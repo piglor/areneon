@@ -110,12 +110,16 @@ impl TrapProbe for Table<'_> {
     }
 }
 
-/// A probe that judges nothing, as when the scenario cannot be built or a switch-in effect moved an ability.
+/// A probe that cannot model the own side at all, where the TypeScript check can.
 struct Declining;
 
 impl TrapProbe for Declining {
     fn shows(&self, _: &TrapInput, _: &TrapCandidate) -> Option<Vec<TrapLevel>> {
         None
+    }
+
+    fn unmodelled(&self, _: &TrapInput) -> bool {
+        true
     }
 }
 
@@ -170,13 +174,13 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
                         "an engine is needed here"
                     );
                     if !want["trap"]["shows"].as_object().unwrap().is_empty() {
-                        // Fail closed: a candidate the engine declines must never show "what was observed".
+                        // Fail closed: an own side the engine cannot model is never served as "what was observed".
                         assert!(
                             matches!(
                                 rows.belief_sheet(&setup, Some(&Declining)),
                                 Err(BlockError::Unserved(_))
                             ),
-                            "{} {player} line {line}: a declined candidate is not served",
+                            "{} {player} line {line}: an unmodelled own side is not served",
                             battle["id"]
                         );
                         declined_probe += 1;
