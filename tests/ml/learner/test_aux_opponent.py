@@ -454,10 +454,8 @@ def test_the_effect_ids_the_masks_name_are_in_the_engine_data() -> None:
     # Neutralizing Gas is a real ability of the engine, but the engine data lists an ability only
     # when a species of the format can hold it, and Reg M-D has none: it is checked against the
     # frozen sample engine data (Reg M-C, where a species holds it).
-    frozen = json.loads(
-        Path(__file__).parents[3]
-        / "fixtures/contracts/sample-inputs/engine-data-2.json".read_text()
-    )
+    sample = Path(__file__).parents[3] / "fixtures/contracts/sample-inputs/engine-data-2.json"
+    frozen = json.loads(sample.read_text())
     assert aux_opponent.NEUTRALIZING_GAS in {row["id"] for row in frozen["abilities"]}
     assert aux_opponent.STRUGGLE in game().moves.index
     assert to_id(aux_opponent.FRISK.partition(": ")[2]) in game().abilities.index
