@@ -203,6 +203,15 @@ def synthesized(game: GameData) -> dict[str, list[dict[str, Any] | None]]:
     }
 
 
+def _as_sent(block: dict[str, Any]) -> dict[str, Any]:
+    """The block as the encoder reads it: an engine-sheet block names the option's hash through the
+    derived one (the worker's rule; the committed blocks keep the option's hash, which the Rust gate
+    reads as is)."""
+    if block["source"]["kind"] != "engine-sheet":
+        return block
+    return {**block, "source": {**block["source"], "hash": sheet_of.engine_sheet_hash(HASH)}}
+
+
 def _with(
     queries: list[dict[str, Any]],
     blocks: list[dict[str, Any] | None],
@@ -212,7 +221,7 @@ def _with(
     for i, (query, block) in enumerate(zip(queries, blocks, strict=True)):
         row = dict(query)
         if block is not None:
-            row["opponent_sheet"] = block
+            row["opponent_sheet"] = _as_sent(block)
         if rows is not None and rows[i] is not None:
             row["candidate_features"] = features.for_set(rows[i], features.DAMAGE_2)
         out.append(row)
@@ -234,7 +243,14 @@ def jobs(
             yield (
                 f"{gate.relative(path)}|q",
                 False,
-                gate._queries_run(gate.case_queries(gate._read(path))),
+                gate._queries_run(
+                    [
+                        {**q, "opponent_sheet": _as_sent(q["opponent_sheet"])}
+                        if "opponent_sheet" in q
+                        else q
+                        for q in gate.case_queries(gate._read(path))
+                    ]
+                ),
             )
 
 
