@@ -39,8 +39,9 @@ const data = goldenHistoryFactsData();
 describe("the history facts' data of the pinned engine", () => {
   it("reads the rules the facts need from the engine's own source", () => {
     expect(data.stall_counter).toEqual({ start: 3, factor: 3, max: 729 });
-    expect(data.action_sources).toEqual(["ability: Dancer", "move: Round"]);
-    expect(data.external_action_sources).toEqual(["ability: Dancer"]);
+    // the M-D format has no Dancer, so the one source of an action outside the player's own choice is gone
+    expect(data.action_sources).toEqual(["move: Round"]);
+    expect(data.external_action_sources).toEqual([]);
     expect(data.item_use_sources).toEqual(["move: Fling"]);
     expect(data.eat_tags).toEqual(["eat", "weaken"]);
     expect(data.steal_eat_tags).toEqual(["stealeat"]);
