@@ -47,12 +47,23 @@ fn setup(reference: &Value, format: &str, teams: &[Vec<Value>], with_sheet: bool
         }},
     });
     if with_sheet {
+        let prefix = format!("{format}.native-battle.routing.");
+        let mut ledgers: Vec<String> = std::fs::read_dir(root().join("config/backends"))
+            .unwrap()
+            .filter_map(|e| e.unwrap().file_name().into_string().ok())
+            .filter(|n| n.starts_with(&prefix) && n.ends_with(".jsonl"))
+            .collect();
+        ledgers.sort();
+        let ledger = format!(
+            "config/backends/{}",
+            ledgers.pop().expect("a routing ledger")
+        );
         config["sheet"] = json!({
             "prior": format!("config/opponent-model/{format}/{}", reference["prior"].as_str().unwrap()),
             "vocabulary": format!("fixtures/showdown/{format}/team-vocabulary.json"),
             "belief_config": format!("config/opponent-model/{format}/{}", reference["config"].as_str().unwrap()),
             "features_hash": reference["block_hash"],
-            "routing_ledger": format!("config/backends/{format}.native-battle.routing.27c735b6.jsonl"),
+            "routing_ledger": ledger,
         });
     }
     EncoderSetup {

@@ -1153,13 +1153,32 @@ fn belief_games(count: usize) -> Vec<Recorded> {
         .collect()
 }
 
-/// The real routing ledger with every entity admitted but `withheld`, which is unlisted.
-fn ledger_without(withheld: &str) -> RoutingLedger {
-    let text = std::fs::read_to_string(
-        root()
-            .join("config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl"),
+/// The committed native battle routing ledger of the active format (the one file of its name that holds the engine pin).
+fn ledger_file() -> PathBuf {
+    let active: Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join("config/regulation/active.json")).unwrap(),
     )
     .unwrap();
+    let prefix = format!(
+        "{}.native-battle.routing.",
+        active["format_id"].as_str().unwrap()
+    );
+    let mut found: Vec<PathBuf> = std::fs::read_dir(root().join("config/backends"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".jsonl"))
+        })
+        .collect();
+    found.sort();
+    found.pop().expect("a committed routing ledger")
+}
+
+/// The real routing ledger with every entity admitted but `withheld`, which is unlisted.
+fn ledger_without(withheld: &str) -> RoutingLedger {
+    let text = std::fs::read_to_string(ledger_file()).unwrap();
     let mut out = Vec::new();
     for line in text.lines() {
         let row: Value = serde_json::from_str(line).unwrap();
@@ -1227,11 +1246,7 @@ fn a_game_the_ledger_does_not_guarantee_never_starts_and_the_others_are_served()
         .flat_map(|g| g.teams.iter().flatten())
         .filter_map(|set| set["item"].as_str().map(str::to_owned))
         .collect();
-    let ledger_text = std::fs::read_to_string(
-        root()
-            .join("config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6.jsonl"),
-    )
-    .unwrap();
+    let ledger_text = std::fs::read_to_string(ledger_file()).unwrap();
     let id_of = |name: &str| {
         name.chars()
             .filter(char::is_ascii_alphanumeric)
