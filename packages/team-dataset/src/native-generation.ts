@@ -20,6 +20,7 @@ import {
   runShadow,
   type ShadowInput,
   type RouteCounts,
+  type SheetRouteData,
   type ShadowReport,
   type Standing,
 } from "@areneon/native-engine-bridge";
@@ -84,6 +85,8 @@ export interface NativeGenerationInput {
   route?: (plan: readonly { game: number }[], standing: Standing) => ReadonlySet<number>;
   /** The actor-id prefixes the backend plays natively (default the router's: the learned pair, `random-legal` and `actor-rule`); the wave path adds the native damage-aware seat. */
   native_actors?: readonly string[];
+  /** Set when the encoder builds `opponent_sheet` blocks: the belief's data, so the router also sends a game whose blocks can ask about an unadmitted entity to Showdown (the native rows' `unadmitted`). */
+  sheet?: SheetRouteData;
   entities?: (entry: { game: number; teams: { p1: number; p2: number } }) => string[];
   shadow?: GenerationPorts["shadow"];
   /** Called with what each attempt's probe-rows shadow saw, as it is seen (the runner's operational stats line sums them, also for an aborted generation). */
@@ -156,7 +159,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const route =
     input.route ??
     ((entries, standing) => {
-      const { routes, counts } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms, pool_hash: poolHash(pool), ...(input.native_actors === undefined ? {} : { native_actors: input.native_actors }) });
+      const { routes, counts } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms, pool_hash: poolHash(pool), ...(input.native_actors === undefined ? {} : { native_actors: input.native_actors }), ...(input.sheet === undefined ? {} : { sheet: input.sheet }) });
       routing = counts;
       return new Set(routes.filter((r) => r.route === "native").map((r) => r.game));
     });

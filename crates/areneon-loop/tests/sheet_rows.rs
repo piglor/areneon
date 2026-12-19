@@ -412,3 +412,59 @@ fn a_game_is_routed_by_the_ledger_before_it_starts() {
         "{gap}"
     );
 }
+
+/// A ledger of `routing/1` that admits exactly `ids`.
+fn admitting(ids: &[String]) -> RoutingLedger {
+    let mut text = String::from("{\"header\":{\"form\":\"routing/1\",\"schema_version\":1}}\n");
+    for id in ids {
+        text.push_str(&format!(
+            "{}\n",
+            serde_json::json!({"entity": {"id": id, "admitted": true, "exercised": 1}})
+        ));
+    }
+    RoutingLedger::read(&text).unwrap()
+}
+
+/// The TypeScript router's screen lists the same entities: per case of the shared file, a ledger admitting exactly them
+/// guarantees the game, and a ledger lacking one of them names it; a species the belief's data lacks is not guaranteed.
+#[test]
+fn the_screen_names_what_the_shared_fixture_lists() {
+    let (reference, _) = requests("fixtures/native-loop/belief-blocks.json", "format_id");
+    let shared = read("fixtures/native-loop/sheet-route.json");
+    let cases = shared["cases"].as_array().unwrap();
+    assert!(cases.len() > 10);
+    let serving = |ledger| {
+        SheetServing::new(
+            setup(&reference),
+            Box::new(Recorded {
+                shows: Arc::default(),
+                decline: false,
+            }),
+            ledger,
+        )
+    };
+    let sets = |value: &Value| value.as_array().unwrap().clone();
+    for case in cases {
+        let (own, foe) = (sets(&case["own"]), sets(&case["foe"]));
+        let Some(listed) = case["entities"].as_array() else {
+            let unknown = serving(admitting(&[])).first_unadmitted(&own, &foe);
+            assert!(
+                matches!(unknown, Err(EncodeError::Unrouted(_))),
+                "{unknown:?}"
+            );
+            continue;
+        };
+        let listed: Vec<String> = listed
+            .iter()
+            .map(|e| e.as_str().unwrap().to_owned())
+            .collect();
+        let all = serving(admitting(&listed)).first_unadmitted(&own, &foe);
+        assert_eq!(all.unwrap(), None);
+        for (at, entity) in listed.iter().enumerate() {
+            let mut without = listed.clone();
+            without.remove(at);
+            let named = serving(admitting(&without)).first_unadmitted(&own, &foe);
+            assert_eq!(named.unwrap().as_deref(), Some(entity.as_str()));
+        }
+    }
+}
