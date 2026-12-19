@@ -55,8 +55,14 @@ RELATIVE = 1e-2
 ABSOLUTE = 1e-12
 #: The exact digest of the golden run per micro-batch, by CPU family.
 KNOWN_DIGESTS = {
-    64: {"55e6449d2add91764099fbac9d94063ef4a9ba3812477742656a77d3de03f46d": "AMD EPYC"},
-    256: {"5f26dcb2777154a26432e443297b8d1e360aa104b8a65e493630804360d3996c": "AMD EPYC"},
+    64: {
+        "3283a85b32a5270c2b3c6166300dc80366a08f08359a5ae3d8b0238b2d65a5b7": "Intel AVX2",
+        "55e6449d2add91764099fbac9d94063ef4a9ba3812477742656a77d3de03f46d": "AMD EPYC",
+    },
+    256: {
+        "f790b60cd1c46facb3ddbf6f0ed956e47bbb436900804396fb632bac6b0af087": "Intel AVX2",
+        "5f26dcb2777154a26432e443297b8d1e360aa104b8a65e493630804360d3996c": "AMD EPYC",
+    },
 }
 #: Updates the golden run takes; each is ``epochs`` passes over the decisions in minibatches.
 UPDATES = 2
