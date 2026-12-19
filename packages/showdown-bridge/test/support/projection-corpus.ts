@@ -80,10 +80,10 @@ export const skipProjection = !existsSync(PYTHON) && process.env.ARENEON_REQUIRE
  * decision, Team Preview requests. Exact, so a request that disappears (a recorder returning no mask, a battle that stops early) fails.
  */
 const EXPECTED_SHARDS: readonly { battles: number; decisions: number; preview: number }[] = [
-  { battles: 55, decisions: 1858, preview: 110 },
-  { battles: 55, decisions: 1866, preview: 110 },
-  { battles: 55, decisions: 1829, preview: 110 },
-  { battles: 55, decisions: 1811, preview: 110 },
+  { battles: 60, decisions: 2006, preview: 120 },
+  { battles: 60, decisions: 2023, preview: 120 },
+  { battles: 60, decisions: 2009, preview: 120 },
+  { battles: 60, decisions: 1919, preview: 120 },
 ];
 
 /**
