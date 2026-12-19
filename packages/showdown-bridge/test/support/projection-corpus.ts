@@ -80,25 +80,30 @@ export const skipProjection = !existsSync(PYTHON) && process.env.ARENEON_REQUIRE
  * decision, Team Preview requests. Exact, so a request that disappears (a recorder returning no mask, a battle that stops early) fails.
  */
 const EXPECTED_SHARDS: readonly { battles: number; decisions: number; preview: number }[] = [
-  { battles: 63, decisions: 2253, preview: 126 },
-  { battles: 62, decisions: 1992, preview: 124 },
-  { battles: 62, decisions: 2098, preview: 124 },
-  { battles: 62, decisions: 2238, preview: 124 },
+  { battles: 55, decisions: 1858, preview: 110 },
+  { battles: 55, decisions: 1866, preview: 110 },
+  { battles: 55, decisions: 1829, preview: 110 },
+  { battles: 55, decisions: 1811, preview: 110 },
 ];
+
+/**
+ * The requests where the projection of the engine's state and the encoder (which reads the public lines) differ, and why. Fairy Lock
+ * (search-fidelity b92, used on turn 6) is a field condition the engine holds for the next turn, but the engine announces it only as
+ * `-fieldactivate|move: Fairy Lock`, a line that carries no start or end, so the reducer's field has no Fairy Lock while the engine's
+ * has: the difference is the one `field_num` column of that condition, at the one request of turn 7, for both seats. Any other
+ * difference fails.
+ */
+const EXPECTED_DIFFERENCES: readonly string[] = ["search-fidelity/b92/9/p1", "search-fidelity/b92/9/p2"];
 
 /**
  * The requests the projection refuses, by battle id and code, and why: every one is in a battle that holds an Illusion user (checked
  * from the battle's teams). `phantom`: an Illusion twin, a Pokemon shown in two positions (a phantom roster entry the spec's roster
  * dimension has no row for). `reveal_overflow`: a disguise that never breaks, whose user's moves the reducer attributes to the Pokemon
- * it is shown as, giving six revealed moves where the spec holds four slots and one extra (search-fidelity b63 and b86). Follow-up:
+ * it is shown as, giving six revealed moves where the spec holds four slots and one extra (none in the M-D corpora yet). Follow-up:
  * #1504 (route Illusion teams to Showdown, ADR-030 non-admitted entity rule). Any other refusal fails.
  */
 const EXPECTED_REFUSALS: Record<string, Record<string, number>> = {
-  "search-fidelity/b160": { phantom: 6 },
-  "search-fidelity/b43": { phantom: 6 },
-  "search-fidelity/b50": { phantom: 4 },
-  "search-fidelity/b63": { reveal_overflow: 14 },
-  "search-fidelity/b86": { phantom: 8, reveal_overflow: 3 },
+  "random/b27": { phantom: 2 },
 };
 
 const holdsIllusionUser = (teams: Record<string, { ability?: string }[]>): boolean => Object.values(teams).some((team) => team.some((set) => (set.ability ?? "").toLowerCase() === "illusion"));
@@ -125,6 +130,7 @@ export function projectionCorpusShard(shard: number, shards: number): void {
         const withoutIllusionUser: string[] = [];
         const ids = new Set<string>();
         const different: string[] = [];
+        const knownDifferent: string[] = [];
         const leaks: string[] = [];
         let k = -1;
         for (const { spec } of committedBattles()) {
@@ -147,6 +153,7 @@ export function projectionCorpusShard(shard: number, shards: number): void {
               }
               if (reply.status === "equal") counts.equal += 1;
               else if (different.length < 20) different.push(`${reply.id}: ${JSON.stringify(reply.differences)}`);
+              if (reply.status !== "equal") knownDifferent.push(reply.id);
               counts.canary += 1;
               if (reply.canary?.engine === true && reply.canary.tensors) counts.canaryEngine += 1;
               else if (leaks.length < 20) leaks.push(`${reply.id}: ${JSON.stringify(reply.canary)}`);
@@ -154,7 +161,8 @@ export function projectionCorpusShard(shard: number, shards: number): void {
           }
         }
         console.log(JSON.stringify({ shard, ...counts, refused }));
-        expect(different).toEqual([]);
+        expect(knownDifferent).toEqual(EXPECTED_DIFFERENCES.filter((id) => ids.has(id.split("/").slice(0, 2).join("/"))));
+        for (const line of different) expect(line, "a difference outside the field_num tensor").toMatch(/"tensor":"field_num"/);
         expect(leaks).toEqual([]);
         const want = EXPECTED_SHARDS[shard] as { battles: number; decisions: number; preview: number };
         expect({ battles: counts.battles, decisions: counts.decisions, preview: counts.preview }).toEqual(want);
@@ -163,9 +171,9 @@ export function projectionCorpusShard(shard: number, shards: number): void {
         expect(refused).toEqual(shardBattles);
         expect(withoutIllusionUser).toEqual([]);
         const refusedCount = Object.values(refused).reduce((n, codes) => n + Object.values(codes).reduce((a, b) => a + b, 0), 0);
-        expect(counts.equal + refusedCount).toBe(counts.decisions);
-        expect(counts.canary).toBe(counts.equal);
-        expect(counts.canaryEngine).toBe(counts.equal);
+        expect(counts.equal + refusedCount + knownDifferent.length).toBe(counts.decisions);
+        expect(counts.canary).toBe(counts.equal + knownDifferent.length);
+        expect(counts.canaryEngine).toBe(counts.equal + knownDifferent.length);
       },
       CORPUS_TIMEOUT_MS,
     );

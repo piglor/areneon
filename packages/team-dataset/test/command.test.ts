@@ -18,11 +18,11 @@ const scratch = mkdtempSync(join(tmpdir(), "command-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 // A config that satisfies the schema (40,000 pilot draws), with a recorded pilot that is a real
-// 800-draw pilot scaled by 50: the rates are real, the run stays small.
+// 1600-draw pilot scaled by 25: the rates are real, the run stays small.
 const cfg: TeamGeneratorConfig = { ...small(), pilot_draws: 40_000, pilot_min_hits: 150 };
 const identity = { config_hash: recordHash(cfg), label_set_hash: recordHash(light), vocabulary_hash: teamVocabularyHash(vocabulary) };
-const trial = runPilot(drawerFor(cfg, KEY, light), identity, light, 800);
-const scaled: Pilot = { ...trial, draws: 40_000, rejected: trial.rejected * 50, cell_hits: trial.cell_hits.map((h) => h * 50) };
+const trial = runPilot(drawerFor(cfg, KEY, light), identity, light, 1600);
+const scaled: Pilot = { ...trial, draws: 40_000, rejected: trial.rejected * 25, cell_hits: trial.cell_hits.map((h) => h * 25) };
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const files = {
