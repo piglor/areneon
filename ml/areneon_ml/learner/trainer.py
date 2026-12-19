@@ -296,6 +296,12 @@ class AnchorScores:
         return torch.nn.functional.pad(found, (0, width - have))
 
 
+def _host_sum(values: Sequence[torch.Tensor]) -> float:
+    """The sum, in order and in float64 on the host, of float32 scalars kept on the device: one
+    host read for all of them, the same number as adding ``float(v)`` one at a time."""
+    return float(sum(torch.stack(list(values)).tolist()))
+
+
 def _padded(parts: Sequence[torch.Tensor], width: int) -> torch.Tensor:
     return torch.cat([torch.nn.functional.pad(p, (0, width - p.shape[1])) for p in parts])
 
@@ -1196,7 +1202,8 @@ class Learner:
             for head in (opp.heads if opp else ())
         }
         head_totals = {head: sum(found) for head, found in head_counts.items()}
-        fields = [torch.zeros(()) for _ in range(6)]
+        # The tallies stay on the device: the same float32 adds, no host read per micro-batch.
+        fields = [torch.zeros((), device=self.device) for _ in range(6)]
         kl_total: torch.Tensor | None = None
         batches = self._batches(table.steps, table.resident, chunks)
         for k, (chunk, batch) in enumerate(zip(chunks, batches, strict=True)):
@@ -1232,9 +1239,9 @@ class Learner:
                 loss.approx_kl,
             )
             for j, term in enumerate(terms):
-                fields[j] = fields[j] + term.detach().cpu() * main
+                fields[j] = fields[j] + term.detach() * main
             if kl is not None:
-                weighted = kl.detach().cpu() * main
+                weighted = kl.detach() * main
                 kl_total = weighted if kl_total is None else kl_total + weighted
         return LossParts(*fields), kl_total
 
@@ -1297,7 +1304,7 @@ class Learner:
                 loss.clip_fraction,
                 loss.approx_kl.detach(),
             ]
-        ).cpu()
+        )
 
     def _report(
         self,
@@ -1309,7 +1316,8 @@ class Learner:
     ) -> RoleReport:
         sums, kl_sum, optimiser_steps = tally
         epochs_run, kl_stopped = epochs
-        policy, value, entropy, clip_fraction, approx_kl = (sums / optimiser_steps).tolist()
+        # Divided on the host: a CUDA division by a scalar multiplies by its reciprocal instead.
+        policy, value, entropy, clip_fraction, approx_kl = (sums.cpu() / optimiser_steps).tolist()
         stop = self.config.ppo.target_kl is not None
         beta_micro = self.last_anchor_beta_micro if role in self.anchors else None
         return RoleReport(
@@ -1423,13 +1431,13 @@ class Learner:
         ppo = self.config.ppo
         network, optimiser = self.networks[role], self.optimisers[role]
         weights = self._weights()
-        sums = torch.zeros(5)
-        kl_sum = torch.zeros(())
+        sums = torch.zeros(5, device=self.device)
+        kl_sum = torch.zeros((), device=self.device)
         optimiser_steps = 0
         epochs_run = 0
         kl_stopped = False
         for epoch in range(ppo.epochs):
-            epoch_kl = 0.0
+            epoch_kl: list[torch.Tensor] = []
             minibatches = 0
             order = torch.randperm(len(table.steps), generator=self.generator).tolist()
             parts = -(-len(order) // ppo.minibatch_size)
@@ -1460,17 +1468,21 @@ class Learner:
                         teacher_chunks[k] if teacher_chunks else None,
                     )
                 if kl is not None:
-                    kl_sum += kl.detach().cpu()
+                    kl_sum += kl.detach()
                 torch.nn.utils.clip_grad_norm_(network.parameters(), ppo.max_grad_norm)
                 optimiser.step()
                 optimiser_steps += 1
                 minibatches += 1
-                epoch_kl += float(loss.approx_kl.detach().cpu())
+                epoch_kl.append(loss.approx_kl.detach())
                 self._tally(sums, loss)
             epochs_run += 1
             # ADR-010 erratum A1: one check per complete epoch, on the mean of the epoch's
             # per-minibatch approximate KL in minibatch order; never inside an epoch.
-            if not warm and ppo.target_kl is not None and epoch_kl / minibatches > ppo.target_kl:
+            if (
+                not warm
+                and ppo.target_kl is not None
+                and _host_sum(epoch_kl) / minibatches > ppo.target_kl
+            ):
                 kl_stopped = True
                 break
         return self._report(
@@ -1549,8 +1561,8 @@ class Learner:
         optimiser = self.optimisers["battle"]
         union = [p for r in ROLES for _, p in self.entries[r]]
         leader = next(iter(tables))
-        sums = {role: torch.zeros(5) for role in tables}
-        kl_sums = {role: torch.zeros(()) for role in tables}
+        sums = {role: torch.zeros(5, device=self.device) for role in tables}
+        kl_sums = {role: torch.zeros((), device=self.device) for role in tables}
         counts = dict.fromkeys(tables, 0)
         epochs_run, kl_stopped = 0, False
         try:
@@ -1575,7 +1587,7 @@ class Learner:
                     if "battle" in tables
                     else None
                 )
-                epoch_kl = dict.fromkeys(tables, 0.0)
+                epoch_kl: dict[str, list[torch.Tensor]] = {role: [] for role in tables}
                 epoch_n = dict.fromkeys(tables, 0)
                 for k in range(len(chunks[leader])):
                     parts = []
@@ -1598,10 +1610,10 @@ class Learner:
                                 role, table, warm, index, weights, label_index, teacher_index
                             )
                         if kl is not None:
-                            kl_sums[role] += kl.detach().cpu()
+                            kl_sums[role] += kl.detach()
                         counts[role] += 1
                         epoch_n[role] += 1
-                        epoch_kl[role] += float(loss.approx_kl.detach().cpu())
+                        epoch_kl[role].append(loss.approx_kl.detach())
                         self._tally(sums[role], loss)
                     if self.micro_batch is None:
                         torch.autograd.backward(sum(parts[1:], parts[0]))
@@ -1609,7 +1621,7 @@ class Learner:
                     optimiser.step()
                 epochs_run += 1
                 if ppo.target_kl is not None and any(
-                    epoch_kl[role] / epoch_n[role] > ppo.target_kl
+                    _host_sum(epoch_kl[role]) / epoch_n[role] > ppo.target_kl
                     for role, (_, warm) in tables.items()
                     if not warm
                 ):
