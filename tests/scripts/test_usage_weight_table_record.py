@@ -12,13 +12,12 @@ from pathlib import Path
 
 from areneon_contracts.contracts import jcs
 from areneon_contracts.usage_weight_table import read_usage_weight_table, usage_table_hash
-from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[2]
-FORMAT = ACTIVE_FORMAT
-TABLE = ROOT / "config" / "teams" / FORMAT / "usage" / "2026-09-1630.a2eddd7d.json"
+FORMAT = "gen9championsvgc2026regmc"  # M-C history: the usage tables are the frozen regulation's
+TABLE = ROOT / "config" / "teams" / FORMAT / "usage" / "2026-09-1630.27c735b6.json"
 INPUTS = ROOT / "config" / "opponent-model" / FORMAT / "smogon-chaos.2026-09-1630.inputs.json"
-LATER = ROOT / "config" / "teams" / FORMAT / "usage" / "2026-10-1630.a2eddd7d.json"
+LATER = ROOT / "config" / "teams" / FORMAT / "usage" / "2026-10-1630.27c735b6.json"
 LATER_INPUTS = ROOT / "config" / "opponent-model" / FORMAT / "smogon-chaos.2026-10-1630.inputs.json"
 LATER_HASH = "65ff5e2cc0c947c55ab258b6c8647580f99796c7d5e707031ec90aa091b7eed5"
 VOCABULARY = json.loads(
