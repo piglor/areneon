@@ -375,10 +375,15 @@ def test_the_page_shows_the_table_the_label_and_the_class_table_hash(run: Path, 
     text = build_report(model)
     assert LABEL in text
     assert "Move-use diagnostic" in text
-    assert CLASSES.table_sha256 in text
-    assert CLASSES.engine_data_hash in text
+    # the run's config is the contract sample's, frozen at its own format: the table shown is
+    # that format's
+    shown = read_run_config(layout.read_json(run / layout.CONFIG)).format_id
+    classes = committed_move_classes(shown)
+    assert classes is not None
+    assert classes.table_sha256 in text
+    assert classes.engine_data_hash in text
     assert "Protect family" in text
-    assert f"fixtures/showdown/{ACTIVE_FORMAT}/move-classes.json" in model.inputs
+    assert f"fixtures/showdown/{shown}/move-classes.json" in model.inputs
     assert_inert(text, ())
 
 
