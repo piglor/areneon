@@ -219,6 +219,13 @@ export function createDamageCheck(context: DamageCheckContext, input: DamageChec
       counts.own_unstated += 1;
       return null;
     }
+    // An own Pokemon that holds an ability or item the reviewed config lists as `own_declined` (its effect reads the turn order or a
+    // counter the probe does not declare) is not stated: the probe would answer as if the effect never or always applied.
+    const declined = rules.unmodelled.own_declined;
+    if (declined !== undefined && ((!mon.mega && declined.abilities.includes(toId(String(entry.ability)))) || declined.items.includes(toId(entry.item)))) {
+      counts.own_unstated += 1;
+      return null;
+    }
     const gender = SHOWN_GENDER.exec(entry.details)?.[1];
     if (gender !== undefined) set.gender = gender;
     set.item = entry.item === "" ? "" : names.items.get(entry.item).name;

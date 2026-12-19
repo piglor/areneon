@@ -186,7 +186,7 @@ describe("invariance: the belief and the worlds do not depend on what the oppone
 });
 
 describe("invariance with the damage evidence on", () => {
-  const damageConfig = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "belief.damage-v1.json"), "utf8")), realVocabulary);
+  const damageConfig = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "belief.damage-v2.json"), "utf8")), realVocabulary);
   const config = { ...hiding, damage_evidence: damageConfig.damage_evidence! };
 
   /** The belief of p1 at a request with the damage port built from p1's own lines and team, or from a port the caller supplies. */

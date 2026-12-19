@@ -23,7 +23,7 @@ import type { TeamVocabulary } from "../src/team-vocabulary.ts";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const FIXTURES = join(ROOT, "fixtures", "showdown", GOLDEN_FORMAT);
 const vocabulary = JSON.parse(readFileSync(join(FIXTURES, "team-vocabulary.json"), "utf8")) as TeamVocabulary;
-const belief = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", GOLDEN_FORMAT, "belief.damage-v1.json"), "utf8")), vocabulary);
+const belief = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", GOLDEN_FORMAT, "belief.damage-v2.json"), "utf8")), vocabulary);
 const lines = (JSON.parse(readFileSync(join(FIXTURES, "channels", "p2.json"), "utf8")) as { channel: { lines: string[] } }).channel.lines;
 const team = JSON.parse(readFileSync(join(FIXTURES, "synthetic-team.json"), "utf8")) as PokemonSet[];
 
@@ -160,6 +160,24 @@ describe("check", () => {
       expect(other.check(event, candidate())).toBeNull();
       expect(other.counts().own_unstated).toBe(1);
     }
+  });
+
+  it("gives no constraint, and counts it, for an own Pokemon whose ability or item the config lists as own_declined", () => {
+    const rules = belief.damage_evidence as NonNullable<typeof belief.damage_evidence>;
+    const declining = (abilities: string[], items: string[]) => ({ ...belief, damage_evidence: { ...rules, unmodelled: { ...rules.unmodelled, own_declined: { abilities, items } } } });
+    const id = (text: string) => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+    const event = (port: NonNullable<ReturnType<typeof make>>) => port.events.find((e) => e.role === "attacker" && e.slot === 1) as (typeof port.events)[number];
+    const plain = make() as NonNullable<ReturnType<typeof make>>;
+    expect(typeof plain.check(event(plain), candidate())).toBe("boolean");
+    expect(plain.counts().own_unstated).toBe(0);
+    for (const [abilities, items] of [[team.map((set) => id(set.ability)), []], [[], team.map((set) => id(set.item))]] as const) {
+      const port = make({ belief: declining([...abilities], [...items]) }) as NonNullable<ReturnType<typeof make>>;
+      expect(port.check(event(port), candidate())).toBeNull();
+      expect(port.counts().own_unstated).toBe(1);
+    }
+    // a list that names neither changes nothing
+    const other = make({ belief: declining(["analytic"], ["metronome"]) }) as NonNullable<ReturnType<typeof make>>;
+    expect(typeof other.check(event(other), candidate())).toBe("boolean");
   });
 
   describe("an own Pokemon that has Mega Evolved", () => {

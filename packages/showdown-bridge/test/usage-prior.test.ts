@@ -161,6 +161,20 @@ describe("readBeliefConfig (ADR-025 section 5)", () => {
     expect(() => readBeliefConfig(value, vocabulary)).toThrow(message);
   });
 
+  it("reads an own_declined list of the vocabulary and refuses an unknown or unsorted id in it", () => {
+    const base = committed("v1/belief-config/valid/damage-evidence.json") as { damage_evidence: { unmodelled: Record<string, unknown> } };
+    const withOwn = (abilities: string[], items: string[]) => {
+      const copy = structuredClone(base);
+      copy.damage_evidence.unmodelled.own_declined = { abilities, items };
+      return copy;
+    };
+    const ability = vocabulary.roster.flatMap((r) => r.abilities).sort()[0] as string;
+    const item = [...vocabulary.items].sort()[0] as string;
+    expect(readBeliefConfig(withOwn([ability], [item]), vocabulary).damage_evidence?.unmodelled.own_declined).toEqual({ abilities: [ability], items: [item] });
+    expect(() => readBeliefConfig(withOwn([ability, ability], []), vocabulary)).toThrow(/own_declined.abilities: .* repeated or out of order/);
+    expect(() => readBeliefConfig(withOwn([], ["aaaaaaaaa"]), vocabulary)).toThrow(/item aaaaaaaaa is not in the team vocabulary/);
+  });
+
   it("refuses every schema-invalid sample", () => {
     for (const name of ["extra-field", "fractional-bound", "zero-assignments", "missing-abilities", "damage-bad-rounding", "damage-missing-unmodelled", "damage-zero-checked", "damage-extra-field", "speed-missing-unmodelled", "speed-zero-checked", "speed-extra-field"]) {
       expect(() => readBeliefConfig(committed(`v1/belief-config/invalid/${name}.json`), vocabulary), name).toThrow(BeliefConfigError);

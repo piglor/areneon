@@ -5,6 +5,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { exportEngineData, loadEngine, megaPreviewSpecies } from "../../showdown-bridge/src/index.ts";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 
@@ -27,19 +28,21 @@ const uniformForme = (id: string, weight: number): Forme => ({
   moves: { denominator: 2, slots: 4, entries: [], empty_slots: 0, residual: 8, unmapped: 0 },
 });
 
-/**
- * The Mega formes of a species: roster entries that require a stone and whose id, without its `mega` ending, is the species
- * (or the front of it: the engine makes Floette-Eternal's Mega `floettemega`).
- */
+let showsAs: ReadonlyMap<string, string> | undefined;
+/** Each Mega forme of the roster with the species it shows as at Team Preview, from the pinned engine's stone data (`megaPreviewSpecies`). */
+function megaShows(): ReadonlyMap<string, string> {
+  if (showsAs === undefined) {
+    const engine = loadEngine();
+    const table = exportEngineData(engine, realVocabulary.format_id);
+    showsAs = megaPreviewSpecies(engine, realVocabulary as unknown as Parameters<typeof megaPreviewSpecies>[1], table);
+  }
+  return showsAs;
+}
+
+/** The Mega formes of a species: the roster entries the engine's stone data shows as that species at Team Preview. */
 export function megasOf(id: string): TeamVocabulary["roster"][number][] {
-  return realVocabulary.roster.filter((r) => {
-    if (r.required_item === undefined) return false;
-    const stem = r.id.replace(/mega[xyz]?$/, "");
-    if (stem === id) return true;
-    // a Mega whose id carries a gender letter after the species (meowsticmmega, meowsticfmega) is the species' own
-    if (stem.length === id.length + 1 && stem.startsWith(id)) return true;
-    return !realVocabulary.roster.some((e) => e.id === stem) && id.startsWith(stem);
-  });
+  const shows = megaShows();
+  return realVocabulary.roster.filter((r) => r.required_item !== undefined && shows.get(r.id) === id);
 }
 
 /** A prior uniform over the vocabulary for the given preview species: the species and its Mega formes. */

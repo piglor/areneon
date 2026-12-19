@@ -67,7 +67,7 @@ describe("sampled worlds on the committed random-play channels", () => {
               const pool = new Set((roster.get(slot.set.forme) as { moves: string[] }).moves);
               for (const move of mon.moves_revealed.filter((m) => pool.has(m))) expect(slot.set.moves, `${mon.name} revealed ${move}`).toContain(move);
               if (mon.item_known && mon.item !== null) expect(slot.set.item).toBe(mon.item);
-              if (mon.ability !== null && !mon.mega && !copied.has(mon.name)) expect(slot.set.ability, `${file} ${player} ${mon.name} as ${slot.set.forme}`).toBe(mon.ability);
+              if (mon.ability !== null && !mon.mega && !(mon.name !== null && copied.has(mon.name))) expect(slot.set.ability, `${file} ${player} ${mon.name} as ${slot.set.forme}`).toBe(mon.ability);
             });
           }
         }
