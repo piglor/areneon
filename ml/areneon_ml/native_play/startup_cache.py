@@ -80,6 +80,14 @@ PROBE_MODES = ("rows", "alone", "partial", "full")
 CROSS_PROBE_CHECKS = 12
 EVIDENCE_FILE = "rinv-cache-events.jsonl"
 CROSS_PREFIX = "cross-"
+POOL_FORMAT = "rinv-pool/1"
+POOL_PREFIX = "pool-"
+POOL_REQUIRED = frozenset(
+    ("mon_cat", "mon_num", "field_cat", "field_num", "cand_cat", "cand_tok", "team_tok", "pending")
+)
+POOL_OPTIONAL = frozenset(
+    ("cand_num", "thr_idx", "thr_cat", "thr_num", "foe_idx", "foe_cat", "foe_num")
+)
 
 PACKAGE_ROOTS = (
     Path(__file__).resolve().parents[1],  # areneon_ml
@@ -106,6 +114,38 @@ def tree_digest(roots: Sequence[Path]) -> str:
 def code_digest() -> str:
     """The source of the ``areneon_ml`` and ``areneon_contracts`` packages, hashed."""
     return tree_digest(PACKAGE_ROOTS)
+
+
+def pool_key(pool_identity: str) -> str:
+    """The key of an encoded R-inv pool: its identity (the views, seed and encoders), the code
+    that encodes it and the torch that stores it. Equal keys mean equal pools, tensor for tensor."""
+    return sha256_hex(
+        jcs(
+            {
+                "format": POOL_FORMAT,
+                "pool_identity": pool_identity,
+                "code": code_digest(),
+                "torch": torch.__version__,
+            }
+        )
+    )
+
+
+def _pool_query(entry: Any) -> EncodedQuery | None:
+    """One stored query, or None unless it is exactly a kind, an own count and its tensors."""
+    if not isinstance(entry, dict) or set(entry) != {"kind", "n_own", "tensors"}:
+        return None
+    kind, n_own, tensors = entry["kind"], entry["n_own"], entry["tensors"]
+    if not isinstance(kind, str) or not isinstance(n_own, int) or isinstance(n_own, bool):
+        return None
+    if not isinstance(tensors, dict) or not all(
+        isinstance(v, torch.Tensor) for v in tensors.values()
+    ):
+        return None
+    names = set(tensors)
+    if not names >= POOL_REQUIRED or not names <= POOL_REQUIRED | POOL_OPTIONAL:
+        return None
+    return EncodedQuery(kind=kind, n_own=n_own, **tensors)
 
 
 def weights_digest(network: PolicyNetwork) -> str:
@@ -662,6 +702,54 @@ class RinvCache:
         except OSError:
             scratch.unlink(missing_ok=True)
             self._log("the cross-worker cache entry cannot be written: not stored")
+
+    def lookup_pool(self, key: str) -> list[EncodedQuery] | None:
+        """The encoded pool stored under ``key`` if the file is exactly one, else None."""
+        path = self.directory / f"{POOL_PREFIX}{key}.pt"
+        if KEY_PATTERN.fullmatch(key) is None:
+            raise ValueError("a cache key is 64 lower-case hex digits")
+        if not self.trusted():
+            return None
+        try:
+            document = torch.load(path, map_location="cpu", weights_only=True)
+        except Exception:
+            return None
+        if (
+            not isinstance(document, dict)
+            or set(document) != {"format", "key", "queries"}
+            or document["format"] != POOL_FORMAT
+            or document["key"] != key
+            or not isinstance(document["queries"], list)
+        ):
+            return None
+        found = [_pool_query(entry) for entry in document["queries"]]
+        return None if any(q is None for q in found) else [q for q in found if q is not None]
+
+    def store_pool(self, key: str, pool: Sequence[EncodedQuery]) -> None:
+        """Write an encoded pool (atomically) and remove every other stored pool: one is kept."""
+        if KEY_PATTERN.fullmatch(key) is None:
+            raise ValueError("a cache key is 64 lower-case hex digits")
+        if not self.trusted():
+            return
+        path = self.directory / f"{POOL_PREFIX}{key}.pt"
+        document = {
+            "format": POOL_FORMAT,
+            "key": key,
+            "queries": [{"kind": q.kind, "n_own": q.n_own, "tensors": q.tensors()} for q in pool],
+        }
+        scratch = path.with_name(f".{POOL_PREFIX}{key}.{os.getpid()}.tmp")
+        try:
+            self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+            descriptor = os.open(scratch, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(descriptor, "wb") as handle:
+                torch.save(document, handle)
+            os.replace(scratch, path)
+            for other in self.directory.glob(f"{POOL_PREFIX}*.pt"):
+                if other != path:
+                    other.unlink(missing_ok=True)
+        except OSError:
+            scratch.unlink(missing_ok=True)
+            self._log("the R-inv pool cannot be written: not stored")
 
     def record(self, event: Mapping[str, Any]) -> None:
         """Append one evidence line (JCS) to the directory's events file; best effort."""
