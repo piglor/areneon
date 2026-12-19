@@ -1,0 +1,74 @@
+name: md-teams
+
+# Temporary: generates the regmd team artefacts in CI (verdicts, fixtures-v1, train-md-v1) and uploads the changed files.
+# Removed before the pull request is final.
+run-name: md teams @ ${{ github.ref_name }}
+
+on:
+  push:
+    branches: [1745-md-teams]
+    paths: [.github/workflows/md-teams.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  teams:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: false
+          fetch-depth: 0
+          persist-credentials: false
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - run: git submodule update --init vendor/pokemon-showdown
+      - uses: ./.github/actions/showdown
+      - name: the regmd artefacts (each logged, none stops the run)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
+          # The active-regulation record is flipped for this job only; it is not part of the changed files.
+          cp config/regulation/active.json "$RUNNER_TEMP/active.json"
+          printf '{\n  "schema_version": 1,\n  "format_id": "gen9championsvgc2026regmd",\n  "open_format_id": "gen9championsvgc2026regmdbo3",\n  "regulation": "M-D"\n}\n' > config/regulation/active.json
+          F=gen9championsvgc2026regmd
+          run check-labels node packages/team-dataset/scripts/check-team-labels.ts
+          cat > "$RUNNER_TEMP/verdicts.ts" <<TS
+          import { writeFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { loadEngine } from "$PWD/packages/showdown-bridge/src/engine.ts";
+          import { TEAM_VERDICTS, TEAMS_DIR, teamVerdicts } from "$PWD/packages/showdown-bridge/src/golden.ts";
+          writeFileSync(join(TEAMS_DIR, TEAM_VERDICTS), JSON.stringify(teamVerdicts(loadEngine()), null, 2) + "\n");
+          TS
+          sed -i 's/^          //' "$RUNNER_TEMP/verdicts.ts"
+          run verdicts node "$RUNNER_TEMP/verdicts.ts"
+          run fixtures-v1 node packages/team-dataset/scripts/fixtures.ts write --full
+          run train-md-v1 node packages/team-dataset/scripts/generate.ts generate --config config/teams/$F/generator.mixture-r.a2eddd7d.json --labels config/teams/$F/labels.json --format $F --out "$RUNNER_TEMP/train-md-v1" --dataset-id train-md-v1 --generation-key db3a650f6bc09a7f0956fe99196ead9266a4914a78a2e07811ae9f417c0de4e8 --assignment-key 2ee96d3d46e76b1bc4421b79a5f57661ae773223a5a593d1ace67dd906156a14 --dev 200 --validation 200 --training 20000
+          run train-md-v1-hash node packages/team-dataset/scripts/dataset-hash.ts --dir "$RUNNER_TEMP/train-md-v1" --format $F
+          cp "$RUNNER_TEMP/active.json" config/regulation/active.json
+          ls -la "$RUNNER_TEMP/train-md-v1" > "$RUNNER_TEMP/logs/train-md-v1.ls" 2>&1 || true
+          cp "$RUNNER_TEMP/train-md-v1/manifest.json" "$RUNNER_TEMP/logs/train-md-v1.manifest.json" 2>/dev/null || true
+      - name: the changed files and the dataset
+        if: always()
+        shell: bash
+        run: |
+          git status --porcelain > "$RUNNER_TEMP/logs/_changed.txt"
+          git status --porcelain | grep -v '^ D' | awk '{print $2}' | grep -v '^vendor' > "$RUNNER_TEMP/list.txt" || true
+          tar -czf "$RUNNER_TEMP/changed.tgz" -T "$RUNNER_TEMP/list.txt" || true
+          tar -czf "$RUNNER_TEMP/train-md-v1.tar.gz" -C "$RUNNER_TEMP" train-md-v1 || true
+          cat "$RUNNER_TEMP/logs/_status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: md-teams
+          path: |
+            ${{ runner.temp }}/changed.tgz
+            ${{ runner.temp }}/train-md-v1.tar.gz
+            ${{ runner.temp }}/logs
