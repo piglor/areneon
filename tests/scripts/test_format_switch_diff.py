@@ -21,7 +21,7 @@ from areneon_ml.regulation import (
 
 from scripts import check_format_switch as sw
 
-MAX_LITERAL_LINES = 121
+MAX_LITERAL_LINES = 118
 ACTIVE: ActiveRegulation = {
     "format_id": "gen9x",
     "open_format_id": "gen9xbo3",

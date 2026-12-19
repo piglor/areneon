@@ -27,7 +27,7 @@ function fakeProc(processes: { pid: number; comm: string; cmd: string[]; state?:
   return new Proc(root);
 }
 
-const PROBE_PATH = join(repo, "config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl");
+const PROBE_PATH = join(repo, `config/backends/${ACTIVE_FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl`);
 const PROBE = readFileSync(PROBE_PATH, "utf8");
 const probeHeader = (JSON.parse(PROBE.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
 const ledgerHeader = { backend: { backend_commit: PINNED_NINJASK_COMMIT, backend_format: 1, kind: "battle-native" }, corpora: [{ id: "fresh-x" }], showdown_commit: probeHeader.showdown_commit, tier: "full" };

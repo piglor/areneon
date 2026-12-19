@@ -10,7 +10,7 @@ import { jcs } from "@areneon/showdown-bridge";
 import { ADMISSION_FLOOR, freshSpec, recordFreshShard, shardText, seatPoolHash, NATIVE_SEAT_FORMAT, readSeatAdmission, seatDifferences, seatFresh, type SeatAdmission, SeatAdmissionError } from "../src/differential-native-seat.ts";
 
 const BACKEND = "a".repeat(40);
-const LEDGER = readFileSync(new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl", import.meta.url), "utf8");
+const LEDGER = readFileSync(new URL(`../../../config/backends/${ACTIVE_FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl`, import.meta.url), "utf8");
 const header = (JSON.parse(LEDGER.split("\n")[0] as string) as { header: { backend: { backend_commit: string }; showdown_commit: string } }).header;
 const PROBE = header.backend.backend_commit;
 const ENGINE = header.showdown_commit;
