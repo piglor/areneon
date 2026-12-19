@@ -257,7 +257,7 @@ def test_the_simple_check_is_used_only_for_ascii_lines_without_floats_or_long_nu
 
 def test_the_kernel_ledger_has_its_pinned_hash_through_the_hashed_reader() -> None:
     text = KERNEL_LEDGER.read_text(encoding="utf-8")
-    ledger, digest = read_backend_admission_lines_hashed(text, PIN)
+    ledger, digest = read_backend_admission_lines_hashed(text, KERNEL_PIN)
     assert digest == KERNEL_ADMISSION_HASH == admission_hash(ledger)
 
 
@@ -265,9 +265,11 @@ def test_the_kernel_ledger_has_its_pinned_hash_through_the_hashed_reader() -> No
 # Python reader, has the pinned hash.
 KERNEL_LEDGER = (
     Path(__file__).resolve().parents[2]
-    / "config/backends/gen9championsvgc2026regmc.damage-kernel.admission.27c735b6.jsonl"
+    / "config/backends/gen9championsvgc2026regmd.damage-kernel.admission.a2eddd7d.jsonl"
 )
-KERNEL_ADMISSION_HASH = "e7c24895e4f4d9c69e4ea93118d8384b5fc9eda2fc09dcebdbdb76e086d5f81d"
+KERNEL_ADMISSION_HASH = "6033b01bed5e75c3185c8ff7272693b92a98cd5d63f96abd2e475aca79ed3d4c"
+# The Showdown pin the regmd kernel ledger is bound to.
+KERNEL_PIN = "a2eddd7d8df75e8b163cebbabb8d187a1c790d16"
 # The kernel ledger of the pin before #1636 stays beside it as history (built at Showdown 7244fe8e);
 # the live pin refuses it.
 KERNEL_HISTORY_LEDGER = (
@@ -279,7 +281,7 @@ KERNEL_HISTORY_PIN = "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b"
 
 def test_the_committed_kernel_ledger_has_the_pinned_hash() -> None:
     text = KERNEL_LEDGER.read_text(encoding="utf-8")
-    ledger = read_backend_admission_lines(text, PIN)
+    ledger = read_backend_admission_lines(text, KERNEL_PIN)
     assert backend_admission_lines(ledger) == text
     assert admission_hash(ledger) == KERNEL_ADMISSION_HASH
     assert ledger["backend"]["kind"] == "damage-kernel"
@@ -294,7 +296,7 @@ def test_the_committed_kernel_ledger_has_the_pinned_hash() -> None:
 def test_the_kernel_ledger_before_1636_is_history_and_admits_nothing_at_the_live_pin() -> None:
     text = KERNEL_HISTORY_LEDGER.read_text(encoding="utf-8")
     with pytest.raises(AdmissionError, match="another pinned engine"):
-        read_backend_admission_lines(text, PIN)
+        read_backend_admission_lines(text, KERNEL_PIN)
     history = read_backend_admission_lines(text, KERNEL_HISTORY_PIN)
     assert admission_hash(history) != KERNEL_ADMISSION_HASH
 
@@ -375,12 +377,12 @@ def test_a_simple_ledger_is_read_and_hashed_without_a_call_of_the_rfc8785_module
 
     monkeypatch.setattr(rfc8785, "dumps", counted)
     text = KERNEL_LEDGER.read_text(encoding="utf-8")
-    _, digest = read_backend_admission_lines_hashed(text, PIN)
+    _, digest = read_backend_admission_lines_hashed(text, KERNEL_PIN)
     assert digest == KERNEL_ADMISSION_HASH
     assert calls <= 1  # the fresh corpus's seed, a four-key object; no line, no whole ledger
     # the full check, for comparison, calls it once per line and once for the whole ledger
     lines = text.count("\n")
     for line in text[:-1].split("\n"):
         jcs(json.loads(line))
-    admission_hash(read_backend_admission_lines(text, PIN))
+    admission_hash(read_backend_admission_lines(text, KERNEL_PIN))
     assert calls >= lines + 1 + 1

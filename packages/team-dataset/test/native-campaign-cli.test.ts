@@ -322,3 +322,52 @@ describe("the campaign's team pool (#1607)", () => {
     expect(report.regression[0]?.differences).toBe(0);
   }, 1_800_000);
 });
+
+describe("the teams the native engine refuses", () => {
+  const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
+  const REFUSAL = { kind: "item" as const, id: "mirrorherb", entity: "item:mirrorherb" };
+  // A stand-in verdict: every seventh team of what it is asked is refused (the engine's verdict is a function of the team alone).
+  const refusals = (teams: readonly unknown[]) => teams.map((_, i) => (i % 7 === 0 ? REFUSAL : null));
+  const seams = { native: stand as never, refusals, regression_limit: 4 };
+  const base = ["--fork-commit", COMMIT, "--max-turns", "30"];
+  type Report = { pool: { teams: number; pool_hash: string; refused?: { teams: number; entities: { entity: string; teams: number }[] } }; regression: { battles: number; refused_battles?: number }[] };
+  const refusedTeams = (teams: readonly unknown[]): number => refusals(teams).filter((v) => v !== null).length;
+
+  it("leaves them out of the corpus, names them in the shard lines and the report, and never plays one", async () => {
+    const d = tmp();
+    await runCampaign(["shard", ...base, "--shard", "0/1", "--battles", "3", "--out", join(d, "s.jsonl")], ROOT, undefined, seams);
+    const lines = readShard(join(d, "s.jsonl")) as CampaignBattle[];
+    const left = refusedTeams(pool.teams);
+    expect(left).toBeGreaterThan(0);
+    const kept = pool.hashes.filter((_, i) => i % 7 !== 0);
+    for (const b of lines) {
+      expect(b.source.refused).toEqual({ teams: left, entities: [{ entity: "item:mirrorherb", teams: left }] });
+      expect(b.source.pool_hash).not.toBe(poolHash(pool));
+      expect(kept).toContain(b.team_hashes.p1);
+      expect(kept).toContain(b.team_hashes.p2);
+    }
+    const report = (await runCampaign(["ledger", ...base, "--shards", join(d, "s.jsonl"), "--battles", "3", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", FORK.dir, "--regression"], ROOT, undefined, seams)) as Report;
+    expect(report.pool.teams).toBe(pool.hashes.length - left);
+    expect(report.pool.refused).toEqual({ teams: left, entities: [{ entity: "item:mirrorherb", teams: left }] });
+    expect(report.regression[0]?.refused_battles).toBeGreaterThan(0);
+    expect((report.regression[0]?.battles ?? 0) + (report.regression[0]?.refused_battles ?? 0)).toBe(4);
+  }, 600_000);
+
+  it("is today's bytes when the engine refuses nothing, and the ledger refuses shards drawn under another verdict", async () => {
+    const d = tmp();
+    const none = { native: stand as never, refusals: (teams: readonly unknown[]) => teams.map(() => null), regression_limit: 1 };
+    await runCampaign(["shard", ...base, "--shard", "0/1", "--battles", "1", "--out", join(d, "s.jsonl")], ROOT, undefined, none);
+    const [line] = readShard(join(d, "s.jsonl")) as CampaignBattle[];
+    expect(line?.source).toEqual({ fork_commit: COMMIT, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: 30 });
+    // The ledger re-derives the verdicts: shards drawn with no refusal do not stand under a verdict that refuses some.
+    await expect(runCampaign(["ledger", ...base, "--shards", join(d, "s.jsonl"), "--battles", "1", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", FORK.dir], ROOT, undefined, seams)).rejects.toThrow("another corpus");
+  }, 300_000);
+
+  it("fails closed: a refused team that reaches native play is a refusal difference, never a played battle", async () => {
+    const refuses = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined, start: (batch: readonly unknown[]) => batch.map(() => ({ ok: false, error: new Error("the server refused the call (unsupported item mirrorherb (Garchomp): x)") })) });
+    const d = tmp();
+    await runCampaign(["shard", ...base, "--shard", "0/1", "--battles", "1", "--out", join(d, "s.jsonl")], ROOT, undefined, { native: refuses as never, refusals: (teams: readonly unknown[]) => teams.map(() => null) });
+    const [line] = readShard(join(d, "s.jsonl")) as CampaignBattle[];
+    expect(line?.difference?.kind).toBe("refusal");
+  }, 300_000);
+});

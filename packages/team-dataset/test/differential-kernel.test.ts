@@ -45,6 +45,28 @@ describe("1. regression: the kernel equals the probe on every query it covers", 
 });
 
 describe("1b. the targeted corpus and the interaction sweep: fully equal or abstained", () => {
+  it("every committed targeted case names a species, ability, moves and item the active format's engine data holds, and an ability of that species", () => {
+    const data = JSON.parse(readFileSync(fileURLToPath(new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/engine-data.json`, import.meta.url)), "utf8")) as { species: { id: string; abilities: string[] }[]; moves: { id: string }[]; abilities: { id: string }[]; items: { id: string }[] };
+    const species = new Map(data.species.map((x) => [x.id, x]));
+    const moves = new Set(data.moves.map((x) => x.id));
+    const abilities = new Set(data.abilities.map((x) => x.id));
+    const items = new Set(data.items.map((x) => x.id));
+    const problems: string[] = [];
+    for (const spec of targetedSpecs()) {
+      const entry = spec as unknown as { id: string; move: string; attacker: { species: string; ability: string; moves: string[]; item?: string }; defender: { species: string; ability: string; moves: string[]; item?: string } };
+      if (!moves.has(entry.move)) problems.push(`${entry.id}: move ${entry.move}`);
+      for (const side of [entry.attacker, entry.defender]) {
+        const known = species.get(side.species);
+        if (known === undefined) problems.push(`${entry.id}: species ${side.species}`);
+        else if (!known.abilities.includes(side.ability)) problems.push(`${entry.id}: ${side.species} has no ability ${side.ability}`);
+        if (!abilities.has(side.ability)) problems.push(`${entry.id}: ability ${side.ability}`);
+        for (const m of side.moves) if (!moves.has(m)) problems.push(`${entry.id}: move ${m}`);
+        if (side.item !== undefined && !items.has(side.item)) problems.push(`${entry.id}: item ${side.item}`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
   it("every committed targeted case (each with its reason) is equal to the probe or abstained", () => {
     const specs = targetedSpecs();
     expect(specs.length).toBeGreaterThan(10);

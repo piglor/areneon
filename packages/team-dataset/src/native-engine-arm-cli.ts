@@ -42,7 +42,7 @@ const OPTIONS = {
 export function armPoolDetail(engine: Engine, dataset?: string): { pool: GenerationTeamPool; dataset_hash: string; excluded_teams: number; excluded_abilities: string[] } {
   const source = dataset ?? join(DATASETS_DIR(FORMAT), "fixtures-v1");
   // The hash in the config is never read: `readPoolDetail` computes it from the dataset it verified.
-  const config = readTrainingRunConfig({ ...structuredClone(tiny), team_dataset: { path: source, dataset_hash: "0".repeat(64) } });
+  const config = readTrainingRunConfig({ ...structuredClone(tiny), format_id: ACTIVE_FORMAT, team_dataset: { path: source, dataset_hash: "0".repeat(64) } });
   const detail = readPoolDetail(engine, config, source);
   return { pool: detail.pool, dataset_hash: detail.dataset_hash, excluded_teams: detail.records_before - detail.pool.hashes.length, excluded_abilities: [...config.generation.excluded_abilities].sort() };
 }
