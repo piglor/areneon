@@ -77,12 +77,14 @@ describe("restrictVocabulary", () => {
 });
 
 describe("exportTeamVocabulary with a record", () => {
-  it("exports the golden vocabulary unrestricted and the restricted one with the record given", () => {
+  // One export: the unrestricted export is pinned to the golden bytes by team-vocabulary.test.ts, and each export validates every species and move.
+  it("exports the restricted vocabulary with the record given: the golden one without the listed ids", () => {
     const engine = loadEngine();
     const table = exportEngineData(engine, GOLDEN_FORMAT);
-    expect(exportTeamVocabulary(engine, GOLDEN_FORMAT, table)).toEqual(golden);
-    const restricted = exportTeamVocabulary(engine, GOLDEN_FORMAT, table, record({ items: ["leftovers"] }));
+    const given = record({ items: ["leftovers"] });
+    const restricted = exportTeamVocabulary(engine, GOLDEN_FORMAT, table, given);
     expect(restricted.items).not.toContain("leftovers");
     expect(restricted.roster).toEqual(golden.roster);
+    expect(restricted).toEqual(restrictVocabulary(golden, given));
   });
 });
