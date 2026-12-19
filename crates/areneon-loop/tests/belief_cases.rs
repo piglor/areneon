@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
 use areneon_loop::belief::slot::{BeliefError, SlotEvidence};
-use areneon_loop::belief::solve::{Marginal, OpponentMon, Outcome, SlotBelief, Unserved, belief};
+use areneon_loop::belief::solve::{Marginal, OpponentMon, Outcome, SlotBelief, belief};
 use areneon_loop::belief::vocab::BeliefVocabulary;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -139,12 +139,33 @@ fn the_belief_is_the_bridges_on_every_case() {
             })
             .collect();
         let got = belief(&prior, &vocabulary, &config, &mons);
-        if case.get("mixture").is_some() {
-            assert_eq!(
-                got.unwrap(),
-                Outcome::Unserved(Unserved::Mixture),
-                "case {at}"
-            );
+        if let Some(wanted) = case.get("assignments") {
+            let Outcome::Mixture(list) = got.unwrap_or_else(|e| panic!("case {at}: {}", e.code()))
+            else {
+                panic!("case {at} is not a mixture");
+            };
+            let wanted = wanted.as_array().unwrap();
+            assert_eq!(list.len(), wanted.len(), "case {at}");
+            for (k, (a, w)) in list.iter().zip(wanted).enumerate() {
+                let pairs: Vec<Value> = a.moved.iter().map(|(p, s)| json!([p, s])).collect();
+                assert_eq!(Value::Array(pairs), w["moved"], "case {at} assignment {k}");
+                assert_eq!(a.weight.to_string(), w["weight"].as_str().unwrap());
+                assert_eq!(a.p.to_string(), w["p"].as_str().unwrap());
+                assert_eq!(a.normaliser.to_string(), w["normaliser"].as_str().unwrap());
+                assert_eq!(json!(a.required), w["required"], "case {at} assignment {k}");
+                for (i, (slot, ws)) in a
+                    .slots
+                    .iter()
+                    .zip(w["slots"].as_array().unwrap())
+                    .enumerate()
+                {
+                    assert_eq!(
+                        digest(slot),
+                        ws["sha256"].as_str().unwrap(),
+                        "case {at} assignment {k} slot {i}"
+                    );
+                }
+            }
             mixed += 1;
         } else if let Some(code) = case.get("error") {
             assert_eq!(got.unwrap_err().code(), code.as_str().unwrap(), "case {at}");
