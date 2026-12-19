@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { nativeBattleBackend } from "@areneon/native-engine-bridge";
 import { ACTIVE_FORMAT, readArmReport, loadEngine, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ArmUsageError, armPool, NATIVE_THREADS_DEFAULT, runEngineArm } from "../src/native-engine-arm-cli.ts";
+import { ArmUsageError, armPool, armPoolDetail, NATIVE_THREADS_DEFAULT, runEngineArm } from "../src/native-engine-arm-cli.ts";
 import { engineArmReport, type GameResult, planHash, plannedGame, playOnBackend, playShowdownGame } from "../src/native-engine-arm.ts";
 
 import { PYTHON_MESSAGE, PYTHON_OK } from "../../native-engine-bridge/test/support.ts";
@@ -26,6 +26,14 @@ let pool: ReturnType<typeof armPool>;
 beforeAll(() => {
   pool = armPool(engine);
 }, 120_000);
+
+describe("the pool", () => {
+  it("is read for the active format, not the run-config sample's own", () => {
+    const detail = armPoolDetail(engine);
+    expect(detail.pool.hashes.length).toBeGreaterThan(0);
+    expect(detail.dataset_hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
 
 describe("the plan", () => {
   it("is a function of (seed, index) alone, draws teams from the pool and differs per index and seed", () => {
