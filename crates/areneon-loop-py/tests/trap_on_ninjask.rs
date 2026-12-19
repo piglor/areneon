@@ -14,6 +14,8 @@
 
 mod common;
 
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::fmt::Write;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -103,6 +105,27 @@ fn compare(
     checked
 }
 
+/// The engine's answers, kept per (own side, candidate): the own side repeats across a game's requests, the answer is a function
+/// of the two, and the debug build of the engine is slow.
+struct Kept<'a> {
+    probe: &'a NinjaskTrap<'a>,
+    answers: RefCell<HashMap<(String, TrapCandidate), Option<Vec<TrapLevel>>>>,
+    engine_calls: Cell<usize>,
+}
+
+impl TrapProbe for Kept<'_> {
+    fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+        let key = (format!("{input:?}"), candidate.clone());
+        if let Some(hit) = self.answers.borrow().get(&key) {
+            return hit.clone();
+        }
+        self.engine_calls.set(self.engine_calls.get() + 1);
+        let found = self.probe.shows(input, candidate);
+        self.answers.borrow_mut().insert(key, found.clone());
+        found
+    }
+}
+
 fn on_a_worker(body: impl FnOnce() + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(16 << 20)
@@ -142,7 +165,12 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
         };
         let dex =
             Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
-        let probe = NinjaskTrap::new(dex, &vocabulary);
+        let engine = NinjaskTrap::new(dex, &vocabulary);
+        let probe = Kept {
+            probe: &engine,
+            answers: RefCell::new(HashMap::new()),
+            engine_calls: Cell::new(0),
+        };
         let encoder = RowEncoder::load(
             &root(),
             Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap(),
@@ -170,10 +198,11 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
                     let line = usize::try_from(want["line"].as_u64().unwrap()).unwrap();
                     let at = format!("{id} {player} line {line}");
                     rows.sync(&lines[..=line]).unwrap();
-                    let block = rows.belief_sheet(&setup, Some(&probe)).unwrap();
-                    if sha(&block) != want["sha256"].as_str().unwrap() {
-                        mismatches
-                            .push(format!("{at}: the block differs from the TypeScript block"));
+                    match rows.belief_sheet(&setup, Some(&probe)) {
+                        Ok(block) if sha(&block) == want["sha256"].as_str().unwrap() => {}
+                        Ok(_) => mismatches
+                            .push(format!("{at}: the block differs from the TypeScript block")),
+                        Err(e) => mismatches.push(format!("{at}: the block is not served: {e:?}")),
                     }
                     requests += 1;
                     let Some(input) = rows.trap_input() else {
@@ -199,8 +228,9 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
         }
         assert!(
             mismatches.is_empty(),
-            "{} mismatches over {requests} requests, {answers} answers, {swept} swept:\n{}",
+            "{} mismatches over {requests} requests, {answers} answers, {swept} swept, {} engine calls:\n{}",
             mismatches.len(),
+            probe.engine_calls.get(),
             mismatches.join("\n")
         );
         assert!(answers >= 100 && swept >= 1000, "{answers} {swept}");

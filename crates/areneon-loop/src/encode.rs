@@ -1230,6 +1230,13 @@ impl SeatRows {
             &mons,
             trapping,
         );
+        // A candidate the engine would not judge showed what was observed: that can differ from the TypeScript block, so the
+        // block is not served (the game's routing keeps such a request out of a native game).
+        if check.as_ref().is_some_and(ProbedCheck::declined) {
+            return Err(BlockError::Unserved(
+                "the engine declined a candidate of the own trapping check",
+            ));
+        }
         Ok(match found {
             Ok(outcome) => closed_block(&outcome, &mons, &setup.features_hash, setup.k),
             Err(e) => match refusal_of(e) {

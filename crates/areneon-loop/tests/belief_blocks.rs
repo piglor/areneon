@@ -110,6 +110,15 @@ impl TrapProbe for Table<'_> {
     }
 }
 
+/// A probe that judges nothing, as when the scenario cannot be built or a switch-in effect moved an ability.
+struct Declining;
+
+impl TrapProbe for Declining {
+    fn shows(&self, _: &TrapInput, _: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+        None
+    }
+}
+
 #[test]
 fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
     let reference = read("fixtures/native-loop/belief-blocks.json");
@@ -119,6 +128,7 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
     let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
     let encoder = RowEncoder::load(&root(), config, Vec::new(), Regime::Closed, 0).unwrap();
     let (mut served, mut probed, mut declined, mut refused) = (0, 0, 0, 0);
+    let mut declined_probe = 0;
     for battle in reference["battles"].as_array().unwrap() {
         let file = read(&format!(
             "fixtures/showdown/{format}/random/{}.json",
@@ -159,6 +169,18 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
                         ),
                         "an engine is needed here"
                     );
+                    if !want["trap"]["shows"].as_object().unwrap().is_empty() {
+                        // Fail closed: a candidate the engine declines must never show "what was observed".
+                        assert!(
+                            matches!(
+                                rows.belief_sheet(&setup, Some(&Declining)),
+                                Err(BlockError::Unserved(_))
+                            ),
+                            "{} {player} line {line}: a declined candidate is not served",
+                            battle["id"]
+                        );
+                        declined_probe += 1;
+                    }
                     let table = Table {
                         shows: &want["trap"]["shows"],
                         asked: RefCell::new(BTreeSet::new()),
@@ -203,4 +225,5 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
         .sum();
     assert_eq!(served, total, "{probed} {declined} {refused}");
     assert!(probed >= 50 && declined >= 5, "{probed} {declined}");
+    assert!(declined_probe >= 1, "no request asked the probe anything");
 }

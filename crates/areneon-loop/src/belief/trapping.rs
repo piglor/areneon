@@ -16,7 +16,7 @@
 //!
 //! The check declines (no information) exactly where the TypeScript check does: see [`TrapInput`].
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::slot::BeliefError;
@@ -121,12 +121,14 @@ pub trait TrapProbe {
     fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>>;
 }
 
-/// A [`TrapCheck`] over a probe: the answers are memoised per candidate and a candidate the probe cannot judge shows what was
-/// observed.
+/// A [`TrapCheck`] over a probe: the answers are memoised per candidate. A candidate the probe cannot judge is recorded
+/// ([`ProbedCheck::declined`]) and shows what was observed meanwhile; the caller must not serve a block computed past a decline,
+/// since that can differ from the TypeScript block.
 pub struct ProbedCheck<'a> {
     input: &'a TrapInput,
     probe: &'a dyn TrapProbe,
     memo: RefCell<HashMap<TrapCandidate, Vec<TrapLevel>>>,
+    declined: Cell<bool>,
 }
 
 impl<'a> ProbedCheck<'a> {
@@ -136,7 +138,14 @@ impl<'a> ProbedCheck<'a> {
             input,
             probe,
             memo: RefCell::new(HashMap::new()),
+            declined: Cell::new(false),
         }
+    }
+
+    /// The probe declined at least one candidate the belief asked about.
+    #[must_use]
+    pub fn declined(&self) -> bool {
+        self.declined.get()
     }
 }
 
@@ -149,10 +158,10 @@ impl TrapCheck for ProbedCheck<'_> {
         if let Some(hit) = self.memo.borrow().get(candidate) {
             return hit.clone();
         }
-        let found = self
-            .probe
-            .shows(self.input, candidate)
-            .unwrap_or_else(|| self.input.observed.clone());
+        let found = self.probe.shows(self.input, candidate).unwrap_or_else(|| {
+            self.declined.set(true);
+            self.input.observed.clone()
+        });
         self.memo
             .borrow_mut()
             .insert(candidate.clone(), found.clone());
@@ -548,7 +557,11 @@ mod tests {
             calls: RefCell::new(0),
             answer: None,
         };
-        assert_eq!(ProbedCheck::new(&input, &unsure).shows(&candidate), [Maybe]);
+        let declining = ProbedCheck::new(&input, &unsure);
+        assert!(!declining.declined());
+        assert_eq!(declining.shows(&candidate), [Maybe]);
+        assert!(declining.declined());
+        assert!(!check.declined());
     }
 
     #[test]
