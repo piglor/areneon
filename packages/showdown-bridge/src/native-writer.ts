@@ -69,7 +69,8 @@ export interface NativeWriterOptions {
   dir: string;
   pool: TrainingPool;
   run_id: string;
-  manifest: VersionManifest;
+  /** The run's version manifest, or (a run with `sheet_regimes`) the manifest of each record's own format. */
+  manifest: VersionManifest | ((record: NativeGameRecord) => VersionManifest);
   /** Each seat's behaviour policy for a record (from the plan's sides). */
   sides: (record: NativeGameRecord) => Record<Player, string>;
   /** Records in flight at once (the number of writers), at least 1. */
@@ -115,7 +116,7 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
   const fs = options.fs ?? durableFs;
   const sides = options.sides(record);
   // The Episodes are built unchecked: each is verified once below, from its persisted bytes, never from this in-memory object.
-  const episodes = await nativeSeatEpisodes(record, options.pool, options.run_id, sides, options.manifest, { verify: false });
+  const episodes = await nativeSeatEpisodes(record, options.pool, options.run_id, sides, typeof options.manifest === "function" ? options.manifest(record) : options.manifest, { verify: false });
   const stored: StoredRef[] = [];
   const seats: WrittenSeat[] = [];
   for (const [index, episode] of episodes.entries()) {
