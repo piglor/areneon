@@ -20,6 +20,8 @@ pub const MAX_SLOTS: usize = 8;
 pub const MAX_ENTRIES: usize = 8;
 /// The longest entry id.
 const MAX_ID: usize = 55;
+/// The longest species id (the contract's bound).
+const MAX_WORD: usize = 64;
 /// The most a ppm value can be.
 const PPM_MAX: i64 = 1_000_000;
 /// The sources a slot's `brought_source` may be (`sheet` is for the fields).
@@ -122,14 +124,24 @@ fn int(row: &Row, key: &str, low: i64, high: i64) -> Result<i64, String> {
         .ok_or_else(|| format!("an opponent_sheet field {key} is not an integer in range"))
 }
 
-/// An entry id: `^[a-z0-9]+$`, at most 55 bytes (the native hash of a nature takes no more).
-fn word(value: &Value) -> Option<&str> {
+/// An id of at most `longest` bytes: `^[a-z0-9]+$`.
+fn id_of(value: &Value, longest: usize) -> Option<&str> {
     value.as_str().filter(|text| {
-        (1..=MAX_ID).contains(&text.len())
+        (1..=longest).contains(&text.len())
             && text
                 .bytes()
                 .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
     })
+}
+
+/// A species id: at most 64 bytes (the contract's bound; a species is never hashed).
+fn word(value: &Value) -> Option<&str> {
+    id_of(value, MAX_WORD)
+}
+
+/// An entry id: at most 55 bytes (the native hash of a nature takes no more).
+fn entry_word(value: &Value) -> Option<&str> {
+    id_of(value, MAX_ID)
 }
 
 /// The position of the word `value` among `list`.
@@ -169,7 +181,7 @@ fn entries<'v>(
             let id = match row.get("id") {
                 Some(Value::Null) if nullable => None,
                 Some(found) => Some(
-                    word(found)
+                    entry_word(found)
                         .ok_or_else(|| "an opponent_sheet entry id is not an id".to_owned())?,
                 ),
                 None => return Err("an opponent_sheet entry has no id".to_owned()),
@@ -336,6 +348,12 @@ mod tests {
         value["slots"][0]["nature"]["entries"] = json!([{"id": "n".repeat(55), "ppm": 1}]);
         assert!(parse(&value).is_ok());
         value["slots"][0]["nature"]["entries"] = json!([{"id": "n".repeat(56), "ppm": 1}]);
+        assert!(parse(&value).is_err());
+        // A species is not hashed: its bound is the contract's 64.
+        let mut value = block();
+        value["slots"][0]["species"] = json!("s".repeat(64));
+        assert!(parse(&value).is_ok());
+        value["slots"][0]["species"] = json!("s".repeat(65));
         assert!(parse(&value).is_err());
     }
 
