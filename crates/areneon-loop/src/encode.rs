@@ -31,6 +31,7 @@
 
 use std::collections::BTreeSet;
 use std::fmt;
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -49,6 +50,7 @@ use areneon_observe_core::history::{HistoryData, SlotCondition};
 use areneon_observe_core::reducer::vocab::PROTOCOL_VOLATILES;
 use areneon_observe_core::reducer::{Reducer, Vocab};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 use crate::engine::Request;
 use crate::policy::{NULL_DIGEST, Observer};
@@ -56,8 +58,8 @@ use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
 
 use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
-use crate::belief::slot::{BeliefError, SlotEvidence};
-use crate::belief::solve::{OpponentMon, Trapping, belief};
+use crate::belief::slot::{BeliefError, SheetEntry, SlotEvidence};
+use crate::belief::solve::{OpponentMon, Outcome, Trapping, belief};
 use crate::belief::trapping::{OwnMon, ProbedCheck, TrapInput, TrapLevel, TrapMon, TrapProbe};
 use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
@@ -978,6 +980,31 @@ pub enum BlockError {
     Unserved(&'static str),
     /// A defect of the run (a prior of another format, an Item Clause the engine does not have).
     Defect(BeliefError),
+    /// The open regime's sheet is not one the builder gives a block for (the bridge's `SheetBuildError`).
+    Sheet(SheetBuildError),
+}
+
+/// The source hash of an open-regime block whose share brought comes from the belief (`engineSheetHashOf`): the SHA-256 of the
+/// JCS of the belief's feature set hash, the feature set and the builders format.
+fn engine_sheet_hash_of(belief_features_hash: &str) -> Result<String, BlockError> {
+    if belief_features_hash.len() != 64
+        || !belief_features_hash
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    {
+        return Err(BlockError::Unserved(
+            "the belief feature set hash is a SHA-256 in lower-case hexadecimal",
+        ));
+    }
+    let text = format!(
+        "{{\"belief_features_hash\":\"{belief_features_hash}\",\"feature_set\":\"engine-sheet/1\",\"sheet_builders_format\":\"sheet-builders/1\"}}"
+    );
+    Ok(Sha256::digest(text.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        }))
 }
 
 /// The id of a forme name (`toId`): lower-case letters and digits only.
@@ -1131,6 +1158,77 @@ impl SeatRows {
                 "an engine-sent sheet belongs to the open regime's builder",
             ));
         }
+        let (mons, found) = self.believe(setup, probe, opponent)?;
+        Ok(match found {
+            Ok(outcome) => closed_block(&outcome, &mons, &setup.features_hash, setup.k),
+            Err(e) => match refusal_of(e) {
+                Ok(code) => refused_block(&mons, code, &setup.features_hash),
+                Err(defect) => return Err(BlockError::Defect(defect)),
+            },
+        })
+    }
+
+    /// The open regime's `opponent_sheet` block at the request the seat's channel ends in (`sheetWithBrought` over
+    /// `engineSheetOf`): the engine-sent sheet, every item, ability, nature and move field at source `sheet`, and the share
+    /// brought from the belief that holds the sheet as hard evidence. A refused belief (a code of the model, a disguise mixture)
+    /// leaves every share unknown; the block's source names the belief (`engine_sheet_hash_of`), refused or not.
+    ///
+    /// The own request's trapping flags are read as the closed block reads them (`probe`).
+    ///
+    /// # Errors
+    /// The channel does not end in a request, holds no sheet the builder gives a block for, or its belief block lists other
+    /// slots than the sheet ([`BlockError::Sheet`], [`BlockError::Unserved`]); a move request whose trapping check needs an
+    /// engine and no `probe` was given, or the engine declined a candidate; a defect of the run.
+    pub fn open_sheet(
+        &self,
+        setup: &BeliefSetup,
+        probe: Option<&dyn TrapProbe>,
+    ) -> Result<Value, BlockError> {
+        let sheet = self.engine_sheet().map_err(BlockError::Sheet)?;
+        let (_, sides) = self.reducer.view();
+        let opponent = sides.get(1).ok_or(BlockError::NotAtRequest)?;
+        let (mons, found) = self.believe(setup, probe, opponent)?;
+        let believed = match found {
+            Ok(Outcome::Slots(slots)) => Some(slots),
+            // A disguise mixture is refused by the block (`disguise_unsettled`): every share unknown.
+            Ok(Outcome::Mixture(_)) => None,
+            Err(e) => match refusal_of(e) {
+                Ok(_) => None,
+                Err(defect) => return Err(BlockError::Defect(defect)),
+            },
+        };
+        let mut block = sheet.to_json();
+        block["source"]["hash"] = Value::String(engine_sheet_hash_of(&setup.features_hash)?);
+        if let Some(slots) = believed {
+            if slots.len() != sheet.slots.len()
+                || slots
+                    .iter()
+                    .zip(&sheet.slots)
+                    .any(|(belief, slot)| belief.species != slot.species)
+            {
+                return Err(BlockError::Unserved(
+                    "the belief block lists other preview slots than the sheet",
+                ));
+            }
+            debug_assert_eq!(slots.len(), mons.len());
+            if let Some(list) = block["slots"].as_array_mut() {
+                for (slot, belief) in list.iter_mut().zip(&slots) {
+                    slot["brought_ppm"] = Value::from(belief.p_brought.round_ppm().unwrap_or(0));
+                    slot["brought_source"] = Value::from("predicted");
+                }
+            }
+        }
+        Ok(block)
+    }
+
+    /// The belief over the opponent half of the channel, with the engine-sent sheet as evidence when it has one, and the
+    /// preview entries it was given.
+    fn believe(
+        &self,
+        setup: &BeliefSetup,
+        probe: Option<&dyn TrapProbe>,
+        opponent: &areneon_observe_core::reducer::state::Side,
+    ) -> Result<(Vec<OpponentMon>, Result<Outcome, BeliefError>), BlockError> {
         let input = self.trap_input();
         let check = match (&input, probe) {
             (None, _) => None,
@@ -1164,6 +1262,7 @@ impl SeatRows {
                 }
             })
             .collect();
+        let sheet = opponent.sheet.as_ref().map(|list| list.as_slice());
         let mons: Vec<OpponentMon> = opponent
             .roster
             .as_slice()
@@ -1218,7 +1317,23 @@ impl SeatRows {
                         } else {
                             None
                         },
+                        level: mon.level,
+                        gender: mon.gender.as_ref().map(|g| g.as_str().to_owned()),
                     },
+                    sheet: sheet.and_then(|list| list.get(at)).map(|entry| SheetEntry {
+                        species: entry.species.as_str().to_owned(),
+                        item: text(&entry.item),
+                        ability: entry.ability.as_str().to_owned(),
+                        moves: entry
+                            .moves
+                            .as_slice()
+                            .iter()
+                            .map(|m| m.as_str().to_owned())
+                            .collect(),
+                        nature: text(&entry.nature),
+                        gender: entry.gender.as_ref().map(|g| g.as_str().to_owned()),
+                        level: entry.level,
+                    }),
                 }
             })
             .collect();
@@ -1237,13 +1352,7 @@ impl SeatRows {
                 "the engine declined a candidate of the own trapping check",
             ));
         }
-        Ok(match found {
-            Ok(outcome) => closed_block(&outcome, &mons, &setup.features_hash, setup.k),
-            Err(e) => match refusal_of(e) {
-                Ok(code) => refused_block(&mons, code, &setup.features_hash),
-                Err(defect) => return Err(BlockError::Defect(defect)),
-            },
-        })
+        Ok((mons, found))
     }
 
     /// The own side of the move request the channel ends in, as the trapping scenario needs it: the own team's sets matched to the

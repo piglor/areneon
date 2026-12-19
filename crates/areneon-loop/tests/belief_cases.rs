@@ -15,7 +15,7 @@ use std::path::PathBuf;
 
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
 use areneon_loop::belief::sheet::{SHEET_K, closed_block, refusal_of, refused_block};
-use areneon_loop::belief::slot::{BeliefError, SlotEvidence};
+use areneon_loop::belief::slot::{BeliefError, SheetEntry, SlotEvidence};
 use areneon_loop::belief::solve::{Marginal, OpponentMon, Outcome, SlotBelief, Trapping, belief};
 use areneon_loop::belief::trapping::{TrapCandidate, TrapCheck, TrapLevel, TrapMon};
 use areneon_loop::belief::vocab::BeliefVocabulary;
@@ -53,7 +53,45 @@ fn evidence(value: &Value) -> SlotEvidence {
         transformed: value["transformed"].as_bool().unwrap(),
         mega: value["mega"].as_bool().unwrap(),
         mega_stone: text(&value["megaStone"]),
+        level: value["level"].as_i64(),
+        gender: text(&value["gender"]),
     }
+}
+
+fn sheet_entry(value: &Value) -> SheetEntry {
+    SheetEntry {
+        species: text(&value["species"]).unwrap(),
+        item: text(&value["item"]),
+        ability: text(&value["ability"]).unwrap(),
+        moves: value["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m.as_str().unwrap().to_owned())
+            .collect(),
+        nature: text(&value["nature"]),
+        gender: text(&value["gender"]),
+        level: value["level"].as_i64().unwrap(),
+    }
+}
+
+/// The preview entries of a case: its evidence, and the sheet entry of each slot when it has a sheet.
+fn mons_of(case: &Value) -> Vec<OpponentMon> {
+    let sheets = case.get("sheet").map(|s| s.as_array().unwrap());
+    case["species"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(case["evidence"].as_array().unwrap())
+        .enumerate()
+        .map(|(at, (s, e))| OpponentMon {
+            base_species: s["base_species"].as_str().unwrap().to_owned(),
+            species: text(&s["species"]),
+            phantom: false,
+            evidence: evidence(e),
+            sheet: sheets.map(|list| sheet_entry(&list[at])),
+        })
+        .collect()
 }
 
 fn marginal<T: Clone>(m: &Marginal<T>, id: impl Fn(&T) -> Value) -> Value {
@@ -116,7 +154,13 @@ fn the_belief_is_the_bridges_on_every_case() {
     ))
     .unwrap();
     let (mut ok, mut refused, mut mixed) = (0, 0, 0);
-    for (at, case) in reference["cases"].as_array().unwrap().iter().enumerate() {
+    let every = reference["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .chain(reference["sheet_cases"].as_array().unwrap());
+    let mut sheeted = 0;
+    for (at, case) in every.enumerate() {
         let floor = case["floor"].as_i64().unwrap();
         let config = BeliefConfig {
             identity_hiding_abilities: case["hiding"]
@@ -129,18 +173,8 @@ fn the_belief_is_the_bridges_on_every_case() {
             max_disguise_assignments: 64,
             support_floor_ppm: (floor != 0).then_some(floor),
         };
-        let mons: Vec<OpponentMon> = case["species"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .zip(case["evidence"].as_array().unwrap())
-            .map(|(s, e)| OpponentMon {
-                base_species: s["base_species"].as_str().unwrap().to_owned(),
-                species: text(&s["species"]),
-                phantom: false,
-                evidence: evidence(e),
-            })
-            .collect();
+        let mons = mons_of(case);
+        sheeted += usize::from(case.get("sheet").is_some());
         let got = belief(&prior, &vocabulary, &config, &mons, None);
         // The block of the belief, or the refused block of its refusal, has the bridge's bytes.
         let hash = "c".repeat(64);
@@ -206,8 +240,8 @@ fn the_belief_is_the_bridges_on_every_case() {
         }
     }
     assert!(
-        ok >= 50 && refused >= 1 && mixed >= 1,
-        "{ok} {refused} {mixed}"
+        ok >= 100 && refused >= 50 && mixed >= 5 && sheeted == 150,
+        "{ok} {refused} {mixed} {sheeted}"
     );
 }
 
@@ -247,18 +281,7 @@ fn a_belief_refuses_what_it_should_without_evidence_of_a_world() {
         support_floor_ppm: None,
     };
     let case = &reference["cases"][0];
-    let mons: Vec<OpponentMon> = case["species"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(case["evidence"].as_array().unwrap())
-        .map(|(s, e)| OpponentMon {
-            base_species: s["base_species"].as_str().unwrap().to_owned(),
-            species: text(&s["species"]),
-            phantom: false,
-            evidence: evidence(e),
-        })
-        .collect();
+    let mons = mons_of(case);
     let mut phantom = mons.clone();
     phantom[0].phantom = true;
     assert_eq!(
@@ -307,13 +330,16 @@ fn the_belief_input_carries_no_sheet_or_flag_field() {
         species: None,
         phantom: false,
         evidence: SlotEvidence::default(),
+        sheet: None,
     };
     let OpponentMon {
         base_species: _,
         species: _,
         phantom: _,
         evidence,
+        sheet,
     } = mon;
+    let _: Option<SheetEntry> = sheet;
     let SlotEvidence {
         shown: _,
         settled: _,
@@ -323,6 +349,8 @@ fn the_belief_input_carries_no_sheet_or_flag_field() {
         transformed: _,
         mega: _,
         mega_stone: _,
+        level: _,
+        gender: _,
     } = evidence;
 }
 
@@ -373,19 +401,14 @@ fn an_ability_the_own_trapping_flags_exclude_leaves_the_slots_marginal_and_a_mis
         support_floor_ppm: None,
     };
     let case = &reference["cases"][0];
-    let mons: Vec<OpponentMon> = case["species"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .zip(case["evidence"].as_array().unwrap())
-        .map(|(s, e)| OpponentMon {
-            base_species: s["base_species"].as_str().unwrap().to_owned(),
-            species: text(&s["species"]),
-            phantom: false,
+    let mons: Vec<OpponentMon> = mons_of(case)
+        .into_iter()
+        .map(|m| OpponentMon {
             evidence: SlotEvidence {
                 ability: None,
-                ..evidence(e)
+                ..m.evidence
             },
+            ..m
         })
         .collect();
     // The first slot whose shown forme lists several abilities: the first of them is excluded.

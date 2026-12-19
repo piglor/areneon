@@ -1,0 +1,6038 @@
+{
+ "prior": "usage-prior.2026-09-1630.v2.27c735b6.json",
+ "config": "belief.v2.json",
+ "block_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+ "battles": [
+  {
+   "id": "o00",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "29f1044ae9ba16ff137edc8e0c0d180d2de92f24c222bbabb21764c77633e959",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 36,
+       "sha256": "5221cd1402f48af702b87663a881af5a8bb8eeef98b7ce10e90390ca161b5f4f",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0,
+          0
+         ],
+         "altaria|naturalcure|": [
+          0,
+          0
+         ],
+         "arbok|intimidate|": [
+          0,
+          0
+         ],
+         "arbok|shedskin|": [
+          0,
+          0
+         ],
+         "arbok|unnerve|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 53,
+       "sha256": "5221cd1402f48af702b87663a881af5a8bb8eeef98b7ce10e90390ca161b5f4f",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0
+         ],
+         "altaria|naturalcure|": [
+          0
+         ],
+         "arbok|intimidate|": [
+          0
+         ],
+         "arbok|shedskin|": [
+          0
+         ],
+         "arbok|unnerve|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 71,
+       "sha256": "5221cd1402f48af702b87663a881af5a8bb8eeef98b7ce10e90390ca161b5f4f",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0
+         ],
+         "altaria|naturalcure|": [
+          0
+         ],
+         "arbok|intimidate|": [
+          0
+         ],
+         "arbok|shedskin|": [
+          0
+         ],
+         "arbok|unnerve|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 86,
+       "sha256": "5221cd1402f48af702b87663a881af5a8bb8eeef98b7ce10e90390ca161b5f4f",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 103,
+       "sha256": "5221cd1402f48af702b87663a881af5a8bb8eeef98b7ce10e90390ca161b5f4f",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 107,
+       "sha256": "5221cd1402f48af702b87663a881af5a8bb8eeef98b7ce10e90390ca161b5f4f",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 120,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 136,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 150,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 154,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "altariamega|pixilate|altarianite": [
+          0
+         ],
+         "golisopod|emergencyexit|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 169,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "altariamega|pixilate|altarianite": [
+          0,
+          0
+         ],
+         "golisopod|emergencyexit|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 191,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 205,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 225,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 231,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 245,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 259,
+       "sha256": "de13c30e95867bb1245a13fbd5b8e148db4979ad82d5df966c3c5a83e0300fa6",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 269,
+       "sha256": "1b7b1a62c4f604cab15bd303498fbabd8f958ca72fb1a67332191da67e85b93b",
+       "refusal": null,
+       "trap": null
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "cd693c348016d2596f49ebbe07c88f22dbabb125d42b71f38f37c5011c0b3c98",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 36,
+       "sha256": "a8f242c218452e670be6538779f938aea2c7a34fc24c695e7090a8ab5c9e89c9",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0,
+          0
+         ],
+         "hatterene|healer|": [
+          0,
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0,
+          0
+         ],
+         "meowscarada|overgrow|": [
+          0,
+          0
+         ],
+         "meowscarada|protean|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 53,
+       "sha256": "a8f242c218452e670be6538779f938aea2c7a34fc24c695e7090a8ab5c9e89c9",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0
+         ],
+         "hatterene|healer|": [
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0
+         ],
+         "meowscarada|overgrow|": [
+          0
+         ],
+         "meowscarada|protean|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 71,
+       "sha256": "a8f242c218452e670be6538779f938aea2c7a34fc24c695e7090a8ab5c9e89c9",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0
+         ],
+         "hatterene|healer|": [
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0
+         ],
+         "meowscarada|overgrow|": [
+          0
+         ],
+         "meowscarada|protean|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 86,
+       "sha256": "a8f242c218452e670be6538779f938aea2c7a34fc24c695e7090a8ab5c9e89c9",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 103,
+       "sha256": "9d8cc6c3d5483bb271ee3982964871e391d3b7d94bd4a3b492caf3fd55c55732",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 107,
+       "sha256": "9d8cc6c3d5483bb271ee3982964871e391d3b7d94bd4a3b492caf3fd55c55732",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 120,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 136,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 150,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 154,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "meowscarada|overgrow|": [
+          0,
+          0
+         ],
+         "meowscarada|protean|": [
+          0,
+          0
+         ],
+         "sandaconda|sandspit|": [
+          0,
+          0
+         ],
+         "sandaconda|sandveil|": [
+          0,
+          0
+         ],
+         "sandaconda|shedskin|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 169,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "meowscarada|overgrow|": [
+          0
+         ],
+         "meowscarada|protean|": [
+          0
+         ],
+         "sandaconda|sandspit|": [
+          0
+         ],
+         "sandaconda|sandveil|": [
+          0
+         ],
+         "sandaconda|shedskin|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 191,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 205,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "meowscarada|overgrow|": [
+          0
+         ],
+         "meowscarada|protean|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 225,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 231,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "meowscarada|overgrow|": [
+          0,
+          0
+         ],
+         "meowscarada|protean|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 245,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "meowscarada|overgrow|": [
+          0,
+          0
+         ],
+         "meowscarada|protean|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 259,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "meowscarada|overgrow|": [
+          0,
+          0
+         ],
+         "meowscarada|protean|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 269,
+       "sha256": "2834a0eb413892bdaa71da5c7db5a4ff04c53561c6573cbef47022d230a30312",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "meowscarada|overgrow|": [
+          0,
+          0
+         ],
+         "meowscarada|protean|": [
+          0,
+          0
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "o01",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "9bc5016af5e072a60c36191acb6b2cf6704b54b1d629343db24c531cc00ed18a",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "18f0bfd1ed0a84169dcea059af220536e4475a0082bf6901665303b1b90ff299",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tinkaton|moldbreaker|": [
+          0,
+          0
+         ],
+         "tinkaton|owntempo|": [
+          0,
+          0
+         ],
+         "tinkaton|pickpocket|": [
+          0,
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0,
+          0
+         ],
+         "maushold|friendguard|": [
+          0,
+          0
+         ],
+         "maushold|technician|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 48,
+       "sha256": "a7ac2e9dbc753b720894410e203c73491cb7ebf5cbbf221ff66066ba538a74cb",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyu|disguise|": [
+          0,
+          0
+         ],
+         "tinkaton|moldbreaker|": [
+          0,
+          0
+         ],
+         "tinkaton|owntempo|": [
+          0,
+          0
+         ],
+         "tinkaton|pickpocket|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 65,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0,
+          0
+         ],
+         "kangaskhan|earlybird|": [
+          0,
+          0
+         ],
+         "kangaskhan|innerfocus|": [
+          0,
+          0
+         ],
+         "kangaskhan|scrappy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 78,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0,
+          0
+         ],
+         "tinkaton|moldbreaker|": [
+          0,
+          0
+         ],
+         "tinkaton|owntempo|": [
+          0,
+          0
+         ],
+         "tinkaton|pickpocket|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 91,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0,
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0,
+          0
+         ],
+         "maushold|friendguard|": [
+          0,
+          0
+         ],
+         "maushold|technician|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 103,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0,
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0,
+          0
+         ],
+         "maushold|friendguard|": [
+          0,
+          0
+         ],
+         "maushold|technician|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 109,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 119,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0,
+          0
+         ],
+         "kangaskhan|earlybird|": [
+          0,
+          0
+         ],
+         "kangaskhan|innerfocus|": [
+          0,
+          0
+         ],
+         "kangaskhan|scrappy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 133,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0,
+          0
+         ],
+         "tinkaton|moldbreaker|": [
+          0,
+          0
+         ],
+         "tinkaton|owntempo|": [
+          0,
+          0
+         ],
+         "tinkaton|pickpocket|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 147,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 152,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "kangaskhan|earlybird|": [
+          0
+         ],
+         "kangaskhan|innerfocus|": [
+          0
+         ],
+         "kangaskhan|scrappy|": [
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0
+         ],
+         "maushold|friendguard|": [
+          0
+         ],
+         "maushold|technician|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 166,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "kangaskhan|earlybird|": [
+          0,
+          0
+         ],
+         "kangaskhan|innerfocus|": [
+          0,
+          0
+         ],
+         "kangaskhan|scrappy|": [
+          0,
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0,
+          0
+         ],
+         "maushold|friendguard|": [
+          0,
+          0
+         ],
+         "maushold|technician|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 181,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 186,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0,
+          0
+         ],
+         "kangaskhan|earlybird|": [
+          0,
+          0
+         ],
+         "kangaskhan|innerfocus|": [
+          0,
+          0
+         ],
+         "kangaskhan|scrappy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 200,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0,
+          0
+         ],
+         "kangaskhan|earlybird|": [
+          0,
+          0
+         ],
+         "kangaskhan|innerfocus|": [
+          0,
+          0
+         ],
+         "kangaskhan|scrappy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 213,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 217,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0,
+          0
+         ],
+         "kangaskhan|earlybird|": [
+          0,
+          0
+         ],
+         "kangaskhan|innerfocus|": [
+          0,
+          0
+         ],
+         "kangaskhan|scrappy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 228,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 232,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0,
+          0
+         ],
+         "kangaskhan|earlybird|": [
+          0,
+          0
+         ],
+         "kangaskhan|innerfocus|": [
+          0,
+          0
+         ],
+         "kangaskhan|scrappy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 247,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0
+         ],
+         "kangaskhan|earlybird|": [
+          0
+         ],
+         "kangaskhan|innerfocus|": [
+          0
+         ],
+         "kangaskhan|scrappy|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 260,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0
+         ],
+         "kangaskhan|earlybird|": [
+          0
+         ],
+         "kangaskhan|innerfocus|": [
+          0
+         ],
+         "kangaskhan|scrappy|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 274,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 287,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 301,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 314,
+       "sha256": "3bab277095ff0d0a02130d2ef8f6cd29e85af3055c2587c0af44e13f0c41deaa",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "66d64691f6baf310a535a65347f478d1d0283a15c19222fa7ea65a9b2b2e7701",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "75ce2c19161e03bcd8ec38341c7705a881d6ed780303314b454083479f7c6e9a",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ],
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 48,
+       "sha256": "75ce2c19161e03bcd8ec38341c7705a881d6ed780303314b454083479f7c6e9a",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ],
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 65,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ],
+         "azumarill|hugepower|": [
+          0,
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0,
+          0
+         ],
+         "azumarill|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 78,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ],
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 91,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ],
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 103,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ],
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 109,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 119,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ],
+         "azumarill|hugepower|": [
+          0,
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0,
+          0
+         ],
+         "azumarill|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 133,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ],
+         "azumarill|hugepower|": [
+          0,
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0,
+          0
+         ],
+         "azumarill|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 147,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 152,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ],
+         "azumarill|hugepower|": [
+          0,
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0,
+          0
+         ],
+         "azumarill|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 166,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ],
+         "azumarill|hugepower|": [
+          0,
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0,
+          0
+         ],
+         "azumarill|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 181,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 186,
+       "sha256": "c12e265d47cebda71258434b8332a38f3a009aa5b49eab97b264364f9b770915",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ],
+         "azumarill|hugepower|": [
+          0,
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0,
+          0
+         ],
+         "azumarill|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 200,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "azumarill|hugepower|": [
+          0,
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0,
+          0
+         ],
+         "azumarill|thickfat|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|angerpoint|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|cudchew|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|intimidate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 213,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 217,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|angerpoint|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|cudchew|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|intimidate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 228,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 232,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|angerpoint|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|cudchew|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|intimidate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 247,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "taurospaldeablaze|angerpoint|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|cudchew|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|intimidate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 260,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "taurospaldeablaze|angerpoint|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|cudchew|": [
+          0,
+          0
+         ],
+         "taurospaldeablaze|intimidate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 274,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "taurospaldeablaze|angerpoint|": [
+          0
+         ],
+         "taurospaldeablaze|cudchew|": [
+          0
+         ],
+         "taurospaldeablaze|intimidate|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 287,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "taurospaldeablaze|angerpoint|": [
+          0
+         ],
+         "taurospaldeablaze|cudchew|": [
+          0
+         ],
+         "taurospaldeablaze|intimidate|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 301,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "taurospaldeablaze|angerpoint|": [
+          0
+         ],
+         "taurospaldeablaze|cudchew|": [
+          0
+         ],
+         "taurospaldeablaze|intimidate|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 314,
+       "sha256": "f3793f44329619e56745d967a6ea892146a331b33079c553a2d83fd53bb30a20",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "taurospaldeablaze|angerpoint|": [
+          0
+         ],
+         "taurospaldeablaze|cudchew|": [
+          0
+         ],
+         "taurospaldeablaze|intimidate|": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "o02",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "sirfetchd|scrappy|": [
+          0,
+          0
+         ],
+         "sirfetchd|steadfast|": [
+          0,
+          0
+         ],
+         "roserade|naturalcure|": [
+          0,
+          0
+         ],
+         "roserade|poisonpoint|": [
+          0,
+          0
+         ],
+         "roserade|technician|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 49,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "sirfetchd|scrappy|": [
+          0,
+          0
+         ],
+         "sirfetchd|steadfast|": [
+          0,
+          0
+         ],
+         "roserade|naturalcure|": [
+          0,
+          0
+         ],
+         "roserade|poisonpoint|": [
+          0,
+          0
+         ],
+         "roserade|technician|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 60,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 64,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "metagross|clearbody|": [
+          0,
+          0
+         ],
+         "metagross|lightmetal|": [
+          0,
+          0
+         ],
+         "roserade|naturalcure|": [
+          0,
+          0
+         ],
+         "roserade|poisonpoint|": [
+          0,
+          0
+         ],
+         "roserade|technician|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 79,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "metagross|clearbody|": [
+          0,
+          0
+         ],
+         "metagross|lightmetal|": [
+          0,
+          0
+         ],
+         "roserade|naturalcure|": [
+          0,
+          0
+         ],
+         "roserade|poisonpoint|": [
+          0,
+          0
+         ],
+         "roserade|technician|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 90,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "metagross|clearbody|": [
+          0,
+          0
+         ],
+         "metagross|lightmetal|": [
+          0,
+          0
+         ],
+         "roserade|naturalcure|": [
+          0,
+          0
+         ],
+         "roserade|poisonpoint|": [
+          0,
+          0
+         ],
+         "roserade|technician|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 101,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "metagross|clearbody|": [
+          0
+         ],
+         "metagross|lightmetal|": [
+          0
+         ],
+         "sharpedo|roughskin|": [
+          0
+         ],
+         "sharpedo|speedboost|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 115,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 119,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 143,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 159,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 173,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 193,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "metagrossmega|toughclaws|metagrossite": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 206,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 210,
+       "sha256": "7957be7fc1dd31e5f7765aa741e5d5fe5201286352d6d10cba2cb3cb62684ef3",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "metagrossmega|toughclaws|metagrossite": [
+          0,
+          0
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "ea14680cd3090c117cbd90be34a01f834918f50297416ba578db8c1093dc0b20",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "4dfdf5f3733be6c4d098c30bdd9cf27fd4af03e3c4f493257a5236c71cc9f13a",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "decidueyehisui|overgrow|": [
+          0,
+          0
+         ],
+         "decidueyehisui|scrappy|": [
+          0,
+          0
+         ],
+         "tauros|angerpoint|": [
+          0,
+          0
+         ],
+         "tauros|intimidate|": [
+          0,
+          0
+         ],
+         "tauros|sheerforce|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 49,
+       "sha256": "4dfdf5f3733be6c4d098c30bdd9cf27fd4af03e3c4f493257a5236c71cc9f13a",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "decidueyehisui|overgrow|": [
+          0
+         ],
+         "decidueyehisui|scrappy|": [
+          0
+         ],
+         "tauros|angerpoint|": [
+          0
+         ],
+         "tauros|intimidate|": [
+          0
+         ],
+         "tauros|sheerforce|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 60,
+       "sha256": "8105ab7de68c89aa3eab24b4a8923a8d31d2161638e0abbcf8c034a82f3d0874",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 64,
+       "sha256": "8105ab7de68c89aa3eab24b4a8923a8d31d2161638e0abbcf8c034a82f3d0874",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "decidueyehisui|overgrow|": [
+          0,
+          0
+         ],
+         "decidueyehisui|scrappy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 79,
+       "sha256": "8105ab7de68c89aa3eab24b4a8923a8d31d2161638e0abbcf8c034a82f3d0874",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0
+         ],
+         "passimian|receiver|": [
+          0
+         ],
+         "decidueyehisui|overgrow|": [
+          0
+         ],
+         "decidueyehisui|scrappy|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 90,
+       "sha256": "8ce74ed5671d10300e46c48f352cd086504703bb2fc5583b133b09c28fa44987",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "decidueyehisui|overgrow|": [
+          0
+         ],
+         "decidueyehisui|scrappy|": [
+          0
+         ],
+         "aerodactyl|pressure|": [
+          0
+         ],
+         "aerodactyl|rockhead|": [
+          0
+         ],
+         "aerodactyl|unnerve|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 101,
+       "sha256": "8ce74ed5671d10300e46c48f352cd086504703bb2fc5583b133b09c28fa44987",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "aerodactyl|pressure|": [
+          0,
+          0
+         ],
+         "aerodactyl|rockhead|": [
+          0,
+          0
+         ],
+         "aerodactyl|unnerve|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 115,
+       "sha256": "8ce74ed5671d10300e46c48f352cd086504703bb2fc5583b133b09c28fa44987",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 119,
+       "sha256": "8ce74ed5671d10300e46c48f352cd086504703bb2fc5583b133b09c28fa44987",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 143,
+       "sha256": "8ce74ed5671d10300e46c48f352cd086504703bb2fc5583b133b09c28fa44987",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 159,
+       "sha256": "8ce74ed5671d10300e46c48f352cd086504703bb2fc5583b133b09c28fa44987",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 173,
+       "sha256": "8ce74ed5671d10300e46c48f352cd086504703bb2fc5583b133b09c28fa44987",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 193,
+       "sha256": "8ce74ed5671d10300e46c48f352cd086504703bb2fc5583b133b09c28fa44987",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0
+         ],
+         "passimian|receiver|": [
+          0
+         ],
+         "aerodactyl|pressure|": [
+          0
+         ],
+         "aerodactyl|rockhead|": [
+          0
+         ],
+         "aerodactyl|unnerve|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 206,
+       "sha256": "8ce74ed5671d10300e46c48f352cd086504703bb2fc5583b133b09c28fa44987",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 210,
+       "sha256": "8ce74ed5671d10300e46c48f352cd086504703bb2fc5583b133b09c28fa44987",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "tauros|angerpoint|": [
+          0
+         ],
+         "tauros|intimidate|": [
+          0
+         ],
+         "tauros|sheerforce|": [
+          0
+         ],
+         "aerodactyl|pressure|": [
+          0
+         ],
+         "aerodactyl|rockhead|": [
+          0
+         ],
+         "aerodactyl|unnerve|": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "o03",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "08af40617e9b99eb3ecb8387df893ca6123fc97eceefeb9cd9fcf119ba663c3b",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "9b5069077f8350a4b0204006a5857b86d17db4ff9fb44c1a74d6b9d0766879e2",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "basculegionf|adaptability|": [
+          0,
+          0
+         ],
+         "basculegionf|moldbreaker|": [
+          0,
+          0
+         ],
+         "basculegionf|swiftswim|": [
+          0,
+          0
+         ],
+         "cofagrigus|mummy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 50,
+       "sha256": "9b5069077f8350a4b0204006a5857b86d17db4ff9fb44c1a74d6b9d0766879e2",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "basculegionf|adaptability|": [
+          0,
+          0
+         ],
+         "basculegionf|moldbreaker|": [
+          0,
+          0
+         ],
+         "basculegionf|swiftswim|": [
+          0,
+          0
+         ],
+         "cofagrigus|mummy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 65,
+       "sha256": "745f8adb217d8ba1b903fa609b348c76092a8cecbcc98012208448fdd462b2b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0,
+          0
+         ],
+         "orthworm|sandveil|": [
+          0,
+          0
+         ],
+         "cofagrigus|mummy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 82,
+       "sha256": "745f8adb217d8ba1b903fa609b348c76092a8cecbcc98012208448fdd462b2b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0
+         ],
+         "orthworm|sandveil|": [
+          0
+         ],
+         "cofagrigus|mummy|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 94,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0,
+          0
+         ],
+         "orthworm|sandveil|": [
+          0,
+          0
+         ],
+         "decidueye|longreach|": [
+          0,
+          0
+         ],
+         "decidueye|overgrow|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 111,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 115,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0,
+          0
+         ],
+         "orthworm|sandveil|": [
+          0,
+          0
+         ],
+         "decidueye|longreach|": [
+          0,
+          0
+         ],
+         "decidueye|overgrow|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 129,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0,
+          0
+         ],
+         "orthworm|sandveil|": [
+          0,
+          0
+         ],
+         "decidueye|longreach|": [
+          0,
+          0
+         ],
+         "decidueye|overgrow|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 144,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0,
+          0
+         ],
+         "orthworm|sandveil|": [
+          0,
+          0
+         ],
+         "decidueye|longreach|": [
+          0,
+          0
+         ],
+         "decidueye|overgrow|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 160,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0,
+          0
+         ],
+         "orthworm|sandveil|": [
+          0,
+          0
+         ],
+         "decidueye|longreach|": [
+          0,
+          0
+         ],
+         "decidueye|overgrow|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 178,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0
+         ],
+         "orthworm|sandveil|": [
+          0
+         ],
+         "decidueye|longreach|": [
+          0
+         ],
+         "decidueye|overgrow|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 192,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0
+         ],
+         "orthworm|sandveil|": [
+          0
+         ],
+         "decidueye|longreach|": [
+          0
+         ],
+         "decidueye|overgrow|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 206,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 210,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0
+         ],
+         "orthworm|sandveil|": [
+          0
+         ],
+         "decidueye|longreach|": [
+          0
+         ],
+         "decidueye|overgrow|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 228,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0
+         ],
+         "orthworm|sandveil|": [
+          0
+         ],
+         "decidueye|longreach|": [
+          0
+         ],
+         "decidueye|overgrow|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 243,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0,
+          0
+         ],
+         "orthworm|sandveil|": [
+          0,
+          0
+         ],
+         "decidueye|longreach|": [
+          0,
+          0
+         ],
+         "decidueye|overgrow|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 258,
+       "sha256": "8ddd8f2c7251ff1dc06faa660a6d622086fa456d8688da5836e2dc21a3035e38",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "orthworm|eartheater|": [
+          0
+         ],
+         "orthworm|sandveil|": [
+          0
+         ],
+         "decidueye|longreach|": [
+          0
+         ],
+         "decidueye|overgrow|": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "606c7bf3b0404d78abb2b839d4eb1f9c576dce0f5a62d5e82209d7356b6afe90",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "cbf592ad81b7a7f6a5fd1bb17f9ac9b505c96e4039780702e831c54e1ad46106",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 50,
+       "sha256": "cbf592ad81b7a7f6a5fd1bb17f9ac9b505c96e4039780702e831c54e1ad46106",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0
+         ],
+         "passimian|receiver|": [
+          0
+         ],
+         "toucannon|keeneye|": [
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0
+         ],
+         "toucannon|skilllink|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 65,
+       "sha256": "cbf592ad81b7a7f6a5fd1bb17f9ac9b505c96e4039780702e831c54e1ad46106",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 82,
+       "sha256": "cbf592ad81b7a7f6a5fd1bb17f9ac9b505c96e4039780702e831c54e1ad46106",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 94,
+       "sha256": "107e088cb89b61a93601aef99eb4af07d9bb5e8451a109234c3d3273633f3e34",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 111,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 115,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0
+         ],
+         "passimian|receiver|": [
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 129,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 144,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 160,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 178,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 192,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 206,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 210,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 228,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 243,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 258,
+       "sha256": "8f43cba68de8e35fac14cbdde0bd375ad0a7d7f37e6a52fb3d6d528404df7a53",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {}
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "o04",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "d747ab94555c7c401d53a469246b17f17a05edb66ac5e5e6425dd028be7cb141",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "2648601d282414fe9bc8bb0334bc1f6b55ddd54dfe1a93fd05720686b11652dd",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mabosstiff|guarddog|": [
+          0,
+          0
+         ],
+         "mabosstiff|intimidate|": [
+          0,
+          0
+         ],
+         "mabosstiff|stakeout|": [
+          0,
+          0
+         ],
+         "altaria|cloudnine|": [
+          0,
+          0
+         ],
+         "altaria|naturalcure|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 48,
+       "sha256": "2648601d282414fe9bc8bb0334bc1f6b55ddd54dfe1a93fd05720686b11652dd",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mabosstiff|guarddog|": [
+          0,
+          0
+         ],
+         "mabosstiff|intimidate|": [
+          0,
+          0
+         ],
+         "mabosstiff|stakeout|": [
+          0,
+          0
+         ],
+         "altaria|cloudnine|": [
+          0,
+          0
+         ],
+         "altaria|naturalcure|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 63,
+       "sha256": "e4f8672f172301d8301eb4ce20569f1bdf60a2e94598e5ea898b0b88d49bd1ae",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "klefki|magician|": [
+          0,
+          0
+         ],
+         "klefki|prankster|": [
+          0,
+          0
+         ],
+         "altariamega|pixilate|altarianite": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 78,
+       "sha256": "e4f8672f172301d8301eb4ce20569f1bdf60a2e94598e5ea898b0b88d49bd1ae",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 95,
+       "sha256": "e4f8672f172301d8301eb4ce20569f1bdf60a2e94598e5ea898b0b88d49bd1ae",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 99,
+       "sha256": "e4f8672f172301d8301eb4ce20569f1bdf60a2e94598e5ea898b0b88d49bd1ae",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 112,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 130,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 150,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mabosstiff|guarddog|": [
+          0,
+          0
+         ],
+         "mabosstiff|intimidate|": [
+          0,
+          0
+         ],
+         "mabosstiff|stakeout|": [
+          0,
+          0
+         ],
+         "annihilape|defiant|": [
+          0,
+          0
+         ],
+         "annihilape|innerfocus|": [
+          0,
+          0
+         ],
+         "annihilape|vitalspirit|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 169,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mabosstiff|guarddog|": [
+          0,
+          0
+         ],
+         "mabosstiff|intimidate|": [
+          0,
+          0
+         ],
+         "mabosstiff|stakeout|": [
+          0,
+          0
+         ],
+         "annihilape|defiant|": [
+          0,
+          0
+         ],
+         "annihilape|innerfocus|": [
+          0,
+          0
+         ],
+         "annihilape|vitalspirit|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 186,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mabosstiff|guarddog|": [
+          0,
+          0
+         ],
+         "mabosstiff|intimidate|": [
+          0,
+          0
+         ],
+         "mabosstiff|stakeout|": [
+          0,
+          0
+         ],
+         "annihilape|defiant|": [
+          0,
+          0
+         ],
+         "annihilape|innerfocus|": [
+          0,
+          0
+         ],
+         "annihilape|vitalspirit|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 201,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 205,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mabosstiff|guarddog|": [
+          0,
+          0
+         ],
+         "mabosstiff|intimidate|": [
+          0,
+          0
+         ],
+         "mabosstiff|stakeout|": [
+          0,
+          0
+         ],
+         "annihilape|defiant|": [
+          0,
+          0
+         ],
+         "annihilape|innerfocus|": [
+          0,
+          0
+         ],
+         "annihilape|vitalspirit|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 217,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mabosstiff|guarddog|": [
+          0,
+          0
+         ],
+         "mabosstiff|intimidate|": [
+          0,
+          0
+         ],
+         "mabosstiff|stakeout|": [
+          0,
+          0
+         ],
+         "altariamega|pixilate|altarianite": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 232,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 248,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 252,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 267,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 280,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 284,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 300,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "annihilape|defiant|": [
+          0,
+          0
+         ],
+         "annihilape|innerfocus|": [
+          0,
+          0
+         ],
+         "annihilape|vitalspirit|": [
+          0,
+          0
+         ],
+         "altariamega|pixilate|altarianite": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 314,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "annihilape|defiant|": [
+          0
+         ],
+         "annihilape|innerfocus|": [
+          0
+         ],
+         "annihilape|vitalspirit|": [
+          0
+         ],
+         "altariamega|pixilate|altarianite": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 330,
+       "sha256": "34d01b697617cf88c0b52b7eec927064388ed8a5cee03129044f5ae4a3b4675e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "annihilape|defiant|": [
+          0
+         ],
+         "annihilape|innerfocus|": [
+          0
+         ],
+         "annihilape|vitalspirit|": [
+          0
+         ],
+         "altariamega|pixilate|altarianite": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "5dc7b974f057cbaf45da2e55320a8d4b29c4ac3615914c9f18360a3d0d89d2b3",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "220fabbcc738adf096a4ae82b478c426c3f4b98b5ad0493513b8b8fb32fe0557",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ],
+         "primarina|liquidvoice|": [
+          0,
+          0
+         ],
+         "primarina|torrent|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 48,
+       "sha256": "220fabbcc738adf096a4ae82b478c426c3f4b98b5ad0493513b8b8fb32fe0557",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ],
+         "primarina|liquidvoice|": [
+          0,
+          0
+         ],
+         "primarina|torrent|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 63,
+       "sha256": "220fabbcc738adf096a4ae82b478c426c3f4b98b5ad0493513b8b8fb32fe0557",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ],
+         "primarina|liquidvoice|": [
+          0,
+          0
+         ],
+         "primarina|torrent|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 78,
+       "sha256": "54e12d45c303b2aa3404e0d0c15d632a51e223af6b384e4090d458d0ab160c34",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 95,
+       "sha256": "54e12d45c303b2aa3404e0d0c15d632a51e223af6b384e4090d458d0ab160c34",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 99,
+       "sha256": "54e12d45c303b2aa3404e0d0c15d632a51e223af6b384e4090d458d0ab160c34",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 112,
+       "sha256": "54e12d45c303b2aa3404e0d0c15d632a51e223af6b384e4090d458d0ab160c34",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 130,
+       "sha256": "54e12d45c303b2aa3404e0d0c15d632a51e223af6b384e4090d458d0ab160c34",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 150,
+       "sha256": "54e12d45c303b2aa3404e0d0c15d632a51e223af6b384e4090d458d0ab160c34",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "clefablemega|magicbounce|clefablite": [
+          0,
+          0
+         ],
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 169,
+       "sha256": "54e12d45c303b2aa3404e0d0c15d632a51e223af6b384e4090d458d0ab160c34",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "clefablemega|magicbounce|clefablite": [
+          0,
+          0
+         ],
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 186,
+       "sha256": "54e12d45c303b2aa3404e0d0c15d632a51e223af6b384e4090d458d0ab160c34",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "clefablemega|magicbounce|clefablite": [
+          0,
+          0
+         ],
+         "tyrantrum|rockhead|": [
+          0,
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 201,
+       "sha256": "54e12d45c303b2aa3404e0d0c15d632a51e223af6b384e4090d458d0ab160c34",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 205,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "clefablemega|magicbounce|clefablite": [
+          0,
+          0
+         ],
+         "gallade|justified|": [
+          0,
+          0
+         ],
+         "gallade|sharpness|": [
+          0,
+          0
+         ],
+         "gallade|steadfast|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 217,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "clefablemega|magicbounce|clefablite": [
+          0
+         ],
+         "gallade|justified|": [
+          0
+         ],
+         "gallade|sharpness|": [
+          0
+         ],
+         "gallade|steadfast|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 232,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 248,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 252,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 267,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 280,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 284,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 300,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "clefablemega|magicbounce|clefablite": [
+          0
+         ],
+         "primarina|liquidvoice|": [
+          0
+         ],
+         "primarina|torrent|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 314,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "primarina|liquidvoice|": [
+          0
+         ],
+         "primarina|torrent|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 330,
+       "sha256": "c5e170698f1216369b15271a7a266027561ae7c2ea4e0ca2e926df98ad1cd0be",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "primarina|liquidvoice|": [
+          0
+         ],
+         "primarina|torrent|": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "o05",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "1e4a2c744d4147b706d2e9cf75f2fce653468ca1eae365ccb8af76219f0010d3",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "86b6894e288225b4cbb333e033dd052aaaca298e7104e5c5466d656b97949a36",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "reuniclus|magicguard|": [
+          0,
+          0
+         ],
+         "reuniclus|overcoat|": [
+          0,
+          0
+         ],
+         "reuniclus|regenerator|": [
+          0,
+          0
+         ],
+         "scovillain|chlorophyll|": [
+          0,
+          0
+         ],
+         "scovillain|insomnia|": [
+          0,
+          0
+         ],
+         "scovillain|moody|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 51,
+       "sha256": "942bd7e750f10c30b0cce97fbbb0d49f08ff86949f1021cc07dd4dbf1537ff03",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "cinderace|blaze|": [
+          0,
+          0
+         ],
+         "cinderace|libero|": [
+          0,
+          0
+         ],
+         "scovillainmega|spicyspray|scovillainite": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 68,
+       "sha256": "942bd7e750f10c30b0cce97fbbb0d49f08ff86949f1021cc07dd4dbf1537ff03",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 72,
+       "sha256": "942bd7e750f10c30b0cce97fbbb0d49f08ff86949f1021cc07dd4dbf1537ff03",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "reuniclus|magicguard|": [
+          0,
+          0
+         ],
+         "reuniclus|overcoat|": [
+          0,
+          0
+         ],
+         "reuniclus|regenerator|": [
+          0,
+          0
+         ],
+         "scovillainmega|spicyspray|scovillainite": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 87,
+       "sha256": "942bd7e750f10c30b0cce97fbbb0d49f08ff86949f1021cc07dd4dbf1537ff03",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 101,
+       "sha256": "942bd7e750f10c30b0cce97fbbb0d49f08ff86949f1021cc07dd4dbf1537ff03",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 115,
+       "sha256": "942bd7e750f10c30b0cce97fbbb0d49f08ff86949f1021cc07dd4dbf1537ff03",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 131,
+       "sha256": "c74fa49eb7a54e63769990f2d6a7c1f922f064270538effec1c50d0c36263540",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 146,
+       "sha256": "c74fa49eb7a54e63769990f2d6a7c1f922f064270538effec1c50d0c36263540",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 150,
+       "sha256": "c74fa49eb7a54e63769990f2d6a7c1f922f064270538effec1c50d0c36263540",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "incineroar|blaze|": [
+          0,
+          0
+         ],
+         "incineroar|intimidate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 167,
+       "sha256": "c74fa49eb7a54e63769990f2d6a7c1f922f064270538effec1c50d0c36263540",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 171,
+       "sha256": "c74fa49eb7a54e63769990f2d6a7c1f922f064270538effec1c50d0c36263540",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "incineroar|blaze|": [
+          0,
+          0
+         ],
+         "incineroar|intimidate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 185,
+       "sha256": "c74fa49eb7a54e63769990f2d6a7c1f922f064270538effec1c50d0c36263540",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "incineroar|blaze|": [
+          0,
+          0
+         ],
+         "incineroar|intimidate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 205,
+       "sha256": "c74fa49eb7a54e63769990f2d6a7c1f922f064270538effec1c50d0c36263540",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "incineroar|blaze|": [
+          0,
+          0
+         ],
+         "incineroar|intimidate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 221,
+       "sha256": "c74fa49eb7a54e63769990f2d6a7c1f922f064270538effec1c50d0c36263540",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 225,
+       "sha256": "c74fa49eb7a54e63769990f2d6a7c1f922f064270538effec1c50d0c36263540",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "incineroar|blaze|": [
+          0,
+          0
+         ],
+         "incineroar|intimidate|": [
+          0,
+          0
+         ],
+         "scovillainmega|spicyspray|scovillainite": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 240,
+       "sha256": "c74fa49eb7a54e63769990f2d6a7c1f922f064270538effec1c50d0c36263540",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "incineroar|blaze|": [
+          0
+         ],
+         "incineroar|intimidate|": [
+          0
+         ],
+         "scovillainmega|spicyspray|scovillainite": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "ab792586dea8d662a59c36a9cbe609f98421e26895ca1cefab438a7378a6b243",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 33,
+       "sha256": "e6f67caa0180872bc99823d422c1f24769b52a6e392275b50c1a83fd91eaefdc",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "machamp|guts|": [
+          0,
+          0
+         ],
+         "machamp|noguard|": [
+          0,
+          0
+         ],
+         "machamp|steadfast|": [
+          0,
+          0
+         ],
+         "leafeon|chlorophyll|": [
+          0,
+          0
+         ],
+         "leafeon|leafguard|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 51,
+       "sha256": "e6f67caa0180872bc99823d422c1f24769b52a6e392275b50c1a83fd91eaefdc",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "machamp|guts|": [
+          0,
+          0
+         ],
+         "machamp|noguard|": [
+          0,
+          0
+         ],
+         "machamp|steadfast|": [
+          0,
+          0
+         ],
+         "leafeon|chlorophyll|": [
+          0,
+          0
+         ],
+         "leafeon|leafguard|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 68,
+       "sha256": "e6f67caa0180872bc99823d422c1f24769b52a6e392275b50c1a83fd91eaefdc",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 72,
+       "sha256": "e6f67caa0180872bc99823d422c1f24769b52a6e392275b50c1a83fd91eaefdc",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "machamp|guts|": [
+          0,
+          0
+         ],
+         "machamp|noguard|": [
+          0,
+          0
+         ],
+         "machamp|steadfast|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 87,
+       "sha256": "e6f67caa0180872bc99823d422c1f24769b52a6e392275b50c1a83fd91eaefdc",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 101,
+       "sha256": "e6f67caa0180872bc99823d422c1f24769b52a6e392275b50c1a83fd91eaefdc",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 115,
+       "sha256": "e6f67caa0180872bc99823d422c1f24769b52a6e392275b50c1a83fd91eaefdc",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 131,
+       "sha256": "e6f67caa0180872bc99823d422c1f24769b52a6e392275b50c1a83fd91eaefdc",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 146,
+       "sha256": "e6f67caa0180872bc99823d422c1f24769b52a6e392275b50c1a83fd91eaefdc",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 150,
+       "sha256": "1261d165fbad386f2bfc2ec42996a0c4da9c248b7ea77ed8c32165aa88b83704",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "umbreon|innerfocus|": [
+          0
+         ],
+         "umbreon|synchronize|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 167,
+       "sha256": "1261d165fbad386f2bfc2ec42996a0c4da9c248b7ea77ed8c32165aa88b83704",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 171,
+       "sha256": "16366fc9f850f2780c04c7a6837e211cba898e19c33fc4218a763e0e65fe9e69",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "umbreon|innerfocus|": [
+          0
+         ],
+         "umbreon|synchronize|": [
+          0
+         ],
+         "vileplume|chlorophyll|": [
+          0
+         ],
+         "vileplume|effectspore|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 185,
+       "sha256": "16366fc9f850f2780c04c7a6837e211cba898e19c33fc4218a763e0e65fe9e69",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "umbreon|innerfocus|": [
+          0
+         ],
+         "umbreon|synchronize|": [
+          0
+         ],
+         "vileplume|chlorophyll|": [
+          0
+         ],
+         "vileplume|effectspore|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 205,
+       "sha256": "16366fc9f850f2780c04c7a6837e211cba898e19c33fc4218a763e0e65fe9e69",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "umbreon|innerfocus|": [
+          0
+         ],
+         "umbreon|synchronize|": [
+          0
+         ],
+         "vileplume|chlorophyll|": [
+          0
+         ],
+         "vileplume|effectspore|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 221,
+       "sha256": "16366fc9f850f2780c04c7a6837e211cba898e19c33fc4218a763e0e65fe9e69",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 225,
+       "sha256": "16366fc9f850f2780c04c7a6837e211cba898e19c33fc4218a763e0e65fe9e69",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "umbreon|innerfocus|": [
+          0
+         ],
+         "umbreon|synchronize|": [
+          0
+         ],
+         "vileplume|chlorophyll|": [
+          0
+         ],
+         "vileplume|effectspore|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 240,
+       "sha256": "16366fc9f850f2780c04c7a6837e211cba898e19c33fc4218a763e0e65fe9e69",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "umbreon|innerfocus|": [
+          0
+         ],
+         "umbreon|synchronize|": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "o06",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "b38101de30d49bac6b8337f270037a047da5a2233056c205ab4c97a37d06d5dd",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 34,
+       "sha256": "05c8c934d2a06c629ad01a9fcd0a5f93c7ef3f1a23a5164ae15afcddfb0c6781",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "venusaur|chlorophyll|": [
+          0,
+          0
+         ],
+         "venusaur|overgrow|": [
+          0,
+          0
+         ],
+         "eelektross|levitate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 49,
+       "sha256": "05c8c934d2a06c629ad01a9fcd0a5f93c7ef3f1a23a5164ae15afcddfb0c6781",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "venusaur|chlorophyll|": [
+          0,
+          0
+         ],
+         "venusaur|overgrow|": [
+          0,
+          0
+         ],
+         "eelektross|levitate|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 63,
+       "sha256": "05c8c934d2a06c629ad01a9fcd0a5f93c7ef3f1a23a5164ae15afcddfb0c6781",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 67,
+       "sha256": "382f60dfb9a0e4d99c1e5af57bd01cad93760dd0b54d6e22ed303cd7abbf6d5e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "venusaurmega|thickfat|venusaurite": [
+          0,
+          0
+         ],
+         "garganacl|clearbody|": [
+          0,
+          0
+         ],
+         "garganacl|purifyingsalt|": [
+          0,
+          0
+         ],
+         "garganacl|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 81,
+       "sha256": "382f60dfb9a0e4d99c1e5af57bd01cad93760dd0b54d6e22ed303cd7abbf6d5e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "venusaurmega|thickfat|venusaurite": [
+          0,
+          0
+         ],
+         "garganacl|clearbody|": [
+          0,
+          0
+         ],
+         "garganacl|purifyingsalt|": [
+          0,
+          0
+         ],
+         "garganacl|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 107,
+       "sha256": "382f60dfb9a0e4d99c1e5af57bd01cad93760dd0b54d6e22ed303cd7abbf6d5e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "venusaurmega|thickfat|venusaurite": [
+          0,
+          0
+         ],
+         "garganacl|clearbody|": [
+          0,
+          0
+         ],
+         "garganacl|purifyingsalt|": [
+          0,
+          0
+         ],
+         "garganacl|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 123,
+       "sha256": "382f60dfb9a0e4d99c1e5af57bd01cad93760dd0b54d6e22ed303cd7abbf6d5e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "venusaurmega|thickfat|venusaurite": [
+          0,
+          0
+         ],
+         "garganacl|clearbody|": [
+          0,
+          0
+         ],
+         "garganacl|purifyingsalt|": [
+          0,
+          0
+         ],
+         "garganacl|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 141,
+       "sha256": "382f60dfb9a0e4d99c1e5af57bd01cad93760dd0b54d6e22ed303cd7abbf6d5e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "venusaurmega|thickfat|venusaurite": [
+          0,
+          0
+         ],
+         "garganacl|clearbody|": [
+          0,
+          0
+         ],
+         "garganacl|purifyingsalt|": [
+          0,
+          0
+         ],
+         "garganacl|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 160,
+       "sha256": "382f60dfb9a0e4d99c1e5af57bd01cad93760dd0b54d6e22ed303cd7abbf6d5e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 165,
+       "sha256": "e8c6e6246c081ee3adcb24a40fa3eea2b326c2f8fbfd90fe58a5162c90c246c1",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "tyranitar|sandstream|": [
+          0
+         ],
+         "tyranitar|unnerve|": [
+          0
+         ],
+         "venusaurmega|thickfat|venusaurite": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 188,
+       "sha256": "e8c6e6246c081ee3adcb24a40fa3eea2b326c2f8fbfd90fe58a5162c90c246c1",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "tyranitar|sandstream|": [
+          0
+         ],
+         "tyranitar|unnerve|": [
+          0
+         ],
+         "venusaurmega|thickfat|venusaurite": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 207,
+       "sha256": "e8c6e6246c081ee3adcb24a40fa3eea2b326c2f8fbfd90fe58a5162c90c246c1",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyranitar|sandstream|": [
+          0,
+          0
+         ],
+         "tyranitar|unnerve|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 218,
+       "sha256": "e8c6e6246c081ee3adcb24a40fa3eea2b326c2f8fbfd90fe58a5162c90c246c1",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyranitar|sandstream|": [
+          0,
+          0
+         ],
+         "tyranitar|unnerve|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 229,
+       "sha256": "e8c6e6246c081ee3adcb24a40fa3eea2b326c2f8fbfd90fe58a5162c90c246c1",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tyranitar|sandstream|": [
+          0,
+          0
+         ],
+         "tyranitar|unnerve|": [
+          0,
+          0
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "937752fcaa300e66aa286c702c776ec43c1b2cbcbfe62ad74c752dac22c37389",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 34,
+       "sha256": "f31b02dddf092e61afd15edf321cc34b4c496be08a9ef6297857d017d42a2674",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "aurorus|refrigerate|": [
+          0,
+          0
+         ],
+         "aurorus|snowwarning|": [
+          0,
+          0
+         ],
+         "aggron|heavymetal|": [
+          0,
+          0
+         ],
+         "aggron|rockhead|": [
+          0,
+          0
+         ],
+         "aggron|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 49,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0
+         ],
+         "aggronmega|filter|aggronite": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 63,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 67,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0
+         ],
+         "aurorus|refrigerate|": [
+          0
+         ],
+         "aurorus|snowwarning|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 81,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ],
+         "aurorus|refrigerate|": [
+          0,
+          0
+         ],
+         "aurorus|snowwarning|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 107,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0
+         ],
+         "aurorus|refrigerate|": [
+          0
+         ],
+         "aurorus|snowwarning|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 123,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "aurorus|refrigerate|": [
+          0,
+          0
+         ],
+         "aurorus|snowwarning|": [
+          0,
+          0
+         ],
+         "aggronmega|filter|aggronite": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 141,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "aurorus|refrigerate|": [
+          0
+         ],
+         "aurorus|snowwarning|": [
+          0
+         ],
+         "aggronmega|filter|aggronite": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 160,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 165,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "aurorus|refrigerate|": [
+          0,
+          0
+         ],
+         "aurorus|snowwarning|": [
+          0,
+          0
+         ],
+         "aggronmega|filter|aggronite": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 188,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "aurorus|refrigerate|": [
+          0
+         ],
+         "aurorus|snowwarning|": [
+          0
+         ],
+         "aggronmega|filter|aggronite": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 207,
+       "sha256": "5ae3f77184f0c08a7929d20bc63300a5b3c87283a1e279a61a2cb15fdc4eb7b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "aurorus|refrigerate|": [
+          0
+         ],
+         "aurorus|snowwarning|": [
+          0
+         ],
+         "aggronmega|filter|aggronite": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 218,
+       "sha256": "febebc9091a931a0d6308c81bd19b6bb9fd22656f48b047e56ba4dafe6202068",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "aurorus|refrigerate|": [
+          0
+         ],
+         "aurorus|snowwarning|": [
+          0
+         ],
+         "scizor|lightmetal|": [
+          0
+         ],
+         "scizor|swarm|": [
+          0
+         ],
+         "scizor|technician|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 229,
+       "sha256": "febebc9091a931a0d6308c81bd19b6bb9fd22656f48b047e56ba4dafe6202068",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0
+         ],
+         "aggronmega|filter|aggronite": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "o07",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "136b6d4581d16e32a0b8b85fca7744c8d915ca3e0a2065174d96597cc849f310",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 36,
+       "sha256": "654539b5c72bfd1ab61cf515c082cb347cbb5c03488a4a306bf2ae51d8ec99be",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "absol|justified|": [
+          0,
+          0
+         ],
+         "absol|pressure|": [
+          0,
+          0
+         ],
+         "absol|superluck|": [
+          0,
+          0
+         ],
+         "staraptor|intimidate|": [
+          0,
+          0
+         ],
+         "staraptor|reckless|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 50,
+       "sha256": "654539b5c72bfd1ab61cf515c082cb347cbb5c03488a4a306bf2ae51d8ec99be",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "absol|justified|": [
+          0,
+          0
+         ],
+         "absol|pressure|": [
+          0,
+          0
+         ],
+         "absol|superluck|": [
+          0,
+          0
+         ],
+         "staraptor|intimidate|": [
+          0,
+          0
+         ],
+         "staraptor|reckless|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 67,
+       "sha256": "654539b5c72bfd1ab61cf515c082cb347cbb5c03488a4a306bf2ae51d8ec99be",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "absol|justified|": [
+          0,
+          0
+         ],
+         "absol|pressure|": [
+          0,
+          0
+         ],
+         "absol|superluck|": [
+          0,
+          0
+         ],
+         "staraptormega|contrary|staraptite": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 82,
+       "sha256": "654539b5c72bfd1ab61cf515c082cb347cbb5c03488a4a306bf2ae51d8ec99be",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 86,
+       "sha256": "2e7f5b2bbe4d1c6eb651f0671f7b9cd83941bf28b8199b44d22ac46c82949f96",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "staraptormega|contrary|staraptite": [
+          0,
+          0
+         ],
+         "overqwil|intimidate|": [
+          0,
+          0
+         ],
+         "overqwil|poisonpoint|": [
+          0,
+          0
+         ],
+         "overqwil|swiftswim|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 99,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "emboar|blaze|": [
+          0
+         ],
+         "emboar|reckless|": [
+          0
+         ],
+         "staraptormega|contrary|staraptite": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 114,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "emboar|blaze|": [
+          0,
+          0
+         ],
+         "emboar|reckless|": [
+          0,
+          0
+         ],
+         "overqwil|intimidate|": [
+          0,
+          0
+         ],
+         "overqwil|poisonpoint|": [
+          0,
+          0
+         ],
+         "overqwil|swiftswim|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 127,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "emboar|blaze|": [
+          0
+         ],
+         "emboar|reckless|": [
+          0
+         ],
+         "overqwil|intimidate|": [
+          0
+         ],
+         "overqwil|poisonpoint|": [
+          0
+         ],
+         "overqwil|swiftswim|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 141,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "emboar|blaze|": [
+          0,
+          0
+         ],
+         "emboar|reckless|": [
+          0,
+          0
+         ],
+         "overqwil|intimidate|": [
+          0,
+          0
+         ],
+         "overqwil|poisonpoint|": [
+          0,
+          0
+         ],
+         "overqwil|swiftswim|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 155,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 160,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "emboar|blaze|": [
+          0,
+          0
+         ],
+         "emboar|reckless|": [
+          0,
+          0
+         ],
+         "overqwil|intimidate|": [
+          0,
+          0
+         ],
+         "overqwil|poisonpoint|": [
+          0,
+          0
+         ],
+         "overqwil|swiftswim|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 175,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 179,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "emboar|blaze|": [
+          0,
+          0
+         ],
+         "emboar|reckless|": [
+          0,
+          0
+         ],
+         "overqwil|intimidate|": [
+          0,
+          0
+         ],
+         "overqwil|poisonpoint|": [
+          0,
+          0
+         ],
+         "overqwil|swiftswim|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 196,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "emboar|blaze|": [
+          0
+         ],
+         "emboar|reckless|": [
+          0
+         ],
+         "overqwil|intimidate|": [
+          0
+         ],
+         "overqwil|poisonpoint|": [
+          0
+         ],
+         "overqwil|swiftswim|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 207,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "emboar|blaze|": [
+          0
+         ],
+         "emboar|reckless|": [
+          0
+         ],
+         "overqwil|intimidate|": [
+          0
+         ],
+         "overqwil|poisonpoint|": [
+          0
+         ],
+         "overqwil|swiftswim|": [
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 221,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": null
+      },
+      {
+       "line": 225,
+       "sha256": "ce9a241c5cab5b38c0480c4cf39d92448b36c9e2df90b2fac3cb51967c1f401e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "emboar|blaze|": [
+          0
+         ],
+         "emboar|reckless|": [
+          0
+         ],
+         "staraptormega|contrary|staraptite": [
+          0
+         ]
+        }
+       }
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 23,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 36,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "heracross|guts|": [
+          0,
+          0
+         ],
+         "heracross|moxie|": [
+          0,
+          0
+         ],
+         "heracross|swarm|": [
+          0,
+          0
+         ],
+         "gholdengo|goodasgold|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 50,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "heracross|guts|": [
+          0,
+          0
+         ],
+         "heracross|moxie|": [
+          0,
+          0
+         ],
+         "heracross|swarm|": [
+          0,
+          0
+         ],
+         "gholdengo|goodasgold|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 67,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "heracross|guts|": [
+          0,
+          0
+         ],
+         "heracross|moxie|": [
+          0,
+          0
+         ],
+         "heracross|swarm|": [
+          0,
+          0
+         ],
+         "gholdengo|goodasgold|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 82,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 86,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gyarados|intimidate|": [
+          0,
+          0
+         ],
+         "gyarados|moxie|": [
+          0,
+          0
+         ],
+         "heracross|guts|": [
+          0,
+          0
+         ],
+         "heracross|moxie|": [
+          0,
+          0
+         ],
+         "heracross|swarm|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 99,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gyarados|intimidate|": [
+          0,
+          0
+         ],
+         "gyarados|moxie|": [
+          0,
+          0
+         ],
+         "heracross|guts|": [
+          0,
+          0
+         ],
+         "heracross|moxie|": [
+          0,
+          0
+         ],
+         "heracross|swarm|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 114,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gyarados|intimidate|": [
+          0,
+          0
+         ],
+         "gyarados|moxie|": [
+          0,
+          0
+         ],
+         "heracross|guts|": [
+          0,
+          0
+         ],
+         "heracross|moxie|": [
+          0,
+          0
+         ],
+         "heracross|swarm|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 127,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gyarados|intimidate|": [
+          0,
+          0
+         ],
+         "gyarados|moxie|": [
+          0,
+          0
+         ],
+         "gholdengo|goodasgold|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 141,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gyarados|intimidate|": [
+          0,
+          0
+         ],
+         "gyarados|moxie|": [
+          0,
+          0
+         ],
+         "gholdengo|goodasgold|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 155,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 160,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "morpeko|hungerswitch|": [
+          0,
+          0
+         ],
+         "heracross|guts|": [
+          0,
+          0
+         ],
+         "heracross|moxie|": [
+          0,
+          0
+         ],
+         "heracross|swarm|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 175,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 179,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "morpeko|hungerswitch|": [
+          0,
+          0
+         ],
+         "gholdengo|goodasgold|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 196,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gholdengo|goodasgold|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 207,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gholdengo|goodasgold|": [
+          0,
+          0
+         ]
+        }
+       }
+      },
+      {
+       "line": 221,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": null
+      },
+      {
+       "line": 225,
+       "sha256": "ecbc6c6d6a55bdf2e8c09b95a3c04e8d2825e360c2e122505d549e19f0d06b49",
+       "refusal": "evidence_has_no_support",
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "gholdengo|goodasgold|": [
+          0,
+          0
+         ]
+        }
+       }
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

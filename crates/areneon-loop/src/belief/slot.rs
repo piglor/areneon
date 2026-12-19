@@ -1,6 +1,6 @@
 //! One slot's evidence and the forme-and-item weights it leaves (`slotEvidence` of `evidence.ts` and `slotWork` of
-//! `belief.ts`), for a channel with no engine-sent sheet and no damage or speed evidence (the own request's trapping flags are an optional input): the closed
-//! regime the native path serves.
+//! `belief.ts`), for a channel with no damage or speed evidence: the own request's trapping flags and the opponent's
+//! engine-sent team sheet (the open regime) are optional inputs.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -8,9 +8,10 @@ use num_bigint::BigInt;
 use num_traits::Zero;
 
 use super::fields::{
-    Dist, Floor, ability_dist, item_dist, only, restrict, spread_dist, uniform_dist, weight_of,
+    Dist, Floor, ability_dist, item_dist, nature_spreads, only, restrict, spread_dist,
+    uniform_dist, weight_of,
 };
-use super::moves::{MoveModel, move_model};
+use super::moves::{MoveFit, MoveModel, move_model};
 use super::prior::{Forme, Species};
 use super::ratio::Ratio;
 use super::vocab::{BeliefVocabulary, RosterEntry};
@@ -67,6 +68,22 @@ pub struct SlotEvidence {
     pub transformed: bool,
     pub mega: bool,
     pub mega_stone: Option<String>,
+    /// The level the Pokemon is shown at (the sheet's must agree).
+    pub level: Option<i64>,
+    /// The gender it is shown with (the sheet's must agree).
+    pub gender: Option<String>,
+}
+
+/// One Pokemon of the engine-sent team sheet as the belief reads it (`PublicSheetMon`): the team as built.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SheetEntry {
+    pub species: String,
+    pub item: Option<String>,
+    pub ability: String,
+    pub moves: Vec<String>,
+    pub nature: Option<String>,
+    pub gender: Option<String>,
+    pub level: i64,
 }
 
 /// What a slot's work reads of the vocabulary and the config.
@@ -172,6 +189,76 @@ fn consistent_formes<'s>(
     Ok(kept)
 }
 
+/// The formes the engine-sent sheet leaves possible. The sheet is the team as built: a Pokemon that holds the stone of one of the
+/// species' Mega formes is that Mega forme before the Evolution (the sheet shows the preview species with the stone), any other
+/// item means a forme that is not a Mega (the one the sheet names, else the preview species' own).
+fn sheet_formes<'s>(
+    species: &Species,
+    formes: &[&'s Forme],
+    sheet: &SheetEntry,
+    ctx: &Context<'_>,
+) -> Result<Vec<&'s Forme>, BeliefError> {
+    let mut holders = Vec::new();
+    let mut plain = Vec::new();
+    for &f in formes {
+        let entry = ctx.entry(&f.id)?;
+        if is_mega(species, f, entry) {
+            if entry.required_item.is_some() && entry.required_item == sheet.item {
+                holders.push(f);
+            }
+        } else {
+            plain.push(f);
+        }
+    }
+    if !holders.is_empty() {
+        return Ok(holders);
+    }
+    let named: Vec<&Forme> = plain
+        .iter()
+        .copied()
+        .filter(|f| f.id == sheet.species)
+        .collect();
+    if !named.is_empty() {
+        return Ok(named);
+    }
+    Ok(plain.into_iter().filter(|f| f.id == species.id).collect())
+}
+
+/// The reveals of the battle must agree with the sheet: a consumed item is no reveal. An ability that differs from the sheet's is no
+/// reveal either (see [`changed_ability`]).
+fn check_sheet(
+    ev: &SlotEvidence,
+    sheet: &SheetEntry,
+    known: Option<&BTreeSet<String>>,
+    placeable: &[String],
+) -> Result<(), BeliefError> {
+    let disagrees = ev
+        .item
+        .as_ref()
+        .is_some_and(|i| Some(i) != sheet.item.as_ref())
+        || ev
+            .mega_stone
+            .as_ref()
+            .is_some_and(|s| Some(s) != sheet.item.as_ref())
+        || matches!((&ev.gender, &sheet.gender), (Some(a), Some(b)) if a != b)
+        || ev.level.is_some_and(|l| l != sheet.level)
+        || ev.moves.iter().any(|m| {
+            !sheet.moves.contains(m)
+                && (placeable.contains(m) || known.is_some_and(|k| k.contains(m)))
+        });
+    if disagrees {
+        Err(BeliefError::EvidenceHasNoSupport)
+    } else {
+        Ok(())
+    }
+}
+
+/// Whether the ability the Pokemon shows is another than the one the sheet says it was built with, before any Mega Evolution: an
+/// effect of the battle changed it, which is no contradiction and no evidence of the set (the built ability stays the sheet's).
+fn changed_ability(ev: &SlotEvidence, sheet: Option<&SheetEntry>, evolved: bool) -> bool {
+    sheet.is_some_and(|s| !evolved && ev.ability.as_ref().is_some_and(|a| *a != s.ability))
+}
+
 fn ratio(num: &BigInt, den: &BigInt) -> Result<Ratio, BeliefError> {
     Ratio::new(num.clone(), den.clone()).ok_or(BeliefError::EmptyDistribution)
 }
@@ -193,13 +280,16 @@ struct Listed<'f> {
     verdict: Verdict,
     /// The share of the listed abilities' mass the own request's trapping flags leave.
     share: Ratio,
+    /// The ability the engine-sent sheet says the forme was built with (not yet Evolved), else `None`.
+    built: Option<String>,
 }
 
 /// The forme-and-item weights of one slot, after the ability, item and move evidence.
 ///
 /// `known` is the set of moves the vocabulary knows when an identity-hiding member may sit in the slot (the mixture), else
 /// `None`. `trap` is the abilities the own request's trapping flags exclude for the slot (`None` when none): they get weight 0
-/// and a forme's weight is scaled by the share left.
+/// and a forme's weight is scaled by the share left. `sheet` is the slot's entry of the engine-sent team sheet (the open
+/// regime): the item, ability, nature and exact move set are then facts.
 ///
 /// # Errors
 /// The evidence leaves no forme with a positive weight, or the prior or vocabulary lacks a forme of the slot.
@@ -210,10 +300,35 @@ pub fn slot_work(
     ctx: &Context<'_>,
     known: Option<&BTreeSet<String>>,
     trap: Option<&BTreeSet<String>>,
+    sheet: Option<&SheetEntry>,
 ) -> Result<Vec<FormeWork>, BeliefError> {
     let mega_of =
         |f: &Forme| -> Result<bool, BeliefError> { Ok(is_mega(species, f, ctx.entry(&f.id)?)) };
-    let formes = consistent_formes(species, ev, ctx)?;
+    // An ability that differs from the sheet's is the battle's change, not the set's: it is no evidence and the own request's
+    // trapping flags (which read the ability in force) say nothing of the built one.
+    let mut evolved_now = ev.mega;
+    if !evolved_now && let Some(shown) = &ev.shown {
+        for f in &species.formes {
+            if f.id == *shown && mega_of(f)? {
+                evolved_now = true;
+            }
+        }
+    }
+    let changed = changed_ability(ev, sheet, evolved_now);
+    let changed_ev;
+    let (ev, trap) = if changed {
+        changed_ev = SlotEvidence {
+            ability: None,
+            ..ev.clone()
+        };
+        (&changed_ev, None)
+    } else {
+        (ev, trap)
+    };
+    let mut formes = consistent_formes(species, ev, ctx)?;
+    if let Some(sheet) = sheet {
+        formes = sheet_formes(species, &formes, sheet, ctx)?;
+    }
     if formes.is_empty() {
         return Err(BeliefError::EvidenceHasNoSupport);
     }
@@ -253,6 +368,9 @@ pub fn slot_work(
         .filter(|m| pools.values().any(|pool| pool.contains(m.as_str())))
         .cloned()
         .collect();
+    if let Some(sheet) = sheet {
+        check_sheet(ev, sheet, known, &placeable)?;
+    }
     // Under a possible disguise a real move that no consistent forme can hold belongs to another member.
     if let Some(known) = known
         && ev
@@ -313,12 +431,18 @@ pub fn slot_work(
             Some(a) if weight_of(&dist, a) > BigInt::zero() => Verdict::Fixed,
             Some(_) => Verdict::Excluded,
         };
+        // The sheet's ability is the one the Pokemon was built with: before the Evolution it is the (holder) list's, a hard fact.
+        let built = match sheet {
+            Some(s) if !evolved => Some(s.ability.clone()),
+            _ => None,
+        };
         abilities_of.push(Listed {
             f,
             mega,
             dist,
             verdict,
             share,
+            built,
         });
     }
     let usable =
@@ -328,6 +452,32 @@ pub fn slot_work(
         .as_ref()
         .is_some_and(|i| ctx.items.contains(i.as_str()));
 
+    // With a sheet the move set is known; the count's prior is a factor of each forme's weight. When any forme's prior is silent on
+    // the sheet's count that factor is not comparable between formes (a silent one would outweigh the others), so it is left out
+    // of all of them.
+    let mut exact: Option<BTreeMap<&str, MoveFit>> = None;
+    if let Some(sheet) = sheet {
+        let size = sheet.moves.iter().collect::<BTreeSet<_>>().len();
+        let mut found = BTreeMap::new();
+        for a in &abilities_of {
+            let pool = pools
+                .get(a.f.id.as_str())
+                .ok_or(BeliefError::FormeNotInPrior)?;
+            if sheet.moves.iter().all(|m| pool.contains(m.as_str())) {
+                let pool_list: Vec<String> = pool.iter().map(|m| (*m).to_owned()).collect();
+                if let Some(fit) =
+                    move_model(&a.f.moves, &pool_list, &sheet.moves, Some(size), ctx.floor)
+                {
+                    found.insert(a.f.id.as_str(), fit);
+                }
+            }
+        }
+        exact = Some(found);
+    }
+    let uniform_count = exact
+        .as_ref()
+        .is_some_and(|found| found.values().any(|fit| !fit.count_listed));
+
     let mut work: Vec<FormeWork> = Vec::new();
     for Listed {
         f,
@@ -335,6 +485,7 @@ pub fn slot_work(
         dist,
         verdict,
         share: trapped_share,
+        built,
     } in abilities_of
     {
         let entry = ctx.entry(&f.id)?;
@@ -344,23 +495,47 @@ pub fn slot_work(
         if dist.total.is_zero() {
             continue;
         }
-        if placeable.iter().any(|m| !pool.contains(m.as_str())) {
+        let moves_fit = match sheet {
+            Some(sheet) => sheet.moves.iter().all(|m| pool.contains(m.as_str())),
+            None => placeable.iter().all(|m| pool.contains(m.as_str())),
+        };
+        if !moves_fit {
             continue;
         }
-        if usable && verdict == Verdict::Excluded {
+        let skipped = match &built {
+            Some(b) => weight_of(&dist, b).is_zero(),
+            None => usable && verdict == Verdict::Excluded,
+        };
+        if skipped {
             continue;
         }
-        let pool_list: Vec<String> = pool.iter().map(|m| (*m).to_owned()).collect();
-        let Some(found) = move_model(&f.moves, &pool_list, &placeable, None, ctx.floor) else {
+        // The sheet lists exactly the set's moves; otherwise the revealed ones are in it.
+        let found = if let Some(found) = &exact {
+            found.get(f.id.as_str()).cloned()
+        } else {
+            let pool_list: Vec<String> = pool.iter().map(|m| (*m).to_owned()).collect();
+            move_model(&f.moves, &pool_list, &placeable, None, ctx.floor)
+        };
+        let Some(found) = found else {
             continue;
+        };
+        let likelihood = if uniform_count {
+            found
+                .likelihood
+                .div(&found.count_mass)
+                .ok_or(BeliefError::EmptyDistribution)?
+        } else {
+            found.likelihood.clone()
         };
 
-        // The ability the forme is in the revealed state of: a point mass when the evidence fixes it.
-        let claim = if usable && verdict == Verdict::Fixed {
-            ev.ability.clone()
-        } else {
-            None
-        };
+        // The ability the forme is in the revealed (or built) state of: a point mass when the evidence fixes it.
+        let claim = built.clone().or_else(|| {
+            if usable && verdict == Verdict::Fixed {
+                ev.ability.clone()
+            } else {
+                None
+            }
+        });
         let ability_likelihood = match &claim {
             Some(c) => ratio(&weight_of(&dist, c), &dist.total)?,
             None => Ratio::one(),
@@ -384,7 +559,11 @@ pub fn slot_work(
         }
         let mut items = BTreeMap::new();
         for o in &full.options {
-            if item_usable && o.id != ev.item {
+            let skip = match sheet {
+                Some(sheet) => o.id != sheet.item,
+                None => item_usable && o.id != ev.item,
+            };
+            if skip {
                 continue;
             }
             items.insert(o.id.clone(), ratio(&o.weight, &full.total)?);
@@ -392,17 +571,34 @@ pub fn slot_work(
         if items.is_empty() {
             continue;
         }
-        let spreads = spread_dist(
+        // The sheet's nature is a hard fact (the engine sends the nature, not the Stat Points): the named spreads of the other
+        // natures go, and the forme's weight carries the share left.
+        let listed = spread_dist(
             &f.spreads.entries,
             f.spreads.residual,
             ctx.floor_of(f.spreads.denominator),
         );
+        let (spreads, nature_share) = match sheet.and_then(|s| s.nature.as_deref()) {
+            None => (listed, Ratio::one()),
+            Some(nature) => {
+                let (dist, share) = nature_spreads(
+                    &listed,
+                    nature,
+                    ctx.vocabulary.natures.as_ref().map_or(1, Vec::len),
+                );
+                if dist.total.is_zero() {
+                    continue;
+                }
+                (dist, share)
+            }
+        };
         let share = Ratio::new(BigInt::from(f.weight), BigInt::from(species.denominator))
             .ok_or(BeliefError::EmptyDistribution)?;
         let weight = share
             .mul(&ability_likelihood)
             .mul(&trapped_share)
-            .mul(&found.likelihood);
+            .mul(&likelihood)
+            .mul(&nature_share);
         work.push(FormeWork {
             id: f.id.clone(),
             mega,
@@ -512,7 +708,14 @@ mod tests {
 
     fn work(ev: &SlotEvidence) -> Result<Vec<FormeWork>, BeliefError> {
         let vocabulary = vocabulary();
-        slot_work(&species(), ev, &Context::new(&vocabulary, 0), None, None)
+        slot_work(
+            &species(),
+            ev,
+            &Context::new(&vocabulary, 0),
+            None,
+            None,
+            None,
+        )
     }
 
     fn seen(shown: &str) -> SlotEvidence {
@@ -566,6 +769,7 @@ mod tests {
             &Context::new(&vocabulary, 0),
             None,
             None,
+            None,
         );
         assert_eq!(result.unwrap_err(), BeliefError::FormeNotInPrior);
     }
@@ -579,14 +783,14 @@ mod tests {
             ..seen("alpha")
         };
         // Without a possible disguise the move adds nothing (Struggle, a copied move).
-        assert!(slot_work(&species(), &ev, &ctx, None, None).is_ok());
+        assert!(slot_work(&species(), &ev, &ctx, None, None, None).is_ok());
         let known: BTreeSet<String> = ["m1", "elsewhere"].map(str::to_owned).into();
         assert_eq!(
-            slot_work(&species(), &ev, &ctx, Some(&known), None).unwrap_err(),
+            slot_work(&species(), &ev, &ctx, Some(&known), None, None).unwrap_err(),
             BeliefError::EvidenceHasNoSupport
         );
         let known: BTreeSet<String> = ["m1"].map(str::to_owned).into();
-        assert!(slot_work(&species(), &ev, &ctx, Some(&known), None).is_ok());
+        assert!(slot_work(&species(), &ev, &ctx, Some(&known), None, None).is_ok());
     }
 
     #[test]
@@ -604,6 +808,7 @@ mod tests {
             &lone,
             &SlotEvidence::default(),
             &Context::new(&vocabulary, 0),
+            None,
             None,
             None,
         );
@@ -693,6 +898,7 @@ mod tests {
             &Context::new(&vocabulary, 0),
             None,
             Some(&excluded),
+            None,
         )
     }
 
