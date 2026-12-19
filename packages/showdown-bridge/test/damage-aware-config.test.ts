@@ -16,12 +16,16 @@ import { beliefConfigHash, readBeliefConfig } from "../src/belief-config.ts";
 import { goldenTeamVocabulary } from "../src/golden.ts";
 import { sha256Hex } from "../src/rules.ts";
 import { readUsagePrior, usagePriorHash } from "../src/usage-prior.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 
 const vocabulary = goldenTeamVocabulary();
 const config = loadDamageAwareConfig("v1", vocabulary);
-const sample = (kind: string, name: string, contract = "damage-aware-config"): unknown =>
-  JSON.parse(readFileSync(join(SAMPLES_DIR, "v1", contract, kind, `${name}.json`), "utf8"));
+// The samples are frozen at the sample engine's format: each is read for the active format, except the one that names another.
+const sample = (kind: string, name: string, contract = "damage-aware-config"): unknown => {
+  const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1", contract, kind, `${name}.json`), "utf8")) as { format_id?: unknown };
+  return name === "other-format" || typeof raw.format_id !== "string" ? raw : activeFormatSample(raw);
+};
 const OPPONENT_MODEL_DIR = join(DAMAGE_AWARE_CONFIG_DIR, "..", "opponent-model", vocabulary.format_id);
 const edited = (change: (copy: DamageAwareConfig) => void): DamageAwareConfig => {
   const copy = structuredClone(config);
@@ -118,7 +122,9 @@ describe("the v2 record (the belief)", () => {
   const read = (value: unknown) => readDamageAwareConfigV2(value, vocabulary);
 
   it("equals the corpus sample, shares v1's weights and names the committed prior and belief config by their hashes", () => {
-    expect(second).toEqual(sample("valid", "v2", "damage-aware-config-2"));
+    // The sample is frozen at the sample engine: it names that engine's prior, the committed record names the active one's (checked below).
+    const framed = sample("valid", "v2", "damage-aware-config-2") as { assumed_set: { prior_hash: string } };
+    expect({ ...second, assumed_set: { ...second.assumed_set, prior_hash: framed.assumed_set.prior_hash } }).toEqual(framed);
     expect(second.assumed_set.worlds).toBe(8);
     expect({ hp_rounding: second.hp_rounding, scoring: second.scoring, epsilon_ppm: second.epsilon_ppm }).toEqual({ hp_rounding: config.hp_rounding, scoring: config.scoring, epsilon_ppm: config.epsilon_ppm });
     const prior = readUsagePrior(JSON.parse(readFileSync(join(OPPONENT_MODEL_DIR, "generator-matched.uniform-v1.a2eddd7d.json"), "utf8")), vocabulary);
