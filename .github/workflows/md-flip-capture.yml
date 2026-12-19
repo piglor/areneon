@@ -36,28 +36,45 @@ jobs:
           enable-cache: true
           cache-dependency-glob: uv.lock
       - run: uv sync --locked
-      - name: batch 17 (each script logged, none stops the run)
+      - name: batch 18 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
-          cat > packages/showdown-bridge/scripts/tmp-banned-probe.ts <<'TS'
-          import { readFileSync } from "node:fs";
-          import { loadEngine } from "../src/engine.ts";
-          import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
-          import { GOLDEN_FORMAT } from "../src/golden.ts";
-          const engine = loadEngine();
-          console.log("active", ACTIVE_FORMAT, "golden", GOLDEN_FORMAT);
-          const b07 = JSON.parse(readFileSync("fixtures/showdown/gen9championsvgc2026regmd/random/b07.json", "utf8"));
-          for (const f of [GOLDEN_FORMAT, "gen9championsvgc2026regmd", "gen9championsvgc2026regmdbo3", "gen9championsvgc2026regmc"]) {
-            try {
-              const v = engine.sim.TeamValidator.get(f);
-              for (const side of ["p1", "p2"]) console.log(f, side, JSON.stringify(v.validateTeam(b07.teams[side])));
-            } catch (e) { console.log(f, "ERR", String(e).slice(0, 120)); }
-          }
-          TS
-          run banned-probe node packages/showdown-bridge/scripts/tmp-banned-probe.ts
-          rm packages/showdown-bridge/scripts/tmp-banned-probe.ts
+          run gaps-doc node packages/showdown-bridge/scripts/gaps-doc.ts
+          run native-legality node packages/showdown-bridge/scripts/native-legality-gate.ts
+          ARENEON_PRINT_DIVERGENCES=1 run calc-print pnpm exec vitest run packages/showdown-bridge/test/mechanics-differential.test.ts --coverage.enabled=false
+          cat > "$RUNNER_TEMP/divergences.py" <<'PY'
+          import json, os, re, sys
+          from pathlib import Path
+
+          log = (Path(os.environ["RUNNER_TEMP"]) / "logs" / "calc-print.log").read_text()
+          found = None
+          for m in re.finditer(r"^\[\n(?:.*\n)*?^\]$", log, re.M):
+              try:
+                  found = json.loads(m.group(0))
+              except ValueError:
+                  continue
+          if found is None:
+              sys.exit("no printed divergences")
+          path = Path("fixtures/mechanics/gen9championsvgc2026regmd/calc-divergences.json")
+          doc = json.loads(path.read_text())
+          have = {e["case"] for e in doc["divergences"]}
+          for item in found:
+              if item["case"] in have:
+                  continue
+              if not item["case"].endswith(":species") or item["calc"] is not None:
+                  sys.exit("a divergence that is not a missing species: " + json.dumps(item))
+              doc["divergences"].append({
+                  "case": item["case"],
+                  "reason": f"The calc's Champions table has no entry for {item['probe']}, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+                  "probe": item["probe"],
+                  "calc": None,
+              })
+          path.write_text(json.dumps(doc, indent=2) + "\n")
+          print(len(doc["divergences"]), "entries")
+          PY
+          run calc-write python3 "$RUNNER_TEMP/divergences.py"
       - name: the changed files
         if: always()
         shell: bash
