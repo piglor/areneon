@@ -44,7 +44,7 @@ describe("routePlan with the sheet screen", () => {
   const one = (data: SheetRouteData | undefined, actors: [string, string], extra: string[]) => routePlan({ games: [game(0, [0, 1], actors)], standing: standing(extra), teams, forms: FORMS, pool_hash: "9".repeat(64), ...(data === undefined ? {} : { sheet: data }) }).routes[0];
 
   const SYNTHETIC: SheetRouteData = {
-    prior: { species: [] },
+    prior: { species: [] } as unknown as SheetRouteData["prior"],
     vocabulary: { roster: teams.flat().map((s) => ({ id: s.species.toLowerCase().replace(/[^a-z0-9]/g, ""), abilities: ["telepathy"], moves: ["Imaginary"], dex_number: 0 })) } as unknown as SheetRouteData["vocabulary"],
   };
 
@@ -59,7 +59,7 @@ describe("routePlan with the sheet screen", () => {
   });
 
   it("routes a game whose opponent species the belief does not know, with the reason sheet", () => {
-    const none: SheetRouteData = { prior: { species: [] }, vocabulary: { roster: [] } as unknown as SheetRouteData["vocabulary"] };
+    const none: SheetRouteData = { prior: { species: [] } as unknown as SheetRouteData["prior"], vocabulary: { roster: [] } as unknown as SheetRouteData["vocabulary"] };
     expect(one(none, [POLICY, POLICY], [])).toEqual({ game: 0, route: "showdown", reason: "sheet", detail: "unknown_species" });
   });
 });
