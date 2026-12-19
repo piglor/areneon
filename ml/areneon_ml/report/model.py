@@ -59,6 +59,7 @@ from areneon_ml.progress.modes import match_extra, match_stem
 from areneon_ml.progress.records import (
     ProgressRecordError,
     is_open,
+    is_oracle,
     preview_variant,
     read_progress_record,
 )
@@ -265,8 +266,11 @@ class MatchFacts:
     solve: dict[str, Any] | None = None
     opponent_solve: dict[str, Any] | None = None
     #: ``open`` for a match played in the engine's open-sheet format (ADR-027 section 5a); the
-    #: closed (target) format otherwise. The two are never pooled.
+    #: closed (target) format otherwise. The two are never pooled. ``oracle`` marks the E2
+    #: diagnostic (the true opponent sheet in the block): hidden information, never a result.
     team_sheets: str = "closed"
+    #: The source of the blocks of a match with sheet counts: ``{kind, hash}``; None otherwise.
+    sheet_source: dict[str, str] | None = None
 
 
 @dataclass(frozen=True)
@@ -677,7 +681,8 @@ def _progress_facts(
                 read_sheet_counts(match["sheet"]) if "sheet" in match else None,
                 match.get("solve"),
                 match.get("opponent_solve"),
-                "open" if is_open(match) else "closed",
+                "open" if is_open(match) else "oracle" if is_oracle(match) else "closed",
+                match.get("sheet_source"),
             )
         )
     plan = record["plan"]
