@@ -350,7 +350,7 @@
         "Download"
       ],
       "occurs": [
-        "^\\|-boost\\|p[12][ab]: [^|]*\\|(atk|spa)\\|1\\|\\[from\\] ability: Download"
+        "^\\|-ability\\|p[12][ab]: [^|]*\\|Download\\|"
       ],
       "min_turns": 24
     }
