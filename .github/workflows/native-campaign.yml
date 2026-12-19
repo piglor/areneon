@@ -340,7 +340,7 @@ jobs:
                   node packages/team-dataset/scripts/differential-native-admission.ts fresh --fork-commit "$fork" --shard "$k/$S" --size "$COUNT" \
                   --pool "dataset:$DATASET_DIR" --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" ;;
               dump)
-                node packages/team-dataset/scripts/tmp-dump-battle.ts "$fork" "$DATASET_DIR" "$(command -v python3)" "$PWD/.tmp/ninjask/data" "$PWD/.tmp/ninjask/python" "shards/dump-$k.json" 5650 2> "logs/shard-$k.log" ;;
+                node packages/team-dataset/scripts/tmp-dump-battle.ts "$fork" "$DATASET_DIR" "$(command -v python3)" "$PWD/.tmp/ninjask/data" "$PWD/.tmp/ninjask/python" "shards/dump-$k.json" 29402 2> "logs/shard-$k.log" ;;
               kernel)
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/differential-kernel-admission.ts fresh --commit "$COMMIT" --shard "$k/$S" --size "$COUNT" \
