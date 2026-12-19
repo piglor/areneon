@@ -49,3 +49,9 @@ export const light: TeamLabelSet = { ...labelSet, label_set_id: "coverage-v1-lig
 
 export const drawerFor = (cfg: TeamGeneratorConfig = small(), key: string = KEY, labels: TeamLabelSet = labelSet): Drawer =>
   new Drawer({ engine, format, proposal: new Proposal(vocabulary, table, cfg), labelSet: labels, generationKey: key });
+
+/** Why a test of an M-C usage record is skipped: the frozen regulation is history at engine 27c735b6 and is not playable on the live pin. */
+export const MC_HISTORY_SKIP = "Reg M-C is frozen history at engine 27c735b6; this check needs the live pin to run it";
+
+/** The frozen Reg M-C config directory, read as bytes only (by the skipped M-C checks, so their collection does not fail). */
+export const MC_CONFIG_DIR = join(ROOT, "config/teams", "gen9championsvgc2026regmc");

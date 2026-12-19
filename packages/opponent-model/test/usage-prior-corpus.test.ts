@@ -12,13 +12,13 @@ import { join } from "node:path";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import { describe, expect, it } from "vitest";
 import { BeliefError, belief } from "../src/index.ts";
-import { games, hiding, points } from "./corpus.ts";
-import { ROOT, realVocabulary } from "./real.ts";
+import { games, hiding, points } from "./corpus-mc.ts";
+import { ROOT, realVocabulary } from "./real-mc.ts";
 
 const dir = join(ROOT, "config", "opponent-model", realVocabulary.format_id);
 const load = (file: string): UsagePrior => JSON.parse(readFileSync(join(dir, file), "utf8")) as UsagePrior;
 const first = load("usage-prior.2026-09-1630.json");
-const second = load("usage-prior.2026-09-1630.v2.a2eddd7d.json");
+const second = load("usage-prior.2026-09-1630.v2.27c735b6.json");
 
 type Point = ReturnType<typeof points>[number];
 
