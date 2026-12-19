@@ -1,11 +1,11 @@
 {
   "schema_version": 1,
-  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "format_id": "gen9championsvgc2026regmc",
-  "engine_data_hash": "7d6f94a60700a5a74f1d18b8791f3ecdbcc39558413dab5763322ea0eddfb0d2",
-  "vocabulary_hash": "1ab83a8f7bf77c22edfb7fdae5c558d70a88fa5b2f66829d6a9036e8098bd5f1",
+  "engine_data_hash": "ed2e3d2e33d816e59845a65509716090ea916070c941033892a6056a037116fc",
+  "vocabulary_hash": "65b9f2f2e77eb16b32c3d71e295d9920bfbd79f85b5b49f8a7dd606c8de8a433",
   "source_path": "data/random-battles/champions/doubles-sets.json",
-  "source_sha256": "72bba6245ffa647d2f094139c83dd727270ed7a90ad617f58a8a19bae138f4fa",
+  "source_sha256": "45e02b5ed8475c178007c28185ed1604ab8bc98b544668dff8696340b5f71590",
   "species": [
     {
       "id": "abomasnow",
@@ -31,8 +31,8 @@
         {
           "role": "Doubles Bulky Attacker",
           "moves": [
+            "auroraveil",
             "blizzard",
-            "earthpower",
             "iceshard",
             "protect",
             "woodhammer"
@@ -501,7 +501,7 @@
         {
           "role": "Choice Item user",
           "moves": [
-            "extremespeed",
+            "closecombat",
             "flareblitz",
             "headsmash",
             "rockslide"
@@ -529,20 +529,6 @@
       "id": "archaludon",
       "sets": [
         {
-          "role": "Doubles Bulky Attacker",
-          "moves": [
-            "aurasphere",
-            "breakingswipe",
-            "dracometeor",
-            "flashcannon",
-            "snarl",
-            "thunderwave"
-          ],
-          "abilities": [
-            "stamina"
-          ]
-        },
-        {
           "role": "Doubles Bulky Setup",
           "moves": [
             "aurasphere",
@@ -556,12 +542,13 @@
           ]
         },
         {
-          "role": "Doubles Wallbreaker",
+          "role": "Doubles Support",
           "moves": [
-            "aurasphere",
+            "breakingswipe",
             "dracometeor",
-            "dragonpulse",
-            "flashcannon"
+            "flashcannon",
+            "snarl",
+            "thunderwave"
           ],
           "abilities": [
             "stamina"
@@ -573,11 +560,10 @@
       "id": "ariados",
       "sets": [
         {
-          "role": "Doubles Support",
+          "role": "Doubles Bulky Attacker",
           "moves": [
-            "knockoff",
             "megahorn",
-            "protect",
+            "poisonjab",
             "ragepowder",
             "stickyweb"
           ],
@@ -588,8 +574,9 @@
         {
           "role": "Doubles Support",
           "moves": [
+            "knockoff",
             "megahorn",
-            "poisonjab",
+            "protect",
             "ragepowder",
             "stickyweb"
           ],
@@ -603,12 +590,12 @@
       "id": "armarouge",
       "sets": [
         {
-          "role": "Doubles Setup Sweeper",
+          "role": "Choice Item user",
           "moves": [
+            "armorcannon",
+            "energyball",
             "heatwave",
-            "protect",
-            "psychic",
-            "trickroom"
+            "psychic"
           ],
           "abilities": [
             "flashfire"
@@ -617,10 +604,10 @@
         {
           "role": "Doubles Wallbreaker",
           "moves": [
-            "armorcannon",
-            "energyball",
             "heatwave",
-            "psychic"
+            "protect",
+            "psychic",
+            "trickroom"
           ],
           "abilities": [
             "flashfire"
@@ -791,14 +778,12 @@
           ]
         },
         {
-          "role": "Doubles Wallbreaker",
+          "role": "Doubles Setup Sweeper",
           "moves": [
             "aquajet",
-            "icespinner",
-            "knockoff",
+            "bellydrum",
             "liquidation",
-            "playrough",
-            "superpower"
+            "playrough"
           ],
           "abilities": [
             "hugepower"
@@ -931,18 +916,6 @@
     {
       "id": "baxcalibur",
       "sets": [
-        {
-          "role": "Choice Item user",
-          "moves": [
-            "glaiverush",
-            "highhorsepower",
-            "iceshard",
-            "iciclecrash"
-          ],
-          "abilities": [
-            "thermalexchange"
-          ]
-        },
         {
           "role": "Offensive Protect",
           "moves": [
@@ -1456,18 +1429,6 @@
           ]
         },
         {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "gunkshot",
-            "highjumpkick",
-            "pyroball",
-            "uturn"
-          ],
-          "abilities": [
-            "libero"
-          ]
-        },
-        {
           "role": "Offensive Protect",
           "moves": [
             "highjumpkick",
@@ -1486,6 +1447,19 @@
       "id": "clawitzer",
       "sets": [
         {
+          "role": "Choice Item user",
+          "moves": [
+            "aurasphere",
+            "darkpulse",
+            "dragonpulse",
+            "muddywater",
+            "uturn"
+          ],
+          "abilities": [
+            "megalauncher"
+          ]
+        },
+        {
           "role": "Doubles Support",
           "moves": [
             "dragonpulse",
@@ -1498,13 +1472,13 @@
           ]
         },
         {
-          "role": "Doubles Wallbreaker",
+          "role": "Offensive Protect",
           "moves": [
             "aurasphere",
             "darkpulse",
             "dragonpulse",
             "muddywater",
-            "uturn"
+            "protect"
           ],
           "abilities": [
             "megalauncher"
@@ -1535,7 +1509,8 @@
             "fireblast",
             "icywind",
             "moonblast",
-            "protect"
+            "protect",
+            "thunderwave"
           ],
           "abilities": [
             "magicguard"
@@ -1598,6 +1573,18 @@
       "id": "conkeldurr",
       "sets": [
         {
+          "role": "Doubles Bulky Attacker",
+          "moves": [
+            "drainpunch",
+            "knockoff",
+            "machpunch",
+            "protect"
+          ],
+          "abilities": [
+            "ironfist"
+          ]
+        },
+        {
           "role": "Doubles Support",
           "moves": [
             "drainpunch",
@@ -1607,18 +1594,6 @@
           ],
           "abilities": [
             "ironfist"
-          ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "closecombat",
-            "knockoff",
-            "machpunch",
-            "protect"
-          ],
-          "abilities": [
-            "guts"
           ]
         }
       ]
@@ -1783,7 +1758,6 @@
             "bodyslam",
             "foulplay",
             "highhorsepower",
-            "quickattack",
             "uturn"
           ],
           "abilities": [
@@ -1879,18 +1853,6 @@
       "id": "dragapult",
       "sets": [
         {
-          "role": "Choice Item user",
-          "moves": [
-            "dragonclaw",
-            "dragondarts",
-            "phantomforce",
-            "uturn"
-          ],
-          "abilities": [
-            "clearbody"
-          ]
-        },
-        {
           "role": "Offensive Protect",
           "moves": [
             "dracometeor",
@@ -1920,19 +1882,6 @@
       "id": "dragonite",
       "sets": [
         {
-          "role": "Choice Item user",
-          "moves": [
-            "dragonclaw",
-            "extremespeed",
-            "firepunch",
-            "ironhead",
-            "superpower"
-          ],
-          "abilities": [
-            "innerfocus"
-          ]
-        },
-        {
           "role": "Doubles Setup Sweeper",
           "moves": [
             "dragonclaw",
@@ -1951,6 +1900,19 @@
             "firepunch",
             "ironhead",
             "tailwind"
+          ],
+          "abilities": [
+            "innerfocus"
+          ]
+        },
+        {
+          "role": "Offensive Protect",
+          "moves": [
+            "dracometeor",
+            "extremespeed",
+            "firepunch",
+            "protect",
+            "superpower"
           ],
           "abilities": [
             "innerfocus"
@@ -2003,18 +1965,6 @@
           "abilities": [
             "berserk"
           ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "dracometeor",
-            "dragonpulse",
-            "fireblast",
-            "hypervoice"
-          ],
-          "abilities": [
-            "sapsipper"
-          ]
         }
       ]
     },
@@ -2057,8 +2007,8 @@
             "closecombat",
             "electroweb",
             "flamethrower",
+            "gigadrain",
             "knockoff",
-            "muddywater",
             "thunderbolt",
             "uturn"
           ],
@@ -2132,7 +2082,7 @@
             "encore",
             "nuzzle",
             "protect",
-            "tailwind",
+            "taunt",
             "thunderbolt"
           ],
           "abilities": [
@@ -2150,7 +2100,6 @@
             "flashcannon",
             "hydropump",
             "icywind",
-            "knockoff",
             "protect",
             "yawn"
           ],
@@ -2198,19 +2147,6 @@
     {
       "id": "excadrill",
       "sets": [
-        {
-          "role": "Doubles Bulky Attacker",
-          "moves": [
-            "highhorsepower",
-            "ironhead",
-            "rapidspin",
-            "rockslide"
-          ],
-          "abilities": [
-            "moldbreaker",
-            "sandrush"
-          ]
-        },
         {
           "role": "Offensive Protect",
           "moves": [
@@ -2422,15 +2358,15 @@
       "id": "flareon",
       "sets": [
         {
-          "role": "Doubles Wallbreaker",
+          "role": "Doubles Bulky Attacker",
           "moves": [
-            "facade",
             "flareblitz",
             "protect",
-            "superpower"
+            "superpower",
+            "willowisp"
           ],
           "abilities": [
-            "guts"
+            "flashfire"
           ]
         }
       ]
@@ -2440,18 +2376,6 @@
       "sets": [
         {
           "role": "Choice Item user",
-          "moves": [
-            "dazzlinggleam",
-            "lightofruin",
-            "moonblast",
-            "trick"
-          ],
-          "abilities": [
-            "flowerveil"
-          ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
           "moves": [
             "dazzlinggleam",
             "lightofruin",
@@ -2526,18 +2450,6 @@
     {
       "id": "forretress",
       "sets": [
-        {
-          "role": "Choice Item user",
-          "moves": [
-            "bodypress",
-            "explosion",
-            "ironhead",
-            "lunge"
-          ],
-          "abilities": [
-            "sturdy"
-          ]
-        },
         {
           "role": "Doubles Bulky Setup",
           "moves": [
@@ -2996,18 +2908,30 @@
       "id": "gliscor",
       "sets": [
         {
+          "role": "Doubles Support",
+          "moves": [
+            "dualwingbeat",
+            "highhorsepower",
+            "knockoff",
+            "tailwind",
+            "toxicspikes"
+          ],
+          "abilities": [
+            "hypercutter"
+          ]
+        },
+        {
           "role": "Offensive Protect",
           "moves": [
             "dualwingbeat",
             "highhorsepower",
+            "knockoff",
             "protect",
             "swordsdance",
-            "tailwind",
-            "toxic",
-            "toxicspikes"
+            "tailwind"
           ],
           "abilities": [
-            "poisonheal"
+            "hypercutter"
           ]
         }
       ]
@@ -3120,7 +3044,7 @@
             "protect"
           ],
           "abilities": [
-            "noguard"
+            "ironfist"
           ]
         }
       ]
@@ -3153,9 +3077,7 @@
             "dracometeor",
             "fireblast",
             "heavyslam",
-            "hydropump",
-            "protect",
-            "thunderbolt"
+            "protect"
           ],
           "abilities": [
             "sapsipper"
@@ -3261,6 +3183,55 @@
           ],
           "abilities": [
             "technician"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "greninja",
+      "sets": [
+        {
+          "role": "Doubles Wallbreaker",
+          "moves": [
+            "grassknot",
+            "gunkshot",
+            "hydropump",
+            "icebeam",
+            "protect",
+            "uturn"
+          ],
+          "abilities": [
+            "protean"
+          ]
+        },
+        {
+          "role": "Offensive Protect",
+          "moves": [
+            "darkpulse",
+            "gunkshot",
+            "hydropump",
+            "protect",
+            "taunt"
+          ],
+          "abilities": [
+            "torrent"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "greninjamega",
+      "sets": [
+        {
+          "role": "Doubles Wallbreaker",
+          "moves": [
+            "darkpulse",
+            "gunkshot",
+            "hydropump",
+            "protect"
+          ],
+          "abilities": [
+            "protean"
           ]
         }
       ]
@@ -3453,18 +3424,6 @@
           "abilities": [
             "moxie"
           ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "closecombat",
-            "facade",
-            "knockoff",
-            "protect"
-          ],
-          "abilities": [
-            "guts"
-          ]
         }
       ]
     },
@@ -3587,25 +3546,14 @@
       "id": "hydrapple",
       "sets": [
         {
-          "role": "Doubles Bulky Attacker",
+          "role": "Doubles Bulky Setup",
           "moves": [
             "earthpower",
             "ficklebeam",
             "gigadrain",
             "leafstorm",
-            "pollenpuff"
-          ],
-          "abilities": [
-            "regenerator"
-          ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "dracometeor",
-            "earthpower",
-            "gigadrain",
-            "leafstorm"
+            "pollenpuff",
+            "protect"
           ],
           "abilities": [
             "regenerator"
@@ -3614,9 +3562,9 @@
         {
           "role": "Offensive Protect",
           "moves": [
+            "dracometeor",
             "earthpower",
             "ficklebeam",
-            "gigadrain",
             "leafstorm",
             "protect"
           ],
@@ -3647,21 +3595,9 @@
           "moves": [
             "darkpulse",
             "dracometeor",
-            "flashcannon",
             "heatwave",
             "protect",
-            "snarl"
-          ],
-          "abilities": [
-            "levitate"
-          ]
-        },
-        {
-          "role": "Offensive Protect",
-          "moves": [
-            "darkpulse",
-            "dracometeor",
-            "protect",
+            "snarl",
             "tailwind"
           ],
           "abilities": [
@@ -3692,18 +3628,6 @@
       "sets": [
         {
           "role": "Choice Item user",
-          "moves": [
-            "expandingforce",
-            "hypervoice",
-            "mysticalfire",
-            "trick"
-          ],
-          "abilities": [
-            "psychicsurge"
-          ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
           "moves": [
             "expandingforce",
             "hypervoice",
@@ -3771,12 +3695,26 @@
       "id": "inteleon",
       "sets": [
         {
-          "role": "Choice Item user",
+          "role": "Doubles Fast Attacker",
+          "moves": [
+            "hydropump",
+            "icywind",
+            "muddywater",
+            "protect",
+            "scald"
+          ],
+          "abilities": [
+            "torrent"
+          ]
+        },
+        {
+          "role": "Offensive Protect",
           "moves": [
             "hydropump",
             "icebeam",
             "muddywater",
-            "snipeshot"
+            "protect",
+            "scald"
           ],
           "abilities": [
             "torrent"
@@ -3922,6 +3860,7 @@
             "protect",
             "stoneaxe",
             "tailwind",
+            "uturn",
             "xscissor"
           ],
           "abilities": [
@@ -4016,7 +3955,6 @@
             "doubleedge",
             "knockoff",
             "leafblade",
-            "playrough",
             "protect",
             "swordsdance",
             "synthesis"
@@ -4060,15 +3998,15 @@
       "id": "lopunny",
       "sets": [
         {
-          "role": "Doubles Bulky Attacker",
+          "role": "Choice Item user",
           "moves": [
             "encore",
-            "facade",
             "fakeout",
-            "switcheroo"
+            "switcheroo",
+            "thunderwave"
           ],
           "abilities": [
-            "cutecharm"
+            "klutz"
           ]
         },
         {
@@ -4076,20 +4014,7 @@
           "moves": [
             "encore",
             "fakeout",
-            "megakick",
-            "thunderwave"
-          ],
-          "abilities": [
-            "limber"
-          ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "closecombat",
-            "megakick",
-            "switcheroo",
-            "tripleaxel",
+            "thunderwave",
             "uturn"
           ],
           "abilities": [
@@ -4120,18 +4045,6 @@
     {
       "id": "lucario",
       "sets": [
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "bulletpunch",
-            "closecombat",
-            "extremespeed",
-            "meteormash"
-          ],
-          "abilities": [
-            "innerfocus"
-          ]
-        },
         {
           "role": "Offensive Protect",
           "moves": [
@@ -4257,10 +4170,11 @@
       "id": "mabosstiff",
       "sets": [
         {
-          "role": "Doubles Wallbreaker",
+          "role": "Offensive Protect",
           "moves": [
             "crunch",
             "playrough",
+            "protect",
             "psychicfangs",
             "wildcharge"
           ],
@@ -4284,18 +4198,6 @@
           ],
           "abilities": [
             "noguard"
-          ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "closecombat",
-            "facade",
-            "knockoff",
-            "protect"
-          ],
-          "abilities": [
-            "guts"
           ]
         },
         {
@@ -4370,19 +4272,6 @@
     {
       "id": "manectric",
       "sets": [
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "flamethrower",
-            "overheat",
-            "switcheroo",
-            "thunderbolt",
-            "voltswitch"
-          ],
-          "abilities": [
-            "lightningrod"
-          ]
-        },
         {
           "role": "Offensive Protect",
           "moves": [
@@ -4489,7 +4378,6 @@
         {
           "role": "Choice Item user",
           "moves": [
-            "bulletpunch",
             "closecombat",
             "icepunch",
             "poisonjab",
@@ -4711,19 +4599,6 @@
           "abilities": [
             "clearbody"
           ]
-        },
-        {
-          "role": "Doubles Bulky Setup",
-          "moves": [
-            "agility",
-            "meteormash",
-            "protect",
-            "psychicfangs",
-            "stompingtantrum"
-          ],
-          "abilities": [
-            "clearbody"
-          ]
         }
       ]
     },
@@ -4936,18 +4811,6 @@
       "id": "ninetales",
       "sets": [
         {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "heatwave",
-            "overheat",
-            "solarbeam",
-            "weatherball"
-          ],
-          "abilities": [
-            "drought"
-          ]
-        },
-        {
           "role": "Offensive Protect",
           "moves": [
             "heatwave",
@@ -5076,18 +4939,6 @@
       "id": "palafin",
       "sets": [
         {
-          "role": "Choice Item user",
-          "moves": [
-            "closecombat",
-            "flipturn",
-            "jetpunch",
-            "wavecrash"
-          ],
-          "abilities": [
-            "zerotohero"
-          ]
-        },
-        {
           "role": "Offensive Protect",
           "moves": [
             "flipturn",
@@ -5107,10 +4958,11 @@
         {
           "role": "Choice Item user",
           "moves": [
-            "bulletpunch",
             "drainpunch",
+            "gunkshot",
             "headlongrush",
-            "knockoff"
+            "knockoff",
+            "partingshot"
           ],
           "abilities": [
             "ironfist"
@@ -5119,7 +4971,6 @@
         {
           "role": "Offensive Protect",
           "moves": [
-            "bulletpunch",
             "closecombat",
             "knockoff",
             "partingshot",
@@ -5200,18 +5051,6 @@
     {
       "id": "perrserker",
       "sets": [
-        {
-          "role": "Choice Item user",
-          "moves": [
-            "closecombat",
-            "ironhead",
-            "knockoff",
-            "uturn"
-          ],
-          "abilities": [
-            "toughclaws"
-          ]
-        },
         {
           "role": "Doubles Support",
           "moves": [
@@ -5486,6 +5325,18 @@
       "id": "primarina",
       "sets": [
         {
+          "role": "Choice Item user",
+          "moves": [
+            "flipturn",
+            "hydropump",
+            "hypervoice",
+            "moonblast"
+          ],
+          "abilities": [
+            "liquidvoice"
+          ]
+        },
+        {
           "role": "Doubles Bulky Attacker",
           "moves": [
             "hypervoice",
@@ -5504,18 +5355,6 @@
             "hypervoice",
             "moonblast",
             "protect"
-          ],
-          "abilities": [
-            "liquidvoice"
-          ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "flipturn",
-            "hydropump",
-            "hypervoice",
-            "moonblast"
           ],
           "abilities": [
             "liquidvoice"
@@ -5588,6 +5427,7 @@
             "gunkshot",
             "icywind",
             "taunt",
+            "thunderwave",
             "toxicspikes"
           ],
           "abilities": [
@@ -5619,20 +5459,6 @@
       "id": "raichualola",
       "sets": [
         {
-          "role": "Choice Item user",
-          "moves": [
-            "alluringvoice",
-            "focusblast",
-            "grassknot",
-            "psychic",
-            "thunderbolt",
-            "voltswitch"
-          ],
-          "abilities": [
-            "surgesurfer"
-          ]
-        },
-        {
           "role": "Doubles Fast Attacker",
           "moves": [
             "fakeout",
@@ -5645,12 +5471,13 @@
           ]
         },
         {
-          "role": "Doubles Setup Sweeper",
+          "role": "Offensive Protect",
           "moves": [
             "nastyplot",
             "protect",
             "psychic",
-            "thunderbolt"
+            "thunderbolt",
+            "voltswitch"
           ],
           "abilities": [
             "surgesurfer"
@@ -5709,30 +5536,6 @@
           "abilities": [
             "sheerforce"
           ]
-        },
-        {
-          "role": "Choice Item user",
-          "moves": [
-            "firepunch",
-            "headsmash",
-            "rockslide",
-            "zenheadbutt"
-          ],
-          "abilities": [
-            "sheerforce"
-          ]
-        },
-        {
-          "role": "Offensive Protect",
-          "moves": [
-            "firepunch",
-            "protect",
-            "rockslide",
-            "zenheadbutt"
-          ],
-          "abilities": [
-            "sheerforce"
-          ]
         }
       ]
     },
@@ -5758,24 +5561,11 @@
       "id": "rhyperior",
       "sets": [
         {
-          "role": "Doubles Bulky Setup",
+          "role": "Offensive Protect",
           "moves": [
             "highhorsepower",
             "protect",
             "rockpolish",
-            "rockslide"
-          ],
-          "abilities": [
-            "solidrock"
-          ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "heatcrash",
-            "highhorsepower",
-            "icepunch",
-            "megahorn",
             "rockslide"
           ],
           "abilities": [
@@ -5788,7 +5578,7 @@
       "id": "rillaboom",
       "sets": [
         {
-          "role": "Doubles Bulky Attacker",
+          "role": "Doubles Wallbreaker",
           "moves": [
             "fakeout",
             "grassyglide",
@@ -5800,7 +5590,7 @@
           ]
         },
         {
-          "role": "Doubles Bulky Attacker",
+          "role": "Doubles Wallbreaker",
           "moves": [
             "fakeout",
             "grassyglide",
@@ -6117,10 +5907,10 @@
       "id": "samurott",
       "sets": [
         {
-          "role": "Doubles Bulky Attacker",
+          "role": "Choice Item user",
           "moves": [
-            "aquajet",
             "flipturn",
+            "grassknot",
             "hydropump",
             "icebeam",
             "knockoff",
@@ -6150,6 +5940,7 @@
           "moves": [
             "aquajet",
             "flipturn",
+            "grassknot",
             "hydropump",
             "icebeam",
             "knockoff",
@@ -6171,20 +5962,7 @@
             "ceaselessedge",
             "flipturn",
             "razorshell",
-            "sacredsword",
-            "suckerpunch"
-          ],
-          "abilities": [
-            "sharpness"
-          ]
-        },
-        {
-          "role": "Doubles Bulky Attacker",
-          "moves": [
-            "ceaselessedge",
-            "flipturn",
-            "razorshell",
-            "suckerpunch"
+            "sacredsword"
           ],
           "abilities": [
             "sharpness"
@@ -6283,18 +6061,6 @@
     {
       "id": "scizor",
       "sets": [
-        {
-          "role": "Choice Item user",
-          "moves": [
-            "bugbite",
-            "bulletpunch",
-            "closecombat",
-            "uturn"
-          ],
-          "abilities": [
-            "technician"
-          ]
-        },
         {
           "role": "Doubles Setup Sweeper",
           "moves": [
@@ -6395,7 +6161,7 @@
           "moves": [
             "burningjealousy",
             "energyball",
-            "fireblast",
+            "flareblitz",
             "leafstorm"
           ],
           "abilities": [
@@ -6775,7 +6541,6 @@
           "moves": [
             "healpulse",
             "helpinghand",
-            "muddywater",
             "psychic",
             "scald",
             "trickroom"
@@ -6788,9 +6553,10 @@
           "role": "Doubles Wallbreaker",
           "moves": [
             "fireblast",
+            "hydropump",
             "icebeam",
-            "muddywater",
             "psychic",
+            "scald",
             "trickroom"
           ],
           "abilities": [
@@ -6823,7 +6589,6 @@
           "role": "Doubles Support",
           "moves": [
             "bodypress",
-            "muddywater",
             "psychic",
             "scald",
             "slackoff",
@@ -6843,7 +6608,6 @@
           "moves": [
             "healpulse",
             "helpinghand",
-            "muddywater",
             "psychic",
             "scald",
             "trickroom"
@@ -6856,9 +6620,10 @@
           "role": "Doubles Wallbreaker",
           "moves": [
             "fireblast",
+            "hydropump",
             "icebeam",
-            "muddywater",
             "psychic",
+            "scald",
             "trickroom"
           ],
           "abilities": [
@@ -6905,18 +6670,6 @@
       "id": "sneasler",
       "sets": [
         {
-          "role": "Choice Item user",
-          "moves": [
-            "closecombat",
-            "direclaw",
-            "throatchop",
-            "uturn"
-          ],
-          "abilities": [
-            "poisontouch"
-          ]
-        },
-        {
           "role": "Doubles Fast Attacker",
           "moves": [
             "closecombat",
@@ -6947,19 +6700,6 @@
       "id": "snorlax",
       "sets": [
         {
-          "role": "Doubles Bulky Attacker",
-          "moves": [
-            "bodyslam",
-            "encore",
-            "helpinghand",
-            "highhorsepower",
-            "yawn"
-          ],
-          "abilities": [
-            "thickfat"
-          ]
-        },
-        {
           "role": "Doubles Bulky Setup",
           "moves": [
             "bodyslam",
@@ -6972,13 +6712,14 @@
           ]
         },
         {
-          "role": "Doubles Wallbreaker",
+          "role": "Doubles Support",
           "moves": [
-            "crunch",
-            "doubleedge",
-            "hammerarm",
-            "heatcrash",
-            "highhorsepower"
+            "bodyslam",
+            "encore",
+            "helpinghand",
+            "highhorsepower",
+            "icywind",
+            "yawn"
           ],
           "abilities": [
             "thickfat"
@@ -7320,12 +7061,12 @@
       "id": "tauros",
       "sets": [
         {
-          "role": "Doubles Wallbreaker",
+          "role": "Offensive Protect",
           "moves": [
             "closecombat",
             "doubleedge",
             "highhorsepower",
-            "rockslide",
+            "protect",
             "throatchop"
           ],
           "abilities": [
@@ -7338,14 +7079,12 @@
       "id": "taurospaldeaaqua",
       "sets": [
         {
-          "role": "Doubles Wallbreaker",
+          "role": "Offensive Protect",
           "moves": [
             "aquajet",
             "closecombat",
-            "megahorn",
             "protect",
-            "wavecrash",
-            "wildcharge"
+            "wavecrash"
           ],
           "abilities": [
             "intimidate"
@@ -7356,18 +7095,6 @@
     {
       "id": "taurospaldeablaze",
       "sets": [
-        {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "closecombat",
-            "flareblitz",
-            "rockslide",
-            "wildcharge"
-          ],
-          "abilities": [
-            "intimidate"
-          ]
-        },
         {
           "role": "Offensive Protect",
           "moves": [
@@ -7386,7 +7113,7 @@
       "id": "taurospaldeacombat",
       "sets": [
         {
-          "role": "Doubles Wallbreaker",
+          "role": "Offensive Protect",
           "moves": [
             "closecombat",
             "ironhead",
@@ -7883,7 +7610,6 @@
           "role": "Doubles Bulky Setup",
           "moves": [
             "icywind",
-            "muddywater",
             "protect",
             "scald",
             "wish"
@@ -7897,7 +7623,6 @@
           "moves": [
             "helpinghand",
             "icywind",
-            "muddywater",
             "protect",
             "scald",
             "yawn"
@@ -8025,6 +7750,18 @@
           ]
         },
         {
+          "role": "Doubles Bulky Setup",
+          "moves": [
+            "leechseed",
+            "pollenpuff",
+            "protect",
+            "sludgebomb"
+          ],
+          "abilities": [
+            "effectspore"
+          ]
+        },
+        {
           "role": "Doubles Support",
           "moves": [
             "pollenpuff",
@@ -8129,18 +7866,6 @@
           ]
         },
         {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "iceshard",
-            "knockoff",
-            "lowkick",
-            "tripleaxel"
-          ],
-          "abilities": [
-            "pickpocket"
-          ]
-        },
-        {
           "role": "Offensive Protect",
           "moves": [
             "iceshard",
@@ -8220,7 +7945,7 @@
       "id": "wyrdeer",
       "sets": [
         {
-          "role": "Doubles Bulky Attacker",
+          "role": "Doubles Support",
           "moves": [
             "bodyslam",
             "earthpower",
@@ -8250,23 +7975,9 @@
       "id": "zoroark",
       "sets": [
         {
-          "role": "Doubles Wallbreaker",
-          "moves": [
-            "focusblast",
-            "nightdaze",
-            "protect",
-            "sludgebomb",
-            "snarl"
-          ],
-          "abilities": [
-            "illusion"
-          ]
-        },
-        {
           "role": "Offensive Protect",
           "moves": [
             "focusblast",
-            "nastyplot",
             "nightdaze",
             "protect",
             "psychic",
@@ -8283,26 +7994,15 @@
       "id": "zoroarkhisui",
       "sets": [
         {
-          "role": "Doubles Fast Attacker",
-          "moves": [
-            "bittermalice",
-            "hypervoice",
-            "icywind",
-            "protect"
-          ],
-          "abilities": [
-            "illusion"
-          ]
-        },
-        {
-          "role": "Doubles Wallbreaker",
+          "role": "Offensive Protect",
           "moves": [
             "bittermalice",
             "flamethrower",
             "focusblast",
             "hypervoice",
             "nastyplot",
-            "protect"
+            "protect",
+            "willowisp"
           ],
           "abilities": [
             "illusion"

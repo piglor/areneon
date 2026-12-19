@@ -20,16 +20,15 @@ from typing import Any
 import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.usage_prior import read_usage_prior, usage_prior_hash
-from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import check_data_class as guard
 from scripts.derive_usage_prior import run
 
 ROOT = Path(__file__).resolve().parents[2]
-FORMAT = ACTIVE_FORMAT
+FORMAT = "gen9championsvgc2026regmc"  # M-C history: the usage prior is the frozen regulation's
 DIR = ROOT / "config" / "opponent-model" / FORMAT
 RECORD = DIR / "usage-prior.2026-09-1630.json"
-RECORD2 = DIR / "usage-prior.2026-09-1630.v2.a2eddd7d.json"
+RECORD2 = DIR / "usage-prior.2026-09-1630.v2.27c735b6.json"
 INPUTS = DIR / "smogon-chaos.2026-09-1630.inputs.json"
 RAW = ROOT / ".tmp" / "chaos"
 PRIOR_HASH = "1949b487e7685c94f0ec9d96ee39889d04396d64c1665483e18ed18906ebc846"
@@ -66,7 +65,7 @@ def test_the_second_record_covers_every_preview_species_and_labels_the_fallback(
     first: dict[str, Any] = load()
     second: dict[str, Any] = json.loads(RECORD2.read_text(encoding="utf-8"))
     generator = json.loads(
-        (DIR / "generator-matched.uniform-v1.a2eddd7d.json").read_text(encoding="utf-8")
+        (DIR / "generator-matched.uniform-v1.27c735b6.json").read_text(encoding="utf-8")
     )
     ids = [s["id"] for s in second["species"]]
     assert ids == [s["id"] for s in generator["species"]]  # all 300 preview species
@@ -127,7 +126,7 @@ def test_the_notice_names_the_source_and_the_basis() -> None:
         "Smogon",
         "project owner accepted the risk",
         "not a legal opinion",
-        f"{ACTIVE_FORMAT}-1630.json",
+        f"{FORMAT}-1630.json",
     ):
         assert needle in notice
 

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "format_id": "gen9championsvgc2026regmc",
   "item_formes": {
     "abomasite": {
@@ -148,8 +148,7 @@
       "golurk": "golurkmega"
     },
     "greninjite": {
-      "greninja": "greninjamega",
-      "greninjabond": "greninjamega"
+      "greninja": "greninjamega"
     },
     "gyaradosite": {
       "gyarados": "gyaradosmega"
@@ -626,7 +625,8 @@
       "noguard"
     ],
     "heatranmega": [
-      "watercompaction"
+      "flamebody",
+      "flashfire"
     ],
     "heracrossmega": [
       "skilllink"
@@ -785,13 +785,16 @@
       "swiftswim"
     ],
     "tatsugiricurlymega": [
-      "specialorder"
+      "commander",
+      "stormdrain"
     ],
     "tatsugiridroopymega": [
-      "specialorder"
+      "commander",
+      "stormdrain"
     ],
     "tatsugiristretchymega": [
-      "specialorder"
+      "commander",
+      "stormdrain"
     ],
     "terapagosstellar": [
       "teraformzero"

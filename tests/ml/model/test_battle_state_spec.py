@@ -65,7 +65,7 @@ EMPTY: tuple[Any, ...] = (None, {}, [], False, 0)
 
 def spec(version: str = "v1") -> dict[str, Any]:
     loaded: dict[str, Any] = json.loads(
-        (SPEC_DIR / f"battle-state-spec.{version}.27c735b6.json").read_text()
+        (SPEC_DIR / f"battle-state-spec.{version}.a2eddd7d.json").read_text()
     )
     return loaded
 

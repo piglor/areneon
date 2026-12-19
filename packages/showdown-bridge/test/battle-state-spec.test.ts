@@ -26,7 +26,7 @@ const CORPUS_TIMEOUT_MS = 400_000;
 const READER_CHECK_EVERY = 40;
 const SPEC_PATH = new URL(`../../../config/engine-state/${GOLDEN_FORMAT}/battle-state-spec.v1.a2eddd7d.json`, import.meta.url);
 const committedSpec = (): any => JSON.parse(readFileSync(SPEC_PATH, "utf8"));
-const SPEC_HASH = "d598169634bf5de120b136394b254954fda84581522588873cfc71c741b65741";
+const SPEC_HASH = "35c315ead8dae4534d974a0272589610ab0c7aa05d31894e6d2fb3ac27b10871";
 // Record v2 (#1464): v1 plus what the projection needs (the own Pokemon that were not brought, the own base species over a Mega
 // Evolution, raw numbered volatile ids, a fifth revealed move, the slot occupant's stages); v1 stays as it was.
 const SPEC_V2_PATH = new URL(`../../../config/engine-state/${GOLDEN_FORMAT}/battle-state-spec.v2.a2eddd7d.json`, import.meta.url);

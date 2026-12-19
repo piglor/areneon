@@ -16,12 +16,12 @@ function mutated(value: unknown, change: (copy: any) => void): Record<string, un
 }
 
 export function damageAwareSamples(): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
-  const config = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v1.a2eddd7d.json"), "utf8")) as unknown;
-  const second = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v2.a2eddd7d.json"), "utf8")) as unknown;
-  const fourth = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v4.a2eddd7d.json"), "utf8")) as unknown;
-  const fifth = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v5.a2eddd7d.json"), "utf8")) as unknown;
-  const sixth = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v6.a2eddd7d.json"), "utf8")) as unknown;
-  const seventh = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v7.a2eddd7d.json"), "utf8")) as unknown;
+  const config = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v1.json"), "utf8")) as unknown;
+  const second = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v2.27c735b6.json"), "utf8")) as unknown;
+  const fourth = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v4.json"), "utf8")) as unknown;
+  const fifth = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v5.json"), "utf8")) as unknown;
+  const sixth = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v6.json"), "utf8")) as unknown;
+  const seventh = JSON.parse(readFileSync(join(DAMAGE_AWARE_CONFIG_DIR, "damage-aware.v7.json"), "utf8")) as unknown;
   return {
     valid: { "damage-aware-config/v1": config, "damage-aware-config-2/v2": second, "damage-aware-config/v4": fourth, "damage-aware-config/v5": fifth, "damage-aware-config/v6": sixth, "damage-aware-config/v7": seventh },
     invalid: {

@@ -31,17 +31,26 @@ jobs:
       - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
-      - name: batch 14 (each script logged, none stops the run)
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: batch 21 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
-          B=packages/showdown-bridge/scripts
-          F=gen9championsvgc2026regmd; T=fixtures/teams/$F/datasets/fixtures-v1
-          SF=fixtures/showdown/$F/search-fidelity; mkdir -p $SF
-          run fidelity-src node packages/team-dataset/scripts/generate.ts generate --config config/teams/$F/generator.json --labels config/teams/$F/labels.json --format $F --out "$RUNNER_TEMP/search-fidelity-src" --dataset-id search-fidelity-src --generation-key 775cf690c68e8efce8deb29d548fc1da69c0612fb378e876a75798411ad80388 --assignment-key 38198457df1773d2543f0be1cbadba1ea0e5a1fb3949e3a973023ecf4ec6a8cf --pilot $T/pilot.json --dev 3000 --validation 50 --training 50 --generator-commit 14a992eee2fbfc926762f79b4d51f5fb0d1ef535
-          run capture-search-fidelity node $B/capture-search-fidelity-corpus.ts --dataset "$RUNNER_TEMP/search-fidelity-src"
-          run fidelity-report sh -c "node packages/showdown-bridge/test/fidelity/report-cli.ts --json $SF/fidelity-report.json > $SF/fidelity-report.md"
+          cat > "$RUNNER_TEMP/golden.py" <<'PY'
+          import json, sys
+          sys.path.insert(0, ".")
+          from tests.scripts import test_learner_golden as g
+          g.write_reference()
+          print("cpu", g.cpu_model())
+          for mb in g.MICRO_BATCHES:
+              print("digest", mb, g.pinned_record(mb)["digest"])
+          PY
+          run learner-golden uv run python "$RUNNER_TEMP/golden.py"
       - name: the changed files
         if: always()
         shell: bash
