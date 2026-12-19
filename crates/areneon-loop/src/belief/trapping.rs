@@ -127,11 +127,20 @@ pub trait TrapProbe {
     /// The levels the informative own actives of `input` show with `candidate` as both foes, or `None` when the scenario cannot
     /// say (it cannot be built, or a switch-in effect changed an ability or item that the request or the candidate declares).
     fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>>;
+
+    /// Whether the probe cannot model `input`'s own side at all, where the TypeScript check can (the engine it asks has no way to
+    /// build the state): every answer it gives for this input may then differ from the check's, so a block computed over it must
+    /// not be served. A `None` from [`TrapProbe::shows`] is not this: the check declines the same scenarios (it cannot be built,
+    /// the game ended, a switch-in effect changed an ability or item), and the candidate then shows what was observed in both.
+    fn unmodelled(&self, _input: &TrapInput) -> bool {
+        false
+    }
 }
 
-/// A [`TrapCheck`] over a probe: the answers are memoised per candidate. A candidate the probe cannot judge is recorded
-/// ([`ProbedCheck::declined`]) and shows what was observed meanwhile; the caller must not serve a block computed past a decline,
-/// since that can differ from the TypeScript block.
+/// A [`TrapCheck`] over a probe: the answers are memoised per candidate. A candidate the probe cannot judge shows what was
+/// observed, as the TypeScript check's does. An own side the probe cannot model at all ([`TrapProbe::unmodelled`]) is recorded
+/// ([`ProbedCheck::declined`]): the caller must not serve a block computed over it, since that can differ from the TypeScript
+/// block.
 pub struct ProbedCheck<'a> {
     input: &'a TrapInput,
     probe: &'a dyn TrapProbe,
@@ -146,11 +155,11 @@ impl<'a> ProbedCheck<'a> {
             input,
             probe,
             memo: RefCell::new(HashMap::new()),
-            declined: Cell::new(false),
+            declined: Cell::new(probe.unmodelled(input)),
         }
     }
 
-    /// The probe declined at least one candidate the belief asked about.
+    /// The probe cannot model the own side of the request.
     #[must_use]
     pub fn declined(&self) -> bool {
         self.declined.get()
@@ -166,10 +175,10 @@ impl TrapCheck for ProbedCheck<'_> {
         if let Some(hit) = self.memo.borrow().get(candidate) {
             return hit.clone();
         }
-        let found = self.probe.shows(self.input, candidate).unwrap_or_else(|| {
-            self.declined.set(true);
-            self.input.observed.clone()
-        });
+        let found = self
+            .probe
+            .shows(self.input, candidate)
+            .unwrap_or_else(|| self.input.observed.clone());
         self.memo
             .borrow_mut()
             .insert(candidate.clone(), found.clone());
@@ -532,6 +541,18 @@ mod tests {
         }
     }
 
+    struct Unmodelled;
+
+    impl TrapProbe for Unmodelled {
+        fn shows(&self, _: &TrapInput, _: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+            None
+        }
+
+        fn unmodelled(&self, _: &TrapInput) -> bool {
+            true
+        }
+    }
+
     #[test]
     fn a_probed_check_memoises_and_a_candidate_it_cannot_judge_shows_what_was_observed() {
         let input = TrapInput {
@@ -566,10 +587,11 @@ mod tests {
             answer: None,
         };
         let declining = ProbedCheck::new(&input, &unsure);
-        assert!(!declining.declined());
         assert_eq!(declining.shows(&candidate), [Maybe]);
-        assert!(declining.declined());
+        // a candidate the scenario cannot judge is not an own side the probe cannot model: the TypeScript check shows the same
+        assert!(!declining.declined());
         assert!(!check.declined());
+        assert!(ProbedCheck::new(&input, &Unmodelled).declined());
     }
 
     #[test]
