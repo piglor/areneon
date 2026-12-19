@@ -251,11 +251,11 @@ describe("generating a sealed set in the store", () => {
   });
 
   it("warns, with counts only, of strata whose fill quantile is beyond the budget", () => {
-    const tightPlan = sealedPlan({ publicManifest: { ...publicManifest, d_max: 334 }, teamCount: 24, nStratumMin: 2, marginPermille: 200, fillQuantilePermille: 990 });
+    const tightPlan = sealedPlan({ publicManifest: { ...publicManifest, d_max: 450 }, teamCount: 24, nStratumMin: 2, marginPermille: 200, fillQuantilePermille: 990 });
     expect(tightPlan.warnings.length).toBeGreaterThan(0);
-    expect(tightPlan.warnings[0]).toMatch(/^stratum \d+: the 990\/1000 fill quantile is \d+ draws, beyond the sealed budget 401/);
+    expect(tightPlan.warnings[0]).toMatch(/^stratum \d+: the 990\/1000 fill quantile is \d+ draws, beyond the sealed budget 540/);
     expect(sealedPlan({ publicManifest, teamCount: 24, nStratumMin: 2, marginPermille: 200, fillQuantilePermille: 500 }).warnings).toEqual([]);
-    expect(generateSealedSet(input({ publicManifest: { ...publicManifest, d_max: 334 }, setId: "set-w", maxAttempts: 40 })).warnings.length).toBeGreaterThan(0);
+    expect(generateSealedSet(input({ publicManifest: { ...publicManifest, d_max: 450 }, setId: "set-w", maxAttempts: 40 })).warnings.length).toBeGreaterThan(0);
   });
 
   it("refuses a bad set id, generation or attempt count", () => {
@@ -344,9 +344,9 @@ describe("L1 and L2 against everything public", () => {
 });
 
 describe("a shortfall discards the whole generation", () => {
-  // d_max 334 and the config's 20 percent margin give a budget of 401 draws, about the expected fill time of the scarcest
-  // stratum (2 teams at 200 hits in 40,000): roughly two generations in five fall short.
-  const tight = { ...publicManifest, d_max: 334 };
+  // d_max 450 and the config's 20 percent margin give a budget of 540 draws, about the expected fill time (534 draws) of the scarcest
+  // stratum (2 teams at 20 hits in 40,000): about half the generations fall short.
+  const tight = { ...publicManifest, d_max: 450 };
   const flat = cfg;
 
   it("logs the discard (hashes and counts), draws a new key and never merges", () => {
@@ -360,7 +360,7 @@ describe("a shortfall discards the whole generation", () => {
       expect(lines).toHaveLength(run.discarded);
       expect(lines.map((l) => l.attempt)).toEqual(lines.map((_, i) => i + 1));
       for (const l of lines) {
-        expect(l.draws).toBe(401);
+        expect(l.draws).toBe(540);
         expect(l.short.length).toBeGreaterThan(0);
         expect(l.key_commitment).toMatch(/^[0-9a-f]{64}$/);
         expect(Object.keys(l).sort()).toEqual(["attempt", "draws", "key_commitment", "short"]);
