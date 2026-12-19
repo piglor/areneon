@@ -7,6 +7,7 @@ import type { Engine, PokemonSet, StatTable } from "../src/engine.ts";
 import { GOLDEN_FORMAT, syntheticTeam } from "../src/golden.ts";
 import { loadEngine } from "../src/index.ts";
 import { loadMechanicsConfig, type MechanicsConfig, mechanicsConfigHash } from "../src/mechanics-config.ts";
+import { SAMPLE_FORMAT } from "../src/sample-inputs.ts";
 import { type MechanicsContext, probeMechanics } from "../src/mechanics-probe.ts";
 import { readMechanicsQuery, type ParsedMechanicsQuery } from "../src/mechanics-query.ts";
 import { readMechanicsResult } from "../src/mechanics-result.ts";
@@ -97,7 +98,8 @@ describe("golden results are byte-identical on a rerun", () => {
     const run = (): string => jcs(probeMechanics(context, statsQuery(paste())).result as unknown as Json);
     expect(run()).toBe(run());
     const sample = JSON.parse(readFileSync(new URL("../../../fixtures/contracts/v1/mechanics-result/valid/computed-stats.json", import.meta.url), "utf8")) as unknown;
-    expect(readMechanicsResult(sample).mechanics_config_hash).toBe(mechanicsConfigHash(config));
+    // the contract sample is a frozen Reg M-C result: it carries the hash of the M-C config
+    expect(readMechanicsResult(sample).mechanics_config_hash).toBe(mechanicsConfigHash(loadMechanicsConfig(SAMPLE_FORMAT)));
   });
 
   it("names the config, the manifest, the query and the data class of the query", () => {

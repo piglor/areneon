@@ -1,4 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { RandomDraw } from "../src/mechanics-guard.ts";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
@@ -184,7 +185,9 @@ async function replay(spec: Spec): Promise<string[]> {
             diffs.push(...compareDeclared(scenario, captured.battle, declared, `${spec.id}/${player}/turn ${facts.turn}`));
           }
         } catch (error) {
-          if ((error as { code?: string }).code === undefined) throw error; // a refusal of the facts module is skipped, anything else is a defect
+          // a refusal of the facts module is skipped, and so is a declared field the engine cannot clear without a random draw (two actives tie
+          // on Speed when the weather ends): the probe answers that one as random_effect. Anything else is a defect.
+          if ((error as { code?: string }).code === undefined && !(error instanceof RandomDraw)) throw error;
           requestsSkipped += 1;
         }
       }
