@@ -87,6 +87,8 @@ pub struct OwnMon {
 /// no volatile and not fainted.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TrapInput {
+    /// The own seat: 0 for `p1`, 1 for `p2`.
+    pub seat: usize,
     /// The request's `side.pokemon`, in order.
     pub own: Vec<OwnMon>,
     /// The request positions of the informative own actives.
@@ -516,6 +518,7 @@ mod tests {
     #[test]
     fn a_probed_check_memoises_and_a_candidate_it_cannot_judge_shows_what_was_observed() {
         let input = TrapInput {
+            seat: 0,
             own: vec![OwnMon {
                 set: serde_json::Value::Null,
                 gender: None,
@@ -559,6 +562,7 @@ mod tests {
             fainted: false,
         };
         let input = TrapInput {
+            seat: 1,
             own: vec![mon("alpha", "leftovers"), mon("beta", "")],
             indices: vec![],
             observed: vec![],

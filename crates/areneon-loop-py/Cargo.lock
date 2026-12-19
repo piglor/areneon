@@ -23,6 +23,7 @@ dependencies = [
  "areneon-loop",
  "ninjask",
  "rayon",
+ "serde_json",
 ]
 
 [[package]]

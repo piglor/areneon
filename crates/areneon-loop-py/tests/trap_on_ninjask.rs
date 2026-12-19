@@ -1,0 +1,208 @@
+//! The own request's trapping check answered by Ninjask, against the TypeScript check on the pinned Showdown.
+//!
+//! `fixtures/native-loop/belief-blocks.json` (made by `packages/showdown-bridge/scripts/native-belief-block-ref.ts`) holds, per
+//! request of the first closed-regime battles, the TypeScript check's observation and every answer it gave per candidate
+//! foe, and two sweeps over the whole roster. This test builds the same scenario on the real engine
+//! (`areneon_loop_ninjask::trap::NinjaskTrap`) and holds
+//!
+//! 1. the observation of the own request equal,
+//! 2. every recorded answer equal (a candidate Ninjask cannot judge shows what was observed, as the check does), the sweeps'
+//!    whole roster included, and
+//! 3. the block of every request, built with the engine's check, bit-equal to the TypeScript block.
+//!
+//! All mismatches are collected and named in one failure. Absent inputs skip the test unless `ARENEON_REQUIRE_NINJASK=1`.
+
+mod common;
+
+use std::fmt::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
+use areneon_loop::belief::trapping::{TrapCandidate, TrapInput, TrapLevel, TrapProbe};
+use areneon_loop::belief::vocab::BeliefVocabulary;
+use areneon_loop::encode::{RowEncoder, SeatRows};
+use areneon_loop_ninjask::trap::NinjaskTrap;
+use areneon_observe::jcs::canonicalize;
+use areneon_observe::player_view::Regime;
+use areneon_observe_core::encoder::Config;
+use ninjask::Dex;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn read(path: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(root().join(path)).unwrap()).unwrap()
+}
+
+fn levels(list: &Value) -> Vec<TrapLevel> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|n| match n.as_u64().unwrap() {
+            0 => TrapLevel::No,
+            1 => TrapLevel::Maybe,
+            2 => TrapLevel::Trapped,
+            other => panic!("a trapping level {other}"),
+        })
+        .collect()
+}
+
+fn sha(block: &Value) -> String {
+    Sha256::digest(canonicalize(block).unwrap().as_bytes())
+        .iter()
+        .fold(String::new(), |mut hex, b| {
+            write!(hex, "{b:02x}").unwrap();
+            hex
+        })
+}
+
+/// The candidate a table key (`species|ability|item`) names.
+fn candidate(key: &str) -> TrapCandidate {
+    let mut parts = key.split('|');
+    let species = parts.next().unwrap().to_owned();
+    let ability = parts.next().unwrap().to_owned();
+    let item = parts.next().filter(|i| !i.is_empty()).map(str::to_owned);
+    TrapCandidate {
+        species,
+        ability,
+        item,
+    }
+}
+
+/// What the probe says of a candidate as the belief reads it: an unjudged candidate shows what was observed.
+fn shown(probe: &dyn TrapProbe, input: &TrapInput, key: &str) -> Vec<TrapLevel> {
+    probe
+        .shows(input, &candidate(key))
+        .unwrap_or_else(|| input.observed.clone())
+}
+
+/// Every answer of a recorded table against the probe's, the mismatches named.
+fn compare(
+    probe: &dyn TrapProbe,
+    input: &TrapInput,
+    table: &Value,
+    at: &str,
+    out: &mut Vec<String>,
+) -> usize {
+    let mut checked = 0;
+    for (key, want) in table.as_object().unwrap() {
+        checked += 1;
+        let got = shown(probe, input, key);
+        if got != levels(want) {
+            out.push(format!("{at} {key}: Showdown {want}, Ninjask {got:?}"));
+        }
+    }
+    checked
+}
+
+fn on_a_worker(body: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(body)
+        .expect("a worker thread")
+        .join()
+        .expect("the test body passed");
+}
+
+#[test]
+fn ninjask_answers_the_trapping_check_as_showdown_does() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    on_a_worker(move || {
+        let reference = read("fixtures/native-loop/belief-blocks.json");
+        let active = read("config/regulation/active.json");
+        let format = active["format_id"].as_str().unwrap();
+        let vocabulary = BeliefVocabulary::read(&read(&format!(
+            "fixtures/showdown/{format}/team-vocabulary.json"
+        )))
+        .unwrap();
+        let setup = BeliefSetup {
+            prior: UsagePrior::read(&read(&format!(
+                "config/opponent-model/{format}/{}",
+                reference["prior"].as_str().unwrap()
+            )))
+            .unwrap(),
+            vocabulary: vocabulary.clone(),
+            config: BeliefConfig::read(&read(&format!(
+                "config/opponent-model/{format}/{}",
+                reference["config"].as_str().unwrap()
+            )))
+            .unwrap(),
+            features_hash: reference["block_hash"].as_str().unwrap().to_owned(),
+            k: SHEET_K,
+        };
+        let dex =
+            Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
+        let probe = NinjaskTrap::new(dex, &vocabulary);
+        let encoder = RowEncoder::load(
+            &root(),
+            Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap(),
+            Vec::new(),
+            Regime::Closed,
+            0,
+        )
+        .unwrap();
+
+        let (mut mismatches, mut answers, mut requests, mut swept) = (Vec::new(), 0, 0, 0);
+        for battle in reference["battles"].as_array().unwrap() {
+            let id = battle["id"].as_str().unwrap();
+            let file = read(&format!("fixtures/showdown/{format}/random/{id}.json"));
+            for seat in battle["seats"].as_array().unwrap() {
+                let player = seat["player"].as_str().unwrap();
+                let team: Vec<Value> = file["teams"][player].as_array().unwrap().clone();
+                let lines: Vec<String> = file["channels"][player]["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| l.as_str().unwrap().to_owned())
+                    .collect();
+                let mut rows = SeatRows::open(&encoder, player, &team).unwrap();
+                for want in seat["outcomes"].as_array().unwrap() {
+                    let line = usize::try_from(want["line"].as_u64().unwrap()).unwrap();
+                    let at = format!("{id} {player} line {line}");
+                    rows.sync(&lines[..=line]).unwrap();
+                    let block = rows.belief_sheet(&setup, Some(&probe)).unwrap();
+                    if sha(&block) != want["sha256"].as_str().unwrap() {
+                        mismatches
+                            .push(format!("{at}: the block differs from the TypeScript block"));
+                    }
+                    requests += 1;
+                    let Some(input) = rows.trap_input() else {
+                        continue;
+                    };
+                    if input.observed != levels(&want["trap"]["observed"]) {
+                        mismatches.push(format!("{at}: the observation differs"));
+                    }
+                    answers +=
+                        compare(&probe, &input, &want["trap"]["shows"], &at, &mut mismatches);
+                    // The sweeps are at one request each: the whole roster there.
+                    for sweep in reference["sweeps"].as_array().unwrap() {
+                        if sweep["battle"] == id
+                            && sweep["player"] == player
+                            && sweep["line"] == line
+                        {
+                            let at = format!("{at} (sweep)");
+                            swept += compare(&probe, &input, &sweep["shows"], &at, &mut mismatches);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "{} mismatches over {requests} requests, {answers} answers, {swept} swept:\n{}",
+            mismatches.len(),
+            mismatches.join("\n")
+        );
+        assert!(answers >= 100 && swept >= 1000, "{answers} {swept}");
+    });
+}

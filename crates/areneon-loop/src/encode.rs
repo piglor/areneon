@@ -1344,6 +1344,7 @@ impl SeatRows {
             });
         }
         (!indices.is_empty()).then_some(TrapInput {
+            seat: usize::from(self.player == "p2"),
             own,
             indices,
             observed,

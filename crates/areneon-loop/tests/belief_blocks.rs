@@ -145,6 +145,7 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
                     rows.belief_sheet(&setup, None)
                 } else {
                     let input = input.expect("the check informs where the reference's does");
+                    assert_eq!(input.seat, usize::from(player == "p2"));
                     assert_eq!(
                         input.observed,
                         levels(&want["trap"]["observed"]),
