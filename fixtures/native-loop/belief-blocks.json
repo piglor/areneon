@@ -12,81 +12,303 @@
       {
        "line": 22,
        "sha256": "e5b76a6180f7db09905ac7eaafb4f05b782de30737b65a1552b86c15a2bef162",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 33,
-       "unserved": true
+       "sha256": "cbd5b3b9d52df8a5bda1a17508d55e897385e5bfac12163d28d72a4eb8129ea6",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0,
+          0
+         ],
+         "altaria|naturalcure|": [
+          0,
+          0
+         ],
+         "sableye|keeneye|": [
+          0,
+          0
+         ],
+         "sableye|prankster|": [
+          0,
+          0
+         ],
+         "sableye|stall|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 52,
-       "unserved": true
+       "sha256": "edd9805377c23a68f6e02c7d4dd86d8a1e028a93d4e637302b740787aac8b723",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 65,
-       "unserved": true
+       "sha256": "26fa4e5ea51cf0f4373b0fb1f13a0d3492396435db7e6489b939e4b2784280f8",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "delphox|blaze|": [
+          0
+         ],
+         "delphox|magician|": [
+          0
+         ],
+         "sableyemega|magicbounce|sablenite": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 79,
-       "unserved": true
+       "sha256": "c875c9f3aa387c9026a4d73909375611d81423129bcbe13d9c8887dd62eb8715",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "delphox|blaze|": [
+          0,
+          0
+         ],
+         "delphox|magician|": [
+          0,
+          0
+         ],
+         "sableyemega|magicbounce|sablenite": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 93,
-       "unserved": true
+       "sha256": "9190573674e8255310c55b1141aea0dafbee4557f160b29d5370e629338aa679",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 108,
-       "unserved": true
+       "sha256": "aa7f45cccec77962512b97c572ffc493b2e997ed2a662abb702d760aaca275cc",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 125,
-       "unserved": true
+       "sha256": "3b4eb9df7994fcf57c053f2b092806bcb9b4d9d76e36a6918b12704b5b4c5715",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 139,
-       "unserved": true
+       "sha256": "52dfa2cb4d8e16931612f84544f825eeab3929f8f8f888678ee242880621fb43",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 153,
-       "unserved": true
+       "sha256": "52dfa2cb4d8e16931612f84544f825eeab3929f8f8f888678ee242880621fb43",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0,
+          0
+         ],
+         "altaria|naturalcure|": [
+          0,
+          0
+         ],
+         "sableyemega|magicbounce|sablenite": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 170,
-       "unserved": true
+       "sha256": "52dfa2cb4d8e16931612f84544f825eeab3929f8f8f888678ee242880621fb43",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0
+         ],
+         "altaria|naturalcure|": [
+          0
+         ],
+         "delphox|blaze|": [
+          0
+         ],
+         "delphox|magician|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 182,
        "sha256": "b893dfa5691013fd38304b3ae95b34452c3d5d6ff282a85e92a2e648e977a87f",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 186,
-       "unserved": true
+       "sha256": "b893dfa5691013fd38304b3ae95b34452c3d5d6ff282a85e92a2e648e977a87f",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0
+         ],
+         "altaria|naturalcure|": [
+          0
+         ],
+         "delphox|blaze|": [
+          0
+         ],
+         "delphox|magician|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 201,
        "sha256": "b893dfa5691013fd38304b3ae95b34452c3d5d6ff282a85e92a2e648e977a87f",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 205,
-       "unserved": true
+       "sha256": "b893dfa5691013fd38304b3ae95b34452c3d5d6ff282a85e92a2e648e977a87f",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0,
+          0
+         ],
+         "altaria|naturalcure|": [
+          0,
+          0
+         ],
+         "delphox|blaze|": [
+          0,
+          0
+         ],
+         "delphox|magician|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 219,
-       "unserved": true
+       "sha256": "839ed9b87961866401a6784f41d5eeedb969e789db5b620dad7f27740c06a7da",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 230,
-       "unserved": true
+       "sha256": "839ed9b87961866401a6784f41d5eeedb969e789db5b620dad7f27740c06a7da",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0
+         ],
+         "altaria|naturalcure|": [
+          0
+         ],
+         "sableyemega|magicbounce|sablenite": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 242,
-       "unserved": true
+       "sha256": "4772bb35bccd83de68b364c26e6192bd834449ad4e3247f01d73af7331169b96",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0
+         ],
+         "altaria|naturalcure|": [
+          0
+         ],
+         "sableyemega|magicbounce|sablenite": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 253,
-       "unserved": true
+       "sha256": "4772bb35bccd83de68b364c26e6192bd834449ad4e3247f01d73af7331169b96",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "altaria|cloudnine|": [
+          0
+         ],
+         "altaria|naturalcure|": [
+          0
+         ],
+         "delphox|blaze|": [
+          0
+         ],
+         "delphox|magician|": [
+          0
+         ]
+        }
+       }
       }
      ]
     },
@@ -96,81 +318,326 @@
       {
        "line": 22,
        "sha256": "3cbc39308f7f35b81a95c99ff3ee212b3ae36ed546e96fbc781d9a9ab920fa31",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 33,
-       "unserved": true
+       "sha256": "a2acdf2edb81759efa0ff61b0faa2a58b61e818135ebb78f85fc96e43401b5e0",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "meowscarada|overgrow|": [
+          0,
+          0
+         ],
+         "meowscarada|protean|": [
+          0,
+          0
+         ],
+         "indeedee|innerfocus|": [
+          0,
+          0
+         ],
+         "indeedee|psychicsurge|": [
+          0,
+          0
+         ],
+         "indeedee|synchronize|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 52,
-       "unserved": true
+       "sha256": "54d90990ac18e44e199452887abdec9533700b32f0d5e8a8a25e3e793aa0abfd",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "meowscarada|overgrow|": [
+          0,
+          0
+         ],
+         "meowscarada|protean|": [
+          0,
+          0
+         ],
+         "indeedee|innerfocus|": [
+          0,
+          0
+         ],
+         "indeedee|psychicsurge|": [
+          0,
+          0
+         ],
+         "indeedee|synchronize|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 65,
-       "unserved": true
+       "sha256": "4d5fc95d0b06f7b328ed2f39f7bf7d3fbd561811c6d85d941b0e745e168b3259",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "rotom|levitate|": [
+          0,
+          0
+         ],
+         "meowscarada|overgrow|": [
+          0,
+          0
+         ],
+         "meowscarada|protean|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 79,
-       "unserved": true
+       "sha256": "4107143fb88f11c2c826ae6119d97da7f135ff2952461574288092df755979c8",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "rotom|levitate|": [
+          0,
+          0
+         ],
+         "sandaconda|sandspit|": [
+          0,
+          0
+         ],
+         "sandaconda|sandveil|": [
+          0,
+          0
+         ],
+         "sandaconda|shedskin|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 93,
-       "unserved": true
+       "sha256": "e0731d7f7a300a9e5c2da33dc419d7149c4ff4e527f135da62cb2d8d6515166e",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 108,
-       "unserved": true
+       "sha256": "e0731d7f7a300a9e5c2da33dc419d7149c4ff4e527f135da62cb2d8d6515166e",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 125,
-       "unserved": true
+       "sha256": "cb622b6cf7ac7ebdaf17fc128ab6884682fe7dd293bf676be8ff3a8a4424aaa0",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 139,
-       "unserved": true
+       "sha256": "cb622b6cf7ac7ebdaf17fc128ab6884682fe7dd293bf676be8ff3a8a4424aaa0",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 153,
-       "unserved": true
+       "sha256": "cb622b6cf7ac7ebdaf17fc128ab6884682fe7dd293bf676be8ff3a8a4424aaa0",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "rotom|levitate|": [
+          0
+         ],
+         "meowscarada|overgrow|": [
+          0
+         ],
+         "meowscarada|protean|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 170,
-       "unserved": true
+       "sha256": "68521d47705e933fe7c5c17cf50343a651c8648b3ce8fbfb84bbc705fbe96973",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "rotom|levitate|": [
+          0
+         ],
+         "meowscarada|overgrow|": [
+          0
+         ],
+         "meowscarada|protean|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 182,
        "sha256": "0e0fff0e15c7246fe8ec5b10fb83331e00973f6e81ad7247135b75bc906cf302",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 186,
-       "unserved": true
+       "sha256": "0e0fff0e15c7246fe8ec5b10fb83331e00973f6e81ad7247135b75bc906cf302",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 201,
        "sha256": "0e0fff0e15c7246fe8ec5b10fb83331e00973f6e81ad7247135b75bc906cf302",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 205,
-       "unserved": true
+       "sha256": "0e0fff0e15c7246fe8ec5b10fb83331e00973f6e81ad7247135b75bc906cf302",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "sandaconda|sandspit|": [
+          0
+         ],
+         "sandaconda|sandveil|": [
+          0
+         ],
+         "sandaconda|shedskin|": [
+          0
+         ],
+         "indeedee|innerfocus|": [
+          0
+         ],
+         "indeedee|psychicsurge|": [
+          0
+         ],
+         "indeedee|synchronize|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 219,
-       "unserved": true
+       "sha256": "52ced1c04664180178b44957736e4acd6606b450845fae27b4dcebf446aed623",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "sandaconda|sandspit|": [
+          0
+         ],
+         "sandaconda|sandveil|": [
+          0
+         ],
+         "sandaconda|shedskin|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 230,
-       "unserved": true
+       "sha256": "52ced1c04664180178b44957736e4acd6606b450845fae27b4dcebf446aed623",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "sandaconda|sandspit|": [
+          0
+         ],
+         "sandaconda|sandveil|": [
+          0
+         ],
+         "sandaconda|shedskin|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 242,
-       "unserved": true
+       "sha256": "cf68920f8df4db2c85fe1355d8efc5f9dfb58b2ad3ea244515b49b61ef2d9a03",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "sandaconda|sandspit|": [
+          0
+         ],
+         "sandaconda|sandveil|": [
+          0
+         ],
+         "sandaconda|shedskin|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 253,
-       "unserved": true
+       "sha256": "cf68920f8df4db2c85fe1355d8efc5f9dfb58b2ad3ea244515b49b61ef2d9a03",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "sandaconda|sandspit|": [
+          0
+         ],
+         "sandaconda|sandveil|": [
+          0
+         ],
+         "sandaconda|shedskin|": [
+          0
+         ]
+        }
+       }
       }
      ]
     }
@@ -185,98 +652,572 @@
       {
        "line": 22,
        "sha256": "b73eddbc2fde4a0afa1c0ff4a609e46a708cbc23e27b1ae8bd447c85a2c75292",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 33,
-       "unserved": true
+       "sha256": "1a12382a39d8d173f0219e1491eb87aea24df348640576f3be65c849e911a343",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0,
+          0
+         ],
+         "hatterene|healer|": [
+          0,
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0,
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0,
+          0
+         ],
+         "maushold|friendguard|": [
+          0,
+          0
+         ],
+         "maushold|technician|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 47,
-       "unserved": true
+       "sha256": "085247e2c5f74706b9abb2d4adac94a8fbf2254541bcefcdfaa94e20c3cb527a",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0,
+          0
+         ],
+         "hatterene|healer|": [
+          0,
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0,
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0,
+          0
+         ],
+         "maushold|friendguard|": [
+          0,
+          0
+         ],
+         "maushold|technician|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 61,
-       "unserved": true
+       "sha256": "b60e0fcb49ec0985cde226f33d04c7bab5df67e213fb5cf469eace389ba737d6",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0
+         ],
+         "hatterene|healer|": [
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0
+         ],
+         "maushold|friendguard|": [
+          0
+         ],
+         "maushold|technician|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 78,
-       "unserved": true
+       "sha256": "b60e0fcb49ec0985cde226f33d04c7bab5df67e213fb5cf469eace389ba737d6",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0
+         ],
+         "hatterene|healer|": [
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0
+         ],
+         "maushold|friendguard|": [
+          0
+         ],
+         "maushold|technician|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 93,
-       "unserved": true
+       "sha256": "03e892b0fa3a342b5e3f44bd61d298337ec150846dac393d3d0126f0fb2d238c",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0
+         ],
+         "hatterene|healer|": [
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0
+         ],
+         "maushold|friendguard|": [
+          0
+         ],
+         "maushold|technician|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 106,
        "sha256": "750e2461488ad5390717025d7509f8ce7f8be9848516db000478794585e551da",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 110,
-       "unserved": true
+       "sha256": "750e2461488ad5390717025d7509f8ce7f8be9848516db000478794585e551da",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0,
+          0
+         ],
+         "hatterene|healer|": [
+          0,
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0,
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0,
+          0
+         ],
+         "maushold|friendguard|": [
+          0,
+          0
+         ],
+         "maushold|technician|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 123,
-       "unserved": true
+       "sha256": "750e2461488ad5390717025d7509f8ce7f8be9848516db000478794585e551da",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0,
+          0
+         ],
+         "hatterene|healer|": [
+          0,
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0,
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0,
+          0
+         ],
+         "maushold|friendguard|": [
+          0,
+          0
+         ],
+         "maushold|technician|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 136,
-       "unserved": true
+       "sha256": "750e2461488ad5390717025d7509f8ce7f8be9848516db000478794585e551da",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "hatterene|anticipation|": [
+          0,
+          0
+         ],
+         "hatterene|healer|": [
+          0,
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0,
+          0
+         ],
+         "maushold|cheekpouch|": [
+          0,
+          0
+         ],
+         "maushold|friendguard|": [
+          0,
+          0
+         ],
+         "maushold|technician|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 152,
        "sha256": "750e2461488ad5390717025d7509f8ce7f8be9848516db000478794585e551da",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 157,
-       "unserved": true
+       "sha256": "8a284a74c7d4d2a31e75c6c919d1bdfe82082d47ad8ee3c2b9046e25f1207771",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyu|disguise|": [
+          0,
+          0
+         ],
+         "hatterene|anticipation|": [
+          0,
+          0
+         ],
+         "hatterene|healer|": [
+          0,
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 171,
-       "unserved": true
+       "sha256": "397dcf876ff337011ea762b2c5ca26807eb8cfda8b4350eb21961058888efc31",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyu|disguise|": [
+          0,
+          0
+         ],
+         "hatterene|anticipation|": [
+          0,
+          0
+         ],
+         "hatterene|healer|": [
+          0,
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 187,
-       "unserved": true
+       "sha256": "d07f5653756572acf06bd17a1609adde44c5c98f7b453d57c8107bc2377798c8",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyu|disguise|": [
+          0,
+          0
+         ],
+         "hatterene|anticipation|": [
+          0,
+          0
+         ],
+         "hatterene|healer|": [
+          0,
+          0
+         ],
+         "hatterene|magicbounce|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 200,
        "sha256": "d07f5653756572acf06bd17a1609adde44c5c98f7b453d57c8107bc2377798c8",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 204,
-       "unserved": true
+       "sha256": "22d0ffe4b642de9259e7fda248c7e831e491e35087c8f3616fafeb15e6aa4a42",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyu|disguise|": [
+          0,
+          0
+         ],
+         "tinkaton|moldbreaker|": [
+          0,
+          0
+         ],
+         "tinkaton|owntempo|": [
+          0,
+          0
+         ],
+         "tinkaton|pickpocket|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 219,
-       "unserved": true
+       "sha256": "0c78bedc63037f48157d73df90bb3284a88c43dc75d5f944560012e19f1cb5e7",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mimikyu|disguise|": [
+          0,
+          0
+         ],
+         "tinkaton|moldbreaker|": [
+          0,
+          0
+         ],
+         "tinkaton|owntempo|": [
+          0,
+          0
+         ],
+         "tinkaton|pickpocket|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 235,
-       "unserved": true
+       "sha256": "449462ca2a5f52cb0e90e46857285c0bed0ac1febc738981cb8976552c223a61",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyu|disguise|": [
+          0
+         ],
+         "tinkaton|moldbreaker|": [
+          0
+         ],
+         "tinkaton|owntempo|": [
+          0
+         ],
+         "tinkaton|pickpocket|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 246,
-       "unserved": true
+       "sha256": "449462ca2a5f52cb0e90e46857285c0bed0ac1febc738981cb8976552c223a61",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyu|disguise|": [
+          0
+         ],
+         "tinkaton|moldbreaker|": [
+          0
+         ],
+         "tinkaton|owntempo|": [
+          0
+         ],
+         "tinkaton|pickpocket|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 262,
-       "unserved": true
+       "sha256": "88736dfdacd0c0e2ede90391a772a422197b1d46bea44a540d161fea636bb3a6",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0
+         ],
+         "tinkaton|moldbreaker|": [
+          0
+         ],
+         "tinkaton|owntempo|": [
+          0
+         ],
+         "tinkaton|pickpocket|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 275,
-       "unserved": true
+       "sha256": "c9a2163b5a35424a823b84ebf807a995f054b9a6e3c5bccf2ebb4e7a5f1f70c3",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0
+         ],
+         "tinkaton|moldbreaker|": [
+          0
+         ],
+         "tinkaton|owntempo|": [
+          0
+         ],
+         "tinkaton|pickpocket|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 287,
-       "unserved": true
+       "sha256": "c9a2163b5a35424a823b84ebf807a995f054b9a6e3c5bccf2ebb4e7a5f1f70c3",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 296,
-       "unserved": true
+       "sha256": "ba3cd1c246ae086dc1ca6549d75fbcf9150c3d5c1fb71c5f7cea1f514d903ee5",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mimikyubusted|disguise|": [
+          0
+         ]
+        }
+       }
       }
      ]
     },
@@ -286,98 +1227,498 @@
       {
        "line": 22,
        "sha256": "54f83d76bd144737aeb69c11f91e147919549a371ac78aa942cad05e04a93ef1",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 33,
-       "unserved": true
+       "sha256": "82cb80e41cb73d49ccd3f317f0f0e5a58fd561236544ca50015dcab6044e4925",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "serperior|contrary|": [
+          0,
+          0
+         ],
+         "serperior|overgrow|": [
+          0,
+          0
+         ],
+         "azumarill|hugepower|": [
+          0,
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0,
+          0
+         ],
+         "azumarill|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 47,
-       "unserved": true
+       "sha256": "7a99de9e443365e69ac7d6504455ccbd84bce477f75d1a994e17fb3f368b4815",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "serperior|contrary|": [
+          0,
+          0
+         ],
+         "serperior|overgrow|": [
+          0,
+          0
+         ],
+         "azumarill|hugepower|": [
+          0,
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0,
+          0
+         ],
+         "azumarill|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 61,
-       "unserved": true
+       "sha256": "c5d4f8a0d7a21caab5315e33769ccf73b96a208cdc0c7f155110628d8a0533f3",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "serperior|contrary|": [
+          0
+         ],
+         "serperior|overgrow|": [
+          0
+         ],
+         "azumarill|hugepower|": [
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0
+         ],
+         "azumarill|thickfat|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 78,
-       "unserved": true
+       "sha256": "49c73c3dad1b82cafcb5215346fcc7e76aad1ccea1ac2bbe43f07c90159ee70b",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "serperior|contrary|": [
+          0
+         ],
+         "serperior|overgrow|": [
+          0
+         ],
+         "azumarill|hugepower|": [
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0
+         ],
+         "azumarill|thickfat|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 93,
-       "unserved": true
+       "sha256": "e5723312701e5d738955c43436ce0d71a040f1d5b8155a117f31077530dba59c",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "serperior|contrary|": [
+          0
+         ],
+         "serperior|overgrow|": [
+          0
+         ],
+         "azumarill|hugepower|": [
+          0
+         ],
+         "azumarill|sapsipper|": [
+          0
+         ],
+         "azumarill|thickfat|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 106,
        "sha256": "e5723312701e5d738955c43436ce0d71a040f1d5b8155a117f31077530dba59c",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 110,
-       "unserved": true
+       "sha256": "bbed0d52a8ff209b3f9cccb5bcc31291623455cc882274e4d75628bd6d41cffc",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "tyrantrum|rockhead|": [
+          0
+         ],
+         "tyrantrum|strongjaw|": [
+          0
+         ],
+         "serperior|contrary|": [
+          0
+         ],
+         "serperior|overgrow|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 123,
-       "unserved": true
+       "sha256": "3e18015f513dd0573b21d4f10425af674e33a863f3caeba3fb48d25a66dba349",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 136,
-       "unserved": true
+       "sha256": "25c0d66bf8fa3bfbd9ae5468bd95efa2c2de3e17f052273bddb013e7ec2eba31",
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 152,
        "sha256": "25c0d66bf8fa3bfbd9ae5468bd95efa2c2de3e17f052273bddb013e7ec2eba31",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 157,
-       "unserved": true
+       "sha256": "32574ed228cab151c092ccf16bf3d75099a5424bc960e2cfc0e6ba14b584a894",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0
+         ],
+         "serperior|contrary|": [
+          0
+         ],
+         "serperior|overgrow|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 171,
-       "unserved": true
+       "sha256": "029fa7f46944f82cdb24df333dd7fd583b20ba10177cc4a76dccd8e9428e9aa4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0
+         ],
+         "serperior|contrary|": [
+          0
+         ],
+         "serperior|overgrow|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 187,
-       "unserved": true
+       "sha256": "8c7ae25ecbae6afdb9487f56af0ce73dfe895ae0b5e5b3951fb8e14cf1bff319",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0
+         ],
+         "serperior|contrary|": [
+          0
+         ],
+         "serperior|overgrow|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 200,
        "sha256": "8c7ae25ecbae6afdb9487f56af0ce73dfe895ae0b5e5b3951fb8e14cf1bff319",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 204,
-       "unserved": true
+       "sha256": "8c7ae25ecbae6afdb9487f56af0ce73dfe895ae0b5e5b3951fb8e14cf1bff319",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ],
+         "serperior|contrary|": [
+          0,
+          0
+         ],
+         "serperior|overgrow|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 219,
-       "unserved": true
+       "sha256": "3fc823ca2654ea9957b610adea412e24e9c43367b18f84a8f935d16dc11da620",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ],
+         "serperior|contrary|": [
+          0,
+          0
+         ],
+         "serperior|overgrow|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 235,
-       "unserved": true
+       "sha256": "3fc823ca2654ea9957b610adea412e24e9c43367b18f84a8f935d16dc11da620",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 246,
-       "unserved": true
+       "sha256": "3fc823ca2654ea9957b610adea412e24e9c43367b18f84a8f935d16dc11da620",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 262,
-       "unserved": true
+       "sha256": "3fc823ca2654ea9957b610adea412e24e9c43367b18f84a8f935d16dc11da620",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 275,
-       "unserved": true
+       "sha256": "3fc823ca2654ea9957b610adea412e24e9c43367b18f84a8f935d16dc11da620",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0,
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0,
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 287,
-       "unserved": true
+       "sha256": "3fc823ca2654ea9957b610adea412e24e9c43367b18f84a8f935d16dc11da620",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 296,
-       "unserved": true
+       "sha256": "3fc823ca2654ea9957b610adea412e24e9c43367b18f84a8f935d16dc11da620",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "mamoswine|oblivious|": [
+          0
+         ],
+         "mamoswine|snowcloak|": [
+          0
+         ],
+         "mamoswine|thickfat|": [
+          0
+         ]
+        }
+       }
       }
      ]
     }
@@ -392,59 +1733,249 @@
       {
        "line": 22,
        "sha256": "e82c187c5032cb15cd5cc8cbcc98fafa4c1ebe7138697abc0d4add66672d93f7",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 33,
-       "unserved": true
+       "sha256": "991627e77d58629bda8f90a481578948119b056f4ce4f6040a3e0d28364b3e5e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "sharpedo|roughskin|": [
+          0,
+          0
+         ],
+         "sharpedo|speedboost|": [
+          0,
+          0
+         ],
+         "typhlosion|blaze|": [
+          0,
+          0
+         ],
+         "typhlosion|flashfire|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 40,
        "sha256": "70aecd2bf8801d802fd3d18fab6f7381276f7cbff9617a962d2d5aa22247d01e",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 51,
-       "unserved": true
+       "sha256": "f954dc88d7f9634f7a6c645737b611f0bb3361f2928c27f45cc00a04832efc2b",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "sirfetchd|scrappy|": [
+          0
+         ],
+         "sirfetchd|steadfast|": [
+          0
+         ],
+         "typhlosion|blaze|": [
+          0
+         ],
+         "typhlosion|flashfire|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 66,
-       "unserved": true
+       "sha256": "99381fb2d4c9a4a5c4a8f74b59451c815d380af732b23d6c386ed0dd57a7dbcc",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "sharpedo|roughskin|": [
+          0
+         ],
+         "sharpedo|speedboost|": [
+          0
+         ],
+         "typhlosion|blaze|": [
+          0
+         ],
+         "typhlosion|flashfire|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 80,
        "sha256": "ab3c9500c276a0e38d5c8c9b9ac501ca93564227de2026861602499bccd49fc7",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 84,
-       "unserved": true
+       "sha256": "3253e0d24798c233e8b53772a325af31a33a2ec01e06996d84e01a4b9f110e3f",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "volcarona|flamebody|": [
+          0,
+          0
+         ],
+         "volcarona|swarm|": [
+          0,
+          0
+         ],
+         "sharpedo|roughskin|": [
+          0,
+          0
+         ],
+         "sharpedo|speedboost|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 99,
        "sha256": "6b7cf0002eb8473ae89fdd2b0a55c8260b3ffe421e6f88be876fe7d2da7fa952",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 105,
-       "unserved": true
+       "sha256": "6b7cf0002eb8473ae89fdd2b0a55c8260b3ffe421e6f88be876fe7d2da7fa952",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "sirfetchd|scrappy|": [
+          0,
+          0
+         ],
+         "sirfetchd|steadfast|": [
+          0,
+          0
+         ],
+         "volcarona|flamebody|": [
+          0,
+          0
+         ],
+         "volcarona|swarm|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 117,
-       "unserved": true
+       "sha256": "9a0bd7799a24676605e15cb79d645411f193ffa702217218018f0f7b5a61d74d",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "sirfetchd|scrappy|": [
+          0,
+          0
+         ],
+         "sirfetchd|steadfast|": [
+          0,
+          0
+         ],
+         "volcarona|flamebody|": [
+          0,
+          0
+         ],
+         "volcarona|swarm|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 133,
        "sha256": "f61b72a380fe612b22fc180650ce76d973497ff66628ff1fe599b2e6d0714371",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 138,
-       "unserved": true
+       "sha256": "f61b72a380fe612b22fc180650ce76d973497ff66628ff1fe599b2e6d0714371",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "sirfetchd|scrappy|": [
+          0,
+          0
+         ],
+         "sirfetchd|steadfast|": [
+          0,
+          0
+         ],
+         "volcarona|flamebody|": [
+          0,
+          0
+         ],
+         "volcarona|swarm|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 153,
-       "unserved": true
+       "sha256": "f61b72a380fe612b22fc180650ce76d973497ff66628ff1fe599b2e6d0714371",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "sirfetchd|scrappy|": [
+          0
+         ],
+         "sirfetchd|steadfast|": [
+          0
+         ],
+         "volcarona|flamebody|": [
+          0
+         ],
+         "volcarona|swarm|": [
+          0
+         ]
+        }
+       }
       }
      ]
     },
@@ -454,59 +1985,289 @@
       {
        "line": 22,
        "sha256": "2ca4906578b2c7d64d9a69996bca4f4058de8b810a36972455ae5c4570b5f928",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 33,
-       "unserved": true
+       "sha256": "155b98469fbd3087214495ddee6a51501062f038aeed28ce5b7eb56faa495fc6",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "decidueyehisui|overgrow|": [
+          0,
+          0
+         ],
+         "decidueyehisui|scrappy|": [
+          0,
+          0
+         ],
+         "toxicroak|anticipation|": [
+          0,
+          0
+         ],
+         "toxicroak|dryskin|": [
+          0,
+          0
+         ],
+         "toxicroak|poisontouch|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 40,
        "sha256": "155b98469fbd3087214495ddee6a51501062f038aeed28ce5b7eb56faa495fc6",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 51,
-       "unserved": true
+       "sha256": "f508290d5b5ef36a697b80565a0587c165fb3c63765f8e6ae236c08e2e7a5dc8",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "decidueyehisui|overgrow|": [
+          0,
+          0
+         ],
+         "decidueyehisui|scrappy|": [
+          0,
+          0
+         ],
+         "toxicroak|anticipation|": [
+          0,
+          0
+         ],
+         "toxicroak|dryskin|": [
+          0,
+          0
+         ],
+         "toxicroak|poisontouch|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 66,
-       "unserved": true
+       "sha256": "ac78aaa187dfb65e4ca650c97d825adf6591c84ea02f7cc86b326825e6a946ed",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "charizard|blaze|": [
+          0,
+          0
+         ],
+         "charizard|solarpower|": [
+          0,
+          0
+         ],
+         "toxicroak|anticipation|": [
+          0,
+          0
+         ],
+         "toxicroak|dryskin|": [
+          0,
+          0
+         ],
+         "toxicroak|poisontouch|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 80,
        "sha256": "bd7dca8d10201640d0b06a7966a695166d5f7c2c90057859b7b515f8815928f3",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 84,
-       "unserved": true
+       "sha256": "bd7dca8d10201640d0b06a7966a695166d5f7c2c90057859b7b515f8815928f3",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "charizard|blaze|": [
+          0,
+          0
+         ],
+         "charizard|solarpower|": [
+          0,
+          0
+         ],
+         "toxicroak|anticipation|": [
+          0,
+          0
+         ],
+         "toxicroak|dryskin|": [
+          0,
+          0
+         ],
+         "toxicroak|poisontouch|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 99,
        "sha256": "68ad6b96ad4f29c33aa46b59d1e74097fd5f5ea71390aeb43842157fc6a4e46d",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 105,
-       "unserved": true
+       "sha256": "fa7febea47eb63e0ea0c74e55bc348cc661f7357263c4e66ab4c174bcdebb5f1",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "tauros|angerpoint|": [
+          0
+         ],
+         "tauros|intimidate|": [
+          0
+         ],
+         "tauros|sheerforce|": [
+          0
+         ],
+         "toxicroak|anticipation|": [
+          0
+         ],
+         "toxicroak|dryskin|": [
+          0
+         ],
+         "toxicroak|poisontouch|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 117,
-       "unserved": true
+       "sha256": "865b9b2f05e07a2e1fcaca66279921195dc03613e0421649d50fbb1968a85e7d",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "decidueyehisui|overgrow|": [
+          0,
+          0
+         ],
+         "decidueyehisui|scrappy|": [
+          0,
+          0
+         ],
+         "tauros|angerpoint|": [
+          0,
+          0
+         ],
+         "tauros|intimidate|": [
+          0,
+          0
+         ],
+         "tauros|sheerforce|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 133,
        "sha256": "c983294990725ef1d2708248a88de8965f588b020c8b99f3a4f8e31c7a2f63c8",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 138,
-       "unserved": true
+       "sha256": "c983294990725ef1d2708248a88de8965f588b020c8b99f3a4f8e31c7a2f63c8",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "tauros|angerpoint|": [
+          0,
+          0
+         ],
+         "tauros|intimidate|": [
+          0,
+          0
+         ],
+         "tauros|sheerforce|": [
+          0,
+          0
+         ],
+         "toxicroak|anticipation|": [
+          0,
+          0
+         ],
+         "toxicroak|dryskin|": [
+          0,
+          0
+         ],
+         "toxicroak|poisontouch|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 153,
-       "unserved": true
+       "sha256": "c983294990725ef1d2708248a88de8965f588b020c8b99f3a4f8e31c7a2f63c8",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "toxicroak|anticipation|": [
+          0,
+          0
+         ],
+         "toxicroak|dryskin|": [
+          0,
+          0
+         ],
+         "toxicroak|poisontouch|": [
+          0,
+          0
+         ]
+        }
+       }
       }
      ]
     }
@@ -521,62 +2282,323 @@
       {
        "line": 22,
        "sha256": "93e3f32c169437a61c791e1d908f2b2b22356de0b8821f1253681dad19d3bb8f",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 33,
-       "unserved": true
+       "sha256": "a218532491a8af783bed54c985ae85f53356e887ce4e3d1b1ba029506f2f79e8",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "decidueye|longreach|": [
+          0,
+          0
+         ],
+         "decidueye|overgrow|": [
+          0,
+          0
+         ],
+         "kommoo|bulletproof|": [
+          0,
+          0
+         ],
+         "kommoo|overcoat|": [
+          0,
+          0
+         ],
+         "kommoo|soundproof|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 49,
-       "unserved": true
+       "sha256": "fe1476771af3937b54fea54e0d439bf727deccd293b445d2fb7e9fc2e41d31f5",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "decidueye|longreach|": [
+          0,
+          0
+         ],
+         "decidueye|overgrow|": [
+          0,
+          0
+         ],
+         "kommoo|bulletproof|": [
+          0,
+          0
+         ],
+         "kommoo|overcoat|": [
+          0,
+          0
+         ],
+         "kommoo|soundproof|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 65,
-       "unserved": true
+       "sha256": "fe1476771af3937b54fea54e0d439bf727deccd293b445d2fb7e9fc2e41d31f5",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "decidueye|longreach|": [
+          0,
+          0
+         ],
+         "decidueye|overgrow|": [
+          0,
+          0
+         ],
+         "kommoo|bulletproof|": [
+          0,
+          0
+         ],
+         "kommoo|overcoat|": [
+          0,
+          0
+         ],
+         "kommoo|soundproof|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 81,
        "sha256": "789b647b374e330ab2c63ec131a60ffd3bb8d6869eedc470b3af51abc3999790",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 85,
-       "unserved": true
+       "sha256": "8a60a731aee01b095b84da1d70c5ee540d364da64a7fb2201baddeb9c82ae25c",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "castform|forecast|": [
+          0,
+          0
+         ],
+         "kommoo|bulletproof|": [
+          0,
+          0
+         ],
+         "kommoo|overcoat|": [
+          0,
+          0
+         ],
+         "kommoo|soundproof|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 101,
-       "unserved": true
+       "sha256": "91d822c91da1fb14568d7e69a266d911e3b19fd97e787cb6c34c0292f9b9e1a7",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "castform|forecast|": [
+          0,
+          0
+         ],
+         "kommoo|bulletproof|": [
+          0,
+          0
+         ],
+         "kommoo|overcoat|": [
+          0,
+          0
+         ],
+         "kommoo|soundproof|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 117,
        "sha256": "fd6d1e11d73a30628b34c0fb9d51b42c049309162013eb464dfcc10adb08d6df",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 123,
-       "unserved": true
+       "sha256": "f98b49c4a4e923c1e32ecc2ca9fc131a39fb5c70380798a8b23660ced6e641b4",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "castformrainy|forecast|": [
+          0,
+          0
+         ],
+         "basculegionf|adaptability|": [
+          0,
+          0
+         ],
+         "basculegionf|moldbreaker|": [
+          0,
+          0
+         ],
+         "basculegionf|swiftswim|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 138,
-       "unserved": true
+       "sha256": "2758032fdc6dba8a675dd2c7e5a4eeac43d1caf4484a376ccedd1a2a24858f8a",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "castformrainy|forecast|": [
+          0,
+          0
+         ],
+         "basculegionf|adaptability|": [
+          0,
+          0
+         ],
+         "basculegionf|moldbreaker|": [
+          0,
+          0
+         ],
+         "basculegionf|swiftswim|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 151,
        "sha256": "7c9ad9f1fe52b3b0793374b32391feb49dcfbcdcf8453f70133130fd25807090",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 156,
-       "unserved": true
+       "sha256": "7c9ad9f1fe52b3b0793374b32391feb49dcfbcdcf8453f70133130fd25807090",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "castformrainy|forecast|": [
+          0,
+          0
+         ],
+         "basculegionf|adaptability|": [
+          0,
+          0
+         ],
+         "basculegionf|moldbreaker|": [
+          0,
+          0
+         ],
+         "basculegionf|swiftswim|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 173,
-       "unserved": true
+       "sha256": "8db045f81e80928734371377978d796a34fd389804cda6794ea93b149913e584",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "castformrainy|forecast|": [
+          0
+         ],
+         "basculegionf|adaptability|": [
+          0
+         ],
+         "basculegionf|moldbreaker|": [
+          0
+         ],
+         "basculegionf|swiftswim|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 190,
-       "unserved": true
+       "sha256": "8db045f81e80928734371377978d796a34fd389804cda6794ea93b149913e584",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "castform|forecast|": [
+          0,
+          0
+         ],
+         "basculegionf|adaptability|": [
+          0,
+          0
+         ],
+         "basculegionf|moldbreaker|": [
+          0,
+          0
+         ],
+         "basculegionf|swiftswim|": [
+          0,
+          0
+         ]
+        }
+       }
       }
      ]
     },
@@ -586,66 +2608,6034 @@
       {
        "line": 22,
        "sha256": "c3ee278f4fc9fae469271f11318b3bab08b6f67124ff2d4bd57d24d02fd29212",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 33,
-       "unserved": true
+       "sha256": "46ff87469b8f9b680825fbcc947b2169e2142778baaadab2d125ed25c2fb5aa8",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 49,
-       "unserved": true
+       "sha256": "e0dcda7cb12efea9fd8abef6ee2544f656dbebb5f3e591ce4332c0eca09ca54c",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 65,
-       "unserved": true
+       "sha256": "3280ebb42dea6ccae7608b6dca65a7cad85ea3a9ee9684548f08204c03c04c02",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 81,
        "sha256": "3280ebb42dea6ccae7608b6dca65a7cad85ea3a9ee9684548f08204c03c04c02",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 85,
-       "unserved": true
+       "sha256": "3280ebb42dea6ccae7608b6dca65a7cad85ea3a9ee9684548f08204c03c04c02",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0,
+          0
+         ],
+         "passimian|receiver|": [
+          0,
+          0
+         ],
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 101,
-       "unserved": true
+       "sha256": "bbb88ebd5c0d040606503333b7dd556605ec76a5dffd8185f841f359a56c505e",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0
+        ],
+        "shows": {
+         "passimian|defiant|": [
+          0
+         ],
+         "passimian|receiver|": [
+          0
+         ],
+         "toucannon|keeneye|": [
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0
+         ],
+         "toucannon|skilllink|": [
+          0
+         ]
+        }
+       }
       },
       {
        "line": 117,
        "sha256": "bbb88ebd5c0d040606503333b7dd556605ec76a5dffd8185f841f359a56c505e",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 123,
-       "unserved": true
+       "sha256": "d4dfcd9748d09c49802408de70321dcedea053a02ba8bacfedd5f1510b7128d3",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 138,
-       "unserved": true
+       "sha256": "bac6fba6322a9c267c8ea5f56c3fab6fdf61f63eda7ffeefa078eee608cd66c6",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "toucannon|keeneye|": [
+          0,
+          0
+         ],
+         "toucannon|sheerforce|": [
+          0,
+          0
+         ],
+         "toucannon|skilllink|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 151,
        "sha256": "6e803ef91c6d29879e1b7d7e82521d1cc9b813a289c82c58b132dfeff9d89691",
-       "refusal": null
+       "refusal": null,
+       "trap": null
       },
       {
        "line": 156,
-       "unserved": true
+       "sha256": "322929544021f54022388de1da428a4303536c6ef627c3853040afc705610e75",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "blastoise|raindish|": [
+          0,
+          0
+         ],
+         "blastoise|torrent|": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 173,
-       "unserved": true
+       "sha256": "8e00f8b945500fc126be3094e1c57cef940048f1a2a53e769caef91c58bc2a68",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "blastoisemega|megalauncher|blastoisinite": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
       },
       {
        "line": 190,
-       "unserved": true
+       "sha256": "ec59f1967fd0e051c9eb443fc6a908946053b5ccf88ce64910f96c8bb1ec1f29",
+       "refusal": null,
+       "trap": {
+        "observed": [
+         0,
+         0
+        ],
+        "shows": {
+         "blastoisemega|megalauncher|blastoisinite": [
+          0,
+          0
+         ],
+         "bastiodon|soundproof|": [
+          0,
+          0
+         ],
+         "bastiodon|sturdy|": [
+          0,
+          0
+         ]
+        }
+       }
       }
      ]
     }
    ]
+  }
+ ],
+ "sweeps": [
+  {
+   "battle": "b00",
+   "player": "p1",
+   "line": 33,
+   "observed": [
+    0,
+    0
+   ],
+   "shows": {
+    "abomasnow|snowwarning|": [
+     0,
+     0
+    ],
+    "abomasnow|soundproof|": [
+     0,
+     0
+    ],
+    "abomasnowmega|snowwarning|abomasite": [
+     0,
+     0
+    ],
+    "absol|justified|": [
+     0,
+     0
+    ],
+    "absol|pressure|": [
+     0,
+     0
+    ],
+    "absol|superluck|": [
+     0,
+     0
+    ],
+    "absolmega|magicbounce|absolite": [
+     0,
+     0
+    ],
+    "absolmegaz|sharpness|absolitez": [
+     0,
+     0
+    ],
+    "aegislash|stancechange|": [
+     0,
+     0
+    ],
+    "aegislashblade|stancechange|": [
+     0,
+     0
+    ],
+    "aerodactyl|pressure|": [
+     0,
+     0
+    ],
+    "aerodactyl|rockhead|": [
+     0,
+     0
+    ],
+    "aerodactyl|unnerve|": [
+     0,
+     0
+    ],
+    "aerodactylmega|toughclaws|aerodactylite": [
+     0,
+     0
+    ],
+    "aggron|heavymetal|": [
+     0,
+     0
+    ],
+    "aggron|rockhead|": [
+     0,
+     0
+    ],
+    "aggron|sturdy|": [
+     0,
+     0
+    ],
+    "aggronmega|filter|aggronite": [
+     0,
+     0
+    ],
+    "alakazam|innerfocus|": [
+     0,
+     0
+    ],
+    "alakazam|magicguard|": [
+     0,
+     0
+    ],
+    "alakazam|synchronize|": [
+     0,
+     0
+    ],
+    "alakazammega|trace|alakazite": [
+     0,
+     0
+    ],
+    "alcremie|aromaveil|": [
+     0,
+     0
+    ],
+    "alcremie|sweetveil|": [
+     0,
+     0
+    ],
+    "alcremiecaramelswirl|aromaveil|": [
+     0,
+     0
+    ],
+    "alcremiecaramelswirl|sweetveil|": [
+     0,
+     0
+    ],
+    "alcremielemoncream|aromaveil|": [
+     0,
+     0
+    ],
+    "alcremielemoncream|sweetveil|": [
+     0,
+     0
+    ],
+    "alcremiematchacream|aromaveil|": [
+     0,
+     0
+    ],
+    "alcremiematchacream|sweetveil|": [
+     0,
+     0
+    ],
+    "alcremiemintcream|aromaveil|": [
+     0,
+     0
+    ],
+    "alcremiemintcream|sweetveil|": [
+     0,
+     0
+    ],
+    "alcremierainbowswirl|aromaveil|": [
+     0,
+     0
+    ],
+    "alcremierainbowswirl|sweetveil|": [
+     0,
+     0
+    ],
+    "alcremierubycream|aromaveil|": [
+     0,
+     0
+    ],
+    "alcremierubycream|sweetveil|": [
+     0,
+     0
+    ],
+    "alcremierubyswirl|aromaveil|": [
+     0,
+     0
+    ],
+    "alcremierubyswirl|sweetveil|": [
+     0,
+     0
+    ],
+    "altaria|cloudnine|": [
+     0,
+     0
+    ],
+    "altaria|naturalcure|": [
+     0,
+     0
+    ],
+    "altariamega|pixilate|altarianite": [
+     0,
+     0
+    ],
+    "ampharos|plus|": [
+     0,
+     0
+    ],
+    "ampharos|static|": [
+     0,
+     0
+    ],
+    "ampharosmega|moldbreaker|ampharosite": [
+     0,
+     0
+    ],
+    "annihilape|defiant|": [
+     0,
+     0
+    ],
+    "annihilape|innerfocus|": [
+     0,
+     0
+    ],
+    "annihilape|vitalspirit|": [
+     0,
+     0
+    ],
+    "appletun|gluttony|": [
+     0,
+     0
+    ],
+    "appletun|ripen|": [
+     0,
+     0
+    ],
+    "appletun|thickfat|": [
+     0,
+     0
+    ],
+    "araquanid|waterabsorb|": [
+     0,
+     0
+    ],
+    "araquanid|waterbubble|": [
+     0,
+     0
+    ],
+    "arbok|intimidate|": [
+     0,
+     0
+    ],
+    "arbok|shedskin|": [
+     0,
+     0
+    ],
+    "arbok|unnerve|": [
+     0,
+     0
+    ],
+    "arboliva|harvest|": [
+     0,
+     0
+    ],
+    "arboliva|seedsower|": [
+     0,
+     0
+    ],
+    "arcanine|flashfire|": [
+     0,
+     0
+    ],
+    "arcanine|intimidate|": [
+     0,
+     0
+    ],
+    "arcanine|justified|": [
+     0,
+     0
+    ],
+    "arcaninehisui|flashfire|": [
+     0,
+     0
+    ],
+    "arcaninehisui|intimidate|": [
+     0,
+     0
+    ],
+    "arcaninehisui|rockhead|": [
+     0,
+     0
+    ],
+    "archaludon|stalwart|": [
+     0,
+     0
+    ],
+    "archaludon|stamina|": [
+     0,
+     0
+    ],
+    "archaludon|sturdy|": [
+     0,
+     0
+    ],
+    "ariados|insomnia|": [
+     0,
+     0
+    ],
+    "ariados|sniper|": [
+     0,
+     0
+    ],
+    "ariados|swarm|": [
+     0,
+     0
+    ],
+    "armarouge|flashfire|": [
+     0,
+     0
+    ],
+    "armarouge|weakarmor|": [
+     0,
+     0
+    ],
+    "aromatisse|aromaveil|": [
+     0,
+     0
+    ],
+    "aromatisse|healer|": [
+     0,
+     0
+    ],
+    "audino|healer|": [
+     0,
+     0
+    ],
+    "audino|klutz|": [
+     0,
+     0
+    ],
+    "audino|regenerator|": [
+     0,
+     0
+    ],
+    "audinomega|healer|audinite": [
+     0,
+     0
+    ],
+    "aurorus|refrigerate|": [
+     0,
+     0
+    ],
+    "aurorus|snowwarning|": [
+     0,
+     0
+    ],
+    "avalugg|icebody|": [
+     0,
+     0
+    ],
+    "avalugg|owntempo|": [
+     0,
+     0
+    ],
+    "avalugg|sturdy|": [
+     0,
+     0
+    ],
+    "avalugghisui|icebody|": [
+     0,
+     0
+    ],
+    "avalugghisui|strongjaw|": [
+     0,
+     0
+    ],
+    "avalugghisui|sturdy|": [
+     0,
+     0
+    ],
+    "azumarill|hugepower|": [
+     0,
+     0
+    ],
+    "azumarill|sapsipper|": [
+     0,
+     0
+    ],
+    "azumarill|thickfat|": [
+     0,
+     0
+    ],
+    "banette|cursedbody|": [
+     0,
+     0
+    ],
+    "banette|frisk|": [
+     0,
+     0
+    ],
+    "banette|insomnia|": [
+     0,
+     0
+    ],
+    "banettemega|prankster|banettite": [
+     0,
+     0
+    ],
+    "barbaracle|pickpocket|": [
+     0,
+     0
+    ],
+    "barbaracle|sniper|": [
+     0,
+     0
+    ],
+    "barbaracle|toughclaws|": [
+     0,
+     0
+    ],
+    "barbaraclemega|toughclaws|barbaracite": [
+     0,
+     0
+    ],
+    "basculegion|adaptability|": [
+     0,
+     0
+    ],
+    "basculegion|moldbreaker|": [
+     0,
+     0
+    ],
+    "basculegion|swiftswim|": [
+     0,
+     0
+    ],
+    "basculegionf|adaptability|": [
+     0,
+     0
+    ],
+    "basculegionf|moldbreaker|": [
+     0,
+     0
+    ],
+    "basculegionf|swiftswim|": [
+     0,
+     0
+    ],
+    "bastiodon|soundproof|": [
+     0,
+     0
+    ],
+    "bastiodon|sturdy|": [
+     0,
+     0
+    ],
+    "baxcalibur|icebody|": [
+     0,
+     0
+    ],
+    "baxcalibur|thermalexchange|": [
+     0,
+     0
+    ],
+    "baxcaliburmega|thermalexchange|baxcalibrite": [
+     0,
+     0
+    ],
+    "beartic|slushrush|": [
+     0,
+     0
+    ],
+    "beartic|snowcloak|": [
+     0,
+     0
+    ],
+    "beartic|swiftswim|": [
+     0,
+     0
+    ],
+    "beedrill|sniper|": [
+     0,
+     0
+    ],
+    "beedrill|swarm|": [
+     0,
+     0
+    ],
+    "beedrillmega|adaptability|beedrillite": [
+     0,
+     0
+    ],
+    "bellibolt|damp|": [
+     0,
+     0
+    ],
+    "bellibolt|electromorphosis|": [
+     0,
+     0
+    ],
+    "bellibolt|static|": [
+     0,
+     0
+    ],
+    "blastoise|raindish|": [
+     0,
+     0
+    ],
+    "blastoise|torrent|": [
+     0,
+     0
+    ],
+    "blastoisemega|megalauncher|blastoisinite": [
+     0,
+     0
+    ],
+    "blaziken|blaze|": [
+     0,
+     0
+    ],
+    "blaziken|speedboost|": [
+     0,
+     0
+    ],
+    "blazikenmega|speedboost|blazikenite": [
+     0,
+     0
+    ],
+    "camerupt|angerpoint|": [
+     0,
+     0
+    ],
+    "camerupt|magmaarmor|": [
+     0,
+     0
+    ],
+    "camerupt|solidrock|": [
+     0,
+     0
+    ],
+    "cameruptmega|sheerforce|cameruptite": [
+     0,
+     0
+    ],
+    "castform|forecast|": [
+     0,
+     0
+    ],
+    "castformrainy|forecast|": [
+     0,
+     0
+    ],
+    "castformsnowy|forecast|": [
+     0,
+     0
+    ],
+    "castformsunny|forecast|": [
+     0,
+     0
+    ],
+    "ceruledge|flashfire|": [
+     0,
+     0
+    ],
+    "ceruledge|weakarmor|": [
+     0,
+     0
+    ],
+    "chandelure|flamebody|": [
+     0,
+     0
+    ],
+    "chandelure|flashfire|": [
+     0,
+     0
+    ],
+    "chandelure|infiltrator|": [
+     0,
+     0
+    ],
+    "chandeluremega|infiltrator|chandelurite": [
+     0,
+     0
+    ],
+    "charizard|blaze|": [
+     0,
+     0
+    ],
+    "charizard|solarpower|": [
+     0,
+     0
+    ],
+    "charizardmegax|toughclaws|charizarditex": [
+     0,
+     0
+    ],
+    "charizardmegay|drought|charizarditey": [
+     0,
+     0
+    ],
+    "chesnaught|bulletproof|": [
+     0,
+     0
+    ],
+    "chesnaught|overgrow|": [
+     0,
+     0
+    ],
+    "chesnaughtmega|bulletproof|chesnaughtite": [
+     0,
+     0
+    ],
+    "chimecho|levitate|": [
+     0,
+     0
+    ],
+    "chimechomega|levitate|chimechite": [
+     0,
+     0
+    ],
+    "cinderace|blaze|": [
+     0,
+     0
+    ],
+    "cinderace|libero|": [
+     0,
+     0
+    ],
+    "clawitzer|megalauncher|": [
+     0,
+     0
+    ],
+    "clefable|cutecharm|": [
+     0,
+     0
+    ],
+    "clefable|magicguard|": [
+     0,
+     0
+    ],
+    "clefable|unaware|": [
+     0,
+     0
+    ],
+    "clefablemega|magicbounce|clefablite": [
+     0,
+     0
+    ],
+    "cofagrigus|mummy|": [
+     0,
+     0
+    ],
+    "conkeldurr|guts|": [
+     0,
+     0
+    ],
+    "conkeldurr|ironfist|": [
+     0,
+     0
+    ],
+    "conkeldurr|sheerforce|": [
+     0,
+     0
+    ],
+    "corviknight|mirrorarmor|": [
+     0,
+     0
+    ],
+    "corviknight|pressure|": [
+     0,
+     0
+    ],
+    "corviknight|unnerve|": [
+     0,
+     0
+    ],
+    "crabominable|angerpoint|": [
+     0,
+     0
+    ],
+    "crabominable|hypercutter|": [
+     0,
+     0
+    ],
+    "crabominable|ironfist|": [
+     0,
+     0
+    ],
+    "crabominablemega|ironfist|crabominite": [
+     0,
+     0
+    ],
+    "decidueye|longreach|": [
+     0,
+     0
+    ],
+    "decidueye|overgrow|": [
+     0,
+     0
+    ],
+    "decidueyehisui|overgrow|": [
+     0,
+     0
+    ],
+    "decidueyehisui|scrappy|": [
+     0,
+     0
+    ],
+    "dedenne|cheekpouch|": [
+     0,
+     0
+    ],
+    "dedenne|pickup|": [
+     0,
+     0
+    ],
+    "dedenne|plus|": [
+     0,
+     0
+    ],
+    "delphox|blaze|": [
+     0,
+     0
+    ],
+    "delphox|magician|": [
+     0,
+     0
+    ],
+    "delphoxmega|levitate|delphoxite": [
+     0,
+     0
+    ],
+    "diggersby|cheekpouch|": [
+     0,
+     0
+    ],
+    "diggersby|hugepower|": [
+     0,
+     0
+    ],
+    "diggersby|pickup|": [
+     0,
+     0
+    ],
+    "ditto|imposter|": [
+     0,
+     0
+    ],
+    "ditto|limber|": [
+     0,
+     0
+    ],
+    "dragalge|adaptability|": [
+     0,
+     0
+    ],
+    "dragalge|poisonpoint|": [
+     0,
+     0
+    ],
+    "dragalge|poisontouch|": [
+     0,
+     0
+    ],
+    "dragalgemega|regenerator|dragalgite": [
+     0,
+     0
+    ],
+    "dragapult|clearbody|": [
+     0,
+     0
+    ],
+    "dragapult|cursedbody|": [
+     0,
+     0
+    ],
+    "dragapult|infiltrator|": [
+     0,
+     0
+    ],
+    "dragonite|innerfocus|": [
+     0,
+     0
+    ],
+    "dragonite|multiscale|": [
+     0,
+     0
+    ],
+    "dragonitemega|multiscale|dragoninite": [
+     0,
+     0
+    ],
+    "drampa|berserk|": [
+     0,
+     0
+    ],
+    "drampa|cloudnine|": [
+     0,
+     0
+    ],
+    "drampa|sapsipper|": [
+     0,
+     0
+    ],
+    "drampamega|berserk|drampanite": [
+     0,
+     0
+    ],
+    "eelektross|levitate|": [
+     0,
+     0
+    ],
+    "eelektrossmega|eelevate|eelektrossite": [
+     0,
+     0
+    ],
+    "emboar|blaze|": [
+     0,
+     0
+    ],
+    "emboar|reckless|": [
+     0,
+     0
+    ],
+    "emboarmega|moldbreaker|emboarite": [
+     0,
+     0
+    ],
+    "emolga|motordrive|": [
+     0,
+     0
+    ],
+    "emolga|static|": [
+     0,
+     0
+    ],
+    "empoleon|competitive|": [
+     0,
+     0
+    ],
+    "empoleon|torrent|": [
+     0,
+     0
+    ],
+    "espathra|frisk|": [
+     0,
+     0
+    ],
+    "espathra|opportunist|": [
+     0,
+     0
+    ],
+    "espathra|speedboost|": [
+     0,
+     0
+    ],
+    "espeon|magicbounce|": [
+     0,
+     0
+    ],
+    "espeon|synchronize|": [
+     0,
+     0
+    ],
+    "excadrill|moldbreaker|": [
+     0,
+     0
+    ],
+    "excadrill|sandforce|": [
+     0,
+     0
+    ],
+    "excadrill|sandrush|": [
+     0,
+     0
+    ],
+    "excadrillmega|piercingdrill|excadrite": [
+     0,
+     0
+    ],
+    "falinks|battlearmor|": [
+     0,
+     0
+    ],
+    "falinks|defiant|": [
+     0,
+     0
+    ],
+    "falinksmega|defiant|falinksite": [
+     0,
+     0
+    ],
+    "farfetchd|defiant|": [
+     0,
+     0
+    ],
+    "farfetchd|innerfocus|": [
+     0,
+     0
+    ],
+    "farfetchd|keeneye|": [
+     0,
+     0
+    ],
+    "farigiraf|armortail|": [
+     0,
+     0
+    ],
+    "farigiraf|cudchew|": [
+     0,
+     0
+    ],
+    "farigiraf|sapsipper|": [
+     0,
+     0
+    ],
+    "feraligatr|sheerforce|": [
+     0,
+     0
+    ],
+    "feraligatr|torrent|": [
+     0,
+     0
+    ],
+    "feraligatrmega|dragonize|feraligite": [
+     0,
+     0
+    ],
+    "flapple|gluttony|": [
+     0,
+     0
+    ],
+    "flapple|hustle|": [
+     0,
+     0
+    ],
+    "flapple|ripen|": [
+     0,
+     0
+    ],
+    "flareon|flashfire|": [
+     0,
+     0
+    ],
+    "flareon|guts|": [
+     0,
+     0
+    ],
+    "floetteeternal|flowerveil|": [
+     0,
+     0
+    ],
+    "floetteeternal|symbiosis|": [
+     0,
+     0
+    ],
+    "floettemega|fairyaura|floettite": [
+     0,
+     0
+    ],
+    "florges|flowerveil|": [
+     0,
+     0
+    ],
+    "florges|symbiosis|": [
+     0,
+     0
+    ],
+    "forretress|overcoat|": [
+     0,
+     0
+    ],
+    "forretress|sturdy|": [
+     0,
+     0
+    ],
+    "froslass|cursedbody|": [
+     0,
+     0
+    ],
+    "froslass|snowcloak|": [
+     0,
+     0
+    ],
+    "froslassmega|snowwarning|froslassite": [
+     0,
+     0
+    ],
+    "furfrou|furcoat|": [
+     0,
+     0
+    ],
+    "gallade|justified|": [
+     0,
+     0
+    ],
+    "gallade|sharpness|": [
+     0,
+     0
+    ],
+    "gallade|steadfast|": [
+     0,
+     0
+    ],
+    "gallademega|innerfocus|galladite": [
+     0,
+     0
+    ],
+    "garbodor|aftermath|": [
+     0,
+     0
+    ],
+    "garbodor|stench|": [
+     0,
+     0
+    ],
+    "garbodor|weakarmor|": [
+     0,
+     0
+    ],
+    "garchomp|roughskin|": [
+     0,
+     0
+    ],
+    "garchomp|sandveil|": [
+     0,
+     0
+    ],
+    "garchompmega|sandforce|garchompite": [
+     0,
+     0
+    ],
+    "garchompmegaz|levitate|garchompitez": [
+     0,
+     0
+    ],
+    "gardevoir|synchronize|": [
+     0,
+     0
+    ],
+    "gardevoir|telepathy|": [
+     0,
+     0
+    ],
+    "gardevoir|trace|": [
+     0,
+     0
+    ],
+    "gardevoirmega|pixilate|gardevoirite": [
+     0,
+     0
+    ],
+    "garganacl|clearbody|": [
+     0,
+     0
+    ],
+    "garganacl|purifyingsalt|": [
+     0,
+     0
+    ],
+    "garganacl|sturdy|": [
+     0,
+     0
+    ],
+    "gengar|cursedbody|": [
+     0,
+     0
+    ],
+    "gengarmega|shadowtag|gengarite": [
+     2,
+     1
+    ],
+    "gholdengo|goodasgold|": [
+     0,
+     0
+    ],
+    "glaceon|icebody|": [
+     0,
+     0
+    ],
+    "glaceon|snowcloak|": [
+     0,
+     0
+    ],
+    "glalie|icebody|": [
+     0,
+     0
+    ],
+    "glalie|innerfocus|": [
+     0,
+     0
+    ],
+    "glalie|moody|": [
+     0,
+     0
+    ],
+    "glaliemega|refrigerate|glalitite": [
+     0,
+     0
+    ],
+    "glimmora|corrosion|": [
+     0,
+     0
+    ],
+    "glimmora|toxicdebris|": [
+     0,
+     0
+    ],
+    "glimmoramega|adaptability|glimmoranite": [
+     0,
+     0
+    ],
+    "gliscor|hypercutter|": [
+     0,
+     0
+    ],
+    "gliscor|poisonheal|": [
+     0,
+     0
+    ],
+    "gliscor|sandveil|": [
+     0,
+     0
+    ],
+    "gogoat|grasspelt|": [
+     0,
+     0
+    ],
+    "gogoat|sapsipper|": [
+     0,
+     0
+    ],
+    "golisopod|emergencyexit|": [
+     0,
+     0
+    ],
+    "golisopodmega|toughclaws|golisopite": [
+     0,
+     0
+    ],
+    "golurk|ironfist|": [
+     0,
+     0
+    ],
+    "golurk|klutz|": [
+     0,
+     0
+    ],
+    "golurk|noguard|": [
+     0,
+     0
+    ],
+    "golurkmega|unseenfist|golurkite": [
+     0,
+     0
+    ],
+    "goodra|gooey|": [
+     0,
+     0
+    ],
+    "goodra|hydration|": [
+     0,
+     0
+    ],
+    "goodra|sapsipper|": [
+     0,
+     0
+    ],
+    "goodrahisui|gooey|": [
+     0,
+     0
+    ],
+    "goodrahisui|sapsipper|": [
+     0,
+     0
+    ],
+    "goodrahisui|shellarmor|": [
+     0,
+     0
+    ],
+    "gourgeist|frisk|": [
+     0,
+     0
+    ],
+    "gourgeist|insomnia|": [
+     0,
+     0
+    ],
+    "gourgeist|pickup|": [
+     0,
+     0
+    ],
+    "gourgeistlarge|frisk|": [
+     0,
+     0
+    ],
+    "gourgeistlarge|insomnia|": [
+     0,
+     0
+    ],
+    "gourgeistlarge|pickup|": [
+     0,
+     0
+    ],
+    "gourgeistsmall|frisk|": [
+     0,
+     0
+    ],
+    "gourgeistsmall|insomnia|": [
+     0,
+     0
+    ],
+    "gourgeistsmall|pickup|": [
+     0,
+     0
+    ],
+    "gourgeistsuper|frisk|": [
+     0,
+     0
+    ],
+    "gourgeistsuper|insomnia|": [
+     0,
+     0
+    ],
+    "gourgeistsuper|pickup|": [
+     0,
+     0
+    ],
+    "grapploct|limber|": [
+     0,
+     0
+    ],
+    "grapploct|technician|": [
+     0,
+     0
+    ],
+    "greninja|protean|": [
+     0,
+     0
+    ],
+    "greninja|torrent|": [
+     0,
+     0
+    ],
+    "greninjamega|protean|greninjite": [
+     0,
+     0
+    ],
+    "grimmsnarl|frisk|": [
+     0,
+     0
+    ],
+    "grimmsnarl|pickpocket|": [
+     0,
+     0
+    ],
+    "grimmsnarl|prankster|": [
+     0,
+     0
+    ],
+    "gyarados|intimidate|": [
+     0,
+     0
+    ],
+    "gyarados|moxie|": [
+     0,
+     0
+    ],
+    "gyaradosmega|moldbreaker|gyaradosite": [
+     0,
+     0
+    ],
+    "hatterene|anticipation|": [
+     0,
+     0
+    ],
+    "hatterene|healer|": [
+     0,
+     0
+    ],
+    "hatterene|magicbounce|": [
+     0,
+     0
+    ],
+    "hawlucha|limber|": [
+     0,
+     0
+    ],
+    "hawlucha|moldbreaker|": [
+     0,
+     0
+    ],
+    "hawlucha|unburden|": [
+     0,
+     0
+    ],
+    "hawluchamega|noguard|hawluchanite": [
+     0,
+     0
+    ],
+    "heliolisk|dryskin|": [
+     0,
+     0
+    ],
+    "heliolisk|sandveil|": [
+     0,
+     0
+    ],
+    "heliolisk|solarpower|": [
+     0,
+     0
+    ],
+    "heracross|guts|": [
+     0,
+     0
+    ],
+    "heracross|moxie|": [
+     0,
+     0
+    ],
+    "heracross|swarm|": [
+     0,
+     0
+    ],
+    "heracrossmega|skilllink|heracronite": [
+     0,
+     0
+    ],
+    "hippowdon|sandforce|": [
+     0,
+     0
+    ],
+    "hippowdon|sandstream|": [
+     0,
+     0
+    ],
+    "houndoom|earlybird|": [
+     0,
+     0
+    ],
+    "houndoom|flashfire|": [
+     0,
+     0
+    ],
+    "houndoom|unnerve|": [
+     0,
+     0
+    ],
+    "houndoommega|solarpower|houndoominite": [
+     0,
+     0
+    ],
+    "houndstone|fluffy|": [
+     0,
+     0
+    ],
+    "houndstone|sandrush|": [
+     0,
+     0
+    ],
+    "hydrapple|regenerator|": [
+     0,
+     0
+    ],
+    "hydrapple|stickyhold|": [
+     0,
+     0
+    ],
+    "hydrapple|supersweetsyrup|": [
+     0,
+     0
+    ],
+    "hydreigon|levitate|": [
+     0,
+     0
+    ],
+    "incineroar|blaze|": [
+     0,
+     0
+    ],
+    "incineroar|intimidate|": [
+     0,
+     0
+    ],
+    "indeedee|innerfocus|": [
+     0,
+     0
+    ],
+    "indeedee|psychicsurge|": [
+     0,
+     0
+    ],
+    "indeedee|synchronize|": [
+     0,
+     0
+    ],
+    "indeedeef|owntempo|": [
+     0,
+     0
+    ],
+    "indeedeef|psychicsurge|": [
+     0,
+     0
+    ],
+    "indeedeef|synchronize|": [
+     0,
+     0
+    ],
+    "infernape|blaze|": [
+     0,
+     0
+    ],
+    "infernape|ironfist|": [
+     0,
+     0
+    ],
+    "inteleon|sniper|": [
+     0,
+     0
+    ],
+    "inteleon|torrent|": [
+     0,
+     0
+    ],
+    "jolteon|quickfeet|": [
+     0,
+     0
+    ],
+    "jolteon|voltabsorb|": [
+     0,
+     0
+    ],
+    "kangaskhan|earlybird|": [
+     0,
+     0
+    ],
+    "kangaskhan|innerfocus|": [
+     0,
+     0
+    ],
+    "kangaskhan|scrappy|": [
+     0,
+     0
+    ],
+    "kangaskhanmega|parentalbond|kangaskhanite": [
+     0,
+     0
+    ],
+    "kingambit|defiant|": [
+     0,
+     0
+    ],
+    "kingambit|pressure|": [
+     0,
+     0
+    ],
+    "kingambit|supremeoverlord|": [
+     0,
+     0
+    ],
+    "kleavor|sharpness|": [
+     0,
+     0
+    ],
+    "kleavor|sheerforce|": [
+     0,
+     0
+    ],
+    "kleavor|swarm|": [
+     0,
+     0
+    ],
+    "klefki|magician|": [
+     0,
+     0
+    ],
+    "klefki|prankster|": [
+     0,
+     0
+    ],
+    "kommoo|bulletproof|": [
+     0,
+     0
+    ],
+    "kommoo|overcoat|": [
+     0,
+     0
+    ],
+    "kommoo|soundproof|": [
+     0,
+     0
+    ],
+    "krookodile|angerpoint|": [
+     0,
+     0
+    ],
+    "krookodile|intimidate|": [
+     0,
+     0
+    ],
+    "krookodile|moxie|": [
+     0,
+     0
+    ],
+    "leafeon|chlorophyll|": [
+     0,
+     0
+    ],
+    "leafeon|leafguard|": [
+     0,
+     0
+    ],
+    "liepard|limber|": [
+     0,
+     0
+    ],
+    "liepard|prankster|": [
+     0,
+     0
+    ],
+    "liepard|unburden|": [
+     0,
+     0
+    ],
+    "lopunny|cutecharm|": [
+     0,
+     0
+    ],
+    "lopunny|klutz|": [
+     0,
+     0
+    ],
+    "lopunny|limber|": [
+     0,
+     0
+    ],
+    "lopunnymega|scrappy|lopunnite": [
+     0,
+     0
+    ],
+    "lucario|innerfocus|": [
+     0,
+     0
+    ],
+    "lucario|justified|": [
+     0,
+     0
+    ],
+    "lucario|steadfast|": [
+     0,
+     0
+    ],
+    "lucariomega|adaptability|lucarionite": [
+     0,
+     0
+    ],
+    "lucariomegaz|auraguard|lucarionitez": [
+     0,
+     0
+    ],
+    "luxray|guts|": [
+     0,
+     0
+    ],
+    "luxray|intimidate|": [
+     0,
+     0
+    ],
+    "luxray|rivalry|": [
+     0,
+     0
+    ],
+    "lycanroc|keeneye|": [
+     0,
+     0
+    ],
+    "lycanroc|sandrush|": [
+     0,
+     0
+    ],
+    "lycanroc|steadfast|": [
+     0,
+     0
+    ],
+    "lycanrocdusk|toughclaws|": [
+     0,
+     0
+    ],
+    "lycanrocmidnight|keeneye|": [
+     0,
+     0
+    ],
+    "lycanrocmidnight|noguard|": [
+     0,
+     0
+    ],
+    "lycanrocmidnight|vitalspirit|": [
+     0,
+     0
+    ],
+    "mabosstiff|guarddog|": [
+     0,
+     0
+    ],
+    "mabosstiff|intimidate|": [
+     0,
+     0
+    ],
+    "mabosstiff|stakeout|": [
+     0,
+     0
+    ],
+    "machamp|guts|": [
+     0,
+     0
+    ],
+    "machamp|noguard|": [
+     0,
+     0
+    ],
+    "machamp|steadfast|": [
+     0,
+     0
+    ],
+    "malamar|contrary|": [
+     0,
+     0
+    ],
+    "malamar|infiltrator|": [
+     0,
+     0
+    ],
+    "malamar|suctioncups|": [
+     0,
+     0
+    ],
+    "malamarmega|contrary|malamarite": [
+     0,
+     0
+    ],
+    "mamoswine|oblivious|": [
+     0,
+     0
+    ],
+    "mamoswine|snowcloak|": [
+     0,
+     0
+    ],
+    "mamoswine|thickfat|": [
+     0,
+     0
+    ],
+    "manectric|lightningrod|": [
+     0,
+     0
+    ],
+    "manectric|minus|": [
+     0,
+     0
+    ],
+    "manectric|static|": [
+     0,
+     0
+    ],
+    "manectricmega|intimidate|manectite": [
+     0,
+     0
+    ],
+    "maushold|cheekpouch|": [
+     0,
+     0
+    ],
+    "maushold|friendguard|": [
+     0,
+     0
+    ],
+    "maushold|technician|": [
+     0,
+     0
+    ],
+    "mausholdfour|cheekpouch|": [
+     0,
+     0
+    ],
+    "mausholdfour|friendguard|": [
+     0,
+     0
+    ],
+    "mausholdfour|technician|": [
+     0,
+     0
+    ],
+    "mawile|hypercutter|": [
+     0,
+     0
+    ],
+    "mawile|intimidate|": [
+     0,
+     0
+    ],
+    "mawile|sheerforce|": [
+     0,
+     0
+    ],
+    "mawilemega|hugepower|mawilite": [
+     0,
+     0
+    ],
+    "medicham|purepower|": [
+     0,
+     0
+    ],
+    "medicham|telepathy|": [
+     0,
+     0
+    ],
+    "medichammega|purepower|medichamite": [
+     0,
+     0
+    ],
+    "meganium|leafguard|": [
+     0,
+     0
+    ],
+    "meganium|overgrow|": [
+     0,
+     0
+    ],
+    "meganiummega|megasol|meganiumite": [
+     0,
+     0
+    ],
+    "meowscarada|overgrow|": [
+     0,
+     0
+    ],
+    "meowscarada|protean|": [
+     0,
+     0
+    ],
+    "meowstic|infiltrator|": [
+     0,
+     0
+    ],
+    "meowstic|keeneye|": [
+     0,
+     0
+    ],
+    "meowstic|prankster|": [
+     0,
+     0
+    ],
+    "meowsticf|competitive|": [
+     0,
+     0
+    ],
+    "meowsticf|infiltrator|": [
+     0,
+     0
+    ],
+    "meowsticf|keeneye|": [
+     0,
+     0
+    ],
+    "meowsticfmega|trace|meowsticite": [
+     0,
+     0
+    ],
+    "meowsticmmega|trace|meowsticite": [
+     0,
+     0
+    ],
+    "metagross|clearbody|": [
+     0,
+     0
+    ],
+    "metagross|lightmetal|": [
+     0,
+     0
+    ],
+    "metagrossmega|toughclaws|metagrossite": [
+     0,
+     0
+    ],
+    "milotic|competitive|": [
+     0,
+     0
+    ],
+    "milotic|cutecharm|": [
+     0,
+     0
+    ],
+    "milotic|marvelscale|": [
+     0,
+     0
+    ],
+    "mimikyu|disguise|": [
+     0,
+     0
+    ],
+    "mimikyubusted|disguise|": [
+     0,
+     0
+    ],
+    "morpeko|hungerswitch|": [
+     0,
+     0
+    ],
+    "morpekohangry|hungerswitch|": [
+     0,
+     0
+    ],
+    "mrmime|filter|": [
+     0,
+     0
+    ],
+    "mrmime|soundproof|": [
+     0,
+     0
+    ],
+    "mrmime|technician|": [
+     0,
+     0
+    ],
+    "mrrime|icebody|": [
+     0,
+     0
+    ],
+    "mrrime|screencleaner|": [
+     0,
+     0
+    ],
+    "mrrime|tangledfeet|": [
+     0,
+     0
+    ],
+    "mudsdale|innerfocus|": [
+     0,
+     0
+    ],
+    "mudsdale|owntempo|": [
+     0,
+     0
+    ],
+    "mudsdale|stamina|": [
+     0,
+     0
+    ],
+    "musharna|forewarn|": [
+     0,
+     0
+    ],
+    "musharna|synchronize|": [
+     0,
+     0
+    ],
+    "musharna|telepathy|": [
+     0,
+     0
+    ],
+    "ninetales|drought|": [
+     0,
+     0
+    ],
+    "ninetales|flashfire|": [
+     0,
+     0
+    ],
+    "ninetalesalola|snowcloak|": [
+     0,
+     0
+    ],
+    "ninetalesalola|snowwarning|": [
+     0,
+     0
+    ],
+    "noivern|frisk|": [
+     0,
+     0
+    ],
+    "noivern|infiltrator|": [
+     0,
+     0
+    ],
+    "noivern|telepathy|": [
+     0,
+     0
+    ],
+    "oranguru|innerfocus|": [
+     0,
+     0
+    ],
+    "oranguru|symbiosis|": [
+     0,
+     0
+    ],
+    "oranguru|telepathy|": [
+     0,
+     0
+    ],
+    "orthworm|eartheater|": [
+     0,
+     0
+    ],
+    "orthworm|sandveil|": [
+     0,
+     0
+    ],
+    "overqwil|intimidate|": [
+     0,
+     0
+    ],
+    "overqwil|poisonpoint|": [
+     0,
+     0
+    ],
+    "overqwil|swiftswim|": [
+     0,
+     0
+    ],
+    "palafin|zerotohero|": [
+     0,
+     0
+    ],
+    "palafinhero|zerotohero|": [
+     0,
+     0
+    ],
+    "pangoro|ironfist|": [
+     0,
+     0
+    ],
+    "pangoro|moldbreaker|": [
+     0,
+     0
+    ],
+    "pangoro|scrappy|": [
+     0,
+     0
+    ],
+    "passimian|defiant|": [
+     0,
+     0
+    ],
+    "passimian|receiver|": [
+     0,
+     0
+    ],
+    "pawmot|ironfist|": [
+     0,
+     0
+    ],
+    "pawmot|naturalcure|": [
+     0,
+     0
+    ],
+    "pawmot|voltabsorb|": [
+     0,
+     0
+    ],
+    "pelipper|drizzle|": [
+     0,
+     0
+    ],
+    "pelipper|keeneye|": [
+     0,
+     0
+    ],
+    "pelipper|raindish|": [
+     0,
+     0
+    ],
+    "perrserker|battlearmor|": [
+     0,
+     0
+    ],
+    "perrserker|steelyspirit|": [
+     0,
+     0
+    ],
+    "perrserker|toughclaws|": [
+     0,
+     0
+    ],
+    "persian|limber|": [
+     0,
+     0
+    ],
+    "persian|technician|": [
+     0,
+     0
+    ],
+    "persian|unnerve|": [
+     0,
+     0
+    ],
+    "persianalola|furcoat|": [
+     0,
+     0
+    ],
+    "persianalola|rattled|": [
+     0,
+     0
+    ],
+    "persianalola|technician|": [
+     0,
+     0
+    ],
+    "pidgeot|bigpecks|": [
+     0,
+     0
+    ],
+    "pidgeot|keeneye|": [
+     0,
+     0
+    ],
+    "pidgeot|tangledfeet|": [
+     0,
+     0
+    ],
+    "pidgeotmega|noguard|pidgeotite": [
+     0,
+     0
+    ],
+    "pikachu|lightningrod|": [
+     0,
+     0
+    ],
+    "pikachu|static|": [
+     0,
+     0
+    ],
+    "pincurchin|electricsurge|": [
+     0,
+     0
+    ],
+    "pincurchin|lightningrod|": [
+     0,
+     0
+    ],
+    "pinsir|hypercutter|": [
+     0,
+     0
+    ],
+    "pinsir|moldbreaker|": [
+     0,
+     0
+    ],
+    "pinsir|moxie|": [
+     0,
+     0
+    ],
+    "pinsirmega|aerilate|pinsirite": [
+     0,
+     0
+    ],
+    "politoed|damp|": [
+     0,
+     0
+    ],
+    "politoed|drizzle|": [
+     0,
+     0
+    ],
+    "politoed|waterabsorb|": [
+     0,
+     0
+    ],
+    "polteageist|cursedbody|": [
+     0,
+     0
+    ],
+    "polteageist|weakarmor|": [
+     0,
+     0
+    ],
+    "polteageistantique|cursedbody|": [
+     0,
+     0
+    ],
+    "polteageistantique|weakarmor|": [
+     0,
+     0
+    ],
+    "primarina|liquidvoice|": [
+     0,
+     0
+    ],
+    "primarina|torrent|": [
+     0,
+     0
+    ],
+    "pyroar|moxie|": [
+     0,
+     0
+    ],
+    "pyroar|rivalry|": [
+     0,
+     0
+    ],
+    "pyroar|unnerve|": [
+     0,
+     0
+    ],
+    "pyroarmega|firemane|pyroarite": [
+     0,
+     0
+    ],
+    "quaquaval|moxie|": [
+     0,
+     0
+    ],
+    "quaquaval|torrent|": [
+     0,
+     0
+    ],
+    "qwilfish|intimidate|": [
+     0,
+     0
+    ],
+    "qwilfish|poisonpoint|": [
+     0,
+     0
+    ],
+    "qwilfish|swiftswim|": [
+     0,
+     0
+    ],
+    "raichu|lightningrod|": [
+     0,
+     0
+    ],
+    "raichu|static|": [
+     0,
+     0
+    ],
+    "raichualola|surgesurfer|": [
+     0,
+     0
+    ],
+    "raichumegax|electricsurge|raichunitex": [
+     0,
+     0
+    ],
+    "raichumegay|noguard|raichunitey": [
+     0,
+     0
+    ],
+    "rampardos|moldbreaker|": [
+     0,
+     0
+    ],
+    "rampardos|sheerforce|": [
+     0,
+     0
+    ],
+    "reuniclus|magicguard|": [
+     0,
+     0
+    ],
+    "reuniclus|overcoat|": [
+     0,
+     0
+    ],
+    "reuniclus|regenerator|": [
+     0,
+     0
+    ],
+    "rhyperior|lightningrod|": [
+     0,
+     0
+    ],
+    "rhyperior|reckless|": [
+     0,
+     0
+    ],
+    "rhyperior|solidrock|": [
+     0,
+     0
+    ],
+    "rillaboom|grassysurge|": [
+     0,
+     0
+    ],
+    "rillaboom|overgrow|": [
+     0,
+     0
+    ],
+    "roserade|naturalcure|": [
+     0,
+     0
+    ],
+    "roserade|poisonpoint|": [
+     0,
+     0
+    ],
+    "roserade|technician|": [
+     0,
+     0
+    ],
+    "rotom|levitate|": [
+     0,
+     0
+    ],
+    "rotomfan|levitate|": [
+     0,
+     0
+    ],
+    "rotomfrost|levitate|": [
+     0,
+     0
+    ],
+    "rotomheat|levitate|": [
+     0,
+     0
+    ],
+    "rotommow|levitate|": [
+     0,
+     0
+    ],
+    "rotomwash|levitate|": [
+     0,
+     0
+    ],
+    "runerigus|wanderingspirit|": [
+     0,
+     0
+    ],
+    "sableye|keeneye|": [
+     0,
+     0
+    ],
+    "sableye|prankster|": [
+     0,
+     0
+    ],
+    "sableye|stall|": [
+     0,
+     0
+    ],
+    "sableyemega|magicbounce|sablenite": [
+     0,
+     0
+    ],
+    "salamence|intimidate|": [
+     0,
+     0
+    ],
+    "salamence|moxie|": [
+     0,
+     0
+    ],
+    "salamencemega|aerilate|salamencite": [
+     0,
+     0
+    ],
+    "salazzle|corrosion|": [
+     0,
+     0
+    ],
+    "salazzle|oblivious|": [
+     0,
+     0
+    ],
+    "samurott|shellarmor|": [
+     0,
+     0
+    ],
+    "samurott|torrent|": [
+     0,
+     0
+    ],
+    "samurotthisui|sharpness|": [
+     0,
+     0
+    ],
+    "samurotthisui|torrent|": [
+     0,
+     0
+    ],
+    "sandaconda|sandspit|": [
+     0,
+     0
+    ],
+    "sandaconda|sandveil|": [
+     0,
+     0
+    ],
+    "sandaconda|shedskin|": [
+     0,
+     0
+    ],
+    "sceptile|overgrow|": [
+     0,
+     0
+    ],
+    "sceptile|unburden|": [
+     0,
+     0
+    ],
+    "sceptilemega|lightningrod|sceptilite": [
+     0,
+     0
+    ],
+    "scizor|lightmetal|": [
+     0,
+     0
+    ],
+    "scizor|swarm|": [
+     0,
+     0
+    ],
+    "scizor|technician|": [
+     0,
+     0
+    ],
+    "scizormega|technician|scizorite": [
+     0,
+     0
+    ],
+    "scolipede|poisonpoint|": [
+     0,
+     0
+    ],
+    "scolipede|speedboost|": [
+     0,
+     0
+    ],
+    "scolipede|swarm|": [
+     0,
+     0
+    ],
+    "scolipedemega|shellarmor|scolipite": [
+     0,
+     0
+    ],
+    "scovillain|chlorophyll|": [
+     0,
+     0
+    ],
+    "scovillain|insomnia|": [
+     0,
+     0
+    ],
+    "scovillain|moody|": [
+     0,
+     0
+    ],
+    "scovillainmega|spicyspray|scovillainite": [
+     0,
+     0
+    ],
+    "scrafty|intimidate|": [
+     0,
+     0
+    ],
+    "scrafty|moxie|": [
+     0,
+     0
+    ],
+    "scrafty|shedskin|": [
+     0,
+     0
+    ],
+    "scraftymega|intimidate|scraftinite": [
+     0,
+     0
+    ],
+    "serperior|contrary|": [
+     0,
+     0
+    ],
+    "serperior|overgrow|": [
+     0,
+     0
+    ],
+    "sharpedo|roughskin|": [
+     0,
+     0
+    ],
+    "sharpedo|speedboost|": [
+     0,
+     0
+    ],
+    "sharpedomega|strongjaw|sharpedonite": [
+     0,
+     0
+    ],
+    "simipour|gluttony|": [
+     0,
+     0
+    ],
+    "simipour|torrent|": [
+     0,
+     0
+    ],
+    "simisage|gluttony|": [
+     0,
+     0
+    ],
+    "simisage|overgrow|": [
+     0,
+     0
+    ],
+    "simisear|blaze|": [
+     0,
+     0
+    ],
+    "simisear|gluttony|": [
+     0,
+     0
+    ],
+    "sinistcha|heatproof|": [
+     0,
+     0
+    ],
+    "sinistcha|hospitality|": [
+     0,
+     0
+    ],
+    "sinistchamasterpiece|heatproof|": [
+     0,
+     0
+    ],
+    "sinistchamasterpiece|hospitality|": [
+     0,
+     0
+    ],
+    "sirfetchd|scrappy|": [
+     0,
+     0
+    ],
+    "sirfetchd|steadfast|": [
+     0,
+     0
+    ],
+    "skarmory|keeneye|": [
+     0,
+     0
+    ],
+    "skarmory|sturdy|": [
+     0,
+     0
+    ],
+    "skarmory|weakarmor|": [
+     0,
+     0
+    ],
+    "skarmorymega|stalwart|skarmorite": [
+     0,
+     0
+    ],
+    "skeledirge|blaze|": [
+     0,
+     0
+    ],
+    "skeledirge|unaware|": [
+     0,
+     0
+    ],
+    "slowbro|oblivious|": [
+     0,
+     0
+    ],
+    "slowbro|owntempo|": [
+     0,
+     0
+    ],
+    "slowbro|regenerator|": [
+     0,
+     0
+    ],
+    "slowbrogalar|owntempo|": [
+     0,
+     0
+    ],
+    "slowbrogalar|quickdraw|": [
+     0,
+     0
+    ],
+    "slowbrogalar|regenerator|": [
+     0,
+     0
+    ],
+    "slowbromega|shellarmor|slowbronite": [
+     0,
+     0
+    ],
+    "slowking|oblivious|": [
+     0,
+     0
+    ],
+    "slowking|owntempo|": [
+     0,
+     0
+    ],
+    "slowking|regenerator|": [
+     0,
+     0
+    ],
+    "slowkinggalar|curiousmedicine|": [
+     0,
+     0
+    ],
+    "slowkinggalar|owntempo|": [
+     0,
+     0
+    ],
+    "slowkinggalar|regenerator|": [
+     0,
+     0
+    ],
+    "slurpuff|sweetveil|": [
+     0,
+     0
+    ],
+    "slurpuff|unburden|": [
+     0,
+     0
+    ],
+    "sneasler|poisontouch|": [
+     0,
+     0
+    ],
+    "sneasler|pressure|": [
+     0,
+     0
+    ],
+    "sneasler|unburden|": [
+     0,
+     0
+    ],
+    "snorlax|gluttony|": [
+     0,
+     0
+    ],
+    "snorlax|immunity|": [
+     0,
+     0
+    ],
+    "snorlax|thickfat|": [
+     0,
+     0
+    ],
+    "spiritomb|infiltrator|": [
+     0,
+     0
+    ],
+    "spiritomb|pressure|": [
+     0,
+     0
+    ],
+    "squawkabilly|guts|": [
+     0,
+     0
+    ],
+    "squawkabilly|hustle|": [
+     0,
+     0
+    ],
+    "squawkabilly|intimidate|": [
+     0,
+     0
+    ],
+    "squawkabillyblue|guts|": [
+     0,
+     0
+    ],
+    "squawkabillyblue|hustle|": [
+     0,
+     0
+    ],
+    "squawkabillyblue|intimidate|": [
+     0,
+     0
+    ],
+    "squawkabillywhite|hustle|": [
+     0,
+     0
+    ],
+    "squawkabillywhite|intimidate|": [
+     0,
+     0
+    ],
+    "squawkabillywhite|sheerforce|": [
+     0,
+     0
+    ],
+    "squawkabillyyellow|hustle|": [
+     0,
+     0
+    ],
+    "squawkabillyyellow|intimidate|": [
+     0,
+     0
+    ],
+    "squawkabillyyellow|sheerforce|": [
+     0,
+     0
+    ],
+    "staraptor|intimidate|": [
+     0,
+     0
+    ],
+    "staraptor|reckless|": [
+     0,
+     0
+    ],
+    "staraptormega|contrary|staraptite": [
+     0,
+     0
+    ],
+    "starmie|analytic|": [
+     0,
+     0
+    ],
+    "starmie|illuminate|": [
+     0,
+     0
+    ],
+    "starmie|naturalcure|": [
+     0,
+     0
+    ],
+    "starmiemega|hugepower|starminite": [
+     0,
+     0
+    ],
+    "steelix|rockhead|": [
+     0,
+     0
+    ],
+    "steelix|sheerforce|": [
+     0,
+     0
+    ],
+    "steelix|sturdy|": [
+     0,
+     0
+    ],
+    "steelixmega|sandforce|steelixite": [
+     0,
+     0
+    ],
+    "stunfisk|limber|": [
+     0,
+     0
+    ],
+    "stunfisk|sandveil|": [
+     0,
+     0
+    ],
+    "stunfisk|static|": [
+     0,
+     0
+    ],
+    "stunfiskgalar|mimicry|": [
+     0,
+     0
+    ],
+    "swalot|gluttony|": [
+     0,
+     0
+    ],
+    "swalot|liquidooze|": [
+     0,
+     0
+    ],
+    "swalot|stickyhold|": [
+     0,
+     0
+    ],
+    "swampert|damp|": [
+     0,
+     0
+    ],
+    "swampert|torrent|": [
+     0,
+     0
+    ],
+    "swampertmega|swiftswim|swampertite": [
+     0,
+     0
+    ],
+    "sylveon|cutecharm|": [
+     0,
+     0
+    ],
+    "sylveon|pixilate|": [
+     0,
+     0
+    ],
+    "talonflame|flamebody|": [
+     0,
+     0
+    ],
+    "talonflame|galewings|": [
+     0,
+     0
+    ],
+    "tauros|angerpoint|": [
+     0,
+     0
+    ],
+    "tauros|intimidate|": [
+     0,
+     0
+    ],
+    "tauros|sheerforce|": [
+     0,
+     0
+    ],
+    "taurospaldeaaqua|angerpoint|": [
+     0,
+     0
+    ],
+    "taurospaldeaaqua|cudchew|": [
+     0,
+     0
+    ],
+    "taurospaldeaaqua|intimidate|": [
+     0,
+     0
+    ],
+    "taurospaldeablaze|angerpoint|": [
+     0,
+     0
+    ],
+    "taurospaldeablaze|cudchew|": [
+     0,
+     0
+    ],
+    "taurospaldeablaze|intimidate|": [
+     0,
+     0
+    ],
+    "taurospaldeacombat|angerpoint|": [
+     0,
+     0
+    ],
+    "taurospaldeacombat|cudchew|": [
+     0,
+     0
+    ],
+    "taurospaldeacombat|intimidate|": [
+     0,
+     0
+    ],
+    "thievul|runaway|": [
+     0,
+     0
+    ],
+    "thievul|stakeout|": [
+     0,
+     0
+    ],
+    "thievul|unburden|": [
+     0,
+     0
+    ],
+    "tinkaton|moldbreaker|": [
+     0,
+     0
+    ],
+    "tinkaton|owntempo|": [
+     0,
+     0
+    ],
+    "tinkaton|pickpocket|": [
+     0,
+     0
+    ],
+    "torkoal|drought|": [
+     0,
+     0
+    ],
+    "torkoal|shellarmor|": [
+     0,
+     0
+    ],
+    "torkoal|whitesmoke|": [
+     0,
+     0
+    ],
+    "torterra|overgrow|": [
+     0,
+     0
+    ],
+    "torterra|shellarmor|": [
+     0,
+     0
+    ],
+    "toucannon|keeneye|": [
+     0,
+     0
+    ],
+    "toucannon|sheerforce|": [
+     0,
+     0
+    ],
+    "toucannon|skilllink|": [
+     0,
+     0
+    ],
+    "toxapex|limber|": [
+     0,
+     0
+    ],
+    "toxapex|merciless|": [
+     0,
+     0
+    ],
+    "toxapex|regenerator|": [
+     0,
+     0
+    ],
+    "toxicroak|anticipation|": [
+     0,
+     0
+    ],
+    "toxicroak|dryskin|": [
+     0,
+     0
+    ],
+    "toxicroak|poisontouch|": [
+     0,
+     0
+    ],
+    "toxtricity|plus|": [
+     0,
+     0
+    ],
+    "toxtricity|punkrock|": [
+     0,
+     0
+    ],
+    "toxtricity|technician|": [
+     0,
+     0
+    ],
+    "toxtricitylowkey|minus|": [
+     0,
+     0
+    ],
+    "toxtricitylowkey|punkrock|": [
+     0,
+     0
+    ],
+    "toxtricitylowkey|technician|": [
+     0,
+     0
+    ],
+    "trevenant|frisk|": [
+     0,
+     0
+    ],
+    "trevenant|harvest|": [
+     0,
+     0
+    ],
+    "trevenant|naturalcure|": [
+     0,
+     0
+    ],
+    "tsareena|leafguard|": [
+     0,
+     0
+    ],
+    "tsareena|queenlymajesty|": [
+     0,
+     0
+    ],
+    "tsareena|sweetveil|": [
+     0,
+     0
+    ],
+    "typhlosion|blaze|": [
+     0,
+     0
+    ],
+    "typhlosion|flashfire|": [
+     0,
+     0
+    ],
+    "typhlosionhisui|blaze|": [
+     0,
+     0
+    ],
+    "typhlosionhisui|frisk|": [
+     0,
+     0
+    ],
+    "tyranitar|sandstream|": [
+     0,
+     0
+    ],
+    "tyranitar|unnerve|": [
+     0,
+     0
+    ],
+    "tyranitarmega|sandstream|tyranitarite": [
+     0,
+     0
+    ],
+    "tyrantrum|rockhead|": [
+     0,
+     0
+    ],
+    "tyrantrum|strongjaw|": [
+     0,
+     0
+    ],
+    "umbreon|innerfocus|": [
+     0,
+     0
+    ],
+    "umbreon|synchronize|": [
+     0,
+     0
+    ],
+    "vanilluxe|icebody|": [
+     0,
+     0
+    ],
+    "vanilluxe|snowwarning|": [
+     0,
+     0
+    ],
+    "vanilluxe|weakarmor|": [
+     0,
+     0
+    ],
+    "vaporeon|hydration|": [
+     0,
+     0
+    ],
+    "vaporeon|waterabsorb|": [
+     0,
+     0
+    ],
+    "venusaur|chlorophyll|": [
+     0,
+     0
+    ],
+    "venusaur|overgrow|": [
+     0,
+     0
+    ],
+    "venusaurmega|thickfat|venusaurite": [
+     0,
+     0
+    ],
+    "victreebel|chlorophyll|": [
+     0,
+     0
+    ],
+    "victreebel|gluttony|": [
+     0,
+     0
+    ],
+    "victreebelmega|innardsout|victreebelite": [
+     0,
+     0
+    ],
+    "vileplume|chlorophyll|": [
+     0,
+     0
+    ],
+    "vileplume|effectspore|": [
+     0,
+     0
+    ],
+    "vivillon|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillon|friendguard|": [
+     0,
+     0
+    ],
+    "vivillon|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonarchipelago|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonarchipelago|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonarchipelago|shielddust|": [
+     0,
+     0
+    ],
+    "vivilloncontinental|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivilloncontinental|friendguard|": [
+     0,
+     0
+    ],
+    "vivilloncontinental|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonelegant|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonelegant|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonelegant|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonfancy|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonfancy|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonfancy|shielddust|": [
+     0,
+     0
+    ],
+    "vivillongarden|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillongarden|friendguard|": [
+     0,
+     0
+    ],
+    "vivillongarden|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonhighplains|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonhighplains|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonhighplains|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonicysnow|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonicysnow|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonicysnow|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonjungle|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonjungle|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonjungle|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonmarine|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonmarine|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonmarine|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonmodern|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonmodern|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonmodern|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonmonsoon|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonmonsoon|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonmonsoon|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonocean|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonocean|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonocean|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonpokeball|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonpokeball|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonpokeball|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonpolar|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonpolar|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonpolar|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonriver|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonriver|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonriver|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonsandstorm|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonsandstorm|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonsandstorm|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonsavanna|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonsavanna|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonsavanna|shielddust|": [
+     0,
+     0
+    ],
+    "vivillonsun|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillonsun|friendguard|": [
+     0,
+     0
+    ],
+    "vivillonsun|shielddust|": [
+     0,
+     0
+    ],
+    "vivillontundra|compoundeyes|": [
+     0,
+     0
+    ],
+    "vivillontundra|friendguard|": [
+     0,
+     0
+    ],
+    "vivillontundra|shielddust|": [
+     0,
+     0
+    ],
+    "volcarona|flamebody|": [
+     0,
+     0
+    ],
+    "volcarona|swarm|": [
+     0,
+     0
+    ],
+    "watchog|analytic|": [
+     0,
+     0
+    ],
+    "watchog|illuminate|": [
+     0,
+     0
+    ],
+    "watchog|keeneye|": [
+     0,
+     0
+    ],
+    "weavile|pickpocket|": [
+     0,
+     0
+    ],
+    "weavile|pressure|": [
+     0,
+     0
+    ],
+    "whimsicott|chlorophyll|": [
+     0,
+     0
+    ],
+    "whimsicott|infiltrator|": [
+     0,
+     0
+    ],
+    "whimsicott|prankster|": [
+     0,
+     0
+    ],
+    "wigglytuff|competitive|": [
+     0,
+     0
+    ],
+    "wigglytuff|cutecharm|": [
+     0,
+     0
+    ],
+    "wigglytuff|frisk|": [
+     0,
+     0
+    ],
+    "wyrdeer|frisk|": [
+     0,
+     0
+    ],
+    "wyrdeer|intimidate|": [
+     0,
+     0
+    ],
+    "wyrdeer|sapsipper|": [
+     0,
+     0
+    ],
+    "zoroark|illusion|": [
+     0,
+     0
+    ],
+    "zoroarkhisui|illusion|": [
+     0,
+     0
+    ]
+   }
+  },
+  {
+   "battle": "b00",
+   "player": "p1",
+   "line": 65,
+   "observed": [
+    0
+   ],
+   "shows": {
+    "abomasnow|snowwarning|": [
+     0
+    ],
+    "abomasnow|soundproof|": [
+     0
+    ],
+    "abomasnowmega|snowwarning|abomasite": [
+     0
+    ],
+    "absol|justified|": [
+     0
+    ],
+    "absol|pressure|": [
+     0
+    ],
+    "absol|superluck|": [
+     0
+    ],
+    "absolmega|magicbounce|absolite": [
+     0
+    ],
+    "absolmegaz|sharpness|absolitez": [
+     0
+    ],
+    "aegislash|stancechange|": [
+     0
+    ],
+    "aegislashblade|stancechange|": [
+     0
+    ],
+    "aerodactyl|pressure|": [
+     0
+    ],
+    "aerodactyl|rockhead|": [
+     0
+    ],
+    "aerodactyl|unnerve|": [
+     0
+    ],
+    "aerodactylmega|toughclaws|aerodactylite": [
+     0
+    ],
+    "aggron|heavymetal|": [
+     0
+    ],
+    "aggron|rockhead|": [
+     0
+    ],
+    "aggron|sturdy|": [
+     0
+    ],
+    "aggronmega|filter|aggronite": [
+     0
+    ],
+    "alakazam|innerfocus|": [
+     0
+    ],
+    "alakazam|magicguard|": [
+     0
+    ],
+    "alakazam|synchronize|": [
+     0
+    ],
+    "alakazammega|trace|alakazite": [
+     0
+    ],
+    "alcremie|aromaveil|": [
+     0
+    ],
+    "alcremie|sweetveil|": [
+     0
+    ],
+    "alcremiecaramelswirl|aromaveil|": [
+     0
+    ],
+    "alcremiecaramelswirl|sweetveil|": [
+     0
+    ],
+    "alcremielemoncream|aromaveil|": [
+     0
+    ],
+    "alcremielemoncream|sweetveil|": [
+     0
+    ],
+    "alcremiematchacream|aromaveil|": [
+     0
+    ],
+    "alcremiematchacream|sweetveil|": [
+     0
+    ],
+    "alcremiemintcream|aromaveil|": [
+     0
+    ],
+    "alcremiemintcream|sweetveil|": [
+     0
+    ],
+    "alcremierainbowswirl|aromaveil|": [
+     0
+    ],
+    "alcremierainbowswirl|sweetveil|": [
+     0
+    ],
+    "alcremierubycream|aromaveil|": [
+     0
+    ],
+    "alcremierubycream|sweetveil|": [
+     0
+    ],
+    "alcremierubyswirl|aromaveil|": [
+     0
+    ],
+    "alcremierubyswirl|sweetveil|": [
+     0
+    ],
+    "altaria|cloudnine|": [
+     0
+    ],
+    "altaria|naturalcure|": [
+     0
+    ],
+    "altariamega|pixilate|altarianite": [
+     0
+    ],
+    "ampharos|plus|": [
+     0
+    ],
+    "ampharos|static|": [
+     0
+    ],
+    "ampharosmega|moldbreaker|ampharosite": [
+     0
+    ],
+    "annihilape|defiant|": [
+     0
+    ],
+    "annihilape|innerfocus|": [
+     0
+    ],
+    "annihilape|vitalspirit|": [
+     0
+    ],
+    "appletun|gluttony|": [
+     0
+    ],
+    "appletun|ripen|": [
+     0
+    ],
+    "appletun|thickfat|": [
+     0
+    ],
+    "araquanid|waterabsorb|": [
+     0
+    ],
+    "araquanid|waterbubble|": [
+     0
+    ],
+    "arbok|intimidate|": [
+     0
+    ],
+    "arbok|shedskin|": [
+     0
+    ],
+    "arbok|unnerve|": [
+     0
+    ],
+    "arboliva|harvest|": [
+     0
+    ],
+    "arboliva|seedsower|": [
+     0
+    ],
+    "arcanine|flashfire|": [
+     0
+    ],
+    "arcanine|intimidate|": [
+     0
+    ],
+    "arcanine|justified|": [
+     0
+    ],
+    "arcaninehisui|flashfire|": [
+     0
+    ],
+    "arcaninehisui|intimidate|": [
+     0
+    ],
+    "arcaninehisui|rockhead|": [
+     0
+    ],
+    "archaludon|stalwart|": [
+     0
+    ],
+    "archaludon|stamina|": [
+     0
+    ],
+    "archaludon|sturdy|": [
+     0
+    ],
+    "ariados|insomnia|": [
+     0
+    ],
+    "ariados|sniper|": [
+     0
+    ],
+    "ariados|swarm|": [
+     0
+    ],
+    "armarouge|flashfire|": [
+     0
+    ],
+    "armarouge|weakarmor|": [
+     0
+    ],
+    "aromatisse|aromaveil|": [
+     0
+    ],
+    "aromatisse|healer|": [
+     0
+    ],
+    "audino|healer|": [
+     0
+    ],
+    "audino|klutz|": [
+     0
+    ],
+    "audino|regenerator|": [
+     0
+    ],
+    "audinomega|healer|audinite": [
+     0
+    ],
+    "aurorus|refrigerate|": [
+     0
+    ],
+    "aurorus|snowwarning|": [
+     0
+    ],
+    "avalugg|icebody|": [
+     0
+    ],
+    "avalugg|owntempo|": [
+     0
+    ],
+    "avalugg|sturdy|": [
+     0
+    ],
+    "avalugghisui|icebody|": [
+     0
+    ],
+    "avalugghisui|strongjaw|": [
+     0
+    ],
+    "avalugghisui|sturdy|": [
+     0
+    ],
+    "azumarill|hugepower|": [
+     0
+    ],
+    "azumarill|sapsipper|": [
+     0
+    ],
+    "azumarill|thickfat|": [
+     0
+    ],
+    "banette|cursedbody|": [
+     0
+    ],
+    "banette|frisk|": [
+     0
+    ],
+    "banette|insomnia|": [
+     0
+    ],
+    "banettemega|prankster|banettite": [
+     0
+    ],
+    "barbaracle|pickpocket|": [
+     0
+    ],
+    "barbaracle|sniper|": [
+     0
+    ],
+    "barbaracle|toughclaws|": [
+     0
+    ],
+    "barbaraclemega|toughclaws|barbaracite": [
+     0
+    ],
+    "basculegion|adaptability|": [
+     0
+    ],
+    "basculegion|moldbreaker|": [
+     0
+    ],
+    "basculegion|swiftswim|": [
+     0
+    ],
+    "basculegionf|adaptability|": [
+     0
+    ],
+    "basculegionf|moldbreaker|": [
+     0
+    ],
+    "basculegionf|swiftswim|": [
+     0
+    ],
+    "bastiodon|soundproof|": [
+     0
+    ],
+    "bastiodon|sturdy|": [
+     0
+    ],
+    "baxcalibur|icebody|": [
+     0
+    ],
+    "baxcalibur|thermalexchange|": [
+     0
+    ],
+    "baxcaliburmega|thermalexchange|baxcalibrite": [
+     0
+    ],
+    "beartic|slushrush|": [
+     0
+    ],
+    "beartic|snowcloak|": [
+     0
+    ],
+    "beartic|swiftswim|": [
+     0
+    ],
+    "beedrill|sniper|": [
+     0
+    ],
+    "beedrill|swarm|": [
+     0
+    ],
+    "beedrillmega|adaptability|beedrillite": [
+     0
+    ],
+    "bellibolt|damp|": [
+     0
+    ],
+    "bellibolt|electromorphosis|": [
+     0
+    ],
+    "bellibolt|static|": [
+     0
+    ],
+    "blastoise|raindish|": [
+     0
+    ],
+    "blastoise|torrent|": [
+     0
+    ],
+    "blastoisemega|megalauncher|blastoisinite": [
+     0
+    ],
+    "blaziken|blaze|": [
+     0
+    ],
+    "blaziken|speedboost|": [
+     0
+    ],
+    "blazikenmega|speedboost|blazikenite": [
+     0
+    ],
+    "camerupt|angerpoint|": [
+     0
+    ],
+    "camerupt|magmaarmor|": [
+     0
+    ],
+    "camerupt|solidrock|": [
+     0
+    ],
+    "cameruptmega|sheerforce|cameruptite": [
+     0
+    ],
+    "castform|forecast|": [
+     0
+    ],
+    "castformrainy|forecast|": [
+     0
+    ],
+    "castformsnowy|forecast|": [
+     0
+    ],
+    "castformsunny|forecast|": [
+     0
+    ],
+    "ceruledge|flashfire|": [
+     0
+    ],
+    "ceruledge|weakarmor|": [
+     0
+    ],
+    "chandelure|flamebody|": [
+     0
+    ],
+    "chandelure|flashfire|": [
+     0
+    ],
+    "chandelure|infiltrator|": [
+     0
+    ],
+    "chandeluremega|infiltrator|chandelurite": [
+     0
+    ],
+    "charizard|blaze|": [
+     0
+    ],
+    "charizard|solarpower|": [
+     0
+    ],
+    "charizardmegax|toughclaws|charizarditex": [
+     0
+    ],
+    "charizardmegay|drought|charizarditey": [
+     0
+    ],
+    "chesnaught|bulletproof|": [
+     0
+    ],
+    "chesnaught|overgrow|": [
+     0
+    ],
+    "chesnaughtmega|bulletproof|chesnaughtite": [
+     0
+    ],
+    "chimecho|levitate|": [
+     0
+    ],
+    "chimechomega|levitate|chimechite": [
+     0
+    ],
+    "cinderace|blaze|": [
+     0
+    ],
+    "cinderace|libero|": [
+     0
+    ],
+    "clawitzer|megalauncher|": [
+     0
+    ],
+    "clefable|cutecharm|": [
+     0
+    ],
+    "clefable|magicguard|": [
+     0
+    ],
+    "clefable|unaware|": [
+     0
+    ],
+    "clefablemega|magicbounce|clefablite": [
+     0
+    ],
+    "cofagrigus|mummy|": [
+     0
+    ],
+    "conkeldurr|guts|": [
+     0
+    ],
+    "conkeldurr|ironfist|": [
+     0
+    ],
+    "conkeldurr|sheerforce|": [
+     0
+    ],
+    "corviknight|mirrorarmor|": [
+     0
+    ],
+    "corviknight|pressure|": [
+     0
+    ],
+    "corviknight|unnerve|": [
+     0
+    ],
+    "crabominable|angerpoint|": [
+     0
+    ],
+    "crabominable|hypercutter|": [
+     0
+    ],
+    "crabominable|ironfist|": [
+     0
+    ],
+    "crabominablemega|ironfist|crabominite": [
+     0
+    ],
+    "decidueye|longreach|": [
+     0
+    ],
+    "decidueye|overgrow|": [
+     0
+    ],
+    "decidueyehisui|overgrow|": [
+     0
+    ],
+    "decidueyehisui|scrappy|": [
+     0
+    ],
+    "dedenne|cheekpouch|": [
+     0
+    ],
+    "dedenne|pickup|": [
+     0
+    ],
+    "dedenne|plus|": [
+     0
+    ],
+    "delphox|blaze|": [
+     0
+    ],
+    "delphox|magician|": [
+     0
+    ],
+    "delphoxmega|levitate|delphoxite": [
+     0
+    ],
+    "diggersby|cheekpouch|": [
+     0
+    ],
+    "diggersby|hugepower|": [
+     0
+    ],
+    "diggersby|pickup|": [
+     0
+    ],
+    "ditto|imposter|": [
+     0
+    ],
+    "ditto|limber|": [
+     0
+    ],
+    "dragalge|adaptability|": [
+     0
+    ],
+    "dragalge|poisonpoint|": [
+     0
+    ],
+    "dragalge|poisontouch|": [
+     0
+    ],
+    "dragalgemega|regenerator|dragalgite": [
+     0
+    ],
+    "dragapult|clearbody|": [
+     0
+    ],
+    "dragapult|cursedbody|": [
+     0
+    ],
+    "dragapult|infiltrator|": [
+     0
+    ],
+    "dragonite|innerfocus|": [
+     0
+    ],
+    "dragonite|multiscale|": [
+     0
+    ],
+    "dragonitemega|multiscale|dragoninite": [
+     0
+    ],
+    "drampa|berserk|": [
+     0
+    ],
+    "drampa|cloudnine|": [
+     0
+    ],
+    "drampa|sapsipper|": [
+     0
+    ],
+    "drampamega|berserk|drampanite": [
+     0
+    ],
+    "eelektross|levitate|": [
+     0
+    ],
+    "eelektrossmega|eelevate|eelektrossite": [
+     0
+    ],
+    "emboar|blaze|": [
+     0
+    ],
+    "emboar|reckless|": [
+     0
+    ],
+    "emboarmega|moldbreaker|emboarite": [
+     0
+    ],
+    "emolga|motordrive|": [
+     0
+    ],
+    "emolga|static|": [
+     0
+    ],
+    "empoleon|competitive|": [
+     0
+    ],
+    "empoleon|torrent|": [
+     0
+    ],
+    "espathra|frisk|": [
+     0
+    ],
+    "espathra|opportunist|": [
+     0
+    ],
+    "espathra|speedboost|": [
+     0
+    ],
+    "espeon|magicbounce|": [
+     0
+    ],
+    "espeon|synchronize|": [
+     0
+    ],
+    "excadrill|moldbreaker|": [
+     0
+    ],
+    "excadrill|sandforce|": [
+     0
+    ],
+    "excadrill|sandrush|": [
+     0
+    ],
+    "excadrillmega|piercingdrill|excadrite": [
+     0
+    ],
+    "falinks|battlearmor|": [
+     0
+    ],
+    "falinks|defiant|": [
+     0
+    ],
+    "falinksmega|defiant|falinksite": [
+     0
+    ],
+    "farfetchd|defiant|": [
+     0
+    ],
+    "farfetchd|innerfocus|": [
+     0
+    ],
+    "farfetchd|keeneye|": [
+     0
+    ],
+    "farigiraf|armortail|": [
+     0
+    ],
+    "farigiraf|cudchew|": [
+     0
+    ],
+    "farigiraf|sapsipper|": [
+     0
+    ],
+    "feraligatr|sheerforce|": [
+     0
+    ],
+    "feraligatr|torrent|": [
+     0
+    ],
+    "feraligatrmega|dragonize|feraligite": [
+     0
+    ],
+    "flapple|gluttony|": [
+     0
+    ],
+    "flapple|hustle|": [
+     0
+    ],
+    "flapple|ripen|": [
+     0
+    ],
+    "flareon|flashfire|": [
+     0
+    ],
+    "flareon|guts|": [
+     0
+    ],
+    "floetteeternal|flowerveil|": [
+     0
+    ],
+    "floetteeternal|symbiosis|": [
+     0
+    ],
+    "floettemega|fairyaura|floettite": [
+     0
+    ],
+    "florges|flowerveil|": [
+     0
+    ],
+    "florges|symbiosis|": [
+     0
+    ],
+    "forretress|overcoat|": [
+     0
+    ],
+    "forretress|sturdy|": [
+     0
+    ],
+    "froslass|cursedbody|": [
+     0
+    ],
+    "froslass|snowcloak|": [
+     0
+    ],
+    "froslassmega|snowwarning|froslassite": [
+     0
+    ],
+    "furfrou|furcoat|": [
+     0
+    ],
+    "gallade|justified|": [
+     0
+    ],
+    "gallade|sharpness|": [
+     0
+    ],
+    "gallade|steadfast|": [
+     0
+    ],
+    "gallademega|innerfocus|galladite": [
+     0
+    ],
+    "garbodor|aftermath|": [
+     0
+    ],
+    "garbodor|stench|": [
+     0
+    ],
+    "garbodor|weakarmor|": [
+     0
+    ],
+    "garchomp|roughskin|": [
+     0
+    ],
+    "garchomp|sandveil|": [
+     0
+    ],
+    "garchompmega|sandforce|garchompite": [
+     0
+    ],
+    "garchompmegaz|levitate|garchompitez": [
+     0
+    ],
+    "gardevoir|synchronize|": [
+     0
+    ],
+    "gardevoir|telepathy|": [
+     0
+    ],
+    "gardevoir|trace|": [
+     0
+    ],
+    "gardevoirmega|pixilate|gardevoirite": [
+     0
+    ],
+    "garganacl|clearbody|": [
+     0
+    ],
+    "garganacl|purifyingsalt|": [
+     0
+    ],
+    "garganacl|sturdy|": [
+     0
+    ],
+    "gengar|cursedbody|": [
+     0
+    ],
+    "gengarmega|shadowtag|gengarite": [
+     0
+    ],
+    "gholdengo|goodasgold|": [
+     0
+    ],
+    "glaceon|icebody|": [
+     0
+    ],
+    "glaceon|snowcloak|": [
+     0
+    ],
+    "glalie|icebody|": [
+     0
+    ],
+    "glalie|innerfocus|": [
+     0
+    ],
+    "glalie|moody|": [
+     0
+    ],
+    "glaliemega|refrigerate|glalitite": [
+     0
+    ],
+    "glimmora|corrosion|": [
+     0
+    ],
+    "glimmora|toxicdebris|": [
+     0
+    ],
+    "glimmoramega|adaptability|glimmoranite": [
+     0
+    ],
+    "gliscor|hypercutter|": [
+     0
+    ],
+    "gliscor|poisonheal|": [
+     0
+    ],
+    "gliscor|sandveil|": [
+     0
+    ],
+    "gogoat|grasspelt|": [
+     0
+    ],
+    "gogoat|sapsipper|": [
+     0
+    ],
+    "golisopod|emergencyexit|": [
+     0
+    ],
+    "golisopodmega|toughclaws|golisopite": [
+     0
+    ],
+    "golurk|ironfist|": [
+     0
+    ],
+    "golurk|klutz|": [
+     0
+    ],
+    "golurk|noguard|": [
+     0
+    ],
+    "golurkmega|unseenfist|golurkite": [
+     0
+    ],
+    "goodra|gooey|": [
+     0
+    ],
+    "goodra|hydration|": [
+     0
+    ],
+    "goodra|sapsipper|": [
+     0
+    ],
+    "goodrahisui|gooey|": [
+     0
+    ],
+    "goodrahisui|sapsipper|": [
+     0
+    ],
+    "goodrahisui|shellarmor|": [
+     0
+    ],
+    "gourgeist|frisk|": [
+     0
+    ],
+    "gourgeist|insomnia|": [
+     0
+    ],
+    "gourgeist|pickup|": [
+     0
+    ],
+    "gourgeistlarge|frisk|": [
+     0
+    ],
+    "gourgeistlarge|insomnia|": [
+     0
+    ],
+    "gourgeistlarge|pickup|": [
+     0
+    ],
+    "gourgeistsmall|frisk|": [
+     0
+    ],
+    "gourgeistsmall|insomnia|": [
+     0
+    ],
+    "gourgeistsmall|pickup|": [
+     0
+    ],
+    "gourgeistsuper|frisk|": [
+     0
+    ],
+    "gourgeistsuper|insomnia|": [
+     0
+    ],
+    "gourgeistsuper|pickup|": [
+     0
+    ],
+    "grapploct|limber|": [
+     0
+    ],
+    "grapploct|technician|": [
+     0
+    ],
+    "greninja|protean|": [
+     0
+    ],
+    "greninja|torrent|": [
+     0
+    ],
+    "greninjamega|protean|greninjite": [
+     0
+    ],
+    "grimmsnarl|frisk|": [
+     0
+    ],
+    "grimmsnarl|pickpocket|": [
+     0
+    ],
+    "grimmsnarl|prankster|": [
+     0
+    ],
+    "gyarados|intimidate|": [
+     0
+    ],
+    "gyarados|moxie|": [
+     0
+    ],
+    "gyaradosmega|moldbreaker|gyaradosite": [
+     0
+    ],
+    "hatterene|anticipation|": [
+     0
+    ],
+    "hatterene|healer|": [
+     0
+    ],
+    "hatterene|magicbounce|": [
+     0
+    ],
+    "hawlucha|limber|": [
+     0
+    ],
+    "hawlucha|moldbreaker|": [
+     0
+    ],
+    "hawlucha|unburden|": [
+     0
+    ],
+    "hawluchamega|noguard|hawluchanite": [
+     0
+    ],
+    "heliolisk|dryskin|": [
+     0
+    ],
+    "heliolisk|sandveil|": [
+     0
+    ],
+    "heliolisk|solarpower|": [
+     0
+    ],
+    "heracross|guts|": [
+     0
+    ],
+    "heracross|moxie|": [
+     0
+    ],
+    "heracross|swarm|": [
+     0
+    ],
+    "heracrossmega|skilllink|heracronite": [
+     0
+    ],
+    "hippowdon|sandforce|": [
+     0
+    ],
+    "hippowdon|sandstream|": [
+     0
+    ],
+    "houndoom|earlybird|": [
+     0
+    ],
+    "houndoom|flashfire|": [
+     0
+    ],
+    "houndoom|unnerve|": [
+     0
+    ],
+    "houndoommega|solarpower|houndoominite": [
+     0
+    ],
+    "houndstone|fluffy|": [
+     0
+    ],
+    "houndstone|sandrush|": [
+     0
+    ],
+    "hydrapple|regenerator|": [
+     0
+    ],
+    "hydrapple|stickyhold|": [
+     0
+    ],
+    "hydrapple|supersweetsyrup|": [
+     0
+    ],
+    "hydreigon|levitate|": [
+     0
+    ],
+    "incineroar|blaze|": [
+     0
+    ],
+    "incineroar|intimidate|": [
+     0
+    ],
+    "indeedee|innerfocus|": [
+     0
+    ],
+    "indeedee|psychicsurge|": [
+     0
+    ],
+    "indeedee|synchronize|": [
+     0
+    ],
+    "indeedeef|owntempo|": [
+     0
+    ],
+    "indeedeef|psychicsurge|": [
+     0
+    ],
+    "indeedeef|synchronize|": [
+     0
+    ],
+    "infernape|blaze|": [
+     0
+    ],
+    "infernape|ironfist|": [
+     0
+    ],
+    "inteleon|sniper|": [
+     0
+    ],
+    "inteleon|torrent|": [
+     0
+    ],
+    "jolteon|quickfeet|": [
+     0
+    ],
+    "jolteon|voltabsorb|": [
+     0
+    ],
+    "kangaskhan|earlybird|": [
+     0
+    ],
+    "kangaskhan|innerfocus|": [
+     0
+    ],
+    "kangaskhan|scrappy|": [
+     0
+    ],
+    "kangaskhanmega|parentalbond|kangaskhanite": [
+     0
+    ],
+    "kingambit|defiant|": [
+     0
+    ],
+    "kingambit|pressure|": [
+     0
+    ],
+    "kingambit|supremeoverlord|": [
+     0
+    ],
+    "kleavor|sharpness|": [
+     0
+    ],
+    "kleavor|sheerforce|": [
+     0
+    ],
+    "kleavor|swarm|": [
+     0
+    ],
+    "klefki|magician|": [
+     0
+    ],
+    "klefki|prankster|": [
+     0
+    ],
+    "kommoo|bulletproof|": [
+     0
+    ],
+    "kommoo|overcoat|": [
+     0
+    ],
+    "kommoo|soundproof|": [
+     0
+    ],
+    "krookodile|angerpoint|": [
+     0
+    ],
+    "krookodile|intimidate|": [
+     0
+    ],
+    "krookodile|moxie|": [
+     0
+    ],
+    "leafeon|chlorophyll|": [
+     0
+    ],
+    "leafeon|leafguard|": [
+     0
+    ],
+    "liepard|limber|": [
+     0
+    ],
+    "liepard|prankster|": [
+     0
+    ],
+    "liepard|unburden|": [
+     0
+    ],
+    "lopunny|cutecharm|": [
+     0
+    ],
+    "lopunny|klutz|": [
+     0
+    ],
+    "lopunny|limber|": [
+     0
+    ],
+    "lopunnymega|scrappy|lopunnite": [
+     0
+    ],
+    "lucario|innerfocus|": [
+     0
+    ],
+    "lucario|justified|": [
+     0
+    ],
+    "lucario|steadfast|": [
+     0
+    ],
+    "lucariomega|adaptability|lucarionite": [
+     0
+    ],
+    "lucariomegaz|auraguard|lucarionitez": [
+     0
+    ],
+    "luxray|guts|": [
+     0
+    ],
+    "luxray|intimidate|": [
+     0
+    ],
+    "luxray|rivalry|": [
+     0
+    ],
+    "lycanroc|keeneye|": [
+     0
+    ],
+    "lycanroc|sandrush|": [
+     0
+    ],
+    "lycanroc|steadfast|": [
+     0
+    ],
+    "lycanrocdusk|toughclaws|": [
+     0
+    ],
+    "lycanrocmidnight|keeneye|": [
+     0
+    ],
+    "lycanrocmidnight|noguard|": [
+     0
+    ],
+    "lycanrocmidnight|vitalspirit|": [
+     0
+    ],
+    "mabosstiff|guarddog|": [
+     0
+    ],
+    "mabosstiff|intimidate|": [
+     0
+    ],
+    "mabosstiff|stakeout|": [
+     0
+    ],
+    "machamp|guts|": [
+     0
+    ],
+    "machamp|noguard|": [
+     0
+    ],
+    "machamp|steadfast|": [
+     0
+    ],
+    "malamar|contrary|": [
+     0
+    ],
+    "malamar|infiltrator|": [
+     0
+    ],
+    "malamar|suctioncups|": [
+     0
+    ],
+    "malamarmega|contrary|malamarite": [
+     0
+    ],
+    "mamoswine|oblivious|": [
+     0
+    ],
+    "mamoswine|snowcloak|": [
+     0
+    ],
+    "mamoswine|thickfat|": [
+     0
+    ],
+    "manectric|lightningrod|": [
+     0
+    ],
+    "manectric|minus|": [
+     0
+    ],
+    "manectric|static|": [
+     0
+    ],
+    "manectricmega|intimidate|manectite": [
+     0
+    ],
+    "maushold|cheekpouch|": [
+     0
+    ],
+    "maushold|friendguard|": [
+     0
+    ],
+    "maushold|technician|": [
+     0
+    ],
+    "mausholdfour|cheekpouch|": [
+     0
+    ],
+    "mausholdfour|friendguard|": [
+     0
+    ],
+    "mausholdfour|technician|": [
+     0
+    ],
+    "mawile|hypercutter|": [
+     0
+    ],
+    "mawile|intimidate|": [
+     0
+    ],
+    "mawile|sheerforce|": [
+     0
+    ],
+    "mawilemega|hugepower|mawilite": [
+     0
+    ],
+    "medicham|purepower|": [
+     0
+    ],
+    "medicham|telepathy|": [
+     0
+    ],
+    "medichammega|purepower|medichamite": [
+     0
+    ],
+    "meganium|leafguard|": [
+     0
+    ],
+    "meganium|overgrow|": [
+     0
+    ],
+    "meganiummega|megasol|meganiumite": [
+     0
+    ],
+    "meowscarada|overgrow|": [
+     0
+    ],
+    "meowscarada|protean|": [
+     0
+    ],
+    "meowstic|infiltrator|": [
+     0
+    ],
+    "meowstic|keeneye|": [
+     0
+    ],
+    "meowstic|prankster|": [
+     0
+    ],
+    "meowsticf|competitive|": [
+     0
+    ],
+    "meowsticf|infiltrator|": [
+     0
+    ],
+    "meowsticf|keeneye|": [
+     0
+    ],
+    "meowsticfmega|trace|meowsticite": [
+     0
+    ],
+    "meowsticmmega|trace|meowsticite": [
+     0
+    ],
+    "metagross|clearbody|": [
+     0
+    ],
+    "metagross|lightmetal|": [
+     0
+    ],
+    "metagrossmega|toughclaws|metagrossite": [
+     0
+    ],
+    "milotic|competitive|": [
+     0
+    ],
+    "milotic|cutecharm|": [
+     0
+    ],
+    "milotic|marvelscale|": [
+     0
+    ],
+    "mimikyu|disguise|": [
+     0
+    ],
+    "mimikyubusted|disguise|": [
+     0
+    ],
+    "morpeko|hungerswitch|": [
+     0
+    ],
+    "morpekohangry|hungerswitch|": [
+     0
+    ],
+    "mrmime|filter|": [
+     0
+    ],
+    "mrmime|soundproof|": [
+     0
+    ],
+    "mrmime|technician|": [
+     0
+    ],
+    "mrrime|icebody|": [
+     0
+    ],
+    "mrrime|screencleaner|": [
+     0
+    ],
+    "mrrime|tangledfeet|": [
+     0
+    ],
+    "mudsdale|innerfocus|": [
+     0
+    ],
+    "mudsdale|owntempo|": [
+     0
+    ],
+    "mudsdale|stamina|": [
+     0
+    ],
+    "musharna|forewarn|": [
+     0
+    ],
+    "musharna|synchronize|": [
+     0
+    ],
+    "musharna|telepathy|": [
+     0
+    ],
+    "ninetales|drought|": [
+     0
+    ],
+    "ninetales|flashfire|": [
+     0
+    ],
+    "ninetalesalola|snowcloak|": [
+     0
+    ],
+    "ninetalesalola|snowwarning|": [
+     0
+    ],
+    "noivern|frisk|": [
+     0
+    ],
+    "noivern|infiltrator|": [
+     0
+    ],
+    "noivern|telepathy|": [
+     0
+    ],
+    "oranguru|innerfocus|": [
+     0
+    ],
+    "oranguru|symbiosis|": [
+     0
+    ],
+    "oranguru|telepathy|": [
+     0
+    ],
+    "orthworm|eartheater|": [
+     0
+    ],
+    "orthworm|sandveil|": [
+     0
+    ],
+    "overqwil|intimidate|": [
+     0
+    ],
+    "overqwil|poisonpoint|": [
+     0
+    ],
+    "overqwil|swiftswim|": [
+     0
+    ],
+    "palafin|zerotohero|": [
+     0
+    ],
+    "palafinhero|zerotohero|": [
+     0
+    ],
+    "pangoro|ironfist|": [
+     0
+    ],
+    "pangoro|moldbreaker|": [
+     0
+    ],
+    "pangoro|scrappy|": [
+     0
+    ],
+    "passimian|defiant|": [
+     0
+    ],
+    "passimian|receiver|": [
+     0
+    ],
+    "pawmot|ironfist|": [
+     0
+    ],
+    "pawmot|naturalcure|": [
+     0
+    ],
+    "pawmot|voltabsorb|": [
+     0
+    ],
+    "pelipper|drizzle|": [
+     0
+    ],
+    "pelipper|keeneye|": [
+     0
+    ],
+    "pelipper|raindish|": [
+     0
+    ],
+    "perrserker|battlearmor|": [
+     0
+    ],
+    "perrserker|steelyspirit|": [
+     0
+    ],
+    "perrserker|toughclaws|": [
+     0
+    ],
+    "persian|limber|": [
+     0
+    ],
+    "persian|technician|": [
+     0
+    ],
+    "persian|unnerve|": [
+     0
+    ],
+    "persianalola|furcoat|": [
+     0
+    ],
+    "persianalola|rattled|": [
+     0
+    ],
+    "persianalola|technician|": [
+     0
+    ],
+    "pidgeot|bigpecks|": [
+     0
+    ],
+    "pidgeot|keeneye|": [
+     0
+    ],
+    "pidgeot|tangledfeet|": [
+     0
+    ],
+    "pidgeotmega|noguard|pidgeotite": [
+     0
+    ],
+    "pikachu|lightningrod|": [
+     0
+    ],
+    "pikachu|static|": [
+     0
+    ],
+    "pincurchin|electricsurge|": [
+     0
+    ],
+    "pincurchin|lightningrod|": [
+     0
+    ],
+    "pinsir|hypercutter|": [
+     0
+    ],
+    "pinsir|moldbreaker|": [
+     0
+    ],
+    "pinsir|moxie|": [
+     0
+    ],
+    "pinsirmega|aerilate|pinsirite": [
+     0
+    ],
+    "politoed|damp|": [
+     0
+    ],
+    "politoed|drizzle|": [
+     0
+    ],
+    "politoed|waterabsorb|": [
+     0
+    ],
+    "polteageist|cursedbody|": [
+     0
+    ],
+    "polteageist|weakarmor|": [
+     0
+    ],
+    "polteageistantique|cursedbody|": [
+     0
+    ],
+    "polteageistantique|weakarmor|": [
+     0
+    ],
+    "primarina|liquidvoice|": [
+     0
+    ],
+    "primarina|torrent|": [
+     0
+    ],
+    "pyroar|moxie|": [
+     0
+    ],
+    "pyroar|rivalry|": [
+     0
+    ],
+    "pyroar|unnerve|": [
+     0
+    ],
+    "pyroarmega|firemane|pyroarite": [
+     0
+    ],
+    "quaquaval|moxie|": [
+     0
+    ],
+    "quaquaval|torrent|": [
+     0
+    ],
+    "qwilfish|intimidate|": [
+     0
+    ],
+    "qwilfish|poisonpoint|": [
+     0
+    ],
+    "qwilfish|swiftswim|": [
+     0
+    ],
+    "raichu|lightningrod|": [
+     0
+    ],
+    "raichu|static|": [
+     0
+    ],
+    "raichualola|surgesurfer|": [
+     0
+    ],
+    "raichumegax|electricsurge|raichunitex": [
+     0
+    ],
+    "raichumegay|noguard|raichunitey": [
+     0
+    ],
+    "rampardos|moldbreaker|": [
+     0
+    ],
+    "rampardos|sheerforce|": [
+     0
+    ],
+    "reuniclus|magicguard|": [
+     0
+    ],
+    "reuniclus|overcoat|": [
+     0
+    ],
+    "reuniclus|regenerator|": [
+     0
+    ],
+    "rhyperior|lightningrod|": [
+     0
+    ],
+    "rhyperior|reckless|": [
+     0
+    ],
+    "rhyperior|solidrock|": [
+     0
+    ],
+    "rillaboom|grassysurge|": [
+     0
+    ],
+    "rillaboom|overgrow|": [
+     0
+    ],
+    "roserade|naturalcure|": [
+     0
+    ],
+    "roserade|poisonpoint|": [
+     0
+    ],
+    "roserade|technician|": [
+     0
+    ],
+    "rotom|levitate|": [
+     0
+    ],
+    "rotomfan|levitate|": [
+     0
+    ],
+    "rotomfrost|levitate|": [
+     0
+    ],
+    "rotomheat|levitate|": [
+     0
+    ],
+    "rotommow|levitate|": [
+     0
+    ],
+    "rotomwash|levitate|": [
+     0
+    ],
+    "runerigus|wanderingspirit|": [
+     0
+    ],
+    "sableye|keeneye|": [
+     0
+    ],
+    "sableye|prankster|": [
+     0
+    ],
+    "sableye|stall|": [
+     0
+    ],
+    "sableyemega|magicbounce|sablenite": [
+     0
+    ],
+    "salamence|intimidate|": [
+     0
+    ],
+    "salamence|moxie|": [
+     0
+    ],
+    "salamencemega|aerilate|salamencite": [
+     0
+    ],
+    "salazzle|corrosion|": [
+     0
+    ],
+    "salazzle|oblivious|": [
+     0
+    ],
+    "samurott|shellarmor|": [
+     0
+    ],
+    "samurott|torrent|": [
+     0
+    ],
+    "samurotthisui|sharpness|": [
+     0
+    ],
+    "samurotthisui|torrent|": [
+     0
+    ],
+    "sandaconda|sandspit|": [
+     0
+    ],
+    "sandaconda|sandveil|": [
+     0
+    ],
+    "sandaconda|shedskin|": [
+     0
+    ],
+    "sceptile|overgrow|": [
+     0
+    ],
+    "sceptile|unburden|": [
+     0
+    ],
+    "sceptilemega|lightningrod|sceptilite": [
+     0
+    ],
+    "scizor|lightmetal|": [
+     0
+    ],
+    "scizor|swarm|": [
+     0
+    ],
+    "scizor|technician|": [
+     0
+    ],
+    "scizormega|technician|scizorite": [
+     0
+    ],
+    "scolipede|poisonpoint|": [
+     0
+    ],
+    "scolipede|speedboost|": [
+     0
+    ],
+    "scolipede|swarm|": [
+     0
+    ],
+    "scolipedemega|shellarmor|scolipite": [
+     0
+    ],
+    "scovillain|chlorophyll|": [
+     0
+    ],
+    "scovillain|insomnia|": [
+     0
+    ],
+    "scovillain|moody|": [
+     0
+    ],
+    "scovillainmega|spicyspray|scovillainite": [
+     0
+    ],
+    "scrafty|intimidate|": [
+     0
+    ],
+    "scrafty|moxie|": [
+     0
+    ],
+    "scrafty|shedskin|": [
+     0
+    ],
+    "scraftymega|intimidate|scraftinite": [
+     0
+    ],
+    "serperior|contrary|": [
+     0
+    ],
+    "serperior|overgrow|": [
+     0
+    ],
+    "sharpedo|roughskin|": [
+     0
+    ],
+    "sharpedo|speedboost|": [
+     0
+    ],
+    "sharpedomega|strongjaw|sharpedonite": [
+     0
+    ],
+    "simipour|gluttony|": [
+     0
+    ],
+    "simipour|torrent|": [
+     0
+    ],
+    "simisage|gluttony|": [
+     0
+    ],
+    "simisage|overgrow|": [
+     0
+    ],
+    "simisear|blaze|": [
+     0
+    ],
+    "simisear|gluttony|": [
+     0
+    ],
+    "sinistcha|heatproof|": [
+     0
+    ],
+    "sinistcha|hospitality|": [
+     0
+    ],
+    "sinistchamasterpiece|heatproof|": [
+     0
+    ],
+    "sinistchamasterpiece|hospitality|": [
+     0
+    ],
+    "sirfetchd|scrappy|": [
+     0
+    ],
+    "sirfetchd|steadfast|": [
+     0
+    ],
+    "skarmory|keeneye|": [
+     0
+    ],
+    "skarmory|sturdy|": [
+     0
+    ],
+    "skarmory|weakarmor|": [
+     0
+    ],
+    "skarmorymega|stalwart|skarmorite": [
+     0
+    ],
+    "skeledirge|blaze|": [
+     0
+    ],
+    "skeledirge|unaware|": [
+     0
+    ],
+    "slowbro|oblivious|": [
+     0
+    ],
+    "slowbro|owntempo|": [
+     0
+    ],
+    "slowbro|regenerator|": [
+     0
+    ],
+    "slowbrogalar|owntempo|": [
+     0
+    ],
+    "slowbrogalar|quickdraw|": [
+     0
+    ],
+    "slowbrogalar|regenerator|": [
+     0
+    ],
+    "slowbromega|shellarmor|slowbronite": [
+     0
+    ],
+    "slowking|oblivious|": [
+     0
+    ],
+    "slowking|owntempo|": [
+     0
+    ],
+    "slowking|regenerator|": [
+     0
+    ],
+    "slowkinggalar|curiousmedicine|": [
+     0
+    ],
+    "slowkinggalar|owntempo|": [
+     0
+    ],
+    "slowkinggalar|regenerator|": [
+     0
+    ],
+    "slurpuff|sweetveil|": [
+     0
+    ],
+    "slurpuff|unburden|": [
+     0
+    ],
+    "sneasler|poisontouch|": [
+     0
+    ],
+    "sneasler|pressure|": [
+     0
+    ],
+    "sneasler|unburden|": [
+     0
+    ],
+    "snorlax|gluttony|": [
+     0
+    ],
+    "snorlax|immunity|": [
+     0
+    ],
+    "snorlax|thickfat|": [
+     0
+    ],
+    "spiritomb|infiltrator|": [
+     0
+    ],
+    "spiritomb|pressure|": [
+     0
+    ],
+    "squawkabilly|guts|": [
+     0
+    ],
+    "squawkabilly|hustle|": [
+     0
+    ],
+    "squawkabilly|intimidate|": [
+     0
+    ],
+    "squawkabillyblue|guts|": [
+     0
+    ],
+    "squawkabillyblue|hustle|": [
+     0
+    ],
+    "squawkabillyblue|intimidate|": [
+     0
+    ],
+    "squawkabillywhite|hustle|": [
+     0
+    ],
+    "squawkabillywhite|intimidate|": [
+     0
+    ],
+    "squawkabillywhite|sheerforce|": [
+     0
+    ],
+    "squawkabillyyellow|hustle|": [
+     0
+    ],
+    "squawkabillyyellow|intimidate|": [
+     0
+    ],
+    "squawkabillyyellow|sheerforce|": [
+     0
+    ],
+    "staraptor|intimidate|": [
+     0
+    ],
+    "staraptor|reckless|": [
+     0
+    ],
+    "staraptormega|contrary|staraptite": [
+     0
+    ],
+    "starmie|analytic|": [
+     0
+    ],
+    "starmie|illuminate|": [
+     0
+    ],
+    "starmie|naturalcure|": [
+     0
+    ],
+    "starmiemega|hugepower|starminite": [
+     0
+    ],
+    "steelix|rockhead|": [
+     0
+    ],
+    "steelix|sheerforce|": [
+     0
+    ],
+    "steelix|sturdy|": [
+     0
+    ],
+    "steelixmega|sandforce|steelixite": [
+     0
+    ],
+    "stunfisk|limber|": [
+     0
+    ],
+    "stunfisk|sandveil|": [
+     0
+    ],
+    "stunfisk|static|": [
+     0
+    ],
+    "stunfiskgalar|mimicry|": [
+     0
+    ],
+    "swalot|gluttony|": [
+     0
+    ],
+    "swalot|liquidooze|": [
+     0
+    ],
+    "swalot|stickyhold|": [
+     0
+    ],
+    "swampert|damp|": [
+     0
+    ],
+    "swampert|torrent|": [
+     0
+    ],
+    "swampertmega|swiftswim|swampertite": [
+     0
+    ],
+    "sylveon|cutecharm|": [
+     0
+    ],
+    "sylveon|pixilate|": [
+     0
+    ],
+    "talonflame|flamebody|": [
+     0
+    ],
+    "talonflame|galewings|": [
+     0
+    ],
+    "tauros|angerpoint|": [
+     0
+    ],
+    "tauros|intimidate|": [
+     0
+    ],
+    "tauros|sheerforce|": [
+     0
+    ],
+    "taurospaldeaaqua|angerpoint|": [
+     0
+    ],
+    "taurospaldeaaqua|cudchew|": [
+     0
+    ],
+    "taurospaldeaaqua|intimidate|": [
+     0
+    ],
+    "taurospaldeablaze|angerpoint|": [
+     0
+    ],
+    "taurospaldeablaze|cudchew|": [
+     0
+    ],
+    "taurospaldeablaze|intimidate|": [
+     0
+    ],
+    "taurospaldeacombat|angerpoint|": [
+     0
+    ],
+    "taurospaldeacombat|cudchew|": [
+     0
+    ],
+    "taurospaldeacombat|intimidate|": [
+     0
+    ],
+    "thievul|runaway|": [
+     0
+    ],
+    "thievul|stakeout|": [
+     0
+    ],
+    "thievul|unburden|": [
+     0
+    ],
+    "tinkaton|moldbreaker|": [
+     0
+    ],
+    "tinkaton|owntempo|": [
+     0
+    ],
+    "tinkaton|pickpocket|": [
+     0
+    ],
+    "torkoal|drought|": [
+     0
+    ],
+    "torkoal|shellarmor|": [
+     0
+    ],
+    "torkoal|whitesmoke|": [
+     0
+    ],
+    "torterra|overgrow|": [
+     0
+    ],
+    "torterra|shellarmor|": [
+     0
+    ],
+    "toucannon|keeneye|": [
+     0
+    ],
+    "toucannon|sheerforce|": [
+     0
+    ],
+    "toucannon|skilllink|": [
+     0
+    ],
+    "toxapex|limber|": [
+     0
+    ],
+    "toxapex|merciless|": [
+     0
+    ],
+    "toxapex|regenerator|": [
+     0
+    ],
+    "toxicroak|anticipation|": [
+     0
+    ],
+    "toxicroak|dryskin|": [
+     0
+    ],
+    "toxicroak|poisontouch|": [
+     0
+    ],
+    "toxtricity|plus|": [
+     0
+    ],
+    "toxtricity|punkrock|": [
+     0
+    ],
+    "toxtricity|technician|": [
+     0
+    ],
+    "toxtricitylowkey|minus|": [
+     0
+    ],
+    "toxtricitylowkey|punkrock|": [
+     0
+    ],
+    "toxtricitylowkey|technician|": [
+     0
+    ],
+    "trevenant|frisk|": [
+     0
+    ],
+    "trevenant|harvest|": [
+     0
+    ],
+    "trevenant|naturalcure|": [
+     0
+    ],
+    "tsareena|leafguard|": [
+     0
+    ],
+    "tsareena|queenlymajesty|": [
+     0
+    ],
+    "tsareena|sweetveil|": [
+     0
+    ],
+    "typhlosion|blaze|": [
+     0
+    ],
+    "typhlosion|flashfire|": [
+     0
+    ],
+    "typhlosionhisui|blaze|": [
+     0
+    ],
+    "typhlosionhisui|frisk|": [
+     0
+    ],
+    "tyranitar|sandstream|": [
+     0
+    ],
+    "tyranitar|unnerve|": [
+     0
+    ],
+    "tyranitarmega|sandstream|tyranitarite": [
+     0
+    ],
+    "tyrantrum|rockhead|": [
+     0
+    ],
+    "tyrantrum|strongjaw|": [
+     0
+    ],
+    "umbreon|innerfocus|": [
+     0
+    ],
+    "umbreon|synchronize|": [
+     0
+    ],
+    "vanilluxe|icebody|": [
+     0
+    ],
+    "vanilluxe|snowwarning|": [
+     0
+    ],
+    "vanilluxe|weakarmor|": [
+     0
+    ],
+    "vaporeon|hydration|": [
+     0
+    ],
+    "vaporeon|waterabsorb|": [
+     0
+    ],
+    "venusaur|chlorophyll|": [
+     0
+    ],
+    "venusaur|overgrow|": [
+     0
+    ],
+    "venusaurmega|thickfat|venusaurite": [
+     0
+    ],
+    "victreebel|chlorophyll|": [
+     0
+    ],
+    "victreebel|gluttony|": [
+     0
+    ],
+    "victreebelmega|innardsout|victreebelite": [
+     0
+    ],
+    "vileplume|chlorophyll|": [
+     0
+    ],
+    "vileplume|effectspore|": [
+     0
+    ],
+    "vivillon|compoundeyes|": [
+     0
+    ],
+    "vivillon|friendguard|": [
+     0
+    ],
+    "vivillon|shielddust|": [
+     0
+    ],
+    "vivillonarchipelago|compoundeyes|": [
+     0
+    ],
+    "vivillonarchipelago|friendguard|": [
+     0
+    ],
+    "vivillonarchipelago|shielddust|": [
+     0
+    ],
+    "vivilloncontinental|compoundeyes|": [
+     0
+    ],
+    "vivilloncontinental|friendguard|": [
+     0
+    ],
+    "vivilloncontinental|shielddust|": [
+     0
+    ],
+    "vivillonelegant|compoundeyes|": [
+     0
+    ],
+    "vivillonelegant|friendguard|": [
+     0
+    ],
+    "vivillonelegant|shielddust|": [
+     0
+    ],
+    "vivillonfancy|compoundeyes|": [
+     0
+    ],
+    "vivillonfancy|friendguard|": [
+     0
+    ],
+    "vivillonfancy|shielddust|": [
+     0
+    ],
+    "vivillongarden|compoundeyes|": [
+     0
+    ],
+    "vivillongarden|friendguard|": [
+     0
+    ],
+    "vivillongarden|shielddust|": [
+     0
+    ],
+    "vivillonhighplains|compoundeyes|": [
+     0
+    ],
+    "vivillonhighplains|friendguard|": [
+     0
+    ],
+    "vivillonhighplains|shielddust|": [
+     0
+    ],
+    "vivillonicysnow|compoundeyes|": [
+     0
+    ],
+    "vivillonicysnow|friendguard|": [
+     0
+    ],
+    "vivillonicysnow|shielddust|": [
+     0
+    ],
+    "vivillonjungle|compoundeyes|": [
+     0
+    ],
+    "vivillonjungle|friendguard|": [
+     0
+    ],
+    "vivillonjungle|shielddust|": [
+     0
+    ],
+    "vivillonmarine|compoundeyes|": [
+     0
+    ],
+    "vivillonmarine|friendguard|": [
+     0
+    ],
+    "vivillonmarine|shielddust|": [
+     0
+    ],
+    "vivillonmodern|compoundeyes|": [
+     0
+    ],
+    "vivillonmodern|friendguard|": [
+     0
+    ],
+    "vivillonmodern|shielddust|": [
+     0
+    ],
+    "vivillonmonsoon|compoundeyes|": [
+     0
+    ],
+    "vivillonmonsoon|friendguard|": [
+     0
+    ],
+    "vivillonmonsoon|shielddust|": [
+     0
+    ],
+    "vivillonocean|compoundeyes|": [
+     0
+    ],
+    "vivillonocean|friendguard|": [
+     0
+    ],
+    "vivillonocean|shielddust|": [
+     0
+    ],
+    "vivillonpokeball|compoundeyes|": [
+     0
+    ],
+    "vivillonpokeball|friendguard|": [
+     0
+    ],
+    "vivillonpokeball|shielddust|": [
+     0
+    ],
+    "vivillonpolar|compoundeyes|": [
+     0
+    ],
+    "vivillonpolar|friendguard|": [
+     0
+    ],
+    "vivillonpolar|shielddust|": [
+     0
+    ],
+    "vivillonriver|compoundeyes|": [
+     0
+    ],
+    "vivillonriver|friendguard|": [
+     0
+    ],
+    "vivillonriver|shielddust|": [
+     0
+    ],
+    "vivillonsandstorm|compoundeyes|": [
+     0
+    ],
+    "vivillonsandstorm|friendguard|": [
+     0
+    ],
+    "vivillonsandstorm|shielddust|": [
+     0
+    ],
+    "vivillonsavanna|compoundeyes|": [
+     0
+    ],
+    "vivillonsavanna|friendguard|": [
+     0
+    ],
+    "vivillonsavanna|shielddust|": [
+     0
+    ],
+    "vivillonsun|compoundeyes|": [
+     0
+    ],
+    "vivillonsun|friendguard|": [
+     0
+    ],
+    "vivillonsun|shielddust|": [
+     0
+    ],
+    "vivillontundra|compoundeyes|": [
+     0
+    ],
+    "vivillontundra|friendguard|": [
+     0
+    ],
+    "vivillontundra|shielddust|": [
+     0
+    ],
+    "volcarona|flamebody|": [
+     0
+    ],
+    "volcarona|swarm|": [
+     0
+    ],
+    "watchog|analytic|": [
+     0
+    ],
+    "watchog|illuminate|": [
+     0
+    ],
+    "watchog|keeneye|": [
+     0
+    ],
+    "weavile|pickpocket|": [
+     0
+    ],
+    "weavile|pressure|": [
+     0
+    ],
+    "whimsicott|chlorophyll|": [
+     0
+    ],
+    "whimsicott|infiltrator|": [
+     0
+    ],
+    "whimsicott|prankster|": [
+     0
+    ],
+    "wigglytuff|competitive|": [
+     0
+    ],
+    "wigglytuff|cutecharm|": [
+     0
+    ],
+    "wigglytuff|frisk|": [
+     0
+    ],
+    "wyrdeer|frisk|": [
+     0
+    ],
+    "wyrdeer|intimidate|": [
+     0
+    ],
+    "wyrdeer|sapsipper|": [
+     0
+    ],
+    "zoroark|illusion|": [
+     0
+    ],
+    "zoroarkhisui|illusion|": [
+     0
+    ]
+   }
   }
  ]
 }

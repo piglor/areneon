@@ -1,8 +1,9 @@
 // The reference of the native closed-regime block at each request of a channel (the loop crate, `SeatRows::belief_sheet`): the
 // TypeScript belief and `opponentSheet` over the shared reader's state at every request of the first closed-regime battles, both
-// seats. A request that is a move request is `unserved` (the native belief leaves it to Showdown: the own trapping flags are read
-// through the engine); every other request has the SHA-256 of the block's JCS. The Rust test replays the same channels through
-// the loop's own reader and holds every outcome equal.
+// seats. Every request has the SHA-256 of the block's JCS. A move request's block reads the own request's trapping flags through the
+// engine (`createTrappingCheck`): its `trap` records what the check observed and every answer it gave (`shows`, per candidate), or
+// null where the check declines. The Rust test replays the same channels through the loop's own reader, with a probe that answers
+// from the recorded table, and holds every block and every observation equal.
 //
 // Usage: node packages/showdown-bridge/scripts/native-belief-block-ref.ts [--check]
 //   writes fixtures/native-loop/belief-blocks.json, or with --check fails when the committed file is not what this run gives.
@@ -16,7 +17,13 @@ import type { BeliefConfig } from "@areneon/schema/types/v1/belief-config.ts";
 import { digest } from "../../opponent-model/src/canonical.ts";
 import { belief } from "../../opponent-model/src/belief.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
+import { loadEngine } from "../src/engine.ts";
+import { loadMechanicsConfig } from "../src/mechanics-config.ts";
+import { checkScenario } from "../src/mechanics-scenario.ts";
 import { loadRandomCorpus, type RandomBattleFile } from "../src/random-corpus.ts";
+import type { PokemonSet } from "../src/engine.ts";
+import type { TeamVocabulary as BridgeVocabulary } from "../src/team-vocabulary.ts";
+import { createTrappingCheck, type TrapLevel, type TrappingCheckContext } from "../src/trapping-check.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const OUT = join(root, "fixtures/native-loop/belief-blocks.json");
@@ -32,12 +39,40 @@ const CONFIG_NAME = "belief.v1.json";
 const config = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, CONFIG_NAME), "utf8")) as BeliefConfig;
 const BLOCK_HASH = "d".repeat(64);
 
-type Outcome = { line: number; unserved: true } | { line: number; sha256: string; refusal: string | null };
+/** What the trapping check observed at a request and every answer it gave, per candidate (`species|ability|item`). */
+interface TrapRecord {
+  observed: readonly TrapLevel[];
+  shows: Record<string, readonly TrapLevel[]>;
+}
 
-/** The rule the native belief serves by: a move request (it has `active`, and is not a wait, a team preview or a forced switch) is left to Showdown. */
-function isMoveRequest(text: string): boolean {
-  const request = JSON.parse(text.slice("|request|".length)) as { active?: unknown; wait?: boolean; teamPreview?: boolean; forceSwitch?: unknown };
-  return request.active !== undefined && request.wait !== true && request.teamPreview !== true && request.forceSwitch === undefined;
+type Outcome = { line: number; sha256: string; refusal: string | null; trap: TrapRecord | null };
+
+/**
+ * What the check answers for EVERY candidate of the roster at one request (one per count of informative own actives): the
+ * belief only asks about the shown foes' species, so this is what holds an engine's check to the reference on the whole table,
+ * trapping abilities included.
+ */
+interface Sweep {
+  battle: string;
+  player: string;
+  line: number;
+  observed: readonly TrapLevel[];
+  shows: Record<string, readonly TrapLevel[]>;
+}
+
+const sweeps: Sweep[] = [];
+
+const engine = loadEngine();
+const context: TrappingCheckContext = { engine, vocabulary: vocabulary as unknown as BridgeVocabulary, scenario_id: checkScenario(engine, loadMechanicsConfig(FORMAT)) };
+
+/** The answers of `check` for every ability of every roster entry, keyed as the belief's records are. */
+function sweep(check: NonNullable<ReturnType<typeof createTrappingCheck>>): Record<string, readonly TrapLevel[]> {
+  const shows: Record<string, readonly TrapLevel[]> = {};
+  for (const entry of vocabulary.roster) {
+    const item = entry.required_item ?? null;
+    for (const ability of entry.abilities) shows[`${entry.id}|${ability}|${item ?? ""}`] = check.shows({ species: entry.id, ability, item });
+  }
+  return shows;
 }
 
 function reference(file: RandomBattleFile, player: "p1" | "p2"): { player: string; outcomes: Outcome[] } {
@@ -45,21 +80,31 @@ function reference(file: RandomBattleFile, player: "p1" | "p2"): { player: strin
   const outcomes: Outcome[] = [];
   lines.forEach((text, line) => {
     if (!text.startsWith("|request|") || text.startsWith("|request|null")) return;
-    if (isMoveRequest(text)) {
-      outcomes.push({ line, unserved: true });
-      return;
-    }
     const run = interpretChannel(player, lines.slice(0, line + 1));
     const frame = run.frames[run.frames.length - 1];
     if (frame === undefined || frame.kind !== "request") throw new Error("the channel does not end in a request");
     const opponent = frame.state.opponent;
+    const request = JSON.parse(text.slice("|request|".length));
+    const check = createTrappingCheck(context, { request, team: file.teams[player] as PokemonSet[], state: frame.state });
+    const trap: TrapRecord | null = check === null ? null : { observed: check.observed, shows: {} };
+    const trapping = check === null || trap === null ? null : {
+      observed: check.observed,
+      shows(candidate: { species: string; ability: string; item: string | null }): readonly TrapLevel[] {
+        const answer = check.shows(candidate);
+        trap.shows[`${candidate.species}|${candidate.ability}|${candidate.item ?? ""}`] = answer;
+        return answer;
+      },
+    };
+    if (check !== null && !sweeps.some((done) => done.observed.length === check.observed.length)) {
+      sweeps.push({ battle: file.id, player, line, observed: check.observed, shows: sweep(check) });
+    }
     try {
-      const block = opponentSheet(belief({ prior, vocabulary, config, opponent, flags: run.flags }), opponent, BLOCK_HASH, SHEET_K);
-      outcomes.push({ line, sha256: digest(block), refusal: null });
+      const block = opponentSheet(belief({ prior, vocabulary, config, opponent, flags: run.flags, trapping }), opponent, BLOCK_HASH, SHEET_K);
+      outcomes.push({ line, sha256: digest(block), refusal: null, trap });
     } catch (error) {
       const code = sheetRefusalOf(error);
       if (code === null) throw error;
-      outcomes.push({ line, sha256: digest(refusedSheet(opponent, code, BLOCK_HASH)), refusal: code });
+      outcomes.push({ line, sha256: digest(refusedSheet(opponent, code, BLOCK_HASH)), refusal: code, trap });
     }
   });
   return { player, outcomes };
@@ -73,6 +118,7 @@ export function build(): unknown {
     battles: loadRandomCorpus()
       .slice(0, BATTLES)
       .map((file) => ({ id: file.id, seats: (["p1", "p2"] as const).map((player) => reference(file, player)) })),
+    sweeps,
   };
 }
 
