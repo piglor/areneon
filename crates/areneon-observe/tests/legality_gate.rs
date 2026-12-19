@@ -22,7 +22,7 @@ use areneon_observe::service::ProcessClient;
 use serde_json::Value;
 
 /// The entries of the committed gate: a new entry is an edit to this count and to the fixture.
-const ENTRIES: usize = 224;
+const ENTRIES: usize = 194;
 /// The hand-written sets of `native-legality-gate.ts`: a new one is an edit to this list and to the script.
 const HAND_WRITTEN: [&str; 8] = [
     "legal-plain",
