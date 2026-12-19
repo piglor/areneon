@@ -31,7 +31,7 @@ jobs:
       - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
-      - name: batch 1 (each script logged, none stops the run)
+      - name: batch 2 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
@@ -49,6 +49,7 @@ jobs:
           run capture-revival-battle node $B/capture-revival-battle.ts
           run capture-revival-attacked-battle node $B/capture-revival-attacked-battle.ts
           run capture-side-guard-battle node $B/capture-side-guard-battle.ts
+          run capture-encoder-pairs node packages/bot-client/scripts/capture-encoder-pairs.ts
           run capture-projection-points node $B/capture-projection-points.ts
           run native-player-view-cases node $B/native-player-view-cases.ts
           run mechanics-inventory node $B/mechanics-inventory.ts
