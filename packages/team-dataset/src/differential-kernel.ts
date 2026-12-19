@@ -192,8 +192,8 @@ export const KERNEL_INPUTS: readonly string[] = [
 ];
 
 /** The committed ledger of the kernel version (its lines form, `admissionLines`) and the hash it must have. */
-export const KERNEL_LEDGER = `config/backends/${ACTIVE_FORMAT}.damage-kernel.admission.27c735b6.jsonl`;
-export const KERNEL_ADMISSION_HASH = "e7c24895e4f4d9c69e4ea93118d8384b5fc9eda2fc09dcebdbdb76e086d5f81d";
+export const KERNEL_LEDGER = `config/backends/${ACTIVE_FORMAT}.damage-kernel.admission.a2eddd7d.jsonl`;
+export const KERNEL_ADMISSION_HASH = "6033b01bed5e75c3185c8ff7272693b92a98cd5d63f96abd2e475aca79ed3d4c";
 
 /** The names the bridge's index exports from the kernel's modules (read from the index, so a new export is scanned too). */
 export function kernelExportNames(indexSource: string): string[] {
