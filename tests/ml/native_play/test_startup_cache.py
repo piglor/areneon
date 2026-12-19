@@ -18,7 +18,7 @@ import torch
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.native_play import fingerprint as fp
 from areneon_ml.native_play import host as host_module
-from areneon_ml.native_play import rinv, setup
+from areneon_ml.native_play import queries, rinv, setup
 from areneon_ml.native_play import startup_cache as sc
 from areneon_ml.native_play import wave_host as wh
 from areneon_ml.native_play.buckets import make_buckets
@@ -1291,7 +1291,7 @@ def test_a_pool_file_that_is_not_exactly_a_pool_is_not_used(tmp_path: Path) -> N
     assert store.lookup_pool(k) is None
     query = pool()[0]
     good = {"kind": query.kind, "n_own": query.n_own, "tensors": query.tensors()}
-    for body in (
+    bodies: tuple[object, ...] = (
         [],
         {"format": sc.POOL_FORMAT, "key": k},
         {"format": "rinv-pool/0", "key": k, "queries": [good]},
@@ -1313,7 +1313,8 @@ def test_a_pool_file_that_is_not_exactly_a_pool_is_not_used(tmp_path: Path) -> N
             "key": k,
             "queries": [{**good, "tensors": {"pending": query.pending}}],
         },
-    ):
+    )
+    for body in bodies:
         torch.save(body, path)
         assert store.lookup_pool(k) is None, body
     torch.save({"format": sc.POOL_FORMAT, "key": k, "queries": [good]}, path)
@@ -1354,13 +1355,13 @@ def test_the_default_pool_is_encoded_once_and_then_read_from_the_cache(
         ["--dex", "d", "--rinv-views", "5", "--rinv-cache", str(tmp_path / "cache")]
     )
     calls: list[int] = []
-    encode = wh.corpus.encode_pool
+    encode = queries.encode_pool
 
     def counted(*a: Any, **k: Any) -> Any:
         calls.append(1)
         return encode(*a, **k)
 
-    monkeypatch.setattr(wh.corpus, "encode_pool", counted)
+    monkeypatch.setattr(queries, "encode_pool", counted)
     first = wh.rinv_pool(args, nets, g)
     assert calls == [1, 1]
     again = wh.rinv_pool(args, nets, g)
