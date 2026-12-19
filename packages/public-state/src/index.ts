@@ -151,8 +151,25 @@ export function volatileCopyDex(formatId: string, dir: string = COPY_DIR): Volat
   }
 }
 
-/** The one committed table when exactly one format has one in `dir`, else null: the default of a reader given none. */
-export function onlyVolatileCopy(dir: string = COPY_DIR): VolatileCopyDex | null {
+const ACTIVE_FILE = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "config", "regulation", "active.json");
+
+/** The active regulation's format id (`config/regulation/active.json`), read here because this package depends on no other. */
+function activeFormatId(): string | null {
+  try {
+    const record = JSON.parse(readFileSync(ACTIVE_FILE, "utf8")) as { format_id?: unknown };
+    return typeof record.format_id === "string" ? record.format_id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The default table of a reader given none: the active regulation's table when `dir` holds it, else the one committed table when
+ * exactly one format has one in `dir`, else null. (A history regulation's table stays beside the active one, so "the only one" is not enough.)
+ */
+export function onlyVolatileCopy(dir: string = COPY_DIR, formatId: string | null = activeFormatId()): VolatileCopyDex | null {
+  const active = formatId === null ? null : volatileCopyDex(formatId, dir);
+  if (active !== null) return active;
   const formats = readdirSync(dir)
     .map((f) => /^volatile-copy\.(.+)\.json$/.exec(f)?.[1])
     .filter((f): f is string => f !== undefined);
