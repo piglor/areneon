@@ -228,6 +228,9 @@ mod tests {
         assert_eq!(r("2/3").mul(&Ratio::zero()), Ratio::zero());
         assert_eq!(r("2/3").div(&r("4/3")).unwrap().to_string(), "1/2");
         assert!(r("2/3").div(&Ratio::zero()).is_none());
+        assert_eq!(r("1/2").div(&r("-1/3")).unwrap().to_string(), "-3/2");
+        assert_eq!(r("-1/2").div(&r("-1/3")).unwrap().to_string(), "3/2");
+        assert_eq!(r("-1/2").div(&r("1/3")).unwrap().to_string(), "-3/2");
         assert!(r("2/3").greater(&r("1/2")));
         assert!(!r("1/2").greater(&r("1/2")));
         assert!(r("0/1").is_zero());

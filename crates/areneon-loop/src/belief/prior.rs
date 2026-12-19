@@ -167,6 +167,163 @@ pub struct UsagePrior {
     pub species: Vec<Species>,
 }
 
+fn text<'v>(map: &'v Obj, key: &str) -> Res<&'v str> {
+    get(map, key)?
+        .as_str()
+        .map_or_else(|| shape("a text field is not text"), Ok)
+}
+
+/// `^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$`.
+fn label(map: &Obj, key: &str) -> Res<()> {
+    let t = text(map, key)?;
+    let mut bytes = t.bytes();
+    let head = bytes.next().is_some_and(|b| b.is_ascii_alphanumeric());
+    if head && t.len() <= 128 && bytes.all(|b| b.is_ascii_alphanumeric() || b"._:-".contains(&b)) {
+        Ok(())
+    } else {
+        shape("a label is not ^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+    }
+}
+
+/// `^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`.
+fn timestamp(map: &Obj, key: &str) -> Res<()> {
+    let b = text(map, key)?.as_bytes();
+    let digits = |from: usize, to: usize| {
+        b.get(from..to)
+            .is_some_and(|d| d.iter().all(u8::is_ascii_digit))
+    };
+    let marks = [
+        (4, b'-'),
+        (7, b'-'),
+        (10, b'T'),
+        (13, b':'),
+        (16, b':'),
+        (19, b'Z'),
+    ];
+    if b.len() == 20
+        && digits(0, 4)
+        && digits(5, 7)
+        && digits(8, 10)
+        && digits(11, 13)
+        && digits(14, 16)
+        && digits(17, 19)
+        && marks.iter().all(|(at, c)| b.get(*at) == Some(c))
+    {
+        Ok(())
+    } else {
+        shape("a time is not YYYY-MM-DDThh:mm:ssZ")
+    }
+}
+
+/// `^[0-9]{4}-(0[1-9]|1[0-2])$`.
+fn month(map: &Obj, key: &str) -> Res<()> {
+    let b = text(map, key)?.as_bytes();
+    let year = b.get(..4).is_some_and(|d| d.iter().all(u8::is_ascii_digit));
+    let number = b
+        .get(5..7)
+        .and_then(|d| std::str::from_utf8(d).ok())
+        .and_then(|d| d.parse::<u8>().ok());
+    if b.len() == 7
+        && year
+        && b.get(4) == Some(&b'-')
+        && number.is_some_and(|n| (1..=12).contains(&n))
+    {
+        Ok(())
+    } else {
+        shape("a month is not YYYY-MM")
+    }
+}
+
+fn source_input(value: &Value) -> Res<()> {
+    let map = object(
+        value,
+        &["source_id", "url", "retrieved_at", "size", "sha256"],
+        &[],
+    )?;
+    label(map, "source_id")?;
+    let url = text(map, "url")?;
+    if !(url.starts_with("https://") && url.len() > 8 && url.len() <= 2048 && !url.contains(' ')) {
+        return shape("a url is not https and free of spaces");
+    }
+    timestamp(map, "retrieved_at")?;
+    int(map, "size", 0, WEIGHT_MAX)?;
+    hash(map, "sha256")?;
+    Ok(())
+}
+
+/// The `source` record in one of the contract's three closed shapes.
+fn check_source(value: &Value) -> Res<()> {
+    let kind = value.get("kind").and_then(Value::as_str);
+    match kind {
+        Some("smogon-chaos") => {
+            let map = object(
+                value,
+                &["kind", "month", "cutoff", "number_of_battles", "inputs"],
+                &["fallback"],
+            )?;
+            month(map, "month")?;
+            int(map, "cutoff", 0, 100_000)?;
+            int(map, "number_of_battles", 0, WEIGHT_MAX)?;
+            for input in array(map, "inputs", 1, 8)? {
+                source_input(input)?;
+            }
+            if let Some(fallback) = map.get("fallback") {
+                let f = object(fallback, &["kind", "prior_hash", "species"], &[])?;
+                if text(f, "kind")? != "generator-matched" {
+                    return shape("a fallback is not generator-matched");
+                }
+                hash(f, "prior_hash")?;
+                for name in array(f, "species", 1, 1024)? {
+                    id_text(name)?;
+                }
+            }
+            Ok(())
+        }
+        Some("role-sets") => {
+            let map = object(
+                value,
+                &["kind", "role_set_table_hash", "fill_prior_hash"],
+                &[],
+            )?;
+            hash(map, "role_set_table_hash")?;
+            hash(map, "fill_prior_hash")?;
+            Ok(())
+        }
+        Some("generator-matched") => {
+            let map = object(
+                value,
+                &["kind", "generator_config_hash", "generator_commit"],
+                &[],
+            )?;
+            hash(map, "generator_config_hash")?;
+            let commit = text(map, "generator_commit")?;
+            if commit.len() == 40
+                && commit
+                    .bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+            {
+                Ok(())
+            } else {
+                shape("a commit is not 40 lower-case hexadecimal digits")
+            }
+        }
+        _ => shape("the prior's source is not one of the three the contract names"),
+    }
+}
+
+fn check_derivation(value: &Value) -> Res<()> {
+    let map = object(
+        value,
+        &["script_version", "k_items", "k_moves", "k_spreads"],
+        &[],
+    )?;
+    label(map, "script_version")?;
+    int(map, "k_items", 1, 4096)?;
+    int(map, "k_moves", 1, 1024)?;
+    int(map, "k_spreads", 1, 256)?;
+    Ok(())
+}
+
 fn weighted(value: &Value, weight: &str) -> Res<Weighted> {
     let map = object(value, &["id", weight], &[])?;
     Ok(Weighted {
@@ -312,20 +469,15 @@ impl UsagePrior {
             return shape("the schema version is not 1");
         }
         let source = get(map, "source")?;
-        let kind = source.get("kind").and_then(Value::as_str);
-        if !matches!(
-            kind,
-            Some("smogon-chaos" | "role-sets" | "generator-matched")
-        ) {
-            return shape("the prior's source is not one of the three the contract names");
-        }
+        check_source(source)?;
+        check_derivation(get(map, "derivation")?)?;
         Ok(Self {
             format_id: id(map, "format_id")?,
             engine_data_hash: hash(map, "engine_data_hash")?,
             vocabulary_hash: hash(map, "vocabulary_hash")?,
             source: source.clone(),
             derivation: get(map, "derivation")?.clone(),
-            species: array(map, "species", 0, usize::MAX)?
+            species: array(map, "species", 1, 1024)?
                 .iter()
                 .map(species)
                 .collect::<Res<_>>()?,
@@ -478,8 +630,8 @@ mod tests {
             "format_id": "gen9x",
             "engine_data_hash": "0".repeat(64),
             "vocabulary_hash": "1".repeat(64),
-            "source": {"kind": "role-sets"},
-            "derivation": {"script_version": "v1"},
+            "source": {"kind": "role-sets", "role_set_table_hash": "2".repeat(64), "fill_prior_hash": "3".repeat(64)},
+            "derivation": {"script_version": "v1", "k_items": 4, "k_moves": 8, "k_spreads": 3},
             "species": [{
                 "id": "altaria", "denominator": 4,
                 "formes": [{
@@ -522,6 +674,12 @@ mod tests {
             Box::new(|p| p["engine_data_hash"] = json!("AB")),
             Box::new(|p| p["engine_data_hash"] = json!(5)),
             Box::new(|p| p["source"] = json!({"kind": "other"})),
+            Box::new(|p| p["source"]["extra"] = json!(1)),
+            Box::new(|p| p["source"]["fill_prior_hash"] = json!("x")),
+            Box::new(|p| p["derivation"]["k_items"] = json!(0)),
+            Box::new(|p| p["derivation"]["script_version"] = json!("_v")),
+            Box::new(|p| p["derivation"] = json!({})),
+            Box::new(|p| p["species"] = json!([])),
             Box::new(|p| p["species"] = json!("none")),
             Box::new(|p| p["species"][0]["formes"] = json!([])),
             Box::new(|p| p["species"][0]["denominator"] = json!(0)),
@@ -567,6 +725,45 @@ mod tests {
                 "shape {at}"
             );
         }
+    }
+
+    #[test]
+    fn the_three_kinds_of_source_are_read_in_their_closed_shapes() {
+        let input = json!({"source_id": "a.b", "url": "https://x.org/a", "retrieved_at": "2026-09-01T00:00:00Z", "size": 5, "sha256": "4".repeat(64)});
+        let chaos = json!({"kind": "smogon-chaos", "month": "2026-09", "cutoff": 1630, "number_of_battles": 9, "inputs": [input],
+            "fallback": {"kind": "generator-matched", "prior_hash": "5".repeat(64), "species": ["altaria"]}});
+        let generated = json!({"kind": "generator-matched", "generator_config_hash": "6".repeat(64), "generator_commit": "7".repeat(40)});
+        for source in [&chaos, &generated] {
+            let mut value = prior();
+            value["source"] = source.clone();
+            assert_eq!(UsagePrior::read(&value).unwrap().to_json(), value);
+        }
+        let broken: Vec<Box<dyn Fn(&mut Value)>> = vec![
+            Box::new(|c| c["month"] = json!("2026-13")),
+            Box::new(|c| c["month"] = json!("2026-9")),
+            Box::new(|c| c["cutoff"] = json!(100_001)),
+            Box::new(|c| c["inputs"] = json!([])),
+            Box::new(|c| c["inputs"][0]["url"] = json!("http://x.org")),
+            Box::new(|c| c["inputs"][0]["url"] = json!("https://a b")),
+            Box::new(|c| c["inputs"][0]["retrieved_at"] = json!("2026-09-01 00:00:00Z")),
+            Box::new(|c| c["inputs"][0]["source_id"] = json!("")),
+            Box::new(|c| c["inputs"][0]["sha256"] = json!("g".repeat(64))),
+            Box::new(|c| c["fallback"]["kind"] = json!("role-sets")),
+            Box::new(|c| c["fallback"]["species"] = json!([])),
+            Box::new(|c| c["fallback"]["species"] = json!(["A"])),
+        ];
+        for (at, change) in broken.iter().enumerate() {
+            let mut source = chaos.clone();
+            change(&mut source);
+            let mut value = prior();
+            value["source"] = source;
+            assert!(UsagePrior::read(&value).is_err(), "source {at}");
+        }
+        let mut bad = generated;
+        bad["generator_commit"] = json!("A".repeat(40));
+        let mut value = prior();
+        value["source"] = bad;
+        assert!(UsagePrior::read(&value).is_err());
     }
 
     fn config() -> Value {
