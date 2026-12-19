@@ -60,6 +60,11 @@ export interface RoutePlanInput {
    * routes it with reason `sheet`.
    */
   sheet?: SheetRouteData;
+  /**
+   * The learned seats' encoder reads `opponent_sheet` (the run's encoder options name it). Then `sheet` is required whenever a seat reads blocks:
+   * a plan is never routed unscreened (`RoutePlanError`).
+   */
+  opponent_sheet?: boolean;
   /** The actor prefix of the seats that read blocks (default `policy:`). */
   sheet_actors?: readonly string[];
 }
@@ -97,6 +102,10 @@ export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts:
   if (input.standing.routing.routing_format === 1) {
     if (input.standing.ledger.corpora.find((c) => c.kind === "fresh")?.pool_hash !== input.pool_hash) throw new RoutePlanError("routing_format 1 reads listed pairs, whose evidence is about the pool the ledger's fresh corpus was drawn from: this run draws from another pool (use routing_format 2, or a ledger built on this pool)");
   }
+  const readers = input.sheet_actors ?? ["policy:"];
+  if (input.opponent_sheet === true && input.sheet === undefined && input.games.some((g) => [g.actors.p1, g.actors.p2].some((id) => readers.some((prefix) => id.startsWith(prefix))))) {
+    throw new RoutePlanError("the learned seats read opponent_sheet blocks, and the router has no belief data to screen their entities with: a plan is never routed unscreened");
+  }
   const seen = new Set<number>();
   const routes: GameRoute[] = [];
   for (const entry of input.games) {
@@ -106,7 +115,7 @@ export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts:
     const p2 = input.teams[entry.teams.p2];
     if (p1 === undefined || p2 === undefined) throw new RoutePlanError("a team index is not in the pool");
     const foreign = [entry.actors.p1, entry.actors.p2].find((id) => !prefixes.some((prefix) => id.startsWith(prefix)));
-    const reading = (id: string): boolean => (input.sheet_actors ?? ["policy:"]).some((prefix) => id.startsWith(prefix));
+    const reading = (id: string): boolean => readers.some((prefix) => id.startsWith(prefix));
     let blocks: string[] = [];
     let unknown = false;
     if (input.sheet !== undefined) {

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { FormTable } from "@areneon/differential/battle";
 import type { PokemonSet } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
-import { newStanding, type PlanGame, routePlan, SheetRouteError, type SheetRouteData, sheetEntities } from "../src/index.ts";
+import { newStanding, type PlanGame, routePlan, RoutePlanError, SheetRouteError, type SheetRouteData, sheetEntities } from "../src/index.ts";
 import { entitiesOf, ledgerOf, traceNamed } from "./shadow-support.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -61,5 +61,22 @@ describe("routePlan with the sheet screen", () => {
   it("routes a game whose opponent species the belief does not know, with the reason sheet", () => {
     const none: SheetRouteData = { prior: { species: [] }, vocabulary: { roster: [] } as unknown as SheetRouteData["vocabulary"] };
     expect(one(none, [POLICY, POLICY], [])).toEqual({ game: 0, route: "showdown", reason: "sheet", detail: "unknown_species" });
+  });
+});
+
+describe("routePlan fails closed without the sheet data", () => {
+  const trace = traceNamed("x");
+  const teams = [trace.teams.p1, trace.teams.p2] as unknown as PokemonSet[][];
+  const run = (actors: [string, string], extra: Record<string, unknown>) =>
+    routePlan({ games: [game(0, [0, 1], actors)], standing: newStanding(ledgerOf([{ count: 60, entities: [...entitiesOf(trace), "move:struggle"] }])), teams, forms: FORMS, pool_hash: "9".repeat(64), ...extra });
+
+  it("throws when a learned seat reads opponent_sheet and no sheet data is given", () => {
+    expect(() => run([POLICY, POLICY], { opponent_sheet: true })).toThrow(RoutePlanError);
+    expect(() => run(["random-legal@v1", POLICY], { opponent_sheet: true })).toThrow(RoutePlanError);
+  });
+
+  it("does not throw for a plan with no learned seat, or for a run that reads no blocks", () => {
+    expect(run(["random-legal@v1", "random-legal@v1"], { opponent_sheet: true }).routes[0]?.route).toBe("native");
+    expect(run([POLICY, POLICY], {}).routes[0]?.route).toBe("native");
   });
 });

@@ -159,7 +159,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const route =
     input.route ??
     ((entries, standing) => {
-      const { routes, counts } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms, pool_hash: poolHash(pool), ...(input.native_actors === undefined ? {} : { native_actors: input.native_actors }), ...(input.sheet === undefined ? {} : { sheet: input.sheet }) });
+      const { routes, counts } = routePlan({ games: entries.map((e) => ({ game: e.game, teams: (e as (typeof plan)[number]).teams, actors: { p1: sideId(e as (typeof plan)[number], "p1"), p2: sideId(e as (typeof plan)[number], "p2") } })), standing, teams: pool.teams, forms: input.forms, pool_hash: poolHash(pool), ...(input.native_actors === undefined ? {} : { native_actors: input.native_actors }), ...(input.sheet === undefined ? {} : { sheet: input.sheet }), opponent_sheet: input.options.config.model.encoder.options?.opponent_sheet !== undefined });
       routing = counts;
       return new Set(routes.filter((r) => r.route === "native").map((r) => r.game));
     });

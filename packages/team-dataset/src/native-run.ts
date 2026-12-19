@@ -21,6 +21,7 @@ import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-p
 import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./native-probe-route.ts";
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
+import { sheetRouteData } from "./native-sheet-route.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
 import { type NativeBackend, nativeHost } from "./native-host.ts";
 import { DAMAGE_AWARE_POLICY_ID } from "./native-wave-request.ts";
@@ -301,6 +302,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
             forced: ((commands) => (format: string): ReturnType<typeof nativeBattleBackend> => nativeBattleBackend(engine, { command: commands.get(format) ?? command(format), backend_commit: backend.backend_commit, mode: "forced", judge: "all" }))(commandsOf(config, command)),
             counters,
           });
+    const sheet = sheetRouteData(config);
     const ran = await playNativeGeneration({
       options: {
         engine,
@@ -316,6 +318,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       routed_policy_id: context.routed_policy_id,
       // The wave host seats the admitted damage-aware@v3 natively (MC-DA); every other host plays only the router's default actors.
       ...(waveHost === undefined ? {} : { native_actors: [...NATIVE_ACTOR_PREFIXES, DAMAGE_AWARE_POLICY_ID] }),
+      // A run whose encoder reads `opponent_sheet`: the router also screens the entities the blocks can ask about.
+      ...(sheet === undefined ? {} : { sheet }),
       out,
       standing,
       root_ledger: root,
