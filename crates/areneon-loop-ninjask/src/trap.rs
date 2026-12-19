@@ -10,10 +10,17 @@
 //!
 //! * the own side is the request's Pokemon in the request's order, with the item, ability and forme the request shows now (a
 //!   Pokemon that has Mega Evolved is built as its Mega forme); a fainted Pokemon on the bench is left out (the flags of the
-//!   actives read only whether a living Pokemon can switch in), and a fainted active, which the scenario cannot hold, declines;
+//!   actives read only whether a living Pokemon can switch in);
 //! * both foe actives (and the foe's bench) are the candidate: its forme, an ability, the item the forme requires, the
 //!   vocabulary's first move, first nature and adjusted level, no Stat Points;
 //! * a switch-in effect of the start that changed an ability or an item that the request or the candidate declares declines.
+//!
+//! Where the TypeScript check answers and this cannot, the block is not served ([`TrapProbe::unmodelled`]): a fainted active (the
+//! TypeScript check faints it, runs the turn rollover and judges the living partner, which `Battle::from_sets` cannot do) and an
+//! own Pokemon this probe cannot build (a set lacking Stat Points, nature, moves or level, or a name the dex lacks).
+//!
+//! A known limit: a non-Mega forme the request shows is built directly by Ninjask, where the TypeScript check's forme change may
+//! refuse it.
 
 use std::sync::Arc;
 
@@ -151,6 +158,17 @@ fn level_of(entry: &Value) -> TrapLevel {
 }
 
 impl TrapProbe for NinjaskTrap<'_> {
+    fn unmodelled(&self, input: &TrapInput) -> bool {
+        let active = if self.dex.format.doubles { 2 } else { 1 };
+        input.own.iter().enumerate().any(|(at, mon)| {
+            if mon.fainted {
+                at < active
+            } else {
+                self.own(mon).is_none()
+            }
+        })
+    }
+
     fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>> {
         let (own, foes) = self.teams(input, candidate)?;
         let seat = input.seat;

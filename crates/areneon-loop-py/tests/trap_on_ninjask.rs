@@ -291,3 +291,109 @@ fn an_own_ability_changed_by_the_scenarios_start_is_declined_as_the_check_declin
         assert!(probe.shows(&plain, &candidate).is_some());
     });
 }
+
+/// The probe with the own active 0 of every input marked fainted, as the request would show it.
+struct Fainted<'a>(&'a NinjaskTrap<'a>);
+
+impl Fainted<'_> {
+    fn marked(input: &TrapInput) -> TrapInput {
+        let mut marked = input.clone();
+        marked.own[0].fainted = true;
+        marked
+    }
+}
+
+impl TrapProbe for Fainted<'_> {
+    fn unmodelled(&self, input: &TrapInput) -> bool {
+        self.0.unmodelled(&Self::marked(input))
+    }
+
+    fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+        self.0.shows(&Self::marked(input), candidate)
+    }
+}
+
+/// Where the TypeScript check answers and the probe cannot, the block is not served: a fainted own active (the check faints it and
+/// judges the living partner) and an own Pokemon the probe cannot build both make the probe unmodelled, and a block under it is
+/// `Unserved` (never a block that shows less).
+#[test]
+fn a_fainted_active_or_an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is_unserved() {
+    use areneon_loop::encode::BlockError;
+
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    on_a_worker(move || {
+        let reference = read("fixtures/native-loop/belief-blocks.json");
+        let active = read("config/regulation/active.json");
+        let format = active["format_id"].as_str().unwrap();
+        let vocabulary = BeliefVocabulary::read(&read(&format!(
+            "fixtures/showdown/{format}/team-vocabulary.json"
+        )))
+        .unwrap();
+        let setup = BeliefSetup {
+            prior: UsagePrior::read(&read(&format!(
+                "config/opponent-model/{format}/{}",
+                reference["prior"].as_str().unwrap()
+            )))
+            .unwrap(),
+            vocabulary: vocabulary.clone(),
+            config: BeliefConfig::read(&read(&format!(
+                "config/opponent-model/{format}/{}",
+                reference["config"].as_str().unwrap()
+            )))
+            .unwrap(),
+            features_hash: reference["block_hash"].as_str().unwrap().to_owned(),
+            k: SHEET_K,
+        };
+        let dex =
+            Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
+        let engine = NinjaskTrap::new(dex, &vocabulary);
+        let fainted = Fainted(&engine);
+        let encoder = RowEncoder::load(
+            &root(),
+            Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap(),
+            Vec::new(),
+            Regime::Closed,
+            0,
+        )
+        .unwrap();
+        let (mut checked, mut unserved) = (0, 0);
+        for battle in reference["battles"].as_array().unwrap() {
+            let id = battle["id"].as_str().unwrap();
+            let file = read(&format!("fixtures/showdown/{format}/random/{id}.json"));
+            for seat in battle["seats"].as_array().unwrap() {
+                let player = seat["player"].as_str().unwrap();
+                let team: Vec<Value> = file["teams"][player].as_array().unwrap().clone();
+                let lines: Vec<String> = file["channels"][player]["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| l.as_str().unwrap().to_owned())
+                    .collect();
+                let mut rows = SeatRows::open(&encoder, player, &team).unwrap();
+                for want in seat["outcomes"].as_array().unwrap() {
+                    let line = usize::try_from(want["line"].as_u64().unwrap()).unwrap();
+                    rows.sync(&lines[..=line]).unwrap();
+                    let Some(input) = rows.trap_input() else {
+                        continue;
+                    };
+                    checked += 1;
+                    assert!(fainted.unmodelled(&input), "{id} {player} line {line}");
+                    // An own Pokemon whose set lacks what the scenario needs is unmodelled as well.
+                    let mut bare = input.clone();
+                    bare.own[0].set = serde_json::json!({"species": "x"});
+                    assert!(engine.unmodelled(&bare));
+                    if matches!(
+                        rows.belief_sheet(&setup, Some(&fainted)),
+                        Err(BlockError::Unserved(_))
+                    ) {
+                        unserved += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked >= 20, "{checked}");
+        assert!(unserved >= 1, "{unserved} of {checked}");
+    });
+}
