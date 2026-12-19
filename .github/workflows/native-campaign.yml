@@ -67,8 +67,8 @@ permissions:
 # ---- Pinned inputs: the verified dataset (a Release asset, checked against this SHA-256 before it is read) and the format. ----
 # Edit here only, with the dataset's own release: no dispatch input can change them.
 env:
-  DATASET_TAG: dataset-train-md-v1-PENDING
-  DATASET_TARBALL_SHA256: PENDING
+  DATASET_TAG: dataset-train-md-v1-4424e6a854a5
+  DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
   FORMAT_ID: gen9championsvgc2026regmd
 # ---- End of the pinned inputs. ----
 
