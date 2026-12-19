@@ -31,7 +31,7 @@ jobs:
       - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
-      - name: batch 7 (each script logged, none stops the run)
+      - name: batch 8 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
