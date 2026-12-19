@@ -661,9 +661,11 @@ mod tests {
         assert_eq!(UsagePrior::read(&plain).unwrap().to_json(), plain);
     }
 
+    type Change = Box<dyn Fn(&mut Value)>;
+
     #[test]
     fn every_other_shape_of_a_prior_is_refused() {
-        let broken: Vec<Box<dyn Fn(&mut Value)>> = vec![
+        let broken: Vec<Change> = vec![
             Box::new(|p| *p = json!([])),
             Box::new(|p| p["extra"] = json!(1)),
             Box::new(|p| {
@@ -695,15 +697,15 @@ mod tests {
             }),
             Box::new(|p| {
                 p["species"][0]["formes"][0]["abilities"]["entries"] =
-                    json!([{"id": "A", "weight": 1}])
+                    json!([{"id": "A", "weight": 1}]);
             }),
             Box::new(|p| {
                 p["species"][0]["formes"][0]["abilities"]["entries"] =
-                    json!([{"id": "a", "weight": 0}])
+                    json!([{"id": "a", "weight": 0}]);
             }),
             Box::new(|p| {
                 p["species"][0]["formes"][0]["spreads"]["entries"][0]["stat_points"]["hp"] =
-                    json!(256)
+                    json!(256);
             }),
             Box::new(|p| {
                 p["species"][0]["formes"][0]["spreads"]["entries"][0]["stat_points"]
@@ -714,7 +716,7 @@ mod tests {
             Box::new(|p| p["species"][0]["formes"][0]["moves"]["slots"] = json!(9)),
             Box::new(|p| {
                 p["species"][0]["formes"][0]["moves"]["entries"] =
-                    json!([{"id": "surf", "weight": 1}])
+                    json!([{"id": "surf", "weight": 1}]);
             }),
         ];
         for (at, change) in broken.iter().enumerate() {

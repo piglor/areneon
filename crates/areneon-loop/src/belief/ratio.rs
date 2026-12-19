@@ -38,6 +38,7 @@ impl Ratio {
 
     /// `num / den` in lowest terms (`ratio`); `None` for a zero denominator.
     #[must_use]
+    #[allow(clippy::needless_pass_by_value)]
     pub fn new(num: BigInt, den: BigInt) -> Option<Self> {
         if den.is_zero() {
             return None;
