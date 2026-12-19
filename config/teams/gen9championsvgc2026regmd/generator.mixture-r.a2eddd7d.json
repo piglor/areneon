@@ -193,6 +193,10 @@
       "weight": 0
     },
     {
+      "item": "heatranite",
+      "weight": 0
+    },
+    {
       "item": "heracronite",
       "weight": 0
     },
@@ -202,6 +206,14 @@
     },
     {
       "item": "kangaskhanite",
+      "weight": 0
+    },
+    {
+      "item": "latiasite",
+      "weight": 0
+    },
+    {
+      "item": "latiosite",
       "weight": 0
     },
     {
@@ -318,6 +330,10 @@
     },
     {
       "item": "swampertite",
+      "weight": 0
+    },
+    {
+      "item": "tatsugirinite",
       "weight": 0
     },
     {
