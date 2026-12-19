@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "regulation": "M-D",
+  "sources": [
+    {
+      "url": "https://github.com/smogon/pokemon-showdown/commit/273d6e76726565894ff34b7f5f494515ad525878",
+      "verified_on": "2026-12-19"
+    }
+  ]
+}

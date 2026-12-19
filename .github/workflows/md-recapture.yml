@@ -3,7 +3,7 @@ name: md-recapture
 # Temporary: re-captures the engine-facing artefacts after a Showdown/Ninjask pin bump and uploads the changed files as one
 # artifact, to be reviewed and committed by hand. Removed before the pin-bump pull request is final.
 # Dispatch with `gh workflow run md-recapture.yml --ref <branch>`.
-# Round 2: role sets and move classes after the target-kind and shared-sets-file fixes.
+# Round 3: validator-refused role sets dropped and reported, regmd rules records, regmd exports.
 run-name: md recapture @ ${{ github.ref_name }}
 
 on:
@@ -39,6 +39,11 @@ jobs:
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
           B=packages/showdown-bridge/scripts
+          # The rules channel names the snapshot of the records in the tree (seq 8: one above main's 7).
+          node $B/check-rules.ts > "$RUNNER_TEMP/logs/check-rules-0.log" 2>&1 || true
+          h=$(sed -n 's/^rules snapshot //p' "$RUNNER_TEMP/logs/check-rules-0.log")
+          test -n "$h"
+          printf '{\n  "channel": "stable",\n  "seq": 8,\n  "hash": "%s"\n}\n' "$h" > rules/channels/stable.json
           run export-engine-data node $B/export-engine-data.ts
           run export-engine-data-2 node $B/export-engine-data-2.ts
           run export-team-vocabulary node $B/export-team-vocabulary.ts
@@ -56,6 +61,17 @@ jobs:
           run native-player-view-cases node $B/native-player-view-cases.ts
           run mechanics-inventory node $B/mechanics-inventory.ts
           run check-rules node $B/check-rules.ts
+          # The regmd exports: the active-regulation record is flipped for this step only and restored.
+          cp config/regulation/active.json "$RUNNER_TEMP/active.json"
+          printf '{\n  "schema_version": 1,\n  "format_id": "gen9championsvgc2026regmd",\n  "open_format_id": "gen9championsvgc2026regmdbo3",\n  "regulation": "M-D"\n}\n' > config/regulation/active.json
+          run md-export-engine-data node $B/export-engine-data.ts
+          run md-export-engine-data-2 node $B/export-engine-data-2.ts
+          run md-export-team-vocabulary node $B/export-team-vocabulary.ts
+          run md-export-role-sets node $B/export-role-sets.ts
+          run md-export-move-classes node $B/export-move-classes.ts
+          run md-export-volatile-copy node $B/export-volatile-copy.ts
+          run md-export-field-conditions node $B/export-field-conditions.ts
+          cp "$RUNNER_TEMP/active.json" config/regulation/active.json
       - name: the changed files
         if: always()
         shell: bash

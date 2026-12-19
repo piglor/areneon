@@ -328,7 +328,9 @@ export {
   type MoveClassTable,
 } from "./move-classes.ts";
 export {
+  type DroppedSet,
   exportRoleSets,
+  exportRoleSetsReport,
   ROLE_SETS_FILE,
   ROLE_SETS_SUMMARY,
   readRoleSetTable,
