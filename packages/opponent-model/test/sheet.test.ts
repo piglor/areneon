@@ -251,7 +251,7 @@ describe("the feature set hash", () => {
     expect(sheetFeatureSetHash("b".repeat(64))).not.toBe(h);
     expect(sheetFeatureSetHash(HASH, { ...SHEET_K, item: 5 })).not.toBe(h);
     expect(() => sheetFeatureSetHash("zz")).toThrow(RangeError);
-    expect(OPPONENT_SHEET_FORMAT).toBe("opponent-sheet-builder/2");
+    expect(OPPONENT_SHEET_FORMAT).toBe("opponent-sheet-builder/3");
   });
 });
 

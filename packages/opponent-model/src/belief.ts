@@ -15,7 +15,7 @@ import { enumerate, hasMatching } from "./disguise.ts";
 import { type DamageCounts, type DamageEvent, type DamageCheck, type DamageRules, applyDamage, emptyDamageCounts } from "./damage.ts";
 import { type SpeedCheck, type SpeedCounts, type SpeedEvent, type SpeedRules, applySpeed, emptySpeedCounts } from "./speed.ts";
 import { type SlotEvidence, slotEvidence, trapEvidence } from "./evidence.ts";
-import { type Dist, OTHER_SPREAD, abilityDist, itemDist, only, parseSpreadKey, spreadDist, uniformDist, weightOf } from "./fields.ts";
+import { type Dist, type Floor, OTHER_SPREAD, abilityDist, itemDist, only, parseSpreadKey, spreadDist, uniformDist, weightOf } from "./fields.ts";
 import { solveItemClause } from "./item-clause.ts";
 import { moveModel } from "./moves.ts";
 import { type TrapSlot, trapExclusions } from "./trapping.ts";
@@ -43,7 +43,12 @@ interface Context {
   readonly vocabulary: BeliefVocabulary;
   readonly roster: ReadonlyMap<string, RosterEntry>;
   readonly items: ReadonlySet<string>;
+  /** `BeliefConfig.support_floor_ppm`: 0 when the config has none. */
+  readonly floor: number;
 }
+
+/** The floor of a prior list whose mass is `denominator`, undefined without one. */
+const floorOf = (ctx: Context, denominator: number): Floor | undefined => (ctx.floor === 0 ? undefined : { denominator, ppm: ctx.floor });
 
 const compare = (a: string | null, b: string | null): number => (a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1);
 
@@ -94,12 +99,13 @@ function sheetFormes(species: PriorSpecies, formes: readonly PriorForme[], sheet
   return named.length > 0 ? named : plain.filter((f) => f.id === species.id);
 }
 
-/** The reveals of the battle must agree with the sheet: a consumed item is no reveal, an Evolved Mega's ability is its own. */
-function checkSheet(species: PriorSpecies, ev: SlotEvidence, sheet: PublicSheetMon, ctx: Context, slot: number, known: ReadonlySet<string> | null, placeable: (move: string) => boolean): void {
+/**
+ * The reveals of the battle must agree with the sheet: a consumed item is no reveal. An ability that differs from the sheet's is no
+ * reveal either (see `changedAbility`).
+ */
+function checkSheet(ev: SlotEvidence, sheet: PublicSheetMon, known: ReadonlySet<string> | null, placeable: (move: string) => boolean, slot: number): void {
   if (ev.item !== null && ev.item !== sheet.item) throw disagree("a revealed item differs from the engine-sent sheet", slot);
   if (ev.megaStone !== null && ev.megaStone !== sheet.item) throw disagree("the Mega stone differs from the item of the engine-sent sheet", slot);
-  const evolved = ev.mega || (ev.shown !== null && species.formes.some((f) => f.id === ev.shown && isMega(species, f, entryOf(ctx, f.id, slot))));
-  if (ev.ability !== null && !evolved && ev.ability !== sheet.ability) throw disagree("a revealed ability differs from the engine-sent sheet", slot);
   if (ev.gender !== null && sheet.gender !== null && ev.gender !== sheet.gender) throw disagree("the shown gender differs from the engine-sent sheet", slot);
   // The level: the format adjusts every Pokemon to its rule table's `adjustLevel` and the engine prints the team's own level on the sheet,
   // so this check is sound only where the two agree. They do in the committed open-sheet corpus (50 and 50); a format whose teams are
@@ -108,8 +114,24 @@ function checkSheet(species: PriorSpecies, ev: SlotEvidence, sheet: PublicSheetM
   if (ev.moves.some((m) => !sheet.moves.includes(m) && (placeable(m) || (known !== null && known.has(m))))) throw disagree("a revealed move is not on the engine-sent sheet", slot);
 }
 
+/**
+ * Whether the ability the Pokemon shows is another than the one the sheet says it was built with, before any Mega Evolution. The sheet is the
+ * team as built, so the shown ability is then the Pokemon's ability in battle, changed by an effect of the battle (Skill Swap, Role Play,
+ * Entrainment, Worry Seed, Trace and the like) that the reader keeps as the Pokemon's own because the line that shows it names no source.
+ * That is no contradiction and no evidence of the set: the built ability stays the sheet's. The effect is general; no move or ability
+ * name is written here.
+ */
+const changedAbility = (ev: SlotEvidence, sheet: PublicSheetMon | null, evolved: boolean): boolean => sheet !== null && !evolved && ev.ability !== null && ev.ability !== sheet.ability;
+
 /** The forme-and-item weights of one slot, after the ability, item and move evidence. */
-function slotWork(species: PriorSpecies, ev: SlotEvidence, ctx: Context, slot: number, notes: string[], known: ReadonlySet<string> | null, trap: ReadonlySet<string> | null, damage: SlotDamage | null, speed: SlotSpeed | null, sheet: PublicSheetMon | null): FormeWork[] {
+function slotWork(species: PriorSpecies, shown: SlotEvidence, ctx: Context, slot: number, notes: string[], known: ReadonlySet<string> | null, flags: ReadonlySet<string> | null, damage: SlotDamage | null, speed: SlotSpeed | null, sheet: PublicSheetMon | null): FormeWork[] {
+  // An ability that differs from the sheet's is the battle's change, not the set's: it is no evidence and the own request's trapping flags
+  // (which read the ability in force) say nothing of the built one.
+  const evolvedNow = shown.mega || (shown.shown !== null && species.formes.some((f) => f.id === shown.shown && isMega(species, f, entryOf(ctx, f.id, slot))));
+  const changed = changedAbility(shown, sheet, evolvedNow);
+  const ev: SlotEvidence = changed ? { ...shown, ability: null } : shown;
+  const trap = changed ? null : flags;
+  if (changed) notes.push(`ability_changed:${shown.ability}`);
   const shownFormes = consistentFormes(species, ev, ctx, slot, notes);
   const formes = sheet === null ? shownFormes : sheetFormes(species, shownFormes, sheet, ctx, slot);
   if (formes.length === 0) throw disagree("the engine-sent sheet's item and species leave no forme of the slot", slot);
@@ -117,14 +139,14 @@ function slotWork(species: PriorSpecies, ev: SlotEvidence, ctx: Context, slot: n
   const speciesEntry = entryOf(ctx, species.id, slot);
   const stones = new Set(species.formes.flatMap((f) => (isMega(species, f, entryOf(ctx, f.id, slot)) ? [fixedItem(entryOf(ctx, f.id, slot))] : [])).filter((s): s is string => s !== null));
   const base = species.formes.find((f) => f.id === species.id);
-  const baseAbilities: Dist<string> = base === undefined ? uniformDist(speciesEntry.abilities) : abilityDist(base.abilities.entries, base.abilities.residual, speciesEntry.abilities);
+  const baseAbilities: Dist<string> = base === undefined ? uniformDist(speciesEntry.abilities) : abilityDist(base.abilities.entries, base.abilities.residual, speciesEntry.abilities, floorOf(ctx, base.abilities.denominator));
   const preAbilities = new Set(speciesEntry.abilities);
 
   // Moves the Pokemon chose: a move no consistent forme can hold (Struggle, a copied move) adds no evidence.
   const poolOf = (id: string): ReadonlySet<string> => new Set((entries.get(id) as RosterEntry).moves);
   const placeable = ev.moves.filter((m) => formes.some((f) => poolOf(f.id).has(m)));
   if (sheet !== null) {
-    checkSheet(species, ev, sheet, ctx, slot, known, (m) => placeable.includes(m));
+    checkSheet(ev, sheet, known, (m) => placeable.includes(m), slot);
     notes.push(`sheet:item:${sheet.item ?? "none"}`, `sheet:ability:${sheet.ability}`, `sheet:moves:${sheet.moves.length}`);
     if (sheet.nature !== null) notes.push(`sheet:nature:${sheet.nature}`);
   }
@@ -143,7 +165,7 @@ function slotWork(species: PriorSpecies, ev: SlotEvidence, ctx: Context, slot: n
     const entry = entries.get(f.id) as RosterEntry;
     const mega = isMega(species, f, entry);
     const evolved = mega && (ev.mega || ev.shown === f.id);
-    const listed = mega && !evolved ? (f.holder_abilities === undefined ? baseAbilities : abilityDist(f.holder_abilities.entries, f.holder_abilities.residual, speciesEntry.abilities)) : abilityDist(f.abilities.entries, f.abilities.residual, entry.abilities);
+    const listed = mega && !evolved ? (f.holder_abilities === undefined ? baseAbilities : abilityDist(f.holder_abilities.entries, f.holder_abilities.residual, speciesEntry.abilities, floorOf(ctx, f.holder_abilities.denominator))) : abilityDist(f.abilities.entries, f.abilities.residual, entry.abilities, floorOf(ctx, f.abilities.denominator));
     // The own request's trapping flags: abilities the engine says the shown foe cannot hold get weight 0 (the forme's weight is scaled by the share left).
     const dist = trap === null ? listed : restrict(listed, trap);
     const verdict = ev.ability === null ? "free" : evolved && preAbilities.has(ev.ability) ? "ambiguous" : weightOf(dist, ev.ability) > 0n ? "fixed" : "excluded";
@@ -163,7 +185,7 @@ function slotWork(species: PriorSpecies, ev: SlotEvidence, ctx: Context, slot: n
   // sheet's count that factor is not comparable between formes (a silent one would outweigh the others), so it is left out of all of them.
   const exact = sheet === null ? null : new Map(abilityOf.flatMap(({ f }) => {
     const pool = poolOf(f.id);
-    const found = sheet.moves.every((m) => pool.has(m)) ? moveModel(f.moves, [...pool], sheet.moves, new Set(sheet.moves).size) : null;
+    const found = sheet.moves.every((m) => pool.has(m)) ? moveModel(f.moves, [...pool], sheet.moves, new Set(sheet.moves).size, ctx.floor) : null;
     return found === null ? [] : [[f.id, found] as const];
   }));
   const uniformCount = exact !== null && [...exact.values()].some((found) => !found.countListed);
@@ -176,7 +198,7 @@ function slotWork(species: PriorSpecies, ev: SlotEvidence, ctx: Context, slot: n
     if (sheet !== null ? !sheet.moves.every((m) => pool.has(m)) : placeable.some((m) => !pool.has(m))) continue;
     if (built !== null ? weightOf(dist, built) === 0n : usable && verdict === "excluded") continue;
     // The sheet lists exactly the set's moves; otherwise the revealed ones are in it.
-    const found = exact === null ? moveModel(f.moves, [...pool], placeable) : (exact.get(f.id) ?? null);
+    const found = exact === null ? moveModel(f.moves, [...pool], placeable, undefined, ctx.floor) : (exact.get(f.id) ?? null);
     if (found === null) continue;
     const model = { model: found.model, likelihood: uniformCount ? div(found.likelihood, found.countMass) : found.likelihood };
 
@@ -186,7 +208,7 @@ function slotWork(species: PriorSpecies, ev: SlotEvidence, ctx: Context, slot: n
     const abilities = claim !== null ? only(claim) : dist;
 
     const stone = fixedItem(entry);
-    const full: Dist<string | null> = stone !== null ? only<string | null>(stone) : itemDist(f.items.entries, f.items.no_item, f.items.residual, ctx.vocabulary.items, stones);
+    const full: Dist<string | null> = stone !== null ? only<string | null>(stone) : itemDist(f.items.entries, f.items.no_item, f.items.residual, ctx.vocabulary.items, stones, floorOf(ctx, f.items.denominator));
     if (full.total === 0n) throw new BeliefError("empty_distribution", "a prior item list has no mass", slot);
     const items = new Map<string | null, Ratio>();
     for (const o of full.options) {
@@ -197,7 +219,7 @@ function slotWork(species: PriorSpecies, ev: SlotEvidence, ctx: Context, slot: n
 
     // The sheet's nature is a hard fact (gap row `open-team-sheet-contents`: the engine sends the nature, not the Stat Points): the named
     // spreads of the other natures go, and the forme's weight carries the share left.
-    const listed = spreadDist(f.spreads.entries, f.spreads.residual);
+    const listed = spreadDist(f.spreads.entries, f.spreads.residual, floorOf(ctx, f.spreads.denominator));
     const natured = sheet === null || sheet.nature === null ? null : natureSpreads(listed, sheet.nature, ctx.vocabulary.natures?.length ?? 1);
     if (natured !== null && natured.dist.total === 0n) continue;
     const spreads = natured === null ? listed : natured.dist;
@@ -489,7 +511,7 @@ export function belief(input: BeliefInput): OpponentBelief {
   }
   const sheets = opponent.sheet;
   if (sheets !== undefined && sheets.length !== mons.length) throw disagree("the engine-sent sheet does not list the previewed team", null);
-  const ctx: Context = { vocabulary, roster: new Map(vocabulary.roster.map((r) => [r.id, r])), items: new Set(vocabulary.items) };
+  const ctx: Context = { vocabulary, roster: new Map(vocabulary.roster.map((r) => [r.id, r])), items: new Set(vocabulary.items), floor: config.support_floor_ppm ?? 0 };
   const hiding = new Set(config.identity_hiding_abilities);
   const speciesById = new Map(prior.species.map((s) => [s.id, s]));
 
