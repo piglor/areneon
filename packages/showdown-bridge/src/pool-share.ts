@@ -18,6 +18,7 @@ import { chmodSync, readFileSync, renameSync, statSync, writeFileSync } from "no
 import { type Json, jcs } from "./canonical-json.ts";
 import { GenerationError, type PoolRequest, type TrainingPool } from "./league-generation.ts";
 import type { PokemonSet } from "./engine.ts";
+import { phased } from "./phase-log.ts";
 import { timed, timedAsync } from "./profile.ts";
 import { syntheticTeamHashes, teamHash } from "./team-class.ts";
 
@@ -89,7 +90,7 @@ export function obtainPool(
   { read, write, vouch }: { read?: { file: string; digest: Promise<string> } | undefined; write?: string | undefined; vouch?: ((digest: string) => void) | undefined },
 ): Promise<{ pool: TrainingPool; digest: string | undefined }> {
   if (read !== undefined) return timedAsync("pool_load", async () => ({ pool: readPoolFile(read.file, config, await read.digest), digest: undefined }));
-  const pool = timed("pool_load", load);
+  const pool = timed("pool_load", () => phased("play", "pool_load", load));
   const digest = write === undefined ? undefined : timed("pool_load", () => writePoolFile(write, pool, config));
   if (digest !== undefined) vouch?.(digest); // right away, before the caller starts its workers
   return Promise.resolve({ pool, digest });

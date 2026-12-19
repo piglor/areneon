@@ -34,9 +34,11 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.backend_ledger import declared_admission_hash, load_backend_ledger, routing_of
 from areneon_ml.loop.driver import LoopError
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError, standing_state
+from areneon_ml.phase_log import phase, started
 
 #: What a build can be refused with: a rule sentence for the caller, never a crash of the server.
 REFUSALS = (OSError, ValueError, RunConfigError, LoopError, NativeStandingError)
+PHASE_PROCESS = "standing"  # the process name of its start-up phase marks (phase_log)
 REQUEST_REFUSALS = (
     KeyError,
     TypeError,
@@ -72,7 +74,8 @@ class RootCache:
         if self._ledger is not None and key == self._key:
             return self._ledger
         self._key, self._ledger = None, None
-        ledger = load_backend_ledger(config, path, pin, text)
+        with phase(PHASE_PROCESS, "root_ledger"):
+            ledger = load_backend_ledger(config, path, pin, text)
         self._key, self._ledger = key, ledger
         return ledger
 
@@ -110,12 +113,15 @@ class StandingBuilder:
     ) -> None:
         """Write the standing for ``generation``; the run's last committed one is the one before."""
         ledger = self._cache.load(self._config, self._ledger_path, self._pin)
-        standing = standing_state(NativeRun(ledger, self._routing), self._run_dir, generation - 1)
-        if threads is not None:
-            standing["threads"] = threads
-        if writers is not None:
-            standing["writers"] = writers
-        layout.write_atomic(state_out, jcs(standing) + b"\n")
+        with phase(PHASE_PROCESS, "build"):
+            standing = standing_state(
+                NativeRun(ledger, self._routing), self._run_dir, generation - 1
+            )
+            if threads is not None:
+                standing["threads"] = threads
+            if writers is not None:
+                standing["writers"] = writers
+            layout.write_atomic(state_out, jcs(standing) + b"\n")
 
 
 def _positive(name: str, value: object) -> int | None:
@@ -174,6 +180,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--serve", action="store_true", help="answer request lines on stdin for the whole run"
     )
     args = parser.parse_args(argv)
+    started(PHASE_PROCESS)
     try:
         builder = StandingBuilder.open(
             args.config, args.engine_data, args.backend_ledger, args.run_dir
