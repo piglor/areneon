@@ -319,7 +319,7 @@ describe("the campaign's team pool (#1607)", () => {
     expect(shard.map((b) => b.difference)).toEqual(Array(6).fill(null));
     const report = (await runCampaign(["ledger", "--fork-commit", fork, "--shards", join(d, "s.jsonl"), "--battles", "6", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--regression", ...native], ROOT)) as { regression: { battles: number; differences: number }[] };
     expect(report.regression[0]?.battles).toBeGreaterThan(100);
-    expect(report.regression[0], "the regression corpus replays with no difference").toMatchObject({ differences: 0 });
+    expect(JSON.stringify(report.regression[0]), "the regression corpus replays with no difference").toContain('"differences":0');
   }, 1_800_000);
 });
 

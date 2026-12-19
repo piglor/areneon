@@ -1,7 +1,7 @@
 //! The active regulation: the one reviewed record that names the live format.
 //!
 //! `config/regulation/active.json` holds the format id the observation gates, the corpora and the tables follow; the
-//! TypeScript bridge, the Python package and `areneon-loop` read the same file, so a regulation switch changes one record
+//! TypeScript bridge, the Python package and the loop crate read the same file, so a regulation switch changes one record
 //! and no source file. The record is embedded at build time; one without a well-formed `format_id` is a typed refusal.
 
 use std::sync::OnceLock;
