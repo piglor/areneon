@@ -1,7 +1,7 @@
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readTeamVocabulary, type TeamLabelSet } from "@areneon/showdown-bridge";
+import { readTeamGeneratorConfig, readTeamVocabulary, supersededRecords, type TeamLabelSet } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it } from "vitest";
 import { checkTeamConfigs, labelProblems, TEAMS_CONFIG_DIR } from "../src/check-labels.ts";
 import { CONFIG_DIR, config, engine, FORMAT, labelSet, table, VOCABULARY_FILE, vocabulary } from "./support.ts";
@@ -133,5 +133,14 @@ describe("the Mega Stones of the committed data (a pin bump that adds a stone fa
     expect(when.kind).toBe("has_item");
     expect(when.items).toEqual(stones);
     expect(config.item_weights.filter((w) => w.weight === 0).map((w) => w.item)).toEqual(stones);
+  });
+
+  it("have weight 0 in every committed generator config of the format, so no stone is a free item", () => {
+    const files = readdirSync(CONFIG_DIR).filter((f) => /^generator(\..+)?\.json$/.test(f) && !supersededRecords().has(join(CONFIG_DIR, f)));
+    expect(files).toContain("generator.json");
+    for (const file of files) {
+      const read = readTeamGeneratorConfig(JSON.parse(readFileSync(join(CONFIG_DIR, file), "utf8")), table);
+      expect([file, read.item_weights.filter((w) => w.weight === 0).map((w) => w.item)]).toEqual([file, stones]);
+    }
   });
 });
