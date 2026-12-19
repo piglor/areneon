@@ -63,7 +63,8 @@ describe("a species that lists a trapping ability (outside the format's roster, 
   const vocabulary = { ...realVocabulary, roster: [...realVocabulary.roster, diglett] };
 
   function setup() {
-    const c = cases().find((x) => x.id === "b00/p1/33");
+    // the first request of b00 from p1 with two active Pokemon on each side (b00/p1/33 held that at the earlier pin)
+    const c = cases().find((x) => x.id.startsWith("b00/p1/") && (x.input.request.active?.length ?? 0) === 2 && x.input.state.opponent.roster.some((m) => m.active_slot !== null));
     if (c === undefined) throw new Error("the case is missing");
     const roster = c.input.state.opponent.roster.map((mon, index) => (index === c.input.state.opponent.roster.findIndex((m) => m.active_slot !== null) ? { ...mon, species: "diglett", base_species: "diglett", temp_species: null, name: null } : mon));
     const opponent = { ...c.input.state.opponent, roster };

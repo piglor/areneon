@@ -35,7 +35,10 @@ export function megasOf(id: string): TeamVocabulary["roster"][number][] {
   return realVocabulary.roster.filter((r) => {
     if (r.required_item === undefined) return false;
     const stem = r.id.replace(/mega[xyz]?$/, "");
-    return stem === id || (!realVocabulary.roster.some((e) => e.id === stem) && id.startsWith(stem));
+    if (stem === id) return true;
+    // a Mega whose id carries a gender letter after the species (meowsticmmega, meowsticfmega) is the species' own
+    if (stem.length === id.length + 1 && stem.startsWith(id)) return true;
+    return !realVocabulary.roster.some((e) => e.id === stem) && id.startsWith(stem);
   });
 }
 

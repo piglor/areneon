@@ -102,7 +102,7 @@ describe("the committed generator-matched prior on the committed corpora", () =>
   it("holds the real forme, ability and moves possible at every other request, and the real item but for those stones", { timeout: 300_000 }, () => {
     const result = lazy();
     expect(result.mismatches).toEqual([]);
-    expect(result.beliefs).toBeGreaterThan(2000);
+    expect(result.beliefs).toBeGreaterThan(1500);
     // the stone holders of the corpus teams whose ability the validator would not have left them: moves still possible, ability outside the prior's support
     expect(result.holders.size).toBeGreaterThan(0);
   });

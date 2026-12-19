@@ -118,7 +118,7 @@ describe("what it refuses to build", () => {
   });
 
   it("a prior for another format than the record's: never used silently (review finding N10)", () => {
-    expect(() => createBeliefWorlds({ ...context, config: { ...config, format_id: "gen9championsvgc2026regmd" } }, files)).toThrow("another format");
+    expect(() => createBeliefWorlds({ ...context, config: { ...config, format_id: "gen9championsvgc2026regmc" } }, files)).toThrow("another format");
   });
 
   it("a prior that was not derived from the committed generator config", () => {
