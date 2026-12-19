@@ -1,13 +1,13 @@
 //! The encoder options (`ml/areneon_ml/model/options.py`, scope `encoder`) and the native refusal predicate.
 //!
 //! The native encoder reads the option-less configuration and the options `candidate_matchup`, `candidate_target`,
-//! `recent_history`, `history_facts` (ADR-033 steps A3b, A3c and A3d) and `candidate_features` with `probe-outcome/1`
+//! `recent_history`, `history_facts` (ADR-033 steps A3b, A3c and A3d), `opponent_sheet` and `candidate_features` with `probe-outcome/1`
 //! (step A6) and with `probe-damage/1` and `/2` (step A5b). Every other option set is refused when the encoder is built, never when
 //! a query is read, with a [`BadConfig`](super::BadConfig) whose message the Python gate states the same
 //! (`scripts/native_encoder_options.py`):
 //!
-//! * ADR-032 section 7's predicate refuses `opponent_sheet` and the `probe-damage-belief/1` feature set for
-//!   `native-wave` runs, and the plan of record refuses `probe-damage/3` (it needs the belief's threats);
+//! * ADR-032 section 7's predicate refuses the `probe-damage-belief/1` feature set for `native-wave` runs, and the
+//!   plan of record refuses `probe-damage/3` (it needs the belief's threats);
 //! * every other option (`exact_volatiles`) changes the layout and its columns arrive in a later slice of step A3: it is refused as not
 //!   ported yet.
 //!
@@ -21,9 +21,6 @@ pub const HASH_LEN: usize = 64;
 /// A feature set hash as the ASCII bytes of its hex digits.
 pub type Hash = [u8; HASH_LEN];
 
-/// The message of an `opponent_sheet` option (ADR-032 section 7).
-pub const SHEET_REFUSED: &str =
-    "encoder option opponent_sheet is refused for native-wave runs (ADR-032 section 7)";
 /// The message of the `probe-damage-belief/1` feature set (ADR-032 section 7).
 pub const BELIEF_REFUSED: &str =
     "feature set probe-damage-belief/1 is refused for native-wave runs (ADR-032 section 7)";
@@ -134,9 +131,6 @@ impl Options {
         if self.exact_volatiles {
             return Some("encoder option exact_volatiles is not ported by the native encoder yet");
         }
-        if self.opponent_sheet.is_some() {
-            return Some(SHEET_REFUSED);
-        }
         None
     }
 }
@@ -222,7 +216,7 @@ mod tests {
                 opponent_sheet: hash_of(HASH),
                 ..d()
             }),
-            Some(SHEET_REFUSED)
+            None
         );
         for id in FeatureSetId::ALL {
             let want = match id {
@@ -273,7 +267,7 @@ mod tests {
             opponent_sheet: hash_of(HASH),
             ..ported
         };
-        assert_eq!(sheet_only.refusal(), Some(SHEET_REFUSED));
+        assert_eq!(sheet_only.refusal(), None);
         let features_first = Options {
             candidate_features: Some(set(FeatureSetId::Damage3)),
             ..sheet_only
@@ -289,6 +283,6 @@ mod tests {
             candidate_features: Some(set(FeatureSetId::Outcome1)),
             ..sheet_only
         };
-        assert_eq!(outcome_then_sheet.refusal(), Some(SHEET_REFUSED));
+        assert_eq!(outcome_then_sheet.refusal(), None);
     }
 }
