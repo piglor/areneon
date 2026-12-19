@@ -51,7 +51,7 @@ fn setup(reference: &Value, format: &str, teams: &[Vec<Value>], with_sheet: bool
         let mut ledgers: Vec<String> = std::fs::read_dir(root().join("config/backends"))
             .unwrap()
             .filter_map(|e| e.unwrap().file_name().into_string().ok())
-            .filter(|n| n.starts_with(&prefix) && n.ends_with(".jsonl"))
+            .filter(|n| n.starts_with(&prefix))
             .collect();
         ledgers.sort();
         let ledger = format!(
