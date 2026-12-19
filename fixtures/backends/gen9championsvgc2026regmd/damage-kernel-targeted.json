@@ -135,7 +135,7 @@
         "species": "furfrou",
         "ability": "furcoat",
         "moves": [
-          "tackle"
+          "protect"
         ]
       },
       "move": "psyshock",
