@@ -45,7 +45,7 @@ import {
 import { referencePoolHash, sortedUnique } from "./dedupe.ts";
 import { REFERENCE_HASHES_FILE, eachLine, endsWithNewline, recordsFile } from "./dataset-io.ts";
 import { approvedRebinds, bindsVocabulary, type DatasetRebind, REBIND_DIR } from "./dataset-rebind.ts";
-import { checkRecord } from "./generate.ts";
+import { checkRecordSets } from "./generate.ts";
 import { cellOf } from "./labeller.ts";
 
 export class DatasetReadError extends Error {
@@ -187,15 +187,15 @@ function readSplit(dir: string, split: ReadSplit, file: string, manifest: TeamDa
       return bad(`${where}: ${(error as Error).message}`);
     }
     if (jcs(value as never) !== line) bad(`${where} is not in canonical (JCS) form`);
+    let team: PokemonSet[];
     try {
-      checkRecord(engine, value as TeamRecord, labelSet);
+      team = checkRecordSets(engine, value as TeamRecord, labelSet);
     } catch (error) {
       return bad(`${where}: ${(error as Error).message}`);
     }
     const record = value as TeamRecord;
     if (record.origin.split !== split || record.origin.dataset_id !== manifest.dataset_id) bad(`${where}: its origin is ${record.origin.dataset_id}/${record.origin.split}`);
     if (record.origin.index !== n) bad(`${where}: its origin index is ${record.origin.index}`);
-    const team = importPaste(engine, record.paste);
     const verdict = validateTeam(engine, format, team);
     if (!verdict.valid) bad(`${where}: the pinned validator refuses the team: ${verdict.problems[0]}`);
     judged.set(record, { formatId: format.formatId, team });
