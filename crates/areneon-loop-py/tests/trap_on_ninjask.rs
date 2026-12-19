@@ -238,3 +238,56 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
         assert!(answers >= 100 && swept >= 1000, "{answers} {swept}");
     });
 }
+
+/// A Mega forme's ability that re-runs on arrival (Trace copies a foe's ability): the own Pokemon then holds another ability than
+/// the request shows, so the scenario is not the real state. The TypeScript check declines (shows what was observed), and the
+/// native probe must too, while a Pokemon whose ability is not changed is judged.
+#[test]
+fn an_own_ability_changed_by_the_scenarios_start_is_declined_as_the_check_declines_it() {
+    use areneon_loop::belief::trapping::OwnMon;
+
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    on_a_worker(move || {
+        let format = read("config/regulation/active.json")["format_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let vocabulary = BeliefVocabulary::read(&read(&format!(
+            "fixtures/showdown/{format}/team-vocabulary.json"
+        )))
+        .unwrap();
+        let dex =
+            Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
+        let probe = NinjaskTrap::new(dex, &vocabulary);
+        let own = |species: &str, name: &str, item: &str, ability: &str| OwnMon {
+            set: serde_json::json!({
+                "name": name, "species": name, "nature": "Serious", "level": 50,
+                "moves": ["Psychic"],
+                "evs": {"hp": 0, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0},
+            }),
+            gender: Some("F".to_owned()),
+            item: item.to_owned(),
+            ability: ability.to_owned(),
+            species: species.to_owned(),
+            fainted: false,
+        };
+        let input = |first: OwnMon| TrapInput {
+            seat: 0,
+            own: vec![first, own("meowsticf", "Meowstic-F", "", "keeneye")],
+            indices: vec![0],
+            observed: vec![TrapLevel::No],
+        };
+        let candidate = TrapCandidate {
+            species: "gengarmega".to_owned(),
+            ability: "shadowtag".to_owned(),
+            item: Some("gengarite".to_owned()),
+        };
+        let traced = input(own("meowsticfmega", "Meowstic-F", "meowsticite", "trace"));
+        assert_eq!(probe.shows(&traced, &candidate), None);
+        // The control: an ability the start leaves alone is judged.
+        let plain = input(own("meowsticf", "Meowstic-F", "", "keeneye"));
+        assert!(probe.shows(&plain, &candidate).is_some());
+    });
+}
