@@ -141,7 +141,7 @@ rust-lint:
 	cargo clippy --locked --all-targets --workspace -- -D warnings
 
 rust-cover:
-	ARENEON_REQUIRE_PYTHON=1 cargo llvm-cov --no-fail-fast --locked --workspace --fail-under-lines 90 --json --summary-only --output-path target/llvm-cov-summary.json
+	ARENEON_REQUIRE_PYTHON=1 cargo llvm-cov --locked --workspace --fail-under-lines 90 --json --summary-only --output-path target/llvm-cov-summary.json
 	python3 scripts/check_rust_coverage.py target/llvm-cov-summary.json --min 90
 
 rust-tail:
