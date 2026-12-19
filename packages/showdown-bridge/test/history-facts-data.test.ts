@@ -120,6 +120,8 @@ describe("a source that no longer has the shape the reader expects is a typed fa
     expect(() => protectBreakers(doctored("breakers", "data/moves.ts", /breaksProtect: true/g, "breaksProtect: false"), table)).toThrow(empty);
     expect(() => stealEatTags(doctored("steal", "data/moves.ts", /'\[move\] (Bug Bite|Pluck)'/g, "'[moved] $1'"))).toThrow(empty);
     expect(() => gemTags(doctored("gem", "sim/pokemon.ts", /`\[move\] \$\{this\.battle\.activeMove!\.name\}`/g, "`[moved] x`"))).toThrow(empty);
+    // a table without the source's abilities has no external source of its own, and that is not a changed shape
+    expect(externalActionSources(DEFAULT_SHOWDOWN_DIR, { ...table, abilities: table.abilities.filter((a) => a.id === "static") })).toEqual([]);
     // the one live extraction of each stays untouched
     expect(gemTags(DEFAULT_SHOWDOWN_DIR)).toEqual(["gem"]);
   });

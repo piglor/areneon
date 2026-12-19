@@ -3,7 +3,7 @@ name: md-recapture
 # Temporary: re-captures the engine-facing artefacts after a Showdown/Ninjask pin bump and uploads the changed files as one
 # artifact, to be reviewed and committed by hand. Removed before the pin-bump pull request is final.
 # Dispatch with `gh workflow run md-recapture.yml --ref <branch>`.
-# Round 4: reducer data (stall moves, history facts), form table, assumed set names.
+# Round 5 (engine API: resolveFaints; external action sources): reducer data (stall moves, history facts), form table, assumed set names.
 run-name: md recapture @ ${{ github.ref_name }}
 
 on:
@@ -23,7 +23,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          submodules: true
+          submodules: false
           fetch-depth: 0
           persist-credentials: false
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
@@ -31,6 +31,7 @@ jobs:
         with:
           node-version-file: .nvmrc
       - uses: ./.github/actions/pnpm-install
+      - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
       - name: the ordered capture and export scripts (each logged, none stops the run)

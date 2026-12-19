@@ -162,7 +162,7 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
       if (mon.species.id !== shown) return null;
     }
     for (const mon of down) mon.faint();
-    if (down.length > 0) battle.faintMessages();
+    if (down.length > 0) battle.resolveFaints();
     if (battle.ended) return null;
     battle.endTurn();
     const made = side.activeRequest as { active?: { trapped?: boolean; maybeTrapped?: boolean }[] } | null | undefined;

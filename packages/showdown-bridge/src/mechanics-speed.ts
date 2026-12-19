@@ -87,7 +87,7 @@ export interface ProbeBattle {
   actions: { runMegaEvo(pokemon: Mon): boolean };
   initEffectState(state: { id: string; target: Mon }): unknown;
   dex: { items: { get(name: string): { id: string } }; moves: { get(id: string): { exists: boolean } }; conditions: { get(id: string): Condition } };
-  faintMessages(): unknown;
+  resolveFaints(): unknown;
   getRandomTarget(...args: unknown[]): unknown;
   getActionSpeed(action: Queued): void;
   comparePriority(a: Queued, b: Queued): number;
@@ -113,7 +113,7 @@ export function retireCopies(battle: ProbeBattle, query: DeclaredQuery): void {
   for (const [index, combatants] of query.sides.entries()) {
     if (combatants.length === 1) (battle.sides[index]?.pokemon[1] as Mon).faint();
   }
-  battle.faintMessages();
+  battle.resolveFaints();
 }
 
 /**

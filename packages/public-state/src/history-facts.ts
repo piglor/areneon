@@ -27,7 +27,7 @@
 //   use until it reaches `counter_max`. A Baton Pass hands it over unless the volatile copy table says it is not copied.
 // - `times_attacked` is `timesAttacked`: one per `-damage` (no `[from]`) that a move
 //   action dealt to another Pokemon than its user (a hit a Substitute takes is no number damage, so it counts none). A `-transform` copies the target's count. The champions mod's
-//   `clearVolatile` resets it when the Pokemon switches out and when it faints (`Battle.faintMessages`), but a move adds the hits it dealt after its own `faintMessages`
+//   `clearVolatile` resets it when the Pokemon switches out and when it faints (`Battle.resolveFaints`), but a move adds the hits it dealt after its own `resolveFaints`
 //   (`spreadMoveHit`): a Pokemon that faints from a move's hit keeps that action's hits, one that faints from anything else keeps none, and nothing resets it again
 //   when it is revived (Revival Blessing sets no `timesAttacked`), so the revived Pokemon returns with it (to its slot at once, or at its next switch-in from the bench).
 // - `hurt_this_turn` is `hurtThisTurn !== null`: a `-damage` that went through `Battle.damage` (a direct damage
@@ -189,7 +189,7 @@ interface Occupant {
   stall_count: number;
   stall_turn: number;
   times_attacked: number;
-  /** The action that dealt the latest hit and the count before it: what a faint in that same action leaves (`Battle.faintMessages` runs before the move adds its hits). */
+  /** The action that dealt the latest hit and the count before it: what a faint in that same action leaves (`Battle.resolveFaints` runs before the move adds its hits). */
   hit_action: Action | null;
   hit_base: number;
   hurt: boolean;
@@ -658,7 +658,7 @@ export class HistoryFactsReader {
     const fainted = side.active.get(ref.letter) ?? null;
     side.active.set(ref.letter, null);
     side.total_fainted += 1;
-    // The reset of `Battle.faintMessages` comes before the hits of the move that is being read, which land after it.
+    // The reset of `Battle.resolveFaints` comes before the hits of the move that is being read, which land after it.
     const entry = side.roster.get(ref.name);
     if (entry !== undefined && fainted !== null && !fainted.unknown) entry.attacked = this.#action !== null && fainted.hit_action === this.#action ? fainted.times_attacked - fainted.hit_base : 0;
   }

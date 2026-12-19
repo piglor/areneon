@@ -9,7 +9,7 @@
 // `BattleRecord`, omniscient log, hidden verdict or seed: its input type has none of them (a type test).
 //
 // Every state item is classified by the reviewed record (`WorldWriters`, `world-state.ts`). Part 1 writes the
-// E items through the engine's own methods: HP (`sethp`), fainted Pokemon (`faint`, `faintMessages`), major
+// E items through the engine's own methods: HP (`sethp`), fainted Pokemon (`faint`, `resolveFaints`), major
 // status (`setStatus`), stat stages, Mega Evolution (`runMegaEvo`), a forme change (`formeChange`), own PP
 // (`deductPP`), weather, terrain, field conditions and side conditions with their layers. Part 2 adds the W
 // writers fed by the world facts (Toxic stage, bench status, `activeTurns`, the Protect counter, the last move
@@ -467,7 +467,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       if (foe.mon.fainted) down.push(foeSide.pokemon[index] as WMon);
     });
     for (const mon of down) mon.faint();
-    if (down.length > 0) battle.faintMessages();
+    if (down.length > 0) battle.resolveFaints();
     need(!battle.ended, "start_failed", "the world ended the battle");
     need(down.every((mon) => mon.fainted), "engine_refused", "the engine did not faint a Pokemon");
     // The engine puts a fainted Pokemon back to its set's species (a busted Disguise); the real one keeps the forme it fainted in, which the player's request shows.
