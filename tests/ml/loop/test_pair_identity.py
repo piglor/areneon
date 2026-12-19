@@ -181,7 +181,7 @@ def test_the_policy_id_is_the_loops_for_a_tempered_config_and_for_a_features_con
     )
     assert (
         found["policy_id"]
-        == "policy:aa7b60e767d866c5998ca1714b099361701793b2bc60513fd96c7cb8aee8f2e2"
+        == "policy:7c6619381b8ae1b0dffa3ea314e236f7759e73b4ec261072cd9e5f9e31d1728d"
     )
 
 

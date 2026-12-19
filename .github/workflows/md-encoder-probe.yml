@@ -53,6 +53,30 @@ jobs:
         with:
           name: md-encoder-probe
           path: ${{ runner.temp }}/changed.tgz
+      - name: unknown history states
+        shell: bash
+        run: |
+          cat > "$RUNNER_TEMP/unk.py" <<'PY'
+          import json
+          from tests.ml.model.test_history_facts import RANDOM, ENCODE, STATE, observation, candidates_for, request_points, UNKNOWN
+          for path in RANDOM[:8]:
+              d = json.loads(path.read_text())
+              for player in ("p1", "p2"):
+                  log = d["channels"][player]["lines"]
+                  first = True
+                  for i, body in request_points(log):
+                      kind = "preview" if body.get("teamPreview") else "battle"
+                      q = {"observation": observation(player, log[: i + 1], d["teams"][player], kind), "candidates": candidates_for(body)[:2]}
+                      enc = ENCODE.encode(q)
+                      st = enc.mon_cat[:, STATE].tolist()
+                      if UNKNOWN in st and first:
+                          first = False
+                          print("UNKNOWN", path.name, player, "line", i, "states", st)
+                          print("  abilities of own team:", [m["ability"] for m in d["teams"][player]])
+                          print("  abilities of other team:", [m["ability"] for m in d["teams"]["p2" if player == "p1" else "p1"]])
+                          print("  illusion/replace lines:", [l[:90] for l in log[: i + 1] if "|replace|" in l or "Illusion" in l][:4])
+          PY
+          PYTHONPATH=. uv run python "$RUNNER_TEMP/unk.py" 2>&1 | grep -v Warn | head -40
       - name: pins
         shell: bash
         run: |
