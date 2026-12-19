@@ -28,12 +28,13 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "../src/fixtures.ts";
 import { datasetValidationPool } from "../src/progress-pool.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = new URL("../../..", import.meta.url).pathname;
 const OWN = join(DATASETS_DIR(FORMAT), "fixtures-v1");
 const scratch = mkdtempSync(join(tmpdir(), "progress-eval-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 const raw = { ...tiny, generation: { ...(tiny.generation as object), max_turns: 100 }, team_dataset: { path: OWN, dataset_hash: verifiedDatasetHash(engine, OWN, FORMAT) } };
 const config = readTrainingRunConfig(raw);
 

@@ -16,9 +16,10 @@ import { resetProfile } from "../src/profile.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { writeCheckpoint } from "./checkpoint-store.ts";
 import { populationConfig } from "./population-support.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const DATA = join(GOLDEN_DIR, "engine-data.json");
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 
 let dir: string;
 let PREVIEW = "";

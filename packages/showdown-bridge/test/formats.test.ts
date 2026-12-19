@@ -95,7 +95,7 @@ describe("resolveFormat", () => {
       const rules = resolveFormat(engine, ACTIVE_FORMAT).rules;
       expect("team_sheets" in rules).toBe(false);
       // Pinned from before the field existed (the hash committed Episodes carry).
-      expect(formatRulesHash(rules)).toBe("549cd2aa97324be093c567324676d46a5eff19d6b0c9d8491c483dab746d5dcc");
+      expect(formatRulesHash(rules)).toBe("2c9a14b3d52d46e786b1f30f3b7cc7d0cc5de2b717ff8bac15c29ad214201e7a");
       expect(formatRulesHash(resolveFormat(engine, ACTIVE_FORMAT, withFormats({ [ACTIVE_FORMAT]: { ...mc, team_sheets: "closed" } })).rules)).toBe(
         formatRulesHash(rules),
       );

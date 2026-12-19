@@ -137,7 +137,7 @@ describe("refusals", () => {
     expect(refused(d)).toMatch(/pinned validator refuses/);
   });
   it("a split with the wrong number of teams", () => {
-    expect(refused(copy((d) => putLines(d, "dev", lines(d, "dev").slice(0, -1))))).toMatch(/holds 119 teams/);
+    expect(refused(copy((d) => putLines(d, "dev", lines(d, "dev").slice(0, -1))))).toMatch(/holds 126 teams/);
   });
   it("a split whose strata do not hold their quotas", () => {
     // Replace a dev record by a validation record of another stratum.

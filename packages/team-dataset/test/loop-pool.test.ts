@@ -27,6 +27,7 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import * as reader from "../src/dataset-reader.ts";
 import { datasetPoolDetail, datasetPoolSource, datasetTeamPool, readPoolDetail } from "../src/loop-pool.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
@@ -34,7 +35,7 @@ const inputs = loadFixtureInputs(engine, FORMAT);
 const scratch = mkdtempSync(join(tmpdir(), "loop-pool-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 const format = resolveFormat(engine, FORMAT);
 /** The hash of the team a battle starts with: the paste's sets as the validator normalises them. */
 const playedHash = (paste: string): string => {

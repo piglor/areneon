@@ -264,7 +264,7 @@ describe.skipIf(binary === undefined)("DuckdbWriter with the real tool", () => {
     expect(real.snapshot.logical_snapshot_hash).toBe(standIn.snapshot.logical_snapshot_hash);
     expect(real.snapshot.shards.map((x) => x.logical_hash)).toEqual(standIn.snapshot.shards.map((x) => x.logical_hash));
     expect(real.snapshot.shards.map((x) => x.file_sha256)).not.toEqual(standIn.snapshot.shards.map((x) => x.file_sha256));
-    expect(await verifySnapshot({ snapshotFile: real.snapshotFile, shardsDir: join(scratch, "real-out"), datasetDir: DATASET_DIR, labelSet, shardRows: 50 })).toEqual({ dev: 120, validation: 120 });
+    expect(await verifySnapshot({ snapshotFile: real.snapshotFile, shardsDir: join(scratch, "real-out"), datasetDir: DATASET_DIR, labelSet, shardRows: 50 })).toEqual({ dev: 127, validation: 127 });
   });
 
   it("reports an error for a rows file DuckDB cannot read", () => {

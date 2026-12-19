@@ -20,7 +20,6 @@ from areneon_ml.progress.records import (
     read_progress_record,
     record_hash,
 )
-from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.progress.support import SAMPLES, sample
@@ -353,6 +352,7 @@ def test_an_open_match_uses_the_open_manifest_of_game_manifests() -> None:
     record = read_progress_record(raw)
     closed, twin = record["matches"]
     assert game_manifest(record, closed) == record["version_manifest"]
-    assert game_manifest(record, twin)["format_id"] == ACTIVE_OPEN_FORMAT
+    # the sample is read as it is: its own frozen open format, not the active one
+    assert game_manifest(record, twin)["format_id"] == "gen9championsvgc2026regmcbo3"
     assert is_open(twin)
     assert not is_open(closed)

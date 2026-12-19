@@ -12,6 +12,7 @@ from areneon_contracts.backend_admission import admission_hash, backend_admissio
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import LoopError
+from areneon_ml.regulation import active_format_sample
 
 from tests.contracts.test_backend_admission_scale import big_ledger
 
@@ -68,7 +69,9 @@ def write(tmp_path: Path, led: dict[str, Any]) -> Path:
 
 def test_a_run_without_a_backend_has_no_routing() -> None:
     plain = read_run_config(
-        json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+        active_format_sample(
+            json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+        )
     )
     assert routing_of(plain) is None
 
@@ -147,7 +150,9 @@ def test_a_ledger_pin_other_than_the_runs_is_refused(tmp_path: Path) -> None:
 
 def test_a_run_without_a_backend_has_no_ledger_to_load(tmp_path: Path) -> None:
     plain = read_run_config(
-        json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+        active_format_sample(
+            json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+        )
     )
     with pytest.raises(LoopError, match="declares no native battle backend"):
         load_backend_ledger(plain, write(tmp_path, ledger()), PIN)

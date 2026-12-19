@@ -165,7 +165,8 @@ export interface WeightInputs {
   /** One team per entry: the members' items, abilities and moves (names or ids). */
   teams: TeamMember[][];
   dataset: { id: string; file_sha256: string };
-  usage: { file: string; table: UsageWeightTable };
+  /** Absent when the format has no usage table yet: the report then holds no usage-derived field. */
+  usage?: { file: string; table: UsageWeightTable };
   team_size: number;
 }
 
@@ -178,8 +179,8 @@ export interface PairSummary {
   /** The most frequent pairs in the dataset. */
   top: { a: string; b: string; teams: number }[];
   /** Pairs of damage-relevant entities whose independence estimate of sharing a team reaches 10^-4 (ADR-028 section 5), and all such pairs. */
-  independent_ge_1e4: number;
-  independent_pairs: number;
+  independent_ge_1e4?: number;
+  independent_pairs?: number;
 }
 
 export interface WeightsReport {
@@ -189,12 +190,13 @@ export interface WeightsReport {
   showdown_commit: string;
   format_id: string;
   dataset: { id: string; file_sha256: string; teams: number; moves_per_set: number; unknown_ids: number };
-  usage: { file: string; usage_table_hash: string; month: string; cutoff: number };
+  /** Present only with a usage table; so are the usage fields below. */
+  usage?: { file: string; usage_table_hash: string; month: string; cutoff: number };
   /** Damage-relevant entities and their damage handler names. */
   damage: { key: string; handlers: string[] }[];
   /** For every damage-relevant entity: dataset teams holding it and its usage share of team slots (ppm). */
-  weights: { key: string; teams: number; usage_slot_ppm: number; usage_team_ppm: number }[];
-  coverage: { teams: Curve; handler_names: Curve; usage_independence: Curve };
+  weights: { key: string; teams: number; usage_slot_ppm?: number; usage_team_ppm?: number }[];
+  coverage: { teams: Curve; handler_names: Curve; usage_independence?: Curve };
   pairs: PairSummary;
 }
 
@@ -212,8 +214,9 @@ export function weightsReport(inv: MechanicsInventory, input: WeightInputs): Wei
   const teamCount = new Map<string, number>();
   for (const unit of units) for (const key of unit) teamCount.set(key, (teamCount.get(key) ?? 0) + 1);
 
-  const slots = usageSlots(inv, index, input.usage.table, moves_per_set);
-  const presence = new Map(damage.map((key) => [key, teamPresence(slots.get(key) ?? 0, input.team_size)]));
+  const usage = input.usage;
+  const slots = usage === undefined ? undefined : usageSlots(inv, index, usage.table, moves_per_set);
+  const presence = slots === undefined ? undefined : new Map(damage.map((key) => [key, teamPresence(slots.get(key) ?? 0, input.team_size)]));
 
   // Pairs among damage-relevant moves, abilities and items.
   const plain = damage.filter((key) => !key.startsWith("condition:"));
@@ -223,13 +226,12 @@ export function weightsReport(inv: MechanicsInventory, input: WeightInputs): Wei
     for (const [i, a] of own.entries()) for (const b of own.slice(i + 1)) together.set(`${a} ${b}`, (together.get(`${a} ${b}`) ?? 0) + 1);
   }
   let independent = 0;
-  for (const [i, a] of plain.entries()) for (const b of plain.slice(i + 1)) independent += Math.floor(((presence.get(a) as number) * (presence.get(b) as number)) / PPM) >= PAIR_THRESHOLD_PPM ? 1 : 0;
+  if (presence !== undefined) for (const [i, a] of plain.entries()) for (const b of plain.slice(i + 1)) independent += Math.floor(((presence.get(a) as number) * (presence.get(b) as number)) / PPM) >= PAIR_THRESHOLD_PPM ? 1 : 0;
   const top = [...together]
     .sort((x, y) => y[1] - x[1] || cmp(x[0], y[0]))
     .slice(0, TOP_PAIRS)
     .map(([pair, teams]) => ({ a: pair.slice(0, pair.indexOf(" ")), b: pair.slice(pair.indexOf(" ") + 1), teams }));
 
-  const table = input.usage.table;
   return {
     schema_version: 1,
     weights_format: WEIGHTS_FORMAT,
@@ -237,15 +239,15 @@ export function weightsReport(inv: MechanicsInventory, input: WeightInputs): Wei
     showdown_commit: inv.showdown_commit,
     format_id: inv.format_id,
     dataset: { id: input.dataset.id, file_sha256: input.dataset.file_sha256, teams: input.teams.length, moves_per_set, unknown_ids: held.reduce((n, h) => n + h.unknown, 0) },
-    usage: { file: input.usage.file, usage_table_hash: usageTableHash(table), month: table.month, cutoff: table.cutoff },
+    ...(usage === undefined ? {} : { usage: { file: usage.file, usage_table_hash: usageTableHash(usage.table), month: usage.table.month, cutoff: usage.table.cutoff } }),
     damage: damage.map((key) => ({ key, handlers: index.damage.get(key) as string[] })),
-    weights: damage.map((key) => ({ key, teams: teamCount.get(key) ?? 0, usage_slot_ppm: slots.get(key) ?? 0, usage_team_ppm: presence.get(key) as number })),
+    weights: damage.map((key) => ({ key, teams: teamCount.get(key) ?? 0, ...(slots === undefined || presence === undefined ? {} : { usage_slot_ppm: slots.get(key) ?? 0, usage_team_ppm: presence.get(key) as number }) })),
     coverage: {
       teams: curve(units),
       handler_names: curve(units.map((unit) => unit.flatMap((key) => index.damage.get(key) as string[]))),
-      usage_independence: independenceCurve(damage.map((key) => ({ key, p_ppm: presence.get(key) as number }))),
+      ...(presence === undefined ? {} : { usage_independence: independenceCurve(damage.map((key) => ({ key, p_ppm: presence.get(key) as number }))) }),
     },
-    pairs: { entities: plain.length, teams: input.teams.length, pairs_seen: together.size, top, independent_ge_1e4: independent, independent_pairs: (plain.length * (plain.length - 1)) / 2 },
+    pairs: { entities: plain.length, teams: input.teams.length, pairs_seen: together.size, top, ...(presence === undefined ? {} : { independent_ge_1e4: independent, independent_pairs: (plain.length * (plain.length - 1)) / 2 }) },
   };
 }
 

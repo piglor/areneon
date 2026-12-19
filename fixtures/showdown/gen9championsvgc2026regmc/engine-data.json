@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "format_id": "gen9championsvgc2026regmc",
   "mod": "champions",
   "types": [
@@ -483,7 +483,6 @@
   "move_targets": [
     "adjacentAlly",
     "adjacentAllyOrSelf",
-    "adjacentFoe",
     "all",
     "allAdjacent",
     "allAdjacentFoes",
@@ -2316,28 +2315,6 @@
       ]
     },
     {
-      "id": "cobalion",
-      "name": "Cobalion",
-      "num": 638,
-      "base_species": "cobalion",
-      "types": [
-        "steel",
-        "fighting"
-      ],
-      "base_stats": {
-        "hp": 91,
-        "atk": 90,
-        "def": 129,
-        "spa": 90,
-        "spd": 72,
-        "spe": 108
-      },
-      "weight_hg": 2500,
-      "abilities": [
-        "justified"
-      ]
-    },
-    {
       "id": "cofagrigus",
       "name": "Cofagrigus",
       "num": 563,
@@ -2518,27 +2495,6 @@
       ]
     },
     {
-      "id": "cryogonal",
-      "name": "Cryogonal",
-      "num": 615,
-      "base_species": "cryogonal",
-      "types": [
-        "ice"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 50,
-        "def": 50,
-        "spa": 95,
-        "spd": 135,
-        "spe": 105
-      },
-      "weight_hg": 1480,
-      "abilities": [
-        "levitate"
-      ]
-    },
-    {
       "id": "decidueye",
       "name": "Decidueye",
       "num": 724,
@@ -2697,29 +2653,6 @@
       "abilities": [
         "limber",
         "imposter"
-      ]
-    },
-    {
-      "id": "dondozo",
-      "name": "Dondozo",
-      "num": 977,
-      "base_species": "dondozo",
-      "types": [
-        "water"
-      ],
-      "base_stats": {
-        "hp": 150,
-        "atk": 100,
-        "def": 115,
-        "spa": 65,
-        "spd": 65,
-        "spe": 35
-      },
-      "weight_hg": 2200,
-      "abilities": [
-        "unaware",
-        "oblivious",
-        "waterveil"
       ]
     },
     {
@@ -3285,30 +3218,6 @@
       ]
     },
     {
-      "id": "flamigo",
-      "name": "Flamigo",
-      "num": 973,
-      "base_species": "flamigo",
-      "types": [
-        "flying",
-        "fighting"
-      ],
-      "base_stats": {
-        "hp": 82,
-        "atk": 115,
-        "def": 74,
-        "spa": 75,
-        "spd": 64,
-        "spe": 90
-      },
-      "weight_hg": 370,
-      "abilities": [
-        "scrappy",
-        "tangledfeet",
-        "costar"
-      ]
-    },
-    {
       "id": "flapple",
       "name": "Flapple",
       "num": 841,
@@ -3439,28 +3348,6 @@
       "abilities": [
         "flowerveil",
         "symbiosis"
-      ]
-    },
-    {
-      "id": "flygon",
-      "name": "Flygon",
-      "num": 330,
-      "base_species": "flygon",
-      "types": [
-        "ground",
-        "dragon"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 100,
-        "def": 80,
-        "spa": 80,
-        "spd": 80,
-        "spe": 100
-      },
-      "weight_hg": 820,
-      "abilities": [
-        "levitate"
       ]
     },
     {
@@ -4213,30 +4100,6 @@
       ]
     },
     {
-      "id": "grafaiai",
-      "name": "Grafaiai",
-      "num": 945,
-      "base_species": "grafaiai",
-      "types": [
-        "poison",
-        "normal"
-      ],
-      "base_stats": {
-        "hp": 63,
-        "atk": 95,
-        "def": 65,
-        "spa": 80,
-        "spd": 72,
-        "spe": 110
-      },
-      "weight_hg": 272,
-      "abilities": [
-        "unburden",
-        "poisontouch",
-        "prankster"
-      ]
-    },
-    {
       "id": "grapploct",
       "name": "Grapploct",
       "num": 853,
@@ -4279,28 +4142,6 @@
       "abilities": [
         "torrent",
         "protean",
-        "battlebond"
-      ]
-    },
-    {
-      "id": "greninjabond",
-      "name": "Greninja-Bond",
-      "num": 658,
-      "base_species": "greninja",
-      "types": [
-        "water",
-        "dark"
-      ],
-      "base_stats": {
-        "hp": 72,
-        "atk": 95,
-        "def": 67,
-        "spa": 103,
-        "spd": 71,
-        "spe": 122
-      },
-      "weight_hg": 400,
-      "abilities": [
         "battlebond"
       ]
     },
@@ -4348,29 +4189,6 @@
         "prankster",
         "frisk",
         "pickpocket"
-      ]
-    },
-    {
-      "id": "grumpig",
-      "name": "Grumpig",
-      "num": 326,
-      "base_species": "grumpig",
-      "types": [
-        "psychic"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 45,
-        "def": 65,
-        "spa": 90,
-        "spd": 110,
-        "spe": 80
-      },
-      "weight_hg": 715,
-      "abilities": [
-        "thickfat",
-        "owntempo",
-        "gluttony"
       ]
     },
     {
@@ -4486,51 +4304,6 @@
       "weight_hg": 250,
       "abilities": [
         "noguard"
-      ]
-    },
-    {
-      "id": "heatran",
-      "name": "Heatran",
-      "num": 485,
-      "base_species": "heatran",
-      "types": [
-        "fire",
-        "steel"
-      ],
-      "base_stats": {
-        "hp": 91,
-        "atk": 90,
-        "def": 106,
-        "spa": 130,
-        "spd": 106,
-        "spe": 77
-      },
-      "weight_hg": 4300,
-      "abilities": [
-        "flashfire",
-        "flamebody"
-      ]
-    },
-    {
-      "id": "heatranmega",
-      "name": "Heatran-Mega",
-      "num": 485,
-      "base_species": "heatran",
-      "types": [
-        "fire",
-        "steel"
-      ],
-      "base_stats": {
-        "hp": 91,
-        "atk": 120,
-        "def": 106,
-        "spa": 175,
-        "spd": 141,
-        "spe": 67
-      },
-      "weight_hg": 5700,
-      "abilities": [
-        "watercompaction"
       ]
     },
     {
@@ -4922,28 +4695,6 @@
       ]
     },
     {
-      "id": "kecleon",
-      "name": "Kecleon",
-      "num": 352,
-      "base_species": "kecleon",
-      "types": [
-        "normal"
-      ],
-      "base_stats": {
-        "hp": 60,
-        "atk": 90,
-        "def": 70,
-        "spa": 60,
-        "spd": 120,
-        "spe": 40
-      },
-      "weight_hg": 220,
-      "abilities": [
-        "colorchange",
-        "protean"
-      ]
-    },
-    {
       "id": "kingambit",
       "name": "Kingambit",
       "num": 983,
@@ -5060,94 +4811,6 @@
         "intimidate",
         "moxie",
         "angerpoint"
-      ]
-    },
-    {
-      "id": "latias",
-      "name": "Latias",
-      "num": 380,
-      "base_species": "latias",
-      "types": [
-        "dragon",
-        "psychic"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 80,
-        "def": 90,
-        "spa": 110,
-        "spd": 130,
-        "spe": 110
-      },
-      "weight_hg": 400,
-      "abilities": [
-        "levitate"
-      ]
-    },
-    {
-      "id": "latiasmega",
-      "name": "Latias-Mega",
-      "num": 380,
-      "base_species": "latias",
-      "types": [
-        "dragon",
-        "psychic"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 100,
-        "def": 120,
-        "spa": 140,
-        "spd": 150,
-        "spe": 110
-      },
-      "weight_hg": 520,
-      "abilities": [
-        "levitate"
-      ]
-    },
-    {
-      "id": "latios",
-      "name": "Latios",
-      "num": 381,
-      "base_species": "latios",
-      "types": [
-        "dragon",
-        "psychic"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 90,
-        "def": 80,
-        "spa": 130,
-        "spd": 110,
-        "spe": 110
-      },
-      "weight_hg": 600,
-      "abilities": [
-        "levitate"
-      ]
-    },
-    {
-      "id": "latiosmega",
-      "name": "Latios-Mega",
-      "num": 381,
-      "base_species": "latios",
-      "types": [
-        "dragon",
-        "psychic"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 130,
-        "def": 100,
-        "spa": 160,
-        "spd": 120,
-        "spe": 110
-      },
-      "weight_hg": 700,
-      "abilities": [
-        "levitate"
       ]
     },
     {
@@ -6843,29 +6506,6 @@
       ]
     },
     {
-      "id": "porygonz",
-      "name": "Porygon-Z",
-      "num": 474,
-      "base_species": "porygonz",
-      "types": [
-        "normal"
-      ],
-      "base_stats": {
-        "hp": 85,
-        "atk": 80,
-        "def": 70,
-        "spa": 135,
-        "spd": 75,
-        "spe": 90
-      },
-      "weight_hg": 340,
-      "abilities": [
-        "adaptability",
-        "download",
-        "analytic"
-      ]
-    },
-    {
       "id": "primarina",
       "name": "Primarina",
       "num": 730,
@@ -7087,135 +6727,6 @@
       "abilities": [
         "moldbreaker",
         "sheerforce"
-      ]
-    },
-    {
-      "id": "regice",
-      "name": "Regice",
-      "num": 378,
-      "base_species": "regice",
-      "types": [
-        "ice"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 50,
-        "def": 100,
-        "spa": 100,
-        "spd": 200,
-        "spe": 50
-      },
-      "weight_hg": 1750,
-      "abilities": [
-        "clearbody",
-        "icebody"
-      ]
-    },
-    {
-      "id": "regidrago",
-      "name": "Regidrago",
-      "num": 895,
-      "base_species": "regidrago",
-      "types": [
-        "dragon"
-      ],
-      "base_stats": {
-        "hp": 200,
-        "atk": 100,
-        "def": 50,
-        "spa": 100,
-        "spd": 50,
-        "spe": 80
-      },
-      "weight_hg": 2000,
-      "abilities": [
-        "dragonsmaw"
-      ]
-    },
-    {
-      "id": "regieleki",
-      "name": "Regieleki",
-      "num": 894,
-      "base_species": "regieleki",
-      "types": [
-        "electric"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 100,
-        "def": 50,
-        "spa": 100,
-        "spd": 50,
-        "spe": 200
-      },
-      "weight_hg": 1450,
-      "abilities": [
-        "transistor"
-      ]
-    },
-    {
-      "id": "regigigas",
-      "name": "Regigigas",
-      "num": 486,
-      "base_species": "regigigas",
-      "types": [
-        "normal"
-      ],
-      "base_stats": {
-        "hp": 110,
-        "atk": 160,
-        "def": 110,
-        "spa": 80,
-        "spd": 110,
-        "spe": 100
-      },
-      "weight_hg": 4200,
-      "abilities": [
-        "slowstart"
-      ]
-    },
-    {
-      "id": "regirock",
-      "name": "Regirock",
-      "num": 377,
-      "base_species": "regirock",
-      "types": [
-        "rock"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 100,
-        "def": 200,
-        "spa": 50,
-        "spd": 100,
-        "spe": 50
-      },
-      "weight_hg": 2300,
-      "abilities": [
-        "clearbody",
-        "sturdy"
-      ]
-    },
-    {
-      "id": "registeel",
-      "name": "Registeel",
-      "num": 379,
-      "base_species": "registeel",
-      "types": [
-        "steel"
-      ],
-      "base_stats": {
-        "hp": 80,
-        "atk": 75,
-        "def": 150,
-        "spa": 75,
-        "spd": 150,
-        "spe": 50
-      },
-      "weight_hg": 2050,
-      "abilities": [
-        "clearbody",
-        "lightmetal"
       ]
     },
     {
@@ -7895,28 +7406,6 @@
       "abilities": [
         "overgrow",
         "contrary"
-      ]
-    },
-    {
-      "id": "seviper",
-      "name": "Seviper",
-      "num": 336,
-      "base_species": "seviper",
-      "types": [
-        "poison"
-      ],
-      "base_stats": {
-        "hp": 73,
-        "atk": 100,
-        "def": 60,
-        "spa": 100,
-        "spd": 60,
-        "spe": 65
-      },
-      "weight_hg": 525,
-      "abilities": [
-        "shedskin",
-        "infiltrator"
       ]
     },
     {
@@ -8770,141 +8259,6 @@
       ]
     },
     {
-      "id": "tatsugiri",
-      "name": "Tatsugiri",
-      "num": 978,
-      "base_species": "tatsugiri",
-      "types": [
-        "dragon",
-        "water"
-      ],
-      "base_stats": {
-        "hp": 68,
-        "atk": 50,
-        "def": 60,
-        "spa": 120,
-        "spd": 95,
-        "spe": 82
-      },
-      "weight_hg": 80,
-      "abilities": [
-        "commander",
-        "stormdrain"
-      ]
-    },
-    {
-      "id": "tatsugiricurlymega",
-      "name": "Tatsugiri-Curly-Mega",
-      "num": 978,
-      "base_species": "tatsugiri",
-      "types": [
-        "dragon",
-        "water"
-      ],
-      "base_stats": {
-        "hp": 68,
-        "atk": 65,
-        "def": 90,
-        "spa": 135,
-        "spd": 125,
-        "spe": 92
-      },
-      "weight_hg": 240,
-      "abilities": [
-        "specialorder"
-      ]
-    },
-    {
-      "id": "tatsugiridroopy",
-      "name": "Tatsugiri-Droopy",
-      "num": 978,
-      "base_species": "tatsugiri",
-      "types": [
-        "dragon",
-        "water"
-      ],
-      "base_stats": {
-        "hp": 68,
-        "atk": 50,
-        "def": 60,
-        "spa": 120,
-        "spd": 95,
-        "spe": 82
-      },
-      "weight_hg": 80,
-      "abilities": [
-        "commander",
-        "stormdrain"
-      ]
-    },
-    {
-      "id": "tatsugiridroopymega",
-      "name": "Tatsugiri-Droopy-Mega",
-      "num": 978,
-      "base_species": "tatsugiri",
-      "types": [
-        "dragon",
-        "water"
-      ],
-      "base_stats": {
-        "hp": 68,
-        "atk": 65,
-        "def": 90,
-        "spa": 135,
-        "spd": 125,
-        "spe": 92
-      },
-      "weight_hg": 240,
-      "abilities": [
-        "specialorder"
-      ]
-    },
-    {
-      "id": "tatsugiristretchy",
-      "name": "Tatsugiri-Stretchy",
-      "num": 978,
-      "base_species": "tatsugiri",
-      "types": [
-        "dragon",
-        "water"
-      ],
-      "base_stats": {
-        "hp": 68,
-        "atk": 50,
-        "def": 60,
-        "spa": 120,
-        "spd": 95,
-        "spe": 82
-      },
-      "weight_hg": 80,
-      "abilities": [
-        "commander",
-        "stormdrain"
-      ]
-    },
-    {
-      "id": "tatsugiristretchymega",
-      "name": "Tatsugiri-Stretchy-Mega",
-      "num": 978,
-      "base_species": "tatsugiri",
-      "types": [
-        "dragon",
-        "water"
-      ],
-      "base_stats": {
-        "hp": 68,
-        "atk": 65,
-        "def": 90,
-        "spa": 135,
-        "spd": 125,
-        "spe": 92
-      },
-      "weight_hg": 240,
-      "abilities": [
-        "specialorder"
-      ]
-    },
-    {
       "id": "tauros",
       "name": "Tauros",
       "num": 128,
@@ -9038,28 +8392,6 @@
       "weight_hg": 160,
       "abilities": [
         "terashell"
-      ]
-    },
-    {
-      "id": "terrakion",
-      "name": "Terrakion",
-      "num": 639,
-      "base_species": "terrakion",
-      "types": [
-        "rock",
-        "fighting"
-      ],
-      "base_stats": {
-        "hp": 91,
-        "atk": 129,
-        "def": 90,
-        "spa": 72,
-        "spd": 90,
-        "spe": 108
-      },
-      "weight_hg": 2600,
-      "abilities": [
-        "justified"
       ]
     },
     {
@@ -9613,28 +8945,6 @@
       "abilities": [
         "chlorophyll",
         "effectspore"
-      ]
-    },
-    {
-      "id": "virizion",
-      "name": "Virizion",
-      "num": 640,
-      "base_species": "virizion",
-      "types": [
-        "grass",
-        "fighting"
-      ],
-      "base_stats": {
-        "hp": 91,
-        "atk": 90,
-        "def": 72,
-        "spa": 90,
-        "spd": 129,
-        "spe": 108
-      },
-      "weight_hg": 2000,
-      "abilities": [
-        "justified"
       ]
     },
     {
@@ -10256,28 +9566,6 @@
         "intimidate",
         "frisk",
         "sapsipper"
-      ]
-    },
-    {
-      "id": "zangoose",
-      "name": "Zangoose",
-      "num": 335,
-      "base_species": "zangoose",
-      "types": [
-        "normal"
-      ],
-      "base_stats": {
-        "hp": 73,
-        "atk": 115,
-        "def": 60,
-        "spa": 60,
-        "spd": 60,
-        "spe": 90
-      },
-      "weight_hg": 403,
-      "abilities": [
-        "immunity",
-        "toxicboost"
       ]
     },
     {
@@ -11863,42 +11151,6 @@
       ]
     },
     {
-      "id": "conversion",
-      "name": "Conversion",
-      "num": 160,
-      "type": "normal",
-      "category": "Status",
-      "base_power": 0,
-      "accuracy": 0,
-      "always_hits": true,
-      "priority": 0,
-      "pp": 20,
-      "crit_ratio": 1,
-      "target": "self",
-      "flags": [
-        "metronome",
-        "snatch"
-      ]
-    },
-    {
-      "id": "conversion2",
-      "name": "Conversion 2",
-      "num": 176,
-      "type": "normal",
-      "category": "Status",
-      "base_power": 0,
-      "accuracy": 0,
-      "always_hits": true,
-      "priority": 0,
-      "pp": 20,
-      "crit_ratio": 1,
-      "target": "normal",
-      "flags": [
-        "bypasssub",
-        "metronome"
-      ]
-    },
-    {
       "id": "copycat",
       "name": "Copycat",
       "num": 383,
@@ -12160,26 +11412,6 @@
         "mirror",
         "protect",
         "slicing"
-      ]
-    },
-    {
-      "id": "crushgrip",
-      "name": "Crush Grip",
-      "num": 462,
-      "type": "normal",
-      "category": "Physical",
-      "base_power": 0,
-      "accuracy": 100,
-      "always_hits": false,
-      "priority": 0,
-      "pp": 5,
-      "crit_ratio": 1,
-      "target": "normal",
-      "flags": [
-        "contact",
-        "metronome",
-        "mirror",
-        "protect"
       ]
     },
     {
@@ -12448,21 +11680,6 @@
       ]
     },
     {
-      "id": "doodle",
-      "name": "Doodle",
-      "num": 867,
-      "type": "normal",
-      "category": "Status",
-      "base_power": 0,
-      "accuracy": 100,
-      "always_hits": false,
-      "priority": 0,
-      "pp": 10,
-      "crit_ratio": 1,
-      "target": "adjacentFoe",
-      "flags": []
-    },
-    {
       "id": "doubleedge",
       "name": "Double-Edge",
       "num": 38,
@@ -12636,24 +11853,6 @@
         "metronome",
         "mirror",
         "noparentalbond",
-        "protect"
-      ]
-    },
-    {
-      "id": "dragonenergy",
-      "name": "Dragon Energy",
-      "num": 820,
-      "type": "dragon",
-      "category": "Special",
-      "base_power": 150,
-      "accuracy": 100,
-      "always_hits": false,
-      "priority": 0,
-      "pp": 5,
-      "crit_ratio": 1,
-      "target": "allAdjacentFoes",
-      "flags": [
-        "mirror",
         "protect"
       ]
     },
@@ -13978,7 +13177,7 @@
       "type": "ice",
       "category": "Special",
       "base_power": 60,
-      "accuracy": 100,
+      "accuracy": 90,
       "always_hits": false,
       "priority": 0,
       "pp": 10,
@@ -15620,25 +14819,6 @@
       ]
     },
     {
-      "id": "lusterpurge",
-      "name": "Luster Purge",
-      "num": 295,
-      "type": "psychic",
-      "category": "Special",
-      "base_power": 95,
-      "accuracy": 100,
-      "always_hits": false,
-      "priority": 0,
-      "pp": 5,
-      "crit_ratio": 1,
-      "target": "normal",
-      "flags": [
-        "metronome",
-        "mirror",
-        "protect"
-      ]
-    },
-    {
       "id": "machpunch",
       "name": "Mach Punch",
       "num": 183,
@@ -15697,25 +14877,6 @@
       "flags": [
         "metronome",
         "mirror"
-      ]
-    },
-    {
-      "id": "magmastorm",
-      "name": "Magma Storm",
-      "num": 463,
-      "type": "fire",
-      "category": "Special",
-      "base_power": 100,
-      "accuracy": 75,
-      "always_hits": false,
-      "priority": 0,
-      "pp": 5,
-      "crit_ratio": 1,
-      "target": "normal",
-      "flags": [
-        "metronome",
-        "mirror",
-        "protect"
       ]
     },
     {
@@ -15901,7 +15062,7 @@
       "type": "steel",
       "category": "Status",
       "base_power": 0,
-      "accuracy": 100,
+      "accuracy": 85,
       "always_hits": false,
       "priority": 0,
       "pp": 20,
@@ -16031,26 +15192,6 @@
       "flags": [
         "failmefirst",
         "noassist",
-        "protect"
-      ]
-    },
-    {
-      "id": "mistball",
-      "name": "Mist Ball",
-      "num": 296,
-      "type": "psychic",
-      "category": "Special",
-      "base_power": 95,
-      "accuracy": 100,
-      "always_hits": false,
-      "priority": 0,
-      "pp": 5,
-      "crit_ratio": 1,
-      "target": "normal",
-      "flags": [
-        "bullet",
-        "metronome",
-        "mirror",
         "protect"
       ]
     },
@@ -16417,23 +15558,6 @@
       "flags": [
         "metronome",
         "mirror",
-        "protect"
-      ]
-    },
-    {
-      "id": "orderup",
-      "name": "Order Up",
-      "num": 856,
-      "type": "dragon",
-      "category": "Physical",
-      "base_power": 80,
-      "accuracy": 100,
-      "always_hits": false,
-      "priority": 0,
-      "pp": 10,
-      "crit_ratio": 1,
-      "target": "normal",
-      "flags": [
         "protect"
       ]
     },
@@ -17642,7 +16766,7 @@
       "type": "rock",
       "category": "Physical",
       "base_power": 75,
-      "accuracy": 95,
+      "accuracy": 90,
       "always_hits": false,
       "priority": 0,
       "pp": 10,
@@ -17934,7 +17058,7 @@
       "type": "normal",
       "category": "Status",
       "base_power": 0,
-      "accuracy": 100,
+      "accuracy": 85,
       "always_hits": false,
       "priority": 0,
       "pp": 20,
@@ -18909,7 +18033,7 @@
       "type": "steel",
       "category": "Physical",
       "base_power": 70,
-      "accuracy": 100,
+      "accuracy": 90,
       "always_hits": false,
       "priority": 0,
       "pp": 20,
@@ -19732,24 +18856,6 @@
       "target": "normal",
       "flags": [
         "metronome",
-        "mirror",
-        "protect"
-      ]
-    },
-    {
-      "id": "thundercage",
-      "name": "Thunder Cage",
-      "num": 819,
-      "type": "electric",
-      "category": "Special",
-      "base_power": 80,
-      "accuracy": 90,
-      "always_hits": false,
-      "priority": 0,
-      "pp": 15,
-      "crit_ratio": 1,
-      "target": "normal",
-      "flags": [
         "mirror",
         "protect"
       ]
@@ -20754,13 +19860,6 @@
       "fling_power": 80
     },
     {
-      "id": "adrenalineorb",
-      "name": "Adrenaline Orb",
-      "num": 846,
-      "is_berry": false,
-      "fling_power": 30
-    },
-    {
       "id": "aerodactylite",
       "name": "Aerodactylite",
       "num": 672,
@@ -20808,13 +19907,6 @@
       "num": 153,
       "is_berry": true,
       "fling_power": 10
-    },
-    {
-      "id": "assaultvest",
-      "name": "Assault Vest",
-      "num": 640,
-      "is_berry": false,
-      "fling_power": 80
     },
     {
       "id": "audinite",
@@ -20985,23 +20077,9 @@
       "fling_power": 80
     },
     {
-      "id": "choiceband",
-      "name": "Choice Band",
-      "num": 220,
-      "is_berry": false,
-      "fling_power": 10
-    },
-    {
       "id": "choicescarf",
       "name": "Choice Scarf",
       "num": 287,
-      "is_berry": false,
-      "fling_power": 10
-    },
-    {
-      "id": "choicespecs",
-      "name": "Choice Specs",
-      "num": 297,
       "is_berry": false,
       "fling_power": 10
     },
@@ -21146,13 +20224,6 @@
       "fling_power": 80
     },
     {
-      "id": "flameorb",
-      "name": "Flame Orb",
-      "num": 273,
-      "is_berry": false,
-      "fling_power": 30
-    },
-    {
       "id": "floettite",
       "name": "Floettite",
       "num": 2579,
@@ -21286,13 +20357,6 @@
       "fling_power": 80
     },
     {
-      "id": "heatranite",
-      "name": "Heatranite",
-      "num": 2567,
-      "is_berry": false,
-      "fling_power": 80
-    },
-    {
       "id": "heatrock",
       "name": "Heat Rock",
       "num": 284,
@@ -21354,20 +20418,6 @@
       "num": 221,
       "is_berry": false,
       "fling_power": 30
-    },
-    {
-      "id": "latiasite",
-      "name": "Latiasite",
-      "num": 684,
-      "is_berry": false,
-      "fling_power": 80
-    },
-    {
-      "id": "latiosite",
-      "name": "Latiosite",
-      "num": 685,
-      "is_berry": false,
-      "fling_power": 80
     },
     {
       "id": "leek",
@@ -21520,13 +20570,6 @@
       "id": "miracleseed",
       "name": "Miracle Seed",
       "num": 239,
-      "is_berry": false,
-      "fling_power": 30
-    },
-    {
-      "id": "mirrorherb",
-      "name": "Mirror Herb",
-      "num": 1883,
       "is_berry": false,
       "fling_power": 30
     },
@@ -21881,25 +20924,11 @@
       "fling_power": 10
     },
     {
-      "id": "tatsugirinite",
-      "name": "Tatsugirinite",
-      "num": 2649,
-      "is_berry": false,
-      "fling_power": 80
-    },
-    {
       "id": "terrainextender",
       "name": "Terrain Extender",
       "num": 879,
       "is_berry": false,
       "fling_power": 60
-    },
-    {
-      "id": "toxicorb",
-      "name": "Toxic Orb",
-      "num": 272,
-      "is_berry": false,
-      "fling_power": 30
     },
     {
       "id": "twistedspoon",
@@ -21935,13 +20964,6 @@
       "num": 186,
       "is_berry": true,
       "fling_power": 10
-    },
-    {
-      "id": "weaknesspolicy",
-      "name": "Weakness Policy",
-      "num": 639,
-      "is_berry": false,
-      "fling_power": 80
     },
     {
       "id": "whiteherb",
@@ -21996,6 +21018,11 @@
       "num": 106
     },
     {
+      "id": "airlock",
+      "name": "Air Lock",
+      "num": 76
+    },
+    {
       "id": "analytic",
       "name": "Analytic",
       "num": 148
@@ -22006,9 +21033,19 @@
       "num": 83
     },
     {
+      "id": "angershell",
+      "name": "Anger Shell",
+      "num": 271
+    },
+    {
       "id": "anticipation",
       "name": "Anticipation",
       "num": 107
+    },
+    {
+      "id": "arenatrap",
+      "name": "Arena Trap",
+      "num": 71
     },
     {
       "id": "armortail",
@@ -22021,9 +21058,39 @@
       "num": 165
     },
     {
+      "id": "asoneglastrier",
+      "name": "As One (Glastrier)",
+      "num": 266
+    },
+    {
+      "id": "asonespectrier",
+      "name": "As One (Spectrier)",
+      "num": 267
+    },
+    {
+      "id": "aurabreak",
+      "name": "Aura Break",
+      "num": 188
+    },
+    {
       "id": "auraguard",
       "name": "Aura Guard",
       "num": 319
+    },
+    {
+      "id": "baddreams",
+      "name": "Bad Dreams",
+      "num": 123
+    },
+    {
+      "id": "ballfetch",
+      "name": "Ball Fetch",
+      "num": 237
+    },
+    {
+      "id": "battery",
+      "name": "Battery",
+      "num": 217
     },
     {
       "id": "battlearmor",
@@ -22034,6 +21101,16 @@
       "id": "battlebond",
       "name": "Battle Bond",
       "num": 210
+    },
+    {
+      "id": "beadsofruin",
+      "name": "Beads of Ruin",
+      "num": 284
+    },
+    {
+      "id": "beastboost",
+      "name": "Beast Boost",
+      "num": 224
     },
     {
       "id": "berserk",
@@ -22061,6 +21138,11 @@
       "num": 167
     },
     {
+      "id": "chillingneigh",
+      "name": "Chilling Neigh",
+      "num": 264
+    },
+    {
       "id": "chlorophyll",
       "name": "Chlorophyll",
       "num": 34
@@ -22079,6 +21161,11 @@
       "id": "colorchange",
       "name": "Color Change",
       "num": 16
+    },
+    {
+      "id": "comatose",
+      "name": "Comatose",
+      "num": 213
     },
     {
       "id": "commander",
@@ -22111,6 +21198,11 @@
       "num": 294
     },
     {
+      "id": "cottondown",
+      "name": "Cotton Down",
+      "num": 238
+    },
+    {
       "id": "cudchew",
       "name": "Cud Chew",
       "num": 291
@@ -22136,9 +21228,44 @@
       "num": 6
     },
     {
+      "id": "dancer",
+      "name": "Dancer",
+      "num": 216
+    },
+    {
+      "id": "darkaura",
+      "name": "Dark Aura",
+      "num": 186
+    },
+    {
+      "id": "dauntlessshield",
+      "name": "Dauntless Shield",
+      "num": 235
+    },
+    {
+      "id": "dazzling",
+      "name": "Dazzling",
+      "num": 219
+    },
+    {
+      "id": "defeatist",
+      "name": "Defeatist",
+      "num": 129
+    },
+    {
       "id": "defiant",
       "name": "Defiant",
       "num": 128
+    },
+    {
+      "id": "deltastream",
+      "name": "Delta Stream",
+      "num": 191
+    },
+    {
+      "id": "desolateland",
+      "name": "Desolate Land",
+      "num": 190
     },
     {
       "id": "disguise",
@@ -22251,9 +21378,19 @@
       "num": 49
     },
     {
+      "id": "flareboost",
+      "name": "Flare Boost",
+      "num": 138
+    },
+    {
       "id": "flashfire",
       "name": "Flash Fire",
       "num": 18
+    },
+    {
+      "id": "flowergift",
+      "name": "Flower Gift",
+      "num": 122
     },
     {
       "id": "flowerveil",
@@ -22286,6 +21423,11 @@
       "num": 119
     },
     {
+      "id": "fullmetalbody",
+      "name": "Full Metal Body",
+      "num": 230
+    },
+    {
       "id": "furcoat",
       "name": "Fur Coat",
       "num": 169
@@ -22294,6 +21436,11 @@
       "id": "galewings",
       "name": "Gale Wings",
       "num": 177
+    },
+    {
+      "id": "galvanize",
+      "name": "Galvanize",
+      "num": 206
     },
     {
       "id": "gluttony",
@@ -22311,6 +21458,11 @@
       "num": 183
     },
     {
+      "id": "gorillatactics",
+      "name": "Gorilla Tactics",
+      "num": 255
+    },
+    {
       "id": "grasspelt",
       "name": "Grass Pelt",
       "num": 179
@@ -22319,6 +21471,11 @@
       "id": "grassysurge",
       "name": "Grassy Surge",
       "num": 229
+    },
+    {
+      "id": "grimneigh",
+      "name": "Grim Neigh",
+      "num": 265
     },
     {
       "id": "guarddog",
@@ -22334,6 +21491,11 @@
       "id": "guts",
       "name": "Guts",
       "num": 62
+    },
+    {
+      "id": "hadronengine",
+      "name": "Hadron Engine",
+      "num": 289
     },
     {
       "id": "harvest",
@@ -22354,6 +21516,11 @@
       "id": "heavymetal",
       "name": "Heavy Metal",
       "num": 134
+    },
+    {
+      "id": "honeygather",
+      "name": "Honey Gather",
+      "num": 118
     },
     {
       "id": "hospitality",
@@ -22394,6 +21561,11 @@
       "id": "iceface",
       "name": "Ice Face",
       "num": 248
+    },
+    {
+      "id": "icescales",
+      "name": "Ice Scales",
+      "num": 246
     },
     {
       "id": "illuminate",
@@ -22439,6 +21611,16 @@
       "id": "intimidate",
       "name": "Intimidate",
       "num": 22
+    },
+    {
+      "id": "intrepidsword",
+      "name": "Intrepid Sword",
+      "num": 234
+    },
+    {
+      "id": "ironbarbs",
+      "name": "Iron Barbs",
+      "num": 160
     },
     {
       "id": "ironfist",
@@ -22491,6 +21673,11 @@
       "num": 7
     },
     {
+      "id": "lingeringaroma",
+      "name": "Lingering Aroma",
+      "num": 268
+    },
+    {
       "id": "liquidooze",
       "name": "Liquid Ooze",
       "num": 64
@@ -22526,6 +21713,11 @@
       "num": 40
     },
     {
+      "id": "magnetpull",
+      "name": "Magnet Pull",
+      "num": 42
+    },
+    {
       "id": "marvelscale",
       "name": "Marvel Scale",
       "num": 63
@@ -22551,6 +21743,11 @@
       "num": 250
     },
     {
+      "id": "mindseye",
+      "name": "Mind's Eye",
+      "num": 300
+    },
+    {
       "id": "minus",
       "name": "Minus",
       "num": 58
@@ -22559,6 +21756,11 @@
       "id": "mirrorarmor",
       "name": "Mirror Armor",
       "num": 240
+    },
+    {
+      "id": "mistysurge",
+      "name": "Misty Surge",
+      "num": 228
     },
     {
       "id": "moldbreaker",
@@ -22586,9 +21788,19 @@
       "num": 136
     },
     {
+      "id": "multitype",
+      "name": "Multitype",
+      "num": 121
+    },
+    {
       "id": "mummy",
       "name": "Mummy",
       "num": 152
+    },
+    {
+      "id": "myceliummight",
+      "name": "Mycelium Might",
+      "num": 298
     },
     {
       "id": "naturalcure",
@@ -22596,9 +21808,24 @@
       "num": 30
     },
     {
+      "id": "neuroforce",
+      "name": "Neuroforce",
+      "num": 233
+    },
+    {
+      "id": "neutralizinggas",
+      "name": "Neutralizing Gas",
+      "num": 256
+    },
+    {
       "id": "noguard",
       "name": "No Guard",
       "num": 99
+    },
+    {
+      "id": "normalize",
+      "name": "Normalize",
+      "num": 96
     },
     {
       "id": "oblivious",
@@ -22609,6 +21836,11 @@
       "id": "opportunist",
       "name": "Opportunist",
       "num": 290
+    },
+    {
+      "id": "orichalcumpulse",
+      "name": "Orichalcum Pulse",
+      "num": 288
     },
     {
       "id": "overcoat",
@@ -22629,6 +21861,16 @@
       "id": "parentalbond",
       "name": "Parental Bond",
       "num": 185
+    },
+    {
+      "id": "pastelveil",
+      "name": "Pastel Veil",
+      "num": 257
+    },
+    {
+      "id": "perishbody",
+      "name": "Perish Body",
+      "num": 253
     },
     {
       "id": "pickpocket",
@@ -22666,9 +21908,29 @@
       "num": 38
     },
     {
+      "id": "poisonpuppeteer",
+      "name": "Poison Puppeteer",
+      "num": 310
+    },
+    {
       "id": "poisontouch",
       "name": "Poison Touch",
       "num": 143
+    },
+    {
+      "id": "powerconstruct",
+      "name": "Power Construct",
+      "num": 211
+    },
+    {
+      "id": "powerofalchemy",
+      "name": "Power of Alchemy",
+      "num": 223
+    },
+    {
+      "id": "powerspot",
+      "name": "Power Spot",
+      "num": 249
     },
     {
       "id": "prankster",
@@ -22681,9 +21943,29 @@
       "num": 46
     },
     {
+      "id": "primordialsea",
+      "name": "Primordial Sea",
+      "num": 189
+    },
+    {
+      "id": "prismarmor",
+      "name": "Prism Armor",
+      "num": 232
+    },
+    {
+      "id": "propellertail",
+      "name": "Propeller Tail",
+      "num": 239
+    },
+    {
       "id": "protean",
       "name": "Protean",
       "num": 168
+    },
+    {
+      "id": "protosynthesis",
+      "name": "Protosynthesis",
+      "num": 281
     },
     {
       "id": "psychicsurge",
@@ -22704,6 +21986,11 @@
       "id": "purifyingsalt",
       "name": "Purifying Salt",
       "num": 272
+    },
+    {
+      "id": "quarkdrive",
+      "name": "Quark Drive",
+      "num": 282
     },
     {
       "id": "queenlymajesty",
@@ -22761,9 +22048,19 @@
       "num": 79
     },
     {
+      "id": "rkssystem",
+      "name": "RKS System",
+      "num": 225
+    },
+    {
       "id": "rockhead",
       "name": "Rock Head",
       "num": 69
+    },
+    {
+      "id": "rockypayload",
+      "name": "Rocky Payload",
+      "num": 276
     },
     {
       "id": "roughskin",
@@ -22806,6 +22103,11 @@
       "num": 157
     },
     {
+      "id": "schooling",
+      "name": "Schooling",
+      "num": 208
+    },
+    {
       "id": "scrappy",
       "name": "Scrappy",
       "num": 113
@@ -22824,6 +22126,11 @@
       "id": "serenegrace",
       "name": "Serene Grace",
       "num": 32
+    },
+    {
+      "id": "shadowshield",
+      "name": "Shadow Shield",
+      "num": 231
     },
     {
       "id": "shadowtag",
@@ -22906,14 +22213,14 @@
       "num": 116
     },
     {
+      "id": "soulheart",
+      "name": "Soul-Heart",
+      "num": 220
+    },
+    {
       "id": "soundproof",
       "name": "Soundproof",
       "num": 43
-    },
-    {
-      "id": "specialorder",
-      "name": "Special Order",
-      "num": 320
     },
     {
       "id": "speedboost",
@@ -22959,6 +22266,16 @@
       "id": "steadfast",
       "name": "Steadfast",
       "num": 80
+    },
+    {
+      "id": "steamengine",
+      "name": "Steam Engine",
+      "num": 243
+    },
+    {
+      "id": "steelworker",
+      "name": "Steelworker",
+      "num": 200
     },
     {
       "id": "steelyspirit",
@@ -23031,6 +22348,11 @@
       "num": 33
     },
     {
+      "id": "swordofruin",
+      "name": "Sword of Ruin",
+      "num": 285
+    },
+    {
       "id": "symbiosis",
       "name": "Symbiosis",
       "num": 180
@@ -23041,9 +22363,19 @@
       "num": 28
     },
     {
+      "id": "tabletsofruin",
+      "name": "Tablets of Ruin",
+      "num": 284
+    },
+    {
       "id": "tangledfeet",
       "name": "Tangled Feet",
       "num": 77
+    },
+    {
+      "id": "tanglinghair",
+      "name": "Tangling Hair",
+      "num": 221
     },
     {
       "id": "technician",
@@ -23056,6 +22388,11 @@
       "num": 140
     },
     {
+      "id": "teraformzero",
+      "name": "Teraform Zero",
+      "num": 309
+    },
+    {
       "id": "terashell",
       "name": "Tera Shell",
       "num": 308
@@ -23066,6 +22403,11 @@
       "num": 307
     },
     {
+      "id": "teravolt",
+      "name": "Teravolt",
+      "num": 164
+    },
+    {
       "id": "thermalexchange",
       "name": "Thermal Exchange",
       "num": 270
@@ -23074,6 +22416,11 @@
       "id": "thickfat",
       "name": "Thick Fat",
       "num": 47
+    },
+    {
+      "id": "tintedlens",
+      "name": "Tinted Lens",
+      "num": 110
     },
     {
       "id": "torrent",
@@ -23091,6 +22438,11 @@
       "num": 137
     },
     {
+      "id": "toxicchain",
+      "name": "Toxic Chain",
+      "num": 305
+    },
+    {
       "id": "toxicdebris",
       "name": "Toxic Debris",
       "num": 295
@@ -23104,6 +22456,21 @@
       "id": "transistor",
       "name": "Transistor",
       "num": 262
+    },
+    {
+      "id": "triage",
+      "name": "Triage",
+      "num": 205
+    },
+    {
+      "id": "truant",
+      "name": "Truant",
+      "num": 54
+    },
+    {
+      "id": "turboblaze",
+      "name": "Turboblaze",
+      "num": 163
     },
     {
       "id": "unaware",
@@ -23124,6 +22491,16 @@
       "id": "unseenfist",
       "name": "Unseen Fist",
       "num": 260
+    },
+    {
+      "id": "vesselofruin",
+      "name": "Vessel of Ruin",
+      "num": 284
+    },
+    {
+      "id": "victorystar",
+      "name": "Victory Star",
+      "num": 162
     },
     {
       "id": "vitalspirit",
@@ -23166,9 +22543,44 @@
       "num": 133
     },
     {
+      "id": "wellbakedbody",
+      "name": "Well-Baked Body",
+      "num": 273
+    },
+    {
       "id": "whitesmoke",
       "name": "White Smoke",
       "num": 73
+    },
+    {
+      "id": "wimpout",
+      "name": "Wimp Out",
+      "num": 193
+    },
+    {
+      "id": "windpower",
+      "name": "Wind Power",
+      "num": 277
+    },
+    {
+      "id": "windrider",
+      "name": "Wind Rider",
+      "num": 274
+    },
+    {
+      "id": "wonderguard",
+      "name": "Wonder Guard",
+      "num": 25
+    },
+    {
+      "id": "wonderskin",
+      "name": "Wonder Skin",
+      "num": 147
+    },
+    {
+      "id": "zenmode",
+      "name": "Zen Mode",
+      "num": 161
     },
     {
       "id": "zerotohero",

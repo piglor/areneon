@@ -1,0 +1,13 @@
+[
+  {
+    "schema_version": 1,
+    "request_seq": 21,
+    "request_hash": "60ce493dd563e26b9aae517fe0147f248f7c6b83d2ae6d80f482552f226c7a54",
+    "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+    "choices": [
+      "switch 3, pass",
+      "switch 4, pass"
+    ],
+    "pending": []
+  }
+]

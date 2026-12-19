@@ -55,8 +55,9 @@ import { comparable, mutated, withGenders } from "../../showdown-bridge/test/dam
 import { progressSearchSetup } from "../src/progress-search-setup.ts";
 import { manifest, portFor, setupFor, ValueStandInWorker, vocabulary } from "./search-actor-support.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
-const label = loadSearchConfig(FORMAT, "rerank-1-label.v1.27c735b6");
+const label = loadSearchConfig(FORMAT, "rerank-1-label.v1.a2eddd7d");
 const pair = { preview: "a".repeat(64), battle: "b".repeat(64) };
 const POLICY = `policy:${"a".repeat(64)}`;
 const RUN_KEY = "labels-test";
@@ -457,7 +458,7 @@ describe("every reason a selected decision has no label", () => {
 
 describe("a pair that reads candidate features", () => {
   it("labels with the rows of the root query, under a search policy that names the worker's feature set", async () => {
-    const tinyConfig = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } } };
+    const tinyConfig = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { model: { encoder: { options?: unknown } } };
     const withSet = (hash: string) => {
       const copy = structuredClone(tinyConfig);
       copy.model.encoder.options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: hash } };

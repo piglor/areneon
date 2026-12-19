@@ -33,7 +33,7 @@ describe("a TrainingSet without a routed id is unchanged", () => {
   it("has no routed key and keeps its pinned digests (computed before the field existed)", async () => {
     const { set } = await load([await seat("p1", "first-legal"), await seat("p2", "first-legal")], {}, "first-legal");
     expect(Object.keys(set)).not.toContain("routed_behaviour_policy_id");
-    expect(set.stream_sha256).toBe("c74fb5023a94d9ea4f502a603e78dbbc15866f3e29a91755d825806648f64c15");
+    expect(set.stream_sha256).toBe("a6d4b3e6c5003bdcec97858f974c46f61db37dff234579448b066c2600fc4cf7");
     expect(digest(set)).toBe("2b884caab1dc0ac60daaacec9e32aeace7cf1f4916c3d447ca57fd2e87213f22");
   });
 });

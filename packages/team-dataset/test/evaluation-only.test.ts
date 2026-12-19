@@ -22,13 +22,14 @@ import { datasetTeamPool } from "../src/loop-pool.ts";
 import { datasetValidationPool } from "../src/progress-pool.ts";
 import { runCli } from "../src/command.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
 const inputs = loadFixtureInputs(engine, FORMAT);
 const scratch = mkdtempSync(join(tmpdir(), "evaluation-only-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
-const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 
 describe("the Binner's near-reference check", () => {
   const draw = (hash: string, stratum = 0) => ({ status: "accepted", k: 0, canonical_team_hash: hash, team_hash: hash, paste: hash, labels: [], cell: stratum }) as never;
@@ -118,7 +119,7 @@ describe("an evaluation-only generation from the committed config", () => {
 }, 600_000); // a 300-team generation through the pinned validator, with an engine import per candidate
 
 describe("a pure role_sets evaluation-only dataset (EXP-M1's V_M*) from the committed config", () => {
-  const configFile = join(ROOT, "config", "teams", FORMAT, "generator.role-sets-eval.27c735b6.json");
+  const configFile = join(ROOT, "config", "teams", FORMAT, "generator.role-sets-eval.a2eddd7d.json");
   const roleSets = roleSetsSource(engine, inputs.vocabulary, inputs.table, JSON.parse(readFileSync(join(ROOT, "fixtures", "showdown", FORMAT, "role-sets.json"), "utf8")));
   const config = readTeamGeneratorConfig(JSON.parse(readFileSync(configFile, "utf8")), inputs.table);
   const dir = join(scratch, "role-sets-eval");
@@ -150,7 +151,7 @@ describe("a pure role_sets evaluation-only dataset (EXP-M1's V_M*) from the comm
   it("picks the committed mixture config for a mixture manifest, and refuses a manifest that is not an object", () => {
     const mixDir = join(scratch, "mix-manifest");
     mkdirSync(mixDir);
-    const mix = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-r.27c735b6.json"), "utf8"));
+    const mix = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-r.a2eddd7d.json"), "utf8"));
     writeFileSync(join(mixDir, "manifest.json"), JSON.stringify({ generator: { config_hash: recordHash(mix) } }));
     expect(loadFixtureInputs(engine, FORMAT, mixDir).config.config_id).toBe("mixture-r-v1");
     writeFileSync(join(mixDir, "manifest.json"), "null");

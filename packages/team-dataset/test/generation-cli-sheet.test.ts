@@ -14,6 +14,7 @@ import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { writeCheckpoint } from "../../showdown-bridge/test/checkpoint-store.ts";
 import { engine } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const FAKE = fileURLToPath(new URL("../../showdown-bridge/test/fake-policy-worker.ts", import.meta.url));
 const SHARD = fileURLToPath(new URL("./sheet-shard-script.ts", import.meta.url));
@@ -32,7 +33,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 const sourceHash = (): string => createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, ACTIVE_FORMAT).manifest }).features_hash;
 
 function configFile(hash: string): string {
-  const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown>; seeds: Record<string, unknown>; model: { encoder: { options?: unknown } } };
+  const raw = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown>; seeds: Record<string, unknown>; model: { encoder: { options?: unknown } } };
   raw.seeds.run_key = "cli-sheet";
   raw.generation.games = 4;
   raw.generation.baseline_games = [];

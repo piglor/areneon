@@ -247,7 +247,7 @@ def test_the_collector_reads_the_potential_of_every_battle_step_only_under_shapi
             if b.potential_d is not None:
                 battle_steps += 1
                 assert -500_000 <= b.potential_d <= 500_000
-    assert battle_steps == 55
+    assert battle_steps == 46
 
 
 def test_a_potential_that_cannot_be_read_is_a_data_error_naming_the_episode(

@@ -33,7 +33,7 @@ from areneon_ml.loop.sheet_regimes import (
     regime_digest,
     self_play_regimes,
 )
-from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, active_format_sample
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.loop.support import MANIFEST, FakePlayer, make_loop
@@ -43,7 +43,9 @@ OPEN = ACTIVE_OPEN_FORMAT
 
 
 def raw_config(**sheet: Any) -> dict[str, Any]:
-    body: dict[str, Any] = json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+    body: dict[str, Any] = active_format_sample(
+        json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+    )
     body["sheet_regimes"] = {
         "open_format": OPEN,
         "closed_share_ppm": 500000,
@@ -59,11 +61,11 @@ def sheet_config(**sheet: Any) -> RunConfig:
 
 
 def test_the_sample_config_is_read_and_hashes_apart_from_the_closed_only_run() -> None:
-    sample = read_run_config(
-        json.loads((SAMPLES / "training-run-config/valid/sheet-regimes.json").read_text())
-    )
+    raw_sample = json.loads((SAMPLES / "training-run-config/valid/sheet-regimes.json").read_text())
+    sample = read_run_config(raw_sample)
     assert sample.sheet_regimes is not None
-    assert sample.sheet_regimes.open_format == OPEN
+    # the sample is read as it is: its own frozen open format, not the active one
+    assert sample.sheet_regimes.open_format == raw_sample["sheet_regimes"]["open_format"]
     assert sample.sheet_regimes.closed_share_ppm == 500000
     assert sample.sheet_regimes.open_only_generations == 10
     assert sample.hash != tiny_config().hash
@@ -197,6 +199,12 @@ def sheet_record() -> dict[str, Any]:
     body: dict[str, Any] = json.loads(
         (SAMPLES / "league-run-record/valid/sheet-regimes.json").read_text()
     )
+    # the sample is frozen at the sample format: it names the run's formats as the active ones
+    names = {body["game_manifests"][0]["format_id"]: ACTIVE_FORMAT}
+    names[body["game_manifests"][1]["format_id"]] = ACTIVE_OPEN_FORMAT
+    for manifest in body["game_manifests"]:
+        manifest["format_id"] = names[manifest["format_id"]]
+    body["game_manifests"].sort(key=jcs)
     return body
 
 

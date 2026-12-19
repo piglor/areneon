@@ -26,10 +26,11 @@ import { writeLocalCopy } from "../src/local-copy.ts";
 import { loadPrivatePool, PrivatePoolRefusal, withPrivatePool } from "../src/private-pool.ts";
 import { writePrivateSnapshot } from "../src/snapshot-writer.ts";
 import { engine, FORMAT_ID, HOLDOUT_KEY, hex32, input, labelSet, ROOT, standIn, workDir } from "./snapshot-support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 vi.setConfig({ testTimeout: 90_000 });
 
-const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 const config = readTrainingRunConfig(tiny);
 const vocabularyHash = teamVocabularyHash(loadFixtureInputs(engine, FORMAT_ID).vocabulary);
 const world = makeCanaryWorld(engine, 4, { legal: true });

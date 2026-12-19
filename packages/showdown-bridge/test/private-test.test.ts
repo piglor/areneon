@@ -24,6 +24,7 @@ import { type CanaryWorld, expectNoLeak, findLeaks, makeCanaryWorld, observe } f
 import type { BeliefWorldsFactory } from "../src/damage-aware-worlds.ts";
 import { fakePort } from "./damage-aware-world-support.ts";
 import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const engine = loadEngine();
 const ROOT = new URL("../../..", import.meta.url).pathname;
@@ -49,7 +50,7 @@ const world = (count = 4): CanaryWorld => {
   return w;
 };
 
-const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 const configFile = (): string => {
   const dir = mkdtempSync(join(tmpdir(), "private-test-config-"));
   scratch.push(dir);

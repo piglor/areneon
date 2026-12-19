@@ -1,12 +1,12 @@
 {
-  "engine_data_hash": "799ac8816080ef71c43247fdd4d5f722da8962e8c72e7738ceb69118d25bcdf9",
-  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "engine_data_hash": "2399406d358a737a3dd95c6dc749867712c6c58aaa9f3b2a5642023c6cc1fd23",
+  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
   "counts": {
     "types": 19,
-    "species": 431,
-    "moves": 525,
-    "items": 178,
-    "abilities": 239,
+    "species": 399,
+    "moves": 515,
+    "items": 166,
+    "abilities": 317,
     "statuses": 6,
     "weathers": 8,
     "terrains": 4,

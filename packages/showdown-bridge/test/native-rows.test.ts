@@ -15,6 +15,7 @@ import { loadRandomCorpus, playRandomBattle } from "../src/random-corpus.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { episodeFeatureRows } from "../src/training-loader.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 let engine: Engine;
 let configs: FeatureConfigs;
@@ -29,7 +30,7 @@ const digestOf = (seq: number) => seq.toString(16).padStart(64, "a");
 
 beforeAll(async () => {
   engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
-  const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } } };
+  const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { model: { encoder: { options?: unknown } } };
   const withHash = (h: string) => {
     const raw = structuredClone(tiny);
     raw.model.encoder.options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: h } };

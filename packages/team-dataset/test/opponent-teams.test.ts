@@ -20,10 +20,11 @@ import { datasetTeamPool } from "../src/loop-pool.ts";
 import { createOpponentTeams } from "../src/opponent-teams.ts";
 import { playSweepBattle } from "../src/reducer-sweep.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-const raw = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const raw = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 (raw.generation as Record<string, unknown>).excluded_abilities = ["Illusion"];
 raw.team_dataset = { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) };
 const config = readTrainingRunConfig(raw);
@@ -120,7 +121,7 @@ describe("the teams port and the worlds port share one identity", () => {
     const model = join(scratch, name);
     cpSync(files.model_dir, model, { recursive: true });
     writeFileSync(join(model, "belief.v1.json"), readFileSync(join(files.model_dir, name)));
-    const f = { ...files, model_dir: model, generator_prior_file: join(model, "generator-matched.uniform-v1.27c735b6.json"), role_sets_prior_file: join(model, "role-sets.fill-uniform-v1.27c735b6.json") };
+    const f = { ...files, model_dir: model, generator_prior_file: join(model, "generator-matched.uniform-v1.a2eddd7d.json"), role_sets_prior_file: join(model, "role-sets.fill-uniform-v1.a2eddd7d.json") };
     const teams = createOpponentTeams(context, { files: f });
     const worlds = createSearchWorlds(context, f);
     expect(teams.identity_hash).toBe(worlds.identity_hash);

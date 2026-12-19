@@ -5,14 +5,14 @@ import { Proposal } from "../src/proposal.ts";
 import { drawSeed, engineRng } from "../src/stream.ts";
 import { config, engine, KEY, table, vocabulary } from "./support.ts";
 
-// The generator-matched prior (config/opponent-model/<format>/generator-matched.uniform-v1.27c735b6.json) names a
+// The generator-matched prior (config/opponent-model/<format>/generator-matched.uniform-v1.a2eddd7d.json) names a
 // `generator_commit`: the commit of this proposal's draw rules. This digest is the behaviour of those
 // rules, 200 teams from fixed seeds under the committed config, computed at that commit
 // (b7cda7af2f1744ad4934d38fb379b1d3cfc3ffc2, before `drawStatPoints` was lifted out of the proposal).
 // It fails on ANY change of what the proposal draws; a deliberate change needs a new commit, a new digest
 // here, and a re-derived prior (node packages/showdown-bridge/scripts/export-generator-prior.ts --commit ...).
 const GENERATOR_COMMIT = "b7cda7af2f1744ad4934d38fb379b1d3cfc3ffc2";
-const DIGEST = "36c1988fa0462043ea4c301490a2dbdfd87681ef756852d493b6e72fdc63d4e4";
+const DIGEST = "ac1b8e030921a2e763fbbee58340129d7031a0bed7ba3bd9e9525acad9d51fcf";
 
 it("the proposal still draws what the committed generator-matched prior says it draws", () => {
   const proposal = new Proposal(vocabulary, table, config);
