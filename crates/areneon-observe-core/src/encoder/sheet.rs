@@ -312,16 +312,14 @@ impl Encoder<'_> {
                     .ok_or(Fail::Crash);
             }
         };
-        match index_of(list, id) {
-            Some(found) => Ok(found),
-            None => {
-                let kind = if field == "moves" { "move" } else { field };
-                refuse(
-                    Class::Encoding,
-                    format_args!("the opponent_sheet names a {kind} the engine data lacks"),
-                )
-            }
+        if let Some(found) = index_of(list, id) {
+            return Ok(found);
         }
+        let kind = if field == "moves" { "move" } else { field };
+        refuse(
+            Class::Encoding,
+            format_args!("the opponent_sheet names a {kind} the engine data lacks"),
+        )
     }
 }
 
@@ -359,7 +357,7 @@ mod tests {
         }
     }
 
-    fn encoder(vocab: &Vocab<'static>) -> Encoder<'_> {
+    fn encoder<'a>(vocab: &'a Vocab<'static>) -> Encoder<'a> {
         let options = Options {
             opponent_sheet: hash_of(HASH),
             ..Options::default()

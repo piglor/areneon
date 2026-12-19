@@ -124,13 +124,14 @@ def test_the_block_shape_guard_is_the_closed_contract_shape() -> None:
     }
     assert sheet_shape_ok(block)
     assert sheet_shape_ok({**block, "slots": []})
-    for broken in (
+    broken_blocks: tuple[Any, ...] = (
         [],
         {**block, "x": 1},
         {"source": block["source"]},
         {**block, "slots": {}},
         {**block, "slots": block["slots"] * 9},
-    ):
+    )
+    for broken in broken_blocks:
         assert not sheet_shape_ok(broken)
 
     def changed(path: list[Any], value: Any) -> dict[str, Any]:
@@ -139,7 +140,7 @@ def test_the_block_shape_guard_is_the_closed_contract_shape() -> None:
         for step in path[:-1]:
             target = target[step]
         target[path[-1]] = value
-        return copied  # type: ignore[no-any-return]
+        return copied
 
     assert not sheet_shape_ok(changed(["source", "kind"], "x"))
     assert not sheet_shape_ok(changed(["source", "hash"], "AB"))
