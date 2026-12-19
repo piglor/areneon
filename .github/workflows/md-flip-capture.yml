@@ -31,12 +31,21 @@ jobs:
       - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
-      - name: batch 4 (each script logged, none stops the run)
+      - name: batch 5 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
-          run capture-encoder-pairs node packages/bot-client/scripts/capture-encoder-pairs.ts
+          run mechanics-inventory node $B/mechanics-inventory.ts
+          run mechanics-parity node $B/mechanics-parity.ts
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: the reduced snapshots (python)
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/logs"
+          uv sync --locked > "$RUNNER_TEMP/logs/uv-sync.log" 2>&1
+          ARENEON_UPDATE_GOLDEN=1 uv run pytest tests/ml/reducer/test_golden.py tests/ml/reducer/test_illusion_battle.py tests/ml/reducer/test_fling.py tests/ml/reducer/test_baton_pass.py tests/ml/reducer/test_baton_pass_volatiles.py tests/ml/reducer/test_unavailable.py --no-cov -q > "$RUNNER_TEMP/logs/reduced.log" 2>&1 || true
+          tail -5 "$RUNNER_TEMP/logs/reduced.log"
       - name: the changed files
         if: always()
         shell: bash
