@@ -45,7 +45,7 @@ import {
 import { referencePoolHash, sortedUnique } from "./dedupe.ts";
 import { REFERENCE_HASHES_FILE, eachLine, endsWithNewline, recordsFile } from "./dataset-io.ts";
 import { approvedRebinds, bindsVocabulary, type DatasetRebind, REBIND_DIR } from "./dataset-rebind.ts";
-import { checkRecord } from "./generate.ts";
+import { checkRecordSets } from "./generate.ts";
 import { cellOf } from "./labeller.ts";
 
 export class DatasetReadError extends Error {
@@ -167,6 +167,12 @@ export function takeJudgedTeam(record: TeamRecord, formatId: string): PokemonSet
   return kept.team;
 }
 
+/**
+ * The canonical hash the reader checked for each record it returned, with the paste and the engine it read it with: `trainingPool` takes it while
+ * the record's paste and the engine are still those (the same paste through the same engine gives the same hash), and recomputes it otherwise.
+ */
+const checkedCanonical = new WeakMap<TeamRecord, { engine: Engine; paste: string; hash: string }>();
+
 function readSplit(dir: string, split: ReadSplit, file: string, manifest: TeamDatasetManifest, context: DatasetContext): TeamRecord[] {
   const { engine, format, labelSet } = context;
   const path = join(dir, file);
@@ -187,18 +193,19 @@ function readSplit(dir: string, split: ReadSplit, file: string, manifest: TeamDa
       return bad(`${where}: ${(error as Error).message}`);
     }
     if (jcs(value as never) !== line) bad(`${where} is not in canonical (JCS) form`);
+    let team: PokemonSet[];
     try {
-      checkRecord(engine, value as TeamRecord, labelSet);
+      team = checkRecordSets(engine, value as TeamRecord, labelSet);
     } catch (error) {
       return bad(`${where}: ${(error as Error).message}`);
     }
     const record = value as TeamRecord;
     if (record.origin.split !== split || record.origin.dataset_id !== manifest.dataset_id) bad(`${where}: its origin is ${record.origin.dataset_id}/${record.origin.split}`);
     if (record.origin.index !== n) bad(`${where}: its origin index is ${record.origin.index}`);
-    const team = importPaste(engine, record.paste);
     const verdict = validateTeam(engine, format, team);
     if (!verdict.valid) bad(`${where}: the pinned validator refuses the team: ${verdict.problems[0]}`);
     judged.set(record, { formatId: format.formatId, team });
+    checkedCanonical.set(record, { engine, paste: record.paste, hash: record.canonical_team_hash });
     records.push(record);
   };
   eachLine(path, check);
@@ -354,7 +361,10 @@ declare const POOL: unique symbol;
  */
 export function trainingPool(datasets: readonly VerifiedDataset[], engine: Engine): TrainingPool {
   if (datasets.length === 0) refuse("the training pool has no dataset");
-  const canonical = (record: TeamRecord): string => canonicalTeamHash(importPaste(engine, record.paste));
+  const canonical = (record: TeamRecord): string => {
+    const checked = checkedCanonical.get(record);
+    return checked !== undefined && checked.engine === engine && checked.paste === record.paste ? checked.hash : canonicalTeamHash(importPaste(engine, record.paste));
+  };
   for (const dataset of datasets) if (!verifiedDatasets.has(dataset)) refuse("a dataset that readDataset did not return is not trusted");
   for (const dataset of datasets) if (dataset.manifest.evaluation_only !== undefined) refuse("an evaluation-only dataset is not training data");
   const blocked = new Set(datasets.flatMap((d) => d.splits.validation.map(canonical)));
