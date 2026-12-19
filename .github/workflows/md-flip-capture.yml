@@ -31,12 +31,13 @@ jobs:
       - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
-      - name: batch 8 (each script logged, none stops the run)
+      - name: batch 9 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
-          run md-identities node packages/team-dataset/scripts/md-identities.ts
+          B=packages/showdown-bridge/scripts
+          run capture-transform-battle node $B/capture-transform-battle.ts
       - name: the changed files
         if: always()
         shell: bash
