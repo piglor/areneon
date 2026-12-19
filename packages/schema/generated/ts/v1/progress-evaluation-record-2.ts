@@ -236,6 +236,17 @@ export interface Match {
   solve?: SolveSummary;
   opponent_solve?: SolveSummary1;
   sheet?: SheetCounts;
+  /**
+   * Only a match with sheet counts: the source of the blocks the candidate seat was given, named by kind and hash (engine-sheet in an open match; belief, revealed-only or, in a diagnostic match, oracle-diagnostic in a closed one). The hash is the SHA-256 that names the block's identity.
+   */
+  sheet_source?: {
+    kind: "engine-sheet" | "belief" | "revealed-only" | "oracle-diagnostic";
+    hash: string;
+  };
+  /**
+   * Only an oracle-sheet match (id oracle-<name>, sheet_source.kind oracle-diagnostic): the label every record and page of it carries. The block held the true opponent sheet; the match is hidden information, a diagnostic, never a result and never training data.
+   */
+  diagnostic?: "oracle sheet: hidden information, diagnostic only, never a result";
 }
 /**
  * This interface was referenced by `ProgressEvaluationRecordV2`'s JSON-Schema

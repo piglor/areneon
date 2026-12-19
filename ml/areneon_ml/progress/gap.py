@@ -17,7 +17,7 @@ from __future__ import annotations
 from typing import Any
 
 from areneon_ml.progress.modes import match_extra, match_stem, mode_label
-from areneon_ml.progress.records import SCHEMA_V2
+from areneon_ml.progress.records import SCHEMA_V2, is_oracle
 from areneon_ml.progress.stats import (
     PAIR_INTERVAL_LABEL,
     PPM,
@@ -44,12 +44,14 @@ def _score_ppm(match: dict[str, Any]) -> int:
 
 def _gapped(match: dict[str, Any]) -> bool:
     """Whether a match takes part: a scripted baseline or the other run's pair, played by the
-    plain candidate (a search or ablation match plays one mode)."""
+    plain candidate (a search or ablation match plays one mode; an oracle-sheet match is a labelled
+    diagnostic, never a result)."""
     return (
         match["opponent"]["kind"] in ("baseline", "run")
         and "search" not in match
         and "solve" not in match
         and match.get("candidate_preview") is None
+        and not is_oracle(match)
     )
 
 

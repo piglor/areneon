@@ -91,14 +91,27 @@ def test_the_dashboard_shows_the_blocks_and_flags_an_invalid_run() -> None:
 
 
 def test_the_progress_dashboard_shows_each_matchs_sheet_counts_and_flags_an_invalid_one() -> None:
-    def match(match_id: str, sheet: SheetCounts | None) -> Any:
-        return SimpleNamespace(match_id=match_id, sheet=sheet)
+    def match(
+        match_id: str,
+        sheet: SheetCounts | None,
+        source: dict[str, str] | None = None,
+        team_sheets: str = "closed",
+    ) -> Any:
+        return SimpleNamespace(
+            match_id=match_id, sheet=sheet, sheet_source=source, team_sheets=team_sheets
+        )
 
     facts = SimpleNamespace(
         matches=[
-            match("a-argmax", counts(100, 0)),
+            match("a-argmax", counts(100, 0), {"kind": "belief", "hash": "ab" * 32}),
             match("b-argmax", counts(100, 5, ("x", 5))),
             match("c", None),
+            match(
+                "oracle-a-argmax",
+                counts(100, 0),
+                {"kind": "oracle-diagnostic", "hash": "cd" * 32},
+                "oracle",
+            ),
         ]
     )
     html = _progress_sheet_section(SimpleNamespace(progress={3: facts}))  # type: ignore[arg-type]
@@ -107,5 +120,9 @@ def test_the_progress_dashboard_shows_each_matchs_sheet_counts_and_flags_an_inva
     assert "g3 b-argmax" in html
     assert "g3 c" not in html
     assert html.count("INVALID: refused share above 1%") == 1
+    assert "belief abababababab" in html  # the source kind and the start of its hash
+    assert "not stated" in html  # an older record names no source
+    assert html.count("oracle sheet: hidden information, diagnostic only, never a result") == 1
+    assert "oracle-diagnostic cdcdcdcdcdcd" in html
     empty = SimpleNamespace(progress={3: SimpleNamespace(matches=[match("c", None)])})
     assert _progress_sheet_section(empty) == ""  # type: ignore[arg-type]

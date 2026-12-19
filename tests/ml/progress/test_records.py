@@ -11,10 +11,12 @@ from typing import Any
 import pytest
 from areneon_ml.loop.records import policy_id
 from areneon_ml.progress.records import (
+    ORACLE_NOTICE,
     RANDOM_PREVIEW_POLICY,
     ProgressRecordError,
     game_manifest,
     is_open,
+    is_oracle,
     log_hash,
     read_game_record,
     read_progress_record,
@@ -339,7 +341,7 @@ def test_an_ablation_match_is_argmax_and_never_mixed_with_ordinary_matches() -> 
         ("open-manifests-one-format", "must hold two formats"),
         ("open-manifests-other-commit", "share one engine commit and one regulation"),
         ("open-vs-anchor", "scripted baseline or another run's pair"),
-        ("open-with-sheet-counts", "not a search, solver, ablation or sheet-block match"),
+        ("open-with-sheet-counts", "names its source engine-sheet"),
     ],
 )
 def test_each_open_sheet_rule_has_its_own_message(name: str, message: str) -> None:
@@ -356,3 +358,122 @@ def test_an_open_match_uses_the_open_manifest_of_game_manifests() -> None:
     assert game_manifest(record, twin)["format_id"] == ACTIVE_OPEN_FORMAT
     assert is_open(twin)
     assert not is_open(closed)
+
+
+# ---- the block source of a match and the oracle-sheet diagnostic (ADR-027 sections 5a and 7) ----
+
+HASH = "ab" * 32
+
+
+def _closed(source: dict[str, str] | None = None) -> dict[str, Any]:
+    record = copy.deepcopy(sample(f"{EVALUATION2}/valid/sheet-match"))
+    if source is not None:
+        record["matches"][0]["sheet_source"] = source
+    return record
+
+
+def _named(record: dict[str, Any], match_id: str) -> dict[str, Any]:
+    record["matches"][0]["match_id"] = match_id
+    for row in record["games"]:
+        row["match_id"] = match_id
+    return record
+
+
+def _oracle(**change: Any) -> dict[str, Any]:
+    record = _named(
+        _closed({"kind": "oracle-diagnostic", "hash": HASH}), "oracle-actor-rule-argmax"
+    )
+    record["matches"][0]["diagnostic"] = ORACLE_NOTICE
+    record["matches"][0].update(change)
+    return record
+
+
+def _open_with_sheet(source: dict[str, str] | None = None) -> dict[str, Any]:
+    record = copy.deepcopy(sample(f"{EVALUATION2}/valid/open-match"))
+    record["matches"][1]["sheet"] = {
+        "requests": 40,
+        "refused": 4,
+        "refusals": [{"code": "reader_flagged", "count": 4}],
+    }
+    if source is not None:
+        record["matches"][1]["sheet_source"] = source
+    for row in record["games"]:
+        if row["match_id"] == "open-actor-rule-argmax":
+            row["sheet"] = {
+                "requests": 10,
+                "refused": 1,
+                "refusals": [{"code": "reader_flagged", "count": 1}],
+            }
+    return record
+
+
+def test_a_match_names_its_block_source() -> None:
+    for kind in ("belief", "revealed-only"):
+        found = read_progress_record(_closed({"kind": kind, "hash": HASH}))
+        assert found["matches"][0]["sheet_source"]["kind"] == kind
+    assert "sheet_source" not in read_progress_record(_closed())["matches"][0]
+    opened = read_progress_record(_open_with_sheet({"kind": "engine-sheet", "hash": HASH}))
+    assert opened["matches"][1]["sheet_source"]["kind"] == "engine-sheet"
+
+
+def test_an_oracle_match_is_closed_labelled_and_named_oracle() -> None:
+    found = read_progress_record(_oracle())["matches"][0]
+    assert found["diagnostic"] == ORACLE_NOTICE
+    assert is_oracle(found)
+    assert not is_oracle(read_progress_record(_closed())["matches"][0])
+
+
+def test_a_source_that_does_not_fit_its_match_is_refused() -> None:
+    bare = copy.deepcopy(sample(f"{EVALUATION2}/valid/baseline-match"))
+    bare["matches"][0]["sheet_source"] = {"kind": "belief", "hash": HASH}
+    cases = [
+        (bare, "sheet_source is present only with sheet counts"),
+        (
+            _open_with_sheet({"kind": "belief", "hash": HASH}),
+            "names its source engine-sheet",
+        ),
+        (
+            _closed({"kind": "engine-sheet", "hash": HASH}),
+            "only an open-sheet match carries the engine-sheet source",
+        ),
+        (
+            _closed({"kind": "oracle-diagnostic", "hash": HASH}),
+            "only an oracle-<name> match carries the oracle-diagnostic source",
+        ),
+    ]
+    for raw, message in cases:
+        with pytest.raises(ProgressRecordError, match=re.escape(message)):
+            read_progress_record(raw)
+
+
+def test_the_oracle_notice_rules_are_each_refused() -> None:
+    no_notice = _oracle()
+    del no_notice["matches"][0]["diagnostic"]
+    stray = _closed({"kind": "belief", "hash": HASH})
+    stray["matches"][0]["diagnostic"] = ORACLE_NOTICE
+    wrong_kind = _oracle()
+    wrong_kind["matches"][0]["sheet_source"]["kind"] = "belief"
+    other_opponent = _oracle()
+    other_opponent["matches"][0]["opponent"] = {
+        "kind": "previous",
+        "policy_id": f"policy:{HASH}",
+        "checkpoints": {"preview": "1" * 64, "battle": "2" * 64},
+    }
+    no_counts = _named(
+        copy.deepcopy(sample(f"{EVALUATION2}/valid/baseline-match")), "oracle-actor-rule-argmax"
+    )
+    no_counts["matches"][0]["diagnostic"] = ORACLE_NOTICE
+    mixed = _oracle()
+    mixed["matches"][0]["candidate_preview"] = {"kind": "random"}
+    with pytest.raises(ProgressRecordError, match="not a search, solver or ablation match"):
+        read_progress_record(mixed)
+    cases = [
+        (no_notice, "the oracle notice is present exactly on an oracle-<name> match"),
+        (stray, "the oracle notice is present exactly on an oracle-<name> match"),
+        (wrong_kind, "carries sheet counts of source oracle-diagnostic"),
+        (other_opponent, "plays a scripted baseline or another run's pair"),
+        (no_counts, "carries sheet counts of source oracle-diagnostic"),
+    ]
+    for raw, message in cases:
+        with pytest.raises(ProgressRecordError, match=re.escape(message)):
+            read_progress_record(raw)

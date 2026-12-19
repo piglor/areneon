@@ -191,6 +191,18 @@ class GameRecordHash(RootModel[StrictStr]):
     root: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
 
 
+class SheetSource(BaseModel):
+    """
+    Only a match with sheet counts: the source of the blocks the candidate seat was given, named by kind and hash (engine-sheet in an open match; belief, revealed-only or, in a diagnostic match, oracle-diagnostic in a closed one). The hash is the SHA-256 that names the block's identity.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["engine-sheet", "belief", "revealed-only", "oracle-diagnostic"]
+    hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+
+
 class Played(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -836,6 +848,17 @@ class Match(BaseModel):
     sheet: SheetCounts | MISSING = MISSING
     """
     Only a match of a pair that reads opponent_sheet: the candidate seat's block counts summed over the match's games. The refused share is derived on display, with E4's 1% validity rule.
+    """
+    sheet_source: SheetSource | MISSING = MISSING
+    """
+    Only a match with sheet counts: the source of the blocks the candidate seat was given, named by kind and hash (engine-sheet in an open match; belief, revealed-only or, in a diagnostic match, oracle-diagnostic in a closed one). The hash is the SHA-256 that names the block's identity.
+    """
+    diagnostic: (
+        Literal["oracle sheet: hidden information, diagnostic only, never a result"]
+        | MISSING
+    ) = MISSING
+    """
+    Only an oracle-sheet match (id oracle-<name>, sheet_source.kind oracle-diagnostic): the label every record and page of it carries. The block held the true opponent sheet; the match is hidden information, a diagnostic, never a result and never training data.
     """
 
 

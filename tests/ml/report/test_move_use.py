@@ -15,6 +15,7 @@ from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
 from areneon_ml.progress.run import progress_generation
 from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.report import move_use as move_use_module
 from areneon_ml.report.model import read_report_model
 from areneon_ml.report.move_use import (
     CLASS_ORDER,
@@ -28,6 +29,7 @@ from areneon_ml.report.move_use import (
     progress_move_use,
     read_move_classes,
     share_ppm,
+    stored_games,
     to_id,
 )
 from areneon_ml.report.render import build_report
@@ -445,3 +447,21 @@ def test_the_progress_command_prints_the_diagnostic(run: Path, tmp_path: Path) -
     assert used is not None
     assert used["stored_games"] == len(used["matches"])  # one stored game per match
     assert json.loads(jcs(used))["label"] == LABEL
+
+
+def test_an_oracle_sheet_game_stays_out_of_the_stored_games_and_so_out_of_every_tally(
+    run: Path, root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An oracle game stored beside plain ones leaves the results equal to plain-only."""
+    config = config_of(run)
+    everything = list(stored_games(root, 1, config))
+    assert len({g.match_id for g in everything}) > 1
+    hidden = everything[0].match_id
+    monkeypatch.setattr(move_use_module, "is_oracle", lambda match: match["match_id"] == hidden)
+    kept = list(stored_games(root, 1, config))
+    plain_only = [g for g in everything if g.match_id != hidden]
+    assert kept
+    assert [(g.match_id, g.game) for g in kept] == [(g.match_id, g.game) for g in plain_only]
+    classes = committed_move_classes(config.format_id)
+    assert classes is not None
+    assert move_use(kept, classes) == move_use(plain_only, classes)

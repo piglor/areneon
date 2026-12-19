@@ -39,6 +39,7 @@ from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
 from areneon_ml.progress.records import (
     ProgressRecordError,
+    is_oracle,
     read_game_record,
     read_progress_record,
     record_hash,
@@ -412,6 +413,8 @@ def read_stored_games(target: Path, record: dict[str, Any]) -> Iterator[StoredGa
         row = rows.get((game["match_id"], game["game"]))
         if match is None or row is None or record_hash(game) not in match["game_record_hashes"]:
             raise MoveUseError(f"games/{path.name} is not a game progress.json lists")
+        if is_oracle(match):
+            continue  # an oracle-sheet game is a labelled diagnostic: never in the tallies
         yield StoredGame(
             game["match_id"],
             game["game"],
