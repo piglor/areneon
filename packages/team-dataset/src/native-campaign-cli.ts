@@ -297,6 +297,11 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     if (error instanceof PoolSpecError) throw new CampaignUsageError(error.message);
     throw error;
   }
+  // The mode's own arguments are checked before the engine is asked anything (the refused teams are drawn from the native engine).
+  if (mode === "shard") {
+    const [k, s] = (values.shard ?? "").split("/").map(Number) as [number, number];
+    if ((values.shard ?? "").split("/").length !== 2 || !Number.isSafeInteger(k) || !Number.isSafeInteger(s) || s < 1 || k < 0 || k >= s) throw new CampaignUsageError("--shard is K/S with 0 <= K < S");
+  } else if (values.shards === undefined || values.report === undefined) throw new CampaignUsageError("ledger needs --shards and --report");
   const detail = armPoolDetail(engine, poolSpec.kind === "dataset" ? poolSpec.dir : undefined);
   const { dataset_hash, excluded_teams, excluded_abilities } = detail;
   // The teams the native engine refuses are left out of the corpus (counted, with their entities): they play on Showdown in training, and the ledger re-derives this set.
@@ -315,7 +320,6 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   if (mode === "shard") {
     const parts = (values.shard ?? "").split("/").map(Number);
     const [k, s] = parts as [number, number];
-    if (parts.length !== 2 || !Number.isSafeInteger(k) || !Number.isSafeInteger(s) || s < 1 || k < 0 || k >= s) throw new CampaignUsageError("--shard is K/S with 0 <= K < S");
     // No worker, so no pair battle: battle i takes mix i mod 4, and a shard K/S with S a multiple of 4 holds the mix K mod 4 alone.
     if (identityFile !== undefined && (s % PAIR_MIXES.length !== 0 || k % PAIR_MIXES.length === PAIR_MIXES.length - 1)) throw new CampaignUsageError(`--pair-identity (no worker) takes only shards of scripted battles: --shard K/S with S a multiple of ${PAIR_MIXES.length} and K mod ${PAIR_MIXES.length} not ${PAIR_MIXES.length - 1}`);
     const seed = campaignSeed({ backend_commit: fork });
@@ -334,10 +338,9 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
       await worker?.close();
     }
   }
-  if (values.shards === undefined || values.report === undefined) throw new CampaignUsageError("ledger needs --shards and --report");
   const forkDir = values["fork-dir"] ?? join(repoRoot, "vendor/ninjask");
   assertForkCheckout(forkDir, fork);
-  const fresh = values.shards.split(",").flatMap((file) => readShard(file));
+  const fresh = (values.shards as string).split(",").flatMap((file) => readShard(file));
   // An unplayable claim is never trusted: each is recorded again here, and must crash with the same engine error (#1539).
   let reRecorded = new Set<number>();
   if (fresh.some((b) => isUnplayable(b) && b.index < battles)) {
@@ -375,7 +378,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     regression: regression.map((c) => ({ id: c.tally.spec.id, battles: c.battles, steps: c.steps, differences: c.differences.length, ...(regressionRefused === 0 ? {} : { refused_battles: regressionRefused }) })),
     ...ledgerCounts(ledger),
   };
-  writeFileSync(values.report, `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(values.report as string, `${JSON.stringify(report, null, 2)}\n`);
   return report;
 }
 

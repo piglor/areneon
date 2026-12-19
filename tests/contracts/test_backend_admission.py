@@ -21,6 +21,7 @@ from areneon_contracts.backend_admission import (
     fresh_seed,
     read_backend_admission,
 )
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 SAMPLES = Path(__file__).resolve().parents[2] / "fixtures/contracts"
 HASHES: dict[str, str] = json.loads((SAMPLES / "hashes.json").read_text(encoding="utf-8"))
@@ -265,7 +266,7 @@ def test_the_kernel_ledger_has_its_pinned_hash_through_the_hashed_reader() -> No
 # Python reader, has the pinned hash.
 KERNEL_LEDGER = (
     Path(__file__).resolve().parents[2]
-    / "config/backends/gen9championsvgc2026regmd.damage-kernel.admission.a2eddd7d.jsonl"
+    / f"config/backends/{ACTIVE_FORMAT}.damage-kernel.admission.a2eddd7d.jsonl"
 )
 KERNEL_ADMISSION_HASH = "6033b01bed5e75c3185c8ff7272693b92a98cd5d63f96abd2e475aca79ed3d4c"
 # The Showdown pin the regmd kernel ledger is bound to.

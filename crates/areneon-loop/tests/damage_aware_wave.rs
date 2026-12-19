@@ -58,7 +58,6 @@ use areneon_observe::player_view::Regime;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const FORMAT: &str = "gen9championsvgc2026regmd";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn root() -> PathBuf {
@@ -818,18 +817,19 @@ fn built_probe() -> Option<(ProcessSpec, (Vec<String>, Vec<String>), LedgerAdmis
         eprintln!("skipped: no native probe process");
         return None;
     };
+    let format_id = areneon_loop::active::format_id().unwrap();
     let spec = ProcessSpec {
         bin: PathBuf::from(bin),
         prefix: Vec::new(),
-        dex: PathBuf::from(data).join(format!("format/{FORMAT}.json")),
+        dex: PathBuf::from(data).join(format!("format/{format_id}.json")),
         timeout: Duration::from_secs(120),
         start: START_TIMEOUT,
     };
-    let blockers = read_ko_blockers(&root().join(format!("config/mechanics/{FORMAT}.json")))
+    let blockers = read_ko_blockers(&root().join(format!("config/mechanics/{format_id}.json")))
         .expect("the mechanics config's ko blockers");
     let ledger = LedgerAdmission::read(
         &root().join(format!(
-            "config/backends/{FORMAT}.native-probe.admission.{LEDGER_SUFFIX}.jsonl"
+            "config/backends/{format_id}.native-probe.admission.{LEDGER_SUFFIX}.jsonl"
         )),
         &commit,
         &engine,

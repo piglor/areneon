@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { KERNEL_LEDGER_SUFFIX, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT } from "../src/index.ts";
+import { ACTIVE_FORMAT, KERNEL_LEDGER_SUFFIX, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT } from "../src/index.ts";
 
 const root = (path: string): string => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 
@@ -11,7 +11,7 @@ describe("the names of the native ledgers of the live pins", () => {
   });
 
   it("place each file under config/backends with the format and the suffix", () => {
-    const fmt = "gen9championsvgc2026regmd";
+    const fmt = ACTIVE_FORMAT;
     expect(nativeLedgerPath(fmt, "probe-ledger")).toBe(`config/backends/${fmt}.native-probe.admission.${NATIVE_LEDGER_SUFFIX}.jsonl`);
     expect(nativeLedgerPath(fmt, "probe-report")).toBe(`config/backends/${fmt}.native-probe.admission-report.${NATIVE_LEDGER_SUFFIX}.json`);
     expect(nativeLedgerPath(fmt, "battle-form")).toBe(`config/backends/${fmt}.native-battle.routing.${NATIVE_LEDGER_SUFFIX}.jsonl`);
