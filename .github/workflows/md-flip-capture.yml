@@ -31,17 +31,18 @@ jobs:
       - run: git submodule update --init vendor/pokemon-showdown
       - uses: ./.github/actions/showdown
       - uses: ./.github/actions/sample-showdown
-      - name: batch 11 (each script logged, none stops the run)
+      - name: batch 12 (each script logged, none stops the run)
         shell: bash
         run: |
           mkdir -p "$RUNNER_TEMP/logs"
           run() { name=$1; shift; echo "== $name"; if "$@" >"$RUNNER_TEMP/logs/$name.log" 2>&1; then echo "ok $name" >> "$RUNNER_TEMP/logs/_status"; else echo "FAIL $name ($?)" | tee -a "$RUNNER_TEMP/logs/_status"; tail -20 "$RUNNER_TEMP/logs/$name.log"; fi; }
           B=packages/showdown-bridge/scripts
-          OM=config/opponent-model/gen9championsvgc2026regmd; TM=config/teams/gen9championsvgc2026regmd
-          run prior-uniform node $B/export-generator-prior.ts --commit b7cda7af2f1744ad4934d38fb379b1d3cfc3ffc2 --out $OM/generator-matched.uniform-v1.a2eddd7d.json
-          run prior-mixture-r node $B/export-generator-prior.ts --commit 26a1256302bdf1fecbac68b322624e7608b72352 --config $TM/generator.mixture-r.a2eddd7d.json --out $OM/generator-matched.mixture-r-v1.a2eddd7d.json
-          run role-sets-prior node $B/export-role-sets-prior.ts --fill $OM/generator-matched.uniform-v1.a2eddd7d.json --out $OM/role-sets.fill-uniform-v1.a2eddd7d.json
-          run md-identities node packages/team-dataset/scripts/md-identities.ts
+          F=gen9championsvgc2026regmd; T=fixtures/teams/$F/datasets/fixtures-v1
+          SF=fixtures/showdown/$F/search-fidelity; mkdir -p $SF
+          cp fixtures/showdown/gen9championsvgc2026regmc/search-fidelity/targets.json $SF/targets.json
+          run fidelity-src node packages/team-dataset/scripts/generate.ts generate --config config/teams/$F/generator.json --labels config/teams/$F/labels.json --format $F --out "$RUNNER_TEMP/search-fidelity-src" --dataset-id search-fidelity-src --generation-key 775cf690c68e8efce8deb29d548fc1da69c0612fb378e876a75798411ad80388 --assignment-key 38198457df1773d2543f0be1cbadba1ea0e5a1fb3949e3a973023ecf4ec6a8cf --pilot $T/pilot.json --dev 3000 --validation 50 --training 50 --generator-commit 14a992eee2fbfc926762f79b4d51f5fb0d1ef535
+          run capture-search-fidelity node $B/capture-search-fidelity-corpus.ts --dataset "$RUNNER_TEMP/search-fidelity-src"
+          run fidelity-report sh -c "node packages/showdown-bridge/test/fidelity/report-cli.ts --json $SF/fidelity-report.json > $SF/fidelity-report.md"
       - name: the changed files
         if: always()
         shell: bash

@@ -13,7 +13,7 @@ import { loadEngine } from "../../src/engine.ts";
 import { featureSetup } from "../../src/league-generation.ts";
 import { SAMPLES_DIR } from "../../src/samples.ts";
 import { readTrainingRunConfig } from "../../src/training-run-config.ts";
-import { activeFormatSample } from "../src/active-sample.ts";
+import { activeFormatSample } from "../../src/active-sample.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
