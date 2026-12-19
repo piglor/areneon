@@ -230,13 +230,26 @@ def _split(records: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], list[li
     return plain, digests
 
 
-def jobs(option_cases: bool = False) -> Iterator[Job]:
+def decision_files(format_dir: Path) -> tuple[Path, Path, Path]:
+    """The pairs file, choice directory and choice channels of a format's captures."""
+    return (
+        format_dir / "a2-pairs.json",
+        format_dir / "choices",
+        format_dir / "choice-channels" / "channels.json",
+    )
+
+
+def jobs(option_cases: bool = False, format_dir: Path | None = None) -> Iterator[Job]:
     """Every job of the gate, in the order of the fixtures: the channel corpora (both seats), the
     A1 and A2 forms of the pairs file, the golden choice corpus and the hand-written cases; under
-    an option set (``option_cases``) the cases of the options' own columns follow."""
+    an option set (``option_cases``) the cases of the options' own columns follow. ``format_dir``
+    names the captures of another format (the frozen one a rebind record was verified on); it
+    defaults to the active format's."""
+    root = FORMAT_DIR if format_dir is None else format_dir
+    pairs_file, choices_dir, choice_channels = decision_files(root)
     for directory, numbered in reducer_gate.CORPORA:
-        for name in reducer_gate._names(FORMAT_DIR / directory, numbered):
-            path = FORMAT_DIR / directory / name
+        for name in reducer_gate._names(root / directory, numbered):
+            path = root / directory / name
             document = _read(path)
             for seat in reducer_gate.SEATS:
                 player = document.get("as_player", {}).get(seat, seat)
@@ -253,11 +266,11 @@ def jobs(option_cases: bool = False) -> Iterator[Job]:
                     return list(channel_records(encoder, player, team, lines, mode))
 
                 yield f"{relative(path)}|{seat}", True, run_channel
-    pairs = _read(PAIRS_FILE)
+    pairs = _read(pairs_file)
     for side in ("a1", "a2"):
-        yield f"{relative(PAIRS_FILE)}|{side}", False, _queries_run(pair_queries(pairs, side))
-    channels = _read(CHOICE_CHANNELS)
-    for path in sorted(CHOICES_DIR.glob("*.json")):
+        yield f"{relative(pairs_file)}|{side}", False, _queries_run(pair_queries(pairs, side))
+    channels = _read(choice_channels)
+    for path in sorted(choices_dir.glob("*.json")):
         case = _read(path)
         queries = [choice_query(case, channels[path.name]["lines"])]
         yield f"{relative(path)}|{case['player']}", False, _queries_run(queries)
