@@ -64,7 +64,17 @@ export function build(): unknown {
     [1_000_001n, 2_000_000n],
     [5n, 10_000_000n],
   ].map(([n, d]) => ({ ratio: `${n}/${d}`, round_ppm: roundPpm(ratio(n as bigint, d as bigint)) }));
-  return { pairs, lists, edges };
+  // Negative operands (a difference of two ratios is one), drawn after everything above so the sections above keep their values.
+  const signed = Array.from({ length: 60 }, () => {
+    const side = (): Ratio => {
+      const r = operand();
+      return next() % 2n === 0n ? ratio(-r.num, r.den) : r;
+    };
+    const a = side();
+    const b = side();
+    return { a: show(a), b: show(b), add: show(add(a, b)), mul: show(mul(a, b)), div: show(div(a, b)), greater: greater(a, b) };
+  });
+  return { pairs, lists, edges, signed };
 }
 
 const text = `${JSON.stringify(build(), null, 1)}\n`;

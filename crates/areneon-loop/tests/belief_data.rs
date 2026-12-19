@@ -89,6 +89,41 @@ fn the_operations_print_what_the_bridge_prints() {
             .collect();
         assert_eq!(weights, wanted, "weights {at}");
     }
+    let signed = reference["signed"].as_array().unwrap();
+    assert!(
+        signed
+            .iter()
+            .any(|p| p["a"].as_str().unwrap().starts_with('-'))
+    );
+    assert!(
+        signed
+            .iter()
+            .any(|p| p["b"].as_str().unwrap().starts_with('-'))
+    );
+    for (at, pair) in signed.iter().enumerate() {
+        let (a, b) = (r(&pair["a"]), r(&pair["b"]));
+        assert_eq!(a.to_string(), pair["a"].as_str().unwrap(), "signed {at}");
+        assert_eq!(
+            a.add(&b).to_string(),
+            pair["add"].as_str().unwrap(),
+            "signed add {at}"
+        );
+        assert_eq!(
+            a.mul(&b).to_string(),
+            pair["mul"].as_str().unwrap(),
+            "signed mul {at}"
+        );
+        assert_eq!(
+            a.div(&b).unwrap().to_string(),
+            pair["div"].as_str().unwrap(),
+            "signed div {at}"
+        );
+        assert_eq!(
+            a.greater(&b),
+            pair["greater"].as_bool().unwrap(),
+            "signed greater {at}"
+        );
+    }
     for edge in reference["edges"].as_array().unwrap() {
         assert_eq!(r(&edge["ratio"]).round_ppm(), edge["round_ppm"].as_i64());
     }
