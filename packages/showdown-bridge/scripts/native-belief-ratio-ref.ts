@@ -1,4 +1,4 @@
-// The reference of the native belief's exact arithmetic (crates/areneon-loop/src/belief/ratio.rs): the TypeScript `Ratio`
+// The reference of the native belief's exact arithmetic (the loop crate, src/belief/ratio.rs): the TypeScript `Ratio`
 // operations of `@areneon/opponent-model` over seeded operands from a few bits to about 1000 bits, with the results as decimal text.
 //
 // Usage: node packages/showdown-bridge/scripts/native-belief-ratio-ref.ts [--check]
