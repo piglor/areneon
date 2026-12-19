@@ -162,6 +162,11 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
       else mon.formeChange(shown, null, true);
       if (mon.species.id !== shown) return null;
     }
+    // A Mega Evolution re-runs the Mega forme's ability on arrival (Trace copies a foe's ability again, here the candidate's): the own Pokemon then holds
+    // another ability than the request shows (Meowstic-F-Mega traces Shadow Tag in the scenario and is immune to it), so the scenario is not the real state.
+    for (const [index, entry] of request.side.pokemon.entries()) {
+      if (entry.condition !== "0 fnt" && toId((side.pokemon[index] as WMon).ability) !== toId((ownSets[index] as PokemonSet).ability)) return null;
+    }
     for (const mon of down) mon.faint();
     if (down.length > 0) settleFaints(battle);
     if (battle.ended) return null;

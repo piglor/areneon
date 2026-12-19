@@ -34,7 +34,7 @@ describe("a TrainingSet without a routed id is unchanged", () => {
     const { set } = await load([await seat("p1", "first-legal"), await seat("p2", "first-legal")], {}, "first-legal");
     expect(Object.keys(set)).not.toContain("routed_behaviour_policy_id");
     expect(set.stream_sha256).toBe("a6d4b3e6c5003bdcec97858f974c46f61db37dff234579448b066c2600fc4cf7");
-    expect(digest(set)).toBe("2b884caab1dc0ac60daaacec9e32aeace7cf1f4916c3d447ca57fd2e87213f22");
+    expect(digest(set)).toBe("5c4d2dc7fb5226e768d9d3214362dfde20fc63d36b7c8d7c6945a521bc9eb720");
   });
 });
 

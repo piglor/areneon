@@ -125,7 +125,14 @@ describe("a scenario-start trigger", () => {
       const set = team.find((candidate) => (candidate.name === "" ? candidate.species : candidate.name) === name) as PokemonSet;
       set.item = "White Herb";
       (first as { item: string }).item = "whiteherb";
-      return { ...input, request, team };
+      const modified = { ...input, request, team };
+      // The herb must really be consumed by the start (an own Pokemon with Inner Focus, Oblivious and the like is immune to Intimidate): a record that admits no trigger refuses it.
+      const built = createWorldBuilder(bare()).build(modified);
+      if (built.kind !== "refused" || built.refusal.code !== "state_unwritten" || built.refusal.item !== "start_trigger_restore") continue;
+      const admitted = structuredClone(context.writers);
+      admitted.admitted = [{ kind: "start_trigger", id: "whiteherb", class: "W" }];
+      if (createWorldBuilder({ ...context, writers: readWorldWriters(admitted, engine) }).build(modified).kind !== "world") continue;
+      return modified;
     }
     return null;
   };
