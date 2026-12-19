@@ -180,7 +180,7 @@ describe.each(["generator-matched", "role-sets"] as const)("worlds of the %s arm
   }, 300_000);
 
   it("gives the same worlds on the same stream and other worlds on another", () => {
-    const pick = decisions.filter((_, i) => i % 6 === 0).slice(0, 12);
+    const pick = decisions.filter((_, i) => i % 6 === 0).slice(0, 36);
     const run = (salt: string): string[] => {
       const again = samplerOf(arm);
       return pick.map((d, i) => {
