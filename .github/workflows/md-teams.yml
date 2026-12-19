@@ -1,7 +1,7 @@
 name: md-teams
 
 # Temporary: generates the regmd team artefacts in CI (verdicts, fixtures-v1, train-md-v1) and uploads the changed files.
-# Removed before the pull request is final. (Run 2: label set without the abilities the M-D engine data lacks.)
+# Removed before the pull request is final. (Run 3: a Mega stone held by two roster formes shows as the one the validator picks.)
 run-name: md teams @ ${{ github.ref_name }}
 
 on:

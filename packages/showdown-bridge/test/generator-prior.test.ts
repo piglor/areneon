@@ -251,8 +251,35 @@ describe("megaPreviewSpecies reads the pinned engine's stone data", () => {
     expect(megaPreviewSpecies(fake({ Other: "Else" }), v, names).size).toBe(0);
   });
 
-  it("refuses a stone that names two forms or a form outside the roster", () => {
-    expect(() => megaPreviewSpecies(fake({ Aaa: "Aaa-Mega", Bbb: "Aaa-Mega" }), v, names)).toThrow(/exactly one/);
+  it("refuses a stone that names only forms outside the roster, or a name the table lacks, and leaves out a form the roster does not hold", () => {
     expect(() => megaPreviewSpecies(fake({ Ghost: "Aaa-Mega" }), v, names)).toThrow(/exactly one/);
+    expect(() => megaPreviewSpecies(fake({ Aaa: "Aaa-Mega", Nameless: "Aaa-Mega" }), v, names)).toThrow(/exactly one/);
+    const wide = { ...names, species: [...(names as { species: unknown[] }).species, { id: "outside", name: "Outside" }] } as never;
+    expect(megaPreviewSpecies(fake({ Aaa: "Aaa-Mega", Outside: "Aaa-Mega" }), v, wide)).toEqual(new Map([["aaamega", "aaa"]]));
+  });
+
+  // A stone that two roster formes hold: the validator decides which one a holder of the Mega forme becomes.
+  const withValidator = (stone: unknown, becomes: string): Engine =>
+    ({
+      sim: {
+        Dex: {
+          mod: () => ({
+            items: { get: () => ({ megaStone: stone, name: "I1" }) },
+            species: { get: (id: string) => ({ name: id }) },
+            abilities: { get: (id: string) => ({ name: id }) },
+            moves: { get: (id: string) => ({ name: id }) },
+            natures: { all: () => [{ name: "Hardy" }] },
+          }),
+          formats: { get: () => ({ mod: "m" }) },
+        },
+        TeamValidator: { get: () => ({ validateSet: (set: { species: string }) => { set.species = becomes; return null; } }) },
+      },
+    }) as never;
+  const two = { Aaa: "Aaa-Mega", Bbb: "Aaa-Mega" };
+
+  it("takes, of several pre-Mega formes the roster holds, the one the validator makes of a holder, and refuses an answer outside them", () => {
+    expect(megaPreviewSpecies(withValidator(two, "bbb"), v, names)).toEqual(new Map([["aaamega", "bbb"]]));
+    expect(() => megaPreviewSpecies(withValidator(two, "mask"), v, names)).toThrow(/does not turn its holder into one of aaa, bbb/);
+    expect(() => megaPreviewSpecies(fake(two), v, names)).toThrow(/exactly one/);
   });
 });
