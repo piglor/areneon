@@ -907,7 +907,7 @@ export { supersededRecords } from "./superseded-records.ts";
 export { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, ACTIVE_REGULATION, ActiveRegulationError, parseActiveRegulation, readActiveRegulation, type ActiveRegulation } from "./active-regulation.ts";
 export { ActiveSampleError, activeFormatSample, FORMAT_BOUND_KEYS } from "./active-sample.ts";
 export { loadSampleEngine } from "./sample-engine.ts";
-export { SAMPLE_FORMAT } from "./sample-inputs.ts";
+export { sampleFormat } from "./sample-format.ts";
 export { loadUnsupportedSet, readUnsupportedSet, restrictVocabulary, UNSUPPORTED_SET_FILE, UnsupportedSetError, type UnsupportedSet } from "./unsupported-set.ts";
 // Start-up phase marks of a process, read back by the M-C window's launcher (`team-dataset/src/throughput/startup.ts`).
 export { PHASE_LOG_ENV, phased, recordPhase, recordStarted } from "./phase-log.ts";

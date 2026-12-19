@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   exportEngineData,
   loadSampleEngine,
-  SAMPLE_FORMAT,
+  sampleFormat,
   readTeamGeneratorConfig,
   readTeamLabelSet,
   readTeamVocabulary,
@@ -20,7 +20,7 @@ import {
 import { Drawer } from "../src/draw.ts";
 import { Proposal } from "../src/proposal.ts";
 
-export const FORMAT = SAMPLE_FORMAT;
+export const FORMAT = sampleFormat();
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 export const CONFIG_DIR = join(ROOT, "config/teams", FORMAT);
 export const VOCABULARY_FILE = join(ROOT, "fixtures/showdown", FORMAT, "team-vocabulary.json");

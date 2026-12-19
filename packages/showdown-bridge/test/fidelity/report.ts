@@ -52,6 +52,7 @@ export function blameOf(tag: string, admitted: ReadonlySet<string>): Blame {
     return { cause: "unmodelled", item: null, detail: id };
   }
   if (field === "hp") return who === "opponent" ? { cause: "information", item: null, detail: "opponent_hp" } : { cause: "engine", item: null, detail: "own_hp" };
+  if (field === "drag") return { cause: "information", item: null, detail: "opponent_drag" };
   if (field === "pp") return { cause: "information", item: null, detail: who === "opponent" ? "opponent_pp" : "bench_pp" };
   if (field === "status" || field === "status_state") {
     if (field === "status_state") return { cause: "writer", item: "toxic_stage" };
