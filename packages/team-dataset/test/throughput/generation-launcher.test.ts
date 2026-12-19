@@ -681,3 +681,50 @@ describe("a real tree of busy processes", () => {
     expect(Math.abs(reaped - settled)).toBeLessThanOrEqual(150);
   });
 });
+
+describe("the start-up breakdown of a run", () => {
+  it("keeps the phase lines the run's processes wrote during the cold generation, summed per process and phase, and skips a malformed line", async () => {
+    const s = setup();
+    const { path } = await runGenerationLauncher(s.argv(), s.io());
+    const run = readRun(path);
+    expect(run.startup?.phases).toEqual([
+      { process: "fake", phase: "play", cpu_ms: 3, wall_ms: 2 },
+      { process: "fake", phase: "start", cpu_ms: 7, wall_ms: 9 },
+    ]);
+    expect(run.startup?.roles).toEqual([]);
+    expect(s.standings[0]?.request.env).toEqual({ ARENEON_PHASE_LOG: join(s.work, "phases.jsonl") });
+  });
+
+  it("gives each role its CPU in the cold generation and its median in the warm ones, the standing server's from what each generation adds for it", async () => {
+    const s = setup();
+    let reading = 0;
+    // cumulative per role: the service spends 5000 ms in the cold generation and 100 in each warm one; the play process 50 a generation; a worker appears in the second
+    const roles = (): Record<string, number> => {
+      const n = reading++;
+      return n === 0 ? { play: 0 } : { service: 5000 + 100 * (n - 1), play: 50 * n, ...(n >= 2 ? { wave_worker: 30 * (n - 1) } : {}) };
+    };
+    const own = ports(snapshotsOf(COSTS), NATIVE_EXIT, { roles });
+    const { path } = await runGenerationLauncher(s.argv(), s.io({}, own));
+    const run = readRun(path);
+    expect(run.startup?.roles).toEqual([
+      { role: "play", cold_cpu_ms: 50, warm_cpu_ms: 50 },
+      { role: "service", cold_cpu_ms: 5000, warm_cpu_ms: 100 },
+      { role: "standing", cold_cpu_ms: STAND, warm_cpu_ms: STAND },
+      { role: "wave_worker", cold_cpu_ms: 0, warm_cpu_ms: 30 },
+    ]);
+  });
+
+  it("is absent when neither the roles nor the phases are read, and a session that is gone reads as no roles", async () => {
+    const dir = tempDir();
+    const spec: SessionSpec = {
+      run_id: "x", arm: "native-wave", setting: 1, command: process.execPath, args: [FAKE_SESSION, "--session", "--native-wave", "--native-threads", "1"], cwd: dir, env: { ...process.env, ...AUDIT_ENV, ARENEON_PHASE_LOG: "" },
+      generations: [{ generation: 1, request: { preview: "p", battle: "b", policy_id: "q", out: join(dir, "g1"), native_state: "s", native_summary: join(dir, "s1.json"), routed_policy_id: "r" }, read: () => ({ games: 1, native_games: 1, decisions: 1, shadow_games: 0, shadow_diffs: 0, audit_stride: 0, audit_checked: 0, audit_eligible: 0 }) }],
+      timeout_ms: 30_000, tolerance: TOLERANCE,
+    };
+    const quiet = await playGenerations(spec, ports([0, 100], 100));
+    expect(quiet).toMatchObject({ status: "ok" });
+    expect(quiet.status === "ok" && quiet.run.startup).toBe(undefined);
+    const gone = await playGenerations({ ...spec, generations: spec.generations.map((g) => ({ ...g, request: { ...g.request, out: join(dir, "g1b") } })) }, ports([0, 100], 100, { roles: () => null }));
+    expect(gone.status === "ok" && gone.run.startup).toEqual({ roles: [], phases: [] });
+  });
+});

@@ -122,6 +122,8 @@ export interface StandingServerRequest {
   engineData: string;
   ledger: string;
   runDir: string;
+  /** Extra environment of the server (the run's phase log). */
+  env?: Record<string, string>;
 }
 
 /** One generation's standing. */
@@ -155,7 +157,7 @@ const spawnServer: SpawnServer = (command, args, env) => spawn(command, [...args
 /** Starts the standing server. The process is started now; nothing is asked of it until `build`. */
 export function startStandingServer(request: StandingServerRequest, start: SpawnServer = spawnServer, proc: Proc = new Proc()): StandingServer {
   const root = request.repoRoot;
-  const child = start(request.python, standingServerArgs(request), { PYTHONPATH: `${root}/ml:${root}/packages/schema/python:${root}` });
+  const child = start(request.python, standingServerArgs(request), { ...request.env, PYTHONPATH: `${root}/ml:${root}/packages/schema/python:${root}` });
   const pid = child.pid;
   // A binary that cannot be started is an 'error' event, not an exit: it is kept as the sentence the run is void with, never left to crash the launcher.
   let failure: string | undefined;

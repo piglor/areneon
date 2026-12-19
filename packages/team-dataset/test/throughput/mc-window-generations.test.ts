@@ -382,3 +382,28 @@ describe("the cold fixed cost against a slow warm generation", () => {
     expect(evaluateGenerationWindow(PLAN, mixed).native_cold_fixed_cpu_ms_max).toBe(60_000);
   });
 });
+
+describe("a run's start-up breakdown", () => {
+  const startup = { roles: [{ role: "service", cold_cpu_ms: 31_000, warm_cpu_ms: 9000 }], phases: [{ process: "service", phase: "gate_cross", cpu_ms: 10_000, wall_ms: 12_000 }] };
+  const withStartup = (): GenerationRun[] => runs().map((r) => (r.run_id === "nat-2-1" || r.run_id === "sd-4-1" ? { ...r, startup } : r));
+
+  it("is read with the run, closed, beside the teardown", () => {
+    const good = withStartup();
+    expect(readGenerationRuns(JSON.parse(JSON.stringify(good)) as unknown)).toEqual(good);
+    const both = { ...(good.find((r) => r.run_id === "nat-2-1") as GenerationRun), teardown: { cpu_ms: 1, wall_ms: 1 } };
+    expect(readGenerationRuns([both])).toEqual([both]);
+    expect(() => readGenerationRuns([{ ...both, startup: { roles: [] } }])).toThrow(/nat-2-1: the startup has exactly roles and phases/);
+  });
+
+  it("goes with its native run's cold breakdown into the verdict and its text, and is absent where the record has none", () => {
+    const verdict = evaluateGenerationWindow(PLAN, withStartup());
+    expect(verdict.cold_runs.find((c) => c.run_id === "nat-2-1")?.startup).toEqual(startup);
+    expect(verdict.cold_runs.find((c) => c.run_id === "nat-2-2")).not.toHaveProperty("startup");
+    const text = renderGenerationVerdict(verdict, PLAN);
+    expect(text).toContain("## Native cold start, by role and phase");
+    expect(text).toContain("### nat-2-1");
+    expect(text).not.toContain("### sd-4-1");
+    expect(text).toContain("| service | 31000 | 9000 | 22000 |");
+    expect(renderGenerationVerdict(evaluateGenerationWindow(PLAN, runs()), PLAN)).not.toContain("Native cold start");
+  });
+});
