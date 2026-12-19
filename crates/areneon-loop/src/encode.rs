@@ -1370,7 +1370,9 @@ impl SeatRows {
         let request: Value =
             serde_json::from_str(self.last.as_deref()?.strip_prefix(REQUEST)?).ok()?;
         let (state, sides) = self.reducer.view();
-        if !state.field_conditions.is_empty() {
+        // A terrain counts as a field condition: the bridge's reader files a terrain the engine data does not name under
+        // `field_conditions`, and its check gives no information then (the open-regime corpus holds Misty Terrain turns).
+        if !state.field_conditions.is_empty() || state.terrain.is_some() {
             return None;
         }
         let side = request.get("side")?;
