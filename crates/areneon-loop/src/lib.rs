@@ -32,5 +32,6 @@ pub mod replay;
 pub mod sampler;
 pub mod seat_log;
 pub mod shadow;
+pub mod sheet_open;
 pub mod wave;
 pub mod wire;

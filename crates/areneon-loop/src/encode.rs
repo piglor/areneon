@@ -54,6 +54,7 @@ use crate::engine::Request;
 use crate::policy::{NULL_DIGEST, Observer};
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
+use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
 const REQUEST: &str = "|request|";
 /// Why a configuration with `opponent_sheet` is refused when the row encoder is built.
@@ -1029,6 +1030,25 @@ impl SeatRows {
             self.fed = at + 1;
         }
         Ok(())
+    }
+
+    /// The `engine-sheet/1` block at the request the seat's channel ends in: the opponent's engine-sent sheet, read from
+    /// the seat's own channel (open regime), every field at source `sheet`, the brought share unknown.
+    ///
+    /// # Errors
+    /// The channel does not end in a request, or has no sheet (a closed-format channel), or the sheet is not one this
+    /// builder gives a block for ([`SheetBuildError`]).
+    pub fn engine_sheet(&self) -> Result<EngineSheet, SheetBuildError> {
+        if !self.ends_in_request() {
+            return Err(SheetBuildError::new(
+                "the channel does not end in a request",
+            ));
+        }
+        let (_, sides) = self.reducer.view();
+        let opponent = sides.get(1).ok_or(SheetBuildError::new(
+            "the channel holds no opponent team sheet",
+        ))?;
+        engine_sheet_of(opponent)
     }
 
     /// Whether the last line taken is a request: the channel of a parked seat ends in its request.

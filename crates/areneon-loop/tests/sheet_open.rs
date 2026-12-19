@@ -42,7 +42,7 @@ fn encoder(regime: Regime) -> RowEncoder {
 }
 
 fn digest(block: &EngineSheet) -> String {
-    let bytes = canonicalize(&block.to_json());
+    let bytes = canonicalize(&block.to_json()).unwrap();
     Sha256::digest(bytes.as_bytes())
         .iter()
         .map(|b| format!("{b:02x}"))
