@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { readTeamGeneratorConfig, readTeamVocabulary, supersededRecords, type TeamLabelSet } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it } from "vitest";
 import { checkTeamConfigs, labelProblems, TEAMS_CONFIG_DIR } from "../src/check-labels.ts";
-import { CONFIG_DIR, config, engine, FORMAT, labelSet, MC_CONFIG_DIR, MC_HISTORY_SKIP, table, VOCABULARY_FILE, vocabulary } from "./support.ts";
+import { CONFIG_DIR, config, engine, FORMAT, labelSet, syntheticUsageTable, table, VOCABULARY_FILE, vocabulary } from "./support.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "check-labels-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -92,35 +92,42 @@ describe("a role_sets component is checked against the committed role-set table"
   });
 });
 
-describe.skip(`a usage component is checked against the committed usage tables (${MC_HISTORY_SKIP})`, () => {
-  const mixture = JSON.parse(readFileSync(join(MC_CONFIG_DIR, "generator.mixture-u.27c735b6.json"), "utf8")) as { proposal: { components: { kind: string; usage_table_hash?: string; species_root?: number }[] } };
-  const usage = (): { kind: string; usage_table_hash?: string; species_root?: number } => mixture.proposal.components.find((c) => c.kind === "usage") as never;
+describe("a usage component is checked against the committed usage tables", () => {
+  const usageTable = syntheticUsageTable();
+  const base = JSON.parse(readFileSync(join(CONFIG_DIR, "generator.mixture-r.a2eddd7d.json"), "utf8")) as { proposal: { components: { kind: string; share_permille: number; usage_table_hash?: string; species_root?: number; set_root?: number; floor_permille?: number }[]; gates: Record<string, number> } };
+  const mixture = structuredClone(base);
+  mixture.proposal.components = [
+    { ...(base.proposal.components[0] as object), share_permille: 200 } as never,
+    { kind: "uniform", share_permille: 300 },
+    { kind: "usage", share_permille: 500, usage_table_hash: usageTable.hash, species_root: 2, set_root: 3, floor_permille: 100 },
+  ];
+  mixture.proposal.gates.p1_min_usage_permille = 950;
   const rootWith = (name: string, changed: unknown, withTable: boolean): string => {
     const root = join(scratch, name);
     mkdirSync(join(root, FORMAT, "usage"), { recursive: true });
     cpSync(join(CONFIG_DIR, "labels.json"), join(root, FORMAT, "labels.json"));
     cpSync(join(CONFIG_DIR, "generator.json"), join(root, FORMAT, "generator.json"));
-    if (withTable) cpSync(join(MC_CONFIG_DIR, "usage", "2026-09-1630.27c735b6.json"), join(root, FORMAT, "usage", "2026-09-1630.27c735b6.json"));
-    writeFileSync(join(root, FORMAT, "generator.mixture-u.27c735b6.json"), JSON.stringify(changed));
+    if (withTable) writeFileSync(join(root, FORMAT, "usage", "synthetic.json"), JSON.stringify(usageTable.table));
+    writeFileSync(join(root, FORMAT, "generator.mixture-u.a2eddd7d.json"), JSON.stringify(changed));
     return root;
   };
   const roleFixtures = join(scratch, "role-fixtures");
   mkdirSync(join(roleFixtures, FORMAT), { recursive: true });
   cpSync(join(TEAMS_CONFIG_DIR, "..", "..", "fixtures", "showdown", FORMAT, "role-sets.json"), join(roleFixtures, FORMAT, "role-sets.json"));
+  const component = (config: typeof mixture) => config.proposal.components.find((c) => c.kind === "usage") as { usage_table_hash: string; species_root: number };
 
-  it("accepts the committed example", () => {
+  it("accepts a table committed under usage/ with the hash the config names", () => {
     expect(checkTeamConfigs(engine, rootWith("u-ok", mixture, true), golden, roleFixtures)).toEqual([]);
   });
 
   it("names a hash no committed table has, no table at all, and a species_root that is not the table's", () => {
     const wrong = structuredClone(mixture);
-    (wrong.proposal.components.find((c) => c.kind === "usage") as { usage_table_hash: string }).usage_table_hash = "0".repeat(64);
+    component(wrong).usage_table_hash = "0".repeat(64);
     expect(checkTeamConfigs(engine, rootWith("u-hash", wrong, true), golden, roleFixtures).join()).toMatch(/usage component: no table committed under usage\/ has the hash it names/);
     expect(checkTeamConfigs(engine, rootWith("u-none", mixture, false), golden, roleFixtures).join()).toMatch(/no table committed under usage\//);
     const root = structuredClone(mixture);
-    (root.proposal.components.find((c) => c.kind === "usage") as { species_root: number }).species_root = 3;
+    component(root).species_root = 3;
     expect(checkTeamConfigs(engine, rootWith("u-root", root, true), golden, roleFixtures).join()).toMatch(/species_root is not the table's own \(2\)/);
-    expect(usage().kind).toBe("usage");
   });
 });
 

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import { FEATURE_SET_OUTCOME } from "../src/candidate-features.ts";
-import { createFeatureService } from "../src/feature-service.ts";
+import { causesDelta, createFeatureService } from "../src/feature-service.ts";
 import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { capture, type Captured, corpus, engine } from "./damage-aware-support.ts";
 
@@ -9,6 +9,13 @@ let moves: Captured[] = [];
 beforeAll(async () => {
   moves = (await capture(corpus[0] as never)).filter((c) => c.request.phase === "move" && (c.request.legal?.choices.length ?? 0) >= 2);
 }, 120_000);
+
+describe("the cause counts of a task", () => {
+  it("are the causes' counts since the task began, a cause that did not grow left out", () => {
+    expect(causesDelta({ refused: 1, history_unknown: 2 }, { refused: 4, history_unknown: 2, other: 1 })).toEqual({ refused: 3, other: 1 });
+    expect(causesDelta({}, {})).toEqual({});
+  });
+});
 
 describe("the feature service for probe-outcome/1", () => {
   it("builds the set, reports the outcomes' cost apart and keeps the same bytes through a second service", () => {
