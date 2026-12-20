@@ -559,6 +559,19 @@ def test_a_failed_scoring_capture_turns_the_graphs_off() -> None:
     assert all(torch.equal(r[0], x * 2.0) for r in results)
 
 
+def test_an_out_of_memory_scoring_capture_frees_the_pool() -> None:
+    backend = EagerBackend(fail="oom at capture end", fail_at=1)
+    step_graphs = graphs.StepGraphs(backend)
+    x = torch.ones(3)
+    for name in ["a", "a", "b", "b", "a"]:
+        assert torch.equal(step_graphs.score(name, doubled, [x])[0], x * 2.0)
+    stats = step_graphs.stats
+    assert stats.failure == "OutOfMemoryError"
+    assert backend.released == 1
+    # "a" was captured before the failure and dropped with the pool: it runs eagerly after it
+    assert (stats.score_captures, stats.score_replays, stats.score_eager) == (1, 1, 4)
+
+
 # -- the CUDA backend's calls, with torch.cuda faked ---------------------------------------------
 
 
