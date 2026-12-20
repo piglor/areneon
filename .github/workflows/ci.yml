@@ -548,7 +548,8 @@ jobs:
           export CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
           cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example engine_profile
           bin="$CARGO_TARGET_DIR/release/examples/engine_profile"
-          args=(".tmp/ninjask/data/format/gen9championsvgc2026regmd.json" .tmp/loop-py/teams.txt .tmp/loop-py/team-sets.json 600 64 2)
+          format_id="$(node -p "require('./config/regulation/active.json').format_id")"
+          args=(".tmp/ninjask/data/format/$format_id.json" .tmp/loop-py/teams.txt .tmp/loop-py/team-sets.json 600 64 2)
           "$bin" "${args[@]}" | tee "$out/timings.txt"
           { echo '### Engine stage profile (#1688)'; echo '```'; cat "$out/timings.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 \
