@@ -258,9 +258,9 @@ fn solve(
 /// The prior species the engine announces as another species, grouped by the species they are shown as (prior order).
 fn hidden_species<'p>(
     prior: &'p UsagePrior,
-    shown: &BTreeMap<String, String>,
+    shown: &'p BTreeMap<String, String>,
 ) -> BTreeMap<&'p str, Vec<&'p Species>> {
-    let mut out: BTreeMap<&str, Vec<&Species>> = BTreeMap::new();
+    let mut out: BTreeMap<&'p str, Vec<&'p Species>> = BTreeMap::new();
     for s in &prior.species {
         if let Some(shown_as) = shown.get(&s.id).filter(|a| **a != s.id) {
             out.entry(shown_as.as_str()).or_default().push(s);
