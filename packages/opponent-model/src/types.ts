@@ -37,6 +37,13 @@ export interface BeliefVocabulary {
    */
   readonly natures?: TeamVocabulary["natures"];
   readonly roster: readonly TeamVocabulary["roster"][number][];
+  /**
+   * The engine's shown-species table of the format (`shownSpecies(format_id)` of `@areneon/public-state`): species id -> the
+   * species id the engine announces it as, for every species shown as another one until a reveal (a Greninja-Bond is shown as
+   * Greninja). A previewed species may be any prior species shown as it. Required, so no view can leave it out; `{}` for a format
+   * that shows every species as itself.
+   */
+  readonly shown_species: Readonly<Record<string, string>>;
 }
 
 export interface BeliefInput {

@@ -41,6 +41,8 @@ interface FormeWork {
 
 interface Context {
   readonly vocabulary: BeliefVocabulary;
+  /** `vocabulary.shown_species`: the species a forme is announced as, when another. */
+  readonly shown: Readonly<Record<string, string>>;
   readonly roster: ReadonlyMap<string, RosterEntry>;
   readonly items: ReadonlySet<string>;
   /** `BeliefConfig.support_floor_ppm`: 0 when the config has none. */
@@ -57,6 +59,9 @@ function entryOf(ctx: Context, id: string, slot: number): RosterEntry {
   if (entry === undefined) throw new BeliefError("forme_not_in_prior", "a forme of the prior is not in the vocabulary roster", slot);
   return entry;
 }
+
+/** The species the engine announces `id` as, when the table names one (own keys only). */
+export const shownAs = (table: Readonly<Record<string, string>>, id: string): string | undefined => (Object.hasOwn(table, id) ? table[id] : undefined);
 
 /** A forme that has its item fixed by the vocabulary (a Mega forme, a mask): its entry requires one. */
 const fixedItem = (entry: RosterEntry): string | null => entry.required_item ?? null;
@@ -76,8 +81,8 @@ function consistentFormes(species: PriorSpecies, ev: SlotEvidence, ctx: Context,
     if (kept.length === 0) throw new BeliefError("forme_not_in_prior", "no Mega forme of the species' prior entry explains the Mega Evolution", slot);
     return kept;
   }
-  // Before the Evolution a stone holder is shown as the preview species.
-  const kept = species.formes.filter((f) => ev.shown === null || f.id === ev.shown || (mega(f) && ev.shown === species.id));
+  // Before the Evolution a stone holder is shown as the preview species, and a hidden forme as the species the engine announces it as.
+  const kept = species.formes.filter((f) => ev.shown === null || f.id === ev.shown || shownAs(ctx.shown, f.id) === ev.shown || (mega(f) && ev.shown === species.id));
   if (kept.length > 0) return kept;
   notes.push(`forme_unmatched:${ev.shown}`);
   return species.formes;
@@ -492,6 +497,39 @@ function mixSlot(i: number, list: readonly DisguiseAssignment[]): SlotMarginal {
   };
 }
 
+/** The prior species the engine announces as another species, grouped by the species they are shown as (prior order). */
+export function hiddenSpecies(prior: UsagePrior, shown: Readonly<Record<string, string>>): Map<string, PriorSpecies[]> {
+  const out = new Map<string, PriorSpecies[]>();
+  for (const s of prior.species) {
+    const as = shownAs(shown, s.id);
+    if (as === undefined || as === s.id) continue;
+    out.set(as, [...(out.get(as) ?? []), s]);
+  }
+  return out;
+}
+
+/**
+ * The prior entry a preview slot reads (#1757). The engine announces a hidden forme as another species until a reveal (a
+ * Greninja-Bond is shown as Greninja), so a slot shown as `id` may hold the shown species (`own`, when the prior has it) or any
+ * prior species shown as it (`hidden`). With no hidden species the slot reads `own` unchanged. Otherwise the slot reads one entry
+ * named `id` whose formes are those of every candidate, each candidate species holding an equal share (the prior states the forme
+ * shares within a species, not shares between species): a forme's weight is its own over its species' denominator, put on the
+ * common denominator `lcm(denominators) * candidates`.
+ */
+export function slotSpecies(id: string, own: PriorSpecies | undefined, hidden: readonly PriorSpecies[], slot: number | null = null): PriorSpecies {
+  if (own === undefined && hidden.length === 0) throw new BeliefError("species_not_in_prior", "a previewed species has no entry in the usage prior", slot);
+  if (hidden.length === 0) return own as PriorSpecies;
+  const parts = own === undefined ? hidden : [own, ...hidden];
+  const ids = parts.flatMap((p) => p.formes.map((f) => f.id));
+  if (new Set(ids).size !== ids.length) throw new BeliefError("forme_not_in_prior", "a hidden forme's species shares a forme with the species it is shown as", slot);
+  const common = parts.reduce((l, p) => lcm(l, BigInt(p.denominator)), 1n);
+  const denominator = common * BigInt(parts.length);
+  const formes = parts.flatMap((p) => p.formes.map((f) => ({ ...f, weight: BigInt(f.weight) * (common / BigInt(p.denominator)) })));
+  const unsafe = (n: bigint): boolean => n > BigInt(Number.MAX_SAFE_INTEGER);
+  if (unsafe(denominator) || formes.some((f) => unsafe(f.weight))) throw new BeliefError("species_not_in_prior", "the shown species and its hidden formes have no common scale within the prior's integers", slot);
+  return { id, denominator: Number(denominator), formes: formes.map((f) => ({ ...f, weight: Number(f.weight) })) as PriorSpecies["formes"] };
+}
+
 export function belief(input: BeliefInput): OpponentBelief {
   const { prior, vocabulary, config, opponent, flags, trapping, damage, speed } = input;
   if (flags.length > 0) throw new BeliefError("reader_flagged", "the reader flagged a line of this channel");
@@ -511,13 +549,14 @@ export function belief(input: BeliefInput): OpponentBelief {
   }
   const sheets = opponent.sheet;
   if (sheets !== undefined && sheets.length !== mons.length) throw disagree("the engine-sent sheet does not list the previewed team", null);
-  const ctx: Context = { vocabulary, roster: new Map(vocabulary.roster.map((r) => [r.id, r])), items: new Set(vocabulary.items), floor: config.support_floor_ppm ?? 0 };
+  const ctx: Context = { vocabulary, shown: vocabulary.shown_species, roster: new Map(vocabulary.roster.map((r) => [r.id, r])), items: new Set(vocabulary.items), floor: config.support_floor_ppm ?? 0 };
   const hiding = new Set(config.identity_hiding_abilities);
   const speciesById = new Map(prior.species.map((s) => [s.id, s]));
+  const hiddenBy = hiddenSpecies(prior, vocabulary.shown_species);
 
   let chosen = mons.map((mon, slot): Chosen => {
-    const species = speciesById.get(mon.base_species) ?? (mon.species === null ? undefined : speciesById.get(mon.species));
-    if (species === undefined) throw new BeliefError("species_not_in_prior", "a previewed species has no entry in the usage prior", slot);
+    const own = speciesById.get(mon.base_species) ?? (mon.species === null ? undefined : speciesById.get(mon.species));
+    const species = slotSpecies(own?.id ?? mon.base_species, own, hiddenBy.get(own?.id ?? mon.base_species) ?? [], slot);
     const ids = [species.id, ...species.formes.map((f) => f.id)];
     const sheet = sheets?.[slot] ?? null;
     if (sheet !== null) {

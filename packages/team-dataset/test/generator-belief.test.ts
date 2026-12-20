@@ -31,17 +31,14 @@ describe("the belief on generator teams", () => {
   it("exists at every request and holds the real team and brought set possible", { timeout: 300_000 }, async () => {
     const pool = datasetTeamPool(engine, config);
     let requests = 0;
-    const gapGames: number[] = [];
-    let gapRequests = 0;
+    const hidden: number[] = [];
     for (let index = 0; index < 12; index++) {
       const mix = index < 8 ? "random-legal" : "uniform-all";
       const battle = await playSweepBattle(engine, FORMAT, pool, { run_key: "generator-belief", mix, index, max_turns: 100 });
       expect(battle.failure).toBeUndefined();
-      // Known gap, in the issue tracker: the reader announces a Greninja-Bond as the base species, so the belief of the seat facing one does not
-      // admit the true team (it raises nothing; the soundness check below fails for every request of that seat). Pinned: exactly those requests
-      // are unsound, in exactly these games, and this test fails the day the gap is fixed (then the exemption goes).
-      const holdsBond = (seat: "p1" | "p2"): boolean => (battle.teams[seat] as unknown as Set6[]).some((set) => set.species === "Greninja-Bond");
-      if (holdsBond("p1") || holdsBond("p2")) gapGames.push(index);
+      // A Greninja-Bond is announced as Greninja (the engine shows it as its base species until Battle Bond activates): the belief
+      // admits it through the engine's shown-species table, so the seat facing one is sound like every other (#1757).
+      if ((["p1", "p2"] as const).some((seat) => (battle.teams[seat] as unknown as Set6[]).some((set) => set.species === "Greninja-Bond"))) hidden.push(index);
       const game: Game = { id: `g${index}`, teams: battle.teams as unknown as Record<"p1" | "p2", Set6[]>, channels: battle.channels };
       for (const point of points(game)) {
         const where = `${game.id} ${point.seat} request ${point.request}`;
@@ -54,16 +51,12 @@ describe("the belief on generator teams", () => {
         }
         const { truth } = point;
         if (truth === null) throw new Error(`${where}: the reader holds an Illusion twin on a team without Illusion`);
-        if (holdsBond(point.seat === "p1" ? "p2" : "p1")) {
-          expect(sound(b, { ...point, truth }).length, where).toBe(0);
-          gapRequests += 1;
-          continue;
-        }
         expect(sound(b, { ...point, truth }).length, where).toBeGreaterThan(0);
         requests += 1;
       }
     }
     expect(requests).toBeGreaterThan(200);
-    expect({ gapGames, gapRequests }).toEqual({ gapGames: [6], gapRequests: 25 });
+    // The games with a hidden forme on a team are checked like the rest (the sweep still holds one).
+    expect(hidden).toEqual([6]);
   });
 });

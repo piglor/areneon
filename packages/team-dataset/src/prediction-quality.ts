@@ -39,7 +39,6 @@ import {
   readBeliefConfig,
   readUsagePrior,
   resolveFormat,
-  teamVocabularyHash,
 } from "@areneon/showdown-bridge";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { beliefWorldsFiles, createBeliefWorlds } from "./damage-aware-worlds.ts";
@@ -50,9 +49,10 @@ import { playSweepBattle } from "./reducer-sweep.ts";
 import { type PublicFlag, type PublicMon, type PublicState, interpretChannel, toId } from "../../public-state/src/index.ts";
 import type { TeamGeneratorConfig } from "@areneon/schema/types/v1/team-generator-config.ts";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
-import { beliefIdentityHash, createSampler } from "@areneon/opponent-model";
+import { beliefIdentityHash, createSampler, shownSpeciesPart } from "@areneon/opponent-model";
 import { beliefConfigHash, createSetLegality, evidenceCheckFormats, usagePriorHash } from "@areneon/showdown-bridge";
 import { datasetValidationPool, type ValidationPoolInput } from "./progress-pool.ts";
+import { beliefView } from "./search-worlds.ts";
 import { generatorSpreadSampler } from "./spread-sampler.ts";
 
 export type Seat = "p1" | "p2";
@@ -98,7 +98,7 @@ export function qualityContext(engine: Engine, vocabulary: TeamVocabulary): Qual
   return {
     engine,
     prior: readUsagePrior(json("generator-matched.uniform-v1.a2eddd7d.json"), vocabulary),
-    vocabulary: { ...vocabulary, vocabulary_hash: teamVocabularyHash(vocabulary) },
+    vocabulary: beliefView(vocabulary),
     config: readBeliefConfig(json("belief.v1.json"), vocabulary),
     v1: { engine, vocabulary, config: loadDamageAwareConfig("v1", vocabulary) },
     port: createBeliefWorlds({ engine, vocabulary, config: configV2, reader_sha256: readerSha256(), manifest }, files),
@@ -122,7 +122,7 @@ export function qualityContextFor(engine: Engine, vocabulary: TeamVocabulary, se
   const prior_hash = usagePriorHash(prior);
   const belief_config_hash = beliefConfigHash(base.config);
   const port: BeliefWorldsPort = {
-    identity_hash: beliefIdentityHash({ prior_hash, belief_config_hash, vocabulary_hash: view.vocabulary_hash, reader_sha256: readerSha256(), version_manifest: manifest, ...evidenceCheckFormats(base.config) }),
+    identity_hash: beliefIdentityHash({ prior_hash, belief_config_hash, vocabulary_hash: view.vocabulary_hash, reader_sha256: readerSha256(), version_manifest: manifest, ...evidenceCheckFormats(base.config), ...shownSpeciesPart(prior, view.shown_species) }),
     prior_hash,
     belief_config_hash,
     prior_format_id: prior.format_id,

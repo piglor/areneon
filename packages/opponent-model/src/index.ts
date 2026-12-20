@@ -4,13 +4,13 @@
 // (`createSampler`: `sample`, `sampleWorlds`) behind the `SetLegality` and `SpreadSampler` ports; and the
 // belief identity hash.
 
-export { belief } from "./belief.ts";
+export { belief, hiddenSpecies, slotSpecies } from "./belief.ts";
 export { enumerate as enumerateAssignments, hasMatching, type Options as AssignmentOptions } from "./disguise.ts";
 export { applyDamage, applyJoint, emptyDamageCounts, type EvidenceCheck, type EvidenceEvent, type DamageCandidate, type DamageCheck, type DamageCounts, type DamageEvent, type DamageForme, type DamageRules } from "./damage.ts";
 export { BitStream, INDEX_PURPOSE, STREAM_BYTES, TEAM_INDEX_PURPOSE, TEAM_PURPOSE, WORLD_PURPOSE, blocksOf, teamStream, worldStream, type BlockSource } from "./draw.ts";
 export { BELIEF_ERROR_CODES, BeliefError, SHEET_DISAGREES, type BeliefErrorCode } from "./error.ts";
 export { EVIDENCE_FIELDS, IGNORED_FIELDS, SHEET_FIELDS, slotEvidence, trapEvidence, type SlotEvidence } from "./evidence.ts";
-export { beliefDigest, beliefIdentityHash, worldsDigest, type BeliefIdentityParts } from "./identity.ts";
+export { beliefDigest, beliefIdentityHash, shownSpeciesHash, shownSpeciesPart, worldsDigest, type BeliefIdentityParts } from "./identity.ts";
 export { solveItemClause, type ClauseResult, type ClauseWeights } from "./item-clause.ts";
 export { elementary, moveModel, type MoveModel } from "./moves.ts";
 export { designDeviation, type FormeDeviation } from "./prior-deviation.ts";

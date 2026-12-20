@@ -25,8 +25,11 @@ afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const portOf = (f = files) => createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest }, f);
 // Re-pinned for M-D: the reader now takes the active regulation's volatile-copy table, so a Baton Pass or Shed Tail switch is read, not flagged.
+// Re-pinned for #1757: a slot shown as Greninja may be the hidden Greninja-Bond (the engine's shown-species table). Only the 6 of 281 blocks
+// with a Greninja preview moved (their other slots through the Item Clause); with an empty table the blocks give the old e5a32b26... The
+// belief identity, and so the feature set hash, moved with it (the shown-species part), so OPPONENT_SHEET_FORMAT does not.
 /** SHA-256 of the JSON of the blocks of the sampled decisions (source hash left out) under the committed prior and belief config. */
-const GOLDEN_BLOCKS = "e5a32b26b31c304d911d72c923e09d46d89dd8ece33b4f4ec7408e655d4dcbde";
+const GOLDEN_BLOCKS = "461ef5234213feee17722a5210d68ca06042a8c33b84f8a16e7d67c6b8ee64bd";
 const scenario_id = checkScenario(engine, loadMechanicsConfig(FORMAT));
 // Every fourth committed move request of both seats (the same sample the search worlds use).
 const decisions = cases().filter((_, i) => i % 4 === 0);

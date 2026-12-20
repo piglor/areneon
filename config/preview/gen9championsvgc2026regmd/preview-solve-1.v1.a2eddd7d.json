@@ -10,7 +10,7 @@
     "min_valid": 3,
     "prior": { "kind": "generator-matched", "label": "belief matched to the synthetic generator: an upper bound for this evaluation" }
   },
-  "belief_identity_hash": "0686bf1bbc95428dcb9114cac8d09d5fa045d16017b755c92a3ed057937743bf",
+  "belief_identity_hash": "f59d067bdf474e1c55082143a22465e7e02a0606638a7872145c88944ffd7f88",
   "leaf": { "kind": "value-at-first-request" },
   "solver": { "kind": "regret-matching", "iterations": 4096 },
   "budget_ms": 30000,

@@ -5,7 +5,7 @@ import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { beliefIdentityHash } from "@areneon/opponent-model";
+import { beliefIdentityHash, shownSpeciesPart } from "@areneon/opponent-model";
 import {
   actorRule,
   type BeliefWorldsContext,
@@ -24,7 +24,7 @@ import {
   worldsStream,
 } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it } from "vitest";
-import { interpretChannel, readerSha256 } from "../../public-state/src/index.ts";
+import { interpretChannel, readerSha256, shownSpecies } from "../../public-state/src/index.ts";
 import { firstLegal, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import { loadRandomCorpus, type RandomBattleFile } from "../../showdown-bridge/src/random-corpus.ts";
 import { comparable, mutated, withGenders } from "../../showdown-bridge/test/damage-aware-invariance-support.ts";
@@ -60,14 +60,17 @@ const options = (change: Partial<DamageAwareOptions> = {}): DamageAwareOptions =
 
 describe("the port of the committed record", () => {
   const port = createBeliefWorlds(context);
+  const committedPrior = JSON.parse(readFileSync(join(beliefWorldsFiles(config.format_id).model_dir, "generator-matched.uniform-v1.a2eddd7d.json"), "utf8")) as Parameters<typeof shownSpeciesPart>[0];
 
   it("is the record's prior and belief config, for the record's format, with the belief identity of ADR-025 section 5", () => {
     expect(port.prior_hash).toBe(config.assumed_set.prior_hash);
     expect(port.belief_config_hash).toBe(config.assumed_set.belief_config_hash);
     expect(port.prior_format_id).toBe(config.format_id);
     expect(port.identity_hash).toBe(
-      beliefIdentityHash({ prior_hash: port.prior_hash, belief_config_hash: port.belief_config_hash, vocabulary_hash: teamVocabularyHash(vocabulary), reader_sha256: readerSha256(), version_manifest: manifest }),
+      beliefIdentityHash({ prior_hash: port.prior_hash, belief_config_hash: port.belief_config_hash, vocabulary_hash: teamVocabularyHash(vocabulary), reader_sha256: readerSha256(), version_manifest: manifest, ...shownSpeciesPart(committedPrior, shownSpecies(vocabulary.format_id)) }),
     );
+    // The committed prior holds a hidden forme (#1757), so the identity names the shown-species entries it reads.
+    expect(shownSpeciesPart(committedPrior, shownSpecies(vocabulary.format_id)).shown_species_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(beliefWorldsFactory(context).identity_hash).toBe(port.identity_hash);
   });
 
