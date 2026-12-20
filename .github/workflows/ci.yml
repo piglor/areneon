@@ -651,7 +651,8 @@ jobs:
       matrix:
         include:
           - { name: cover-1, shard: 1, cover: true, ref: false }
-          - { name: cover-2, shard: 2, cover: true, ref: true }
+          - { name: cover-2, shard: 2, cover: true, ref: false }
+          - { name: cover-3, shard: 3, cover: true, ref: true }
           - { name: gates, shard: 0, cover: false, ref: false }
     env:
       CARGO_DENY_VERSION: 0.22.1

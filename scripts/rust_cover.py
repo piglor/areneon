@@ -28,7 +28,7 @@ from scripts.check_rust_coverage import below_floor
 
 #: The integration test targets that have a shard to themselves (each takes a quarter of an hour or
 #: more under coverage).
-HEAVY: tuple[str, ...] = ("rows_wave",)
+HEAVY: tuple[str, ...] = ("rows_wave", "sheet_rows")
 SHARDS = len(HEAVY) + 1
 
 
