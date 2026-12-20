@@ -639,7 +639,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.rust == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       CARGO_DENY_VERSION: 0.22.1
       CARGO_DENY_SHA256: 13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d
