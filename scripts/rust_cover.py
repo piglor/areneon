@@ -28,7 +28,7 @@ from scripts.check_rust_coverage import below_floor
 
 #: The integration test targets that have a shard to themselves (each takes a quarter of an hour or
 #: more under coverage).
-HEAVY: tuple[str, ...] = ("rows_wave",)
+HEAVY: tuple[str, ...] = ("belief_blocks", "encoder_tensors")
 SHARDS = len(HEAVY) + 1
 
 
@@ -159,7 +159,14 @@ def shard_files_problem(names: list[str], shards: int) -> str | None:
     return None
 
 
-def run_shard(shard: int) -> int:
+def leftover_profiles(target: Path) -> list[Path]:
+    """The raw and indexed profile files under ``target`` (a past run's; none may be there)."""
+    if not target.is_dir():
+        return []
+    return sorted([*target.rglob("*.profraw"), *target.rglob("*.profdata")])
+
+
+def run_shard(shard: int, target: Path = Path("target")) -> int:
     tests = workspace_tests()
     problem = partition_problem(tests)
     if problem is not None:
@@ -167,8 +174,18 @@ def run_shard(shard: int) -> int:
         return 1
     chosen = selectors(shard, tests)
     base = ["cargo", "llvm-cov", "--locked", "--workspace"]
+    # `--no-report` keeps the profiles of every earlier run (a restored cache holds them) and a
+    # report counts them again: start from none, and refuse to go on if any is left.
+    subprocess.run(["cargo", "llvm-cov", "clean", "--workspace"], check=True)
+    left = leftover_profiles(target)
+    if left:
+        print(
+            f"rust-cover: {len(left)} profile files survived the clean, e.g. {left[0]}",
+            file=sys.stderr,
+        )
+        return 1
     subprocess.run([*base, "--no-report", *chosen], check=True)
-    out = Path("target") / f"lcov-shard-{shard}.info"
+    out = target / f"lcov-shard-{shard}.info"
     subprocess.run(["cargo", "llvm-cov", "report", "--lcov", "--output-path", str(out)], check=True)
     return 0
 
