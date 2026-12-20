@@ -58,7 +58,7 @@ import { manifest, portFor, setupFor, ValueStandInWorker, vocabulary } from "./s
 import { engine, FORMAT } from "./support.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
-const label = loadSearchConfig(FORMAT, "rerank-1-label.v1.a2eddd7d");
+const label = loadSearchConfig(FORMAT, "rerank-1-label.v2.a2eddd7d");
 const pair = { preview: "a".repeat(64), battle: "b".repeat(64) };
 const POLICY = `policy:${"a".repeat(64)}`;
 const RUN_KEY = "labels-test";

@@ -24,9 +24,9 @@ const scratch = mkdtempSync(join(tmpdir(), "belief-features-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const portOf = (f = files) => createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest }, f);
-// Re-pinned for M-D: the reader now takes the active regulation's volatile-copy table, so a Baton Pass or Shed Tail switch is read, not flagged.
+// Re-pinned for the mixture-r-v1 closed-sheet prior (the values follow the prior; the builder is unchanged). Earlier for M-D: the reader now takes the active regulation's volatile-copy table, so a Baton Pass or Shed Tail switch is read, not flagged.
 /** SHA-256 of the JSON of the blocks of the sampled decisions (source hash left out) under the committed prior and belief config. */
-const GOLDEN_BLOCKS = "e5a32b26b31c304d911d72c923e09d46d89dd8ece33b4f4ec7408e655d4dcbde";
+const GOLDEN_BLOCKS = "e6e284aa01983a2f15c34a81b3015949cf82c21a288a9f307ad197e38d3718a3";
 const scenario_id = checkScenario(engine, loadMechanicsConfig(FORMAT));
 // Every fourth committed move request of both seats (the same sample the search worlds use).
 const decisions = cases().filter((_, i) => i % 4 === 0);
