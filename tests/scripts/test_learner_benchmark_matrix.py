@@ -50,6 +50,8 @@ def test_the_profiles_grow_and_the_full_one_is_the_whole_product() -> None:
 
 def test_a_case_names_its_graphs_and_its_minibatch() -> None:
     assert m.Case(256, 4, True, "fp32", True).name == "mb256-lp4-cache-fp32-graphs"
+    steps_only = m.Case(256, 4, True, "fp32", True, graph_scoring=False)
+    assert steps_only.name == "mb256-lp4-cache-fp32-stepgraphs"
     assert m.Case(512, 4, True, "fp32", False, 512).name == "mb512-lp4-cache-fp32-minibatch512"
     assert (
         m.Case(1024, 4, True, "fp32", True, 1024).name
@@ -61,12 +63,16 @@ def test_the_graphs_profile_is_the_production_setting_graphs_off_then_on() -> No
     cases = m.build_cases("graphs", (1, 2, 4))
     production = m.PRODUCTION_MODEL
     assert cases[0] == m.Case(256, 4, True, "fp32", False, None, production), "graphs off first"
-    assert cases[1] == m.Case(256, 4, True, "fp32", True, None, production)
-    assert cases[1].name == "mb256-lp4-cache-fp32-production-md-graphs"
+    # the steps alone, then the steps and the scoring passes: what the scoring capture adds
+    assert cases[1] == m.Case(256, 4, True, "fp32", True, None, production, graph_scoring=False)
+    assert cases[1].name == "mb256-lp4-cache-fp32-production-md-stepgraphs"
+    assert cases[2] == m.Case(256, 4, True, "fp32", True, None, production)
+    assert cases[2].name == "mb256-lp4-cache-fp32-production-md-graphs"
     assert {c.model for c in cases} == {"production-md"}
     assert m.profile_model("graphs") == "production-md"
     assert all(m.profile_model(p) is None for p in m.SWEEP_PROFILES)
-    assert [(c.micro_batch, c.minibatch, c.cuda_graphs) for c in cases[2:]] == [
+    assert all(c.graph_scoring for c in cases[2:])
+    assert [(c.micro_batch, c.minibatch, c.cuda_graphs) for c in cases[3:]] == [
         (512, 512, False),
         (512, 512, True),
         (1024, 1024, False),

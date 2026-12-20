@@ -930,6 +930,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/play-temperature": runConfigWith((c) => (runSection(c, "generation").play = { temperature_ppm: 500000 })),
     "training-run-config/inference-batched": runConfigWith((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 2 })),
     "training-run-config/inference-gpu": runConfigWith((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 2, device: "cuda" })),
+    "training-run-config/learner-cuda-graphs": runConfigWith((c) => Object.assign(runSection(c, "learner"), { device: "cuda", cuda_graphs: true })),
     "training-run-config/damage-aware": runConfigWith((c) => {
       runSection(c, "generation").baseline_games = [
         { actor: "random-legal", policy_id: "random-legal@tiny", games: 2 },
@@ -1428,6 +1429,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/inference-above-parallel": runConfigWith((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 3 })),
     "training-run-config/inference-search-labels": distilling((c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 2 })),
     "training-run-config/inference-population": populated((_p, c) => (runSection(c, "generation").inference = { kind: "batched", max_batch: 2 })),
+    "training-run-config/learner-cuda-graphs-cpu": runConfigWith((c) => (runSection(c, "learner").cuda_graphs = true)),
+    "training-run-config/learner-cuda-graphs-population": populated((_p, c) => Object.assign(runSection(c, "learner"), { device: "cuda", cuda_graphs: true })),
     "clone-run-config/situation-weights-no-recent-history": weighted({ streak_ppm: 5000000 }, {}),
     "clone-run-config/situation-weights-no-threat-rows": weighted({ streak_ppm: 5000000, threatened_ppm: 2000000 }, { recent_history: true }),
     "clone-run-config/heads-do-not-divide-width": cloneWith((c) => (runSection(c, "model").n_heads = 3)),

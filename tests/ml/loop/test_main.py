@@ -349,6 +349,27 @@ def test_a_population_run_cannot_use_the_batch_seam_and_says_so(
     assert "--batch-seam does not apply to a population run" in capsys.readouterr().err
 
 
+def test_the_cuda_graphs_flag_is_refused_off_a_cuda_learner(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:  # fmt: skip
+    fake_node(monkeypatch)
+    code = main(run(config_file, tmp_path / "r", 1, "--learner-cuda-graphs"))
+    assert code == EXIT_REFUSED
+    assert "--learner-cuda-graphs needs learner.device cuda" in capsys.readouterr().err
+
+
+def test_a_population_run_refuses_the_cuda_graphs_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    config = population_config()
+    path = tmp_path / "pop.json"
+    path.write_text(json.dumps(config.raw))
+    fake_node(monkeypatch, FakePopulationPlayer(config))  # type: ignore[arg-type]
+    assert main(run(path, tmp_path / "r", 1, "--learner-cuda-graphs")) == EXIT_REFUSED
+    assert "--learner-cuda-graphs does not apply to a population run" in capsys.readouterr().err
+
+
 @pytest.mark.parametrize("value", ["0", "1048577"])
 def test_the_learner_micro_batch_is_bounded_at_parse_time(value: str) -> None:
     with pytest.raises(SystemExit) as loop_exit:
