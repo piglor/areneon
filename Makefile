@@ -1,6 +1,6 @@
 SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
-.PHONY: native-loop-ninjask native-loop-py native-loop-worker native-loop-py-check native-loop-py-teams native-loop-py-smoke native-observation-harness native-observation-sweep setup showdown sample-engine ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-lint rust-cover rust-tail rust-deny
+.PHONY: native-loop-ninjask native-loop-py native-loop-worker native-loop-py-check native-loop-py-teams native-loop-py-smoke native-observation-harness native-observation-sweep setup showdown sample-engine ninjask migrate-check check python ts contracts contracts-update guards team-guard licences licences-selftest db-up db-down db-test db-bootstrap-test importer-image importer-e2e rust rust-lint rust-cover rust-cover-shard rust-cover-merge rust-tail rust-deny
 
 # One-time setup for a clean clone.
 setup: showdown sample-engine
@@ -143,6 +143,14 @@ rust-lint:
 rust-cover:
 	ARENEON_REQUIRE_PYTHON=1 cargo llvm-cov --locked --workspace --fail-under-lines 90 --json --summary-only --output-path target/llvm-cov-summary.json
 	python3 scripts/check_rust_coverage.py target/llvm-cov-summary.json --min 90
+
+# One shard of the coverage run (CI shards it over runners: SHARD=1..3, `python3 -m scripts.rust_cover check` proves the
+# shards partition the workspace's test targets) and the merge of the shards' lcov files in LCOV: the same floors as rust-cover.
+rust-cover-shard:
+	ARENEON_REQUIRE_PYTHON=1 python3 -m scripts.rust_cover shard $(SHARD)
+
+rust-cover-merge:
+	python3 -m scripts.rust_cover merge $(LCOV) --min 90
 
 rust-tail:
 	cargo check --locked -p areneon-observe-core --target thumbv7em-none-eabi
