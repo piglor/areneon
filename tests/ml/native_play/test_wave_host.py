@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import dataclasses
 import io
 import json
 import sys
@@ -11,16 +12,20 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
-from areneon_ml.model.encoder import EncodedQuery
+import torch
+from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.native_play import fingerprint as fp
+from areneon_ml.native_play import queries
 from areneon_ml.native_play import wave_host as wh
 from areneon_ml.native_play.arena import ArenaQuerySource
 from areneon_ml.native_play.buckets import make_buckets
 from areneon_ml.native_play.fake_host import FakeHost, PoolQuerySource
 from areneon_ml.native_play.host import HostPort, QuerySource
+from areneon_ml.native_play.inference import token_rows_of
 
 from tests.ml.model.support import game
 from tests.ml.native_play.support import networks, pool
+from tests.ml.native_play.support import views as support_views
 
 REPO = Path(__file__).resolve().parents[3]
 EXAMPLE = json.loads((REPO / "fixtures" / "native-loop" / "wave-request.json").read_text())
@@ -600,3 +605,51 @@ def test_a_wave_asks_for_blocking_sync_before_its_context_and_records_it(
     assert code == 0, err
     assert len(asked) == 1
     assert wh.EVIDENCE_PREFIX + '{"device":0,"kind":"cuda_sync","sync":"blocking"}' in err
+
+
+def widened(query: EncodedQuery) -> EncodedQuery:
+    """``query`` with one Pokémon row more than both teams (an Illusion phantom's shape)."""
+    extra = 2 * networks()[query.kind].config.encoder.max_team + 1 - query.mon_cat.shape[0]
+    return dataclasses.replace(
+        query,
+        mon_cat=torch.cat([query.mon_cat, query.mon_cat[-1:].repeat(extra, 1)]),
+        mon_num=torch.cat([query.mon_num, query.mon_num[-1:].repeat(extra, 1)]),
+    )
+
+
+def test_the_rinv_pool_leaves_out_queries_beyond_the_fixed_token_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fits = pool()[:2]
+    monkeypatch.setattr(wh, "_rinv_views", lambda _args: [])
+    monkeypatch.setattr(queries, "encode_pool", lambda *_: [*fits, widened(fits[0])])
+    args = types.SimpleNamespace(rinv_cache=None, seed=3)
+    found = wh.rinv_pool(args, networks(), game())  # type: ignore[arg-type]
+    assert len(found) == 2 * len(fits)  # each role's call: the two that fit, never the widened one
+    assert all(q.mon_cat.shape[0] <= inference_token_rows() for q in found)
+
+
+def test_the_cache_probe_leaves_out_queries_beyond_the_fixed_token_rows(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    views = [v for v in support_views() if v["observation"]["kind"] == "battle"][:3]
+    monkeypatch.setattr(queries, "sample_views", lambda: views)
+    monkeypatch.setattr(queries, "corpus_views", lambda _limit: [])
+    real = Encoder.encode
+    calls: list[int] = []
+
+    def encode(self: Any, view: dict[str, Any]) -> EncodedQuery:
+        calls.append(1)
+        query = real(self, view)
+        return widened(query) if len(calls) == 1 else query
+
+    monkeypatch.setattr(Encoder, "encode", encode)
+    args = types.SimpleNamespace(rinv_views=None)
+    probe = wh.rinv_probe(args, {"battle": networks()["battle"]}, game())  # type: ignore[arg-type]
+    assert len(calls) == len(views)
+    assert len(probe) == len(views) - 1
+    assert all(q.mon_cat.shape[0] <= inference_token_rows() for q in probe)
+
+
+def inference_token_rows() -> int:
+    return token_rows_of(networks())
