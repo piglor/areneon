@@ -44,14 +44,14 @@ import {
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { beliefWorldsFiles, createBeliefWorlds } from "./damage-aware-worlds.ts";
 import { verifiedDatasetHash } from "./dataset-hash.ts";
-import { DATASETS_DIR } from "./fixtures.ts";
+import { DATASETS_DIR, REPO_ROOT } from "./fixtures.ts";
 import { datasetTeamPool } from "./loop-pool.ts";
 import { playSweepBattle } from "./reducer-sweep.ts";
 import { type PublicFlag, type PublicMon, type PublicState, interpretChannel, toId } from "../../public-state/src/index.ts";
 import type { TeamGeneratorConfig } from "@areneon/schema/types/v1/team-generator-config.ts";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import { beliefIdentityHash, createSampler } from "@areneon/opponent-model";
-import { beliefConfigHash, createSetLegality, evidenceCheckFormats, usagePriorHash } from "@areneon/showdown-bridge";
+import { beliefConfigHash, closedSheetFiles, createSetLegality, evidenceCheckFormats, readEngineData, readTeamGeneratorConfig, usagePriorHash } from "@areneon/showdown-bridge";
 import { datasetValidationPool, type ValidationPoolInput } from "./progress-pool.ts";
 import { generatorSpreadSampler } from "./spread-sampler.ts";
 
@@ -89,8 +89,26 @@ export interface Option {
   readonly p: Ratio;
 }
 
+/** The dataset E0 plays by default: its dev split, drawn by the generator the closed-sheet prior was derived from. */
+export const CLOSED_SHEET_DATASET = "mixture-r-v1";
+
+/** The dataset of the reference measurement under the scripted baseline's own prior (uniform draws). */
+export const BASELINE_DATASET = "fixtures-v1";
+
+/**
+ * The context E0 measures: the belief the learner trains with, whose prior and generator the closed-sheet belief record names by hash
+ * (`closedSheetFiles`), with the committed belief config. `"baseline"` is the reference: the scripted `damage-aware@v2` baseline's own prior.
+ */
+export function qualityContext(engine: Engine, vocabulary: TeamVocabulary, which: "closed-sheet" | "baseline" = "closed-sheet"): QualityContext {
+  if (which === "baseline") return baselineQualityContext(engine, vocabulary);
+  const files = closedSheetFiles(REPO_ROOT, vocabulary.format_id);
+  const read = (file: string): unknown => JSON.parse(readFileSync(file, "utf8")) as unknown;
+  const generator = readTeamGeneratorConfig(read(files.generator_file), readEngineData(read(beliefWorldsFiles(vocabulary.format_id).engine_data_file)));
+  return qualityContextFor(engine, vocabulary, { prior: read(files.generator_prior_file) as UsagePrior, generator });
+}
+
 /** The context of the committed v2 record: its prior and belief config (read the way the baseline reads them), v1's rule and the v2 port. */
-export function qualityContext(engine: Engine, vocabulary: TeamVocabulary): QualityContext {
+export function baselineQualityContext(engine: Engine, vocabulary: TeamVocabulary): QualityContext {
   const configV2 = loadDamageAwareConfigV2(vocabulary);
   const files = beliefWorldsFiles(configV2.format_id);
   const json = (name: string): unknown => JSON.parse(readFileSync(join(files.model_dir, name), "utf8")) as unknown;
@@ -107,14 +125,14 @@ export function qualityContext(engine: Engine, vocabulary: TeamVocabulary): Qual
 }
 
 /**
- * The context of ANY prior (ADR-025 slice 3b, #1134): the committed belief config and v1 rule as in `qualityContext`, with the given prior
+ * The context of ANY prior (ADR-025 slice 3b, #1134): the committed belief config and v1 rule as in `baselineQualityContext`, with the given prior
  * and a port that samples worlds from a belief over it. `generator` supplies the "other spread" routine of the sampler (the Stat Points and
  * nature of a spread the prior does not name); a prior derived from a generator config passes that config. The port is built here from
  * the model and the pinned engine's set legality, as `createBeliefWorlds` builds the committed one, without its "derived from the
  * committed generator config" check, since the point is to read other priors; the identity hash is the model's, so each table row names it.
  */
 export function qualityContextFor(engine: Engine, vocabulary: TeamVocabulary, setup: { prior: UsagePrior; generator: TeamGeneratorConfig }): QualityContext {
-  const base = qualityContext(engine, vocabulary);
+  const base = baselineQualityContext(engine, vocabulary);
   const prior = readUsagePrior(setup.prior, vocabulary);
   const view = base.vocabulary;
   const sampler = createSampler({ legality: createSetLegality({ engine, vocabulary }), spreads: generatorSpreadSampler(vocabulary, setup.generator) });
@@ -147,8 +165,8 @@ function validationPool(engine: Engine, named: ValidationPoolInput): ReturnType<
  * Seeded A1 games, random-legal against random-legal, on teams of the committed dev split (`fixtures-v1`), both teams
  * recorded: game `index` is a function of the run key, the index and the pool alone. A game that did not finish throws.
  */
-export async function oracleGames(engine: Engine, formatId: string, start: number, count: number, maxTurns = 40, validationDataset?: string): Promise<OracleGame[]> {
-  const dir = validationDataset ?? join(DATASETS_DIR(formatId), "fixtures-v1");
+export async function oracleGames(engine: Engine, formatId: string, start: number, count: number, maxTurns = 40, validationDataset?: string, devDataset: string = BASELINE_DATASET): Promise<OracleGame[]> {
+  const dir = validationDataset ?? join(DATASETS_DIR(formatId), devDataset);
   const named = { format_id: formatId, team_dataset: { path: dir, dataset_hash: verifiedDatasetHash(engine, dir, formatId) }, generation: { excluded_abilities: [] } };
   // The default is the dev split of the committed dataset (as before). A dataset given by the caller is read the way an evaluation reads one: its VALIDATION split only.
   const pool = validationDataset === undefined ? datasetTeamPool(engine, named) : validationPool(engine, named);

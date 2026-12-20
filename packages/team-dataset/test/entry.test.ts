@@ -5,7 +5,7 @@ import { engine, FORMAT } from "./support.ts";
 describe("the package entry point", () => {
   it("gives a caller the committed datasets' synthetic hashes", () => {
     const known = committedDatasetHashes(loadFixtureInputs(engine, FORMAT), FORMAT);
-    expect(known.size).toBe(254);
+    expect(known.size).toBe(580);
     expect(typeof trainingPool).toBe("function");
   });
 });

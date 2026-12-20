@@ -5,7 +5,9 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SlotMarginal } from "@areneon/opponent-model";
+import { activeClosedSheetBelief, closedSheetFiles, loadDamageAwareConfigV2, recordHash, usagePriorHash } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
+import { DATASETS_DIR } from "../src/fixtures.ts";
 import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import {
   type Accumulator,
@@ -17,6 +19,7 @@ import {
   judge,
   oracleGames,
   probability,
+  CLOSED_SHEET_DATASET,
   qualityContext,
   qualityContextFor,
   report,
@@ -109,7 +112,7 @@ describe("one slot, worked by hand", () => {
 });
 
 const vocabulary = goldenTeamVocabulary();
-const ctx = qualityContext(engine, vocabulary);
+const ctx = qualityContext(engine, vocabulary, "baseline");
 const played = await oracleGames(engine, FORMAT, 0, 3);
 const run = (games: readonly OracleGame[], c = ctx): Accumulator => {
   const acc = accumulator();
@@ -241,13 +244,38 @@ describe("any prior, on a dataset's validation split (slice 3b)", () => {
     expect(own[0]?.teams.p1.length).toBe(6);
     // the validation and dev splits are disjoint, so the same game index plays other teams
     expect(JSON.stringify(own[0]?.teams)).not.toBe(JSON.stringify(dev[0]?.teams));
-    const base = qualityContext(engine, goldenTeamVocabulary());
+    const base = qualityContext(engine, goldenTeamVocabulary(), "baseline");
     const other = qualityContextFor(engine, goldenTeamVocabulary(), { prior: base.prior, generator: JSON.parse(readFileSync(join(fileURLToPath(new URL("../../..", import.meta.url)), "config", "teams", FORMAT, "generator.json"), "utf8")) });
     expect(other.port.prior_hash).toBe(base.port.prior_hash);
     const scored = accumulator();
     scoreGame(other, own[0] as OracleGame, scored);
     expect(scored.requests).toBeGreaterThan(5);
     expect(scored.joint.worlds).toBeGreaterThan(0);
+  });
+});
+
+describe("E0's default measures the closed-sheet belief (the prior the learner trains with)", () => {
+  const record = activeClosedSheetBelief(FORMAT);
+  const closed = qualityContext(engine, vocabulary);
+
+  it("takes its prior from the closed-sheet belief record, and keeps the scripted baseline's own as the explicit reference", () => {
+    expect(closed.port.prior_hash).toBe(record.prior_hash);
+    expect(usagePriorHash(closed.prior)).toBe(record.prior_hash);
+    expect(ctx.port.prior_hash).toBe(loadDamageAwareConfigV2(vocabulary).assumed_set.prior_hash);
+    expect(ctx.port.prior_hash).not.toBe(closed.port.prior_hash);
+    expect(closed.port.identity_hash).not.toBe(ctx.port.identity_hash);
+  });
+
+  it("plays the dev split of the mixture-r dataset, whose teams the mixture generator drew, and scores them", async () => {
+    const games = await oracleGames(engine, FORMAT, 0, 1, 40, undefined, CLOSED_SHEET_DATASET);
+    const uniform = await oracleGames(engine, FORMAT, 0, 1);
+    expect(JSON.stringify(games[0]?.teams)).not.toBe(JSON.stringify(uniform[0]?.teams));
+    const scored = accumulator();
+    scoreGame(closed, games[0] as OracleGame, scored);
+    expect(scored.requests).toBeGreaterThan(5);
+    const manifest = JSON.parse(readFileSync(join(DATASETS_DIR(FORMAT), CLOSED_SHEET_DATASET, "manifest.json"), "utf8")) as { generator: { config_hash: string } };
+    const generator = closedSheetFiles(fileURLToPath(new URL("../../..", import.meta.url)), FORMAT).generator_file;
+    expect(manifest.generator.config_hash).toBe(recordHash(JSON.parse(readFileSync(generator, "utf8"))));
   });
 });
 

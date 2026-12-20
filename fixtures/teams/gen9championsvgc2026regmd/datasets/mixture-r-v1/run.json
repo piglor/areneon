@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "dataset_id": "mixture-r-v1",
+  "sizes": {
+    "dev": 100,
+    "validation": 100,
+    "training": 100
+  },
+  "generator_commit": "a9555f4eb390785374d1472204e5902b3f951cb5",
+  "generation_key": "3f4e25aba76c1e4c4b2cb499b670d4511a85bc4ad2a664680d88848a9f178059",
+  "assignment_key": "8c7fe5196442a8591843f9d74b9a76394b2289af9d4dd20e4c1c222e9f20de6b"
+}
