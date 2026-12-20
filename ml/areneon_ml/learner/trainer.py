@@ -451,6 +451,7 @@ class Learner:
         prefetch: bool = False,
         fused_adam: bool = False,
         cuda_graphs: bool = False,
+        graph_scoring: bool = True,
     ) -> None:
         _at_least_one(micro_batch, "the learner micro-batch must be at least 1")
         _at_least_one(resident_bytes, "the learner resident budget must be at least 1 byte")
@@ -485,6 +486,9 @@ class Learner:
         #: without a micro-batch, and with a term that reads values back to the host inside the
         #: step. A run turns it on with ``learner.cuda_graphs`` or ``--learner-cuda-graphs``.
         self.cuda_graphs = cuda_graphs
+        #: With ``cuda_graphs``: capture the scoring passes too (the default); off captures the
+        #: micro-batch steps alone (a measurement of what the scoring capture adds).
+        self.graph_scoring = graph_scoring
         self._graphs: graphs.StepGraphs | None = None
         self._coefficients: dict[float, torch.Tensor] = {}
         if cuda_graphs:
@@ -835,7 +839,7 @@ class Learner:
         """``body(batch, *extra)`` of a no-gradient pass (``name``: the pass and its network);
         under ``cuda_graphs`` replayed from the capture of the chunk's signature (``graphs``),
         else run here. The same kernels on the same shapes either way."""
-        if self._graphs is None:
+        if self._graphs is None or not self.graph_scoring:
             return body(batch, *extra)
         names, flat = _batch_tensors(batch)
         inputs = [*flat, *extra]

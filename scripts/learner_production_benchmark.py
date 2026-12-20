@@ -292,6 +292,7 @@ def build_learner(  # noqa: PLR0913, PLR0917
     prefetch: bool = False,
     fused_adam: bool = False,
     cuda_graphs: bool = False,
+    graph_scoring: bool = True,
 ) -> Learner:
     """A seeded learner as the loop builds one: both networks, the frozen anchor of the warm-started
     Battle network, the micro-batch and the resident budget, at the lineage run's update index."""
@@ -311,6 +312,7 @@ def build_learner(  # noqa: PLR0913, PLR0917
         prefetch=prefetch,
         fused_adam=fused_adam,
         cuda_graphs=cuda_graphs,
+        graph_scoring=graph_scoring,
     )
     learner.generation = PRODUCTION_GENERATION
     return learner
@@ -423,20 +425,36 @@ class PhaseTimer:
 
 
 class TimedTeacher:
-    """The teacher source with its ``fetch`` (read, parse, encode) timed as one phase."""
+    """The teacher source with its ``fetch`` (read, parse, encode) timed as one phase, and the
+    Python garbage collections that ran inside it counted (``gc``: per generation, their seconds,
+    and the objects the collector tracked as the fetch began): the fetch makes many small
+    objects, so its time follows what else the process keeps alive."""
 
     def __init__(self, source: TeacherSet, timer: PhaseTimer) -> None:
         self.source = source
         self.timer = timer
+        self.gc: dict[str, Any] = {"collections": [0, 0, 0], "seconds": 0.0, "tracked_objects": 0}
 
     def __len__(self) -> int:
         return len(self.source)
 
     def fetch(self, indices: Sequence[int]) -> tuple[Step, ...]:
+        self.gc["tracked_objects"] = len(gc.get_objects())
+        started: list[float] = []
+
+        def count(phase: str, info: dict[str, Any]) -> None:
+            if phase == "start":
+                started.append(time.perf_counter())
+            elif started:
+                self.gc["collections"][info["generation"]] += 1
+                self.gc["seconds"] += time.perf_counter() - started.pop()
+
         self.timer.enter("teacher_fetch")
+        gc.callbacks.append(count)
         try:
             return self.source.fetch(indices)
         finally:
+            gc.callbacks.remove(count)
             self.timer.leave()
 
 
@@ -486,10 +504,11 @@ def profile_step(
     ``other`` is the total minus the named phases. Every figure is of this one synchronised run.
     """
     timer = PhaseTimer(device, clock)
+    timed_teacher = TimedTeacher(teacher, timer)
     with timed_phases(timer):
         base._synchronise(device)
         started = clock()
-        train(TimedTeacher(teacher, timer))
+        train(timed_teacher)
         base._synchronise(device)
         total = clock() - started
     phases = {name: timer.totals.get(name, 0.0) for name in PHASES}
@@ -498,6 +517,7 @@ def profile_step(
         "total_seconds": total,
         "phase_seconds": phases,
         "phase_share": {k: v / total if total > 0 else 0.0 for k, v in phases.items()},
+        "teacher_fetch_gc": timed_teacher.gc,
     }
 
 
@@ -511,6 +531,8 @@ def median_split(profiles: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "profile_total_seconds": total,
         "phase_seconds": seconds,
         "phase_share": {n: (s / total if total > 0 else 0.0) for n, s in seconds.items()},
+        # the last profiled run's (each run fetches once)
+        "teacher_fetch_gc": profiles[-1].get("teacher_fetch_gc"),
     }
 
 
@@ -538,11 +560,13 @@ def measure(  # noqa: PLR0913
     prefetch: bool = False,
     fused_adam: bool = False,
     cuda_graphs: bool = False,
+    graph_scoring: bool = True,
 ) -> dict[str, Any]:
     """One configuration on a fresh seeded learner: timed, then profiled; an out-of-memory
     on the device is a result, and so is a precision the device cannot run. With
-    ``cuda_graphs`` the entry carries what the graphs did (captures, replays, eager steps and
-    the type of a failed capture)."""
+    ``cuda_graphs`` the entry carries what the graphs did (captures, replays, eager steps, the
+    same for the scoring passes, and the type of a failed capture); ``graph_scoring`` off
+    captures the micro-batch steps alone."""
     if precision not in PRECISIONS:
         raise BenchmarkError(f"the precision is one of {PRECISIONS}, not {precision!r}")
     if placement_name not in PLACEMENTS:
@@ -559,6 +583,7 @@ def measure(  # noqa: PLR0913
         "prefetch": prefetch,
         "fused_adam": fused_adam,
         "cuda_graphs": cuda_graphs,
+        "graph_scoring": graph_scoring,
         "graph_stats": None,
         "epochs": epochs,
         "placement": placement_name,
@@ -584,6 +609,7 @@ def measure(  # noqa: PLR0913
             prefetch,
             fused_adam,
             cuda_graphs,
+            graph_scoring,
         )
         teacher_set.processes = load_processes
 
@@ -649,17 +675,24 @@ class Variant:
     prefetch: bool = False
     #: ``+fused``: the fused Adam kernel (rounds differently from the default).
     fused_adam: bool = False
-    #: ``+graphs``: the CUDA graph replay of the micro-batch step (bit-identical, CUDA only).
+    #: ``+graphs``: the CUDA graph replay of the micro-batch steps and the scoring passes
+    #: (bit-identical, CUDA only); ``+stepgraphs``: of the micro-batch steps alone.
     cuda_graphs: bool = False
+    graph_scoring: bool = True
 
 
 def parse_variant(text: str) -> Variant:
     """``64``, ``64:1024`` (micro-batch, then scoring batch) or ``none`` for the unset value, each
     optionally followed by ``@fp32``, ``@tf32`` or ``@bf16`` (default ``fp32``), then by
-    ``+prefetch``, ``+fused`` and/or ``+graphs`` (``64@bf16+prefetch+fused``)."""
+    ``+prefetch``, ``+fused`` and/or one of ``+graphs`` and ``+stepgraphs``
+    (``64@bf16+prefetch+fused``)."""
     head, *flags = text.split("+")
-    if not set(flags) <= {"prefetch", "fused", "graphs"}:
-        raise BenchmarkError(f"a variant's options are +prefetch, +fused and +graphs, not {flags}")
+    if not set(flags) <= {"prefetch", "fused", "graphs", "stepgraphs"}:
+        raise BenchmarkError(
+            f"a variant's options are +prefetch, +fused and +graphs or +stepgraphs, not {flags}"
+        )
+    if {"graphs", "stepgraphs"} <= set(flags):
+        raise BenchmarkError("a variant takes one of +graphs and +stepgraphs")
     body, *tail = head.split("@")
     if len(tail) > 1 or (tail and tail[0] not in PRECISIONS):
         raise BenchmarkError(f"a variant ends in @{'|@'.join(PRECISIONS)} or nothing, not {text!r}")
@@ -677,7 +710,8 @@ def parse_variant(text: str) -> Variant:
         tail[0] if tail else "fp32",
         "prefetch" in flags,
         "fused" in flags,
-        "graphs" in flags,
+        "graphs" in flags or "stepgraphs" in flags,
+        "stepgraphs" not in flags,
     )
 
 
@@ -800,6 +834,7 @@ def equivalence(  # noqa: PLR0913
             variant.prefetch,
             variant.fused_adam,
             variant.cuda_graphs,
+            variant.graph_scoring,
         )
         start_params = _floats(learner)
         start_rows, start_values = probe_outputs(learner, held_out)
@@ -981,6 +1016,7 @@ def run_matrix(  # noqa: PLR0913
                     "teacher_cache": case.teacher_cache,
                     "precision": case.precision,
                     "cuda_graphs": case.cuda_graphs,
+                    "graph_scoring": case.graph_scoring,
                     "minibatch_size": case.minibatch or minibatch,
                     "status": "skipped_time_budget",
                 }
@@ -1003,6 +1039,7 @@ def run_matrix(  # noqa: PLR0913
                     precision=case.precision,
                     teacher_cache=case.teacher_cache,
                     cuda_graphs=case.cuda_graphs,
+                    graph_scoring=case.graph_scoring,
                 )
             entry["case"] = case.name
             results.append(entry)
@@ -1061,6 +1098,7 @@ def _guarded(function: Callable[..., dict[str, Any]], **arguments: Any) -> dict[
             "teacher_cache": arguments.get("teacher_cache"),
             "precision": arguments.get("precision"),
             "cuda_graphs": arguments.get("cuda_graphs", False),
+            "graph_scoring": arguments.get("graph_scoring", True),
             "minibatch_size": arguments.get("minibatch"),
             "status": "error",
             "error_type": type(error).__name__,

@@ -55,6 +55,8 @@ class Case:
     minibatch: int | None = None
     #: The model measured (``scripts.learner_benchmark.MODELS``); ``None`` is the run's model.
     model: str | None = None
+    #: With ``cuda_graphs``: capture the scoring passes too; off replays the steps alone.
+    graph_scoring: bool = True
 
     @property
     def name(self) -> str:
@@ -64,7 +66,9 @@ class Case:
             name += f"-minibatch{self.minibatch}"
         if self.model is not None:
             name += f"-{self.model}"
-        return name + ("-graphs" if self.cuda_graphs else "")
+        if not self.cuda_graphs:
+            return name
+        return name + ("-graphs" if self.graph_scoring else "-stepgraphs")
 
 
 def _checked_loaders(loaders: Sequence[int]) -> tuple[int, ...]:
@@ -82,21 +86,25 @@ def build_cases(profile: str, loaders: Sequence[int]) -> list[Case]:
     ``full``: every micro-batch by workers by cache in fp32, and both precisions at every
     micro-batch.
     ``graphs``: the production M-D network (``PRODUCTION_MODEL``) at the production setting
-    (micro-batch 256, cache, fp32) with CUDA graphs off (the baseline) and on, then each of
-    ``GRAPH_MINIBATCHES`` as one micro-batch, graphs off and on.
+    (micro-batch 256, cache, fp32) with CUDA graphs off (the baseline), on for the micro-batch
+    steps alone and on for the steps and the scoring passes, then each of ``GRAPH_MINIBATCHES``
+    as one micro-batch, graphs off and on.
     """
     if profile not in PROFILES:
         raise ValueError(f"the profile is one of {PROFILES}, not {profile!r}")
     workers = _checked_loaders(loaders)
     top = max(workers)
     if profile == "graphs":
+        production = PRODUCTION_MICRO_BATCH
         return [
-            Case(size, top, True, "fp32", graphed, minibatch, PRODUCTION_MODEL)
-            for size, minibatch in [
-                (PRODUCTION_MICRO_BATCH, None),
-                *((size, size) for size in GRAPH_MINIBATCHES),
-            ]
-            for graphed in (False, True)
+            Case(production, top, True, "fp32", False, None, PRODUCTION_MODEL),
+            Case(production, top, True, "fp32", True, None, PRODUCTION_MODEL, graph_scoring=False),
+            Case(production, top, True, "fp32", True, None, PRODUCTION_MODEL),
+            *(
+                Case(size, top, True, "fp32", graphed, size, PRODUCTION_MODEL)
+                for size in GRAPH_MINIBATCHES
+                for graphed in (False, True)
+            ),
         ]
     low = BASELINE_MICRO_BATCH
     cases = [Case(low, top, False, "fp32")]
@@ -149,6 +157,7 @@ def _row(entry: dict[str, Any]) -> dict[str, Any]:
         "teacher_cache": entry.get("teacher_cache"),
         "precision": entry.get("precision"),
         "cuda_graphs": entry.get("cuda_graphs"),
+        "graph_scoring": entry.get("graph_scoring"),
         "graph_stats": entry.get("graph_stats"),
         "minibatch_size": entry.get("minibatch_size"),
         "optimiser_steps_per_iteration": entry.get("optimiser_steps_per_iteration"),
@@ -157,6 +166,7 @@ def _row(entry: dict[str, Any]) -> dict[str, Any]:
         "peak_memory_gib": None if peak is None else peak / GIB,
         "phase_share": entry.get("phase_share"),
         "phase_seconds": entry.get("phase_seconds"),
+        "teacher_fetch_gc": entry.get("teacher_fetch_gc"),
     }
 
 

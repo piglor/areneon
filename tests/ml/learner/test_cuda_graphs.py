@@ -342,6 +342,32 @@ def test_the_replayed_update_is_the_eager_update_to_the_bit(  # noqa: PLR0913, P
     assert stats.eager == 0
 
 
+def test_a_learner_may_capture_the_steps_alone(emulated: EagerBackend, tmp_path: Path) -> None:
+    config = production_like(2)
+    eager, eager_reports = run(
+        config, tmp_path, cuda_graphs=False, anchors=battle_anchor(), generation=3, resident=1 << 26
+    )
+    student = Learner(
+        config,
+        networks(config),
+        CPU,
+        battle_anchor(),
+        micro_batch=MICRO,
+        resident_bytes=1 << 26,
+        cuda_graphs=True,
+        graph_scoring=False,
+    )
+    student.generation = 3
+    teacher = teacher_steps(config, tmp_path)
+    reports = [student.train(trajs(config), None, teacher).as_dict() for _ in range(2)]
+    assert reports == eager_reports
+    same_state(eager, student)
+    stats = student.graph_stats
+    assert stats is not None
+    assert stats.replays > 0
+    assert (stats.score_captures, stats.score_replays, stats.score_eager) == (0, 0, 0)
+
+
 def test_the_resident_store_is_replayed_to_the_bit(emulated: EagerBackend, tmp_path: Path) -> None:
     config = production_like(2)
     eager, eager_reports = run(
