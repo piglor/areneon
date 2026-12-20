@@ -18,13 +18,13 @@ on:
   workflow_dispatch:
     inputs:
       dataset_dir:
-        description: Dataset directory in the repository (records files and manifest.json)
-        required: true
-        default: fixtures/teams/gen9championsvgc2026regmc/datasets/fixtures-v1
+        description: Dataset directory in the repository (records files and manifest.json); empty = fixtures-v1 of the active regulation (config/regulation/active.json)
+        required: false
+        default: ""
       labels_file:
-        description: Label set file the dataset was generated with
-        required: true
-        default: config/teams/gen9championsvgc2026regmc/labels.json
+        description: Label set file the dataset was generated with; empty = the active regulation's labels.json (config/regulation/active.json)
+        required: false
+        default: ""
       snapshot_id:
         description: Snapshot id (an id token)
         required: true
@@ -70,6 +70,11 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - name: build pinned Showdown
         run: make showdown
+      - name: the active regulation's dataset and labels, for an input left empty
+        run: |
+          format_id="$(node -p "require('./config/regulation/active.json').format_id")"
+          echo "DATASET_DIR_DEFAULT=fixtures/teams/$format_id/datasets/fixtures-v1" >> "$GITHUB_ENV"
+          echo "LABELS_FILE_DEFAULT=config/teams/$format_id/labels.json" >> "$GITHUB_ENV"
       - name: pinned DuckDB command-line tool (shard writer; tooling only)
         env:
           PLATFORM: ${{ matrix.platform }}
@@ -88,8 +93,8 @@ jobs:
           echo "DUCKDB_BIN=$dir/duckdb" >> "$GITHUB_ENV"
       - name: write the snapshot (Parquet shards and manifest)
         env:
-          DATASET_DIR: ${{ inputs.dataset_dir }}
-          LABELS_FILE: ${{ inputs.labels_file }}
+          DATASET_DIR: ${{ inputs.dataset_dir || env.DATASET_DIR_DEFAULT }}
+          LABELS_FILE: ${{ inputs.labels_file || env.LABELS_FILE_DEFAULT }}
           SNAPSHOT_ID: ${{ inputs.snapshot_id }}
           SHARD_KEY: ${{ inputs.shard_key }}
           SPLITS: ${{ inputs.splits }}
@@ -99,8 +104,8 @@ jobs:
             --shard-key "$SHARD_KEY" --snapshot-id "$SNAPSHOT_ID" --splits "$SPLITS" --require-pinned
       - name: read the shards back against the dataset, byte for byte
         env:
-          DATASET_DIR: ${{ inputs.dataset_dir }}
-          LABELS_FILE: ${{ inputs.labels_file }}
+          DATASET_DIR: ${{ inputs.dataset_dir || env.DATASET_DIR_DEFAULT }}
+          LABELS_FILE: ${{ inputs.labels_file || env.LABELS_FILE_DEFAULT }}
         run: |
           node packages/team-dataset/scripts/duckdb-writer.ts verify \
             --snapshot dist/snapshot/snapshot.json --shards dist/snapshot \
