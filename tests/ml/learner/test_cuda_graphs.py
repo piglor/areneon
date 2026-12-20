@@ -1,5 +1,5 @@
-"""CUDA graph replay of the learner's micro-batch step (``cuda_graphs``): opt-in, refused where it
-cannot run, and bit-identical to the eager step.
+"""CUDA graph replay of the learner's micro-batch step and scoring passes (``cuda_graphs``):
+opt-in, refused where it cannot run, and bit-identical to the eager path.
 
 On a CPU the capture is emulated (a graph whose replay re-runs the captured body and copies the
 results into the tensors the capture returned, as a CUDA replay rewrites its static buffers), so
@@ -144,15 +144,17 @@ class EagerGraph:
     def capture(self, body: Callable[[], Any]) -> Any:
         if self.fail is not None:
             raise FAILURES[self.fail]()
+        self.grad = torch.is_grad_enabled()
         self.body, self.result = body, body()
         return self.result
 
     def replay(self) -> None:
         assert self.body is not None
         self.replays += 1
-        # A CUDA replay runs no Python: the kernels are those recorded with autograd on, even
-        # when the replay is called from inside an autograd node's forward (where it is off).
-        with torch.enable_grad():
+        # A CUDA replay runs no Python: the kernels are those recorded in the capture's grad mode
+        # (a step's with autograd on, even when the replay is called from inside an autograd
+        # node's forward, where it is off; a scoring pass's with it off).
+        with torch.set_grad_enabled(self.grad):
             fresh_results = self.body()
         for static, fresh in zip(self.result, fresh_results, strict=True):
             if static is not None:
@@ -330,9 +332,13 @@ def test_the_replayed_update_is_the_eager_update_to_the_bit(  # noqa: PLR0913, P
     stats = replayed.graph_stats
     assert stats is not None
     assert stats.failure is None
-    assert stats.captures == len(emulated.graphs) // 2 > 0
+    # two graphs per step, one per scoring pass
+    assert 2 * stats.captures + stats.score_captures == len(emulated.graphs)
+    assert stats.captures > 0
+    assert stats.score_captures > 0
     # every signature seen twice or more is replayed, not captured again
     assert stats.replays > stats.captures
+    assert stats.score_replays > stats.score_captures
     assert stats.eager == 0
 
 
@@ -346,6 +352,10 @@ def test_the_resident_store_is_replayed_to_the_bit(emulated: EagerBackend, tmp_p
     )
     assert replayed_reports == eager_reports
     same_state(eager, replayed)
+    stats = replayed.graph_stats
+    assert stats is not None
+    # resident chunks share their store's widths: every full chunk of a pass replays one capture
+    assert stats.score_replays > stats.score_eager > 0
 
 
 def scheduled_entropy(config: RunConfig) -> RunConfig:
@@ -434,7 +444,8 @@ def test_a_failed_capture_turns_graphs_off_and_the_update_stays_eager(
 def test_an_out_of_memory_capture_frees_every_graph_and_the_rest_runs_eagerly(
     kind: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    # two steps captured (four graphs), the third capture runs out of memory
+    # the fifth graph's capture runs out of memory (scoring passes come first: three of them are
+    # captured, then a step's backward graph fails after its forward graph)
     backend = EagerBackend(fail=kind, fail_at=4)
     monkeypatch.setattr(graphs, "backend_for", lambda device: backend)
     config = production_like(2)
@@ -449,13 +460,77 @@ def test_an_out_of_memory_capture_frees_every_graph_and_the_rest_runs_eagerly(
     stats = replayed.graph_stats
     assert stats is not None
     assert stats.failure == "OutOfMemoryError"
-    assert stats.captures == 2
+    assert (stats.score_captures, stats.captures) == (3, 0)
     assert backend.released == 1
     assert len(backend.graphs) == 5  # never tried again
-    # the two captured steps are dropped with the pool: none of them is replayed after the failure
-    replays_at_failure = stats.replays
+    # the captured passes are dropped with the pool: none of them is replayed after the failure
+    replays_at_failure = stats.score_replays
     replayed.train(trajs(config), None, teacher_steps(config, tmp_path))
-    assert stats.replays == replays_at_failure
+    assert stats.score_replays == replays_at_failure
+    assert stats.replays == 0
+
+
+# -- the scoring graphs at the StepGraphs seam -----------------------------------------------------
+
+
+def doubled(x: torch.Tensor) -> tuple[torch.Tensor, ...]:
+    return (x * 2.0, x.sum())
+
+
+def test_a_scoring_signature_is_captured_when_seen_again_and_replays_are_the_callers_own() -> None:
+    backend = EagerBackend()
+    step_graphs = graphs.StepGraphs(backend)
+    first = torch.arange(4.0)
+    eager = step_graphs.score("a", doubled, [first])
+    assert (step_graphs.stats.score_eager, step_graphs.stats.score_captures) == (1, 0)
+    captured = step_graphs.score("a", doubled, [first + 1])
+    assert step_graphs.stats.score_captures == 1
+    replayed = step_graphs.score("a", doubled, [first + 2])
+    assert step_graphs.stats.score_replays == 2
+    assert torch.equal(eager[0], first * 2.0)
+    # each result keeps its own values although the graph's outputs were written again
+    assert torch.equal(captured[0], (first + 1) * 2.0)
+    assert torch.equal(replayed[0], (first + 2) * 2.0)
+    assert torch.equal(replayed[1], (first + 2).sum())
+    assert not replayed[0].requires_grad
+    assert len(backend.graphs) == 1
+    assert backend.warmed == 1
+
+
+def test_scoring_signatures_past_their_limit_run_eagerly(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(graphs, "SCORE_GRAPH_LIMIT", 1)
+    step_graphs = graphs.StepGraphs(EagerBackend())
+    x = torch.ones(3)
+    for name in ["a", "a", "b", "b", "b"]:
+        step_graphs.score(name, doubled, [x])
+    stats = step_graphs.stats
+    assert stats.score_captures == 1  # "a"; "b" is seen again, but over the limit
+    assert stats.score_replays == 1
+    assert stats.score_eager == 4
+
+
+def test_the_memory_of_signatures_seen_once_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(graphs, "SIGHTED_LIMIT", 2)
+    step_graphs = graphs.StepGraphs(EagerBackend())
+    x = torch.ones(3)
+    # "c" finds the memory full and clears it, so "a" counts as new again
+    for name in ["a", "b", "c", "a"]:
+        step_graphs.score(name, doubled, [x])
+    assert step_graphs.stats.score_captures == 0
+    step_graphs.score("a", doubled, [x])
+    assert step_graphs.stats.score_captures == 1
+
+
+def test_a_failed_scoring_capture_turns_the_graphs_off() -> None:
+    backend = EagerBackend(fail="capture")
+    step_graphs = graphs.StepGraphs(backend)
+    x = torch.ones(3)
+    results = [step_graphs.score("a", doubled, [x]) for _ in range(3)]
+    stats = step_graphs.stats
+    assert stats.failure == "RuntimeError"
+    assert (stats.score_captures, stats.score_eager) == (0, 3)
+    assert len(backend.graphs) == 1
+    assert all(torch.equal(r[0], x * 2.0) for r in results)
 
 
 # -- the CUDA backend's calls, with torch.cuda faked ---------------------------------------------
@@ -575,3 +650,4 @@ def test_a_cuda_replay_is_the_eager_cuda_update_to_the_bit(
     assert stats is not None
     assert stats.failure is None
     assert stats.replays > 0
+    assert stats.score_replays > 0
