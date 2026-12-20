@@ -13,6 +13,7 @@
 //! has no CUDA, torch or network dependency and decides nothing about mechanics or legality.
 
 pub mod active;
+pub mod belief;
 pub mod damage_aware;
 pub mod damage_seat;
 pub mod encode;
@@ -32,5 +33,6 @@ pub mod replay;
 pub mod sampler;
 pub mod seat_log;
 pub mod shadow;
+pub mod sheet_open;
 pub mod wave;
 pub mod wire;
