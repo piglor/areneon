@@ -22,6 +22,7 @@ import { BELIEF_EVIDENCE_MODES, type BeliefEvidenceMode, type BeliefFeaturesFact
 import { type SheetCounts, sumSheetCounts } from "./sheet-counts.ts";
 import { type SheetByOpponent, sheetCountsByOpponent, teamIsPrivate } from "./sheet-by-opponent.ts";
 import { checkScenario } from "./mechanics-scenario.ts";
+import { activeClosedSheetBelief } from "./closed-sheet-prior.ts";
 import { loadDamageAwareConfig, loadDamageAwareConfigV2 } from "./damage-aware-config.ts";
 import type { BeliefWorldsFactory } from "./damage-aware-worlds.ts";
 import { damageAwarePolicyId } from "./damage-aware-identity.ts";
@@ -323,10 +324,15 @@ export function sheetSetup(engine: Engine, config: TrainingRunConfig, factory?: 
   return { setup, statement: sheetStatement(setup) };
 }
 
-/** The belief a `probe-damage-belief/1` run samples its worlds from: the v2 record's prior, belief config and world count, through the composition root's factory. */
+/**
+ * The belief a `probe-damage-belief/1` run samples its worlds from: the v2 record's belief config and world count over the closed-sheet
+ * belief record's prior (the one the learner trains against), through the composition root's factory. The scripted v2 baseline keeps the
+ * prior its own record names.
+ */
 function beliefSetup(engine: Engine, vocabulary: ReturnType<typeof goldenTeamVocabulary>, formatId: string, beliefWorlds: BeliefWorldsFactory | undefined): BeliefFeatureSetup {
   if (beliefWorlds === undefined) throw new GenerationError(`the candidate feature set ${FEATURE_SET_BELIEF} needs the belief port of the composition root (packages/team-dataset)`);
-  const config = loadDamageAwareConfigV2(vocabulary);
+  const record = loadDamageAwareConfigV2(vocabulary);
+  const config = { ...record, assumed_set: { ...record.assumed_set, prior_hash: activeClosedSheetBelief(formatId).prior_hash } };
   const manifest = resolveFormat(engine, formatId, loadRulesSnapshot(engine.commit)).manifest;
   return { port: beliefWorlds({ engine, vocabulary, config, reader_sha256: readerSha256(), manifest }), worlds: config.assumed_set.worlds };
 }

@@ -5,6 +5,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SlotMarginal } from "@areneon/opponent-model";
+import { activeClosedSheetBelief, loadDamageAwareConfigV2, usagePriorHash } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import {
@@ -109,7 +110,7 @@ describe("one slot, worked by hand", () => {
 });
 
 const vocabulary = goldenTeamVocabulary();
-const ctx = qualityContext(engine, vocabulary);
+const ctx = qualityContext(engine, vocabulary, "baseline");
 const played = await oracleGames(engine, FORMAT, 0, 3);
 const run = (games: readonly OracleGame[], c = ctx): Accumulator => {
   const acc = accumulator();
@@ -241,13 +242,32 @@ describe("any prior, on a dataset's validation split (slice 3b)", () => {
     expect(own[0]?.teams.p1.length).toBe(6);
     // the validation and dev splits are disjoint, so the same game index plays other teams
     expect(JSON.stringify(own[0]?.teams)).not.toBe(JSON.stringify(dev[0]?.teams));
-    const base = qualityContext(engine, goldenTeamVocabulary());
+    const base = qualityContext(engine, goldenTeamVocabulary(), "baseline");
     const other = qualityContextFor(engine, goldenTeamVocabulary(), { prior: base.prior, generator: JSON.parse(readFileSync(join(fileURLToPath(new URL("../../..", import.meta.url)), "config", "teams", FORMAT, "generator.json"), "utf8")) });
     expect(other.port.prior_hash).toBe(base.port.prior_hash);
     const scored = accumulator();
     scoreGame(other, own[0] as OracleGame, scored);
     expect(scored.requests).toBeGreaterThan(5);
     expect(scored.joint.worlds).toBeGreaterThan(0);
+  });
+});
+
+describe("E0's default measures the closed-sheet belief (the prior the learner trains with)", () => {
+  const record = activeClosedSheetBelief(FORMAT);
+  const closed = qualityContext(engine, vocabulary);
+
+  it("takes its prior from the closed-sheet belief record, and keeps the scripted baseline's own as the explicit reference", () => {
+    expect(closed.port.prior_hash).toBe(record.prior_hash);
+    expect(usagePriorHash(closed.prior)).toBe(record.prior_hash);
+    expect(ctx.port.prior_hash).toBe(loadDamageAwareConfigV2(vocabulary).assumed_set.prior_hash);
+    expect(ctx.port.prior_hash).not.toBe(closed.port.prior_hash);
+    expect(closed.port.identity_hash).not.toBe(ctx.port.identity_hash);
+  });
+
+  it("scores a recorded game under the closed-sheet belief", () => {
+    const scored = accumulator();
+    scoreGame(closed, played[0] as OracleGame, scored);
+    expect(scored.requests).toBeGreaterThan(5);
   });
 });
 

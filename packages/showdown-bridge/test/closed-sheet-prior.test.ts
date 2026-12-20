@@ -46,6 +46,20 @@ describe("the closed-sheet belief record", () => {
     expect(() => closedSheetFiles(ROOT, GOLDEN_FORMAT, dir)).toThrow(/no committed file has the hash the closed-sheet belief record names/);
   });
 
+  it("reports a corrupt file as a ClosedSheetPriorError, and hashes a file again when it changes", () => {
+    const dir = join(scratch, "corrupt");
+    mkdirSync(dir);
+    const file = join(dir, "generator-matched.x.json");
+    writeFileSync(file, "{}");
+    const hashOfEmpty = "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a";
+    expect(fileNamedByHash(dir, "generator-matched.", hashOfEmpty)).toBe(file);
+    expect(fileNamedByHash(dir, "generator-matched.", hashOfEmpty)).toBe(file); // the second lookup is the cached one
+    writeFileSync(file, '{"a": 1}');
+    expect(() => fileNamedByHash(dir, "generator-matched.", hashOfEmpty)).toThrow(ClosedSheetPriorError);
+    writeFileSync(file, "{not json");
+    expect(() => fileNamedByHash(dir, "generator-matched.", hashOfEmpty)).toThrow(/not valid JSON/);
+  });
+
   it("is read closed: another format, an extra or missing field, a bad hash and a second record are refused", () => {
     expect(() => readClosedSheetBelief({ ...record }, "gen9other")).toThrow(/another format/);
     expect(() => readClosedSheetBelief({ ...record, extra: 1 }, GOLDEN_FORMAT)).toThrow(/exactly its own fields/);
