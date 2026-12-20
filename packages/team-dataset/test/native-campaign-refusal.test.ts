@@ -46,6 +46,23 @@ describe("the refusal's shape", () => {
   });
 });
 
+describe("an error that is no Error object", () => {
+  it("is read by its text, and stops the check as a refusal error when the engine sends it instead of a verdict", () => {
+    expect(parseRefusal(`the server refused the call (unsupported item mirrorherb (Garchomp): the engine does not simulate mirrorherb)`)).toMatchObject({ entity: "item:mirrorherb" });
+    expect(parseRefusal("a plain string")).toBeUndefined();
+    const pool = poolOf(["Leftovers"]);
+    const backend = { start: () => [{ ok: false, error: "the server went away" }], release: () => undefined } as unknown as BattleBackend;
+    expect(() => refusalsOf(backend, pool.teams)).toThrow(RefusalError);
+  });
+  it("orders the entities of a summary by name", () => {
+    const refusals: NativeRefusal[] = [{ kind: "item", id: "b", entity: "item:b" }, { kind: "item", id: "a", entity: "item:a" }, { kind: "item", id: "c", entity: "item:c" }];
+    for (const order of [[0, 1, 2], [2, 1, 0], [1, 2, 0]]) {
+      const out = filterRefused(poolOf(["x", "b", "a", "c"]), [null, ...order.map((i) => refusals[i] as NativeRefusal)]);
+      expect(out.refused?.entities.map((e) => e.entity)).toEqual(["item:a", "item:b", "item:c"]);
+    }
+  });
+});
+
 describe("asking the engine about each team", () => {
   it("answers one verdict per team in order, drops the battles it started, and batches", () => {
     const { backend, started, released } = engineOf((item) => (item === "mirrorherb" ? ITEM : null));

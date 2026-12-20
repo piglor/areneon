@@ -74,6 +74,6 @@ export function filterRefused(pool: GenerationTeamPool, refusals: readonly (Nati
   const hashes = kept.map((i) => pool.hashes[i] as string);
   return {
     pool: { teams: kept.map((i) => pool.teams[i] as GenerationTeamPool["teams"][number]), hashes, known_synthetic: syntheticTeamHashes(hashes) },
-    refused: { teams: pool.hashes.length - kept.length, entities: [...counts].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([entity, teams]) => ({ entity, teams })) },
+    refused: { teams: pool.hashes.length - kept.length, entities: [...counts].sort(([a], [b]) => (a < b ? -1 : 1)).map(([entity, teams]) => ({ entity, teams })) },
   };
 }
