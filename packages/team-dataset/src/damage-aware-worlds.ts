@@ -18,15 +18,17 @@ import {
   type BeliefWorldsFactory,
   type BeliefWorldsPort,
   beliefConfigHash,
+  CLOSED_SHEET_GENERATOR_FILE,
+  ClosedSheetPriorError,
   evidenceCheckFormats,
   createSetLegality,
   generatorConfigHash,
   readBeliefConfig,
   readEngineData,
+  readPriorNamedByHash,
   readTeamGeneratorConfig,
-  readUsagePrior,
+  type TeamVocabulary,
   teamVocabularyHash,
-  usagePriorHash,
 } from "@areneon/showdown-bridge";
 import { generatorSpreadSampler } from "./spread-sampler.ts";
 
@@ -38,9 +40,9 @@ export class BeliefWorldsError extends Error {
 
 /** The committed files a v2 record's belief is built from. Tests pass other directories. */
 export interface BeliefWorldsFiles {
-  /** `config/opponent-model/<format>`: `generator-matched.uniform-v1.a2eddd7d.json` and `belief.v1.json`. */
+  /** `config/opponent-model/<format>`: the generator-matched prior the record names by hash, and `belief.v1.json`. */
   readonly model_dir: string;
-  /** `config/teams/<format>/generator.json`. */
+  /** `config/teams/<format>/` generator config the prior was derived from (`CLOSED_SHEET_GENERATOR_FILE`). */
   readonly generator_file: string;
   /** The golden engine-data table the generator config is read against. */
   readonly engine_data_file: string;
@@ -48,20 +50,29 @@ export interface BeliefWorldsFiles {
 
 export const beliefWorldsFiles = (formatId: string): BeliefWorldsFiles => ({
   model_dir: join(REPO_ROOT, "config", "opponent-model", formatId),
-  generator_file: join(REPO_ROOT, "config", "teams", formatId, "generator.json"),
+  generator_file: join(REPO_ROOT, "config", "teams", formatId, CLOSED_SHEET_GENERATOR_FILE),
   engine_data_file: join(REPO_ROOT, "fixtures", "showdown", formatId, "engine-data.json"),
 });
 
 const json = (file: string): unknown => JSON.parse(readFileSync(file, "utf8")) as unknown;
 
+/** The committed prior the record names by hash (a refusal as a `BeliefWorldsError`). */
+export function namedPrior(model_dir: string, vocabulary: TeamVocabulary, hash: string): ReturnType<typeof readPriorNamedByHash> {
+  try {
+    return readPriorNamedByHash(model_dir, vocabulary, hash);
+  } catch (error) {
+    if (error instanceof ClosedSheetPriorError) throw new BeliefWorldsError("the committed usage prior is not the one the record names");
+    throw error;
+  }
+}
+
 /** The port of one v2 record: belief over the committed prior, N worlds on the caller's stream, legality by the pinned validator. */
 export function createBeliefWorlds(context: BeliefWorldsContext, files: BeliefWorldsFiles = beliefWorldsFiles(context.config.format_id)): BeliefWorldsPort {
   const { engine, vocabulary, config, reader_sha256, manifest } = context;
   const record = config.assumed_set;
-  const prior = readUsagePrior(json(join(files.model_dir, "generator-matched.uniform-v1.a2eddd7d.json")), vocabulary);
+  const { prior } = namedPrior(files.model_dir, vocabulary, record.prior_hash);
   if (prior.format_id !== config.format_id) throw new BeliefWorldsError("the usage prior is for another format than the record's: it is never used silently");
-  const prior_hash = usagePriorHash(prior);
-  if (prior_hash !== record.prior_hash) throw new BeliefWorldsError("the committed usage prior is not the one the record names");
+  const prior_hash = record.prior_hash;
   const beliefConfig = readBeliefConfig(json(join(files.model_dir, "belief.v1.json")), vocabulary);
   const belief_config_hash = beliefConfigHash(beliefConfig);
   if (belief_config_hash !== record.belief_config_hash) throw new BeliefWorldsError("the committed belief config is not the one the record names");

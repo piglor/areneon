@@ -16,12 +16,12 @@ CONFIG = json.loads((ROOT / "config/search/rerank-1.v1.a2eddd7d.json").read_text
 EXISTING = json.loads((ROOT / "fixtures/policy-ids/existing.json").read_text())
 H = "a" * 64
 # Vectors shared with packages/showdown-bridge/test/search-config.test.ts.
-CONFIG_HASH = "bbdd43a2d86cb15664a14f5b63cadff50f145d1b951af17f10d064dede72a89c"
+CONFIG_HASH = "29000b0d991d8bfb19b3bd0ba0ac9fe415f2ba4b3dba3f7fdb00cfe13a6f4fe7"
 # Moved by #248's format bumps (WORLD_BUILDER_FORMAT 2, world-facts/3), by #1282 (world-facts/4;
 # sha256 of the sorted-key compact JSON of these inputs with hashlib; /3 gave 3508d46a...), and by
 # belief/5 and belief/6 through the belief identity hash named in the config, and by #1287
 # (LEAF_FORMAT 2: value-only leaf queries; leaf_format 1 gave 17e58d7c...).
-SEARCH_HASH = "003d5615560178483c5e4a90396cdc2a4eb9ad8d2f2aad9b47423cf94c7520d0"
+SEARCH_HASH = "4bf47089f28667e0adcf0f4dac1738f39c9e820060e7555491e394e96f0c190d"
 # The policy-id vectors take a search hash as an opaque string and keep the one
 # they were computed with.
 ID_VECTOR_SEARCH = "edd348bdf8b9f5069ada74afae22d3ba99e1b349e2748b245de73384c9d666b9"

@@ -11,7 +11,7 @@
     "hp_rounding": "ceil",
     "prior": { "kind": "generator-matched", "label": "belief matched to the synthetic generator: an upper bound for this evaluation" }
   },
-  "belief_identity_hash": "0686bf1bbc95428dcb9114cac8d09d5fa045d16017b755c92a3ed057937743bf",
+  "belief_identity_hash": "16ed0d4a2937aa28809e8f51a67240fe22ca98c4e53799f1702313d04d027c1f",
   "replies": { "max_damage_ppm": 500000, "uniform_draws": 2 },
   "leaf": { "kind": "value-head" },
   "budget_ms": 30000,

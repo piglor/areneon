@@ -1,3 +1,4 @@
+import { CLOSED_SHEET_PRIOR_FILE } from "../src/closed-sheet-prior.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -127,7 +128,7 @@ describe("the v2 record (the belief)", () => {
     expect({ ...second, assumed_set: { ...second.assumed_set, prior_hash: framed.assumed_set.prior_hash } }).toEqual(framed);
     expect(second.assumed_set.worlds).toBe(8);
     expect({ hp_rounding: second.hp_rounding, scoring: second.scoring, epsilon_ppm: second.epsilon_ppm }).toEqual({ hp_rounding: config.hp_rounding, scoring: config.scoring, epsilon_ppm: config.epsilon_ppm });
-    const prior = readUsagePrior(JSON.parse(readFileSync(join(OPPONENT_MODEL_DIR, "generator-matched.uniform-v1.a2eddd7d.json"), "utf8")), vocabulary);
+    const prior = readUsagePrior(JSON.parse(readFileSync(join(OPPONENT_MODEL_DIR, CLOSED_SHEET_PRIOR_FILE), "utf8")), vocabulary);
     expect(prior.format_id).toBe(second.format_id);
     expect(usagePriorHash(prior)).toBe(second.assumed_set.prior_hash);
     const belief = readBeliefConfig(JSON.parse(readFileSync(join(OPPONENT_MODEL_DIR, "belief.v1.json"), "utf8")), vocabulary);

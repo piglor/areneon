@@ -42,7 +42,7 @@ import {
   teamVocabularyHash,
 } from "@areneon/showdown-bridge";
 import { readerSha256 } from "../../public-state/src/index.ts";
-import { beliefWorldsFiles, createBeliefWorlds } from "./damage-aware-worlds.ts";
+import { beliefWorldsFiles, createBeliefWorlds, namedPrior } from "./damage-aware-worlds.ts";
 import { verifiedDatasetHash } from "./dataset-hash.ts";
 import { DATASETS_DIR } from "./fixtures.ts";
 import { datasetTeamPool } from "./loop-pool.ts";
@@ -97,7 +97,7 @@ export function qualityContext(engine: Engine, vocabulary: TeamVocabulary): Qual
   const manifest = resolveFormat(engine, configV2.format_id, loadRulesSnapshot(engine.commit)).manifest;
   return {
     engine,
-    prior: readUsagePrior(json("generator-matched.uniform-v1.a2eddd7d.json"), vocabulary),
+    prior: namedPrior(files.model_dir, vocabulary, configV2.assumed_set.prior_hash).prior,
     vocabulary: { ...vocabulary, vocabulary_hash: teamVocabularyHash(vocabulary) },
     config: readBeliefConfig(json("belief.v1.json"), vocabulary),
     v1: { engine, vocabulary, config: loadDamageAwareConfig("v1", vocabulary) },

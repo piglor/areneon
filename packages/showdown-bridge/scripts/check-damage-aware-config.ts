@@ -7,7 +7,7 @@ import { beliefConfigHash, readBeliefConfig } from "../src/belief-config.ts";
 import { DAMAGE_AWARE_CONFIG_DIR, loadDamageAwareConfig, loadDamageAwareConfigV2 } from "../src/damage-aware-config.ts";
 import { loadEngine } from "../src/engine.ts";
 import { goldenTeamVocabulary } from "../src/golden.ts";
-import { readUsagePrior, usagePriorHash } from "../src/usage-prior.ts";
+import { readPriorNamedByHash } from "../src/closed-sheet-prior.ts";
 
 const engine = loadEngine();
 // The committed vocabulary is the pinned engine's: team-vocabulary.test.ts holds it equal to a fresh export.
@@ -63,9 +63,8 @@ for (const file of files) {
       // The belief record names the prior and the belief config by hash: the committed files must be those.
       const record = loadDamageAwareConfigV2(vocabulary);
       const dir = join(DAMAGE_AWARE_CONFIG_DIR, "..", "opponent-model", record.format_id);
-      const prior = readUsagePrior(JSON.parse(readFileSync(join(dir, "generator-matched.uniform-v1.a2eddd7d.json"), "utf8")), vocabulary);
-      const belief = readBeliefConfig(JSON.parse(readFileSync(join(dir, "belief.v1.json"), "utf8")), vocabulary);
-      if (usagePriorHash(prior) !== record.assumed_set.prior_hash) throw new Error("the committed usage prior is not the one the record names");
+            const belief = readBeliefConfig(JSON.parse(readFileSync(join(dir, "belief.v1.json"), "utf8")), vocabulary);
+      readPriorNamedByHash(dir, vocabulary, record.assumed_set.prior_hash); // throws unless a committed prior has the hash the record names
       if (beliefConfigHash(belief) !== record.assumed_set.belief_config_hash) throw new Error("the committed belief config is not the one the record names");
       // The belief config with damage evidence (ticket #1132) is read against the vocabulary too; no record names it yet.
       if (readBeliefConfig(JSON.parse(readFileSync(join(dir, "belief.damage-v1.json"), "utf8")), vocabulary).damage_evidence === undefined) throw new Error("belief.damage-v1.json must carry damage_evidence");
