@@ -245,7 +245,14 @@ fn solve(
             species: species[i].id.clone(),
             settled,
             p_brought,
-            formes: formes.into_iter().map(|(id, m, p, _)| (id, m, p)).collect(),
+            // Sorted by id, as the TypeScript belief's slot (its mixture of assignments) lists them: a slot read with its
+            // hidden formes holds them after its own, out of id order.
+            formes: {
+                let mut out: Vec<(String, bool, Ratio)> =
+                    formes.into_iter().map(|(id, m, p, _)| (id, m, p)).collect();
+                out.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
+                out
+            },
             abilities: marginal_list(abilities),
             items: marginal_list(item_p),
             moves: marginal_list(moves),
