@@ -1755,15 +1755,25 @@ impl<'a> Reducer<'a> {
         mon.hp_den = shown.hp_den;
         mon.status = shown.status;
         mon.fainted = shown.fainted;
-        if (shown.item, shown.item_known, shown.item_lost)
-            != (before.item, before.item_known, before.item_lost)
-        {
+        if (
+            shown.item,
+            shown.item_known,
+            shown.item_lost,
+            shown.item_received,
+        ) != (
+            before.item,
+            before.item_known,
+            before.item_lost,
+            before.item_received,
+        ) {
             mon.item = shown.item;
             mon.item_known = shown.item_known;
             mon.item_lost = shown.item_lost;
+            mon.item_received = shown.item_received;
         }
-        if shown.ability != before.ability {
+        if (shown.ability, shown.ability_received) != (before.ability, before.ability_received) {
             mon.ability = shown.ability;
+            mon.ability_received = shown.ability_received;
         }
         if shown.mega != before.mega {
             mon.mega = shown.mega;
@@ -2603,6 +2613,12 @@ impl<'a> Reducer<'a> {
         mon.item = Some(item);
         mon.item_known = true;
         mon.item_lost = false;
+        // An item that came from elsewhere is not the Pokemon's own: a `[from]` other than Frisk, which shows the target's own item.
+        if let Some(origin) = p.tag("from")
+            && to_id(origin)?.as_str() != "abilityfrisk"
+        {
+            mon.item_received = true;
+        }
         if let Some(holder) = p.tag("of") {
             if to_id(p.tag("from").unwrap_or(""))?.as_str() == "abilityfrisk" {
                 let frisker = self.mon_of(holder)?;
@@ -2636,6 +2652,10 @@ impl<'a> Reducer<'a> {
         let mon = self.mon_mut(r)?;
         mon.ability = Some(ability);
         mon.ability_suppressed = false;
+        // An ability a move or another ability gave or copied is not the Pokemon's own.
+        if p.tag("from").is_some() || p.tag("of").is_some() {
+            mon.ability_received = true;
+        }
         if let (Some(source), Some(holder)) = (p.tag("from"), p.tag("of")) {
             if matches!(to_id(source)?.as_str(), "abilitytrace" | "moveroleplay") {
                 let other = self.mon_of(holder)?;
@@ -3372,6 +3392,34 @@ mod tests {
                     other => panic!("{other:?}"),
                 }
             }
+        });
+    }
+
+    #[test]
+    fn a_received_item_or_ability_of_a_disguised_pokemon_moves_to_the_real_one_on_the_replace() {
+        big(|| {
+            let v = vocab(true, false);
+            let mut reducer = start(&v);
+            for line in [
+                "|clearpoke",
+                "|poke|p2|a, L50",
+                "|poke|p2|b, L50",
+                "|switch|p2b: Shown|a, L50|50/100",
+                // a Trick and a Skill Swap land on the shown entry, which is the Illusion user
+                "|-item|p2b: Shown|Leftovers|[from] move: Trick",
+                "|-ability|p2b: Shown|Pressure|[from] move: Skill Swap",
+            ] {
+                reducer.feed(line).unwrap();
+            }
+            let shown = roster_of(&reducer, 1);
+            assert!(shown[0].item_received && shown[0].ability_received);
+            reducer
+                .feed("|replace|p2b: Zorua|b, L50, F|30/100")
+                .unwrap();
+            let opponent = roster_of(&reducer, 1);
+            // the real Pokemon holds the flags, and the shown entry is back as it was at the switch-in
+            assert!(opponent[1].item_received && opponent[1].ability_received);
+            assert!(!opponent[0].item_received && !opponent[0].ability_received);
         });
     }
 
