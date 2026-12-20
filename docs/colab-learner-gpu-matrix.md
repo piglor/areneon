@@ -38,8 +38,9 @@ captured once per input shape and replayed afterwards, and so is each chunk of t
 log-probabilities and values, the anchor's log-probabilities and the teacher's frozen cross-entropy), from the
 second time its shape is seen; no shape is padded, so a replay runs the same kernels on the same shapes as the eager
 path. Each graphs row reports `graph_stats`: `captures` (step shapes captured), `replays`, `eager` (steps run
-eagerly, past the shape limit), `score_captures`, `score_replays` and `score_eager` (the same for the scoring chunks;
-a shape seen once runs eagerly) and `failure` (the error type of a capture that failed, `OutOfMemoryError` when the
+eagerly: after a capture failed), `step_evictions` (shapes dropped to make room, least recently replayed
+first; a dropped shape is captured again when it returns), `score_captures`, `score_replays`, `score_eager` and
+`score_evictions` (the same for the scoring chunks; a shape seen once runs eagerly) and `failure` (the error type of a capture that failed, `OutOfMemoryError` when the
 device ran out of memory during one; the learner then runs eagerly). Its two equivalence pairs are the eager update
 against itself, which shows whether the GPU repeats an update to the bit at all, and the eager update against the
 replay of the steps and the scoring passes; `bit_identical: true` on the second means the graphs change no training
