@@ -45,9 +45,10 @@ against itself, which shows whether the GPU repeats an update to the bit at all,
 replay of the steps and the scoring passes; `bit_identical: true` on the second means the graphs change no training
 number.
 
-Every row also reports `teacher_fetch_gc`: the Python garbage collections that ran inside the profiled run's teacher
-fetch (`collections` per generation, their `seconds`) and the objects the collector tracked as the fetch began
-(`tracked_objects`). Set a row's teacher-fetch seconds beside it to see how much of the fetch was collection.
+Every row also reports `teacher_fetch_detail`, what the profiled run's teacher fetch spent its time on: the Python
+garbage collections that ran inside it (`gc_collections` per generation and `gc_seconds`), the process CPU seconds
+it used (`cpu_seconds`; well below the phase's own seconds means it waited, for example on reads) and the objects the
+collector tracked as it began (`tracked_objects`). Set them beside the row's `teacher_fetch` phase seconds.
 
 The same profile times minibatch 512 and 1024, each as one micro-batch, graphs off and on. A minibatch change alters
 the learning dynamics (fewer optimiser steps per update, as `optimiser_steps_per_iteration` and `minibatch_size` in
@@ -83,7 +84,7 @@ same text as `learner-gpu-matrix.json`. Paste either back.
   `median_seconds` (one generation-sized set), `peak_memory_gib`, `speedup_vs_baseline`, and `phase_share` and
   `phase_seconds` (the step breakdown: teacher fetch, frozen scoring, forward and loss, backward, copy,
   optimiser, other; taken from a separate synchronised run, so read them as shares), `minibatch_size`,
-  `optimiser_steps_per_iteration`, `cuda_graphs`, `graph_scoring`, `graph_stats` and `teacher_fetch_gc`.
+  `optimiser_steps_per_iteration`, `cuda_graphs`, `graph_scoring`, `graph_stats` and `teacher_fetch_detail`.
 - `teacher_cache_build_seconds`: the one-time cost of building the cache.
 - `equivalence`: per pair, `bit_identical` (every updated parameter equal to the bit),
   `parameter_max_abs_element`, `policy_kl_mean` and `policy_kl_max` (how far apart the two updated policies are on

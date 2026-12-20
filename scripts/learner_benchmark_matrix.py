@@ -166,7 +166,7 @@ def _row(entry: dict[str, Any]) -> dict[str, Any]:
         "peak_memory_gib": None if peak is None else peak / GIB,
         "phase_share": entry.get("phase_share"),
         "phase_seconds": entry.get("phase_seconds"),
-        "teacher_fetch_gc": entry.get("teacher_fetch_gc"),
+        "teacher_fetch_detail": entry.get("teacher_fetch_detail"),
     }
 
 

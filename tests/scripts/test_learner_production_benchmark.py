@@ -209,7 +209,7 @@ def test_a_zero_length_profile_has_zero_shares() -> None:
     assert set(found["phase_share"].values()) == {0.0}
 
 
-def test_the_timed_teacher_counts_the_collections_inside_its_fetch() -> None:
+def test_the_timed_teacher_says_what_its_fetch_time_went_to() -> None:
     class Source:
         def __len__(self) -> int:
             return 3
@@ -223,13 +223,15 @@ def test_the_timed_teacher_counts_the_collections_inside_its_fetch() -> None:
     gc.collect()  # outside the fetch: not counted
     assert len(timed) == 3
     assert len(timed.fetch([1, 2])) == 2
-    assert timed.gc["collections"][2] == 1
-    assert timed.gc["seconds"] > 0.0
-    assert timed.gc["tracked_objects"] > 0
+    assert timed.detail["gc_collections"][2] == 1
+    assert timed.detail["gc_seconds"] > 0.0
+    assert timed.detail["cpu_seconds"] > 0.0
+    assert timed.detail["tracked_objects"] > 0
     assert timer.totals["teacher_fetch"] > 0.0
     seconds = {name: 1.0 for name in lp.PHASES} | {"other": 0.0}
-    profiled = {"total_seconds": 9.0, "phase_seconds": seconds, "teacher_fetch_gc": timed.gc}
-    assert lp.median_split([profiled])["teacher_fetch_gc"] == timed.gc
+    profiled = {"total_seconds": 9.0, "phase_seconds": seconds}
+    profiled["teacher_fetch_detail"] = timed.detail
+    assert lp.median_split([profiled])["teacher_fetch_detail"] == timed.detail
 
 
 def test_the_median_split_takes_each_phase_median() -> None:
@@ -695,12 +697,12 @@ def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
     assert steps_only["graph_stats"]["score_captures"] == 0
     assert graphed["graph_scoring"] is True
     assert graphed["graph_stats"]["score_eager"] > 0
-    # the teacher fetch's garbage collections are counted, graphs off and on
+    # what the teacher fetch's time went to is reported, graphs off and on
     for row in (plain, graphed):
-        gc_stats = row["teacher_fetch_gc"]
-        assert set(gc_stats) == {"collections", "seconds", "tracked_objects"}
-        assert len(gc_stats["collections"]) == 3
-        assert gc_stats["tracked_objects"] > 0
+        detail = row["teacher_fetch_detail"]
+        assert set(detail) == {"gc_collections", "gc_seconds", "cpu_seconds", "tracked_objects"}
+        assert len(detail["gc_collections"]) == 3
+        assert detail["tracked_objects"] > 0
     assert sheet["model"] == "tiny-sheet"
     assert sheet["graph_stats"]["captures"] > 0
     assert plain["model"] == "tiny"

@@ -425,35 +425,43 @@ class PhaseTimer:
 
 
 class TimedTeacher:
-    """The teacher source with its ``fetch`` (read, parse, encode) timed as one phase, and the
-    Python garbage collections that ran inside it counted (``gc``: per generation, their seconds,
-    and the objects the collector tracked as the fetch began): the fetch makes many small
-    objects, so its time follows what else the process keeps alive."""
+    """The teacher source with its ``fetch`` (read, parse, encode) timed as one phase, and what
+    the fetch's time went to (``detail``): the Python garbage collections that ran inside it (per
+    generation, and their seconds), the process CPU seconds it used (well below the phase's own
+    seconds means waiting, e.g. on reads) and the objects the collector tracked as it began (the
+    fetch makes many small objects, so its collections cost what else the process keeps alive)."""
 
     def __init__(self, source: TeacherSet, timer: PhaseTimer) -> None:
         self.source = source
         self.timer = timer
-        self.gc: dict[str, Any] = {"collections": [0, 0, 0], "seconds": 0.0, "tracked_objects": 0}
+        self.detail: dict[str, Any] = {
+            "gc_collections": [0, 0, 0],
+            "gc_seconds": 0.0,
+            "cpu_seconds": 0.0,
+            "tracked_objects": 0,
+        }
 
     def __len__(self) -> int:
         return len(self.source)
 
     def fetch(self, indices: Sequence[int]) -> tuple[Step, ...]:
-        self.gc["tracked_objects"] = len(gc.get_objects())
+        self.detail["tracked_objects"] = len(gc.get_objects())
         started: list[float] = []
 
         def count(phase: str, info: dict[str, Any]) -> None:
             if phase == "start":
                 started.append(time.perf_counter())
             elif started:
-                self.gc["collections"][info["generation"]] += 1
-                self.gc["seconds"] += time.perf_counter() - started.pop()
+                self.detail["gc_collections"][info["generation"]] += 1
+                self.detail["gc_seconds"] += time.perf_counter() - started.pop()
 
         self.timer.enter("teacher_fetch")
         gc.callbacks.append(count)
+        cpu = time.process_time()
         try:
             return self.source.fetch(indices)
         finally:
+            self.detail["cpu_seconds"] += time.process_time() - cpu
             gc.callbacks.remove(count)
             self.timer.leave()
 
@@ -517,7 +525,7 @@ def profile_step(
         "total_seconds": total,
         "phase_seconds": phases,
         "phase_share": {k: v / total if total > 0 else 0.0 for k, v in phases.items()},
-        "teacher_fetch_gc": timed_teacher.gc,
+        "teacher_fetch_detail": timed_teacher.detail,
     }
 
 
@@ -532,7 +540,7 @@ def median_split(profiles: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "phase_seconds": seconds,
         "phase_share": {n: (s / total if total > 0 else 0.0) for n, s in seconds.items()},
         # the last profiled run's (each run fetches once)
-        "teacher_fetch_gc": profiles[-1].get("teacher_fetch_gc"),
+        "teacher_fetch_detail": profiles[-1].get("teacher_fetch_detail"),
     }
 
 
