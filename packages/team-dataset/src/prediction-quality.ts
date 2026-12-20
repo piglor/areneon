@@ -89,12 +89,6 @@ export interface Option {
   readonly p: Ratio;
 }
 
-/** The dataset E0 plays by default: its dev split, drawn by the generator the closed-sheet prior was derived from. */
-export const CLOSED_SHEET_DATASET = "mixture-r-v1";
-
-/** The dataset of the reference measurement under the scripted baseline's own prior (uniform draws). */
-export const BASELINE_DATASET = "fixtures-v1";
-
 /**
  * The context E0 measures: the belief the learner trains with, whose prior and generator the closed-sheet belief record names by hash
  * (`closedSheetFiles`), with the committed belief config. `"baseline"` is the reference: the scripted `damage-aware@v2` baseline's own prior.
@@ -165,8 +159,8 @@ function validationPool(engine: Engine, named: ValidationPoolInput): ReturnType<
  * Seeded A1 games, random-legal against random-legal, on teams of the committed dev split (`fixtures-v1`), both teams
  * recorded: game `index` is a function of the run key, the index and the pool alone. A game that did not finish throws.
  */
-export async function oracleGames(engine: Engine, formatId: string, start: number, count: number, maxTurns = 40, validationDataset?: string, devDataset: string = BASELINE_DATASET): Promise<OracleGame[]> {
-  const dir = validationDataset ?? join(DATASETS_DIR(formatId), devDataset);
+export async function oracleGames(engine: Engine, formatId: string, start: number, count: number, maxTurns = 40, validationDataset?: string, devDataset: string = join(DATASETS_DIR(formatId), "fixtures-v1")): Promise<OracleGame[]> {
+  const dir = validationDataset ?? devDataset;
   const named = { format_id: formatId, team_dataset: { path: dir, dataset_hash: verifiedDatasetHash(engine, dir, formatId) }, generation: { excluded_abilities: [] } };
   // The default is the dev split of the committed dataset (as before). A dataset given by the caller is read the way an evaluation reads one: its VALIDATION split only.
   const pool = validationDataset === undefined ? datasetTeamPool(engine, named) : validationPool(engine, named);

@@ -161,7 +161,7 @@ export function differing(dir: string, files: Record<string, string>): string[] 
 
 /**
  * The teams of every committed dataset under `fixtures/teams/<format>/datasets/`,
- * each dataset read and verified first against its own generator config, as a `SyntheticTeamHashes`. A team is
+ * each dataset read and verified first, as a `SyntheticTeamHashes`. A team is
  * synthetic only if its hash is in the set a caller passes as `known_synthetic`
  * (`readEpisode`, `stampTeam`, the training loader); a caller adds this set to
  * the sets it already trusts and nothing else.
@@ -169,7 +169,6 @@ export function differing(dir: string, files: Record<string, string>): string[] 
 export function committedDatasetHashes(inputs: FixtureInputs, formatId: string): SyntheticTeamHashes {
   const root = DATASETS_DIR(formatId);
   const dirs = readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(root, e.name)).sort();
-  // Each dataset is read against the generator config its own manifest names (a mixture dataset has its own file).
-  const datasets = dirs.map((dir) => readDataset(dir, loadFixtureInputs(inputs.engine, formatId, dir)));
+  const datasets = dirs.map((dir) => readDataset(dir, inputs));
   return datasetSyntheticHashes(datasets);
 }

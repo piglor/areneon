@@ -1,6 +1,6 @@
-import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
 import { HASHES_FILE, MANIFEST_FILE, teamsFile } from "../src/dataset-reader.ts";
 import { committedDatasetHashes, COVERAGE_FILE, DATASETS_DIR, differing, FixtureError, loadFixtureInputs, PILOT_FILE, readFixtureRun, recordedPilot, regenerate, RUN_FILE, writeFixtures } from "../src/fixtures.ts";
@@ -38,11 +38,9 @@ describe("the committed fixtures", () => {
 });
 
 describe("committedDatasetHashes", () => {
-  it("holds every committed team of every committed dataset once and nothing else", () => {
+  it("holds every committed team once and nothing else", () => {
     const known = committedDatasetHashes(inputs, FORMAT);
-    const datasets = readdirSync(dirname(DIR), { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => join(dirname(DIR), e.name));
-    expect(datasets.map((d) => basename(d)).sort()).toEqual(["fixtures-v1", "mixture-r-v1"]);
-    const hashes = datasets.flatMap((dir) => [teamsFile("dev"), teamsFile("validation")].flatMap((f) => readFileSync(join(dir, f), "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l).team_hash as string)));
+    const hashes = [teamsFile("dev"), teamsFile("validation")].flatMap((f) => readFileSync(join(DIR, f), "utf8").split("\n").filter((l) => l !== "").map((l) => JSON.parse(l).team_hash as string));
     expect(known.size).toBe(hashes.length);
     expect(hashes.every((h) => known.has(h))).toBe(true);
   });

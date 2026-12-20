@@ -5,9 +5,8 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { SlotMarginal } from "@areneon/opponent-model";
-import { activeClosedSheetBelief, closedSheetFiles, loadDamageAwareConfigV2, recordHash, usagePriorHash } from "@areneon/showdown-bridge";
+import { activeClosedSheetBelief, loadDamageAwareConfigV2, usagePriorHash } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
-import { DATASETS_DIR } from "../src/fixtures.ts";
 import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import {
   type Accumulator,
@@ -19,7 +18,6 @@ import {
   judge,
   oracleGames,
   probability,
-  CLOSED_SHEET_DATASET,
   qualityContext,
   qualityContextFor,
   report,
@@ -266,16 +264,10 @@ describe("E0's default measures the closed-sheet belief (the prior the learner t
     expect(closed.port.identity_hash).not.toBe(ctx.port.identity_hash);
   });
 
-  it("plays the dev split of the mixture-r dataset, whose teams the mixture generator drew, and scores them", async () => {
-    const games = await oracleGames(engine, FORMAT, 0, 1, 40, undefined, CLOSED_SHEET_DATASET);
-    const uniform = await oracleGames(engine, FORMAT, 0, 1);
-    expect(JSON.stringify(games[0]?.teams)).not.toBe(JSON.stringify(uniform[0]?.teams));
+  it("scores a recorded game under the closed-sheet belief", () => {
     const scored = accumulator();
-    scoreGame(closed, games[0] as OracleGame, scored);
+    scoreGame(closed, played[0] as OracleGame, scored);
     expect(scored.requests).toBeGreaterThan(5);
-    const manifest = JSON.parse(readFileSync(join(DATASETS_DIR(FORMAT), CLOSED_SHEET_DATASET, "manifest.json"), "utf8")) as { generator: { config_hash: string } };
-    const generator = closedSheetFiles(fileURLToPath(new URL("../../..", import.meta.url)), FORMAT).generator_file;
-    expect(manifest.generator.config_hash).toBe(recordHash(JSON.parse(readFileSync(generator, "utf8"))));
   });
 });
 
