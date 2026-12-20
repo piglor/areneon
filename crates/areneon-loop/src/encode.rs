@@ -602,10 +602,12 @@ impl RowEncoder {
     /// # Errors
     /// A team the pool lacks, or a species the belief does not know.
     pub fn unadmitted(&self, own: usize, foe: usize) -> Result<Option<String>, EncodeError> {
+        // The teams first: an index the pool lacks is an error whether or not blocks are built.
+        let (own, foe) = (self.team(own)?, self.team(foe)?);
         let Some(serving) = &self.sheets else {
             return Ok(None);
         };
-        serving.first_unadmitted(self.team(own)?, self.team(foe)?)
+        serving.first_unadmitted(own, foe)
     }
 
     /// The widths of the tensors' columns.

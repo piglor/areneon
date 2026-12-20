@@ -204,7 +204,7 @@ fn run(path: &str, dir: &str, regime: Regime) {
     let (reference, list) = requests(path, dir);
     let built = build(&reference, regime, false, Vec::new());
     let mut arena = RowArena::new(&built.encoder, 1, MAX_CANDIDATES);
-    let (mut served, mut loud, mut differs, mut declined) = (0, 0, 0, 0);
+    let (mut served, mut loud, mut differs, mut declined, mut waits) = (0, 0, 0, 0, 0);
     let mut last: Option<(String, String)> = None;
     let refusing = build(&reference, regime, true, Vec::new());
     let mut spare = RowArena::new(&refusing.encoder, 1, MAX_CANDIDATES);
@@ -220,7 +220,11 @@ fn run(path: &str, dir: &str, regime: Regime) {
         let line = want["line"].as_u64().unwrap() as usize;
         seat.sync(&lines[..=line]).unwrap();
         plain.sync(&lines[..=line]).unwrap();
-        let kind = decision_kind(&lines[line]).unwrap();
+        // A wait request has no row to encode (the reference records its block, which the builders' own tests compare).
+        let Some(kind) = decision_kind(&lines[line]) else {
+            waits += 1;
+            continue;
+        };
         let at = format!("{id} {player} line {line}");
         *built.shows.lock().unwrap() = if want["trap"].is_null() {
             Value::Null
@@ -259,6 +263,8 @@ fn run(path: &str, dir: &str, regime: Regime) {
         }
     }
     assert!(served >= 100, "{served} {loud}");
+    // Only the wait requests are left out: every other recorded request was encoded.
+    assert_eq!(served + loud + waits, list.len());
     // The block is part of the row: it changes the digest of the requests it describes.
     assert!(differs * 10 >= served * 9, "{differs} of {served}");
     assert!(declined >= 1, "no request asked the probe anything");
@@ -416,6 +422,10 @@ fn a_game_is_routed_by_the_ledger_before_it_starts() {
 /// A ledger of `routing/1` that admits exactly `ids`.
 fn admitting(ids: &[String]) -> RoutingLedger {
     let mut text = String::from("{\"header\":{\"form\":\"routing/1\",\"schema_version\":1}}\n");
+    // A ledger lists at least one entity (the reader refuses an empty one): an unadmitted placeholder no game names.
+    text.push_str(
+        "{\"entity\":{\"id\":\"species:placeholder\",\"admitted\":false,\"exercised\":0}}\n",
+    );
     for id in ids {
         text.push_str(&format!(
             "{}\n",

@@ -165,6 +165,14 @@ fn the_closed_corpus_is_served_by_the_engines_own_check_and_games_are_routed_by_
         // The requests whose own active is at "0 fnt" cannot be served by the engine's check yet: the TypeScript check faints that
         // Pokemon and judges its partner, which needs the engine's scenario faint (a later pin of the engine). The set is pinned:
         // any other request that is not served, and any of these that is, fails.
+        for f in &failed {
+            assert!(
+                f.ends_with(
+                    ": not served: the engine cannot model the own side of the trapping check"
+                ),
+                "{f}"
+            );
+        }
         let unserved: Vec<&str> = failed
             .iter()
             .map(|f| f.split(':').next().unwrap_or(f))
