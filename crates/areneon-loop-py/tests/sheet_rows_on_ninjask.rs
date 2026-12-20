@@ -91,6 +91,29 @@ const FAINTED_OWN_ACTIVE: [&str; 12] = [
     "b02 p1 line 153",
 ];
 
+/// The requests the engine's check did not serve are exactly the pinned fainted own actives, each for the reason the engine cannot
+/// model the own side.
+fn assert_pinned(failed: &[String], served: usize) {
+    for f in failed {
+        assert!(
+            f.ends_with(": not served: the engine cannot model the own side of the trapping check"),
+            "{f}"
+        );
+    }
+    let unserved: Vec<&str> = failed
+        .iter()
+        .map(|f| f.split(':').next().unwrap_or(f))
+        .collect();
+    assert!(
+        unserved == FAINTED_OWN_ACTIVE,
+        "{} requests the engine's check did not serve (of {}), the known {} are the fainted own actives:\n{}",
+        failed.len(),
+        failed.len() + served,
+        FAINTED_OWN_ACTIVE.len(),
+        failed.join("\n")
+    );
+}
+
 #[test]
 fn the_closed_corpus_is_served_by_the_engines_own_check_and_games_are_routed_by_the_ledger() {
     let Some(inputs) = common::inputs() else {
@@ -165,26 +188,7 @@ fn the_closed_corpus_is_served_by_the_engines_own_check_and_games_are_routed_by_
         // The requests whose own active is at "0 fnt" cannot be served by the engine's check yet: the TypeScript check faints that
         // Pokemon and judges its partner, which needs the engine's scenario faint (a later pin of the engine). The set is pinned:
         // any other request that is not served, and any of these that is, fails.
-        for f in &failed {
-            assert!(
-                f.ends_with(
-                    ": not served: the engine cannot model the own side of the trapping check"
-                ),
-                "{f}"
-            );
-        }
-        let unserved: Vec<&str> = failed
-            .iter()
-            .map(|f| f.split(':').next().unwrap_or(f))
-            .collect();
-        assert!(
-            unserved == FAINTED_OWN_ACTIVE,
-            "{} requests the engine's check did not serve (of {}), the known {} are the fainted own actives:\n{}",
-            failed.len(),
-            failed.len() + served,
-            FAINTED_OWN_ACTIVE.len(),
-            failed.join("\n")
-        );
+        assert_pinned(&failed, served);
         assert!(served >= 100, "{served}");
 
         // Routing: every pair of the pool is either guaranteed or names an entity the committed ledger does not admit.
