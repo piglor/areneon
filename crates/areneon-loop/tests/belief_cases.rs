@@ -236,7 +236,9 @@ fn a_belief_refuses_what_it_should_without_evidence_of_a_world() {
         .as_array()
         .unwrap()
         .iter()
-        .find(|c| c.get("error").is_none() && c.get("assignments").is_none() && c.get("mixture").is_none())
+        .find(|c| {
+            c.get("error").is_none() && c.get("assignments").is_none() && c.get("mixture").is_none()
+        })
         .unwrap();
     let mons: Vec<OpponentMon> = case["species"]
         .as_array()
