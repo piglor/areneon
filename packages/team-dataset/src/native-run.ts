@@ -308,6 +308,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
         generation,
         policy_id: context.policy_id,
         client: context.client,
+        ...(context.peers === undefined ? {} : { peers: [...context.peers] }),
         pool: context.pool,
         ...(context.features === undefined ? {} : { features: context.features }),
         ...(probe_batch === undefined ? {} : { probe_batch }),
