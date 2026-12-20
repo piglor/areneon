@@ -2,9 +2,9 @@
 //! distribution over its forme, ability, item, spread and move set, coupled across slots only by the Item Clause and the
 //! brought set. Exact arithmetic throughout.
 //!
-//! Served here: a channel with no engine-sent sheet, no trapping flags and no damage or speed evidence, and no disguise
-//! mixture (an identity-hiding member unsettled while a position is shown is [`Outcome::Unserved`] until the mixture is
-//! ported).
+//! Served here: a channel with no engine-sent sheet, no trapping flags and no damage or speed evidence. A disguise mixture
+//! (an identity-hiding member unsettled while a position is shown) is [`Outcome::Mixture`]: the assignments and their
+//! weights, which the opponent sheet block does not serve (it is left to Showdown).
 //!
 //! # What the caller refuses first
 //!
@@ -19,15 +19,17 @@
 //! `tests/belief_cases.rs` pins the input type to exactly these fields.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 
 use num_bigint::BigInt;
 use num_integer::Integer;
 use num_traits::Zero;
 
+use super::disguise::{enumerate, has_matching};
 use super::fields::Dist;
 use super::item_clause::{ClauseWeights, solve_item_clause};
 use super::prior::{BeliefConfig, Forme, Species, UsagePrior};
-use super::ratio::{Ratio, integerise};
+use super::ratio::{Ratio, integerise, lcm};
 use super::slot::{BeliefError, Context, FormeWork, SlotEvidence, slot_work};
 use super::vocab::BeliefVocabulary;
 
@@ -43,21 +45,31 @@ pub struct OpponentMon {
     pub evidence: SlotEvidence,
 }
 
-/// What the native belief gives: a belief, or the answer that this channel is not served natively.
+/// What the native belief gives.
 ///
-/// [`Outcome::Unserved`] is not a refusal of the block: it means the run plays this channel on Showdown, and nothing of it may
-/// ever be written as a refusal code of the `opponent_sheet` contract.
+/// [`Outcome::Mixture`] is the belief while an identity-hiding member is unsettled and a position is shown: one entry per
+/// disguise assignment. The opponent sheet block refuses such a belief (`disguise_unsettled`); the marginals mixed over the
+/// assignments are not computed here because nothing reads them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Outcome {
     Slots(Vec<SlotBelief>),
-    Unserved(Unserved),
+    Mixture(Vec<Assignment>),
 }
 
-/// Why a channel is not served natively.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Unserved {
-    /// An identity-hiding member is unsettled while a position is shown: the disguise mixture is not ported.
-    Mixture,
+/// One disguise assignment: where each shown position's evidence goes, its weight and its slots.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Assignment {
+    /// The positions whose evidence is attributed to another slot: `(position, slot)`.
+    pub moved: Vec<(usize, usize)>,
+    /// The assignment's integer weight on the common scale of the mixture.
+    pub weight: BigInt,
+    /// `weight / total`.
+    pub p: Ratio,
+    /// The Item Clause DP total of the assignment.
+    pub normaliser: BigInt,
+    /// Roster slots in the brought set under this assignment, ascending.
+    pub required: Vec<usize>,
+    pub slots: Vec<SlotBelief>,
 }
 
 /// A marginal: an id with its probability.
@@ -91,6 +103,10 @@ fn ratio(num: BigInt, den: BigInt) -> Result<Ratio, BeliefError> {
 
 struct Solved {
     slots: Vec<SlotBelief>,
+    /// The Item Clause DP total over the integer cells.
+    normaliser: BigInt,
+    /// The product of the slots' integerising scales: the joint weight is `normaliser / scale`.
+    scale: BigInt,
 }
 
 /// One (forme, item) cell of a slot with its integer weight.
@@ -111,7 +127,7 @@ fn share(d: &Dist<String>) -> Result<Vec<(String, Ratio)>, BeliefError> {
 #[allow(clippy::too_many_lines)]
 fn solve(
     species: &[&Species],
-    works: &[Vec<FormeWork>],
+    works: &[&[FormeWork]],
     required: &BTreeSet<usize>,
     picked: usize,
     clause: bool,
@@ -119,9 +135,10 @@ fn solve(
     let n = works.len();
     // Each slot's cells on one integer scale, then the Item Clause DP over all slots.
     let mut cells: Vec<Vec<Cell>> = Vec::with_capacity(n);
+    let mut scale = BigInt::from(1);
     for work in works {
         let mut raw = Vec::new();
-        for w in work {
+        for w in *work {
             for (item, p) in &w.items {
                 let weight = w.weight.mul(p);
                 if !weight.is_zero() {
@@ -129,7 +146,9 @@ fn solve(
                 }
             }
         }
-        let (_, weights) = integerise(&raw.iter().map(|(_, _, p)| p.clone()).collect::<Vec<_>>());
+        let (factor, weights) =
+            integerise(&raw.iter().map(|(_, _, p)| p.clone()).collect::<Vec<_>>());
+        scale *= factor;
         cells.push(
             raw.into_iter()
                 .zip(weights)
@@ -201,7 +220,7 @@ fn solve(
             *item_weight.entry(c.item.as_ref()).or_default() += &c.weight;
         }
         let mut formes: Vec<(String, bool, Ratio, &FormeWork)> = Vec::new();
-        for w in work {
+        for w in *work {
             let mut p = Ratio::zero();
             for c in slot_cells.iter().filter(|c| c.forme == w.id) {
                 let total = item_weight
@@ -245,21 +264,18 @@ fn solve(
             species: species[i].id.clone(),
             settled,
             p_brought,
-            // Sorted by id, as the TypeScript belief's slot (its mixture of assignments) lists them: a slot read with its
-            // hidden formes holds them after its own, out of id order.
-            formes: {
-                let mut out: Vec<(String, bool, Ratio)> =
-                    formes.into_iter().map(|(id, m, p, _)| (id, m, p)).collect();
-                out.sort_by(|(a, _, _), (b, _, _)| a.cmp(b));
-                out
-            },
+            formes: formes.into_iter().map(|(id, m, p, _)| (id, m, p)).collect(),
             abilities: marginal_list(abilities),
             items: marginal_list(item_p),
             moves: marginal_list(moves),
             spreads: marginal_list(spreads),
         });
     }
-    Ok(Some(Solved { slots }))
+    Ok(Some(Solved {
+        slots,
+        normaliser: z,
+        scale,
+    }))
 }
 
 /// The prior species the engine announces as another species, grouped by the species they are shown as (prior order).
@@ -345,6 +361,7 @@ pub fn slot_species(
 /// # Errors
 /// A [`BeliefError`] for a prior, vocabulary or team the belief refuses, evidence that leaves no world, or a disguise mixture
 /// (not served yet).
+#[allow(clippy::too_many_lines)]
 pub fn belief(
     prior: &UsagePrior,
     vocabulary: &BeliefVocabulary,
@@ -401,30 +418,193 @@ pub fn belief(
         chosen.push((species, hides));
     }
 
-    let shown: Vec<usize> = mons
+    let own: Vec<SlotEvidence> = mons.iter().map(|m| m.evidence.clone()).collect();
+    let shown: Vec<usize> = own
         .iter()
         .enumerate()
-        .filter(|(_, m)| m.evidence.settled)
+        .filter(|(_, e)| e.settled)
         .map(|(i, _)| i)
         .collect();
     if shown.len() > picked {
         return Err(BeliefError::BroughtExceedsPicked);
     }
-    let unsettled = chosen
+    let unsettled: Vec<usize> = chosen
         .iter()
         .enumerate()
-        .any(|(i, (_, hides))| *hides && !mons[i].evidence.settled);
-    if unsettled && !shown.is_empty() {
-        return Ok(Outcome::Unserved(Unserved::Mixture));
+        .filter(|(i, (_, hides))| *hides && !own[*i].settled)
+        .map(|(i, _)| i)
+        .collect();
+    let mixed = !unsettled.is_empty() && !shown.is_empty();
+    let known: Option<BTreeSet<String>> = mixed.then(|| {
+        vocabulary
+            .roster
+            .iter()
+            .flat_map(|r| r.moves.iter().cloned())
+            .collect()
+    });
+    let species: Vec<&Species> = chosen.iter().map(|(s, _)| s).collect();
+    let mut memo = Memo::default();
+    let work_of = |memo: &mut Memo, i: usize, ev: &SlotEvidence| {
+        memo.work(species[i], &ctx, known.as_ref(), i, ev)
+    };
+
+    // Which slot each shown position may belong to: itself, or an unsettled hiding member, when the evidence can sit there.
+    let mut targets: Vec<Vec<usize>> = vec![shown.clone()];
+    if mixed {
+        let mut options: Vec<Vec<usize>> = Vec::with_capacity(shown.len());
+        for &p in &shown {
+            let mut list = Vec::new();
+            for &s in std::iter::once(&p).chain(&unsettled) {
+                let evs = attribute(&own, &[p], &[s]);
+                if work_of(&mut memo, s, &evs[s]).is_ok() {
+                    list.push(s);
+                }
+            }
+            options.push(list);
+        }
+        if !has_matching(&options) {
+            return Err(BeliefError::EvidenceHasNoSupport);
+        }
+        let hiding: BTreeSet<usize> = unsettled.iter().copied().collect();
+        let limit = usize::try_from(config.max_disguise_assignments)
+            .map_err(|_| BeliefError::DisguiseAssignmentsExceeded)?;
+        targets =
+            enumerate(&options, &hiding, limit).ok_or(BeliefError::DisguiseAssignmentsExceeded)?;
     }
 
-    let mut works = Vec::with_capacity(mons.len());
-    for (mon, (species, _)) in mons.iter().zip(&chosen) {
-        works.push(slot_work(species, &mon.evidence, &ctx, None)?);
+    let mut solved: Vec<(Vec<usize>, Solved)> = Vec::new();
+    let mut first_error: Option<BeliefError> = None;
+    for target in targets {
+        let evs = attribute(&own, &shown, &target);
+        let attempt = (|| -> Result<Option<Solved>, BeliefError> {
+            let mut works = Vec::with_capacity(evs.len());
+            for (i, ev) in evs.iter().enumerate() {
+                works.push(work_of(&mut memo, i, ev)?);
+            }
+            let slices: Vec<&[FormeWork]> = works.iter().map(|w| w.as_slice()).collect();
+            let required: BTreeSet<usize> = target.iter().copied().collect();
+            solve(&species, &slices, &required, picked, clause)
+        })();
+        match attempt {
+            Ok(Some(result)) => solved.push((target, result)),
+            Ok(None) => {}
+            // With one candidate the refusal is the belief's; among several, an assignment the evidence rules out is dropped.
+            Err(e)
+                if mixed
+                    && matches!(
+                        e,
+                        BeliefError::EvidenceHasNoSupport | BeliefError::FormeNotInPrior
+                    ) =>
+            {
+                first_error.get_or_insert(e);
+            }
+            Err(e) => return Err(e),
+        }
     }
-    let species: Vec<&Species> = chosen.iter().map(|(s, _)| s).collect();
-    let required: BTreeSet<usize> = shown.into_iter().collect();
-    solve(&species, &works, &required, picked, clause)?
-        .map(|s| Outcome::Slots(s.slots))
-        .ok_or(BeliefError::EvidenceHasNoSupport)
+    if solved.is_empty() {
+        return Err(first_error.unwrap_or(BeliefError::EvidenceHasNoSupport));
+    }
+    if !mixed {
+        let (_, only) = solved.remove(0);
+        return Ok(Outcome::Slots(only.slots));
+    }
+
+    // Integer weights on one scale: an assignment's joint weight is normaliser / scale, so multiply by lcm(scales) / scale.
+    let common = solved
+        .iter()
+        .fold(BigInt::from(1), |l, (_, s)| lcm(&l, &s.scale));
+    let weights: Vec<BigInt> = solved
+        .iter()
+        .map(|(_, s)| &s.normaliser * (&common / &s.scale))
+        .collect();
+    let total = weights.iter().fold(BigInt::zero(), |a, w| a + w);
+    let mut assignments = Vec::with_capacity(solved.len());
+    for ((target, result), weight) in solved.into_iter().zip(weights) {
+        let mut required = target.clone();
+        required.sort_unstable();
+        assignments.push(Assignment {
+            moved: shown
+                .iter()
+                .zip(&target)
+                .filter(|(position, slot)| position != slot)
+                .map(|(&position, &slot)| (position, slot))
+                .collect(),
+            p: ratio(weight.clone(), total.clone())?,
+            weight,
+            normaliser: result.normaliser,
+            required,
+            slots: result.slots,
+        });
+    }
+    Ok(Outcome::Mixture(assignments))
+}
+
+/// The evidence of every slot when the shown positions `shown` are assigned to the slots `target` (aligned): the shown forme
+/// stays with the position; the moves, item, ability, Transform and Mega evidence go to the assigned slot.
+fn attribute(own: &[SlotEvidence], shown: &[usize], target: &[usize]) -> Vec<SlotEvidence> {
+    let source: BTreeMap<usize, usize> =
+        target.iter().copied().zip(shown.iter().copied()).collect();
+    own.iter()
+        .enumerate()
+        .map(|(s, e)| match source.get(&s) {
+            Some(&from) if from == s => e.clone(),
+            Some(&from) => {
+                let f = &own[from];
+                SlotEvidence {
+                    settled: true,
+                    item: f.item.clone(),
+                    ability: f.ability.clone(),
+                    moves: f.moves.clone(),
+                    transformed: f.transformed,
+                    mega: f.mega,
+                    mega_stone: f.mega_stone.clone(),
+                    ..e.clone()
+                }
+            }
+            None if !e.settled => e.clone(),
+            None => SlotEvidence {
+                settled: false,
+                item: None,
+                ability: None,
+                moves: Vec::new(),
+                transformed: false,
+                mega: false,
+                mega_stone: None,
+                ..e.clone()
+            },
+        })
+        .collect()
+}
+
+/// One slot's evidence work, or the refusal it led to, per (slot, evidence): the work is shared across assignments.
+type Shared = Result<Rc<Vec<FormeWork>>, BeliefError>;
+
+#[derive(Default)]
+struct Memo {
+    map: HashMap<(usize, SlotEvidence), Shared>,
+}
+
+impl Memo {
+    fn work(
+        &mut self,
+        species: &Species,
+        ctx: &Context<'_>,
+        known: Option<&BTreeSet<String>>,
+        i: usize,
+        ev: &SlotEvidence,
+    ) -> Shared {
+        let key = (
+            i,
+            SlotEvidence {
+                settled: false,
+                ..ev.clone()
+            },
+        );
+        if let Some(hit) = self.map.get(&key) {
+            return hit.clone();
+        }
+        let made = slot_work(species, ev, ctx, known).map(Rc::new);
+        self.map.insert(key, made.clone());
+        made
+    }
 }

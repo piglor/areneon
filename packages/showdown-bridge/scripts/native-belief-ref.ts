@@ -17,7 +17,7 @@ import { BeliefError } from "../../opponent-model/src/error.ts";
 import { belief, hiddenSpecies } from "../../opponent-model/src/belief.ts";
 import { slotEvidence } from "../../opponent-model/src/evidence.ts";
 import type { Ratio } from "../../opponent-model/src/ratio.ts";
-import type { Marginal } from "../../opponent-model/src/types.ts";
+import type { DisguiseAssignment, Marginal, SlotBelief } from "../../opponent-model/src/types.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const OUT = join(root, "fixtures/native-loop/belief-cases.json");
@@ -88,7 +88,7 @@ function mon(entry: Evidence): PublicMon {
 function sample(): Evidence[] {
   const chosen = new Set<number>();
   const forced = usable.findIndex((s) => hidesOf(s));
-  if (forced >= 0 && chance(25)) chosen.add(forced);
+  if (forced >= 0 && chance(40)) chosen.add(forced);
   while (chosen.size < 6) chosen.add(below(usable.length));
   let settledLeft = below(5);
   return [...chosen].map((at): Evidence => {
@@ -125,17 +125,19 @@ function caseOf(mons: Evidence[], floor: number, hiding: string[]): unknown {
   const hides = mons.map((m) => (hiding.length > 0 ? hidesOf(prior.species.find((s) => s.id === m.base_species) as (typeof usable)[number]) : false));
   const mixed = hides.some((h, i) => h && !(evidence[i] as { settled: boolean }).settled) && evidence.some((e) => e.settled);
   const head = { floor, hiding, species: mons.map((m) => ({ base_species: m.base_species, species: m.species })), evidence };
-  if (mixed) return { ...head, mixture: true };
   try {
     const result = belief({ prior, vocabulary, config: config as never, opponent: { roster: publicMons } as unknown as PublicSide, flags: [] });
-    return {
-      ...head,
-      slots: result.slots.map((s) => {
-        // The whole slot as one array (a fixed order), digested: the marginals' exact ratios are long.
-        const whole = [s.species, s.settled, show(s.p_brought), s.formes.map((f) => [f.id, f.mega, show(f.p)]), list(s.abilities), list(s.items), list(s.moves), list(s.spreads)];
-        return { species: s.species, settled: s.settled, p_brought: show(s.p_brought), items: list(s.items).slice(0, 3).map(([id]) => id), sha256: createHash("sha256").update(JSON.stringify(whole)).digest("hex") };
-      }),
+    const slotOf = (s: SlotBelief): unknown => {
+      // The whole slot as one array (a fixed order), digested: the marginals' exact ratios are long.
+      const whole = [s.species, s.settled, show(s.p_brought), s.formes.map((f) => [f.id, f.mega, show(f.p)]), list(s.abilities), list(s.items), list(s.moves), list(s.spreads)];
+      return { species: s.species, settled: s.settled, p_brought: show(s.p_brought), sha256: createHash("sha256").update(JSON.stringify(whole)).digest("hex") };
     };
+    const only = result.assignments[0] as DisguiseAssignment;
+    // A disguise mixture is the belief with more than the identity assignment (or a moved one): the native result lists the assignments.
+    if (mixed) {
+      return { ...head, assignments: result.assignments.map((a) => ({ moved: a.moved.map((m) => [m.position, m.slot]), weight: a.weight.toString(), p: show(a.p), normaliser: a.normaliser.toString(), required: [...a.required], slots: a.slots.map(slotOf) })) };
+    }
+    return { ...head, slots: only.slots.map(slotOf) };
   } catch (e) {
     if (!(e instanceof BeliefError)) throw e;
     return { ...head, error: e.code };
@@ -168,7 +170,7 @@ function hiddenCases(): unknown[] {
 }
 
 export function build(): unknown {
-  const cases = Array.from({ length: 80 }, () => {
+  const cases = Array.from({ length: 100 }, () => {
     const mons = sample();
     const floor = pick([0, 0, 10]);
     const hiding = chance(50) ? HIDING : [];
