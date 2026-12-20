@@ -117,7 +117,11 @@ interface Live {
   control: Lines;
   workers: Lines[];
   tail: () => string;
+  settled: () => Promise<unknown>;
 }
+
+/** The longest the host waits, once the service has exited or its control channel has ended, for the rest of what the service wrote to stderr. */
+const STDERR_DRAIN = 200;
 
 export function runRingHost(options: RunRingHostOptions): RunRingHost {
   if (!Number.isSafeInteger(options.workers) || options.workers < 1) throw new WaveHostError("the ring wave host needs at least one worker");
@@ -198,6 +202,11 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
         resolve();
       }),
     );
+    // Its last words, the traceback, can be written after its exit or its control channel is seen to end: they are waited for (for a moment at most) before an error is worded.
+    const stderrRead = new Promise<void>((resolve) => {
+      child.stderr?.once("close", () => resolve());
+    });
+    const settled = (): Promise<unknown> => Promise.race([Promise.all([ended, stderrRead]), new Promise((resolve) => setTimeout(resolve, STDERR_DRAIN))]);
     child.once("error", () => {
       exited = true;
       fail(new RunHostError("start", "the inference service could not be started"));
@@ -224,13 +233,13 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
         });
       };
     }
-    const started: Live = { runId, directory, child, ended, isEnded: () => exited, control, workers, tail: () => tail };
+    const started: Live = { runId, directory, child, ended, isEnded: () => exited, control, workers, tail: () => tail, settled };
     live = started;
     // A line nobody asked for is the service saying it failed (or nonsense); the end of the stream is the service gone.
     control.onUnasked = (line) => {
       if (stopping || closed) return;
       if (line === null) {
-        void ended.then(() => fail(new RunHostError("service_died", withTail("the inference service ended"))));
+        void settled().then(() => fail(new RunHostError("service_died", withTail("the inference service ended"))));
         return;
       }
       let rule = "an unasked line";
@@ -255,7 +264,10 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
 
   const reloadReply = async (done: Live, generation: number): Promise<ServedDigests> => {
     const line = await unlessFailed(done.control.next());
-    if (line === null) throw new RunHostError("service_died", withTail("the inference service ended before it answered the reload"));
+    if (line === null) {
+      await done.settled();
+      throw new RunHostError("service_died", withTail("the inference service ended before it answered the reload"));
+    }
     let reply: unknown;
     try {
       reply = JSON.parse(line);
