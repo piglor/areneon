@@ -690,3 +690,35 @@ def test_a_cuda_replay_is_the_eager_cuda_update_to_the_bit(
     assert stats.failure is None
     assert stats.replays > 0
     assert stats.score_replays > 0
+
+
+@needs_cuda
+def test_a_scheduled_entropy_coefficient_replays_on_cuda_to_the_bit(tmp_path: Path) -> None:
+    constant = production_like(2, sheet=True)
+    config = scheduled_entropy(constant)
+    device = configure_learner(
+        type("Placement", (), {"device": "cuda", "threads": torch.get_num_threads()})()
+    )
+
+    def go(conf: RunConfig, graphed: bool) -> tuple[Learner, list[dict[str, Any]]]:
+        return run(
+            conf,
+            tmp_path,
+            cuda_graphs=graphed,
+            anchors=battle_anchor(conf),
+            generation=3,
+            updates=4,
+            device=device,
+            micro=16,
+            resident=1 << 28,
+        )
+
+    (eager, eager_reports), (replayed, replayed_reports) = go(config, False), go(config, True)
+    control, _ = go(constant, True)
+    same_state(eager, replayed)
+    assert replayed_reports == eager_reports
+    stats, control_stats = replayed.graph_stats, control.graph_stats
+    assert stats is not None
+    assert control_stats is not None
+    assert stats.captures == control_stats.captures
+    assert stats.failure is None
