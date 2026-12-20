@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import gc
 import json
 import os
 from pathlib import Path
@@ -208,6 +209,31 @@ def test_a_zero_length_profile_has_zero_shares() -> None:
     assert set(found["phase_share"].values()) == {0.0}
 
 
+def test_the_timed_teacher_says_what_its_fetch_time_went_to() -> None:
+    class Source:
+        def __len__(self) -> int:
+            return 3
+
+        def fetch(self, indices: Any) -> tuple[Any, ...]:
+            gc.collect()  # one full collection, inside the fetch
+            return tuple(indices)
+
+    timer = lp.PhaseTimer(CPU)
+    timed = lp.TimedTeacher(Source(), timer)  # type: ignore[arg-type]
+    gc.collect()  # outside the fetch: not counted
+    assert len(timed) == 3
+    assert len(timed.fetch([1, 2])) == 2
+    assert timed.detail["gc_collections"][2] == 1
+    assert timed.detail["gc_seconds"] > 0.0
+    assert timed.detail["cpu_seconds"] > 0.0
+    assert timed.detail["tracked_objects"] > 0
+    assert timer.totals["teacher_fetch"] > 0.0
+    seconds = {name: 1.0 for name in lp.PHASES} | {"other": 0.0}
+    profiled = {"total_seconds": 9.0, "phase_seconds": seconds}
+    profiled["teacher_fetch_detail"] = timed.detail
+    assert lp.median_split([profiled])["teacher_fetch_detail"] == timed.detail
+
+
 def test_the_median_split_takes_each_phase_median() -> None:
     def profile(total: float, other: float) -> dict[str, Any]:
         seconds = {name: 1.0 for name in lp.PHASES} | {"other": other}
@@ -402,6 +428,10 @@ def test_a_variant_is_parsed_and_a_bad_one_refused() -> None:
 def test_a_variant_may_ask_for_cuda_graphs() -> None:
     assert lp.parse_variant("256+graphs") == lp.Variant(256, None, cuda_graphs=True)
     assert not lp.parse_variant("256").cuda_graphs
+    steps_only = lp.parse_variant("256+stepgraphs")
+    assert steps_only == lp.Variant(256, None, cuda_graphs=True, graph_scoring=False)
+    with pytest.raises(lp.BenchmarkError, match="one of"):
+        lp.parse_variant("256+graphs+stepgraphs")
 
 
 def equivalent(inputs: lp.Inputs, first: str, second: str) -> dict[str, Any]:
@@ -640,6 +670,7 @@ def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
         matrix.Case(8, 1, True, "fp32", True),
         matrix.Case(16, 1, True, "fp32", False, 16),
         matrix.Case(8, 1, True, "fp32", True, None, "tiny-sheet"),
+        matrix.Case(8, 1, True, "fp32", True, graph_scoring=False),
     ]
     # on a CPU the graphs flag is refused: the case is an error result, not a crash
     refused = lp.run_matrix(cases=cases[1:2], equivalences=[], work_dir=tmp_path, **MATRIX_ARGS)
@@ -657,10 +688,21 @@ def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
         equivalences=[("8", "8+graphs")],
         work_dir=tmp_path,
         profile="graphs",
-        **MATRIX_ARGS,
+        **{**MATRIX_ARGS, "profile_runs": 1},
     )
-    plain, graphed, larger, sheet = record["results"]
-    assert [r["status"] for r in record["results"]] == ["ok", "ok", "ok", "ok"]
+    plain, graphed, larger, sheet, steps_only = record["results"]
+    assert [r["status"] for r in record["results"]] == ["ok"] * 5
+    # the steps alone: no scoring pass is captured; with them, the scoring passes are
+    assert steps_only["graph_scoring"] is False
+    assert steps_only["graph_stats"]["score_captures"] == 0
+    assert graphed["graph_scoring"] is True
+    assert graphed["graph_stats"]["score_eager"] > 0
+    # what the teacher fetch's time went to is reported, graphs off and on
+    for row in (plain, graphed):
+        detail = row["teacher_fetch_detail"]
+        assert set(detail) == {"gc_collections", "gc_seconds", "cpu_seconds", "tracked_objects"}
+        assert len(detail["gc_collections"]) == 3
+        assert detail["tracked_objects"] > 0
     assert sheet["model"] == "tiny-sheet"
     assert sheet["graph_stats"]["captures"] > 0
     assert plain["model"] == "tiny"

@@ -736,6 +736,10 @@ class Learner(BaseModel):
     """
     Intra-op threads of the learner on cpu.
     """
+    cuda_graphs: Literal[True] | MISSING = MISSING
+    """
+    Optional (a minor change within v1): true replays the learner's micro-batch steps and no-gradient scoring passes as CUDA graphs, bit-identical to the eager path. It needs device cuda and is refused with a population (the population learner runs on the host). Absent: eager.
+    """
 
 
 class CandidateFeatures(BaseModel):

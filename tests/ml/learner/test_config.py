@@ -104,6 +104,13 @@ def test_damage_aware_is_a_scripted_baseline_beside_the_others() -> None:
     assert config.hash != read_run_config(raw()).hash
 
 
+def test_cuda_graphs_is_off_unless_the_learner_block_turns_it_on() -> None:
+    assert read_run_config(raw()).cuda_graphs is False
+    graphed = read_run_config(raw("valid/learner-cuda-graphs.json"))
+    assert graphed.cuda_graphs is True
+    assert graphed.device == "cuda"
+
+
 def test_no_baselines_is_a_valid_run() -> None:
     assert read_run_config(raw("valid/no-baselines.json")).generation.baselines == ()
 
@@ -155,6 +162,8 @@ INVALID = sorted(p.name for p in (CONFIGS / "invalid").iterdir())
         ("sheet-regimes-belief-source.json", "closed_sheet_source belief is accepted once"),
         ("sheet-regimes-population.json", "cannot be combined with a population"),
         ("sheet-regimes-opponent-sheet.json", "cannot be combined with the opponent_sheet"),
+        ("learner-cuda-graphs-cpu.json", r"learner\.cuda_graphs needs learner\.device cuda"),
+        ("learner-cuda-graphs-population.json", "cuda_graphs cannot be combined with a population"),
     ],
 )
 def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> None:
@@ -164,7 +173,7 @@ def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> Non
 
 
 def test_every_reader_invalid_sample_is_checked_above() -> None:
-    assert len(READER_INVALID) == 46
+    assert len(READER_INVALID) == 48
 
 
 @pytest.mark.parametrize("name", INVALID)
