@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import type { FormTable } from "@areneon/differential/battle";
 import type { PokemonSet } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
-import { newStanding, type PlanGame, routePlan, RoutePlanError, SheetRouteError, type SheetRouteData, sheetEntities } from "../src/index.ts";
+import { foeEntities, newStanding, type PlanGame, routePlan, RoutePlanError, SheetRouteError, type SheetRouteData, setEntities, sheetEntities } from "../src/index.ts";
 import { entitiesOf, ledgerOf, traceNamed } from "./shadow-support.ts";
 
 const ROOT = new URL("../../../", import.meta.url);
@@ -78,5 +78,38 @@ describe("routePlan fails closed without the sheet data", () => {
   it("does not throw for a plan with no learned seat, or for a run that reads no blocks", () => {
     expect(run(["random-legal@v1", "random-legal@v1"], { opponent_sheet: true }).routes[0]?.route).toBe("native");
     expect(run([POLICY, POLICY], {}).routes[0]?.route).toBe("native");
+  });
+});
+
+describe("the entities of a set and of a foe's formes, edge by edge", () => {
+  const blank = { name: "", species: "", item: "", ability: "", moves: [] as string[], nature: "", gender: "", evs: {}, ivs: {}, level: 50 } as unknown as PokemonSet;
+  const data = (roster: unknown[], species: unknown[] = []): SheetRouteData => ({ prior: { species } as unknown as SheetRouteData["prior"], vocabulary: { roster } as unknown as SheetRouteData["vocabulary"] });
+
+  it("names the species by the set's name when it has no species, and refuses a set with neither", () => {
+    expect(setEntities({ ...blank, name: "Mr. Mime" })).toEqual(["species:mrmime"]);
+    expect(() => setEntities(blank)).toThrow(SheetRouteError);
+    expect(() => foeEntities(blank, data([]))).toThrow(SheetRouteError);
+  });
+
+  it("lists an ability, an item and every move of a set that has them, and skips an empty ability or item", () => {
+    expect(setEntities({ ...blank, species: "Garchomp", ability: "Rough Skin", item: "Life Orb", moves: ["Earthquake", "Protect"] }).sort()).toEqual(["ability:roughskin", "item:lifeorb", "move:earthquake", "move:protect", "species:garchomp"]);
+  });
+
+  it("reads a forme with no abilities and no moves as its species alone, and one with a required item and a first move in full", () => {
+    const bare = data([{ id: "ditto", abilities: [], moves: [] }]);
+    expect(foeEntities({ ...blank, species: "Ditto" }, bare)).toEqual(["species:ditto"]);
+    const full = data([{ id: "gengarmega", abilities: ["shadowtag"], moves: ["Shadow Ball", "Protect"], required_item: "gengarite" }]);
+    expect(foeEntities({ ...blank, species: "Gengar-Mega" }, full).sort()).toEqual(["ability:shadowtag", "item:gengarite", "move:shadowball", "species:gengarmega"]);
+  });
+
+  it("follows the prior's formes of a species, and a species the prior lacks stands for itself", () => {
+    const roster = [
+      { id: "a", abilities: ["x"], moves: ["Tackle"] },
+      { id: "amega", abilities: ["y"], moves: ["Scratch"], required_item: "astone" },
+    ];
+    const prior = [{ id: "a", formes: [{ id: "a" }, { id: "amega" }] }];
+    expect(foeEntities({ ...blank, species: "A" }, data(roster, prior)).sort()).toEqual(["ability:x", "ability:y", "item:astone", "move:scratch", "move:tackle", "species:a", "species:amega"]);
+    expect(foeEntities({ ...blank, species: "A" }, data(roster)).sort()).toEqual(["ability:x", "move:tackle", "species:a"]);
+    expect(() => foeEntities({ ...blank, species: "Zzz" }, data(roster))).toThrow(SheetRouteError);
   });
 });
