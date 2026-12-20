@@ -13,9 +13,13 @@
 
 use std::path::PathBuf;
 
-use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+use areneon_loop::belief::prior::{
+    BeliefConfig, Forme, IdList, MoveList, Species, SpreadList, UsagePrior,
+};
 use areneon_loop::belief::slot::{BeliefError, SlotEvidence};
-use areneon_loop::belief::solve::{Marginal, OpponentMon, Outcome, SlotBelief, Unserved, belief};
+use areneon_loop::belief::solve::{
+    Marginal, OpponentMon, Outcome, SlotBelief, Unserved, belief, slot_species,
+};
 use areneon_loop::belief::vocab::BeliefVocabulary;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -96,12 +100,20 @@ fn the_belief_is_the_bridges_on_every_case() {
         .as_str()
         .unwrap()
         .to_owned();
-    let vocabulary = BeliefVocabulary::read(&read(
-        &root
-            .join("fixtures/showdown")
-            .join(format)
-            .join("team-vocabulary.json"),
-    ))
+    let vocabulary = BeliefVocabulary::read(
+        &read(
+            &root
+                .join("fixtures/showdown")
+                .join(format)
+                .join("team-vocabulary.json"),
+        ),
+        &read(
+            &root
+                .join("fixtures/showdown")
+                .join(format)
+                .join("shown-species.json"),
+        ),
+    )
     .unwrap();
     // The hash is computed from the record, and is the one the engine export names.
     assert_eq!(vocabulary.vocabulary_hash, vocabulary_hash);
@@ -173,6 +185,140 @@ fn the_belief_is_the_bridges_on_every_case() {
         ok >= 50 && refused >= 1 && mixed >= 1,
         "{ok} {refused} {mixed}"
     );
+    // The reference holds slots shown as a species with a hidden forme (#1757): the native belief admits that forme too.
+    let hidden: Vec<&str> = vocabulary
+        .shown_species
+        .iter()
+        .filter(|(id, shown)| prior.species_of(id).is_some() && prior.species_of(shown).is_some())
+        .map(|(_, shown)| shown.as_str())
+        .collect();
+    assert!(!hidden.is_empty());
+    assert!(reference["cases"].as_array().unwrap().iter().any(|c| {
+        c["species"][0]["base_species"]
+            .as_str()
+            .is_some_and(|s| hidden.contains(&s))
+            && c.get("slots").is_some()
+    }));
+}
+
+fn forme(id: &str, weight: i64) -> Forme {
+    let list = IdList {
+        denominator: 1,
+        entries: vec![],
+        no_item: None,
+        residual: 1,
+        unmapped: 0,
+    };
+    Forme {
+        id: id.to_owned(),
+        weight,
+        abilities: list.clone(),
+        holder_abilities: None,
+        items: IdList {
+            no_item: Some(0),
+            ..list
+        },
+        spreads: SpreadList {
+            denominator: 1,
+            entries: vec![],
+            residual: 1,
+            unmapped: 0,
+        },
+        moves: MoveList {
+            denominator: 1,
+            slots: 4,
+            entries: vec![],
+            empty_slots: 0,
+            residual: 4,
+            unmapped: 0,
+        },
+    }
+}
+
+/// `slot_species` is the TypeScript `slotSpecies`: the shown species unchanged without a hidden one, else every candidate's formes
+/// on `lcm(denominators) * candidates`, each species an equal share; refused without a candidate, for a shared forme and past
+/// the safe integers.
+#[test]
+fn a_slot_reads_its_hidden_formes_beside_the_shown_species() {
+    let beta = Species {
+        id: "beta".to_owned(),
+        denominator: 4,
+        formes: vec![forme("beta", 3), forme("betamega", 1)],
+    };
+    let bond = Species {
+        id: "betabond".to_owned(),
+        denominator: 1,
+        formes: vec![forme("betabond", 1)],
+    };
+    assert_eq!(slot_species("beta", Some(&beta), &[]).unwrap(), beta);
+    let merged = slot_species("beta", Some(&beta), &[&bond]).unwrap();
+    assert_eq!(merged.id, "beta");
+    assert_eq!(merged.denominator, 8);
+    assert_eq!(
+        merged
+            .formes
+            .iter()
+            .map(|f| (f.id.as_str(), f.weight))
+            .collect::<Vec<_>>(),
+        [("beta", 3), ("betamega", 1), ("betabond", 4)]
+    );
+    let alone = slot_species("beta", None, &[&bond]).unwrap();
+    assert_eq!((alone.id.as_str(), alone.denominator), ("beta", 1));
+    assert_eq!(
+        slot_species("beta", None, &[]).unwrap_err(),
+        BeliefError::SpeciesNotInPrior
+    );
+    let shared = Species {
+        formes: vec![forme("beta", 1)],
+        ..bond.clone()
+    };
+    assert_eq!(
+        slot_species("beta", Some(&beta), &[&shared]).unwrap_err(),
+        BeliefError::FormeNotInPrior
+    );
+    let wide = Species {
+        denominator: (1 << 52) - 1,
+        ..beta.clone()
+    };
+    let huge = Species {
+        denominator: (1 << 52) + 1,
+        ..bond
+    };
+    assert_eq!(
+        slot_species("beta", Some(&wide), &[&huge]).unwrap_err(),
+        BeliefError::SpeciesNotInPrior
+    );
+}
+
+/// The vocabulary is read with the shown-species table of its own format, and refuses any other.
+#[test]
+fn a_vocabulary_refuses_a_shown_species_table_of_another_shape_or_format() {
+    let root = root();
+    let active = read(&root.join("config/regulation/active.json"));
+    let format = active["format_id"].as_str().unwrap();
+    let dir = root.join("fixtures/showdown").join(format);
+    let record = read(&dir.join("team-vocabulary.json"));
+    let table = read(&dir.join("shown-species.json"));
+    let vocabulary = BeliefVocabulary::read(&record, &table).unwrap();
+    assert_eq!(
+        vocabulary
+            .shown_species
+            .get("greninjabond")
+            .map(String::as_str),
+        Some("greninja")
+    );
+    let edit = |change: &dyn Fn(&mut Value)| {
+        let mut t = table.clone();
+        change(&mut t);
+        BeliefVocabulary::read(&record, &t).is_err()
+    };
+    assert!(edit(&|t| t["format_id"] = json!("another")));
+    assert!(edit(&|t| t["schema_version"] = json!(2)));
+    assert!(edit(&|t| t["extra"] = json!(1)));
+    assert!(edit(&|t| t["shown_as"] = json!([])));
+    assert!(edit(&|t| t["shown_as"]["x"] = json!(1)));
+    assert!(edit(&|t| t["shown_as"]["x"] = json!("x")));
+    assert!(edit(&|t| *t = json!([])));
 }
 
 #[test]
@@ -190,12 +336,20 @@ fn a_belief_refuses_what_it_should_without_evidence_of_a_world() {
         .as_str()
         .unwrap()
         .to_owned();
-    let mut vocabulary = BeliefVocabulary::read(&read(
-        &root
-            .join("fixtures/showdown")
-            .join(format)
-            .join("team-vocabulary.json"),
-    ))
+    let mut vocabulary = BeliefVocabulary::read(
+        &read(
+            &root
+                .join("fixtures/showdown")
+                .join(format)
+                .join("team-vocabulary.json"),
+        ),
+        &read(
+            &root
+                .join("fixtures/showdown")
+                .join(format)
+                .join("shown-species.json"),
+        ),
+    )
     .unwrap();
     let prior = UsagePrior::read(&read(
         &root

@@ -21,11 +21,12 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use num_bigint::BigInt;
+use num_integer::Integer;
 use num_traits::Zero;
 
 use super::fields::Dist;
 use super::item_clause::{ClauseWeights, solve_item_clause};
-use super::prior::{BeliefConfig, Species, UsagePrior};
+use super::prior::{BeliefConfig, Forme, Species, UsagePrior};
 use super::ratio::{Ratio, integerise};
 use super::slot::{BeliefError, Context, FormeWork, SlotEvidence, slot_work};
 use super::vocab::BeliefVocabulary;
@@ -254,6 +255,83 @@ fn solve(
     Ok(Some(Solved { slots }))
 }
 
+/// The prior species the engine announces as another species, grouped by the species they are shown as (prior order).
+fn hidden_species<'p>(
+    prior: &'p UsagePrior,
+    shown: &BTreeMap<String, String>,
+) -> BTreeMap<&'p str, Vec<&'p Species>> {
+    let mut out: BTreeMap<&str, Vec<&Species>> = BTreeMap::new();
+    for s in &prior.species {
+        if let Some(shown_as) = shown.get(&s.id).filter(|a| **a != s.id) {
+            out.entry(shown_as.as_str()).or_default().push(s);
+        }
+    }
+    out
+}
+
+/// The largest integer the TypeScript belief holds exactly (`Number.MAX_SAFE_INTEGER`): the merged prior entry stays within it.
+const SAFE_INTEGER: i64 = (1 << 53) - 1;
+
+/// The prior entry a preview slot reads (`slotSpecies` of the TypeScript belief, #1757). The engine announces a hidden forme as
+/// another species until a reveal (a Greninja-Bond is shown as Greninja), so a slot shown as `id` may hold the shown species
+/// (`own`, when the prior has it) or any prior species shown as it (`hidden`). With no hidden species the slot reads `own`
+/// unchanged. Otherwise it reads one entry named `id` whose formes are those of every candidate, each candidate species holding
+/// an equal share: a forme's weight over its species' denominator, on the common denominator `lcm(denominators) * candidates`.
+///
+/// # Errors
+/// [`BeliefError::SpeciesNotInPrior`] for a slot with no candidate or a common scale past the safe integers, and
+/// [`BeliefError::FormeNotInPrior`] for a forme two candidates share.
+pub fn slot_species(
+    id: &str,
+    own: Option<&Species>,
+    hidden: &[&Species],
+) -> Result<Species, BeliefError> {
+    let parts: Vec<&Species> = own.into_iter().chain(hidden.iter().copied()).collect();
+    let Some(first) = parts.first() else {
+        return Err(BeliefError::SpeciesNotInPrior);
+    };
+    if hidden.is_empty() {
+        return Ok((*first).clone());
+    }
+    let mut ids = BTreeSet::new();
+    for f in parts.iter().flat_map(|p| &p.formes) {
+        if !ids.insert(f.id.as_str()) {
+            return Err(BeliefError::FormeNotInPrior);
+        }
+    }
+    let mut common: i64 = 1;
+    for p in &parts {
+        common = (common / common.gcd(&p.denominator))
+            .checked_mul(p.denominator)
+            .ok_or(BeliefError::SpeciesNotInPrior)?;
+    }
+    let count = i64::try_from(parts.len()).map_err(|_| BeliefError::SpeciesNotInPrior)?;
+    let denominator = common
+        .checked_mul(count)
+        .filter(|d| *d <= SAFE_INTEGER)
+        .ok_or(BeliefError::SpeciesNotInPrior)?;
+    let mut formes = Vec::new();
+    for p in &parts {
+        let scale = common / p.denominator;
+        for f in &p.formes {
+            let weight = f
+                .weight
+                .checked_mul(scale)
+                .filter(|w| *w <= SAFE_INTEGER)
+                .ok_or(BeliefError::SpeciesNotInPrior)?;
+            formes.push(Forme {
+                weight,
+                ..f.clone()
+            });
+        }
+    }
+    Ok(Species {
+        id: id.to_owned(),
+        denominator,
+        formes,
+    })
+}
+
 /// The belief at a request of a closed-regime channel. The caller refuses reader flags, a present sheet and trapping flags first
 /// (see the module documentation).
 ///
@@ -297,12 +375,15 @@ pub fn belief(
         .map(String::as_str)
         .collect();
 
-    let mut chosen: Vec<(&Species, bool)> = Vec::with_capacity(mons.len());
+    let hidden_by = hidden_species(prior, &vocabulary.shown_species);
+    let mut chosen: Vec<(Species, bool)> = Vec::with_capacity(mons.len());
     for mon in mons {
-        let species = prior
+        let own = prior
             .species_of(&mon.base_species)
-            .or_else(|| mon.species.as_deref().and_then(|s| prior.species_of(s)))
-            .ok_or(BeliefError::SpeciesNotInPrior)?;
+            .or_else(|| mon.species.as_deref().and_then(|s| prior.species_of(s)));
+        let id = own.map_or(mon.base_species.as_str(), |s| s.id.as_str());
+        let hidden = hidden_by.get(id).map(Vec::as_slice).unwrap_or_default();
+        let species = slot_species(id, own, hidden)?;
         let hides = std::iter::once(species.id.as_str())
             .chain(species.formes.iter().map(|f| f.id.as_str()))
             .any(|id| {
@@ -334,7 +415,7 @@ pub fn belief(
     for (mon, (species, _)) in mons.iter().zip(&chosen) {
         works.push(slot_work(species, &mon.evidence, &ctx, None)?);
     }
-    let species: Vec<&Species> = chosen.iter().map(|(s, _)| *s).collect();
+    let species: Vec<&Species> = chosen.iter().map(|(s, _)| s).collect();
     let required: BTreeSet<usize> = shown.into_iter().collect();
     solve(&species, &works, &required, picked, clause)?
         .map(|s| Outcome::Slots(s.slots))
