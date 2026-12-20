@@ -1,5 +1,5 @@
 {
- "prior": "generator-matched.uniform-v1.a2eddd7d.json",
+ "prior": "generator-matched.mixture-r-v1.a2eddd7d.json",
  "config": "belief.v1.json",
  "block_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
  "battles": [
@@ -11,7 +11,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "3c15453618c21f2cc82c3aceaf21cead9908bb47dd5396cdf874ff0682b3b767",
+       "sha256": "2e6dcdedd252723e84eb95552323d824cdbf667e8484ec3148a7737b6c503211",
        "refusal": null
       },
       {
@@ -36,7 +36,7 @@
       },
       {
        "line": 98,
-       "sha256": "b450b77d972d048b328861a368e3a63a803059ac3e1449a16da5708d085fa48c",
+       "sha256": "f0a818bfce19b88c7d729719cedf18df5182724861c814a7d5d9f6823a158ea4",
        "refusal": null
       },
       {
@@ -61,7 +61,7 @@
       },
       {
        "line": 183,
-       "sha256": "037d4932130e60dade87d51609e62495dd44f7039fdb8dd6236eb2adbc87db23",
+       "sha256": "fd2eec581526acdc828c331397425401c9f3bb43dd22094950b0db4d441c2b12",
        "refusal": null
       },
       {
@@ -70,7 +70,7 @@
       },
       {
        "line": 200,
-       "sha256": "037d4932130e60dade87d51609e62495dd44f7039fdb8dd6236eb2adbc87db23",
+       "sha256": "fd2eec581526acdc828c331397425401c9f3bb43dd22094950b0db4d441c2b12",
        "refusal": null
       },
       {
@@ -92,7 +92,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "9b98007cb26019e5788fa0f83d0c79b52ffccbebf770f899e1c4dc0e05499038",
+       "sha256": "8c6795794218d162b3332f98d3d0d4ab847e321d91e312d4faac78cce83a2c60",
        "refusal": null
       },
       {
@@ -117,7 +117,7 @@
       },
       {
        "line": 98,
-       "sha256": "c698d22d11fb4f9c80cb7b69ab908d84f57c65a7a190ba7e92601ed40d201226",
+       "sha256": "a2b0839c42924f376929c937dc2fc88ebf37cabb4af5dde5339edaf4cf9f378d",
        "refusal": null
       },
       {
@@ -142,7 +142,7 @@
       },
       {
        "line": 183,
-       "sha256": "f67e9fc6a2cc12a0f2fae8e3f161f9ee95e533978168881379deabedfae4e71c",
+       "sha256": "d1257d3fc1760475cae1b61a3b70e93532c1baef61056471a7d2ace518a822ff",
        "refusal": null
       },
       {
@@ -151,7 +151,7 @@
       },
       {
        "line": 200,
-       "sha256": "f67e9fc6a2cc12a0f2fae8e3f161f9ee95e533978168881379deabedfae4e71c",
+       "sha256": "d1257d3fc1760475cae1b61a3b70e93532c1baef61056471a7d2ace518a822ff",
        "refusal": null
       },
       {
@@ -178,7 +178,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "689c01736de7415d9201f1345adfcc4eb15604ebaa8e6a385dc8db7df532bc13",
+       "sha256": "b24ee752952eda6888aed26a16a0b2ef56670dee5b82f47e7473c93b4ccd2b82",
        "refusal": null
       },
       {
@@ -199,7 +199,7 @@
       },
       {
        "line": 86,
-       "sha256": "cafa7d1c599e40d56f6db49820d5e9b23864df8734054c52a9bc1674ca4bfef2",
+       "sha256": "5d91490b6587d0481879c8f7dda4cf642d1540191c9dd21ea78674ed0fa21b24",
        "refusal": null
       },
       {
@@ -232,7 +232,7 @@
       },
       {
        "line": 196,
-       "sha256": "63dd6e078e3ab2cc112bb03b75a99cf80e6d38ba588ea0c1c579d99564d63a94",
+       "sha256": "2e3461d0a80c602cc98ddbdc855636c1f11a778876557ddc21e5ef527dab8e29",
        "refusal": null
       },
       {
@@ -241,7 +241,7 @@
       },
       {
        "line": 221,
-       "sha256": "c6d713eccfe615ce72c7d1a91bbd6f1255610752513bf69f1b135cc5587c25b3",
+       "sha256": "b117bee47db83fbe5f05ce8449429936f4f03c56d3cf64dab2b8b4e7828d6c00",
        "refusal": null
       },
       {
@@ -255,7 +255,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "30cae2c52b43f00bbc4183a1fbf3a601a3d0e7bf75245c577c837da64b552598",
+       "sha256": "b01edf828c4edde2203b476169da17d03be579913c956edb44b96af489322c60",
        "refusal": null
       },
       {
@@ -276,7 +276,7 @@
       },
       {
        "line": 86,
-       "sha256": "b35e8993e74168c6a7ae7979d4a850ede28d7a5a19721256b09460ba85aef84d",
+       "sha256": "2517cc8237d655ba1f2f3d8e68d36e2147e689a2376dd50136a5d0d88026158f",
        "refusal": null
       },
       {
@@ -309,7 +309,7 @@
       },
       {
        "line": 196,
-       "sha256": "ecb59d3030e4c456b9020313368c88b1afb14767f29ecd70fe07a361b14c3f3e",
+       "sha256": "f7e73fe1b7d2be694d401558c5955e8428cdb0de9bee15fb24cc7ffd1af8e670",
        "refusal": null
       },
       {
@@ -318,7 +318,7 @@
       },
       {
        "line": 221,
-       "sha256": "c94f6993f16cf58522b99916121135c4ba7746f61d061f9dbeecc30801841886",
+       "sha256": "444b3ac57d65f667b0f4afc8a4a1bdbfe02cb701d3beb427b1c9fdf2bf9ecc06",
        "refusal": null
       },
       {
@@ -337,7 +337,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "94410a875d2cec305514aaeb9bd5595aed2c7baaa993bc5b6fa65d2d371037b3",
+       "sha256": "5f2fe8bfd558d7537050fd25ae43930f81fc985345b0c79f9ce95065edfcc5a4",
        "refusal": null
       },
       {
@@ -354,7 +354,7 @@
       },
       {
        "line": 73,
-       "sha256": "5bc9c3335e4128593c3fc4b8997b091424140dfb2b7efa663b975148500fe386",
+       "sha256": "f8a4d623f2868ab2313b1410e15f407d94981c823abb27f91b512daa1f81710b",
        "refusal": null
       },
       {
@@ -375,7 +375,7 @@
       },
       {
        "line": 144,
-       "sha256": "d388108fb6b2539d23ba2a872c2022dbd0e57baaca0a39b34d5f742c0ad770ee",
+       "sha256": "139c90ca67c60d89c178e725b352cf74ebc574a6655615687c38e6c698934340",
        "refusal": null
       },
       {
@@ -417,7 +417,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "ea2d03f05a8f72b7eb1859cc3e18c2e067e9798782a20ca1dbf8e3f1585faddd",
+       "sha256": "6bc2dd9303f5f3e92aed3099e07f9c248f391400100a623e35b5798703827aae",
        "refusal": null
       },
       {
@@ -434,7 +434,7 @@
       },
       {
        "line": 73,
-       "sha256": "75b2f4162007e3564150d2540655d4d4c848c38333163b4f2ae3d2c27e49723d",
+       "sha256": "70a0e5843665e6769f7331aacdaa625ab9f3454b7eb28728be1d97fa58ac9129",
        "refusal": null
       },
       {
@@ -455,7 +455,7 @@
       },
       {
        "line": 144,
-       "sha256": "259ca2fe332534bbbae0a6953f3c2861cdcff9aeb3d5f9df1a540c6462f372b3",
+       "sha256": "19edc580b48f4086b080423a4e4560976737c02c14aab099c2e52d09f42638c1",
        "refusal": null
       },
       {
@@ -502,7 +502,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "4311f2e8f807107e1f981cf77a2dc15dff1c24fefddf4a7a52be73ec460f8615",
+       "sha256": "389fb30e6c24edf3cacddfc02d2e76f31880d860628b76404753c6ac78049adc",
        "refusal": null
       },
       {
@@ -523,7 +523,7 @@
       },
       {
        "line": 100,
-       "sha256": "54db91c4bed19512d7f28ff51cea4afefb915dca58f8c8dbddb48c5de023fef3",
+       "sha256": "cde31f79d693aa6517b4f4eecdccd8feefd96c5345046bc40c0ff2b0a8cde538",
        "refusal": null
       },
       {
@@ -536,7 +536,7 @@
       },
       {
        "line": 142,
-       "sha256": "99b259161cd8f06a0d86710eca66d1b8f06075a080b481b37a8567046bbd89e0",
+       "sha256": "b647d6d4e8678f1a6333e24c9f190e199d85884e3c90df3a5775dec8fd875db2",
        "refusal": null
       },
       {
@@ -553,7 +553,7 @@
       },
       {
        "line": 193,
-       "sha256": "99b259161cd8f06a0d86710eca66d1b8f06075a080b481b37a8567046bbd89e0",
+       "sha256": "b647d6d4e8678f1a6333e24c9f190e199d85884e3c90df3a5775dec8fd875db2",
        "refusal": null
       },
       {
@@ -583,7 +583,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "228ffba20a990b2ec78113008953bc1b32108f377f0e2085ec3248359f778092",
+       "sha256": "6e61a245b9a37f9e442a7f8bdf74fab87cd2406190677cd7e64694ee978df430",
        "refusal": null
       },
       {
@@ -604,7 +604,7 @@
       },
       {
        "line": 100,
-       "sha256": "04bd227dc4f52fa968e4c9155336576bd4a86beebd7cebdabee8fc3b2f26f0c6",
+       "sha256": "74b3cd1f360cfccae5de693b280d629fcf6875250aa82681c74c32f6ec960d56",
        "refusal": null
       },
       {
@@ -617,7 +617,7 @@
       },
       {
        "line": 142,
-       "sha256": "643a2df34219a98df8ed5431a20fbc05279690c56fe312d07c5c95c59c57f21e",
+       "sha256": "995690d325c5f52905cb2f57fbb29a2514e3ba231771c5d3f2b048aeb29dccec",
        "refusal": null
       },
       {
@@ -634,7 +634,7 @@
       },
       {
        "line": 193,
-       "sha256": "0b02e27380926d6f8fab1918ee2bf7e5766d9d00ccd44822b3429ac80b81e045",
+       "sha256": "77befc67144824c5843e59e0c828c27c6cf4a7e61a64e680d842b5a84eb4fdae",
        "refusal": null
       },
       {
