@@ -77,6 +77,16 @@ describe("the SetLegality port of the opponent sampler, with the pinned validato
     expect(only([]).legal(evolved)).toBe(false);
   });
 
+  it("judges a hidden forme as itself: a slot shown as Greninja that holds Greninja-Bond is validated as Greninja-Bond (#1757)", () => {
+    const real = engine.sim.TeamValidator.get(vocabulary.format_id);
+    const judged: string[] = [];
+    const spy = { ...engine, sim: { ...engine.sim, TeamValidator: { get: () => ({ validateSet: (set: { species: string }, options: unknown) => (judged.push(set.species), real.validateSet(set as never, options as never)) }) } } } as unknown as Engine;
+    const bond = (vocabulary.roster.find((r) => r.id === "greninjabond") as { moves: string[] }).moves.slice(0, 4);
+    const set: LegalityWorldSet = { species: "greninja", forme: "greninjabond", item: null, ability: "battlebond", nature: "timid", stat_points: { ...none, spa: 32, spe: 32 }, moves: bond, level: 50, gender: "M" };
+    expect(createSetLegality({ engine: spy, vocabulary }).legal(set)).toBe(true);
+    expect(judged).toEqual(["Greninja-Bond"]);
+  });
+
   it("a paste the engine's own import refuses is an illegal set, not an error", () => {
     const refusing = { ...engine, sim: { ...engine.sim, Teams: { ...engine.sim.Teams, import: () => { throw new Error("not canonical"); } , export: engine.sim.Teams.export.bind(engine.sim.Teams) } } } as unknown as Engine;
     expect(createSetLegality({ engine: refusing, vocabulary }).legal(venusaur())).toBe(false);

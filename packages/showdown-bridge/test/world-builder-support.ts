@@ -1,14 +1,23 @@
-import { interpretChannel, ownChannel, type PublicFlag, worldFactsAtRequests } from "@areneon/public-state";
+import { interpretChannel, ownChannel, type PublicFlag, shownSpecies, worldFactsAtRequests } from "@areneon/public-state";
 import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { PokemonSet } from "../src/engine.ts";
-import { GOLDEN_DIR } from "../src/golden.ts";
+import { GOLDEN_DIR, GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadRandomCorpus } from "../src/random-corpus.ts";
 import { readWorldFactsData } from "./world-facts-data.ts";
 import type { WorldInput, WorldOpponentMember } from "../src/world-builder.ts";
 
 export const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/** The roster entry a true set is shown as: its species, or the species the engine announces it as (a hidden forme, #1757). */
+const shownTable = shownSpecies(GOLDEN_FORMAT);
+const shownOf = (species: string): string => {
+  const id = toId(species);
+  return Object.hasOwn(shownTable, id) ? (shownTable[id] as string) : id;
+};
+const rosterIndex = (roster: readonly { base_species: string; species: string | null }[], set: PokemonSet): number =>
+  roster.findIndex((mon) => mon.base_species === toId(set.species) || mon.species === toId(set.species) || mon.base_species === shownOf(set.species));
 
 export interface Case {
   id: string;
@@ -57,8 +66,7 @@ export function casesOf(battles: readonly BattleLike[]): Case[] {
         const request = run.requests[frame.request - 1] as EngineRequest;
         if (request.active === undefined || request.forceSwitch !== undefined) continue;
         const members: WorldOpponentMember[] = trueSets.map((set) => {
-          const index = frame.state.opponent.roster.findIndex((mon) => mon.base_species === toId(set.species) || mon.species === toId(set.species));
-          return { roster_index: index, set };
+          return { roster_index: rosterIndex(frame.state.opponent.roster, set), set };
         });
         out.push({
           id: `${battle.id}/${player}/${frame.index}`,
@@ -84,7 +92,7 @@ export function inputAtLastRequest(player: "p1" | "p2", lines: readonly string[]
   if (request.active === undefined || request.forceSwitch !== undefined) return null;
   const facts = worldFactsAtRequests({ channel: ownChannel(player, lines), data: factsData }).find((r) => r.line === frame.index)?.facts ?? null;
   const members: WorldOpponentMember[] = foeSets.map((set) => ({
-    roster_index: frame.state.opponent.roster.findIndex((mon) => mon.base_species === toId(set.species) || mon.species === toId(set.species)),
+    roster_index: rosterIndex(frame.state.opponent.roster, set),
     set,
   }));
   return { request, team, state: frame.state, flags: run.flags.filter((flag: PublicFlag) => flag.index <= frame.index), facts, opponent: { members } };

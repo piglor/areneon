@@ -46,9 +46,12 @@ export function createSetLegality(context: { readonly engine: Engine; readonly v
     const nature = natures.get(set.nature);
     if (entry === undefined || nature === undefined) return null;
     const ivs: StatTable = defaultIvs();
+    // The set the world plays (`mapWorld`): a Mega slot is the preview species holding its stone, any other forme is itself (a hidden
+    // forme such as Greninja-Bond in a slot shown as Greninja).
+    const mega = roster.get(set.forme)?.required_item !== undefined && set.forme !== set.species;
     return {
       name: "",
-      species: dex.species.get(set.species).name,
+      species: dex.species.get(mega ? set.species : set.forme).name,
       item: set.item === null ? "" : dex.items.get(set.item).name,
       ability: dex.abilities.get(abilityId).name,
       moves: set.moves.map((move) => dex.moves.get(move).name),

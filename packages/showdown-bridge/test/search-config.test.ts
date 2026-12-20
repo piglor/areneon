@@ -26,7 +26,7 @@ const inputs: SearchIdentityInputs = {
   damage_aware_config_hash: h("2"),
   damage_value_format: 1,
   world_writers_hash: h("3"),
-  world_builder_format: 2,
+  world_builder_format: 3,
   world_facts_format: "world-facts/5",
   reply_model_format: 1,
   leaf_format: 2,
@@ -126,7 +126,7 @@ describe("the search identity", () => {
       ["damage-aware config", { damage_aware_config_hash: h("9") }],
       ["damage value", { damage_value_format: 2 }],
       ["writers", { world_writers_hash: h("9") }],
-      ["builder", { world_builder_format: 3 }],
+      ["builder", { world_builder_format: 4 }],
       ["facts", { world_facts_format: "world-facts/6" }],
       ["reply model", { reply_model_format: 2 }],
       ["leaf", { leaf_format: 3 }],
@@ -170,7 +170,7 @@ describe("the search identity", () => {
   });
 
   it("names the formats the modules export today", () => {
-    expect({ WORLD_BUILDER_FORMAT, REPLY_MODEL_FORMAT, DAMAGE_VALUE_FORMAT, LEAF_FORMAT, WORLD_FACTS_FORMAT }).toEqual({ WORLD_BUILDER_FORMAT: 2, REPLY_MODEL_FORMAT: 1, DAMAGE_VALUE_FORMAT: 1, LEAF_FORMAT: 2, WORLD_FACTS_FORMAT: "world-facts/5" });
+    expect({ WORLD_BUILDER_FORMAT, REPLY_MODEL_FORMAT, DAMAGE_VALUE_FORMAT, LEAF_FORMAT, WORLD_FACTS_FORMAT }).toEqual({ WORLD_BUILDER_FORMAT: 3, REPLY_MODEL_FORMAT: 1, DAMAGE_VALUE_FORMAT: 1, LEAF_FORMAT: 2, WORLD_FACTS_FORMAT: "world-facts/5" });
   });
 });
 

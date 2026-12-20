@@ -38,7 +38,7 @@ def identity() -> dict[str, Any]:
         "damage_aware_config_hash": "2" * 64,
         "damage_value_format": 1,
         "world_writers_hash": "3" * 64,
-        "world_builder_format": 2,
+        "world_builder_format": 3,
         "world_facts_format": "world-facts/5",
         "reply_model_format": 1,
         "leaf_format": 2,
