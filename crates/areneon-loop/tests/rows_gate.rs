@@ -29,7 +29,13 @@ use areneon_observe_core::encoder::options::{FeatureSet, FeatureSetId, Options};
 use areneon_observe_core::encoder::{Candidate, Config, MAX_CANDIDATES, MAX_ROWS};
 use serde_json::{Value, json};
 
-const FORMAT_DIR: &str = "fixtures/showdown/gen9championsvgc2026regmc";
+/// The active format's golden directory, relative to the repository root.
+static FORMAT_DIR: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "fixtures/showdown/{}",
+        areneon_loop::active::format_id().unwrap()
+    )
+});
 type Digests = BTreeMap<String, Vec<(i64, Option<String>)>>;
 
 fn root() -> PathBuf {
@@ -146,7 +152,7 @@ fn rust_digests(config: Config) -> Digests {
             channel_job(&encoder, &mut arena, player, &team, &lines),
         );
     }
-    let pairs_path = format!("{FORMAT_DIR}/a2-pairs.json");
+    let pairs_path = format!("{}/a2-pairs.json", FORMAT_DIR.as_str());
     let pairs = read(&pairs_path);
     for side in ["a1", "a2"] {
         let queries = pair_queries(&pairs, side).unwrap();
@@ -155,16 +161,20 @@ fn rust_digests(config: Config) -> Digests {
             query_job(&encoder, &mut arena, &queries),
         );
     }
-    let channels = read(&format!("{FORMAT_DIR}/choice-channels/channels.json"));
-    let mut names: Vec<String> = std::fs::read_dir(root().join(FORMAT_DIR).join("choices"))
-        .unwrap()
-        .map(|e| e.unwrap().file_name().into_string().unwrap())
-        .filter(|n| n.ends_with(".json"))
-        .collect();
+    let channels = read(&format!(
+        "{}/choice-channels/channels.json",
+        FORMAT_DIR.as_str()
+    ));
+    let mut names: Vec<String> =
+        std::fs::read_dir(root().join(FORMAT_DIR.as_str()).join("choices"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .filter(|n| n.ends_with(".json"))
+            .collect();
     names.sort();
     assert!(!names.is_empty());
     for name in names {
-        let path = format!("{FORMAT_DIR}/choices/{name}");
+        let path = format!("{}/choices/{name}", FORMAT_DIR.as_str());
         let case = read(&path);
         let query = choice_query(&case, &channels[&name]["lines"]).unwrap();
         out.insert(

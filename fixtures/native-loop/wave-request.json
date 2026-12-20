@@ -207,19 +207,19 @@
   },
   {
    "index": 1,
-   "hash": "013b16d73dcea346b5ac361c7080a31de14efa3bb13a737d97d9ed0e1f6f934c",
-   "packed": "Krookodile||TwistedSpoon|Intimidate|HighHorsepower,HyperBeam,Bulldoze,Outrage|Serious|4,,,,,4||||50|]Venusaur||Venusaurite|Overgrow|EnergyBall,SolarBeam,Ingrain,Growth|Serious|4,,,,,4||||50|]Ceruledge||ChilanBerry|WeakArmor|Taunt,HelpingHand,Disable,FlameCharge|Serious|4,,,,,4||||50|]Dragalge||Dragalgite|PoisonPoint|Whirlpool,Facade,Substitute,ScaryFace|Serious|4,,,,,4||||50|]Chimecho||Chimechite|Levitate|Imprison,Boomburst,Reflect,PsychicNoise|Serious|4,,,,,4||||50|]Rotom|RotomHeat|Scovillainite|Levitate|ChargeBeam,LightScreen,Spite,PainSplit|Serious|4,,,,,4|N|||50|",
+   "hash": "0212dedc5a579e87d31b061636efa5a0e65c3f9d76a4ac572063dfb8dbe320cf",
+   "packed": "Slowking|SlowkingGalar|RaichuniteX|CuriousMedicine|Curse,Psyshock,Avalanche,Dive|Serious|4,,,,,4||||50|]Farfetch’d||Pinsirite|InnerFocus|SolarBlade,SunnyDay,NightSlash,FirstImpression|Serious|4,,,,,4||||50|]Emolga||Altarianite|Static|IronTail,Substitute,Attract,Agility|Serious|4,,,,,4||||50|]Castform||CheriBerry|Forecast|Sandstorm,SleepTalk,Hurricane,EnergyBall|Serious|4,,,,,4||||50|]Whimsicott||MistySeed|Infiltrator|Taunt,HelpingHand,CottonSpore,BeatUp|Serious|4,,,,,4||||50|]Azumarill||ShedShell|ThickFat|IronTail,FocusPunch,Bounce,HyperBeam|Serious|4,,,,,4||||50|",
    "sets": [
     {
-     "name": "Krookodile",
-     "species": "Krookodile",
-     "item": "Twisted Spoon",
-     "ability": "Intimidate",
+     "name": "Slowking",
+     "species": "Slowking-Galar",
+     "item": "Raichunite X",
+     "ability": "Curious Medicine",
      "moves": [
-      "High Horsepower",
-      "Hyper Beam",
-      "Bulldoze",
-      "Outrage"
+      "Curse",
+      "Psyshock",
+      "Avalanche",
+      "Dive"
      ],
      "nature": "Serious",
      "gender": "",
@@ -242,15 +242,15 @@
      "level": 50
     },
     {
-     "name": "Venusaur",
-     "species": "Venusaur",
-     "item": "Venusaurite",
-     "ability": "Overgrow",
+     "name": "Farfetch’d",
+     "species": "Farfetch’d",
+     "item": "Pinsirite",
+     "ability": "Inner Focus",
      "moves": [
-      "Energy Ball",
-      "Solar Beam",
-      "Ingrain",
-      "Growth"
+      "Solar Blade",
+      "Sunny Day",
+      "Night Slash",
+      "First Impression"
      ],
      "nature": "Serious",
      "gender": "",
@@ -273,15 +273,77 @@
      "level": 50
     },
     {
-     "name": "Ceruledge",
-     "species": "Ceruledge",
-     "item": "Chilan Berry",
-     "ability": "Weak Armor",
+     "name": "Emolga",
+     "species": "Emolga",
+     "item": "Altarianite",
+     "ability": "Static",
+     "moves": [
+      "Iron Tail",
+      "Substitute",
+      "Attract",
+      "Agility"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Castform",
+     "species": "Castform",
+     "item": "Cheri Berry",
+     "ability": "Forecast",
+     "moves": [
+      "Sandstorm",
+      "Sleep Talk",
+      "Hurricane",
+      "Energy Ball"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Whimsicott",
+     "species": "Whimsicott",
+     "item": "Misty Seed",
+     "ability": "Infiltrator",
      "moves": [
       "Taunt",
       "Helping Hand",
-      "Disable",
-      "Flame Charge"
+      "Cotton Spore",
+      "Beat Up"
      ],
      "nature": "Serious",
      "gender": "",
@@ -304,80 +366,18 @@
      "level": 50
     },
     {
-     "name": "Dragalge",
-     "species": "Dragalge",
-     "item": "Dragalgite",
-     "ability": "Poison Point",
+     "name": "Azumarill",
+     "species": "Azumarill",
+     "item": "Shed Shell",
+     "ability": "Thick Fat",
      "moves": [
-      "Whirlpool",
-      "Facade",
-      "Substitute",
-      "Scary Face"
+      "Iron Tail",
+      "Focus Punch",
+      "Bounce",
+      "Hyper Beam"
      ],
      "nature": "Serious",
      "gender": "",
-     "evs": {
-      "hp": 4,
-      "atk": 0,
-      "def": 0,
-      "spa": 0,
-      "spd": 0,
-      "spe": 4
-     },
-     "ivs": {
-      "hp": 31,
-      "atk": 31,
-      "def": 31,
-      "spa": 31,
-      "spd": 31,
-      "spe": 31
-     },
-     "level": 50
-    },
-    {
-     "name": "Chimecho",
-     "species": "Chimecho",
-     "item": "Chimechite",
-     "ability": "Levitate",
-     "moves": [
-      "Imprison",
-      "Boomburst",
-      "Reflect",
-      "Psychic Noise"
-     ],
-     "nature": "Serious",
-     "gender": "",
-     "evs": {
-      "hp": 4,
-      "atk": 0,
-      "def": 0,
-      "spa": 0,
-      "spd": 0,
-      "spe": 4
-     },
-     "ivs": {
-      "hp": 31,
-      "atk": 31,
-      "def": 31,
-      "spa": 31,
-      "spd": 31,
-      "spe": 31
-     },
-     "level": 50
-    },
-    {
-     "name": "Rotom",
-     "species": "Rotom-Heat",
-     "item": "Scovillainite",
-     "ability": "Levitate",
-     "moves": [
-      "Charge Beam",
-      "Light Screen",
-      "Spite",
-      "Pain Split"
-     ],
-     "nature": "Serious",
-     "gender": "N",
      "evs": {
       "hp": 4,
       "atk": 0,
@@ -400,22 +400,22 @@
   },
   {
    "index": 2,
-   "hash": "03eca78aa0a22e5174d640976ee404abbbc695e2addfb4acfe96433865014dce",
-   "packed": "Samurott||TangaBerry|ShellArmor|AerialAce,HydroCannon,SacredSword,VacuumWave|Serious|4,,,,,4||||50|]Serperior||RaichuniteX|Contrary|DragonTail,Facade,GastroAcid,GrassyTerrain|Serious|4,,,,,4||||50|]Drampa||Drampanite|CloudNine|FocusBlast,IcyWind,ShadowClaw,Attract|Serious|4,,,,,4||||50|]Avalugg||SpellTag|OwnTempo|FrostBreath,BodyPress,RainDance,RockTomb|Serious|4,,,,,4||||50|]Alcremie||SharpBeak|AromaVeil|Rest,PainSplit,Decorate,TriAttack|Serious|4,,,,,4|F|||50|]Annihilape||Glalitite|VitalSpirit|LowKick,GigaImpact,PhantomForce,Assurance|Serious|4,,,,,4||||50|",
+   "hash": "043b1d984664ab17d41bdf0034e9437485af81204b73da6e9af18448e37cef1e",
+   "packed": "Rotom|RotomFrost|BrightPowder|Levitate|Electroweb,Substitute,Snore,Endure|Serious|4,,,,,4|N|||50|]Florges||SilverPowder|FlowerVeil|HelpingHand,Moonblast,PetalBlizzard,SolarBeam|Serious|4,,,,,4|F|||50|]Aegislash||Pinsirite|StanceChange|IronDefense,SleepTalk,ShadowBall,PsychoCut|Serious|4,,,,,4||||50|]Swalot||Scovillainite|LiquidOoze|Yawn,SpitUp,MudSlap,FirePunch|Serious|4,,,,,4||||50|]Garchomp||Pyroarite|SandVeil|Rest,Spikes,Bulldoze,BreakingSwipe|Serious|4,,,,,4||||50|]Sneasler||SilkScarf|Unburden|Trailblaze,Acrobatics,LowSweep,FirePunch|Serious|4,,,,,4||||50|",
    "sets": [
     {
-     "name": "Samurott",
-     "species": "Samurott",
-     "item": "Tanga Berry",
-     "ability": "Shell Armor",
+     "name": "Rotom",
+     "species": "Rotom-Frost",
+     "item": "Bright Powder",
+     "ability": "Levitate",
      "moves": [
-      "Aerial Ace",
-      "Hydro Cannon",
-      "Sacred Sword",
-      "Vacuum Wave"
+      "Electroweb",
+      "Substitute",
+      "Snore",
+      "Endure"
      ],
      "nature": "Serious",
-     "gender": "",
+     "gender": "N",
      "evs": {
       "hp": 4,
       "atk": 0,
@@ -435,108 +435,15 @@
      "level": 50
     },
     {
-     "name": "Serperior",
-     "species": "Serperior",
-     "item": "Raichunite X",
-     "ability": "Contrary",
+     "name": "Florges",
+     "species": "Florges",
+     "item": "Silver Powder",
+     "ability": "Flower Veil",
      "moves": [
-      "Dragon Tail",
-      "Facade",
-      "Gastro Acid",
-      "Grassy Terrain"
-     ],
-     "nature": "Serious",
-     "gender": "",
-     "evs": {
-      "hp": 4,
-      "atk": 0,
-      "def": 0,
-      "spa": 0,
-      "spd": 0,
-      "spe": 4
-     },
-     "ivs": {
-      "hp": 31,
-      "atk": 31,
-      "def": 31,
-      "spa": 31,
-      "spd": 31,
-      "spe": 31
-     },
-     "level": 50
-    },
-    {
-     "name": "Drampa",
-     "species": "Drampa",
-     "item": "Drampanite",
-     "ability": "Cloud Nine",
-     "moves": [
-      "Focus Blast",
-      "Icy Wind",
-      "Shadow Claw",
-      "Attract"
-     ],
-     "nature": "Serious",
-     "gender": "",
-     "evs": {
-      "hp": 4,
-      "atk": 0,
-      "def": 0,
-      "spa": 0,
-      "spd": 0,
-      "spe": 4
-     },
-     "ivs": {
-      "hp": 31,
-      "atk": 31,
-      "def": 31,
-      "spa": 31,
-      "spd": 31,
-      "spe": 31
-     },
-     "level": 50
-    },
-    {
-     "name": "Avalugg",
-     "species": "Avalugg",
-     "item": "Spell Tag",
-     "ability": "Own Tempo",
-     "moves": [
-      "Frost Breath",
-      "Body Press",
-      "Rain Dance",
-      "Rock Tomb"
-     ],
-     "nature": "Serious",
-     "gender": "",
-     "evs": {
-      "hp": 4,
-      "atk": 0,
-      "def": 0,
-      "spa": 0,
-      "spd": 0,
-      "spe": 4
-     },
-     "ivs": {
-      "hp": 31,
-      "atk": 31,
-      "def": 31,
-      "spa": 31,
-      "spd": 31,
-      "spe": 31
-     },
-     "level": 50
-    },
-    {
-     "name": "Alcremie",
-     "species": "Alcremie",
-     "item": "Sharp Beak",
-     "ability": "Aroma Veil",
-     "moves": [
-      "Rest",
-      "Pain Split",
-      "Decorate",
-      "Tri Attack"
+      "Helping Hand",
+      "Moonblast",
+      "Petal Blizzard",
+      "Solar Beam"
      ],
      "nature": "Serious",
      "gender": "F",
@@ -559,15 +466,108 @@
      "level": 50
     },
     {
-     "name": "Annihilape",
-     "species": "Annihilape",
-     "item": "Glalitite",
-     "ability": "Vital Spirit",
+     "name": "Aegislash",
+     "species": "Aegislash",
+     "item": "Pinsirite",
+     "ability": "Stance Change",
      "moves": [
-      "Low Kick",
-      "Giga Impact",
-      "Phantom Force",
-      "Assurance"
+      "Iron Defense",
+      "Sleep Talk",
+      "Shadow Ball",
+      "Psycho Cut"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Swalot",
+     "species": "Swalot",
+     "item": "Scovillainite",
+     "ability": "Liquid Ooze",
+     "moves": [
+      "Yawn",
+      "Spit Up",
+      "Mud-Slap",
+      "Fire Punch"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Garchomp",
+     "species": "Garchomp",
+     "item": "Pyroarite",
+     "ability": "Sand Veil",
+     "moves": [
+      "Rest",
+      "Spikes",
+      "Bulldoze",
+      "Breaking Swipe"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sneasler",
+     "species": "Sneasler",
+     "item": "Silk Scarf",
+     "ability": "Unburden",
+     "moves": [
+      "Trailblaze",
+      "Acrobatics",
+      "Low Sweep",
+      "Fire Punch"
      ],
      "nature": "Serious",
      "gender": "",
@@ -593,81 +593,19 @@
   },
   {
    "index": 3,
-   "hash": "0ceb0592ff8e0023ec930bbb3d2a5af7ac333270231de1c5c1459f4f2b91e6f0",
-   "packed": "Rotom||Greninjite|Levitate|PainSplit,ElectricTerrain,Endure,ElectroBall|Serious|4,,,,,4|N|||50|]Arcanine|ArcanineHisui|SpellTag|RockHead|BurnUp,Rest,HelpingHand,Bulldoze|Serious|4,,,,,4||||50|]Tauros|TaurosPaldeaBlaze|KebiaBerry|CudChew|Facade,BulkUp,Snore,Uproar|Serious|4,,,,,4|M|||50|]Garganacl||DampRock|ClearBody|AncientPower,Gravity,HelpingHand,SmackDown|Serious|4,,,,,4||||50|]Diggersby||Medichamite|Pickup|IcePunch,BulkUp,Fissure,SludgeBomb|Serious|4,,,,,4||||50|]Sceptile||HabanBerry|Overgrow|GrassyTerrain,BreakingSwipe,LeafBlade,Snore|Serious|4,,,,,4||||50|",
+   "hash": "04b80abc09a89e11c5830cf56a157056e8338484c15a69fea044a6bdada49ac2",
+   "packed": "Grimmsnarl||Pyroarite|Frisk|Trick,MegaKick,Superpower,SpiritBreak|Serious|4,,,,,4|M|||50|]Toxapex||Altarianite|Merciless|WaterPulse,WideGuard,Rest,Bite|Serious|4,,,,,4||||50|]Arcanine|ArcanineHisui|IronBall|Intimidate|Snarl,AerialAce,HeadSmash,SleepTalk|Serious|4,,,,,4||||50|]Furfrou||TwistedSpoon|FurCoat|Snore,PsychicFangs,Uproar,SuckerPunch|Serious|4,,,,,4||||50|]Liepard||ChilanBerry|Unburden|Trailblaze,Slash,NastyPlot,ShadowBall|Serious|4,,,,,4||||50|]Excadrill||Excadrite|SandRush|DoubleEdge,Snore,IronHead,HighHorsepower|Serious|4,,,,,4||||50|",
    "sets": [
     {
-     "name": "Rotom",
-     "species": "Rotom",
-     "item": "Greninjite",
-     "ability": "Levitate",
+     "name": "Grimmsnarl",
+     "species": "Grimmsnarl",
+     "item": "Pyroarite",
+     "ability": "Frisk",
      "moves": [
-      "Pain Split",
-      "Electric Terrain",
-      "Endure",
-      "Electro Ball"
-     ],
-     "nature": "Serious",
-     "gender": "N",
-     "evs": {
-      "hp": 4,
-      "atk": 0,
-      "def": 0,
-      "spa": 0,
-      "spd": 0,
-      "spe": 4
-     },
-     "ivs": {
-      "hp": 31,
-      "atk": 31,
-      "def": 31,
-      "spa": 31,
-      "spd": 31,
-      "spe": 31
-     },
-     "level": 50
-    },
-    {
-     "name": "Arcanine",
-     "species": "Arcanine-Hisui",
-     "item": "Spell Tag",
-     "ability": "Rock Head",
-     "moves": [
-      "Burn Up",
-      "Rest",
-      "Helping Hand",
-      "Bulldoze"
-     ],
-     "nature": "Serious",
-     "gender": "",
-     "evs": {
-      "hp": 4,
-      "atk": 0,
-      "def": 0,
-      "spa": 0,
-      "spd": 0,
-      "spe": 4
-     },
-     "ivs": {
-      "hp": 31,
-      "atk": 31,
-      "def": 31,
-      "spa": 31,
-      "spd": 31,
-      "spe": 31
-     },
-     "level": 50
-    },
-    {
-     "name": "Tauros",
-     "species": "Tauros-Paldea-Blaze",
-     "item": "Kebia Berry",
-     "ability": "Cud Chew",
-     "moves": [
-      "Facade",
-      "Bulk Up",
-      "Snore",
-      "Uproar"
+      "Trick",
+      "Mega Kick",
+      "Superpower",
+      "Spirit Break"
      ],
      "nature": "Serious",
      "gender": "M",
@@ -690,15 +628,15 @@
      "level": 50
     },
     {
-     "name": "Garganacl",
-     "species": "Garganacl",
-     "item": "Damp Rock",
-     "ability": "Clear Body",
+     "name": "Toxapex",
+     "species": "Toxapex",
+     "item": "Altarianite",
+     "ability": "Merciless",
      "moves": [
-      "Ancient Power",
-      "Gravity",
-      "Helping Hand",
-      "Smack Down"
+      "Water Pulse",
+      "Wide Guard",
+      "Rest",
+      "Bite"
      ],
      "nature": "Serious",
      "gender": "",
@@ -721,15 +659,15 @@
      "level": 50
     },
     {
-     "name": "Diggersby",
-     "species": "Diggersby",
-     "item": "Medichamite",
-     "ability": "Pickup",
+     "name": "Arcanine",
+     "species": "Arcanine-Hisui",
+     "item": "Iron Ball",
+     "ability": "Intimidate",
      "moves": [
-      "Ice Punch",
-      "Bulk Up",
-      "Fissure",
-      "Sludge Bomb"
+      "Snarl",
+      "Aerial Ace",
+      "Head Smash",
+      "Sleep Talk"
      ],
      "nature": "Serious",
      "gender": "",
@@ -752,15 +690,77 @@
      "level": 50
     },
     {
-     "name": "Sceptile",
-     "species": "Sceptile",
-     "item": "Haban Berry",
-     "ability": "Overgrow",
+     "name": "Furfrou",
+     "species": "Furfrou",
+     "item": "Twisted Spoon",
+     "ability": "Fur Coat",
      "moves": [
-      "Grassy Terrain",
-      "Breaking Swipe",
-      "Leaf Blade",
-      "Snore"
+      "Snore",
+      "Psychic Fangs",
+      "Uproar",
+      "Sucker Punch"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Liepard",
+     "species": "Liepard",
+     "item": "Chilan Berry",
+     "ability": "Unburden",
+     "moves": [
+      "Trailblaze",
+      "Slash",
+      "Nasty Plot",
+      "Shadow Ball"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Excadrill",
+     "species": "Excadrill",
+     "item": "Excadrite",
+     "ability": "Sand Rush",
+     "moves": [
+      "Double-Edge",
+      "Snore",
+      "Iron Head",
+      "High Horsepower"
      ],
      "nature": "Serious",
      "gender": "",

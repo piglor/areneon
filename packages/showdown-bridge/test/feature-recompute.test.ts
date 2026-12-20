@@ -15,9 +15,10 @@ import { SAMPLES_DIR } from "../src/samples.ts";
 import { decisionObservations } from "../src/episode-io.ts";
 import { episodeFeatureRows, writeStoredTrainingStream } from "../src/training-loader.ts";
 import { readTrainingRunConfig, type TrainingRunConfig } from "../src/training-run-config.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const engine = loadEngine();
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 const POLICY = `policy:${"c".repeat(64)}`;
 
 function configWith(hash: string): TrainingRunConfig {

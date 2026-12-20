@@ -47,10 +47,10 @@ FORMAT = "native-profile/1"
 #: The CUDA wheel indexes of the PyTorch download site, newest first: (major, minor, index name).
 CUDA_INDEXES = ((13, 0, "cu130"), (12, 8, "cu128"), (12, 6, "cu126"))
 #: The synthetic team dataset Release the native campaign reads (its tarball hash is checked before it is read).
-DATASET_TAG = "dataset-train-v1-40016f7f1036"
-DATASET_TARBALL_SHA256 = "f91565472ecd121e31c64f86998ed49a845d5acfddbb1fd61d34e8b972f44aa2"
-DATASET_HASH = "40016f7f10364fa3359236c6f548072b9029ad8a778a91b7b0b64885626a7144"
-DATASET_ASSET = "train-v1.tar.gz"
+DATASET_TAG = "dataset-train-md-v1-4424e6a854a5"
+DATASET_TARBALL_SHA256 = "d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48"
+DATASET_HASH = "4424e6a854a5421cef297408cb3cb405250ec186506169787b9415a1e06297d9"
+DATASET_ASSET = "train-md-v1.tar.gz"
 GITHUB = "https://github.com"
 ACTIVE_REGULATION = "config/regulation/active.json"
 BASE_CONFIG = "config/training/public-gpu16-window.json"
@@ -408,7 +408,7 @@ def fetch_dataset(
     if hashlib.sha256(data).hexdigest() != DATASET_TARBALL_SHA256:
         raise Refused("the dataset tarball does not match its pinned SHA-256")
     dest.mkdir(parents=True, exist_ok=True)
-    name = re.compile(r"train-v1(/[A-Za-z0-9_][A-Za-z0-9._-]*)?")
+    name = re.compile(r"train-md-v1(/[A-Za-z0-9_][A-Za-z0-9._-]*)?")
     tar_path = dest / DATASET_ASSET
     tar_path.write_bytes(data)
     try:
@@ -420,7 +420,7 @@ def fetch_dataset(
             tar.extractall(dest, members=members, filter="data")
     finally:
         tar_path.unlink()
-    return dest / "train-v1"
+    return dest / "train-md-v1"
 
 
 # ---- the run files ----

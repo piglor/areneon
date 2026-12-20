@@ -36,6 +36,10 @@ class FakeBatch:
     def reset(self, slot: int, p1: str, p2: str, seed: str, forced: Any = None) -> None:
         if p1 == "bad":
             raise ValueError("bad team")
+        if p1 == "unported":
+            raise ValueError(
+                "unsupported item mirrorherb (Garchomp): the engine does not simulate mirrorherb"
+            )
         self.ended.discard(slot)
         self.forced[slot] = forced
 
@@ -148,6 +152,15 @@ def test_a_refused_start_gives_its_slot_back_and_reports_only_the_error_class() 
     srv = server(1)
     out = start(srv, team="bad")
     assert out == {"ok": False, "error": "ValueError"}
+    assert start(srv)["ok"] is True
+
+
+def test_an_unported_team_refusal_carries_its_text_and_no_other_error_does() -> None:
+    srv = server(1)
+    out = start(srv, team="unported")
+    assert out["error"] == "ValueError"
+    assert out["refusal"].startswith("unsupported item mirrorherb")
+    assert "refusal" not in start(srv, team="bad")
     assert start(srv)["ok"] is True
 
 

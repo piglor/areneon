@@ -43,6 +43,7 @@ import hashlib
 import json
 import sys
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 from areneon_ml.model.candidates import SLOTS, parse_choice
@@ -342,28 +343,37 @@ def for_set(features: dict[str, Any] | None, name: str) -> dict[str, Any] | None
     return out
 
 
-def decision_queries() -> Iterator[tuple[str, str, list[dict[str, Any]]]]:
-    """The decision jobs of the gate: (job key, rows key, queries): the A1 and A2 forms of the pairs
-    file and each golden choice case."""
-    pairs = gate._read(gate.PAIRS_FILE)
+def decision_queries(
+    format_dir: Path | None = None,
+) -> Iterator[tuple[str, str, list[dict[str, Any]]]]:
+    """The decision jobs: (job key, rows key, queries): the A1 and A2 forms of the pairs
+    file and each golden choice case, of ``format_dir``'s captures (default: the active one)."""
+    pairs_file, choices_dir, choice_channels = (
+        (gate.PAIRS_FILE, gate.CHOICES_DIR, gate.CHOICE_CHANNELS)
+        if format_dir is None
+        else gate.decision_files(format_dir)
+    )
+    pairs = gate._read(pairs_file)
     for side in ("a1", "a2"):
         yield (
-            f"{gate.relative(gate.PAIRS_FILE)}|{side}",
+            f"{gate.relative(pairs_file)}|{side}",
             f"pairs-{side}",
             gate.pair_queries(pairs, side),
         )
-    channels = gate._read(gate.CHOICE_CHANNELS)
-    for path in sorted(gate.CHOICES_DIR.glob("*.json")):
+    channels = gate._read(choice_channels)
+    for path in sorted(choices_dir.glob("*.json")):
         case = gate._read(path)
         query = gate.choice_query(case, channels[path.name]["lines"])
         yield f"{gate.relative(path)}|{case['player']}", f"choice-{path.stem}", [query]
 
 
-def synthesized(encoder: Encoder) -> dict[str, list[dict[str, Any] | None]]:
+def synthesized(
+    encoder: Encoder, format_dir: Path | None = None
+) -> dict[str, list[dict[str, Any] | None]]:
     """The rows of every query of the decision jobs, by rows key."""
     return {
         rows_key: [synthesize(encoder, q) for q in queries]
-        for _, rows_key, queries in decision_queries()
+        for _, rows_key, queries in decision_queries(format_dir)
     }
 
 
@@ -379,13 +389,17 @@ def with_rows(
     return out
 
 
-def jobs(rows: dict[str, list[dict[str, Any] | None]], name: str = SET) -> Iterator[gate.Job]:
+def jobs(
+    rows: dict[str, list[dict[str, Any] | None]],
+    name: str = SET,
+    format_dir: Path | None = None,
+) -> Iterator[gate.Job]:
     """Every job of the feature gate under the feature set ``name``: the channel corpora, the
     decision jobs with their rows and the hand-written cases of the set."""
-    for key, channel, run in gate.jobs():
+    for key, channel, run in gate.jobs(format_dir=format_dir):
         if channel:
             yield key, channel, run
-    for key, rows_key, queries in decision_queries():
+    for key, rows_key, queries in decision_queries(format_dir):
         found = [for_set(item, name) for item in rows[rows_key]]
         yield key, False, gate._queries_run(with_rows(queries, found))
     for path in sorted((CASES_DIR if name == SET else DAMAGE_CASES_DIR).glob("*.json")):

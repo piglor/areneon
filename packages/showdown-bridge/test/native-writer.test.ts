@@ -17,6 +17,7 @@ import { loadRandomCorpus, playRandomBattle } from "../src/random-corpus.ts";
 import { featureSetup } from "../src/league-generation.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 let engine: Engine;
 let pool: TrainingPool;
@@ -162,7 +163,7 @@ describe("writeNativeAttempt", () => {
   }, 120_000);
 
   it("asks the rows sidecar for the seats it accepts, and leaves nothing for a decision with no rows", async () => {
-    const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } } };
+    const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { model: { encoder: { options?: unknown } } };
     const withHash = (h: string) => {
       const raw = structuredClone(tiny);
       raw.model.encoder.options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: h } };
@@ -230,7 +231,7 @@ describe("writeNativeAttempt", () => {
   }, 120_000);
 
   it("writes a non-empty rows sidecar, and removes the rows directory when the attempt fails", async () => {
-    const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } } };
+    const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { model: { encoder: { options?: unknown } } };
     const withHash = (h: string) => {
       const raw = structuredClone(tiny);
       raw.model.encoder.options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: h } };
@@ -287,7 +288,7 @@ describe("the bytes of a native attempt are pinned (#1686)", () => {
     expect({ episodes: names.length, files: digest(files), stream: digest([readFileSync(stream, "utf8")]), examples: set.examples, set: set.stream_sha256 }).toEqual(PINNED);
   }, 120_000);
 });
-const PINNED = { episodes: 8, files: "e09aa373709a652017b24f75b37e1e5c7c4e198b04568f7080947b9c3351d67e", stream: "07726faa745dbc2a6c5d76a5f1e753e6bc49ca02aa936bc8d635aa915cf7f0d7", examples: 129, set: "07726faa745dbc2a6c5d76a5f1e753e6bc49ca02aa936bc8d635aa915cf7f0d7" };
+const PINNED = { episodes: 8, files: "7b7f42c95a83a23bf6448fe6647b6e177bc9df9743ddcbcb25d756ea85b7e5a4", stream: "23b4917afd045740b44d9283620d554f41b4a8c94fd987ba0aa198cc7d047ab4", examples: 133, set: "23b4917afd045740b44d9283620d554f41b4a8c94fd987ba0aa198cc7d047ab4" };
 
 // The Episode is verified once, from its persisted bytes, before anything is derived from it (rows, audit, the spooled training examples).
 describe("the writer checks the persisted Episode before it derives anything", () => {

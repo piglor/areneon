@@ -35,6 +35,7 @@ import { type BeliefWorldsFiles, beliefWorldsFactory, beliefWorldsFiles, createB
 import { DATASETS_DIR } from "../src/fixtures.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const vocabulary = goldenTeamVocabulary();
@@ -110,14 +111,14 @@ describe("what it refuses to build", () => {
   };
 
   it("a usage prior other than the one the record names, and a belief config other than the one it names", () => {
-    const prior = copy("prior", (dir) => edit(dir, "generator-matched.uniform-v1.27c735b6.json", (v) => ((v.derivation as Record<string, unknown>).script_version = "generator-prior.v0")));
+    const prior = copy("prior", (dir) => edit(dir, "generator-matched.uniform-v1.a2eddd7d.json", (v) => ((v.derivation as Record<string, unknown>).script_version = "generator-prior.v0")));
     expect(() => createBeliefWorlds(context, prior)).toThrow("not the one the record names");
     const belief = copy("belief", (dir) => edit(dir, "belief.v1.json", (v) => (v.max_legality_redraws = 33)));
     expect(() => createBeliefWorlds(context, belief)).toThrow("belief config is not the one the record names");
   });
 
   it("a prior for another format than the record's: never used silently (review finding N10)", () => {
-    expect(() => createBeliefWorlds({ ...context, config: { ...config, format_id: "gen9championsvgc2026regmd" } }, files)).toThrow("another format");
+    expect(() => createBeliefWorlds({ ...context, config: { ...config, format_id: "gen9championsvgc2026regmc" } }, files)).toThrow("another format");
   });
 
   it("a prior that was not derived from the committed generator config", () => {
@@ -129,7 +130,7 @@ describe("what it refuses to build", () => {
   });
 
   it("the prior file's hash is the record's (the committed pair agree)", () => {
-    const prior = JSON.parse(readFileSync(join(files.model_dir, "generator-matched.uniform-v1.27c735b6.json"), "utf8"));
+    const prior = JSON.parse(readFileSync(join(files.model_dir, "generator-matched.uniform-v1.a2eddd7d.json"), "utf8"));
     expect(usagePriorHash(prior)).toBe(config.assumed_set.prior_hash);
   });
 });
@@ -281,7 +282,7 @@ describe("determinism", () => {
 describe("damage-aware@v2 as a training opponent", () => {
   it("is played by the composition root's factory and recorded under its own policy id and identity", async () => {
     const dir = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-    const raw = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+    const raw = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
     (raw.generation as Record<string, unknown>).excluded_abilities = [];
     raw.team_dataset = { path: dir, dataset_hash: verifiedDatasetHash(engine, dir, FORMAT) };
     (raw.generation as Record<string, unknown>).games = 1;

@@ -54,8 +54,8 @@ describe("the baseline identity with a belief (ADR-018 erratum E-18.3)", () => {
   it("keeps v1's identity bytes exactly: no belief key, and the pinned hash is the one it gives (it moved with mechanics_config_hash in #1166 and with the adapter format in #1243)", () => {
     const identity = damageAwareIdentity(parts);
     expect("belief_identity_hash" in identity).toBe(false);
-    expect(damageAwareConfigHash(config)).toBe("1df63656d4747a06f3e8b47e18959c1f7763f83ac500d317e3ae0e4a5db9ec14");
-    expect(damageAwareIdentityHash(identity)).toBe("d3329220cd2f33f8f1bcab98bd459771f021dc3b0a86e6bfbaf1784cb1a9cf7a");
+    expect(damageAwareConfigHash(config)).toBe("5381b64630773f975cee7b28723bd4d1e35fdef153624a667b7239c57530f135");
+    expect(damageAwareIdentityHash(identity)).toBe("969017328fb60d4baa7ddd5cff30f9b3b3f682d341e29107e523243e7456ad58");
   });
 
   it("gains belief_identity_hash only for a record that names a belief, and then changes with it", () => {

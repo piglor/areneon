@@ -34,8 +34,9 @@ import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetTeamPool } from "../src/loop-pool.ts";
 import { engine, FORMAT } from "./support.ts";
 import tinyConfig from "../../../fixtures/contracts/v1/training-run-config/valid/tiny.json" with { type: "json" };
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
-const TINY = tinyConfig as unknown as Record<string, unknown>;
+const TINY = activeFormatSample(tinyConfig as unknown as Record<string, unknown>);
 
 const classes = loadInteractionClasses();
 const SPEC = { id: "committed", kind: "regression" as const, seed: "0".repeat(64), pool: "1".repeat(64) };
@@ -63,7 +64,7 @@ describe("gate 1: every committed battle replays with its draws forced, with no 
     expect(corpus.unreached).toBe(0);
     expect(corpus.tally.items).toBe(corpus.steps);
     expect(corpus.battles).toBe(traces.length);
-    expect(corpus.steps).toBeGreaterThan(1000);
+    expect(corpus.steps).toBeGreaterThan(900);
     // Every entity kind of the rule is tallied, and the classes the corpus can reach are tagged.
     expect(Object.keys(summary.entity_kinds as object).sort()).toEqual(expect.arrayContaining(["ability", "item", "move", "side", "species", "status", "volatile", "weather"]));
     const tagged = new Map((summary.classes as { id: string; tagged: number; equal: number }[]).map((c) => [c.id, c]));

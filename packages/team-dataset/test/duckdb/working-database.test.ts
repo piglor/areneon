@@ -56,14 +56,14 @@ describe("buildWorkingDatabase (stand-in tool: the files the SQL script loads)",
     expect(script).toBe(SCRIPT_PRELUDE + readFileSync(SQL_SCRIPT, "utf8"));
     expect(SCRIPT_PRELUDE).toContain("autoinstall_known_extensions = false");
     expect(SCRIPT_PRELUDE).toContain("autoload_known_extensions = false");
-    expect(result).toMatchObject({ teams: 240, sets: 240 * 6 });
-    expect(seen.teams).toHaveLength(240);
+    expect(result).toMatchObject({ teams: 254, sets: 254 * 6 });
+    expect(seen.teams).toHaveLength(254);
     expect(seen.shards).toHaveLength(snapshot.shards.length);
-    expect(seen.labels).toHaveLength(240 * labelSet.labels.length);
+    expect(seen.labels).toHaveLength(254 * labelSet.labels.length);
     expect(seen.sets).toHaveLength(result.sets);
     expect(seen.moves).toHaveLength(result.moves);
     expect(seen.snapshot).toHaveLength(1);
-    expect(seen.snapshot?.[0]).toMatchObject({ snapshot_id: "working-db-test", teams: 240, format_id: manifest.generator.manifest.format_id, parent_snapshot_hash: null });
+    expect(seen.snapshot?.[0]).toMatchObject({ snapshot_id: "working-db-test", teams: 254, format_id: manifest.generator.manifest.format_id, parent_snapshot_hash: null });
     expect(new Set(seen.teams?.map((t) => t.record_hash))).toEqual(new Set(teams.map((t) => recordHash(t.record))));
     const first = teams[0] as (typeof teams)[number];
     const sets = (seen.sets ?? []).filter((s) => s.record_hash === recordHash(first.record));
@@ -193,7 +193,7 @@ describe("the teams command line", () => {
     const runner = scriptRunner(() => undefined);
     const argv = ["duckdb", "--snapshot", snapshotDir, "--out", out, "--dataset", DATASET_DIR, "--shard-rows", "50"];
     expect(await runTeamsCli(argv, { ...c.io, env: { DUCKDB_BIN: fakeBinary }, runner })).toBe(0);
-    expect(JSON.parse(c.lines.out[0] as string)).toMatchObject({ database: out, teams: 240 });
+    expect(JSON.parse(c.lines.out[0] as string)).toMatchObject({ database: out, teams: 254 });
     const again = io();
     expect(await runTeamsCli(argv, { ...again.io, env: { DUCKDB_BIN: fakeBinary }, runner })).toBe(1);
     expect(again.lines.err[0]).toMatch(/^refused:/);
@@ -277,14 +277,14 @@ describe.skipIf(binary === undefined)("the working database with the real DuckDB
 
   it("loads every table, with the schema version in the snapshot table", async () => {
     const result = await build();
-    expect(result.teams).toBe(240);
-    expect(query("SELECT count(*) AS n FROM teams")).toEqual([{ n: 240 }]);
+    expect(result.teams).toBe(254);
+    expect(query("SELECT count(*) AS n FROM teams")).toEqual([{ n: 254 }]);
     expect(query("SELECT count(*) AS n FROM sets")).toEqual([{ n: result.sets }]);
     expect(query("SELECT count(*) AS n FROM moves")).toEqual([{ n: result.moves }]);
-    expect(query("SELECT count(*) AS n FROM labels")).toEqual([{ n: 240 * labelSet.labels.length }]);
-    expect(query("SELECT CAST(sum(rows) AS BIGINT) AS n FROM shards")).toEqual([{ n: 240 }]);
-    expect(query("SELECT duckdb_schema_version AS v, teams, snapshot_id FROM snapshot")).toEqual([{ v: DUCKDB_SCHEMA_VERSION, teams: 240, snapshot_id: "working-db-test" }]);
-    expect(query("SELECT count(DISTINCT paste) AS n FROM teams")).toEqual([{ n: 240 }]);
+    expect(query("SELECT count(*) AS n FROM labels")).toEqual([{ n: 254 * labelSet.labels.length }]);
+    expect(query("SELECT CAST(sum(rows) AS BIGINT) AS n FROM shards")).toEqual([{ n: 254 }]);
+    expect(query("SELECT duckdb_schema_version AS v, teams, snapshot_id FROM snapshot")).toEqual([{ v: DUCKDB_SCHEMA_VERSION, teams: 254, snapshot_id: "working-db-test" }]);
+    expect(query("SELECT count(DISTINCT paste) AS n FROM teams")).toEqual([{ n: 254 }]);
   });
 
   it("is a derived file the guards would refuse", async () => {
@@ -306,7 +306,7 @@ describe.skipIf(binary === undefined)("the working database with the real DuckDB
     const code = await runTeamsCli(["duckdb", "--snapshot", snapshotDir, "--out", out, "--dataset", DATASET_DIR, "--shard-rows", "50", "--duckdb", binary as string], { out: (l) => lines.push(l), err: (l) => lines.push(l) });
     expect(lines).toHaveLength(1);
     expect(code).toBe(0);
-    expect(JSON.parse(lines[0] as string)).toMatchObject({ teams: 240 });
+    expect(JSON.parse(lines[0] as string)).toMatchObject({ teams: 254 });
   });
 
   // Every SQL recipe of the README runs here, against the expectations the engine-read fixtures give.

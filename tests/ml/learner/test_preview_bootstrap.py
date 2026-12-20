@@ -75,12 +75,14 @@ def test_full_weight_returns_are_the_frozen_battle_values() -> None:
     assert torch.allclose(table.advantages.cpu(), normalise(advantages), rtol=0, atol=1e-5)
     # the returns are not the scores: the Battle values differ from 0, 1/2 and 1
     assert any(t not in (0.0, 0.5, 1.0) for t in targets)
-    # the explained variance is of the returns the learner trains on (the bootstrapped ones)
+    # the explained variance is of the returns the learner trains on (the bootstrapped ones).
+    # Three Preview decisions make it ill-conditioned (about -26): the float32 learner and this
+    # float64 recomputation agree to a relative 1e-4, not an absolute 1e-5.
     _, pvalues = learner(config)._score(
         "preview", [s for t in trajs(config) if t.role == "preview" for s in t.steps]
     )
     assert report.roles["preview"].explained_variance == pytest.approx(
-        explained_variance(returns.double().tolist(), pvalues.double().tolist()), abs=1e-5
+        explained_variance(returns.double().tolist(), pvalues.double().tolist()), rel=1e-4
     )
 
 

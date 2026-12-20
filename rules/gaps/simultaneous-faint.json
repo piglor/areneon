@@ -9,7 +9,7 @@
       "kind": "engine",
       "path": "sim/battle.ts",
       "symbols": [
-        "faintMessages",
+        "resolveFaints",
         "checkWin"
       ]
     }

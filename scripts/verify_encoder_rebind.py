@@ -281,15 +281,33 @@ class Spec:
 
 def configs() -> list[Spec]:
     """Every configuration read."""
-    found = [Spec("harness", HARNESS_CONFIG, lambda _rows: gate.jobs())]
+    found = [Spec("harness", HARNESS_CONFIG, lambda _rows: gate.jobs(format_dir=FORMAT_DIR))]
     sets = dict(PORTED_SETS)
     for stem in OPTION_SETS:
         config = config_with(HARNESS_CONFIG, read_options("encoder", sets[stem]))
-        found.append(Spec(stem, config, lambda _rows: with_revival(gate.jobs(option_cases=True))))
+        found.append(
+            Spec(
+                stem,
+                config,
+                lambda _rows: with_revival(gate.jobs(option_cases=True, format_dir=FORMAT_DIR)),
+            )
+        )
     for stem, source in features.FEATURE_SETS:
         config = config_with(HARNESS_CONFIG, read_options("encoder", source))
-        found.append(Spec(stem, config, lambda rows: with_revival(features.jobs(rows()))))
-    found.append(Spec("lineage", LINEAGE_CONFIG, lambda rows: with_revival(features.jobs(rows()))))
+        found.append(
+            Spec(
+                stem,
+                config,
+                lambda rows: with_revival(features.jobs(rows(), format_dir=FORMAT_DIR)),
+            )
+        )
+    found.append(
+        Spec(
+            "lineage",
+            LINEAGE_CONFIG,
+            lambda rows: with_revival(features.jobs(rows(), format_dir=FORMAT_DIR)),
+        )
+    )
     return found
 
 
@@ -493,7 +511,7 @@ def measure(
             encoder = Encoder(
                 new_data, config_with(HARNESS_CONFIG, read_options("encoder", outcome))
             )
-            rows.update(features.synthesized(encoder))
+            rows.update(features.synthesized(encoder, FORMAT_DIR))
         return rows
 
     for spec in (c for c in configs() if names is None or c.name in names):

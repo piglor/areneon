@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { nativeBattleBackend, PLAY_JUDGE, playBackendGame, runShadow } from "../src/index.ts";
 import { classes, ledgerOf } from "./shadow-support.ts";
 import { COMMIT, engine, HAVE_NATIVE, nativeCommand, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 it("has the built module when it is required", () => {
   if (REQUIRED) expect(PYTHON_OK, PYTHON_MESSAGE).toBe(true);
@@ -18,7 +19,7 @@ it("has the built module when it is required", () => {
 });
 
 const run = HAVE_NATIVE ? describe : describe.skip;
-const config = readTrainingRunConfig(JSON.parse(readFileSync(join(fileURLToPath(new URL("../../../fixtures/contracts", import.meta.url)), "v1/training-run-config/valid/tiny.json"), "utf8")) as object);
+const config = readTrainingRunConfig(activeFormatSample(JSON.parse(readFileSync(join(fileURLToPath(new URL("../../../fixtures/contracts", import.meta.url)), "v1/training-run-config/valid/tiny.json"), "utf8"))) as object);
 const first: Actor = (request) => actorRule({ choices: request.legal?.choices ?? [], pending: request.legal?.pending ?? [] });
 
 run("a game hosted by the native engine", () => {

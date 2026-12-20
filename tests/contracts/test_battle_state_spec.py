@@ -28,10 +28,10 @@ from areneon_ml.regulation import ACTIVE_FORMAT
 ROOT = Path(__file__).resolve().parents[2]
 SAMPLES = ROOT / "fixtures/contracts/v1/battle-state-spec"
 FORMAT = ACTIVE_FORMAT
-COMMITTED = ROOT / f"config/engine-state/{FORMAT}/battle-state-spec.v1.27c735b6.json"
+COMMITTED = ROOT / f"config/engine-state/{FORMAT}/battle-state-spec.v1.a2eddd7d.json"
 TABLE = json.loads((ROOT / f"fixtures/showdown/{FORMAT}/engine-data-2.json").read_text())
 # Pinned by the TS test too (`battle-state-spec.test.ts`): a change of the record is a new record.
-HASH = "d598169634bf5de120b136394b254954fda84581522588873cfc71c741b65741"
+HASH = "8f9113bdd953ac4bf96b43d490286d67a11acd2911bc8c74c41360422a67f86c"
 
 
 def load(path: Path) -> Any:
@@ -75,7 +75,10 @@ READER_INVALID = {
 def test_the_committed_record_reads_against_its_table_and_hash() -> None:
     spec = read_battle_state_spec(committed(), TABLE)
     assert battle_state_spec_hash(spec) == HASH
-    assert spec == load(SAMPLES / "valid/v1.json")
+    # the frozen sample is the record of the sample engine (it holds a Gen 2 field the live pin
+    # dropped): it reads on its own
+    sample = read_battle_state_spec(load(SAMPLES / "valid/v1.json"))
+    assert sample["format_id"] != spec["format_id"]
     assert [w["id"] for w in spec["world_items"]] == state_item_ids()
 
 
@@ -98,7 +101,7 @@ def test_the_table_binds_the_vocabulary_sizes() -> None:
         read_battle_state_spec(committed(), {**TABLE, "species": []})
     narrow = committed()
     next(f for f in narrow["fields"] if f["id"] == "roster.base_species")["dtype"] = "int8"
-    with pytest.raises(BattleStateSpecError, match="401 indices do not fit int8"):
+    with pytest.raises(BattleStateSpecError, match="433 indices do not fit int8"):
         read_battle_state_spec(narrow, TABLE)
     table = {**TABLE, "types": []}
     empty = committed()

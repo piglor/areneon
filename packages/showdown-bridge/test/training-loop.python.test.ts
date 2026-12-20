@@ -14,11 +14,17 @@ import { runGenerationCli } from "../src/generation-cli.ts";
 import { GOLDEN_DIR } from "../src/golden.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
 const DATA = join(GOLDEN_DIR, "engine-data.json");
-const TINY = join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json");
+// The tiny sample played for the active format (the sample itself is frozen at the sample engine's format).
+const TINY = ((): string => {
+  const file = join(mkdtempSync(join(tmpdir(), "tiny-active-")), "tiny.json");
+  writeFileSync(file, JSON.stringify(activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")))));
+  return file;
+})();
 
 interface RunSummary {
   resumed_from: number | null;

@@ -152,7 +152,8 @@ fn every_committed_prior_reads_and_writes_back_to_itself() {
         assert_eq!(prior.to_json(), value, "{name}");
         count += 1;
     }
-    assert!(count >= 4, "{count} priors");
+    // Reg M-D ships the two generator-matched priors; no Smogon usage prior exists for it yet.
+    assert!(count >= 2, "{count} priors");
 }
 
 #[test]

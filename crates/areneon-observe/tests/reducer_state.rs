@@ -190,9 +190,10 @@ fn the_rust_reducer_equals_the_reference_on_every_channel() {
 /// The capacities of the reducer state are the sizes of the pinned engine's condition tables (#1592).
 #[test]
 fn the_capacities_cover_the_engine_condition_tables() {
-    let text = std::fs::read_to_string(
-        root().join("ml/areneon_ml/reducer/data/field-conditions.gen9championsvgc2026regmc.json"),
-    )
+    let text = std::fs::read_to_string(root().join(format!(
+        "ml/areneon_ml/reducer/data/field-conditions.{}.json",
+        areneon_observe::active::format_id().unwrap()
+    )))
     .unwrap();
     let table: Value = serde_json::from_str(&text).unwrap();
     assert_eq!(

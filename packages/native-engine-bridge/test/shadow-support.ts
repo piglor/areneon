@@ -3,9 +3,10 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { addItem, type BackendAdmission, buildLedger, freshCorpusId, freshSeed, newTally } from "@areneon/differential";
 import { type BattleStepOutput, type BattleTrace, readBattleTrace, readInteractionClasses, teamEntities } from "@areneon/differential/battle";
+import { PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
 import { REFERENCE_LIMIT, runShadow, type ShadowReport } from "../src/index.ts";
 
-export const PIN = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa";
+export const PIN = PINNED_SHOWDOWN_COMMIT;
 export const BACKEND = { kind: "native-battle", backend_format: 1, backend_commit: "c".repeat(40) };
 export const AUDITS = ["1".repeat(64), "2".repeat(64), "3".repeat(64)];
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));

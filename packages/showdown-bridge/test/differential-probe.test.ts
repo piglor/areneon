@@ -11,10 +11,11 @@ import { mechanicsQueryHash, type ParsedMechanicsQuery, readMechanicsQuery } fro
 import { MECHANICS_ADAPTER_FORMAT } from "../src/mechanics-result.ts";
 import { loadRulesSnapshot } from "../src/rules-load.ts";
 import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const engine = loadEngine();
 const config = withMoveOutcome(loadMechanicsConfig(GOLDEN_FORMAT));
-const sample = (name: string): ParsedMechanicsQuery => readMechanicsQuery(JSON.parse(readFileSync(new URL(`../../../fixtures/contracts/v1/mechanics-query/valid/${name}.json`, import.meta.url), "utf8")));
+const sample = (name: string): ParsedMechanicsQuery => readMechanicsQuery(activeFormatSample(JSON.parse(readFileSync(new URL(`../../../fixtures/contracts/v1/mechanics-query/valid/${name}.json`, import.meta.url), "utf8"))));
 const megaCase = (): ParsedMechanicsQuery => {
   const cases = JSON.parse(readFileSync(new URL(`../../../fixtures/mechanics/${ACTIVE_FORMAT}/damage/cases.json`, import.meta.url), "utf8")) as { cases: { id: string; query: unknown }[] };
   return readMechanicsQuery((cases.cases.find((c) => c.id === "mega") as { query: unknown }).query);

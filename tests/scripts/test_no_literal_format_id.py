@@ -38,11 +38,6 @@ ALLOWED = {
     "packages/showdown-bridge/src/dataset-rebind-samples.ts": REBIND,
     "packages/showdown-bridge/src/feature-set-rebind-samples.ts": REBIND,
     "scripts/verify_encoder_rebind.py": REBIND,
-    "crates/areneon-observe/src/corpus.rs": HASHED_CRATE,
-    "crates/areneon-observe/src/assumed_driver.rs": HASHED_CRATE,
-    "crates/areneon-observe/src/reducer_driver.rs": HASHED_CRATE,
-    "crates/areneon-observe/src/rows_driver.rs": HASHED_CRATE,
-    "crates/areneon-observe-core/src/assumed.rs": HASHED_CRATE,
 }
 
 

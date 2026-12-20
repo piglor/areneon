@@ -17,7 +17,7 @@ import { Proposal } from "../src/proposal.ts";
 import { roleSetsSource } from "../src/role-set-proposal.ts";
 import { drawSeed, engineRng } from "../src/stream.ts";
 import { pickWeighted, UsageSampler, type UsageSource, usageSource } from "../src/usage-proposal.ts";
-import { ASSIGNMENT_KEY, engine, format, FORMAT, KEY, light, small, table, vocabulary } from "./support.ts";
+import { ASSIGNMENT_KEY, engine, format, FORMAT, KEY, light, small, table, vocabulary } from "./support-mc.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const committed = usageSource(vocabulary, JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "usage", "2026-09-1630.27c735b6.json"), "utf8")));

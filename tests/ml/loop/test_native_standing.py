@@ -14,6 +14,7 @@ from areneon_ml.loop.backend_ledger import load_backend_ledger
 from areneon_ml.loop.driver import LoopError
 from areneon_ml.loop.native_run import HISTORY
 from areneon_ml.loop.routed_id import routed_policy_id_of
+from areneon_ml.regulation import active_format_sample
 
 from tests.ml.loop.test_backend_ledger import LEARNED, PIN, SAMPLES, config, ledger, write
 
@@ -24,7 +25,13 @@ def files(tmp_path: Path, *, declared: bool = True, pin: str | None = PIN) -> li
     if declared:
         path.write_text(json.dumps(config(led, arm=False).raw))
     else:
-        path.write_text((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+        path.write_text(
+            json.dumps(
+                active_format_sample(
+                    json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
+                )
+            )
+        )
     data = tmp_path / "engine-data.json"
     data.write_text(json.dumps({} if pin is None else {"showdown_commit": pin}))
     return [

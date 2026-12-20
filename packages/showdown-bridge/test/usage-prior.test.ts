@@ -5,14 +5,14 @@ import { describe, expect, it } from "vitest";
 import { BeliefConfigError, beliefConfigHash, readBeliefConfig, readTeamVocabulary, readUsagePrior, teamVocabularyHash, UsagePriorError, usagePriorHash } from "../src/index.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { exportEngineData } from "../src/engine-data.ts";
-import { loadEngine } from "../src/engine.ts";
-import { GOLDEN_FORMAT } from "../src/golden.ts";
+import { loadSampleEngine } from "../src/sample-engine.ts";
+import { SAMPLE_FORMAT } from "../src/sample-inputs.ts";
 import { sha256Hex } from "../src/rules.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
 
 // The corpus's slim vocabulary (two species, two items, three natures) is what the samples were built against.
 const committed = (file: string): any => JSON.parse(readFileSync(join(SAMPLES_DIR, file), "utf8"));
-const full = exportEngineData(loadEngine(), GOLDEN_FORMAT);
+const full = exportEngineData(loadSampleEngine(), SAMPLE_FORMAT);
 const slim = () => {
   const vocabulary = committed("v1/team-vocabulary/valid/golden.json");
   return readTeamVocabulary(vocabulary, {
@@ -159,6 +159,20 @@ describe("readBeliefConfig (ADR-025 section 5)", () => {
     const value = committed(`v1/belief-config/reader-invalid/${name}.json`);
     expect(() => readBeliefConfig(value, vocabulary)).toThrow(BeliefConfigError);
     expect(() => readBeliefConfig(value, vocabulary)).toThrow(message);
+  });
+
+  it("reads an own_declined list of the vocabulary and refuses an unknown or unsorted id in it", () => {
+    const base = committed("v1/belief-config/valid/damage-evidence.json") as { damage_evidence: { unmodelled: Record<string, unknown> } };
+    const withOwn = (abilities: string[], items: string[]) => {
+      const copy = structuredClone(base);
+      copy.damage_evidence.unmodelled.own_declined = { abilities, items };
+      return copy;
+    };
+    const ability = vocabulary.roster.flatMap((r) => r.abilities).sort()[0] as string;
+    const item = [...vocabulary.items].sort()[0] as string;
+    expect(readBeliefConfig(withOwn([ability], [item]), vocabulary).damage_evidence?.unmodelled.own_declined).toEqual({ abilities: [ability], items: [item] });
+    expect(() => readBeliefConfig(withOwn([ability, ability], []), vocabulary)).toThrow(/own_declined.abilities: .* repeated or out of order/);
+    expect(() => readBeliefConfig(withOwn([], ["aaaaaaaaa"]), vocabulary)).toThrow(/item aaaaaaaaa is not in the team vocabulary/);
   });
 
   it("refuses every schema-invalid sample", () => {

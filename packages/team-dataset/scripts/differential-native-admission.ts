@@ -147,7 +147,7 @@ if (mode === "regression") {
   const noteDifferences: Record<string, number> = {};
   for (let first = 0; first < items.length; first += 256) addBatch(tally, compareNoted(h.level, recorded, h.native as Backend<ParsedMechanicsQuery, MechanicsResult>, items.slice(first, first + 256), first, noteDifferences));
   const regressions = [...regressionRuns(h, undefined, featureSets), ...sweeps(h, Number(flag("speed", "20000")), Number(flag("seed", "20261125")))];
-  for (const run of regressions) if (run.tally.differences.length > 0) throw new Error(`${run.tally.spec.id}: ${run.tally.differences.length} differences; fix the layer and add a regression test`);
+  for (const run of regressions) if (run.tally.differences.length > 0) throw new Error(`${run.tally.spec.id}: ${run.tally.differences.length} differences; fix the layer and add a regression test: ${JSON.stringify(run.tally.differences.slice(0, 5))}`);
   const ledger = nativeLedger(h, [{ tally, queries: {}, answered: {}, abstained: new Map(), battles, note_differences: noteDifferences }, ...regressions]);
   writeFileSync(flag("out"), admissionLines(ledger));
   const admitted = ledger.entities.filter((e) => e.admitted);

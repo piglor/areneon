@@ -23,8 +23,9 @@ const setup = { engine, vocabulary, config, mechanics, snapshot };
 describe("the damage-aware regression record", () => {
   it("is what the actor records now: every game of the committed record replays to the committed bytes", async () => {
     const committed = JSON.parse(readFileSync(FIXTURE, "utf8")) as RegressionRecord;
-    // the script's own defaults (--per-corpus 12): all the games, not only the first of each corpus
-    const fresh = await recordRegression({ ...setup, perCorpus: 12, maxTurns: committed.max_turns });
+    // the committed record's recipe (--per-corpus 34 --max-turns 12): 34 games reach the random corpus's one Focus Punch holder, whose
+    // speed order the probe cannot queue is the record's only `limit` answer; all the games, not only the first of each corpus
+    const fresh = await recordRegression({ ...setup, perCorpus: 34, maxTurns: committed.max_turns });
     expect(fresh.engine_commit).toBe(committed.engine_commit);
     expect(fresh.decisions).toBe(committed.decisions);
     expect(fresh.games).toHaveLength(committed.games.length);
@@ -42,10 +43,14 @@ describe("the damage-aware regression record", () => {
     let offered = 0;
     for (const decision of committed.games.flatMap((game) => game.decisions)) {
       if (!decision.scored) continue;
-      for (const move of (decision.active ?? []).flat()) {
-        if (move.target !== "randomNormal" || !move.damaging) continue;
-        offered += 1;
-        expect(decision.asks.some((ask) => ask.key.startsWith("d:o") && ask.key.endsWith(`:${move.id}`))).toBe(true);
+      for (const [slot, moves] of (decision.active ?? []).entries()) {
+        for (const [index, move] of moves.entries()) {
+          if (move.target !== "randomNormal" || !move.damaging) continue;
+          // a move no legal choice plays (disabled by Taunt, Encore or a lock) is not scored
+          if (!decision.choices.some((choice) => (choice.split(", ")[slot] ?? "").startsWith(`move ${index + 1}`))) continue;
+          offered += 1;
+          expect(decision.asks.some((ask) => ask.key.startsWith("d:o") && ask.key.endsWith(`:${move.id}`))).toBe(true);
+        }
       }
     }
     expect(offered).toBeGreaterThan(0);
