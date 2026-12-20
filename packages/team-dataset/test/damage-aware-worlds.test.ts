@@ -1,7 +1,7 @@
 // The composition root of damage-aware@v2 (ADR-025 section 6) with the real opponent model, the pinned
 // validator and the committed prior: the port, its refusals, the baseline on real belief worlds
 // (hidden-information invariance with a negative control, determinism) and v2 as a training opponent.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -115,6 +115,19 @@ describe("what it refuses to build", () => {
     expect(() => createBeliefWorlds(context, prior)).toThrow("not the one the record names");
     const belief = copy("belief", (dir) => edit(dir, "belief.v1.json", (v) => (v.max_legality_redraws = 33)));
     expect(() => createBeliefWorlds(context, belief)).toThrow("belief config is not the one the record names");
+  });
+
+  it("a prior hash no committed file has, and a record that names something that is not a generator-matched prior", () => {
+    const zero = { ...config, assumed_set: { ...config.assumed_set, prior_hash: "0".repeat(64) } };
+    expect(() => createBeliefWorlds({ ...context, config: zero }, files)).toThrow("not the one the record names");
+    const dir = join(scratch, "rolesets");
+    mkdirSync(dir);
+    cpSync(files.model_dir, dir, { recursive: true });
+    const fill = join(dir, "role-sets.fill-uniform-v1.a2eddd7d.json");
+    const bytes = JSON.parse(readFileSync(fill, "utf8")) as unknown;
+    renameSync(fill, join(dir, "generator-matched.rolesets.json"));
+    const named = { ...config, assumed_set: { ...config.assumed_set, prior_hash: usagePriorHash(bytes as never) } };
+    expect(() => createBeliefWorlds({ ...context, config: named }, { ...files, model_dir: dir })).toThrow("not derived from the committed generator config");
   });
 
   it("a prior for another format than the record's: never used silently (review finding N10)", () => {

@@ -18,11 +18,9 @@ import {
   type BeliefWorldsFactory,
   type BeliefWorldsPort,
   beliefConfigHash,
-  ClosedSheetPriorError,
   evidenceCheckFormats,
   fileNamedByHash,
   createSetLegality,
-  generatorConfigHash,
   readBeliefConfig,
   readEngineData,
   readTeamGeneratorConfig,
@@ -60,9 +58,8 @@ const json = (file: string): unknown => JSON.parse(readFileSync(file, "utf8")) a
 function namedFile(dir: string, prefix: string, hash: string, rule: string): string {
   try {
     return fileNamedByHash(dir, prefix, hash);
-  } catch (error) {
-    if (error instanceof ClosedSheetPriorError) throw new BeliefWorldsError(rule);
-    throw error;
+  } catch {
+    throw new BeliefWorldsError(rule);
   }
 }
 
@@ -73,13 +70,11 @@ export function createBeliefWorlds(context: BeliefWorldsContext, files: BeliefWo
   const prior = readUsagePrior(json(namedFile(files.model_dir, "generator-matched.", record.prior_hash, "the committed usage prior is not the one the record names")), vocabulary);
   if (prior.format_id !== config.format_id) throw new BeliefWorldsError("the usage prior is for another format than the record's: it is never used silently");
   const prior_hash = usagePriorHash(prior);
-  if (prior_hash !== record.prior_hash) throw new BeliefWorldsError("the committed usage prior is not the one the record names");
   const beliefConfig = readBeliefConfig(json(join(files.model_dir, "belief.v1.json")), vocabulary);
   const belief_config_hash = beliefConfigHash(beliefConfig);
   if (belief_config_hash !== record.belief_config_hash) throw new BeliefWorldsError("the committed belief config is not the one the record names");
-  if (prior.source.kind !== "generator-matched") throw new BeliefWorldsError("the usage prior was not derived from the committed generator config");
-  const generator = readTeamGeneratorConfig(json(namedFile(files.generators_dir, "generator.", prior.source.generator_config_hash, "the usage prior was not derived from the committed generator config")), readEngineData(json(files.engine_data_file)));
-  if (prior.source.generator_config_hash !== generatorConfigHash(generator)) throw new BeliefWorldsError("the usage prior was not derived from the committed generator config");
+  const derivedFrom = prior.source.kind === "generator-matched" ? prior.source.generator_config_hash : "";
+  const generator = readTeamGeneratorConfig(json(namedFile(files.generators_dir, "generator.", derivedFrom, "the usage prior was not derived from the committed generator config")), readEngineData(json(files.engine_data_file)));
   const vocabulary_hash = teamVocabularyHash(vocabulary);
   const view = { ...vocabulary, vocabulary_hash };
   const sampler = createSampler({ legality: createSetLegality({ engine, vocabulary }), spreads: generatorSpreadSampler(vocabulary, generator) });
