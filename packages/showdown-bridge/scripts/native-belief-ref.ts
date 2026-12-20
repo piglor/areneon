@@ -1,0 +1,159 @@
+// The reference of the native closed-regime belief (the loop crate, src/belief/{slot,solve}.rs): the TypeScript `belief` of
+// `@areneon/opponent-model` over the committed usage prior and team vocabulary with seeded opponent previews and evidence,
+// as the Rust test reads it. Each case holds the per-slot evidence (what `slotEvidence` reads of the reader's Pokemon), the
+// config's floor and hiding abilities, and either the marginals of every slot as exact `num/den` text, a refusal code, or
+// the mark of a disguise mixture (which the native belief refuses until it is ported).
+//
+// Usage: node packages/showdown-bridge/scripts/native-belief-ref.ts [--check]
+//   writes fixtures/native-loop/belief-cases.json, or with --check fails when the committed file is not what this run gives.
+import { createHash } from "node:crypto";
+import { readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+import type { PublicMon, PublicSide } from "@areneon/public-state";
+import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
+import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
+import { BeliefError } from "../../opponent-model/src/error.ts";
+import { belief } from "../../opponent-model/src/belief.ts";
+import { slotEvidence } from "../../opponent-model/src/evidence.ts";
+import type { Ratio } from "../../opponent-model/src/ratio.ts";
+import type { Marginal } from "../../opponent-model/src/types.ts";
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+const OUT = join(root, "fixtures/native-loop/belief-cases.json");
+const active = JSON.parse(readFileSync(join(root, "config/regulation/active.json"), "utf8")) as { format_id: string };
+const FORMAT = active.format_id;
+const vocabularyFile = JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.json"), "utf8")) as TeamVocabulary;
+const vocabularyHash = (JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.summary.json"), "utf8")) as { vocabulary_hash: string }).vocabulary_hash;
+const vocabulary = { ...vocabularyFile, vocabulary_hash: vocabularyHash };
+const PRIOR_NAME = "generator-matched.uniform-v1.a2eddd7d.json";
+export const PRIOR = PRIOR_NAME;
+const prior = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, PRIOR_NAME), "utf8")) as UsagePrior;
+
+let state = 0x5eed1234abcdef01n;
+const next = (): number => {
+  state = (state * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n);
+  return Number(state >> 33n);
+};
+const below = (n: number): number => next() % n;
+const chance = (percent: number): boolean => below(100) < percent;
+const pick = <T>(list: readonly T[]): T => list[below(list.length)] as T;
+const show = (r: Ratio): string => `${r.num}/${r.den}`;
+const list = <T extends string | null>(m: readonly Marginal<T>[]): [T, string][] => m.map((x) => [x.id, show(x.p)]);
+
+const roster = new Map(vocabulary.roster.map((r) => [r.id, r]));
+const usable = prior.species.filter((s) => roster.has(s.id) && s.formes.every((f) => roster.has(f.id)));
+const HIDING = ["illusion"];
+
+interface Evidence {
+  base_species: string;
+  species: string | null;
+  evidence: ReturnType<typeof slotEvidence>;
+}
+
+function mon(entry: Evidence): PublicMon {
+  const e = entry.evidence;
+  return {
+    own: false,
+    name: null,
+    base_species: entry.base_species,
+    species: entry.species,
+    temp_species: null,
+    level: 50,
+    gender: null,
+    shiny: false,
+    hp_num: 100,
+    hp_den: 100,
+    status: null,
+    fainted: false,
+    brought: e.settled ? true : null,
+    active_slot: null,
+    boosts: {},
+    volatiles: e.transformed ? ["transform"] : [],
+    moves_revealed: [...e.moves],
+    item: e.item,
+    item_known: e.item !== null,
+    item_lost: false,
+    item_received: false,
+    ability: e.ability,
+    ability_received: false,
+    ability_suppressed: false,
+    mega: e.mega,
+    mega_stone: e.megaStone,
+    can_mega_evo: false,
+    phantom: false,
+  } as unknown as PublicMon;
+}
+
+function sample(): Evidence[] {
+  const chosen = new Set<number>();
+  const forced = usable.findIndex((s) => hidesOf(s));
+  if (forced >= 0 && chance(25)) chosen.add(forced);
+  while (chosen.size < 6) chosen.add(below(usable.length));
+  let settledLeft = below(5);
+  return [...chosen].map((at): Evidence => {
+    const species = usable[at] as (typeof usable)[number];
+    const settled = settledLeft > 0 && chance(55);
+    if (!settled) {
+      return { base_species: species.id, species: species.id, evidence: { name: null, shown: species.id, level: 50, gender: null, settled: false, item: null, ability: null, moves: [], transformed: false, mega: false, megaStone: null } };
+    }
+    settledLeft -= 1;
+    const forme = pick(species.formes);
+    const entry = roster.get(forme.id) as NonNullable<ReturnType<typeof roster.get>>;
+    const isMega = entry.required_item !== undefined && forme.id !== species.id;
+    const mega = isMega && chance(60);
+    const shown = mega || !isMega ? forme.id : species.id;
+    const pool = entry.moves;
+    const moves = [...new Set(Array.from({ length: below(4) }, () => pick(pool)))];
+    if (chance(8)) moves.push("struggle");
+    const item = chance(30) ? (chance(60) && forme.items.entries.length > 0 ? pick(forme.items.entries).id : pick(vocabulary.items)) : null;
+    const ability = chance(35) ? (chance(85) ? pick(entry.abilities) : pick(roster.get(species.id)?.abilities ?? entry.abilities)) : null;
+    return {
+      base_species: species.id,
+      species: shown,
+      evidence: { name: null, shown, level: 50, gender: null, settled: true, item, ability, moves, transformed: false, mega, megaStone: mega ? (chance(20) ? pick(vocabulary.items) : (entry.required_item ?? null)) : null },
+    };
+  });
+}
+
+const hidesOf = (species: (typeof usable)[number]): boolean => [species.id, ...species.formes.map((f) => f.id)].some((id) => roster.get(id)?.abilities.some((a) => HIDING.includes(a)));
+
+export function build(): unknown {
+  const cases = Array.from({ length: 80 }, () => {
+    const mons = sample();
+    const floor = pick([0, 0, 10]);
+    const hiding = chance(50) ? HIDING : [];
+    const config = { schema_version: 1, identity_hiding_abilities: hiding, max_legality_redraws: 32, max_disguise_assignments: 64, ...(floor === 0 ? {} : { support_floor_ppm: floor }) };
+    const publicMons = mons.map(mon);
+    const evidence = publicMons.map((m) => slotEvidence(m));
+    const hides = mons.map((m) => (hiding.length > 0 ? hidesOf(prior.species.find((s) => s.id === m.base_species) as (typeof usable)[number]) : false));
+    const mixed = hides.some((h, i) => h && !(evidence[i] as { settled: boolean }).settled) && evidence.some((e) => e.settled);
+    const head = { floor, hiding, species: mons.map((m) => ({ base_species: m.base_species, species: m.species })), evidence };
+    if (mixed) return { ...head, mixture: true };
+    try {
+      const result = belief({ prior, vocabulary, config: config as never, opponent: { roster: publicMons } as unknown as PublicSide, flags: [] });
+      return {
+        ...head,
+        slots: result.slots.map((s) => {
+          // The whole slot as one array (a fixed order), digested: the marginals' exact ratios are long.
+          const whole = [s.species, s.settled, show(s.p_brought), s.formes.map((f) => [f.id, f.mega, show(f.p)]), list(s.abilities), list(s.items), list(s.moves), list(s.spreads)];
+          return { species: s.species, settled: s.settled, p_brought: show(s.p_brought), items: list(s.items).slice(0, 3).map(([id]) => id), sha256: createHash("sha256").update(JSON.stringify(whole)).digest("hex") };
+        }),
+      };
+    } catch (e) {
+      if (!(e instanceof BeliefError)) throw e;
+      return { ...head, error: e.code };
+    }
+  });
+  return { prior: PRIOR_NAME, cases };
+}
+
+const text = `${JSON.stringify(build())}\n`;
+if (process.argv.includes("--check")) {
+  if (readFileSync(OUT, "utf8") !== text) {
+    process.stderr.write("fixtures/native-loop/belief-cases.json is not what the belief gives: regenerate it\n");
+    process.exit(1);
+  }
+} else {
+  writeFileSync(OUT, text);
+}

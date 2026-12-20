@@ -1,0 +1,297 @@
+//! The native closed-regime belief against the TypeScript one over seeded previews and evidence.
+//!
+//! `fixtures/native-loop/belief-cases.json` (made by `packages/showdown-bridge/scripts/native-belief-ref.ts`) holds, per
+//! case, the per-slot evidence and what `belief` of `@areneon/opponent-model` gave: a digest of each slot's marginals (exact
+//! ratios), a refusal code, or the mark of a disguise mixture. The Rust belief must give the same digests and codes.
+#![allow(
+    clippy::pedantic,
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
+
+use std::path::PathBuf;
+
+use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+use areneon_loop::belief::slot::{BeliefError, SlotEvidence};
+use areneon_loop::belief::solve::{Marginal, OpponentMon, Outcome, SlotBelief, Unserved, belief};
+use areneon_loop::belief::vocab::BeliefVocabulary;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn read(path: &PathBuf) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+fn text(value: &Value) -> Option<String> {
+    value.as_str().map(str::to_owned)
+}
+
+fn evidence(value: &Value) -> SlotEvidence {
+    SlotEvidence {
+        shown: text(&value["shown"]),
+        settled: value["settled"].as_bool().unwrap(),
+        item: text(&value["item"]),
+        ability: text(&value["ability"]),
+        moves: value["moves"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| m.as_str().unwrap().to_owned())
+            .collect(),
+        transformed: value["transformed"].as_bool().unwrap(),
+        mega: value["mega"].as_bool().unwrap(),
+        mega_stone: text(&value["megaStone"]),
+    }
+}
+
+fn marginal<T: Clone>(m: &Marginal<T>, id: impl Fn(&T) -> Value) -> Value {
+    Value::Array(
+        m.iter()
+            .map(|(k, p)| json!([id(k), p.to_string()]))
+            .collect(),
+    )
+}
+
+fn digest(slot: &SlotBelief) -> String {
+    let whole = json!([
+        slot.species,
+        slot.settled,
+        slot.p_brought.to_string(),
+        slot.formes
+            .iter()
+            .map(|(id, mega, p)| json!([id, mega, p.to_string()]))
+            .collect::<Vec<_>>(),
+        marginal(&slot.abilities, |k| json!(k)),
+        marginal(&slot.items, |k| json!(k)),
+        marginal(&slot.moves, |k| json!(k)),
+        marginal(&slot.spreads, |k| json!(k)),
+    ]);
+    Sha256::digest(serde_json::to_string(&whole).unwrap().as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[test]
+fn the_belief_is_the_bridges_on_every_case() {
+    let root = root();
+    let active = read(&root.join("config/regulation/active.json"));
+    let format = active["format_id"].as_str().unwrap();
+    let reference = read(&root.join("fixtures/native-loop/belief-cases.json"));
+    let vocabulary_hash = read(
+        &root
+            .join("fixtures/showdown")
+            .join(format)
+            .join("team-vocabulary.summary.json"),
+    )["vocabulary_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let vocabulary = BeliefVocabulary::read(&read(
+        &root
+            .join("fixtures/showdown")
+            .join(format)
+            .join("team-vocabulary.json"),
+    ))
+    .unwrap();
+    // The hash is computed from the record, and is the one the engine export names.
+    assert_eq!(vocabulary.vocabulary_hash, vocabulary_hash);
+    let prior = UsagePrior::read(&read(
+        &root
+            .join("config/opponent-model")
+            .join(format)
+            .join(reference["prior"].as_str().unwrap()),
+    ))
+    .unwrap();
+    let (mut ok, mut refused, mut mixed) = (0, 0, 0);
+    for (at, case) in reference["cases"].as_array().unwrap().iter().enumerate() {
+        let floor = case["floor"].as_i64().unwrap();
+        let config = BeliefConfig {
+            identity_hiding_abilities: case["hiding"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|a| a.as_str().unwrap().to_owned())
+                .collect(),
+            max_legality_redraws: 32,
+            max_disguise_assignments: 64,
+            support_floor_ppm: (floor != 0).then_some(floor),
+        };
+        let mons: Vec<OpponentMon> = case["species"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(case["evidence"].as_array().unwrap())
+            .map(|(s, e)| OpponentMon {
+                base_species: s["base_species"].as_str().unwrap().to_owned(),
+                species: text(&s["species"]),
+                phantom: false,
+                evidence: evidence(e),
+            })
+            .collect();
+        let got = belief(&prior, &vocabulary, &config, &mons);
+        if case.get("mixture").is_some() {
+            assert_eq!(
+                got.unwrap(),
+                Outcome::Unserved(Unserved::Mixture),
+                "case {at}"
+            );
+            mixed += 1;
+        } else if let Some(code) = case.get("error") {
+            assert_eq!(got.unwrap_err().code(), code.as_str().unwrap(), "case {at}");
+            refused += 1;
+        } else {
+            let Outcome::Slots(slots) = got.unwrap_or_else(|e| panic!("case {at}: {}", e.code()))
+            else {
+                panic!("case {at} is unserved");
+            };
+            let want = case["slots"].as_array().unwrap();
+            assert_eq!(slots.len(), want.len(), "case {at}");
+            for (i, (slot, w)) in slots.iter().zip(want).enumerate() {
+                assert_eq!(slot.species, w["species"].as_str().unwrap());
+                assert_eq!(slot.settled, w["settled"].as_bool().unwrap());
+                assert_eq!(slot.p_brought.to_string(), w["p_brought"].as_str().unwrap());
+                assert_eq!(
+                    digest(slot),
+                    w["sha256"].as_str().unwrap(),
+                    "case {at} slot {i}"
+                );
+            }
+            ok += 1;
+        }
+    }
+    assert!(
+        ok >= 50 && refused >= 1 && mixed >= 1,
+        "{ok} {refused} {mixed}"
+    );
+}
+
+#[test]
+fn a_belief_refuses_what_it_should_without_evidence_of_a_world() {
+    let root = root();
+    let active = read(&root.join("config/regulation/active.json"));
+    let format = active["format_id"].as_str().unwrap();
+    let reference = read(&root.join("fixtures/native-loop/belief-cases.json"));
+    let hash = read(
+        &root
+            .join("fixtures/showdown")
+            .join(format)
+            .join("team-vocabulary.summary.json"),
+    )["vocabulary_hash"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut vocabulary = BeliefVocabulary::read(&read(
+        &root
+            .join("fixtures/showdown")
+            .join(format)
+            .join("team-vocabulary.json"),
+    ))
+    .unwrap();
+    let prior = UsagePrior::read(&read(
+        &root
+            .join("config/opponent-model")
+            .join(format)
+            .join(reference["prior"].as_str().unwrap()),
+    ))
+    .unwrap();
+    let config = BeliefConfig {
+        identity_hiding_abilities: vec![],
+        max_legality_redraws: 32,
+        max_disguise_assignments: 64,
+        support_floor_ppm: None,
+    };
+    // The first case the reference serves (neither refused nor a mixture): the refusals below start from it.
+    let case = reference["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c.get("error").is_none() && c.get("mixture").is_none())
+        .unwrap();
+    let mons: Vec<OpponentMon> = case["species"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(case["evidence"].as_array().unwrap())
+        .map(|(s, e)| OpponentMon {
+            base_species: s["base_species"].as_str().unwrap().to_owned(),
+            species: text(&s["species"]),
+            phantom: false,
+            evidence: evidence(e),
+        })
+        .collect();
+    let mut phantom = mons.clone();
+    phantom[0].phantom = true;
+    assert_eq!(
+        belief(&prior, &vocabulary, &config, &phantom).unwrap_err(),
+        BeliefError::ReaderFlagged
+    );
+    assert_eq!(
+        belief(&prior, &vocabulary, &config, &mons[..5]).unwrap_err(),
+        BeliefError::TeamSize
+    );
+    let mut unknown = mons.clone();
+    unknown[0].base_species = "notaspecies".to_owned();
+    unknown[0].species = None;
+    assert_eq!(
+        belief(&prior, &vocabulary, &config, &unknown).unwrap_err(),
+        BeliefError::SpeciesNotInPrior
+    );
+    let mut crowd = mons.clone();
+    for m in &mut crowd[..5] {
+        m.evidence.settled = true;
+    }
+    assert_eq!(
+        belief(&prior, &vocabulary, &config, &crowd).unwrap_err(),
+        BeliefError::BroughtExceedsPicked
+    );
+    vocabulary.vocabulary_hash = "0".repeat(64);
+    assert_eq!(
+        belief(&prior, &vocabulary, &config, &mons).unwrap_err(),
+        BeliefError::FormatMismatch
+    );
+    vocabulary.vocabulary_hash = hash;
+    vocabulary.natures = None;
+    vocabulary.item_clause = Some(2);
+    assert_eq!(
+        belief(&prior, &vocabulary, &config, &mons).unwrap_err(),
+        BeliefError::ItemClauseUnsupported
+    );
+}
+
+/// The belief's input has no field for a sheet, a reader flag or a trapping flag: these are what the caller refuses before
+/// calling it (see the documentation of `belief`). A new field breaks this test and must be argued for.
+#[test]
+fn the_belief_input_carries_no_sheet_flag_or_trapping_field() {
+    let mon = OpponentMon {
+        base_species: String::new(),
+        species: None,
+        phantom: false,
+        evidence: SlotEvidence::default(),
+    };
+    let OpponentMon {
+        base_species: _,
+        species: _,
+        phantom: _,
+        evidence,
+    } = mon;
+    let SlotEvidence {
+        shown: _,
+        settled: _,
+        item: _,
+        ability: _,
+        moves: _,
+        transformed: _,
+        mega: _,
+        mega_stone: _,
+    } = evidence;
+}
