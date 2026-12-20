@@ -23,7 +23,7 @@ from typing import Any
 import pytest
 import yaml  # type: ignore[import-untyped]
 
-from scripts import check_cuda_separation, ci_scope, native_sweep_scope
+from scripts import check_cuda_separation, ci_scope, native_sweep_scope, rust_cover
 
 ROOT = ci_scope.ROOT
 CI = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())
@@ -75,6 +75,16 @@ def test_every_job_is_always_on_or_gated_by_a_declared_flag() -> None:
         assert "scope" in _needs(JOBS[job]), job
     for job, flag in SWEEPS.items():
         assert JOBS[job]["if"] == f"needs.sweep-scope.outputs.{flag} == 'true'"
+
+
+def test_the_rust_matrix_has_one_cover_row_per_coverage_shard() -> None:
+    rows = JOBS["rust-test"]["strategy"]["matrix"]["include"]
+    cover = [row for row in rows if row["cover"]]
+    assert sorted(row["shard"] for row in cover) == list(range(1, rust_cover.SHARDS + 1))
+    # The TypeScript reference of the row gate is made where the row gate runs: the last shard.
+    assert [row["shard"] for row in cover if row["ref"]] == [rust_cover.SHARDS]
+    assert [row for row in rows if not row["cover"] and row["ref"]] == []
+    assert len({row["name"] for row in rows}) == len(rows)
 
 
 def _needs(job: dict[str, Any]) -> list[str]:
