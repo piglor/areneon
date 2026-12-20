@@ -24,9 +24,10 @@ whose width follows the generation's decision count) runs eagerly instead of cos
 that is never replayed. A scoring replay returns copies of its static outputs, read before
 anything else replays.
 
-The first capture that fails (an operation the capture cannot hold) turns the graphs off for the
-learner; that step and every later one run eagerly. A capture that runs out of device memory also
-drops every captured step and frees the pool, so the eager steps get that memory back. A learner
+The first capture that fails (an operation the capture cannot hold) stops the learner capturing:
+that step, and every later one of a signature not captured before, runs eagerly. A capture that
+runs out of device memory also drops every captured graph and frees the pool, so every later step
+runs eagerly and gets that memory back. A learner
 holds at most ``GRAPH_LIMIT`` step signatures and ``SCORE_GRAPH_LIMIT`` scoring ones; a step or
 pass of a new signature past its limit runs eagerly.
 """
