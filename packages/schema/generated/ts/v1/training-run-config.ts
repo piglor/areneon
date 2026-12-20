@@ -705,6 +705,10 @@ export interface TrainingRunConfig {
      * Intra-op threads of the learner on cpu.
      */
     threads: number;
+    /**
+     * Optional (a minor change within v1): true replays the learner's micro-batch steps and no-gradient scoring passes as CUDA graphs, bit-identical to the eager path. It needs device cuda and is refused with a population (the population learner runs on the host). Absent: eager.
+     */
+    cuda_graphs?: true;
   };
   /**
    * Optional (a minor change within v1; ADR-031 erratum E31.1): true when the run is declared an experiment arm. A provisional-tier native backend with routing_format 2 needs it, and at that tier the first shadow difference ends native play for the arm. Absent otherwise.
