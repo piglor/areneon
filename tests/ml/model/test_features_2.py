@@ -691,16 +691,16 @@ def test_the_first_set_keeps_its_version_and_checkpoint_ids() -> None:
     )
     assert (
         encoder_version(game(), one)
-        == "enc1:bfb233e052d3f06c55ee7c5c827df22731d4a62960b4a9af8ee0e384814db83f"
+        == "enc1:bfc05bf44406715b32f37dfd12b7c65fac763502437ecb7a49f1e4695fc04ea5"
     )
     model = replace(TINY_MODEL, encoder=one)
     assert (
         checkpoint_id(checkpoint_bytes(init_network("battle", game(), model, 1), game()))
-        == "af108e16282415165c5f37de5fc581e994b02367088262f53b57a45464344ff7"
+        == "ec0eb65f2b3b563b54152745c494de0b5c2d263c749124b78e837ccebc39ca9c"
     )
     assert (
         checkpoint_id(checkpoint_bytes(init_network("preview", game(), model, 1), game()))
-        == "69dadde52ef8baa621f2293beb84dd57cff1eae3d257ea0898a502a0880d0689"
+        == "9c164372c02080bf9e3475fa12ada846360fe848f61f7f99035bc14dd1bb41fe"
     )
 
 

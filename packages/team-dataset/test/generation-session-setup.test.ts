@@ -14,6 +14,7 @@ import { trainingTeamPool } from "../../showdown-bridge/src/league-generation.ts
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { engine } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const FAKE = fileURLToPath(new URL("../../showdown-bridge/test/fake-policy-worker.ts", import.meta.url));
 const DATA = join(GOLDEN_DIR, "engine-data.json");
@@ -27,7 +28,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 describe("play-generation --session with a sheet source", () => {
   it("builds the setups again for generation 2, and leaves the shared team pool as it was after three generations", async () => {
     const hash = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, ACTIVE_FORMAT).manifest }).features_hash;
-    const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown>; seeds: Record<string, unknown>; model: { encoder: { options?: unknown } } };
+    const raw = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown>; seeds: Record<string, unknown>; model: { encoder: { options?: unknown } } };
     raw.seeds.run_key = "session-setup";
     raw.generation.games = 2;
     raw.generation.baseline_games = [];

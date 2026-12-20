@@ -87,7 +87,7 @@ const movesOnly = (team: PokemonSet[]): PokemonSet[] => mutated(team).map((set, 
 
 // What p2 holds unrevealed differs in each pair: `mutated` (nature, Stat Points, rotated items, moves 2 to 4), `movesOnly`, and
 // either with every ability changed to the species' other one where it has two. The `reveal` pairs keep abilities and items as
-// brought, so a reveal of an ability (Pressure, Intimidate) or an item (Shuca Berry) is the same in both battles and the
+// brought, so a reveal of an ability (Mold Breaker) or an item (Leftovers) is the same in both battles and the
 // channels stay equal after it.
 const PAIRS: { id: string; variant: (team: PokemonSet[]) => PokemonSet[] }[] = [
   { id: "b06", variant: mutated },
@@ -98,9 +98,9 @@ const PAIRS: { id: string; variant: (team: PokemonSet[]) => PokemonSet[] }[] = [
   { id: "b03", variant: (team) => otherAbilities(movesOnly(team)) },
   { id: "b04", variant: movesOnly },
   { id: "b05", variant: movesOnly },
-  { id: "b14", variant: movesOnly }, // reveal: Kingambit's Pressure at request 2, not its vocabulary-first ability
-  { id: "b27", variant: movesOnly }, // reveal: Krookodile's Intimidate at request 2, not its vocabulary-first ability
-  { id: "b20", variant: movesOnly }, // reveal: Gourgeist's Shuca Berry at request 2
+  { id: "b14", variant: movesOnly }, // reveal: Pinsir's Mold Breaker at request 2, not its vocabulary-first ability
+  { id: "b27", variant: movesOnly }, // reveal: Hawlucha's Mold Breaker at request 2, not its vocabulary-first ability
+  { id: "b31", variant: movesOnly }, // reveal: Rotom-Frost's Leftovers at request 3
 ];
 
 /** What the real opponent holds: the negative control's assumed set, as a baseline that was handed the real team would build it. */
@@ -143,7 +143,7 @@ describe("hidden-information invariance of the tier A features (ADR-022 section 
     let abilities = 0;
     let notDefault = 0;
     let items = 0;
-    for (const id of ["b14", "b27", "b20"]) {
+    for (const id of ["b14", "b27", "b31"]) {
       const battle = byId(id);
       for (const point of await points(battle, movesOnly(battle.teams.p2))) {
         const declared: string[] = [];
@@ -154,8 +154,8 @@ describe("hidden-information invariance of the tier A features (ADR-022 section 
         point.features({ probe });
         for (const mon of Object.values(point.state.opponent.roster)) {
           const mine = declared.filter((paste) => toId((paste.split("\n")[0] as string).split("@")[0] as string).includes(toId(mon.base_species)));
-          // b20 is the item case only: there the reader attributes Gourgeist's Frisk to the Pokemon whose item it shows, which the assumed set ignores (Gardevoir has no Frisk)
-          if (mon.ability !== null && id !== "b20") {
+          // b31 is the item case only (its reveal is an item, no ability)
+          if (mon.ability !== null && id !== "b31") {
             for (const paste of mine) expect(toId(/^Ability: (.+)$/m.exec(paste)?.[1] ?? ""), `${id} request ${point.seq}`).toBe(mon.ability);
             abilities += mine.length;
             const first = vocabulary.roster.find((r) => r.id === mon.base_species)?.abilities[0];

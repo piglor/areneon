@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { activeFormatSample } from "../src/active-sample.ts";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { jcs, type Json } from "../src/canonical-json.ts";
@@ -23,7 +24,7 @@ import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
 
 const CLOSED = ACTIVE_FORMAT;
 const OPEN = ACTIVE_OPEN_FORMAT;
-const sample = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>;
+const sample = (name: string): Record<string, unknown> => activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>);
 const regimes = (change: Partial<NonNullable<TrainingRunConfig["sheet_regimes"]>> = {}) => ({ open_format: OPEN, closed_share_ppm: 500_000, open_only_generations: 1, closed_sheet_source: "revealed-only/1", ...change });
 // The tiny sample: 4 self-play games, then 2 random-legal baseline games (run key "tiny-run").
 const mixed = (change: Partial<NonNullable<TrainingRunConfig["sheet_regimes"]>> = {}): TrainingRunConfig => readTrainingRunConfig({ ...sample("tiny"), sheet_regimes: regimes(change) });
@@ -133,7 +134,9 @@ describe("the manifests a league record lists (ADR-027 section 5a)", () => {
   });
 
   it("must name the config's two formats", async () => {
-    const config = readTrainingRunConfig({ ...sample("tiny"), sheet_regimes: regimes({ open_only_generations: 10 }) });
+    // the sample record is frozen at the sample format with the hash of the frozen config: the config is read as it is
+    const frozen = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+    const config = readTrainingRunConfig({ ...frozen, sheet_regimes: { ...regimes({ open_only_generations: 10 }), open_format: "gen9championsvgc2026regmcbo3" } });
     const ok = readLeagueRunRecord(record());
     await expect(checkLeagueRunRecord(ok, config)).resolves.toBeUndefined();
     const other = readLeagueRunRecord(withManifests(listed().map((m, i) => (i === 0 ? { ...m, format_id: "gen9third" } : m)).sort((x, y) => (jcs(x as unknown as Json) < jcs(y as unknown as Json) ? -1 : 1))));

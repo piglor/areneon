@@ -23,6 +23,12 @@ describe("the probe service", () => {
     for (const key of keys) expect(serveLine(options, key)).toBe(jcs(committed.probe[key] as Json));
   }, 120_000);
 
+  it("answers a query the probe refuses with a refusal reply, not a crash", () => {
+    // the mechanics config is of the live format, so a service serving another format's queries gets the probe's own refusal for each
+    const key = Object.keys(committed.probe)[0] as string;
+    expect(serveLine({ ...options, format_id: "gen9championsdoublescustomgame" }, key)).toBe('{"kind":"refused","status":false}');
+  });
+
   it("refuses a line that is not a query", () => {
     expect(() => serveLine(options, "not json")).toThrow();
     expect(() => serveLine(options, '{"kind":"nothing"}')).toThrow(/invalid MechanicsQuery/);

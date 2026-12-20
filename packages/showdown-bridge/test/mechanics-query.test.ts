@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import type { Engine, SimBattle } from "../src/engine.ts";
 import { GOLDEN_FORMAT, goldenBattle, syntheticTeam } from "../src/golden.ts";
+import { SAMPLE_FORMAT } from "../src/sample-inputs.ts";
 import { type BattleRecord, type HiddenVerdicts, loadEngine, type OmniscientLog, type PlayerChannel } from "../src/index.ts";
 import { type MechanicsContext, probeMechanics } from "../src/mechanics-probe.ts";
 import { declaredSets, type MechanicsQuery, MechanicsQueryError, mechanicsQueryHash, readMechanicsQuery } from "../src/mechanics-query.ts";
@@ -137,7 +138,7 @@ describe("the mechanics corpus samples", () => {
     expect(() => readMechanicsResult(sample("mechanics-result", "reader-invalid", "unsorted-gap-ids"))).toThrow("sorted and unique");
   });
   it.each(names("mechanics-config", "valid"))("the config sample %s is read", (name) => {
-    expect(readMechanicsConfig(sample("mechanics-config", "valid", name)).format_id).toBe(GOLDEN_FORMAT);
+    expect(readMechanicsConfig(sample("mechanics-config", "valid", name)).format_id).toBe(SAMPLE_FORMAT);
   });
   it.each(names("mechanics-config", "invalid"))("the config sample %s is refused", (name) => {
     expect(() => readMechanicsConfig(sample("mechanics-config", "invalid", name))).toThrow(MechanicsConfigError);

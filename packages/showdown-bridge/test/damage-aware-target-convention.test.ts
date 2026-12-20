@@ -85,7 +85,7 @@ describe("the module's mapping equals the engine's", () => {
         vocabulary, config, mechanics, snapshot, data_class: "synthetic",
         assume: (mon) => {
           const set = buildAssumedSet({ engine, vocabulary, config }, mon);
-          slotOfPaste.set(set.paste, letters.findIndex((letter) => (state.opponent.roster[state.opponent.slots[letter] as number] as { name: string }).name === mon.name));
+          slotOfPaste.set(set.paste, letters.findIndex((letter) => (state.opponent.roster[state.opponent.slots[letter] as number] as { name: string } | undefined)?.name === mon.name));
           return set;
         },
         // the roll is 10 + the defender's active slot: the row's value says which foe the builder asked about
@@ -138,7 +138,7 @@ describe("damage-aware@v3 against v1 on the same requests", () => {
     const slotOfPaste = new Map<string, number>();
     const assume = (mon: PublicMon) => {
       const set = buildAssumedSet({ engine, vocabulary, config: cfg }, mon);
-      slotOfPaste.set(set.paste, letters.findIndex((letter) => (state.opponent.roster[state.opponent.slots[letter] as number] as { name: string }).name === mon.name));
+      slotOfPaste.set(set.paste, letters.findIndex((letter) => (state.opponent.roster[state.opponent.slots[letter] as number] as { name: string } | undefined)?.name === mon.name));
       return set;
     };
     const probe = (context: Parameters<ReturnType<typeof stubProbe>>[0], query: Parameters<ReturnType<typeof stubProbe>>[1]) => {
@@ -168,7 +168,9 @@ describe("damage-aware@v3 against v1 on the same requests", () => {
             if (part.kind !== "move") return sum;
             const move = (active[slot] as Active[number]).moves[part.index - 1] as Active[number]["moves"][number];
             if (move.target === undefined || category(move.id) === "Status") return sum;
-            if (["allAdjacentFoes", "allAdjacent", "randomNormal"].includes(move.target)) return sum + 21;
+            // a move that hits one random foe is averaged over the foes (the baseline's rule): half of the two values
+            if (move.target === "randomNormal") return sum + 10.5;
+            if (["allAdjacentFoes", "allAdjacent"].includes(move.target)) return sum + 21;
             if (!["normal", "any"].includes(move.target) || part.target === null || part.target < 1) return sum;
             return sum + 10 + locSlot(part.target);
           }, 0),

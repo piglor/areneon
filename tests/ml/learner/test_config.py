@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.learner.config import RunConfigError, read_run_config
-from areneon_ml.regulation import ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT
+from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
 from tests.ml.model.support import SAMPLES
 
@@ -45,7 +45,8 @@ def test_the_tiny_sample_is_read_with_every_real_value_exact() -> None:
     ]
     assert config.model.d_model == 16
     assert config.model.encoder.max_picks == 4
-    assert config.format_id == ACTIVE_FORMAT
+    # the sample is read as it is: the frozen sample format, not the active one
+    assert config.format_id == raw()["format_id"]
 
 
 def test_the_hash_is_the_sha256_of_the_jcs_bytes_and_ignores_key_order() -> None:

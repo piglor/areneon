@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { activeFormatSample } from "../src/active-sample.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig, type TrainingRunConfig } from "../src/training-run-config.ts";
 
-export const sample = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8"));
+export const sample = (name: string): Record<string, unknown> => activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>);
 
 /** The tiny config as a population of `members` with the given seats and shares (no past pool unless asked). */
 export function populationConfig(members: number, seats: number, shares: [number, number, number] = [500_000, 500_000, 0], games = 2): TrainingRunConfig {

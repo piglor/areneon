@@ -1,0 +1,13 @@
+{
+  "move_class_table_hash": "21da5733e2f79cfd534e90d93ddec5ade2666e923278e888e9a57fa7cf53d376",
+  "engine_data_hash": "1305cbd5aace2f3d36b45bb9a031c8c5695a1b02b915187704adfd649b866ffa",
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "counts": {
+    "status": 183,
+    "lowers_target_stat": 41,
+    "raises_own_stat": 34,
+    "side_condition": 11,
+    "field_condition": 14,
+    "protection": 6
+  }
+}

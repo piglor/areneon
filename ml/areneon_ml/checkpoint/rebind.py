@@ -44,7 +44,6 @@ from areneon_contracts.contracts import ContractError, jcs, validate
 from areneon_ml.model.encoder import EncoderConfig, encoder_version
 from areneon_ml.model.gamedata import GameData, IdVocab
 from areneon_ml.reducer.history import HISTORY_FACTS_FORMAT
-from areneon_ml.regulation import ACTIVE_FORMAT
 
 REPO = Path(__file__).resolve().parents[3]
 IDENTITY_DIR = REPO / "config" / "identity"
@@ -223,7 +222,7 @@ def _history_files(record: Rebind, root: Path) -> Path:
         if not matches:
             raise RebindError("a history file is not the one the rebind record names")
         found.append(path)
-    directories = {p.parent for p in found if p.name.endswith(f".{ACTIVE_FORMAT}.json")}
+    directories = {p.parent for p in found if p.name.endswith(f".{record.format_id}.json")}
     if len(directories) != 1:
         raise RebindError("the rebind record names no single directory of old side tables")
     return directories.pop()

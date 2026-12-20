@@ -109,6 +109,25 @@ describe("assertOwnTeamStats", () => {
     expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(other.teams.p1), channelOf("p1"))).toThrow(OwnTeamStatsError);
   });
 
+  it("takes the shown species from the engine: a Battle Bond Greninja shows as Greninja, another species is refused", () => {
+    const bond = mutated((set) => {
+      set.species = "Greninja-Bond";
+      set.ability = "Battle Bond";
+    });
+    const started = new engine.sim.Battle({ formatid: GOLDEN_FORMAT, seed: "sodium,00000000000000000000000000000000" });
+    started.setPlayer("p1", { name: "p1", team: engine.sim.Teams.pack(structuredClone(bond) as never) });
+    started.setPlayer("p2", { name: "p2", team: engine.sim.Teams.pack(structuredClone(bond) as never) });
+    const request = JSON.stringify(started.sides[0]?.activeRequest);
+    const shown = /"details":"Greninja, L\d+/.test(request);
+    expect(shown).toBe(true); // the engine shows the Bond forme by its base name
+    const channel = playerChannel({ ...channelOf("p1"), lines: [`|request|${request}`] });
+    expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(bond), channel)).not.toThrow();
+    // the same request against a team of Greninja-Ash (shown by its own name) is refused
+    const ash = structuredClone(bond);
+    (ash[2] as PokemonSet).species = "Greninja-Ash";
+    expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(ash), channel)).toThrow(OwnTeamStatsError);
+  });
+
   it("refuses a team of another size, a channel past Team Preview and a team the engine cannot start", () => {
     expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(syntheticTeam().slice(0, 4)), channelOf("p1"))).toThrow(
       "differ in size",

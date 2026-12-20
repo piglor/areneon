@@ -5,7 +5,16 @@
 use std::fs;
 use std::path::PathBuf;
 
-pub const FORMAT: &str = "gen9championsvgc2026regmc";
+/// The active format id, from the one reviewed record (`config/regulation/active.json`), so a regulation switch changes no source file.
+fn format() -> String {
+    let record: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../config/regulation/active.json"))
+            .expect("the active regulation record is JSON");
+    record["format_id"]
+        .as_str()
+        .expect("the active regulation record names a format_id")
+        .to_owned()
+}
 
 pub struct Inputs {
     pub dex_path: String,
@@ -21,7 +30,7 @@ pub fn inputs() -> Option<Inputs> {
     let required = std::env::var("ARENEON_REQUIRE_NINJASK").is_ok_and(|v| v == "1");
     let found = (|| {
         let data = PathBuf::from(std::env::var("ARENEON_NINJASK_DATA").ok()?);
-        let dex = data.join("format").join(format!("{FORMAT}.json"));
+        let dex = data.join("format").join(format!("{}.json", format()));
         let teams_path = PathBuf::from(std::env::var("ARENEON_LOOP_TEAMS").ok()?);
         let teams = fs::read_to_string(&teams_path).ok()?;
         let team_sets = fs::read_to_string(teams_path.with_file_name("team-sets.json")).ok()?;

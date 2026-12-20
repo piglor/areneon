@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 /** The core's types, named through the composition root's own seams (the packaging rule keeps this file off the core package). */
 type BackendAdmission = ReturnType<typeof ledgerOf>;
@@ -17,7 +18,7 @@ type BattleBackend = ReturnType<NonNullable<Parameters<typeof nativeHost>[0]["na
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
-const raw = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown> };
+const raw = activeFormatSample(JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown> };
 const backends = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/native-backend-full.json"), "utf8")).generation.backends;
 const config = readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends } });
 const forms = readFormTable(JSON.parse(readFileSync(root(`fixtures/showdown/${GOLDEN_FORMAT}/form-table.json`), "utf8")), { showdown_commit: engine.commit, format_id: GOLDEN_FORMAT });

@@ -142,7 +142,16 @@ export function compare(engine: Engine, d: Decision, worldState: object, own: st
   const f = playTurn(fork, d.player, own, foe);
   const w = playTurn(world, d.player, own, worldFoeChoice);
   const actors = f.lines.filter((l) => /^\|(move|cant)\|/.test(l)).map((l) => l.split("|").slice(2, 3)[0] as string);
-  const make = (kind: Kind | null, where: string | null): Comparison => ({ equal: kind === null, kind, where, delta: kind === null ? [] : stateDelta(revive(engine, d.fork), revive(engine, worldState), d.player), actors, choices: [own, foe] });
+  const make = (kind: Kind | null, where: string | null): Comparison => {
+    const delta = kind === null ? [] : stateDelta(revive(engine, d.fork), revive(engine, worldState), d.player);
+    // A Dragon Tail, Roar or Whirlwind on the opponent's side drags a Pokemon the engine picks at random from a bench the player cannot see: when the turns differ
+    // in nothing but such a `|drag|` line of the opponent's side, the opponent's hidden bench is the difference.
+    if (kind === "outcome" && delta.length === 0 && f.lines.length === w.lines.length) {
+      const differing = f.lines.flatMap((line, i) => (line === w.lines[i] ? [] : [line]));
+      if (differing.length > 0 && differing.every((line) => line.startsWith("|drag|") && !line.startsWith(`|drag|${d.player}`))) delta.push("opponent:drag");
+    }
+    return { equal: kind === null, kind, where, delta, actors, choices: [own, foe] };
+  };
   if (f.accepted !== w.accepted) return make("choice", f.accepted ? "the world refuses a choice the real battle takes" : "the world takes a choice the real battle refuses");
   if (!f.accepted) return make(null, null);
   const at = f.lines.findIndex((line, i) => line !== w.lines[i]);

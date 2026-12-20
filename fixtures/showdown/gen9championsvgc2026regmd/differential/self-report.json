@@ -1,0 +1,9012 @@
+{
+  "harness_format": 1,
+  "inputs": {
+    "harness_format": 1,
+    "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+    "mechanics_adapter_format": 2,
+    "feature_sets": [
+      "probe-damage/2",
+      "probe-outcome/1"
+    ],
+    "feature_set_hashes": {
+      "probe-damage/2": "25bf37208f671d0806ecee0d3950b5a91a41015f761a006ae0238251a5d90139",
+      "probe-outcome/1": "b43185cd8255a8b13cb7fd72122b30b2bc1b8797ea04b62cb3a2935a4a36574a"
+    },
+    "sources_sha256": "94004e257ed2ecf245d5175c26cbb790caba77b2c302628d3f1d0344163851f1",
+    "mechanics_config_hash": "5675256088d87342e16f0a227adb6dce8edc562b685394faf9b59be26750e922",
+    "damage_aware_config_hash": "5381b64630773f975cee7b28723bd4d1e35fdef153624a667b7239c57530f135",
+    "outcome_config_hash": "fd166c96be27eb9fda9a5e4ebd73a5cdf008209fdad04394791f6af7562b7e45",
+    "corpora": {
+      "random": "962c68f1d1c2cee4ea6020bae5f5662dfb9e6609901ffa35208a876f6106ed4e",
+      "search-fidelity": "cc60463e966161fa8b199a6314ffd75f7702b04c39d618ea46bc93a5552401e8",
+      "unavailable": "f5c8ebfecf4517f49fbacea41ecc57ec43f66c19e4b1dce50116fab6ead2e24b"
+    },
+    "limit": null
+  },
+  "rule": {
+    "n_exercised": 20,
+    "n_pair": 5,
+    "pair_odds": 10000
+  },
+  "corpora": [
+    {
+      "id": "random",
+      "kind": "regression",
+      "items": 78808,
+      "differences": 0,
+      "count_mismatches": 0,
+      "by_reason": {},
+      "by_field": {},
+      "pairs": null
+    },
+    {
+      "id": "search-fidelity",
+      "kind": "regression",
+      "items": 392323,
+      "differences": 0,
+      "count_mismatches": 0,
+      "by_reason": {},
+      "by_field": {},
+      "pairs": null
+    },
+    {
+      "id": "unavailable",
+      "kind": "regression",
+      "items": 5740,
+      "differences": 0,
+      "count_mismatches": 0,
+      "by_reason": {},
+      "by_field": {},
+      "pairs": null
+    }
+  ],
+  "entities": [
+    {
+      "id": "ability:adaptability",
+      "present": 5887,
+      "exercised": 4360,
+      "equal": 4360,
+      "differing": 0
+    },
+    {
+      "id": "ability:aftermath",
+      "present": 434,
+      "exercised": 434,
+      "equal": 434,
+      "differing": 0
+    },
+    {
+      "id": "ability:analytic",
+      "present": 5251,
+      "exercised": 4053,
+      "equal": 4053,
+      "differing": 0
+    },
+    {
+      "id": "ability:angerpoint",
+      "present": 20547,
+      "exercised": 11366,
+      "equal": 11366,
+      "differing": 0
+    },
+    {
+      "id": "ability:anticipation",
+      "present": 5908,
+      "exercised": 4778,
+      "equal": 4778,
+      "differing": 0
+    },
+    {
+      "id": "ability:armortail",
+      "present": 4375,
+      "exercised": 2012,
+      "equal": 2012,
+      "differing": 0
+    },
+    {
+      "id": "ability:aromaveil",
+      "present": 18948,
+      "exercised": 12120,
+      "equal": 12120,
+      "differing": 0
+    },
+    {
+      "id": "ability:battlearmor",
+      "present": 10000,
+      "exercised": 4639,
+      "equal": 4639,
+      "differing": 0
+    },
+    {
+      "id": "ability:battlebond",
+      "present": 2827,
+      "exercised": 1716,
+      "equal": 1716,
+      "differing": 0
+    },
+    {
+      "id": "ability:berserk",
+      "present": 2295,
+      "exercised": 1935,
+      "equal": 1935,
+      "differing": 0
+    },
+    {
+      "id": "ability:bigpecks",
+      "present": 676,
+      "exercised": 471,
+      "equal": 471,
+      "differing": 0
+    },
+    {
+      "id": "ability:blaze",
+      "present": 41319,
+      "exercised": 25172,
+      "equal": 25172,
+      "differing": 0
+    },
+    {
+      "id": "ability:bulletproof",
+      "present": 10196,
+      "exercised": 6405,
+      "equal": 6405,
+      "differing": 0
+    },
+    {
+      "id": "ability:cheekpouch",
+      "present": 5375,
+      "exercised": 4218,
+      "equal": 4218,
+      "differing": 0
+    },
+    {
+      "id": "ability:chlorophyll",
+      "present": 14084,
+      "exercised": 7850,
+      "equal": 7850,
+      "differing": 0
+    },
+    {
+      "id": "ability:clearbody",
+      "present": 17907,
+      "exercised": 10254,
+      "equal": 10254,
+      "differing": 0
+    },
+    {
+      "id": "ability:cloudnine",
+      "present": 14556,
+      "exercised": 8146,
+      "equal": 8146,
+      "differing": 0
+    },
+    {
+      "id": "ability:commander",
+      "present": 14615,
+      "exercised": 10112,
+      "equal": 10112,
+      "differing": 0
+    },
+    {
+      "id": "ability:competitive",
+      "present": 26418,
+      "exercised": 10273,
+      "equal": 10273,
+      "differing": 0
+    },
+    {
+      "id": "ability:compoundeyes",
+      "present": 20404,
+      "exercised": 13449,
+      "equal": 13449,
+      "differing": 0
+    },
+    {
+      "id": "ability:contrary",
+      "present": 6139,
+      "exercised": 4753,
+      "equal": 4753,
+      "differing": 0
+    },
+    {
+      "id": "ability:corrosion",
+      "present": 6631,
+      "exercised": 4956,
+      "equal": 4956,
+      "differing": 0
+    },
+    {
+      "id": "ability:costar",
+      "present": 10014,
+      "exercised": 3641,
+      "equal": 3641,
+      "differing": 0
+    },
+    {
+      "id": "ability:cudchew",
+      "present": 2011,
+      "exercised": 1321,
+      "equal": 1321,
+      "differing": 0
+    },
+    {
+      "id": "ability:curiousmedicine",
+      "present": 9450,
+      "exercised": 2039,
+      "equal": 2039,
+      "differing": 0
+    },
+    {
+      "id": "ability:cursedbody",
+      "present": 22011,
+      "exercised": 14834,
+      "equal": 14834,
+      "differing": 0
+    },
+    {
+      "id": "ability:cutecharm",
+      "present": 19042,
+      "exercised": 11200,
+      "equal": 11200,
+      "differing": 0
+    },
+    {
+      "id": "ability:damp",
+      "present": 11477,
+      "exercised": 5391,
+      "equal": 5391,
+      "differing": 0
+    },
+    {
+      "id": "ability:defiant",
+      "present": 17574,
+      "exercised": 8257,
+      "equal": 8257,
+      "differing": 0
+    },
+    {
+      "id": "ability:disguise",
+      "present": 5572,
+      "exercised": 2767,
+      "equal": 2767,
+      "differing": 0
+    },
+    {
+      "id": "ability:download",
+      "present": 5804,
+      "exercised": 4411,
+      "equal": 4411,
+      "differing": 0
+    },
+    {
+      "id": "ability:dragonsmaw",
+      "present": 5685,
+      "exercised": 3233,
+      "equal": 3233,
+      "differing": 0
+    },
+    {
+      "id": "ability:drizzle",
+      "present": 4685,
+      "exercised": 2202,
+      "equal": 2202,
+      "differing": 0
+    },
+    {
+      "id": "ability:drought",
+      "present": 3628,
+      "exercised": 2385,
+      "equal": 2385,
+      "differing": 0
+    },
+    {
+      "id": "ability:dryskin",
+      "present": 2522,
+      "exercised": 1104,
+      "equal": 1104,
+      "differing": 0
+    },
+    {
+      "id": "ability:earlybird",
+      "present": 12701,
+      "exercised": 6853,
+      "equal": 6853,
+      "differing": 0
+    },
+    {
+      "id": "ability:eartheater",
+      "present": 2026,
+      "exercised": 1828,
+      "equal": 1828,
+      "differing": 0
+    },
+    {
+      "id": "ability:electricsurge",
+      "present": 742,
+      "exercised": 600,
+      "equal": 600,
+      "differing": 0
+    },
+    {
+      "id": "ability:emergencyexit",
+      "present": 4978,
+      "exercised": 2914,
+      "equal": 2914,
+      "differing": 0
+    },
+    {
+      "id": "ability:filter",
+      "present": 2130,
+      "exercised": 1603,
+      "equal": 1603,
+      "differing": 0
+    },
+    {
+      "id": "ability:flamebody",
+      "present": 6153,
+      "exercised": 4222,
+      "equal": 4222,
+      "differing": 0
+    },
+    {
+      "id": "ability:flashfire",
+      "present": 35087,
+      "exercised": 22432,
+      "equal": 22432,
+      "differing": 0
+    },
+    {
+      "id": "ability:flowerveil",
+      "present": 7896,
+      "exercised": 5727,
+      "equal": 5727,
+      "differing": 0
+    },
+    {
+      "id": "ability:fluffy",
+      "present": 7211,
+      "exercised": 4264,
+      "equal": 4264,
+      "differing": 0
+    },
+    {
+      "id": "ability:forecast",
+      "present": 6776,
+      "exercised": 3575,
+      "equal": 3575,
+      "differing": 0
+    },
+    {
+      "id": "ability:forewarn",
+      "present": 4484,
+      "exercised": 2599,
+      "equal": 2599,
+      "differing": 0
+    },
+    {
+      "id": "ability:friendguard",
+      "present": 6693,
+      "exercised": 4216,
+      "equal": 4216,
+      "differing": 0
+    },
+    {
+      "id": "ability:frisk",
+      "present": 22987,
+      "exercised": 13674,
+      "equal": 13674,
+      "differing": 0
+    },
+    {
+      "id": "ability:furcoat",
+      "present": 8710,
+      "exercised": 6960,
+      "equal": 6960,
+      "differing": 0
+    },
+    {
+      "id": "ability:gluttony",
+      "present": 17465,
+      "exercised": 12029,
+      "equal": 12029,
+      "differing": 0
+    },
+    {
+      "id": "ability:goodasgold",
+      "present": 4319,
+      "exercised": 3566,
+      "equal": 3566,
+      "differing": 0
+    },
+    {
+      "id": "ability:gooey",
+      "present": 5555,
+      "exercised": 2944,
+      "equal": 2944,
+      "differing": 0
+    },
+    {
+      "id": "ability:grasspelt",
+      "present": 1532,
+      "exercised": 1063,
+      "equal": 1063,
+      "differing": 0
+    },
+    {
+      "id": "ability:grassysurge",
+      "present": 2508,
+      "exercised": 1551,
+      "equal": 1551,
+      "differing": 0
+    },
+    {
+      "id": "ability:guarddog",
+      "present": 321,
+      "exercised": 317,
+      "equal": 317,
+      "differing": 0
+    },
+    {
+      "id": "ability:guts",
+      "present": 14560,
+      "exercised": 10303,
+      "equal": 10303,
+      "differing": 0
+    },
+    {
+      "id": "ability:harvest",
+      "present": 2457,
+      "exercised": 2252,
+      "equal": 2252,
+      "differing": 0
+    },
+    {
+      "id": "ability:healer",
+      "present": 16245,
+      "exercised": 8893,
+      "equal": 8893,
+      "differing": 0
+    },
+    {
+      "id": "ability:heatproof",
+      "present": 5974,
+      "exercised": 2819,
+      "equal": 2819,
+      "differing": 0
+    },
+    {
+      "id": "ability:heavymetal",
+      "present": 4212,
+      "exercised": 2330,
+      "equal": 2330,
+      "differing": 0
+    },
+    {
+      "id": "ability:hospitality",
+      "present": 373,
+      "exercised": 207,
+      "equal": 207,
+      "differing": 0
+    },
+    {
+      "id": "ability:hugepower",
+      "present": 694,
+      "exercised": 510,
+      "equal": 510,
+      "differing": 0
+    },
+    {
+      "id": "ability:hungerswitch",
+      "present": 4085,
+      "exercised": 3219,
+      "equal": 3219,
+      "differing": 0
+    },
+    {
+      "id": "ability:hustle",
+      "present": 3115,
+      "exercised": 2413,
+      "equal": 2413,
+      "differing": 0
+    },
+    {
+      "id": "ability:hydration",
+      "present": 6234,
+      "exercised": 2282,
+      "equal": 2282,
+      "differing": 0
+    },
+    {
+      "id": "ability:hypercutter",
+      "present": 7517,
+      "exercised": 6657,
+      "equal": 6657,
+      "differing": 0
+    },
+    {
+      "id": "ability:icebody",
+      "present": 20499,
+      "exercised": 10920,
+      "equal": 10920,
+      "differing": 0
+    },
+    {
+      "id": "ability:illuminate",
+      "present": 1461,
+      "exercised": 1394,
+      "equal": 1394,
+      "differing": 0
+    },
+    {
+      "id": "ability:illusion",
+      "present": 5150,
+      "exercised": 4201,
+      "equal": 4201,
+      "differing": 0
+    },
+    {
+      "id": "ability:immunity",
+      "present": 1322,
+      "exercised": 1077,
+      "equal": 1077,
+      "differing": 0
+    },
+    {
+      "id": "ability:imposter",
+      "present": 3976,
+      "exercised": 2282,
+      "equal": 2282,
+      "differing": 0
+    },
+    {
+      "id": "ability:infiltrator",
+      "present": 18205,
+      "exercised": 8082,
+      "equal": 8082,
+      "differing": 0
+    },
+    {
+      "id": "ability:innerfocus",
+      "present": 25980,
+      "exercised": 15945,
+      "equal": 15945,
+      "differing": 0
+    },
+    {
+      "id": "ability:insomnia",
+      "present": 7214,
+      "exercised": 4860,
+      "equal": 4860,
+      "differing": 0
+    },
+    {
+      "id": "ability:intimidate",
+      "present": 67025,
+      "exercised": 47307,
+      "equal": 47307,
+      "differing": 0
+    },
+    {
+      "id": "ability:ironfist",
+      "present": 7701,
+      "exercised": 6310,
+      "equal": 6310,
+      "differing": 0
+    },
+    {
+      "id": "ability:justified",
+      "present": 19233,
+      "exercised": 13342,
+      "equal": 13342,
+      "differing": 0
+    },
+    {
+      "id": "ability:keeneye",
+      "present": 27724,
+      "exercised": 11560,
+      "equal": 11560,
+      "differing": 0
+    },
+    {
+      "id": "ability:klutz",
+      "present": 72,
+      "exercised": 72,
+      "equal": 72,
+      "differing": 0
+    },
+    {
+      "id": "ability:leafguard",
+      "present": 5390,
+      "exercised": 4439,
+      "equal": 4439,
+      "differing": 0
+    },
+    {
+      "id": "ability:levitate",
+      "present": 54200,
+      "exercised": 38627,
+      "equal": 38627,
+      "differing": 0
+    },
+    {
+      "id": "ability:libero",
+      "present": 913,
+      "exercised": 454,
+      "equal": 454,
+      "differing": 0
+    },
+    {
+      "id": "ability:lightmetal",
+      "present": 4686,
+      "exercised": 2648,
+      "equal": 2648,
+      "differing": 0
+    },
+    {
+      "id": "ability:lightningrod",
+      "present": 7168,
+      "exercised": 5496,
+      "equal": 5496,
+      "differing": 0
+    },
+    {
+      "id": "ability:limber",
+      "present": 15777,
+      "exercised": 10782,
+      "equal": 10782,
+      "differing": 0
+    },
+    {
+      "id": "ability:liquidooze",
+      "present": 1257,
+      "exercised": 1065,
+      "equal": 1065,
+      "differing": 0
+    },
+    {
+      "id": "ability:liquidvoice",
+      "present": 2750,
+      "exercised": 1409,
+      "equal": 1409,
+      "differing": 0
+    },
+    {
+      "id": "ability:longreach",
+      "present": 2875,
+      "exercised": 1487,
+      "equal": 1487,
+      "differing": 0
+    },
+    {
+      "id": "ability:magicbounce",
+      "present": 2548,
+      "exercised": 1605,
+      "equal": 1605,
+      "differing": 0
+    },
+    {
+      "id": "ability:magicguard",
+      "present": 3901,
+      "exercised": 3034,
+      "equal": 3034,
+      "differing": 0
+    },
+    {
+      "id": "ability:magician",
+      "present": 7182,
+      "exercised": 3403,
+      "equal": 3403,
+      "differing": 0
+    },
+    {
+      "id": "ability:magmaarmor",
+      "present": 4159,
+      "exercised": 1355,
+      "equal": 1355,
+      "differing": 0
+    },
+    {
+      "id": "ability:megalauncher",
+      "present": 3685,
+      "exercised": 2563,
+      "equal": 2563,
+      "differing": 0
+    },
+    {
+      "id": "ability:merciless",
+      "present": 1217,
+      "exercised": 858,
+      "equal": 858,
+      "differing": 0
+    },
+    {
+      "id": "ability:mimicry",
+      "present": 4662,
+      "exercised": 1051,
+      "equal": 1051,
+      "differing": 0
+    },
+    {
+      "id": "ability:minus",
+      "present": 1794,
+      "exercised": 1473,
+      "equal": 1473,
+      "differing": 0
+    },
+    {
+      "id": "ability:mirrorarmor",
+      "present": 2771,
+      "exercised": 1944,
+      "equal": 1944,
+      "differing": 0
+    },
+    {
+      "id": "ability:moldbreaker",
+      "present": 19905,
+      "exercised": 12477,
+      "equal": 12477,
+      "differing": 0
+    },
+    {
+      "id": "ability:moody",
+      "present": 704,
+      "exercised": 644,
+      "equal": 644,
+      "differing": 0
+    },
+    {
+      "id": "ability:motordrive",
+      "present": 2479,
+      "exercised": 1926,
+      "equal": 1926,
+      "differing": 0
+    },
+    {
+      "id": "ability:moxie",
+      "present": 7773,
+      "exercised": 5754,
+      "equal": 5754,
+      "differing": 0
+    },
+    {
+      "id": "ability:multiscale",
+      "present": 2078,
+      "exercised": 1594,
+      "equal": 1594,
+      "differing": 0
+    },
+    {
+      "id": "ability:mummy",
+      "present": 2197,
+      "exercised": 1643,
+      "equal": 1643,
+      "differing": 0
+    },
+    {
+      "id": "ability:naturalcure",
+      "present": 4237,
+      "exercised": 3200,
+      "equal": 3200,
+      "differing": 0
+    },
+    {
+      "id": "ability:noguard",
+      "present": 2418,
+      "exercised": 1211,
+      "equal": 1211,
+      "differing": 0
+    },
+    {
+      "id": "ability:oblivious",
+      "present": 14276,
+      "exercised": 10855,
+      "equal": 10855,
+      "differing": 0
+    },
+    {
+      "id": "ability:opportunist",
+      "present": 534,
+      "exercised": 144,
+      "equal": 144,
+      "differing": 0
+    },
+    {
+      "id": "ability:overcoat",
+      "present": 3114,
+      "exercised": 1784,
+      "equal": 1784,
+      "differing": 0
+    },
+    {
+      "id": "ability:overgrow",
+      "present": 25288,
+      "exercised": 15406,
+      "equal": 15406,
+      "differing": 0
+    },
+    {
+      "id": "ability:owntempo",
+      "present": 14796,
+      "exercised": 6424,
+      "equal": 6424,
+      "differing": 0
+    },
+    {
+      "id": "ability:pickpocket",
+      "present": 12801,
+      "exercised": 6379,
+      "equal": 6379,
+      "differing": 0
+    },
+    {
+      "id": "ability:pickup",
+      "present": 4274,
+      "exercised": 2064,
+      "equal": 2064,
+      "differing": 0
+    },
+    {
+      "id": "ability:pixilate",
+      "present": 1037,
+      "exercised": 811,
+      "equal": 811,
+      "differing": 0
+    },
+    {
+      "id": "ability:plus",
+      "present": 8827,
+      "exercised": 6460,
+      "equal": 6460,
+      "differing": 0
+    },
+    {
+      "id": "ability:poisonpoint",
+      "present": 3657,
+      "exercised": 1998,
+      "equal": 1998,
+      "differing": 0
+    },
+    {
+      "id": "ability:poisontouch",
+      "present": 10194,
+      "exercised": 7431,
+      "equal": 7431,
+      "differing": 0
+    },
+    {
+      "id": "ability:prankster",
+      "present": 10020,
+      "exercised": 4501,
+      "equal": 4501,
+      "differing": 0
+    },
+    {
+      "id": "ability:pressure",
+      "present": 16144,
+      "exercised": 11670,
+      "equal": 11670,
+      "differing": 0
+    },
+    {
+      "id": "ability:protean",
+      "present": 3072,
+      "exercised": 1816,
+      "equal": 1816,
+      "differing": 0
+    },
+    {
+      "id": "ability:psychicsurge",
+      "present": 281,
+      "exercised": 272,
+      "equal": 272,
+      "differing": 0
+    },
+    {
+      "id": "ability:punkrock",
+      "present": 1176,
+      "exercised": 1124,
+      "equal": 1124,
+      "differing": 0
+    },
+    {
+      "id": "ability:purepower",
+      "present": 4822,
+      "exercised": 3146,
+      "equal": 3146,
+      "differing": 0
+    },
+    {
+      "id": "ability:queenlymajesty",
+      "present": 573,
+      "exercised": 539,
+      "equal": 539,
+      "differing": 0
+    },
+    {
+      "id": "ability:quickdraw",
+      "present": 400,
+      "exercised": 238,
+      "equal": 238,
+      "differing": 0
+    },
+    {
+      "id": "ability:quickfeet",
+      "present": 1328,
+      "exercised": 1174,
+      "equal": 1174,
+      "differing": 0
+    },
+    {
+      "id": "ability:raindish",
+      "present": 5008,
+      "exercised": 2867,
+      "equal": 2867,
+      "differing": 0
+    },
+    {
+      "id": "ability:rattled",
+      "present": 138,
+      "exercised": 124,
+      "equal": 124,
+      "differing": 0
+    },
+    {
+      "id": "ability:receiver",
+      "present": 2465,
+      "exercised": 1184,
+      "equal": 1184,
+      "differing": 0
+    },
+    {
+      "id": "ability:reckless",
+      "present": 3543,
+      "exercised": 1752,
+      "equal": 1752,
+      "differing": 0
+    },
+    {
+      "id": "ability:refrigerate",
+      "present": 1046,
+      "exercised": 746,
+      "equal": 746,
+      "differing": 0
+    },
+    {
+      "id": "ability:regenerator",
+      "present": 6370,
+      "exercised": 5017,
+      "equal": 5017,
+      "differing": 0
+    },
+    {
+      "id": "ability:rivalry",
+      "present": 2864,
+      "exercised": 1068,
+      "equal": 1068,
+      "differing": 0
+    },
+    {
+      "id": "ability:rockhead",
+      "present": 7065,
+      "exercised": 4233,
+      "equal": 4233,
+      "differing": 0
+    },
+    {
+      "id": "ability:roughskin",
+      "present": 10274,
+      "exercised": 5884,
+      "equal": 5884,
+      "differing": 0
+    },
+    {
+      "id": "ability:runaway",
+      "present": 1064,
+      "exercised": 799,
+      "equal": 799,
+      "differing": 0
+    },
+    {
+      "id": "ability:sandforce",
+      "present": 3569,
+      "exercised": 1978,
+      "equal": 1978,
+      "differing": 0
+    },
+    {
+      "id": "ability:sandrush",
+      "present": 2871,
+      "exercised": 2449,
+      "equal": 2449,
+      "differing": 0
+    },
+    {
+      "id": "ability:sandspit",
+      "present": 2233,
+      "exercised": 1704,
+      "equal": 1704,
+      "differing": 0
+    },
+    {
+      "id": "ability:sandstream",
+      "present": 5409,
+      "exercised": 3472,
+      "equal": 3472,
+      "differing": 0
+    },
+    {
+      "id": "ability:sandveil",
+      "present": 6677,
+      "exercised": 2112,
+      "equal": 2112,
+      "differing": 0
+    },
+    {
+      "id": "ability:sapsipper",
+      "present": 7145,
+      "exercised": 4149,
+      "equal": 4149,
+      "differing": 0
+    },
+    {
+      "id": "ability:scrappy",
+      "present": 3890,
+      "exercised": 1451,
+      "equal": 1451,
+      "differing": 0
+    },
+    {
+      "id": "ability:seedsower",
+      "present": 739,
+      "exercised": 662,
+      "equal": 662,
+      "differing": 0
+    },
+    {
+      "id": "ability:sharpness",
+      "present": 8704,
+      "exercised": 3259,
+      "equal": 3259,
+      "differing": 0
+    },
+    {
+      "id": "ability:shedskin",
+      "present": 544,
+      "exercised": 480,
+      "equal": 480,
+      "differing": 0
+    },
+    {
+      "id": "ability:sheerforce",
+      "present": 6634,
+      "exercised": 4242,
+      "equal": 4242,
+      "differing": 0
+    },
+    {
+      "id": "ability:shellarmor",
+      "present": 4976,
+      "exercised": 3256,
+      "equal": 3256,
+      "differing": 0
+    },
+    {
+      "id": "ability:shielddust",
+      "present": 4308,
+      "exercised": 2523,
+      "equal": 2523,
+      "differing": 0
+    },
+    {
+      "id": "ability:skilllink",
+      "present": 654,
+      "exercised": 460,
+      "equal": 460,
+      "differing": 0
+    },
+    {
+      "id": "ability:slowstart",
+      "present": 10522,
+      "exercised": 3890,
+      "equal": 3890,
+      "differing": 0
+    },
+    {
+      "id": "ability:slushrush",
+      "present": 1189,
+      "exercised": 917,
+      "equal": 917,
+      "differing": 0
+    },
+    {
+      "id": "ability:sniper",
+      "present": 3047,
+      "exercised": 2408,
+      "equal": 2408,
+      "differing": 0
+    },
+    {
+      "id": "ability:snowcloak",
+      "present": 4084,
+      "exercised": 3483,
+      "equal": 3483,
+      "differing": 0
+    },
+    {
+      "id": "ability:snowwarning",
+      "present": 2625,
+      "exercised": 2327,
+      "equal": 2327,
+      "differing": 0
+    },
+    {
+      "id": "ability:solarpower",
+      "present": 795,
+      "exercised": 702,
+      "equal": 702,
+      "differing": 0
+    },
+    {
+      "id": "ability:solidrock",
+      "present": 1533,
+      "exercised": 586,
+      "equal": 586,
+      "differing": 0
+    },
+    {
+      "id": "ability:soundproof",
+      "present": 4390,
+      "exercised": 2069,
+      "equal": 2069,
+      "differing": 0
+    },
+    {
+      "id": "ability:speedboost",
+      "present": 4076,
+      "exercised": 3665,
+      "equal": 3665,
+      "differing": 0
+    },
+    {
+      "id": "ability:stakeout",
+      "present": 197,
+      "exercised": 197,
+      "equal": 197,
+      "differing": 0
+    },
+    {
+      "id": "ability:stalwart",
+      "present": 2604,
+      "exercised": 1903,
+      "equal": 1903,
+      "differing": 0
+    },
+    {
+      "id": "ability:stamina",
+      "present": 1414,
+      "exercised": 987,
+      "equal": 987,
+      "differing": 0
+    },
+    {
+      "id": "ability:stancechange",
+      "present": 3586,
+      "exercised": 3235,
+      "equal": 3235,
+      "differing": 0
+    },
+    {
+      "id": "ability:static",
+      "present": 7438,
+      "exercised": 4906,
+      "equal": 4906,
+      "differing": 0
+    },
+    {
+      "id": "ability:steadfast",
+      "present": 8523,
+      "exercised": 4990,
+      "equal": 4990,
+      "differing": 0
+    },
+    {
+      "id": "ability:steelyspirit",
+      "present": 2945,
+      "exercised": 1667,
+      "equal": 1667,
+      "differing": 0
+    },
+    {
+      "id": "ability:stench",
+      "present": 498,
+      "exercised": 482,
+      "equal": 482,
+      "differing": 0
+    },
+    {
+      "id": "ability:stickyhold",
+      "present": 1536,
+      "exercised": 1166,
+      "equal": 1166,
+      "differing": 0
+    },
+    {
+      "id": "ability:stormdrain",
+      "present": 870,
+      "exercised": 774,
+      "equal": 774,
+      "differing": 0
+    },
+    {
+      "id": "ability:strongjaw",
+      "present": 3027,
+      "exercised": 1534,
+      "equal": 1534,
+      "differing": 0
+    },
+    {
+      "id": "ability:sturdy",
+      "present": 7951,
+      "exercised": 5588,
+      "equal": 5588,
+      "differing": 0
+    },
+    {
+      "id": "ability:superluck",
+      "present": 548,
+      "exercised": 192,
+      "equal": 192,
+      "differing": 0
+    },
+    {
+      "id": "ability:supersweetsyrup",
+      "present": 2961,
+      "exercised": 2627,
+      "equal": 2627,
+      "differing": 0
+    },
+    {
+      "id": "ability:supremeoverlord",
+      "present": 163,
+      "exercised": 119,
+      "equal": 119,
+      "differing": 0
+    },
+    {
+      "id": "ability:surgesurfer",
+      "present": 3488,
+      "exercised": 1618,
+      "equal": 1618,
+      "differing": 0
+    },
+    {
+      "id": "ability:swarm",
+      "present": 6235,
+      "exercised": 4346,
+      "equal": 4346,
+      "differing": 0
+    },
+    {
+      "id": "ability:sweetveil",
+      "present": 5947,
+      "exercised": 4233,
+      "equal": 4233,
+      "differing": 0
+    },
+    {
+      "id": "ability:swiftswim",
+      "present": 1930,
+      "exercised": 1668,
+      "equal": 1668,
+      "differing": 0
+    },
+    {
+      "id": "ability:symbiosis",
+      "present": 5604,
+      "exercised": 3370,
+      "equal": 3370,
+      "differing": 0
+    },
+    {
+      "id": "ability:synchronize",
+      "present": 17724,
+      "exercised": 9063,
+      "equal": 9063,
+      "differing": 0
+    },
+    {
+      "id": "ability:tangledfeet",
+      "present": 4814,
+      "exercised": 1481,
+      "equal": 1481,
+      "differing": 0
+    },
+    {
+      "id": "ability:technician",
+      "present": 9514,
+      "exercised": 6028,
+      "equal": 6028,
+      "differing": 0
+    },
+    {
+      "id": "ability:telepathy",
+      "present": 6535,
+      "exercised": 3699,
+      "equal": 3699,
+      "differing": 0
+    },
+    {
+      "id": "ability:thermalexchange",
+      "present": 3791,
+      "exercised": 1796,
+      "equal": 1796,
+      "differing": 0
+    },
+    {
+      "id": "ability:thickfat",
+      "present": 3973,
+      "exercised": 2533,
+      "equal": 2533,
+      "differing": 0
+    },
+    {
+      "id": "ability:torrent",
+      "present": 19282,
+      "exercised": 10258,
+      "equal": 10258,
+      "differing": 0
+    },
+    {
+      "id": "ability:toughclaws",
+      "present": 2110,
+      "exercised": 1516,
+      "equal": 1516,
+      "differing": 0
+    },
+    {
+      "id": "ability:toxicdebris",
+      "present": 3501,
+      "exercised": 2597,
+      "equal": 2597,
+      "differing": 0
+    },
+    {
+      "id": "ability:trace",
+      "present": 309,
+      "exercised": 297,
+      "equal": 297,
+      "differing": 0
+    },
+    {
+      "id": "ability:transistor",
+      "present": 595,
+      "exercised": 319,
+      "equal": 319,
+      "differing": 0
+    },
+    {
+      "id": "ability:unaware",
+      "present": 1029,
+      "exercised": 802,
+      "equal": 802,
+      "differing": 0
+    },
+    {
+      "id": "ability:unburden",
+      "present": 4027,
+      "exercised": 2450,
+      "equal": 2450,
+      "differing": 0
+    },
+    {
+      "id": "ability:unnerve",
+      "present": 7386,
+      "exercised": 5517,
+      "equal": 5517,
+      "differing": 0
+    },
+    {
+      "id": "ability:vitalspirit",
+      "present": 586,
+      "exercised": 571,
+      "equal": 571,
+      "differing": 0
+    },
+    {
+      "id": "ability:voltabsorb",
+      "present": 1595,
+      "exercised": 1447,
+      "equal": 1447,
+      "differing": 0
+    },
+    {
+      "id": "ability:wanderingspirit",
+      "present": 817,
+      "exercised": 772,
+      "equal": 772,
+      "differing": 0
+    },
+    {
+      "id": "ability:waterabsorb",
+      "present": 5511,
+      "exercised": 2747,
+      "equal": 2747,
+      "differing": 0
+    },
+    {
+      "id": "ability:waterbubble",
+      "present": 1702,
+      "exercised": 1332,
+      "equal": 1332,
+      "differing": 0
+    },
+    {
+      "id": "ability:weakarmor",
+      "present": 6392,
+      "exercised": 4413,
+      "equal": 4413,
+      "differing": 0
+    },
+    {
+      "id": "ability:whitesmoke",
+      "present": 591,
+      "exercised": 497,
+      "equal": 497,
+      "differing": 0
+    },
+    {
+      "id": "ability:zerotohero",
+      "present": 11672,
+      "exercised": 8218,
+      "equal": 8218,
+      "differing": 0
+    },
+    {
+      "id": "field:trickroom",
+      "present": 14531,
+      "exercised": 8354,
+      "equal": 8354,
+      "differing": 0
+    },
+    {
+      "id": "item:abomasite",
+      "present": 925,
+      "exercised": 858,
+      "equal": 858,
+      "differing": 0
+    },
+    {
+      "id": "item:absolite",
+      "present": 1561,
+      "exercised": 1228,
+      "equal": 1228,
+      "differing": 0
+    },
+    {
+      "id": "item:absolitez",
+      "present": 2033,
+      "exercised": 1858,
+      "equal": 1858,
+      "differing": 0
+    },
+    {
+      "id": "item:adrenalineorb",
+      "present": 6927,
+      "exercised": 3424,
+      "equal": 3424,
+      "differing": 0
+    },
+    {
+      "id": "item:aerodactylite",
+      "present": 1734,
+      "exercised": 1435,
+      "equal": 1435,
+      "differing": 0
+    },
+    {
+      "id": "item:aggronite",
+      "present": 1142,
+      "exercised": 1129,
+      "equal": 1129,
+      "differing": 0
+    },
+    {
+      "id": "item:airballoon",
+      "present": 1708,
+      "exercised": 786,
+      "equal": 786,
+      "differing": 0
+    },
+    {
+      "id": "item:alakazite",
+      "present": 6338,
+      "exercised": 1091,
+      "equal": 1091,
+      "differing": 0
+    },
+    {
+      "id": "item:altarianite",
+      "present": 4551,
+      "exercised": 3653,
+      "equal": 3653,
+      "differing": 0
+    },
+    {
+      "id": "item:ampharosite",
+      "present": 492,
+      "exercised": 438,
+      "equal": 438,
+      "differing": 0
+    },
+    {
+      "id": "item:aspearberry",
+      "present": 4891,
+      "exercised": 3021,
+      "equal": 3021,
+      "differing": 0
+    },
+    {
+      "id": "item:assaultvest",
+      "present": 2561,
+      "exercised": 1502,
+      "equal": 1502,
+      "differing": 0
+    },
+    {
+      "id": "item:audinite",
+      "present": 7667,
+      "exercised": 3861,
+      "equal": 3861,
+      "differing": 0
+    },
+    {
+      "id": "item:babiriberry",
+      "present": 4710,
+      "exercised": 3256,
+      "equal": 3256,
+      "differing": 0
+    },
+    {
+      "id": "item:banettite",
+      "present": 1650,
+      "exercised": 1327,
+      "equal": 1327,
+      "differing": 0
+    },
+    {
+      "id": "item:barbaracite",
+      "present": 1877,
+      "exercised": 1302,
+      "equal": 1302,
+      "differing": 0
+    },
+    {
+      "id": "item:baxcalibrite",
+      "present": 5345,
+      "exercised": 2234,
+      "equal": 2234,
+      "differing": 0
+    },
+    {
+      "id": "item:beedrillite",
+      "present": 1536,
+      "exercised": 1191,
+      "equal": 1191,
+      "differing": 0
+    },
+    {
+      "id": "item:bigroot",
+      "present": 7760,
+      "exercised": 4918,
+      "equal": 4918,
+      "differing": 0
+    },
+    {
+      "id": "item:bindingband",
+      "present": 1878,
+      "exercised": 1204,
+      "equal": 1204,
+      "differing": 0
+    },
+    {
+      "id": "item:blackbelt",
+      "present": 8121,
+      "exercised": 4605,
+      "equal": 4605,
+      "differing": 0
+    },
+    {
+      "id": "item:blackglasses",
+      "present": 6826,
+      "exercised": 5502,
+      "equal": 5502,
+      "differing": 0
+    },
+    {
+      "id": "item:blastoisinite",
+      "present": 6653,
+      "exercised": 2594,
+      "equal": 2594,
+      "differing": 0
+    },
+    {
+      "id": "item:blazikenite",
+      "present": 2538,
+      "exercised": 2440,
+      "equal": 2440,
+      "differing": 0
+    },
+    {
+      "id": "item:brightpowder",
+      "present": 3363,
+      "exercised": 2656,
+      "equal": 2656,
+      "differing": 0
+    },
+    {
+      "id": "item:cameruptite",
+      "present": 6098,
+      "exercised": 1815,
+      "equal": 1815,
+      "differing": 0
+    },
+    {
+      "id": "item:chandelurite",
+      "present": 1609,
+      "exercised": 1000,
+      "equal": 1000,
+      "differing": 0
+    },
+    {
+      "id": "item:charcoal",
+      "present": 6065,
+      "exercised": 3526,
+      "equal": 3526,
+      "differing": 0
+    },
+    {
+      "id": "item:charizarditex",
+      "present": 5242,
+      "exercised": 1749,
+      "equal": 1749,
+      "differing": 0
+    },
+    {
+      "id": "item:charizarditey",
+      "present": 2941,
+      "exercised": 2451,
+      "equal": 2451,
+      "differing": 0
+    },
+    {
+      "id": "item:chartiberry",
+      "present": 4484,
+      "exercised": 2888,
+      "equal": 2888,
+      "differing": 0
+    },
+    {
+      "id": "item:cheriberry",
+      "present": 6174,
+      "exercised": 3866,
+      "equal": 3866,
+      "differing": 0
+    },
+    {
+      "id": "item:chesnaughtite",
+      "present": 5619,
+      "exercised": 4074,
+      "equal": 4074,
+      "differing": 0
+    },
+    {
+      "id": "item:chestoberry",
+      "present": 4854,
+      "exercised": 3603,
+      "equal": 3603,
+      "differing": 0
+    },
+    {
+      "id": "item:chilanberry",
+      "present": 4436,
+      "exercised": 2402,
+      "equal": 2402,
+      "differing": 0
+    },
+    {
+      "id": "item:chimechite",
+      "present": 1074,
+      "exercised": 441,
+      "equal": 441,
+      "differing": 0
+    },
+    {
+      "id": "item:choiceband",
+      "present": 4341,
+      "exercised": 3127,
+      "equal": 3127,
+      "differing": 0
+    },
+    {
+      "id": "item:choicescarf",
+      "present": 3522,
+      "exercised": 2385,
+      "equal": 2385,
+      "differing": 0
+    },
+    {
+      "id": "item:choicespecs",
+      "present": 4734,
+      "exercised": 2745,
+      "equal": 2745,
+      "differing": 0
+    },
+    {
+      "id": "item:chopleberry",
+      "present": 4503,
+      "exercised": 2465,
+      "equal": 2465,
+      "differing": 0
+    },
+    {
+      "id": "item:clefablite",
+      "present": 1676,
+      "exercised": 1158,
+      "equal": 1158,
+      "differing": 0
+    },
+    {
+      "id": "item:cobaberry",
+      "present": 7698,
+      "exercised": 4674,
+      "equal": 4674,
+      "differing": 0
+    },
+    {
+      "id": "item:colburberry",
+      "present": 4180,
+      "exercised": 3163,
+      "equal": 3163,
+      "differing": 0
+    },
+    {
+      "id": "item:crabominite",
+      "present": 1593,
+      "exercised": 1229,
+      "equal": 1229,
+      "differing": 0
+    },
+    {
+      "id": "item:damprock",
+      "present": 7017,
+      "exercised": 4215,
+      "equal": 4215,
+      "differing": 0
+    },
+    {
+      "id": "item:delphoxite",
+      "present": 4532,
+      "exercised": 2972,
+      "equal": 2972,
+      "differing": 0
+    },
+    {
+      "id": "item:dragalgite",
+      "present": 941,
+      "exercised": 907,
+      "equal": 907,
+      "differing": 0
+    },
+    {
+      "id": "item:dragonfang",
+      "present": 5070,
+      "exercised": 3013,
+      "equal": 3013,
+      "differing": 0
+    },
+    {
+      "id": "item:dragoninite",
+      "present": 1974,
+      "exercised": 1532,
+      "equal": 1532,
+      "differing": 0
+    },
+    {
+      "id": "item:drampanite",
+      "present": 3195,
+      "exercised": 2557,
+      "equal": 2557,
+      "differing": 0
+    },
+    {
+      "id": "item:eelektrossite",
+      "present": 1634,
+      "exercised": 1533,
+      "equal": 1533,
+      "differing": 0
+    },
+    {
+      "id": "item:ejectbutton",
+      "present": 1470,
+      "exercised": 1293,
+      "equal": 1293,
+      "differing": 0
+    },
+    {
+      "id": "item:electricseed",
+      "present": 6008,
+      "exercised": 3432,
+      "equal": 3432,
+      "differing": 0
+    },
+    {
+      "id": "item:emboarite",
+      "present": 3542,
+      "exercised": 1485,
+      "equal": 1485,
+      "differing": 0
+    },
+    {
+      "id": "item:excadrite",
+      "present": 1444,
+      "exercised": 1229,
+      "equal": 1229,
+      "differing": 0
+    },
+    {
+      "id": "item:expertbelt",
+      "present": 2680,
+      "exercised": 1579,
+      "equal": 1579,
+      "differing": 0
+    },
+    {
+      "id": "item:fairyfeather",
+      "present": 4129,
+      "exercised": 3242,
+      "equal": 3242,
+      "differing": 0
+    },
+    {
+      "id": "item:falinksite",
+      "present": 7272,
+      "exercised": 2759,
+      "equal": 2759,
+      "differing": 0
+    },
+    {
+      "id": "item:feraligite",
+      "present": 2125,
+      "exercised": 1715,
+      "equal": 1715,
+      "differing": 0
+    },
+    {
+      "id": "item:flameorb",
+      "present": 3209,
+      "exercised": 2541,
+      "equal": 2541,
+      "differing": 0
+    },
+    {
+      "id": "item:floettite",
+      "present": 1296,
+      "exercised": 1145,
+      "equal": 1145,
+      "differing": 0
+    },
+    {
+      "id": "item:focusband",
+      "present": 6203,
+      "exercised": 3888,
+      "equal": 3888,
+      "differing": 0
+    },
+    {
+      "id": "item:focussash",
+      "present": 5441,
+      "exercised": 2372,
+      "equal": 2372,
+      "differing": 0
+    },
+    {
+      "id": "item:froslassite",
+      "present": 3595,
+      "exercised": 2450,
+      "equal": 2450,
+      "differing": 0
+    },
+    {
+      "id": "item:galladite",
+      "present": 6547,
+      "exercised": 3130,
+      "equal": 3130,
+      "differing": 0
+    },
+    {
+      "id": "item:garchompite",
+      "present": 2246,
+      "exercised": 1766,
+      "equal": 1766,
+      "differing": 0
+    },
+    {
+      "id": "item:garchompitez",
+      "present": 426,
+      "exercised": 90,
+      "equal": 90,
+      "differing": 0
+    },
+    {
+      "id": "item:gardevoirite",
+      "present": 3871,
+      "exercised": 1302,
+      "equal": 1302,
+      "differing": 0
+    },
+    {
+      "id": "item:gengarite",
+      "present": 9408,
+      "exercised": 7465,
+      "equal": 7465,
+      "differing": 0
+    },
+    {
+      "id": "item:glalitite",
+      "present": 1186,
+      "exercised": 604,
+      "equal": 604,
+      "differing": 0
+    },
+    {
+      "id": "item:glimmoranite",
+      "present": 3770,
+      "exercised": 3108,
+      "equal": 3108,
+      "differing": 0
+    },
+    {
+      "id": "item:golisopite",
+      "present": 1888,
+      "exercised": 879,
+      "equal": 879,
+      "differing": 0
+    },
+    {
+      "id": "item:golurkite",
+      "present": 3811,
+      "exercised": 2332,
+      "equal": 2332,
+      "differing": 0
+    },
+    {
+      "id": "item:grassyseed",
+      "present": 6017,
+      "exercised": 3612,
+      "equal": 3612,
+      "differing": 0
+    },
+    {
+      "id": "item:greninjite",
+      "present": 3916,
+      "exercised": 2104,
+      "equal": 2104,
+      "differing": 0
+    },
+    {
+      "id": "item:gyaradosite",
+      "present": 3784,
+      "exercised": 2277,
+      "equal": 2277,
+      "differing": 0
+    },
+    {
+      "id": "item:habanberry",
+      "present": 5594,
+      "exercised": 2432,
+      "equal": 2432,
+      "differing": 0
+    },
+    {
+      "id": "item:hardstone",
+      "present": 4548,
+      "exercised": 3387,
+      "equal": 3387,
+      "differing": 0
+    },
+    {
+      "id": "item:hawluchanite",
+      "present": 2179,
+      "exercised": 1670,
+      "equal": 1670,
+      "differing": 0
+    },
+    {
+      "id": "item:heatranite",
+      "present": 5008,
+      "exercised": 2701,
+      "equal": 2701,
+      "differing": 0
+    },
+    {
+      "id": "item:heatrock",
+      "present": 4536,
+      "exercised": 2875,
+      "equal": 2875,
+      "differing": 0
+    },
+    {
+      "id": "item:heracronite",
+      "present": 5133,
+      "exercised": 4016,
+      "equal": 4016,
+      "differing": 0
+    },
+    {
+      "id": "item:houndoominite",
+      "present": 1735,
+      "exercised": 1373,
+      "equal": 1373,
+      "differing": 0
+    },
+    {
+      "id": "item:icyrock",
+      "present": 4320,
+      "exercised": 2845,
+      "equal": 2845,
+      "differing": 0
+    },
+    {
+      "id": "item:ironball",
+      "present": 5243,
+      "exercised": 3135,
+      "equal": 3135,
+      "differing": 0
+    },
+    {
+      "id": "item:kangaskhanite",
+      "present": 6757,
+      "exercised": 2701,
+      "equal": 2701,
+      "differing": 0
+    },
+    {
+      "id": "item:kasibberry",
+      "present": 3998,
+      "exercised": 2715,
+      "equal": 2715,
+      "differing": 0
+    },
+    {
+      "id": "item:kebiaberry",
+      "present": 6372,
+      "exercised": 4635,
+      "equal": 4635,
+      "differing": 0
+    },
+    {
+      "id": "item:kingsrock",
+      "present": 9659,
+      "exercised": 2487,
+      "equal": 2487,
+      "differing": 0
+    },
+    {
+      "id": "item:latiasite",
+      "present": 3084,
+      "exercised": 2768,
+      "equal": 2768,
+      "differing": 0
+    },
+    {
+      "id": "item:latiosite",
+      "present": 4089,
+      "exercised": 3168,
+      "equal": 3168,
+      "differing": 0
+    },
+    {
+      "id": "item:leek",
+      "present": 6403,
+      "exercised": 3184,
+      "equal": 3184,
+      "differing": 0
+    },
+    {
+      "id": "item:leftovers",
+      "present": 8606,
+      "exercised": 7448,
+      "equal": 7448,
+      "differing": 0
+    },
+    {
+      "id": "item:leppaberry",
+      "present": 7795,
+      "exercised": 4930,
+      "equal": 4930,
+      "differing": 0
+    },
+    {
+      "id": "item:lifeorb",
+      "present": 6769,
+      "exercised": 3905,
+      "equal": 3905,
+      "differing": 0
+    },
+    {
+      "id": "item:lightball",
+      "present": 2352,
+      "exercised": 1595,
+      "equal": 1595,
+      "differing": 0
+    },
+    {
+      "id": "item:lightclay",
+      "present": 1711,
+      "exercised": 1382,
+      "equal": 1382,
+      "differing": 0
+    },
+    {
+      "id": "item:lopunnite",
+      "present": 5430,
+      "exercised": 1961,
+      "equal": 1961,
+      "differing": 0
+    },
+    {
+      "id": "item:lucarionite",
+      "present": 1834,
+      "exercised": 1599,
+      "equal": 1599,
+      "differing": 0
+    },
+    {
+      "id": "item:lucarionitez",
+      "present": 2327,
+      "exercised": 2029,
+      "equal": 2029,
+      "differing": 0
+    },
+    {
+      "id": "item:lumberry",
+      "present": 2677,
+      "exercised": 1850,
+      "equal": 1850,
+      "differing": 0
+    },
+    {
+      "id": "item:magnet",
+      "present": 7114,
+      "exercised": 4294,
+      "equal": 4294,
+      "differing": 0
+    },
+    {
+      "id": "item:malamarite",
+      "present": 4626,
+      "exercised": 2651,
+      "equal": 2651,
+      "differing": 0
+    },
+    {
+      "id": "item:manectite",
+      "present": 1587,
+      "exercised": 1480,
+      "equal": 1480,
+      "differing": 0
+    },
+    {
+      "id": "item:mawilite",
+      "present": 2165,
+      "exercised": 890,
+      "equal": 890,
+      "differing": 0
+    },
+    {
+      "id": "item:medichamite",
+      "present": 2187,
+      "exercised": 2031,
+      "equal": 2031,
+      "differing": 0
+    },
+    {
+      "id": "item:meganiumite",
+      "present": 2001,
+      "exercised": 1775,
+      "equal": 1775,
+      "differing": 0
+    },
+    {
+      "id": "item:mentalherb",
+      "present": 3770,
+      "exercised": 2975,
+      "equal": 2975,
+      "differing": 0
+    },
+    {
+      "id": "item:meowsticite",
+      "present": 35629,
+      "exercised": 4309,
+      "equal": 4309,
+      "differing": 0
+    },
+    {
+      "id": "item:metagrossite",
+      "present": 2638,
+      "exercised": 1647,
+      "equal": 1647,
+      "differing": 0
+    },
+    {
+      "id": "item:metalcoat",
+      "present": 6112,
+      "exercised": 4326,
+      "equal": 4326,
+      "differing": 0
+    },
+    {
+      "id": "item:metronome",
+      "present": 10018,
+      "exercised": 4451,
+      "equal": 4451,
+      "differing": 0
+    },
+    {
+      "id": "item:miracleseed",
+      "present": 6358,
+      "exercised": 3565,
+      "equal": 3565,
+      "differing": 0
+    },
+    {
+      "id": "item:mirrorherb",
+      "present": 7278,
+      "exercised": 3566,
+      "equal": 3566,
+      "differing": 0
+    },
+    {
+      "id": "item:mistyseed",
+      "present": 8762,
+      "exercised": 4796,
+      "equal": 4796,
+      "differing": 0
+    },
+    {
+      "id": "item:muscleband",
+      "present": 5588,
+      "exercised": 3781,
+      "equal": 3781,
+      "differing": 0
+    },
+    {
+      "id": "item:mysticwater",
+      "present": 3245,
+      "exercised": 2255,
+      "equal": 2255,
+      "differing": 0
+    },
+    {
+      "id": "item:nevermeltice",
+      "present": 3546,
+      "exercised": 1757,
+      "equal": 1757,
+      "differing": 0
+    },
+    {
+      "id": "item:normalgem",
+      "present": 5208,
+      "exercised": 3127,
+      "equal": 3127,
+      "differing": 0
+    },
+    {
+      "id": "item:occaberry",
+      "present": 4982,
+      "exercised": 3289,
+      "equal": 3289,
+      "differing": 0
+    },
+    {
+      "id": "item:oranberry",
+      "present": 4022,
+      "exercised": 2875,
+      "equal": 2875,
+      "differing": 0
+    },
+    {
+      "id": "item:passhoberry",
+      "present": 5408,
+      "exercised": 2823,
+      "equal": 2823,
+      "differing": 0
+    },
+    {
+      "id": "item:payapaberry",
+      "present": 4689,
+      "exercised": 2419,
+      "equal": 2419,
+      "differing": 0
+    },
+    {
+      "id": "item:pechaberry",
+      "present": 4234,
+      "exercised": 2854,
+      "equal": 2854,
+      "differing": 0
+    },
+    {
+      "id": "item:persimberry",
+      "present": 6636,
+      "exercised": 3550,
+      "equal": 3550,
+      "differing": 0
+    },
+    {
+      "id": "item:pidgeotite",
+      "present": 1743,
+      "exercised": 1511,
+      "equal": 1511,
+      "differing": 0
+    },
+    {
+      "id": "item:pinsirite",
+      "present": 5910,
+      "exercised": 4653,
+      "equal": 4653,
+      "differing": 0
+    },
+    {
+      "id": "item:poisonbarb",
+      "present": 4165,
+      "exercised": 2759,
+      "equal": 2759,
+      "differing": 0
+    },
+    {
+      "id": "item:psychicseed",
+      "present": 3439,
+      "exercised": 2761,
+      "equal": 2761,
+      "differing": 0
+    },
+    {
+      "id": "item:pyroarite",
+      "present": 3658,
+      "exercised": 1943,
+      "equal": 1943,
+      "differing": 0
+    },
+    {
+      "id": "item:quickclaw",
+      "present": 9407,
+      "exercised": 2839,
+      "equal": 2839,
+      "differing": 0
+    },
+    {
+      "id": "item:raichunitex",
+      "present": 1277,
+      "exercised": 906,
+      "equal": 906,
+      "differing": 0
+    },
+    {
+      "id": "item:raichunitey",
+      "present": 898,
+      "exercised": 870,
+      "equal": 870,
+      "differing": 0
+    },
+    {
+      "id": "item:rawstberry",
+      "present": 5528,
+      "exercised": 3841,
+      "equal": 3841,
+      "differing": 0
+    },
+    {
+      "id": "item:redcard",
+      "present": 2243,
+      "exercised": 1686,
+      "equal": 1686,
+      "differing": 0
+    },
+    {
+      "id": "item:rindoberry",
+      "present": 8140,
+      "exercised": 4908,
+      "equal": 4908,
+      "differing": 0
+    },
+    {
+      "id": "item:rockyhelmet",
+      "present": 5223,
+      "exercised": 3203,
+      "equal": 3203,
+      "differing": 0
+    },
+    {
+      "id": "item:roseliberry",
+      "present": 9273,
+      "exercised": 4845,
+      "equal": 4845,
+      "differing": 0
+    },
+    {
+      "id": "item:sablenite",
+      "present": 456,
+      "exercised": 449,
+      "equal": 449,
+      "differing": 0
+    },
+    {
+      "id": "item:salamencite",
+      "present": 3998,
+      "exercised": 3796,
+      "equal": 3796,
+      "differing": 0
+    },
+    {
+      "id": "item:sceptilite",
+      "present": 3595,
+      "exercised": 1994,
+      "equal": 1994,
+      "differing": 0
+    },
+    {
+      "id": "item:scizorite",
+      "present": 2768,
+      "exercised": 1532,
+      "equal": 1532,
+      "differing": 0
+    },
+    {
+      "id": "item:scolipite",
+      "present": 2793,
+      "exercised": 1480,
+      "equal": 1480,
+      "differing": 0
+    },
+    {
+      "id": "item:scopelens",
+      "present": 3594,
+      "exercised": 2902,
+      "equal": 2902,
+      "differing": 0
+    },
+    {
+      "id": "item:scovillainite",
+      "present": 3672,
+      "exercised": 1063,
+      "equal": 1063,
+      "differing": 0
+    },
+    {
+      "id": "item:scraftinite",
+      "present": 5419,
+      "exercised": 4006,
+      "equal": 4006,
+      "differing": 0
+    },
+    {
+      "id": "item:sharpbeak",
+      "present": 4738,
+      "exercised": 3036,
+      "equal": 3036,
+      "differing": 0
+    },
+    {
+      "id": "item:sharpedonite",
+      "present": 3234,
+      "exercised": 2607,
+      "equal": 2607,
+      "differing": 0
+    },
+    {
+      "id": "item:shedshell",
+      "present": 4175,
+      "exercised": 2735,
+      "equal": 2735,
+      "differing": 0
+    },
+    {
+      "id": "item:shellbell",
+      "present": 6465,
+      "exercised": 4777,
+      "equal": 4777,
+      "differing": 0
+    },
+    {
+      "id": "item:shucaberry",
+      "present": 2201,
+      "exercised": 1435,
+      "equal": 1435,
+      "differing": 0
+    },
+    {
+      "id": "item:silkscarf",
+      "present": 3045,
+      "exercised": 1668,
+      "equal": 1668,
+      "differing": 0
+    },
+    {
+      "id": "item:silverpowder",
+      "present": 7464,
+      "exercised": 3874,
+      "equal": 3874,
+      "differing": 0
+    },
+    {
+      "id": "item:sitrusberry",
+      "present": 8870,
+      "exercised": 5103,
+      "equal": 5103,
+      "differing": 0
+    },
+    {
+      "id": "item:skarmorite",
+      "present": 3658,
+      "exercised": 2529,
+      "equal": 2529,
+      "differing": 0
+    },
+    {
+      "id": "item:slowbronite",
+      "present": 6842,
+      "exercised": 4610,
+      "equal": 4610,
+      "differing": 0
+    },
+    {
+      "id": "item:smoothrock",
+      "present": 5532,
+      "exercised": 3912,
+      "equal": 3912,
+      "differing": 0
+    },
+    {
+      "id": "item:softsand",
+      "present": 5631,
+      "exercised": 2152,
+      "equal": 2152,
+      "differing": 0
+    },
+    {
+      "id": "item:spelltag",
+      "present": 7544,
+      "exercised": 4685,
+      "equal": 4685,
+      "differing": 0
+    },
+    {
+      "id": "item:staraptite",
+      "present": 5499,
+      "exercised": 4581,
+      "equal": 4581,
+      "differing": 0
+    },
+    {
+      "id": "item:starminite",
+      "present": 1268,
+      "exercised": 1243,
+      "equal": 1243,
+      "differing": 0
+    },
+    {
+      "id": "item:steelixite",
+      "present": 2750,
+      "exercised": 1756,
+      "equal": 1756,
+      "differing": 0
+    },
+    {
+      "id": "item:swampertite",
+      "present": 5004,
+      "exercised": 3104,
+      "equal": 3104,
+      "differing": 0
+    },
+    {
+      "id": "item:tangaberry",
+      "present": 5741,
+      "exercised": 2623,
+      "equal": 2623,
+      "differing": 0
+    },
+    {
+      "id": "item:tatsugirinite",
+      "present": 6652,
+      "exercised": 4827,
+      "equal": 4827,
+      "differing": 0
+    },
+    {
+      "id": "item:terrainextender",
+      "present": 4137,
+      "exercised": 3447,
+      "equal": 3447,
+      "differing": 0
+    },
+    {
+      "id": "item:toxicorb",
+      "present": 13092,
+      "exercised": 9283,
+      "equal": 9283,
+      "differing": 0
+    },
+    {
+      "id": "item:twistedspoon",
+      "present": 4880,
+      "exercised": 3342,
+      "equal": 3342,
+      "differing": 0
+    },
+    {
+      "id": "item:tyranitarite",
+      "present": 3095,
+      "exercised": 1936,
+      "equal": 1936,
+      "differing": 0
+    },
+    {
+      "id": "item:venusaurite",
+      "present": 5493,
+      "exercised": 3163,
+      "equal": 3163,
+      "differing": 0
+    },
+    {
+      "id": "item:victreebelite",
+      "present": 1333,
+      "exercised": 1151,
+      "equal": 1151,
+      "differing": 0
+    },
+    {
+      "id": "item:wacanberry",
+      "present": 4607,
+      "exercised": 3281,
+      "equal": 3281,
+      "differing": 0
+    },
+    {
+      "id": "item:weaknesspolicy",
+      "present": 4937,
+      "exercised": 2589,
+      "equal": 2589,
+      "differing": 0
+    },
+    {
+      "id": "item:whiteherb",
+      "present": 14449,
+      "exercised": 8537,
+      "equal": 8537,
+      "differing": 0
+    },
+    {
+      "id": "item:widelens",
+      "present": 3264,
+      "exercised": 2396,
+      "equal": 2396,
+      "differing": 0
+    },
+    {
+      "id": "item:wiseglasses",
+      "present": 1709,
+      "exercised": 1336,
+      "equal": 1336,
+      "differing": 0
+    },
+    {
+      "id": "item:yacheberry",
+      "present": 4733,
+      "exercised": 3864,
+      "equal": 3864,
+      "differing": 0
+    },
+    {
+      "id": "item:zoomlens",
+      "present": 5234,
+      "exercised": 3648,
+      "equal": 3648,
+      "differing": 0
+    },
+    {
+      "id": "kind:damage",
+      "present": 190539,
+      "exercised": 190539,
+      "equal": 190539,
+      "differing": 0
+    },
+    {
+      "id": "kind:move_outcome",
+      "present": 150377,
+      "exercised": 150377,
+      "equal": 150377,
+      "differing": 0
+    },
+    {
+      "id": "kind:speed_order",
+      "present": 130843,
+      "exercised": 130843,
+      "equal": 130843,
+      "differing": 0
+    },
+    {
+      "id": "kind:stats",
+      "present": 5112,
+      "exercised": 5112,
+      "equal": 5112,
+      "differing": 0
+    },
+    {
+      "id": "move:accelerock",
+      "present": 600,
+      "exercised": 72,
+      "equal": 72,
+      "differing": 0
+    },
+    {
+      "id": "move:acidarmor",
+      "present": 5954,
+      "exercised": 73,
+      "equal": 73,
+      "differing": 0
+    },
+    {
+      "id": "move:acidspray",
+      "present": 10290,
+      "exercised": 800,
+      "equal": 800,
+      "differing": 0
+    },
+    {
+      "id": "move:acrobatics",
+      "present": 24040,
+      "exercised": 1720,
+      "equal": 1720,
+      "differing": 0
+    },
+    {
+      "id": "move:acupressure",
+      "present": 1574,
+      "exercised": 34,
+      "equal": 34,
+      "differing": 0
+    },
+    {
+      "id": "move:aerialace",
+      "present": 31394,
+      "exercised": 1969,
+      "equal": 1969,
+      "differing": 0
+    },
+    {
+      "id": "move:afteryou",
+      "present": 6286,
+      "exercised": 284,
+      "equal": 284,
+      "differing": 0
+    },
+    {
+      "id": "move:agility",
+      "present": 18481,
+      "exercised": 669,
+      "equal": 669,
+      "differing": 0
+    },
+    {
+      "id": "move:aircutter",
+      "present": 6279,
+      "exercised": 905,
+      "equal": 905,
+      "differing": 0
+    },
+    {
+      "id": "move:airslash",
+      "present": 3929,
+      "exercised": 426,
+      "equal": 426,
+      "differing": 0
+    },
+    {
+      "id": "move:alluringvoice",
+      "present": 10106,
+      "exercised": 842,
+      "equal": 842,
+      "differing": 0
+    },
+    {
+      "id": "move:allyswitch",
+      "present": 3909,
+      "exercised": 50,
+      "equal": 50,
+      "differing": 0
+    },
+    {
+      "id": "move:amnesia",
+      "present": 6806,
+      "exercised": 168,
+      "equal": 168,
+      "differing": 0
+    },
+    {
+      "id": "move:ancientpower",
+      "present": 5252,
+      "exercised": 327,
+      "equal": 327,
+      "differing": 0
+    },
+    {
+      "id": "move:aquacutter",
+      "present": 542,
+      "exercised": 102,
+      "equal": 102,
+      "differing": 0
+    },
+    {
+      "id": "move:aquajet",
+      "present": 7114,
+      "exercised": 954,
+      "equal": 954,
+      "differing": 0
+    },
+    {
+      "id": "move:aquaring",
+      "present": 3155,
+      "exercised": 182,
+      "equal": 182,
+      "differing": 0
+    },
+    {
+      "id": "move:aquatail",
+      "present": 2649,
+      "exercised": 451,
+      "equal": 451,
+      "differing": 0
+    },
+    {
+      "id": "move:armorcannon",
+      "present": 241,
+      "exercised": 55,
+      "equal": 55,
+      "differing": 0
+    },
+    {
+      "id": "move:aromaticmist",
+      "present": 3886,
+      "exercised": 185,
+      "equal": 185,
+      "differing": 0
+    },
+    {
+      "id": "move:assurance",
+      "present": 7039,
+      "exercised": 1005,
+      "equal": 1005,
+      "differing": 0
+    },
+    {
+      "id": "move:attract",
+      "present": 13020,
+      "exercised": 762,
+      "equal": 762,
+      "differing": 0
+    },
+    {
+      "id": "move:aurasphere",
+      "present": 5118,
+      "exercised": 791,
+      "equal": 791,
+      "differing": 0
+    },
+    {
+      "id": "move:auroraveil",
+      "present": 1656,
+      "exercised": 99,
+      "equal": 99,
+      "differing": 0
+    },
+    {
+      "id": "move:avalanche",
+      "present": 8839,
+      "exercised": 1261,
+      "equal": 1261,
+      "differing": 0
+    },
+    {
+      "id": "move:babydolleyes",
+      "present": 1819,
+      "exercised": 97,
+      "equal": 97,
+      "differing": 0
+    },
+    {
+      "id": "move:banefulbunker",
+      "present": 485,
+      "exercised": 55,
+      "equal": 55,
+      "differing": 0
+    },
+    {
+      "id": "move:barbbarrage",
+      "present": 1739,
+      "exercised": 148,
+      "equal": 148,
+      "differing": 0
+    },
+    {
+      "id": "move:batonpass",
+      "present": 8152,
+      "exercised": 566,
+      "equal": 566,
+      "differing": 0
+    },
+    {
+      "id": "move:beatup",
+      "present": 8238,
+      "exercised": 1176,
+      "equal": 1176,
+      "differing": 0
+    },
+    {
+      "id": "move:belch",
+      "present": 821,
+      "exercised": 165,
+      "equal": 165,
+      "differing": 0
+    },
+    {
+      "id": "move:bellydrum",
+      "present": 155,
+      "exercised": 12,
+      "equal": 12,
+      "differing": 0
+    },
+    {
+      "id": "move:bind",
+      "present": 1295,
+      "exercised": 216,
+      "equal": 216,
+      "differing": 0
+    },
+    {
+      "id": "move:bite",
+      "present": 15291,
+      "exercised": 2612,
+      "equal": 2612,
+      "differing": 0
+    },
+    {
+      "id": "move:blastburn",
+      "present": 1374,
+      "exercised": 281,
+      "equal": 281,
+      "differing": 0
+    },
+    {
+      "id": "move:blazekick",
+      "present": 489,
+      "exercised": 58,
+      "equal": 58,
+      "differing": 0
+    },
+    {
+      "id": "move:blizzard",
+      "present": 11907,
+      "exercised": 1573,
+      "equal": 1573,
+      "differing": 0
+    },
+    {
+      "id": "move:block",
+      "present": 2421,
+      "exercised": 179,
+      "equal": 179,
+      "differing": 0
+    },
+    {
+      "id": "move:bodypress",
+      "present": 10338,
+      "exercised": 1280,
+      "equal": 1280,
+      "differing": 0
+    },
+    {
+      "id": "move:bodyslam",
+      "present": 35118,
+      "exercised": 4781,
+      "equal": 4781,
+      "differing": 0
+    },
+    {
+      "id": "move:boomburst",
+      "present": 2872,
+      "exercised": 209,
+      "equal": 209,
+      "differing": 0
+    },
+    {
+      "id": "move:bounce",
+      "present": 1332,
+      "exercised": 300,
+      "equal": 300,
+      "differing": 0
+    },
+    {
+      "id": "move:bravebird",
+      "present": 1880,
+      "exercised": 335,
+      "equal": 335,
+      "differing": 0
+    },
+    {
+      "id": "move:breakingswipe",
+      "present": 8724,
+      "exercised": 949,
+      "equal": 949,
+      "differing": 0
+    },
+    {
+      "id": "move:brickbreak",
+      "present": 20522,
+      "exercised": 3164,
+      "equal": 3164,
+      "differing": 0
+    },
+    {
+      "id": "move:brutalswing",
+      "present": 7892,
+      "exercised": 1361,
+      "equal": 1361,
+      "differing": 0
+    },
+    {
+      "id": "move:bugbite",
+      "present": 6723,
+      "exercised": 1206,
+      "equal": 1206,
+      "differing": 0
+    },
+    {
+      "id": "move:bugbuzz",
+      "present": 5809,
+      "exercised": 624,
+      "equal": 624,
+      "differing": 0
+    },
+    {
+      "id": "move:bulkup",
+      "present": 3662,
+      "exercised": 205,
+      "equal": 205,
+      "differing": 0
+    },
+    {
+      "id": "move:bulldoze",
+      "present": 23518,
+      "exercised": 3019,
+      "equal": 3019,
+      "differing": 0
+    },
+    {
+      "id": "move:bulletpunch",
+      "present": 781,
+      "exercised": 183,
+      "equal": 183,
+      "differing": 0
+    },
+    {
+      "id": "move:bulletseed",
+      "present": 3408,
+      "exercised": 751,
+      "equal": 751,
+      "differing": 0
+    },
+    {
+      "id": "move:burningjealousy",
+      "present": 3906,
+      "exercised": 633,
+      "equal": 633,
+      "differing": 0
+    },
+    {
+      "id": "move:burnup",
+      "present": 2287,
+      "exercised": 265,
+      "equal": 265,
+      "differing": 0
+    },
+    {
+      "id": "move:calmmind",
+      "present": 13512,
+      "exercised": 715,
+      "equal": 715,
+      "differing": 0
+    },
+    {
+      "id": "move:ceaselessedge",
+      "present": 273,
+      "exercised": 43,
+      "equal": 43,
+      "differing": 0
+    },
+    {
+      "id": "move:charge",
+      "present": 4341,
+      "exercised": 182,
+      "equal": 182,
+      "differing": 0
+    },
+    {
+      "id": "move:chargebeam",
+      "present": 7850,
+      "exercised": 1082,
+      "equal": 1082,
+      "differing": 0
+    },
+    {
+      "id": "move:charm",
+      "present": 10651,
+      "exercised": 629,
+      "equal": 629,
+      "differing": 0
+    },
+    {
+      "id": "move:chillingwater",
+      "present": 15002,
+      "exercised": 2236,
+      "equal": 2236,
+      "differing": 0
+    },
+    {
+      "id": "move:chillyreception",
+      "present": 171,
+      "exercised": 0,
+      "equal": 0,
+      "differing": 0
+    },
+    {
+      "id": "move:circlethrow",
+      "present": 3109,
+      "exercised": 498,
+      "equal": 498,
+      "differing": 0
+    },
+    {
+      "id": "move:clearsmog",
+      "present": 2769,
+      "exercised": 521,
+      "equal": 521,
+      "differing": 0
+    },
+    {
+      "id": "move:closecombat",
+      "present": 15613,
+      "exercised": 2046,
+      "equal": 2046,
+      "differing": 0
+    },
+    {
+      "id": "move:coaching",
+      "present": 3429,
+      "exercised": 175,
+      "equal": 175,
+      "differing": 0
+    },
+    {
+      "id": "move:coil",
+      "present": 264,
+      "exercised": 30,
+      "equal": 30,
+      "differing": 0
+    },
+    {
+      "id": "move:comeuppance",
+      "present": 484,
+      "exercised": 27,
+      "equal": 27,
+      "differing": 0
+    },
+    {
+      "id": "move:confuseray",
+      "present": 11728,
+      "exercised": 754,
+      "equal": 754,
+      "differing": 0
+    },
+    {
+      "id": "move:conversion",
+      "present": 4100,
+      "exercised": 102,
+      "equal": 102,
+      "differing": 0
+    },
+    {
+      "id": "move:copycat",
+      "present": 10106,
+      "exercised": 405,
+      "equal": 405,
+      "differing": 0
+    },
+    {
+      "id": "move:corrosivegas",
+      "present": 362,
+      "exercised": 47,
+      "equal": 47,
+      "differing": 0
+    },
+    {
+      "id": "move:cosmicpower",
+      "present": 544,
+      "exercised": 53,
+      "equal": 53,
+      "differing": 0
+    },
+    {
+      "id": "move:cottonguard",
+      "present": 612,
+      "exercised": 36,
+      "equal": 36,
+      "differing": 0
+    },
+    {
+      "id": "move:cottonspore",
+      "present": 1340,
+      "exercised": 75,
+      "equal": 75,
+      "differing": 0
+    },
+    {
+      "id": "move:counter",
+      "present": 7826,
+      "exercised": 8,
+      "equal": 8,
+      "differing": 0
+    },
+    {
+      "id": "move:covet",
+      "present": 699,
+      "exercised": 171,
+      "equal": 171,
+      "differing": 0
+    },
+    {
+      "id": "move:crosschop",
+      "present": 2814,
+      "exercised": 438,
+      "equal": 438,
+      "differing": 0
+    },
+    {
+      "id": "move:crosspoison",
+      "present": 885,
+      "exercised": 114,
+      "equal": 114,
+      "differing": 0
+    },
+    {
+      "id": "move:crunch",
+      "present": 9264,
+      "exercised": 1471,
+      "equal": 1471,
+      "differing": 0
+    },
+    {
+      "id": "move:crushclaw",
+      "present": 781,
+      "exercised": 161,
+      "equal": 161,
+      "differing": 0
+    },
+    {
+      "id": "move:crushgrip",
+      "present": 1037,
+      "exercised": 100,
+      "equal": 100,
+      "differing": 0
+    },
+    {
+      "id": "move:curse",
+      "present": 15928,
+      "exercised": 832,
+      "equal": 832,
+      "differing": 0
+    },
+    {
+      "id": "move:darkpulse",
+      "present": 11725,
+      "exercised": 1896,
+      "equal": 1896,
+      "differing": 0
+    },
+    {
+      "id": "move:dazzlinggleam",
+      "present": 6094,
+      "exercised": 859,
+      "equal": 859,
+      "differing": 0
+    },
+    {
+      "id": "move:decorate",
+      "present": 204,
+      "exercised": 30,
+      "equal": 30,
+      "differing": 0
+    },
+    {
+      "id": "move:defog",
+      "present": 4454,
+      "exercised": 230,
+      "equal": 230,
+      "differing": 0
+    },
+    {
+      "id": "move:destinybond",
+      "present": 1112,
+      "exercised": 130,
+      "equal": 130,
+      "differing": 0
+    },
+    {
+      "id": "move:detect",
+      "present": 4518,
+      "exercised": 418,
+      "equal": 418,
+      "differing": 0
+    },
+    {
+      "id": "move:dig",
+      "present": 20826,
+      "exercised": 2980,
+      "equal": 2980,
+      "differing": 0
+    },
+    {
+      "id": "move:disable",
+      "present": 11365,
+      "exercised": 773,
+      "equal": 773,
+      "differing": 0
+    },
+    {
+      "id": "move:discharge",
+      "present": 2456,
+      "exercised": 514,
+      "equal": 514,
+      "differing": 0
+    },
+    {
+      "id": "move:dive",
+      "present": 6695,
+      "exercised": 792,
+      "equal": 792,
+      "differing": 0
+    },
+    {
+      "id": "move:doubleedge",
+      "present": 19930,
+      "exercised": 3542,
+      "equal": 3542,
+      "differing": 0
+    },
+    {
+      "id": "move:doublehit",
+      "present": 4200,
+      "exercised": 547,
+      "equal": 547,
+      "differing": 0
+    },
+    {
+      "id": "move:doubleteam",
+      "present": 5082,
+      "exercised": 250,
+      "equal": 250,
+      "differing": 0
+    },
+    {
+      "id": "move:dracometeor",
+      "present": 7439,
+      "exercised": 1139,
+      "equal": 1139,
+      "differing": 0
+    },
+    {
+      "id": "move:dragoncheer",
+      "present": 2983,
+      "exercised": 229,
+      "equal": 229,
+      "differing": 0
+    },
+    {
+      "id": "move:dragonclaw",
+      "present": 6144,
+      "exercised": 752,
+      "equal": 752,
+      "differing": 0
+    },
+    {
+      "id": "move:dragondance",
+      "present": 4719,
+      "exercised": 367,
+      "equal": 367,
+      "differing": 0
+    },
+    {
+      "id": "move:dragonpulse",
+      "present": 15437,
+      "exercised": 1848,
+      "equal": 1848,
+      "differing": 0
+    },
+    {
+      "id": "move:dragonrush",
+      "present": 1908,
+      "exercised": 282,
+      "equal": 282,
+      "differing": 0
+    },
+    {
+      "id": "move:dragontail",
+      "present": 5380,
+      "exercised": 1113,
+      "equal": 1113,
+      "differing": 0
+    },
+    {
+      "id": "move:drainingkiss",
+      "present": 13225,
+      "exercised": 2052,
+      "equal": 2052,
+      "differing": 0
+    },
+    {
+      "id": "move:drainpunch",
+      "present": 10872,
+      "exercised": 1617,
+      "equal": 1617,
+      "differing": 0
+    },
+    {
+      "id": "move:drillpeck",
+      "present": 1353,
+      "exercised": 198,
+      "equal": 198,
+      "differing": 0
+    },
+    {
+      "id": "move:drillrun",
+      "present": 1595,
+      "exercised": 206,
+      "equal": 206,
+      "differing": 0
+    },
+    {
+      "id": "move:dualwingbeat",
+      "present": 3258,
+      "exercised": 541,
+      "equal": 541,
+      "differing": 0
+    },
+    {
+      "id": "move:dynamicpunch",
+      "present": 1295,
+      "exercised": 297,
+      "equal": 297,
+      "differing": 0
+    },
+    {
+      "id": "move:earthpower",
+      "present": 7938,
+      "exercised": 1321,
+      "equal": 1321,
+      "differing": 0
+    },
+    {
+      "id": "move:earthquake",
+      "present": 18750,
+      "exercised": 2367,
+      "equal": 2367,
+      "differing": 0
+    },
+    {
+      "id": "move:eerieimpulse",
+      "present": 2708,
+      "exercised": 94,
+      "equal": 94,
+      "differing": 0
+    },
+    {
+      "id": "move:electricterrain",
+      "present": 1258,
+      "exercised": 115,
+      "equal": 115,
+      "differing": 0
+    },
+    {
+      "id": "move:electroball",
+      "present": 6460,
+      "exercised": 1088,
+      "equal": 1088,
+      "differing": 0
+    },
+    {
+      "id": "move:electroweb",
+      "present": 3946,
+      "exercised": 624,
+      "equal": 624,
+      "differing": 0
+    },
+    {
+      "id": "move:encore",
+      "present": 12197,
+      "exercised": 1179,
+      "equal": 1179,
+      "differing": 0
+    },
+    {
+      "id": "move:endeavor",
+      "present": 27974,
+      "exercised": 4125,
+      "equal": 4125,
+      "differing": 0
+    },
+    {
+      "id": "move:endure",
+      "present": 41906,
+      "exercised": 3571,
+      "equal": 3571,
+      "differing": 0
+    },
+    {
+      "id": "move:energyball",
+      "present": 26905,
+      "exercised": 3294,
+      "equal": 3294,
+      "differing": 0
+    },
+    {
+      "id": "move:entrainment",
+      "present": 713,
+      "exercised": 67,
+      "equal": 67,
+      "differing": 0
+    },
+    {
+      "id": "move:eruption",
+      "present": 2069,
+      "exercised": 226,
+      "equal": 226,
+      "differing": 0
+    },
+    {
+      "id": "move:expandingforce",
+      "present": 11892,
+      "exercised": 1005,
+      "equal": 1005,
+      "differing": 0
+    },
+    {
+      "id": "move:explosion",
+      "present": 1644,
+      "exercised": 173,
+      "equal": 173,
+      "differing": 0
+    },
+    {
+      "id": "move:extrasensory",
+      "present": 1381,
+      "exercised": 198,
+      "equal": 198,
+      "differing": 0
+    },
+    {
+      "id": "move:extremespeed",
+      "present": 330,
+      "exercised": 79,
+      "equal": 79,
+      "differing": 0
+    },
+    {
+      "id": "move:facade",
+      "present": 50354,
+      "exercised": 7916,
+      "equal": 7916,
+      "differing": 0
+    },
+    {
+      "id": "move:fairylock",
+      "present": 2028,
+      "exercised": 25,
+      "equal": 25,
+      "differing": 0
+    },
+    {
+      "id": "move:fakeout",
+      "present": 21058,
+      "exercised": 1245,
+      "equal": 1245,
+      "differing": 0
+    },
+    {
+      "id": "move:faketears",
+      "present": 3630,
+      "exercised": 390,
+      "equal": 390,
+      "differing": 0
+    },
+    {
+      "id": "move:featherdance",
+      "present": 4410,
+      "exercised": 294,
+      "equal": 294,
+      "differing": 0
+    },
+    {
+      "id": "move:feint",
+      "present": 4805,
+      "exercised": 639,
+      "equal": 639,
+      "differing": 0
+    },
+    {
+      "id": "move:fierydance",
+      "present": 144,
+      "exercised": 40,
+      "equal": 40,
+      "differing": 0
+    },
+    {
+      "id": "move:finalgambit",
+      "present": 1218,
+      "exercised": 283,
+      "equal": 283,
+      "differing": 0
+    },
+    {
+      "id": "move:fireblast",
+      "present": 9526,
+      "exercised": 1774,
+      "equal": 1774,
+      "differing": 0
+    },
+    {
+      "id": "move:firefang",
+      "present": 9371,
+      "exercised": 1336,
+      "equal": 1336,
+      "differing": 0
+    },
+    {
+      "id": "move:firelash",
+      "present": 148,
+      "exercised": 35,
+      "equal": 35,
+      "differing": 0
+    },
+    {
+      "id": "move:firepunch",
+      "present": 10777,
+      "exercised": 1699,
+      "equal": 1699,
+      "differing": 0
+    },
+    {
+      "id": "move:firespin",
+      "present": 5897,
+      "exercised": 593,
+      "equal": 593,
+      "differing": 0
+    },
+    {
+      "id": "move:firstimpression",
+      "present": 580,
+      "exercised": 18,
+      "equal": 18,
+      "differing": 0
+    },
+    {
+      "id": "move:fissure",
+      "present": 5028,
+      "exercised": 625,
+      "equal": 625,
+      "differing": 0
+    },
+    {
+      "id": "move:flail",
+      "present": 6755,
+      "exercised": 1266,
+      "equal": 1266,
+      "differing": 0
+    },
+    {
+      "id": "move:flamecharge",
+      "present": 2478,
+      "exercised": 311,
+      "equal": 311,
+      "differing": 0
+    },
+    {
+      "id": "move:flamethrower",
+      "present": 15626,
+      "exercised": 2090,
+      "equal": 2090,
+      "differing": 0
+    },
+    {
+      "id": "move:flareblitz",
+      "present": 10391,
+      "exercised": 1358,
+      "equal": 1358,
+      "differing": 0
+    },
+    {
+      "id": "move:flashcannon",
+      "present": 6392,
+      "exercised": 1355,
+      "equal": 1355,
+      "differing": 0
+    },
+    {
+      "id": "move:flatter",
+      "present": 236,
+      "exercised": 22,
+      "equal": 22,
+      "differing": 0
+    },
+    {
+      "id": "move:fling",
+      "present": 21270,
+      "exercised": 2903,
+      "equal": 2903,
+      "differing": 0
+    },
+    {
+      "id": "move:flipturn",
+      "present": 3785,
+      "exercised": 691,
+      "equal": 691,
+      "differing": 0
+    },
+    {
+      "id": "move:flowertrick",
+      "present": 1464,
+      "exercised": 111,
+      "equal": 111,
+      "differing": 0
+    },
+    {
+      "id": "move:fly",
+      "present": 4003,
+      "exercised": 607,
+      "equal": 607,
+      "differing": 0
+    },
+    {
+      "id": "move:focusblast",
+      "present": 20591,
+      "exercised": 2393,
+      "equal": 2393,
+      "differing": 0
+    },
+    {
+      "id": "move:focusenergy",
+      "present": 17143,
+      "exercised": 1013,
+      "equal": 1013,
+      "differing": 0
+    },
+    {
+      "id": "move:focuspunch",
+      "present": 14886,
+      "exercised": 1168,
+      "equal": 1168,
+      "differing": 0
+    },
+    {
+      "id": "move:followme",
+      "present": 161,
+      "exercised": 27,
+      "equal": 27,
+      "differing": 0
+    },
+    {
+      "id": "move:foulplay",
+      "present": 19888,
+      "exercised": 2319,
+      "equal": 2319,
+      "differing": 0
+    },
+    {
+      "id": "move:freezedry",
+      "present": 555,
+      "exercised": 78,
+      "equal": 78,
+      "differing": 0
+    },
+    {
+      "id": "move:frenzyplant",
+      "present": 2165,
+      "exercised": 272,
+      "equal": 272,
+      "differing": 0
+    },
+    {
+      "id": "move:frostbreath",
+      "present": 795,
+      "exercised": 198,
+      "equal": 198,
+      "differing": 0
+    },
+    {
+      "id": "move:futuresight",
+      "present": 8048,
+      "exercised": 566,
+      "equal": 566,
+      "differing": 0
+    },
+    {
+      "id": "move:gastroacid",
+      "present": 1416,
+      "exercised": 146,
+      "equal": 146,
+      "differing": 0
+    },
+    {
+      "id": "move:gigadrain",
+      "present": 6562,
+      "exercised": 925,
+      "equal": 925,
+      "differing": 0
+    },
+    {
+      "id": "move:gigaimpact",
+      "present": 42731,
+      "exercised": 6570,
+      "equal": 6570,
+      "differing": 0
+    },
+    {
+      "id": "move:gigatonhammer",
+      "present": 300,
+      "exercised": 27,
+      "equal": 27,
+      "differing": 0
+    },
+    {
+      "id": "move:glaiverush",
+      "present": 1550,
+      "exercised": 115,
+      "equal": 115,
+      "differing": 0
+    },
+    {
+      "id": "move:glare",
+      "present": 632,
+      "exercised": 43,
+      "equal": 43,
+      "differing": 0
+    },
+    {
+      "id": "move:grassknot",
+      "present": 17762,
+      "exercised": 2811,
+      "equal": 2811,
+      "differing": 0
+    },
+    {
+      "id": "move:grassyglide",
+      "present": 5045,
+      "exercised": 762,
+      "equal": 762,
+      "differing": 0
+    },
+    {
+      "id": "move:grassyterrain",
+      "present": 5629,
+      "exercised": 271,
+      "equal": 271,
+      "differing": 0
+    },
+    {
+      "id": "move:gravity",
+      "present": 6145,
+      "exercised": 310,
+      "equal": 310,
+      "differing": 0
+    },
+    {
+      "id": "move:growth",
+      "present": 1661,
+      "exercised": 128,
+      "equal": 128,
+      "differing": 0
+    },
+    {
+      "id": "move:guardswap",
+      "present": 6470,
+      "exercised": 339,
+      "equal": 339,
+      "differing": 0
+    },
+    {
+      "id": "move:gunkshot",
+      "present": 9567,
+      "exercised": 1196,
+      "equal": 1196,
+      "differing": 0
+    },
+    {
+      "id": "move:gyroball",
+      "present": 6476,
+      "exercised": 928,
+      "equal": 928,
+      "differing": 0
+    },
+    {
+      "id": "move:hammerarm",
+      "present": 2185,
+      "exercised": 447,
+      "equal": 447,
+      "differing": 0
+    },
+    {
+      "id": "move:hardpress",
+      "present": 6405,
+      "exercised": 1022,
+      "equal": 1022,
+      "differing": 0
+    },
+    {
+      "id": "move:haze",
+      "present": 1799,
+      "exercised": 150,
+      "equal": 150,
+      "differing": 0
+    },
+    {
+      "id": "move:headlongrush",
+      "present": 235,
+      "exercised": 59,
+      "equal": 59,
+      "differing": 0
+    },
+    {
+      "id": "move:headsmash",
+      "present": 502,
+      "exercised": 79,
+      "equal": 79,
+      "differing": 0
+    },
+    {
+      "id": "move:healingwish",
+      "present": 246,
+      "exercised": 12,
+      "equal": 12,
+      "differing": 0
+    },
+    {
+      "id": "move:healpulse",
+      "present": 1751,
+      "exercised": 157,
+      "equal": 157,
+      "differing": 0
+    },
+    {
+      "id": "move:heatcrash",
+      "present": 2310,
+      "exercised": 342,
+      "equal": 342,
+      "differing": 0
+    },
+    {
+      "id": "move:heatwave",
+      "present": 7001,
+      "exercised": 1094,
+      "equal": 1094,
+      "differing": 0
+    },
+    {
+      "id": "move:heavyslam",
+      "present": 5176,
+      "exercised": 892,
+      "equal": 892,
+      "differing": 0
+    },
+    {
+      "id": "move:helpinghand",
+      "present": 28333,
+      "exercised": 1543,
+      "equal": 1543,
+      "differing": 0
+    },
+    {
+      "id": "move:hex",
+      "present": 9961,
+      "exercised": 1662,
+      "equal": 1662,
+      "differing": 0
+    },
+    {
+      "id": "move:highhorsepower",
+      "present": 11059,
+      "exercised": 1231,
+      "equal": 1231,
+      "differing": 0
+    },
+    {
+      "id": "move:highjumpkick",
+      "present": 2548,
+      "exercised": 360,
+      "equal": 360,
+      "differing": 0
+    },
+    {
+      "id": "move:horndrill",
+      "present": 102,
+      "exercised": 26,
+      "equal": 26,
+      "differing": 0
+    },
+    {
+      "id": "move:howl",
+      "present": 2689,
+      "exercised": 166,
+      "equal": 166,
+      "differing": 0
+    },
+    {
+      "id": "move:hurricane",
+      "present": 10807,
+      "exercised": 1884,
+      "equal": 1884,
+      "differing": 0
+    },
+    {
+      "id": "move:hydrocannon",
+      "present": 1882,
+      "exercised": 157,
+      "equal": 157,
+      "differing": 0
+    },
+    {
+      "id": "move:hydropump",
+      "present": 11477,
+      "exercised": 1840,
+      "equal": 1840,
+      "differing": 0
+    },
+    {
+      "id": "move:hyperbeam",
+      "present": 48038,
+      "exercised": 6501,
+      "equal": 6501,
+      "differing": 0
+    },
+    {
+      "id": "move:hypervoice",
+      "present": 12635,
+      "exercised": 1767,
+      "equal": 1767,
+      "differing": 0
+    },
+    {
+      "id": "move:hypnosis",
+      "present": 2914,
+      "exercised": 149,
+      "equal": 149,
+      "differing": 0
+    },
+    {
+      "id": "move:icebeam",
+      "present": 15951,
+      "exercised": 2223,
+      "equal": 2223,
+      "differing": 0
+    },
+    {
+      "id": "move:icefang",
+      "present": 7146,
+      "exercised": 1192,
+      "equal": 1192,
+      "differing": 0
+    },
+    {
+      "id": "move:icehammer",
+      "present": 1237,
+      "exercised": 259,
+      "equal": 259,
+      "differing": 0
+    },
+    {
+      "id": "move:icepunch",
+      "present": 12459,
+      "exercised": 1325,
+      "equal": 1325,
+      "differing": 0
+    },
+    {
+      "id": "move:iceshard",
+      "present": 162,
+      "exercised": 17,
+      "equal": 17,
+      "differing": 0
+    },
+    {
+      "id": "move:icespinner",
+      "present": 4883,
+      "exercised": 530,
+      "equal": 530,
+      "differing": 0
+    },
+    {
+      "id": "move:iciclecrash",
+      "present": 556,
+      "exercised": 116,
+      "equal": 116,
+      "differing": 0
+    },
+    {
+      "id": "move:iciclespear",
+      "present": 444,
+      "exercised": 97,
+      "equal": 97,
+      "differing": 0
+    },
+    {
+      "id": "move:icywind",
+      "present": 16341,
+      "exercised": 2140,
+      "equal": 2140,
+      "differing": 0
+    },
+    {
+      "id": "move:imprison",
+      "present": 4088,
+      "exercised": 240,
+      "equal": 240,
+      "differing": 0
+    },
+    {
+      "id": "move:inferno",
+      "present": 2116,
+      "exercised": 290,
+      "equal": 290,
+      "differing": 0
+    },
+    {
+      "id": "move:infestation",
+      "present": 308,
+      "exercised": 71,
+      "equal": 71,
+      "differing": 0
+    },
+    {
+      "id": "move:ingrain",
+      "present": 260,
+      "exercised": 11,
+      "equal": 11,
+      "differing": 0
+    },
+    {
+      "id": "move:instruct",
+      "present": 250,
+      "exercised": 24,
+      "equal": 24,
+      "differing": 0
+    },
+    {
+      "id": "move:irondefense",
+      "present": 13832,
+      "exercised": 693,
+      "equal": 693,
+      "differing": 0
+    },
+    {
+      "id": "move:ironhead",
+      "present": 19285,
+      "exercised": 2973,
+      "equal": 2973,
+      "differing": 0
+    },
+    {
+      "id": "move:irontail",
+      "present": 23301,
+      "exercised": 3235,
+      "equal": 3235,
+      "differing": 0
+    },
+    {
+      "id": "move:knockoff",
+      "present": 12004,
+      "exercised": 1666,
+      "equal": 1666,
+      "differing": 0
+    },
+    {
+      "id": "move:lashout",
+      "present": 8868,
+      "exercised": 1393,
+      "equal": 1393,
+      "differing": 0
+    },
+    {
+      "id": "move:lastresort",
+      "present": 2429,
+      "exercised": 40,
+      "equal": 40,
+      "differing": 0
+    },
+    {
+      "id": "move:lastrespects",
+      "present": 3840,
+      "exercised": 682,
+      "equal": 682,
+      "differing": 0
+    },
+    {
+      "id": "move:lavaplume",
+      "present": 935,
+      "exercised": 175,
+      "equal": 175,
+      "differing": 0
+    },
+    {
+      "id": "move:leafblade",
+      "present": 2091,
+      "exercised": 450,
+      "equal": 450,
+      "differing": 0
+    },
+    {
+      "id": "move:leafstorm",
+      "present": 2668,
+      "exercised": 460,
+      "equal": 460,
+      "differing": 0
+    },
+    {
+      "id": "move:leechseed",
+      "present": 1987,
+      "exercised": 211,
+      "equal": 211,
+      "differing": 0
+    },
+    {
+      "id": "move:lifedew",
+      "present": 1469,
+      "exercised": 113,
+      "equal": 113,
+      "differing": 0
+    },
+    {
+      "id": "move:lightofruin",
+      "present": 262,
+      "exercised": 74,
+      "equal": 74,
+      "differing": 0
+    },
+    {
+      "id": "move:lightscreen",
+      "present": 22815,
+      "exercised": 1078,
+      "equal": 1078,
+      "differing": 0
+    },
+    {
+      "id": "move:liquidation",
+      "present": 4884,
+      "exercised": 753,
+      "equal": 753,
+      "differing": 0
+    },
+    {
+      "id": "move:lockon",
+      "present": 1051,
+      "exercised": 79,
+      "equal": 79,
+      "differing": 0
+    },
+    {
+      "id": "move:lowkick",
+      "present": 16992,
+      "exercised": 2085,
+      "equal": 2085,
+      "differing": 0
+    },
+    {
+      "id": "move:lowsweep",
+      "present": 12381,
+      "exercised": 1974,
+      "equal": 1974,
+      "differing": 0
+    },
+    {
+      "id": "move:lunge",
+      "present": 8752,
+      "exercised": 963,
+      "equal": 963,
+      "differing": 0
+    },
+    {
+      "id": "move:machpunch",
+      "present": 1189,
+      "exercised": 176,
+      "equal": 176,
+      "differing": 0
+    },
+    {
+      "id": "move:magicroom",
+      "present": 6013,
+      "exercised": 294,
+      "equal": 294,
+      "differing": 0
+    },
+    {
+      "id": "move:magneticflux",
+      "present": 93,
+      "exercised": 6,
+      "equal": 6,
+      "differing": 0
+    },
+    {
+      "id": "move:magnetrise",
+      "present": 1249,
+      "exercised": 91,
+      "equal": 91,
+      "differing": 0
+    },
+    {
+      "id": "move:makeitrain",
+      "present": 577,
+      "exercised": 79,
+      "equal": 79,
+      "differing": 0
+    },
+    {
+      "id": "move:matchagotcha",
+      "present": 2632,
+      "exercised": 160,
+      "equal": 160,
+      "differing": 0
+    },
+    {
+      "id": "move:meanlook",
+      "present": 765,
+      "exercised": 82,
+      "equal": 82,
+      "differing": 0
+    },
+    {
+      "id": "move:megahorn",
+      "present": 4328,
+      "exercised": 513,
+      "equal": 513,
+      "differing": 0
+    },
+    {
+      "id": "move:megakick",
+      "present": 19999,
+      "exercised": 2150,
+      "equal": 2150,
+      "differing": 0
+    },
+    {
+      "id": "move:memento",
+      "present": 1561,
+      "exercised": 165,
+      "equal": 165,
+      "differing": 0
+    },
+    {
+      "id": "move:metalburst",
+      "present": 877,
+      "exercised": 56,
+      "equal": 56,
+      "differing": 0
+    },
+    {
+      "id": "move:metalsound",
+      "present": 3211,
+      "exercised": 282,
+      "equal": 282,
+      "differing": 0
+    },
+    {
+      "id": "move:meteorassault",
+      "present": 536,
+      "exercised": 36,
+      "equal": 36,
+      "differing": 0
+    },
+    {
+      "id": "move:meteorbeam",
+      "present": 3873,
+      "exercised": 537,
+      "equal": 537,
+      "differing": 0
+    },
+    {
+      "id": "move:meteormash",
+      "present": 408,
+      "exercised": 110,
+      "equal": 110,
+      "differing": 0
+    },
+    {
+      "id": "move:minimize",
+      "present": 186,
+      "exercised": 18,
+      "equal": 18,
+      "differing": 0
+    },
+    {
+      "id": "move:mirrorcoat",
+      "present": 10021,
+      "exercised": 0,
+      "equal": 0,
+      "differing": 0
+    },
+    {
+      "id": "move:mistyexplosion",
+      "present": 3392,
+      "exercised": 659,
+      "equal": 659,
+      "differing": 0
+    },
+    {
+      "id": "move:mistyterrain",
+      "present": 734,
+      "exercised": 45,
+      "equal": 45,
+      "differing": 0
+    },
+    {
+      "id": "move:moonblast",
+      "present": 3565,
+      "exercised": 585,
+      "equal": 585,
+      "differing": 0
+    },
+    {
+      "id": "move:moonlight",
+      "present": 3209,
+      "exercised": 108,
+      "equal": 108,
+      "differing": 0
+    },
+    {
+      "id": "move:mortalspin",
+      "present": 421,
+      "exercised": 89,
+      "equal": 89,
+      "differing": 0
+    },
+    {
+      "id": "move:muddywater",
+      "present": 4504,
+      "exercised": 401,
+      "equal": 401,
+      "differing": 0
+    },
+    {
+      "id": "move:mudshot",
+      "present": 9098,
+      "exercised": 1604,
+      "equal": 1604,
+      "differing": 0
+    },
+    {
+      "id": "move:mudslap",
+      "present": 14927,
+      "exercised": 2208,
+      "equal": 2208,
+      "differing": 0
+    },
+    {
+      "id": "move:mysticalfire",
+      "present": 5644,
+      "exercised": 861,
+      "equal": 861,
+      "differing": 0
+    },
+    {
+      "id": "move:nastyplot",
+      "present": 12247,
+      "exercised": 666,
+      "equal": 666,
+      "differing": 0
+    },
+    {
+      "id": "move:nightshade",
+      "present": 6596,
+      "exercised": 896,
+      "equal": 896,
+      "differing": 0
+    },
+    {
+      "id": "move:nightslash",
+      "present": 5057,
+      "exercised": 708,
+      "equal": 708,
+      "differing": 0
+    },
+    {
+      "id": "move:nobleroar",
+      "present": 934,
+      "exercised": 24,
+      "equal": 24,
+      "differing": 0
+    },
+    {
+      "id": "move:nuzzle",
+      "present": 96,
+      "exercised": 24,
+      "equal": 24,
+      "differing": 0
+    },
+    {
+      "id": "move:octolock",
+      "present": 783,
+      "exercised": 74,
+      "equal": 74,
+      "differing": 0
+    },
+    {
+      "id": "move:outrage",
+      "present": 8068,
+      "exercised": 1154,
+      "equal": 1154,
+      "differing": 0
+    },
+    {
+      "id": "move:overheat",
+      "present": 8379,
+      "exercised": 1318,
+      "equal": 1318,
+      "differing": 0
+    },
+    {
+      "id": "move:painsplit",
+      "present": 5052,
+      "exercised": 485,
+      "equal": 485,
+      "differing": 0
+    },
+    {
+      "id": "move:paraboliccharge",
+      "present": 1074,
+      "exercised": 192,
+      "equal": 192,
+      "differing": 0
+    },
+    {
+      "id": "move:partingshot",
+      "present": 894,
+      "exercised": 98,
+      "equal": 98,
+      "differing": 0
+    },
+    {
+      "id": "move:payback",
+      "present": 24570,
+      "exercised": 3229,
+      "equal": 3229,
+      "differing": 0
+    },
+    {
+      "id": "move:perishsong",
+      "present": 1332,
+      "exercised": 93,
+      "equal": 93,
+      "differing": 0
+    },
+    {
+      "id": "move:petalblizzard",
+      "present": 4612,
+      "exercised": 685,
+      "equal": 685,
+      "differing": 0
+    },
+    {
+      "id": "move:petaldance",
+      "present": 2713,
+      "exercised": 427,
+      "equal": 427,
+      "differing": 0
+    },
+    {
+      "id": "move:phantomforce",
+      "present": 5065,
+      "exercised": 536,
+      "equal": 536,
+      "differing": 0
+    },
+    {
+      "id": "move:pinmissile",
+      "present": 3373,
+      "exercised": 566,
+      "equal": 566,
+      "differing": 0
+    },
+    {
+      "id": "move:playrough",
+      "present": 17285,
+      "exercised": 2145,
+      "equal": 2145,
+      "differing": 0
+    },
+    {
+      "id": "move:pluck",
+      "present": 487,
+      "exercised": 62,
+      "equal": 62,
+      "differing": 0
+    },
+    {
+      "id": "move:poisonfang",
+      "present": 1994,
+      "exercised": 322,
+      "equal": 322,
+      "differing": 0
+    },
+    {
+      "id": "move:poisonjab",
+      "present": 4115,
+      "exercised": 879,
+      "equal": 879,
+      "differing": 0
+    },
+    {
+      "id": "move:poisonpowder",
+      "present": 1077,
+      "exercised": 58,
+      "equal": 58,
+      "differing": 0
+    },
+    {
+      "id": "move:pollenpuff",
+      "present": 7388,
+      "exercised": 981,
+      "equal": 981,
+      "differing": 0
+    },
+    {
+      "id": "move:poltergeist",
+      "present": 4931,
+      "exercised": 746,
+      "equal": 746,
+      "differing": 0
+    },
+    {
+      "id": "move:pounce",
+      "present": 10040,
+      "exercised": 1474,
+      "equal": 1474,
+      "differing": 0
+    },
+    {
+      "id": "move:powergem",
+      "present": 4833,
+      "exercised": 473,
+      "equal": 473,
+      "differing": 0
+    },
+    {
+      "id": "move:powersplit",
+      "present": 860,
+      "exercised": 84,
+      "equal": 84,
+      "differing": 0
+    },
+    {
+      "id": "move:powerswap",
+      "present": 3576,
+      "exercised": 158,
+      "equal": 158,
+      "differing": 0
+    },
+    {
+      "id": "move:powerwhip",
+      "present": 4464,
+      "exercised": 631,
+      "equal": 631,
+      "differing": 0
+    },
+    {
+      "id": "move:protect",
+      "present": 59222,
+      "exercised": 4702,
+      "equal": 4702,
+      "differing": 0
+    },
+    {
+      "id": "move:psychic",
+      "present": 18802,
+      "exercised": 2576,
+      "equal": 2576,
+      "differing": 0
+    },
+    {
+      "id": "move:psychicfangs",
+      "present": 6442,
+      "exercised": 940,
+      "equal": 940,
+      "differing": 0
+    },
+    {
+      "id": "move:psychicnoise",
+      "present": 4898,
+      "exercised": 552,
+      "equal": 552,
+      "differing": 0
+    },
+    {
+      "id": "move:psychicterrain",
+      "present": 14114,
+      "exercised": 108,
+      "equal": 108,
+      "differing": 0
+    },
+    {
+      "id": "move:psychocut",
+      "present": 2186,
+      "exercised": 224,
+      "equal": 224,
+      "differing": 0
+    },
+    {
+      "id": "move:psychup",
+      "present": 22426,
+      "exercised": 1406,
+      "equal": 1406,
+      "differing": 0
+    },
+    {
+      "id": "move:psyshock",
+      "present": 18652,
+      "exercised": 1988,
+      "equal": 1988,
+      "differing": 0
+    },
+    {
+      "id": "move:quash",
+      "present": 620,
+      "exercised": 36,
+      "equal": 36,
+      "differing": 0
+    },
+    {
+      "id": "move:quickattack",
+      "present": 9400,
+      "exercised": 1560,
+      "equal": 1560,
+      "differing": 0
+    },
+    {
+      "id": "move:quickguard",
+      "present": 5169,
+      "exercised": 446,
+      "equal": 446,
+      "differing": 0
+    },
+    {
+      "id": "move:quiverdance",
+      "present": 1076,
+      "exercised": 74,
+      "equal": 74,
+      "differing": 0
+    },
+    {
+      "id": "move:ragepowder",
+      "present": 1038,
+      "exercised": 60,
+      "equal": 60,
+      "differing": 0
+    },
+    {
+      "id": "move:ragingbull",
+      "present": 500,
+      "exercised": 88,
+      "equal": 88,
+      "differing": 0
+    },
+    {
+      "id": "move:ragingfury",
+      "present": 109,
+      "exercised": 7,
+      "equal": 7,
+      "differing": 0
+    },
+    {
+      "id": "move:raindance",
+      "present": 25164,
+      "exercised": 1499,
+      "equal": 1499,
+      "differing": 0
+    },
+    {
+      "id": "move:rapidspin",
+      "present": 2891,
+      "exercised": 478,
+      "equal": 478,
+      "differing": 0
+    },
+    {
+      "id": "move:razorshell",
+      "present": 1176,
+      "exercised": 104,
+      "equal": 104,
+      "differing": 0
+    },
+    {
+      "id": "move:recover",
+      "present": 4763,
+      "exercised": 196,
+      "equal": 196,
+      "differing": 0
+    },
+    {
+      "id": "move:recycle",
+      "present": 2453,
+      "exercised": 132,
+      "equal": 132,
+      "differing": 0
+    },
+    {
+      "id": "move:reflect",
+      "present": 20296,
+      "exercised": 1362,
+      "equal": 1362,
+      "differing": 0
+    },
+    {
+      "id": "move:reflecttype",
+      "present": 869,
+      "exercised": 24,
+      "equal": 24,
+      "differing": 0
+    },
+    {
+      "id": "move:rest",
+      "present": 52601,
+      "exercised": 2259,
+      "equal": 2259,
+      "differing": 0
+    },
+    {
+      "id": "move:reversal",
+      "present": 9250,
+      "exercised": 1347,
+      "equal": 1347,
+      "differing": 0
+    },
+    {
+      "id": "move:risingvoltage",
+      "present": 1207,
+      "exercised": 175,
+      "equal": 175,
+      "differing": 0
+    },
+    {
+      "id": "move:roar",
+      "present": 13814,
+      "exercised": 913,
+      "equal": 913,
+      "differing": 0
+    },
+    {
+      "id": "move:rockblast",
+      "present": 7234,
+      "exercised": 1241,
+      "equal": 1241,
+      "differing": 0
+    },
+    {
+      "id": "move:rockpolish",
+      "present": 381,
+      "exercised": 7,
+      "equal": 7,
+      "differing": 0
+    },
+    {
+      "id": "move:rockslide",
+      "present": 13882,
+      "exercised": 1492,
+      "equal": 1492,
+      "differing": 0
+    },
+    {
+      "id": "move:rocktomb",
+      "present": 21206,
+      "exercised": 2923,
+      "equal": 2923,
+      "differing": 0
+    },
+    {
+      "id": "move:roleplay",
+      "present": 5228,
+      "exercised": 164,
+      "equal": 164,
+      "differing": 0
+    },
+    {
+      "id": "move:roost",
+      "present": 7865,
+      "exercised": 200,
+      "equal": 200,
+      "differing": 0
+    },
+    {
+      "id": "move:round",
+      "present": 60672,
+      "exercised": 9607,
+      "equal": 9607,
+      "differing": 0
+    },
+    {
+      "id": "move:sacredsword",
+      "present": 1779,
+      "exercised": 417,
+      "equal": 417,
+      "differing": 0
+    },
+    {
+      "id": "move:safeguard",
+      "present": 16704,
+      "exercised": 747,
+      "equal": 747,
+      "differing": 0
+    },
+    {
+      "id": "move:sandstorm",
+      "present": 8824,
+      "exercised": 576,
+      "equal": 576,
+      "differing": 0
+    },
+    {
+      "id": "move:sandtomb",
+      "present": 6078,
+      "exercised": 494,
+      "equal": 494,
+      "differing": 0
+    },
+    {
+      "id": "move:scald",
+      "present": 6496,
+      "exercised": 644,
+      "equal": 644,
+      "differing": 0
+    },
+    {
+      "id": "move:scaleshot",
+      "present": 5009,
+      "exercised": 1102,
+      "equal": 1102,
+      "differing": 0
+    },
+    {
+      "id": "move:scaryface",
+      "present": 22824,
+      "exercised": 1507,
+      "equal": 1507,
+      "differing": 0
+    },
+    {
+      "id": "move:scorchingsands",
+      "present": 3368,
+      "exercised": 556,
+      "equal": 556,
+      "differing": 0
+    },
+    {
+      "id": "move:screech",
+      "present": 6949,
+      "exercised": 523,
+      "equal": 523,
+      "differing": 0
+    },
+    {
+      "id": "move:seedbomb",
+      "present": 7970,
+      "exercised": 1103,
+      "equal": 1103,
+      "differing": 0
+    },
+    {
+      "id": "move:seismictoss",
+      "present": 4956,
+      "exercised": 643,
+      "equal": 643,
+      "differing": 0
+    },
+    {
+      "id": "move:selfdestruct",
+      "present": 1675,
+      "exercised": 321,
+      "equal": 321,
+      "differing": 0
+    },
+    {
+      "id": "move:shadowball",
+      "present": 16363,
+      "exercised": 2205,
+      "equal": 2205,
+      "differing": 0
+    },
+    {
+      "id": "move:shadowclaw",
+      "present": 13013,
+      "exercised": 2104,
+      "equal": 2104,
+      "differing": 0
+    },
+    {
+      "id": "move:shadowpunch",
+      "present": 982,
+      "exercised": 161,
+      "equal": 161,
+      "differing": 0
+    },
+    {
+      "id": "move:shadowsneak",
+      "present": 2879,
+      "exercised": 446,
+      "equal": 446,
+      "differing": 0
+    },
+    {
+      "id": "move:shedtail",
+      "present": 186,
+      "exercised": 24,
+      "equal": 24,
+      "differing": 0
+    },
+    {
+      "id": "move:sheercold",
+      "present": 1890,
+      "exercised": 192,
+      "equal": 192,
+      "differing": 0
+    },
+    {
+      "id": "move:shellsidearm",
+      "present": 85,
+      "exercised": 16,
+      "equal": 16,
+      "differing": 0
+    },
+    {
+      "id": "move:simplebeam",
+      "present": 580,
+      "exercised": 54,
+      "equal": 54,
+      "differing": 0
+    },
+    {
+      "id": "move:sing",
+      "present": 984,
+      "exercised": 39,
+      "equal": 39,
+      "differing": 0
+    },
+    {
+      "id": "move:skillswap",
+      "present": 12047,
+      "exercised": 639,
+      "equal": 639,
+      "differing": 0
+    },
+    {
+      "id": "move:skittersmack",
+      "present": 2135,
+      "exercised": 390,
+      "equal": 390,
+      "differing": 0
+    },
+    {
+      "id": "move:skyattack",
+      "present": 674,
+      "exercised": 151,
+      "equal": 151,
+      "differing": 0
+    },
+    {
+      "id": "move:slackoff",
+      "present": 5284,
+      "exercised": 65,
+      "equal": 65,
+      "differing": 0
+    },
+    {
+      "id": "move:slash",
+      "present": 6639,
+      "exercised": 924,
+      "equal": 924,
+      "differing": 0
+    },
+    {
+      "id": "move:sleeppowder",
+      "present": 1217,
+      "exercised": 68,
+      "equal": 68,
+      "differing": 0
+    },
+    {
+      "id": "move:sleeptalk",
+      "present": 50542,
+      "exercised": 3034,
+      "equal": 3034,
+      "differing": 0
+    },
+    {
+      "id": "move:sludgebomb",
+      "present": 9557,
+      "exercised": 1308,
+      "equal": 1308,
+      "differing": 0
+    },
+    {
+      "id": "move:sludgewave",
+      "present": 12298,
+      "exercised": 1352,
+      "equal": 1352,
+      "differing": 0
+    },
+    {
+      "id": "move:smackdown",
+      "present": 6084,
+      "exercised": 1027,
+      "equal": 1027,
+      "differing": 0
+    },
+    {
+      "id": "move:smartstrike",
+      "present": 2349,
+      "exercised": 538,
+      "equal": 538,
+      "differing": 0
+    },
+    {
+      "id": "move:snarl",
+      "present": 6846,
+      "exercised": 1076,
+      "equal": 1076,
+      "differing": 0
+    },
+    {
+      "id": "move:snipeshot",
+      "present": 512,
+      "exercised": 60,
+      "equal": 60,
+      "differing": 0
+    },
+    {
+      "id": "move:snore",
+      "present": 55183,
+      "exercised": 7386,
+      "equal": 7386,
+      "differing": 0
+    },
+    {
+      "id": "move:snowscape",
+      "present": 10475,
+      "exercised": 355,
+      "equal": 355,
+      "differing": 0
+    },
+    {
+      "id": "move:soak",
+      "present": 8296,
+      "exercised": 474,
+      "equal": 474,
+      "differing": 0
+    },
+    {
+      "id": "move:solarbeam",
+      "present": 23902,
+      "exercised": 4072,
+      "equal": 4072,
+      "differing": 0
+    },
+    {
+      "id": "move:solarblade",
+      "present": 2941,
+      "exercised": 416,
+      "equal": 416,
+      "differing": 0
+    },
+    {
+      "id": "move:speedswap",
+      "present": 2806,
+      "exercised": 187,
+      "equal": 187,
+      "differing": 0
+    },
+    {
+      "id": "move:spikes",
+      "present": 5963,
+      "exercised": 339,
+      "equal": 339,
+      "differing": 0
+    },
+    {
+      "id": "move:spikyshield",
+      "present": 827,
+      "exercised": 120,
+      "equal": 120,
+      "differing": 0
+    },
+    {
+      "id": "move:spiritbreak",
+      "present": 870,
+      "exercised": 189,
+      "equal": 189,
+      "differing": 0
+    },
+    {
+      "id": "move:spite",
+      "present": 9670,
+      "exercised": 542,
+      "equal": 542,
+      "differing": 0
+    },
+    {
+      "id": "move:spitup",
+      "present": 5917,
+      "exercised": 814,
+      "equal": 814,
+      "differing": 0
+    },
+    {
+      "id": "move:stealthrock",
+      "present": 8363,
+      "exercised": 580,
+      "equal": 580,
+      "differing": 0
+    },
+    {
+      "id": "move:steelbeam",
+      "present": 3134,
+      "exercised": 503,
+      "equal": 503,
+      "differing": 0
+    },
+    {
+      "id": "move:steelroller",
+      "present": 437,
+      "exercised": 90,
+      "equal": 90,
+      "differing": 0
+    },
+    {
+      "id": "move:steelwing",
+      "present": 4857,
+      "exercised": 978,
+      "equal": 978,
+      "differing": 0
+    },
+    {
+      "id": "move:stickyweb",
+      "present": 1184,
+      "exercised": 59,
+      "equal": 59,
+      "differing": 0
+    },
+    {
+      "id": "move:stockpile",
+      "present": 1871,
+      "exercised": 113,
+      "equal": 113,
+      "differing": 0
+    },
+    {
+      "id": "move:stompingtantrum",
+      "present": 16247,
+      "exercised": 2207,
+      "equal": 2207,
+      "differing": 0
+    },
+    {
+      "id": "move:stoneaxe",
+      "present": 1322,
+      "exercised": 79,
+      "equal": 79,
+      "differing": 0
+    },
+    {
+      "id": "move:stoneedge",
+      "present": 7985,
+      "exercised": 1221,
+      "equal": 1221,
+      "differing": 0
+    },
+    {
+      "id": "move:storedpower",
+      "present": 20068,
+      "exercised": 2319,
+      "equal": 2319,
+      "differing": 0
+    },
+    {
+      "id": "move:stormthrow",
+      "present": 210,
+      "exercised": 37,
+      "equal": 37,
+      "differing": 0
+    },
+    {
+      "id": "move:stringshot",
+      "present": 1805,
+      "exercised": 56,
+      "equal": 56,
+      "differing": 0
+    },
+    {
+      "id": "move:struggle",
+      "present": 54,
+      "exercised": 54,
+      "equal": 54,
+      "differing": 0
+    },
+    {
+      "id": "move:strugglebug",
+      "present": 3988,
+      "exercised": 620,
+      "equal": 620,
+      "differing": 0
+    },
+    {
+      "id": "move:stuffcheeks",
+      "present": 47,
+      "exercised": 6,
+      "equal": 6,
+      "differing": 0
+    },
+    {
+      "id": "move:stunspore",
+      "present": 668,
+      "exercised": 46,
+      "equal": 46,
+      "differing": 0
+    },
+    {
+      "id": "move:substitute",
+      "present": 49937,
+      "exercised": 2867,
+      "equal": 2867,
+      "differing": 0
+    },
+    {
+      "id": "move:suckerpunch",
+      "present": 9208,
+      "exercised": 1156,
+      "equal": 1156,
+      "differing": 0
+    },
+    {
+      "id": "move:sunnyday",
+      "present": 29991,
+      "exercised": 1632,
+      "equal": 1632,
+      "differing": 0
+    },
+    {
+      "id": "move:supercellslam",
+      "present": 3165,
+      "exercised": 543,
+      "equal": 543,
+      "differing": 0
+    },
+    {
+      "id": "move:superfang",
+      "present": 2333,
+      "exercised": 452,
+      "equal": 452,
+      "differing": 0
+    },
+    {
+      "id": "move:superpower",
+      "present": 10271,
+      "exercised": 1591,
+      "equal": 1591,
+      "differing": 0
+    },
+    {
+      "id": "move:surf",
+      "present": 9864,
+      "exercised": 1294,
+      "equal": 1294,
+      "differing": 0
+    },
+    {
+      "id": "move:swagger",
+      "present": 5180,
+      "exercised": 477,
+      "equal": 477,
+      "differing": 0
+    },
+    {
+      "id": "move:swallow",
+      "present": 1703,
+      "exercised": 86,
+      "equal": 86,
+      "differing": 0
+    },
+    {
+      "id": "move:sweetkiss",
+      "present": 2092,
+      "exercised": 239,
+      "equal": 239,
+      "differing": 0
+    },
+    {
+      "id": "move:sweetscent",
+      "present": 2561,
+      "exercised": 204,
+      "equal": 204,
+      "differing": 0
+    },
+    {
+      "id": "move:switcheroo",
+      "present": 5622,
+      "exercised": 374,
+      "equal": 374,
+      "differing": 0
+    },
+    {
+      "id": "move:swordsdance",
+      "present": 11227,
+      "exercised": 658,
+      "equal": 658,
+      "differing": 0
+    },
+    {
+      "id": "move:synthesis",
+      "present": 3100,
+      "exercised": 289,
+      "equal": 289,
+      "differing": 0
+    },
+    {
+      "id": "move:syrupbomb",
+      "present": 605,
+      "exercised": 134,
+      "equal": 134,
+      "differing": 0
+    },
+    {
+      "id": "move:tailslap",
+      "present": 3880,
+      "exercised": 214,
+      "equal": 214,
+      "differing": 0
+    },
+    {
+      "id": "move:tailwind",
+      "present": 18340,
+      "exercised": 1004,
+      "equal": 1004,
+      "differing": 0
+    },
+    {
+      "id": "move:taunt",
+      "present": 17572,
+      "exercised": 1195,
+      "equal": 1195,
+      "differing": 0
+    },
+    {
+      "id": "move:tearfullook",
+      "present": 1493,
+      "exercised": 112,
+      "equal": 112,
+      "differing": 0
+    },
+    {
+      "id": "move:teatime",
+      "present": 154,
+      "exercised": 18,
+      "equal": 18,
+      "differing": 0
+    },
+    {
+      "id": "move:temperflare",
+      "present": 5813,
+      "exercised": 856,
+      "equal": 856,
+      "differing": 0
+    },
+    {
+      "id": "move:terrainpulse",
+      "present": 2209,
+      "exercised": 334,
+      "equal": 334,
+      "differing": 0
+    },
+    {
+      "id": "move:thief",
+      "present": 23388,
+      "exercised": 4004,
+      "equal": 4004,
+      "differing": 0
+    },
+    {
+      "id": "move:thrash",
+      "present": 8580,
+      "exercised": 1166,
+      "equal": 1166,
+      "differing": 0
+    },
+    {
+      "id": "move:throatchop",
+      "present": 24795,
+      "exercised": 4444,
+      "equal": 4444,
+      "differing": 0
+    },
+    {
+      "id": "move:thunder",
+      "present": 10891,
+      "exercised": 1803,
+      "equal": 1803,
+      "differing": 0
+    },
+    {
+      "id": "move:thunderbolt",
+      "present": 17694,
+      "exercised": 2538,
+      "equal": 2538,
+      "differing": 0
+    },
+    {
+      "id": "move:thunderfang",
+      "present": 9397,
+      "exercised": 1582,
+      "equal": 1582,
+      "differing": 0
+    },
+    {
+      "id": "move:thunderpunch",
+      "present": 14184,
+      "exercised": 2011,
+      "equal": 2011,
+      "differing": 0
+    },
+    {
+      "id": "move:thunderwave",
+      "present": 10697,
+      "exercised": 770,
+      "equal": 770,
+      "differing": 0
+    },
+    {
+      "id": "move:tickle",
+      "present": 1981,
+      "exercised": 197,
+      "equal": 197,
+      "differing": 0
+    },
+    {
+      "id": "move:topsyturvy",
+      "present": 416,
+      "exercised": 40,
+      "equal": 40,
+      "differing": 0
+    },
+    {
+      "id": "move:torment",
+      "present": 15704,
+      "exercised": 1197,
+      "equal": 1197,
+      "differing": 0
+    },
+    {
+      "id": "move:toxic",
+      "present": 6656,
+      "exercised": 518,
+      "equal": 518,
+      "differing": 0
+    },
+    {
+      "id": "move:toxicspikes",
+      "present": 1010,
+      "exercised": 86,
+      "equal": 86,
+      "differing": 0
+    },
+    {
+      "id": "move:trailblaze",
+      "present": 15964,
+      "exercised": 2652,
+      "equal": 2652,
+      "differing": 0
+    },
+    {
+      "id": "move:transform",
+      "present": 3894,
+      "exercised": 30,
+      "equal": 30,
+      "differing": 0
+    },
+    {
+      "id": "move:triattack",
+      "present": 4800,
+      "exercised": 747,
+      "equal": 747,
+      "differing": 0
+    },
+    {
+      "id": "move:trick",
+      "present": 12259,
+      "exercised": 688,
+      "equal": 688,
+      "differing": 0
+    },
+    {
+      "id": "move:trickortreat",
+      "present": 858,
+      "exercised": 12,
+      "equal": 12,
+      "differing": 0
+    },
+    {
+      "id": "move:trickroom",
+      "present": 17601,
+      "exercised": 801,
+      "equal": 801,
+      "differing": 0
+    },
+    {
+      "id": "move:tripleaxel",
+      "present": 4436,
+      "exercised": 578,
+      "equal": 578,
+      "differing": 0
+    },
+    {
+      "id": "move:twinbeam",
+      "present": 235,
+      "exercised": 67,
+      "equal": 67,
+      "differing": 0
+    },
+    {
+      "id": "move:upperhand",
+      "present": 4159,
+      "exercised": 1046,
+      "equal": 1046,
+      "differing": 0
+    },
+    {
+      "id": "move:uproar",
+      "present": 17339,
+      "exercised": 2878,
+      "equal": 2878,
+      "differing": 0
+    },
+    {
+      "id": "move:uturn",
+      "present": 12525,
+      "exercised": 1940,
+      "equal": 1940,
+      "differing": 0
+    },
+    {
+      "id": "move:vacuumwave",
+      "present": 2592,
+      "exercised": 521,
+      "equal": 521,
+      "differing": 0
+    },
+    {
+      "id": "move:venoshock",
+      "present": 5494,
+      "exercised": 1152,
+      "equal": 1152,
+      "differing": 0
+    },
+    {
+      "id": "move:voltswitch",
+      "present": 2954,
+      "exercised": 431,
+      "equal": 431,
+      "differing": 0
+    },
+    {
+      "id": "move:volttackle",
+      "present": 48,
+      "exercised": 8,
+      "equal": 8,
+      "differing": 0
+    },
+    {
+      "id": "move:waterfall",
+      "present": 8266,
+      "exercised": 1045,
+      "equal": 1045,
+      "differing": 0
+    },
+    {
+      "id": "move:waterpulse",
+      "present": 11617,
+      "exercised": 1852,
+      "equal": 1852,
+      "differing": 0
+    },
+    {
+      "id": "move:watershuriken",
+      "present": 457,
+      "exercised": 110,
+      "equal": 110,
+      "differing": 0
+    },
+    {
+      "id": "move:wavecrash",
+      "present": 1141,
+      "exercised": 155,
+      "equal": 155,
+      "differing": 0
+    },
+    {
+      "id": "move:weatherball",
+      "present": 8571,
+      "exercised": 1324,
+      "equal": 1324,
+      "differing": 0
+    },
+    {
+      "id": "move:whirlpool",
+      "present": 8502,
+      "exercised": 1222,
+      "equal": 1222,
+      "differing": 0
+    },
+    {
+      "id": "move:whirlwind",
+      "present": 2045,
+      "exercised": 205,
+      "equal": 205,
+      "differing": 0
+    },
+    {
+      "id": "move:wideguard",
+      "present": 1915,
+      "exercised": 197,
+      "equal": 197,
+      "differing": 0
+    },
+    {
+      "id": "move:wildcharge",
+      "present": 8574,
+      "exercised": 1037,
+      "equal": 1037,
+      "differing": 0
+    },
+    {
+      "id": "move:willowisp",
+      "present": 9702,
+      "exercised": 649,
+      "equal": 649,
+      "differing": 0
+    },
+    {
+      "id": "move:wish",
+      "present": 6790,
+      "exercised": 316,
+      "equal": 316,
+      "differing": 0
+    },
+    {
+      "id": "move:wonderroom",
+      "present": 8944,
+      "exercised": 354,
+      "equal": 354,
+      "differing": 0
+    },
+    {
+      "id": "move:woodhammer",
+      "present": 2434,
+      "exercised": 275,
+      "equal": 275,
+      "differing": 0
+    },
+    {
+      "id": "move:worryseed",
+      "present": 2082,
+      "exercised": 185,
+      "equal": 185,
+      "differing": 0
+    },
+    {
+      "id": "move:wrap",
+      "present": 732,
+      "exercised": 133,
+      "equal": 133,
+      "differing": 0
+    },
+    {
+      "id": "move:xscissor",
+      "present": 6744,
+      "exercised": 771,
+      "equal": 771,
+      "differing": 0
+    },
+    {
+      "id": "move:yawn",
+      "present": 48121,
+      "exercised": 1232,
+      "equal": 1232,
+      "differing": 0
+    },
+    {
+      "id": "move:zapcannon",
+      "present": 1621,
+      "exercised": 340,
+      "equal": 340,
+      "differing": 0
+    },
+    {
+      "id": "move:zenheadbutt",
+      "present": 22667,
+      "exercised": 3390,
+      "equal": 3390,
+      "differing": 0
+    },
+    {
+      "id": "move:zingzap",
+      "present": 229,
+      "exercised": 59,
+      "equal": 59,
+      "differing": 0
+    },
+    {
+      "id": "side:aurora_veil",
+      "present": 530,
+      "exercised": 522,
+      "equal": 522,
+      "differing": 0
+    },
+    {
+      "id": "side:light_screen",
+      "present": 18168,
+      "exercised": 9551,
+      "equal": 9551,
+      "differing": 0
+    },
+    {
+      "id": "side:reflect",
+      "present": 16532,
+      "exercised": 12776,
+      "equal": 12776,
+      "differing": 0
+    },
+    {
+      "id": "side:tailwind",
+      "present": 13304,
+      "exercised": 9435,
+      "equal": 9435,
+      "differing": 0
+    },
+    {
+      "id": "slot:futuremove",
+      "present": 1852,
+      "exercised": 27,
+      "equal": 27,
+      "differing": 0
+    },
+    {
+      "id": "slot:wish",
+      "present": 705,
+      "exercised": 221,
+      "equal": 221,
+      "differing": 0
+    },
+    {
+      "id": "species:abomasnow",
+      "present": 2455,
+      "exercised": 1858,
+      "equal": 1858,
+      "differing": 0
+    },
+    {
+      "id": "species:abomasnowmega",
+      "present": 577,
+      "exercised": 557,
+      "equal": 557,
+      "differing": 0
+    },
+    {
+      "id": "species:absol",
+      "present": 4663,
+      "exercised": 3587,
+      "equal": 3587,
+      "differing": 0
+    },
+    {
+      "id": "species:absolmega",
+      "present": 497,
+      "exercised": 456,
+      "equal": 456,
+      "differing": 0
+    },
+    {
+      "id": "species:absolmegaz",
+      "present": 609,
+      "exercised": 603,
+      "equal": 603,
+      "differing": 0
+    },
+    {
+      "id": "species:aegislash",
+      "present": 3602,
+      "exercised": 3251,
+      "equal": 3251,
+      "differing": 0
+    },
+    {
+      "id": "species:aerodactyl",
+      "present": 9479,
+      "exercised": 6147,
+      "equal": 6147,
+      "differing": 0
+    },
+    {
+      "id": "species:aerodactylmega",
+      "present": 1165,
+      "exercised": 895,
+      "equal": 895,
+      "differing": 0
+    },
+    {
+      "id": "species:aggron",
+      "present": 3935,
+      "exercised": 2057,
+      "equal": 2057,
+      "differing": 0
+    },
+    {
+      "id": "species:aggronmega",
+      "present": 701,
+      "exercised": 697,
+      "equal": 697,
+      "differing": 0
+    },
+    {
+      "id": "species:alakazam",
+      "present": 4704,
+      "exercised": 2751,
+      "equal": 2751,
+      "differing": 0
+    },
+    {
+      "id": "species:alakazammega",
+      "present": 5282,
+      "exercised": 521,
+      "equal": 521,
+      "differing": 0
+    },
+    {
+      "id": "species:alcremie",
+      "present": 1129,
+      "exercised": 621,
+      "equal": 621,
+      "differing": 0
+    },
+    {
+      "id": "species:alcremielemoncream",
+      "present": 2238,
+      "exercised": 1858,
+      "equal": 1858,
+      "differing": 0
+    },
+    {
+      "id": "species:alcremiematchacream",
+      "present": 3494,
+      "exercised": 2255,
+      "equal": 2255,
+      "differing": 0
+    },
+    {
+      "id": "species:alcremiemintcream",
+      "present": 1869,
+      "exercised": 988,
+      "equal": 988,
+      "differing": 0
+    },
+    {
+      "id": "species:alcremierainbowswirl",
+      "present": 1452,
+      "exercised": 1212,
+      "equal": 1212,
+      "differing": 0
+    },
+    {
+      "id": "species:alcremierubycream",
+      "present": 5610,
+      "exercised": 2792,
+      "equal": 2792,
+      "differing": 0
+    },
+    {
+      "id": "species:alcremierubyswirl",
+      "present": 2868,
+      "exercised": 2504,
+      "equal": 2504,
+      "differing": 0
+    },
+    {
+      "id": "species:altaria",
+      "present": 13643,
+      "exercised": 7289,
+      "equal": 7289,
+      "differing": 0
+    },
+    {
+      "id": "species:altariamega",
+      "present": 3060,
+      "exercised": 2213,
+      "equal": 2213,
+      "differing": 0
+    },
+    {
+      "id": "species:ampharos",
+      "present": 6598,
+      "exercised": 4619,
+      "equal": 4619,
+      "differing": 0
+    },
+    {
+      "id": "species:ampharosmega",
+      "present": 254,
+      "exercised": 244,
+      "equal": 244,
+      "differing": 0
+    },
+    {
+      "id": "species:annihilape",
+      "present": 4823,
+      "exercised": 2366,
+      "equal": 2366,
+      "differing": 0
+    },
+    {
+      "id": "species:appletun",
+      "present": 3404,
+      "exercised": 2913,
+      "equal": 2913,
+      "differing": 0
+    },
+    {
+      "id": "species:araquanid",
+      "present": 4161,
+      "exercised": 3306,
+      "equal": 3306,
+      "differing": 0
+    },
+    {
+      "id": "species:arbok",
+      "present": 3186,
+      "exercised": 2372,
+      "equal": 2372,
+      "differing": 0
+    },
+    {
+      "id": "species:arboliva",
+      "present": 2890,
+      "exercised": 2631,
+      "equal": 2631,
+      "differing": 0
+    },
+    {
+      "id": "species:arcanine",
+      "present": 6762,
+      "exercised": 3985,
+      "equal": 3985,
+      "differing": 0
+    },
+    {
+      "id": "species:arcaninehisui",
+      "present": 6096,
+      "exercised": 2650,
+      "equal": 2650,
+      "differing": 0
+    },
+    {
+      "id": "species:archaludon",
+      "present": 3378,
+      "exercised": 2255,
+      "equal": 2255,
+      "differing": 0
+    },
+    {
+      "id": "species:ariados",
+      "present": 5381,
+      "exercised": 3422,
+      "equal": 3422,
+      "differing": 0
+    },
+    {
+      "id": "species:armarouge",
+      "present": 6923,
+      "exercised": 4632,
+      "equal": 4632,
+      "differing": 0
+    },
+    {
+      "id": "species:aromatisse",
+      "present": 4802,
+      "exercised": 3601,
+      "equal": 3601,
+      "differing": 0
+    },
+    {
+      "id": "species:audino",
+      "present": 6703,
+      "exercised": 3734,
+      "equal": 3734,
+      "differing": 0
+    },
+    {
+      "id": "species:audinomega",
+      "present": 5101,
+      "exercised": 2980,
+      "equal": 2980,
+      "differing": 0
+    },
+    {
+      "id": "species:aurorus",
+      "present": 1334,
+      "exercised": 1016,
+      "equal": 1016,
+      "differing": 0
+    },
+    {
+      "id": "species:avalugg",
+      "present": 8156,
+      "exercised": 4260,
+      "equal": 4260,
+      "differing": 0
+    },
+    {
+      "id": "species:avalugghisui",
+      "present": 4516,
+      "exercised": 2881,
+      "equal": 2881,
+      "differing": 0
+    },
+    {
+      "id": "species:azumarill",
+      "present": 2060,
+      "exercised": 1179,
+      "equal": 1179,
+      "differing": 0
+    },
+    {
+      "id": "species:banette",
+      "present": 5103,
+      "exercised": 3426,
+      "equal": 3426,
+      "differing": 0
+    },
+    {
+      "id": "species:banettemega",
+      "present": 431,
+      "exercised": 402,
+      "equal": 402,
+      "differing": 0
+    },
+    {
+      "id": "species:barbaracle",
+      "present": 5350,
+      "exercised": 3264,
+      "equal": 3264,
+      "differing": 0
+    },
+    {
+      "id": "species:barbaraclemega",
+      "present": 271,
+      "exercised": 207,
+      "equal": 207,
+      "differing": 0
+    },
+    {
+      "id": "species:basculegion",
+      "present": 2597,
+      "exercised": 2453,
+      "equal": 2453,
+      "differing": 0
+    },
+    {
+      "id": "species:basculegionf",
+      "present": 2529,
+      "exercised": 1727,
+      "equal": 1727,
+      "differing": 0
+    },
+    {
+      "id": "species:baxcalibur",
+      "present": 3408,
+      "exercised": 2928,
+      "equal": 2928,
+      "differing": 0
+    },
+    {
+      "id": "species:baxcaliburmega",
+      "present": 4446,
+      "exercised": 1668,
+      "equal": 1668,
+      "differing": 0
+    },
+    {
+      "id": "species:beartic",
+      "present": 1575,
+      "exercised": 1264,
+      "equal": 1264,
+      "differing": 0
+    },
+    {
+      "id": "species:beedrill",
+      "present": 2023,
+      "exercised": 1781,
+      "equal": 1781,
+      "differing": 0
+    },
+    {
+      "id": "species:beedrillmega",
+      "present": 1034,
+      "exercised": 708,
+      "equal": 708,
+      "differing": 0
+    },
+    {
+      "id": "species:bellibolt",
+      "present": 5318,
+      "exercised": 1988,
+      "equal": 1988,
+      "differing": 0
+    },
+    {
+      "id": "species:blastoise",
+      "present": 4270,
+      "exercised": 2565,
+      "equal": 2565,
+      "differing": 0
+    },
+    {
+      "id": "species:blastoisemega",
+      "present": 4621,
+      "exercised": 1890,
+      "equal": 1890,
+      "differing": 0
+    },
+    {
+      "id": "species:blaziken",
+      "present": 6140,
+      "exercised": 4734,
+      "equal": 4734,
+      "differing": 0
+    },
+    {
+      "id": "species:blazikenmega",
+      "present": 360,
+      "exercised": 360,
+      "equal": 360,
+      "differing": 0
+    },
+    {
+      "id": "species:camerupt",
+      "present": 4082,
+      "exercised": 1397,
+      "equal": 1397,
+      "differing": 0
+    },
+    {
+      "id": "species:cameruptmega",
+      "present": 4474,
+      "exercised": 1431,
+      "equal": 1431,
+      "differing": 0
+    },
+    {
+      "id": "species:castform",
+      "present": 6795,
+      "exercised": 3594,
+      "equal": 3594,
+      "differing": 0
+    },
+    {
+      "id": "species:ceruledge",
+      "present": 4089,
+      "exercised": 1528,
+      "equal": 1528,
+      "differing": 0
+    },
+    {
+      "id": "species:chandelure",
+      "present": 4402,
+      "exercised": 2722,
+      "equal": 2722,
+      "differing": 0
+    },
+    {
+      "id": "species:chandeluremega",
+      "present": 1149,
+      "exercised": 567,
+      "equal": 567,
+      "differing": 0
+    },
+    {
+      "id": "species:charizard",
+      "present": 5305,
+      "exercised": 4057,
+      "equal": 4057,
+      "differing": 0
+    },
+    {
+      "id": "species:charizardmegax",
+      "present": 4479,
+      "exercised": 1268,
+      "equal": 1268,
+      "differing": 0
+    },
+    {
+      "id": "species:charizardmegay",
+      "present": 1532,
+      "exercised": 1345,
+      "equal": 1345,
+      "differing": 0
+    },
+    {
+      "id": "species:chesnaught",
+      "present": 4801,
+      "exercised": 3131,
+      "equal": 3131,
+      "differing": 0
+    },
+    {
+      "id": "species:chesnaughtmega",
+      "present": 3493,
+      "exercised": 2543,
+      "equal": 2543,
+      "differing": 0
+    },
+    {
+      "id": "species:chimecho",
+      "present": 8218,
+      "exercised": 4948,
+      "equal": 4948,
+      "differing": 0
+    },
+    {
+      "id": "species:chimechomega",
+      "present": 430,
+      "exercised": 148,
+      "equal": 148,
+      "differing": 0
+    },
+    {
+      "id": "species:cinderace",
+      "present": 3104,
+      "exercised": 2168,
+      "equal": 2168,
+      "differing": 0
+    },
+    {
+      "id": "species:clawitzer",
+      "present": 3699,
+      "exercised": 2577,
+      "equal": 2577,
+      "differing": 0
+    },
+    {
+      "id": "species:clefable",
+      "present": 6685,
+      "exercised": 4362,
+      "equal": 4362,
+      "differing": 0
+    },
+    {
+      "id": "species:clefablemega",
+      "present": 1184,
+      "exercised": 917,
+      "equal": 917,
+      "differing": 0
+    },
+    {
+      "id": "species:cobalion",
+      "present": 850,
+      "exercised": 597,
+      "equal": 597,
+      "differing": 0
+    },
+    {
+      "id": "species:cofagrigus",
+      "present": 2206,
+      "exercised": 1652,
+      "equal": 1652,
+      "differing": 0
+    },
+    {
+      "id": "species:conkeldurr",
+      "present": 2970,
+      "exercised": 2569,
+      "equal": 2569,
+      "differing": 0
+    },
+    {
+      "id": "species:corviknight",
+      "present": 5320,
+      "exercised": 3130,
+      "equal": 3130,
+      "differing": 0
+    },
+    {
+      "id": "species:crabominable",
+      "present": 1360,
+      "exercised": 1250,
+      "equal": 1250,
+      "differing": 0
+    },
+    {
+      "id": "species:crabominablemega",
+      "present": 1100,
+      "exercised": 782,
+      "equal": 782,
+      "differing": 0
+    },
+    {
+      "id": "species:cryogonal",
+      "present": 2920,
+      "exercised": 1596,
+      "equal": 1596,
+      "differing": 0
+    },
+    {
+      "id": "species:decidueye",
+      "present": 4347,
+      "exercised": 2136,
+      "equal": 2136,
+      "differing": 0
+    },
+    {
+      "id": "species:dedenne",
+      "present": 2306,
+      "exercised": 1649,
+      "equal": 1649,
+      "differing": 0
+    },
+    {
+      "id": "species:delphox",
+      "present": 1972,
+      "exercised": 1873,
+      "equal": 1873,
+      "differing": 0
+    },
+    {
+      "id": "species:delphoxmega",
+      "present": 2833,
+      "exercised": 1950,
+      "equal": 1950,
+      "differing": 0
+    },
+    {
+      "id": "species:diggersby",
+      "present": 1285,
+      "exercised": 532,
+      "equal": 532,
+      "differing": 0
+    },
+    {
+      "id": "species:ditto",
+      "present": 4820,
+      "exercised": 2737,
+      "equal": 2737,
+      "differing": 0
+    },
+    {
+      "id": "species:dondozo",
+      "present": 964,
+      "exercised": 783,
+      "equal": 783,
+      "differing": 0
+    },
+    {
+      "id": "species:dragalge",
+      "present": 1069,
+      "exercised": 1005,
+      "equal": 1005,
+      "differing": 0
+    },
+    {
+      "id": "species:dragalgemega",
+      "present": 843,
+      "exercised": 811,
+      "equal": 811,
+      "differing": 0
+    },
+    {
+      "id": "species:dragapult",
+      "present": 5967,
+      "exercised": 3126,
+      "equal": 3126,
+      "differing": 0
+    },
+    {
+      "id": "species:dragonite",
+      "present": 3398,
+      "exercised": 2721,
+      "equal": 2721,
+      "differing": 0
+    },
+    {
+      "id": "species:dragonitemega",
+      "present": 895,
+      "exercised": 736,
+      "equal": 736,
+      "differing": 0
+    },
+    {
+      "id": "species:drampa",
+      "present": 2149,
+      "exercised": 1897,
+      "equal": 1897,
+      "differing": 0
+    },
+    {
+      "id": "species:drampamega",
+      "present": 1626,
+      "exercised": 1152,
+      "equal": 1152,
+      "differing": 0
+    },
+    {
+      "id": "species:eelektross",
+      "present": 4318,
+      "exercised": 3307,
+      "equal": 3307,
+      "differing": 0
+    },
+    {
+      "id": "species:eelektrossmega",
+      "present": 244,
+      "exercised": 244,
+      "equal": 244,
+      "differing": 0
+    },
+    {
+      "id": "species:emboar",
+      "present": 8450,
+      "exercised": 5510,
+      "equal": 5510,
+      "differing": 0
+    },
+    {
+      "id": "species:emboarmega",
+      "present": 3115,
+      "exercised": 1184,
+      "equal": 1184,
+      "differing": 0
+    },
+    {
+      "id": "species:emolga",
+      "present": 4035,
+      "exercised": 3212,
+      "equal": 3212,
+      "differing": 0
+    },
+    {
+      "id": "species:empoleon",
+      "present": 8154,
+      "exercised": 4775,
+      "equal": 4775,
+      "differing": 0
+    },
+    {
+      "id": "species:espathra",
+      "present": 1170,
+      "exercised": 479,
+      "equal": 479,
+      "differing": 0
+    },
+    {
+      "id": "species:espeon",
+      "present": 761,
+      "exercised": 740,
+      "equal": 740,
+      "differing": 0
+    },
+    {
+      "id": "species:excadrill",
+      "present": 1195,
+      "exercised": 1040,
+      "equal": 1040,
+      "differing": 0
+    },
+    {
+      "id": "species:excadrillmega",
+      "present": 846,
+      "exercised": 725,
+      "equal": 725,
+      "differing": 0
+    },
+    {
+      "id": "species:falinks",
+      "present": 3470,
+      "exercised": 1377,
+      "equal": 1377,
+      "differing": 0
+    },
+    {
+      "id": "species:falinksmega",
+      "present": 6936,
+      "exercised": 2568,
+      "equal": 2568,
+      "differing": 0
+    },
+    {
+      "id": "species:farfetchd",
+      "present": 1455,
+      "exercised": 1213,
+      "equal": 1213,
+      "differing": 0
+    },
+    {
+      "id": "species:farigiraf",
+      "present": 6143,
+      "exercised": 2801,
+      "equal": 2801,
+      "differing": 0
+    },
+    {
+      "id": "species:feraligatr",
+      "present": 6050,
+      "exercised": 3399,
+      "equal": 3399,
+      "differing": 0
+    },
+    {
+      "id": "species:feraligatrmega",
+      "present": 598,
+      "exercised": 556,
+      "equal": 556,
+      "differing": 0
+    },
+    {
+      "id": "species:flamigo",
+      "present": 14863,
+      "exercised": 5157,
+      "equal": 5157,
+      "differing": 0
+    },
+    {
+      "id": "species:flapple",
+      "present": 2059,
+      "exercised": 1428,
+      "equal": 1428,
+      "differing": 0
+    },
+    {
+      "id": "species:flareon",
+      "present": 4674,
+      "exercised": 3924,
+      "equal": 3924,
+      "differing": 0
+    },
+    {
+      "id": "species:floetteeternal",
+      "present": 8162,
+      "exercised": 4937,
+      "equal": 4937,
+      "differing": 0
+    },
+    {
+      "id": "species:floettemega",
+      "present": 268,
+      "exercised": 240,
+      "equal": 240,
+      "differing": 0
+    },
+    {
+      "id": "species:florges",
+      "present": 4664,
+      "exercised": 3549,
+      "equal": 3549,
+      "differing": 0
+    },
+    {
+      "id": "species:flygon",
+      "present": 1590,
+      "exercised": 1205,
+      "equal": 1205,
+      "differing": 0
+    },
+    {
+      "id": "species:forretress",
+      "present": 2849,
+      "exercised": 1320,
+      "equal": 1320,
+      "differing": 0
+    },
+    {
+      "id": "species:froslass",
+      "present": 1590,
+      "exercised": 1540,
+      "equal": 1540,
+      "differing": 0
+    },
+    {
+      "id": "species:froslassmega",
+      "present": 2842,
+      "exercised": 1737,
+      "equal": 1737,
+      "differing": 0
+    },
+    {
+      "id": "species:furfrou",
+      "present": 5052,
+      "exercised": 4131,
+      "equal": 4131,
+      "differing": 0
+    },
+    {
+      "id": "species:gallade",
+      "present": 5798,
+      "exercised": 3281,
+      "equal": 3281,
+      "differing": 0
+    },
+    {
+      "id": "species:gallademega",
+      "present": 4986,
+      "exercised": 2322,
+      "equal": 2322,
+      "differing": 0
+    },
+    {
+      "id": "species:garbodor",
+      "present": 1325,
+      "exercised": 1293,
+      "equal": 1293,
+      "differing": 0
+    },
+    {
+      "id": "species:garchomp",
+      "present": 8537,
+      "exercised": 3523,
+      "equal": 3523,
+      "differing": 0
+    },
+    {
+      "id": "species:garchompmega",
+      "present": 1432,
+      "exercised": 1123,
+      "equal": 1123,
+      "differing": 0
+    },
+    {
+      "id": "species:gardevoir",
+      "present": 5994,
+      "exercised": 4977,
+      "equal": 4977,
+      "differing": 0
+    },
+    {
+      "id": "species:gardevoirmega",
+      "present": 1606,
+      "exercised": 501,
+      "equal": 501,
+      "differing": 0
+    },
+    {
+      "id": "species:garganacl",
+      "present": 1791,
+      "exercised": 1722,
+      "equal": 1722,
+      "differing": 0
+    },
+    {
+      "id": "species:gengar",
+      "present": 5183,
+      "exercised": 3397,
+      "equal": 3397,
+      "differing": 0
+    },
+    {
+      "id": "species:gengarmega",
+      "present": 7858,
+      "exercised": 5949,
+      "equal": 5949,
+      "differing": 0
+    },
+    {
+      "id": "species:gholdengo",
+      "present": 4335,
+      "exercised": 3582,
+      "equal": 3582,
+      "differing": 0
+    },
+    {
+      "id": "species:glaceon",
+      "present": 4591,
+      "exercised": 1564,
+      "equal": 1564,
+      "differing": 0
+    },
+    {
+      "id": "species:glalie",
+      "present": 3568,
+      "exercised": 1763,
+      "equal": 1763,
+      "differing": 0
+    },
+    {
+      "id": "species:glimmora",
+      "present": 7443,
+      "exercised": 5512,
+      "equal": 5512,
+      "differing": 0
+    },
+    {
+      "id": "species:glimmoramega",
+      "present": 1522,
+      "exercised": 1117,
+      "equal": 1117,
+      "differing": 0
+    },
+    {
+      "id": "species:gliscor",
+      "present": 1281,
+      "exercised": 1106,
+      "equal": 1106,
+      "differing": 0
+    },
+    {
+      "id": "species:gogoat",
+      "present": 2700,
+      "exercised": 1892,
+      "equal": 1892,
+      "differing": 0
+    },
+    {
+      "id": "species:golisopod",
+      "present": 3211,
+      "exercised": 2156,
+      "equal": 2156,
+      "differing": 0
+    },
+    {
+      "id": "species:golisopodmega",
+      "present": 1785,
+      "exercised": 776,
+      "equal": 776,
+      "differing": 0
+    },
+    {
+      "id": "species:golurk",
+      "present": 1140,
+      "exercised": 1090,
+      "equal": 1090,
+      "differing": 0
+    },
+    {
+      "id": "species:golurkmega",
+      "present": 2092,
+      "exercised": 1406,
+      "equal": 1406,
+      "differing": 0
+    },
+    {
+      "id": "species:goodra",
+      "present": 5457,
+      "exercised": 2040,
+      "equal": 2040,
+      "differing": 0
+    },
+    {
+      "id": "species:goodrahisui",
+      "present": 3082,
+      "exercised": 2916,
+      "equal": 2916,
+      "differing": 0
+    },
+    {
+      "id": "species:gourgeist",
+      "present": 4847,
+      "exercised": 2507,
+      "equal": 2507,
+      "differing": 0
+    },
+    {
+      "id": "species:gourgeistlarge",
+      "present": 3212,
+      "exercised": 1504,
+      "equal": 1504,
+      "differing": 0
+    },
+    {
+      "id": "species:gourgeistsmall",
+      "present": 4209,
+      "exercised": 2347,
+      "equal": 2347,
+      "differing": 0
+    },
+    {
+      "id": "species:gourgeistsuper",
+      "present": 1379,
+      "exercised": 1225,
+      "equal": 1225,
+      "differing": 0
+    },
+    {
+      "id": "species:grafaiai",
+      "present": 5578,
+      "exercised": 3571,
+      "equal": 3571,
+      "differing": 0
+    },
+    {
+      "id": "species:grapploct",
+      "present": 4133,
+      "exercised": 2976,
+      "equal": 2976,
+      "differing": 0
+    },
+    {
+      "id": "species:greninja",
+      "present": 1656,
+      "exercised": 1215,
+      "equal": 1215,
+      "differing": 0
+    },
+    {
+      "id": "species:greninjabond",
+      "present": 514,
+      "exercised": 443,
+      "equal": 443,
+      "differing": 0
+    },
+    {
+      "id": "species:greninjamega",
+      "present": 2394,
+      "exercised": 1049,
+      "equal": 1049,
+      "differing": 0
+    },
+    {
+      "id": "species:grimmsnarl",
+      "present": 7974,
+      "exercised": 3815,
+      "equal": 3815,
+      "differing": 0
+    },
+    {
+      "id": "species:grumpig",
+      "present": 3688,
+      "exercised": 2224,
+      "equal": 2224,
+      "differing": 0
+    },
+    {
+      "id": "species:gyarados",
+      "present": 6282,
+      "exercised": 5401,
+      "equal": 5401,
+      "differing": 0
+    },
+    {
+      "id": "species:gyaradosmega",
+      "present": 2411,
+      "exercised": 1214,
+      "equal": 1214,
+      "differing": 0
+    },
+    {
+      "id": "species:hatterene",
+      "present": 8949,
+      "exercised": 5005,
+      "equal": 5005,
+      "differing": 0
+    },
+    {
+      "id": "species:hawlucha",
+      "present": 5031,
+      "exercised": 2400,
+      "equal": 2400,
+      "differing": 0
+    },
+    {
+      "id": "species:hawluchamega",
+      "present": 900,
+      "exercised": 692,
+      "equal": 692,
+      "differing": 0
+    },
+    {
+      "id": "species:heatran",
+      "present": 7053,
+      "exercised": 5758,
+      "equal": 5758,
+      "differing": 0
+    },
+    {
+      "id": "species:heatranmega",
+      "present": 3337,
+      "exercised": 1200,
+      "equal": 1200,
+      "differing": 0
+    },
+    {
+      "id": "species:heracross",
+      "present": 4927,
+      "exercised": 3395,
+      "equal": 3395,
+      "differing": 0
+    },
+    {
+      "id": "species:heracrossmega",
+      "present": 2899,
+      "exercised": 2546,
+      "equal": 2546,
+      "differing": 0
+    },
+    {
+      "id": "species:hippowdon",
+      "present": 5247,
+      "exercised": 2983,
+      "equal": 2983,
+      "differing": 0
+    },
+    {
+      "id": "species:houndoom",
+      "present": 4257,
+      "exercised": 3403,
+      "equal": 3403,
+      "differing": 0
+    },
+    {
+      "id": "species:houndoommega",
+      "present": 567,
+      "exercised": 551,
+      "equal": 551,
+      "differing": 0
+    },
+    {
+      "id": "species:houndstone",
+      "present": 8695,
+      "exercised": 5526,
+      "equal": 5526,
+      "differing": 0
+    },
+    {
+      "id": "species:hydrapple",
+      "present": 4140,
+      "exercised": 3764,
+      "equal": 3764,
+      "differing": 0
+    },
+    {
+      "id": "species:hydreigon",
+      "present": 7825,
+      "exercised": 5232,
+      "equal": 5232,
+      "differing": 0
+    },
+    {
+      "id": "species:incineroar",
+      "present": 1285,
+      "exercised": 646,
+      "equal": 646,
+      "differing": 0
+    },
+    {
+      "id": "species:indeedee",
+      "present": 2039,
+      "exercised": 1776,
+      "equal": 1776,
+      "differing": 0
+    },
+    {
+      "id": "species:indeedeef",
+      "present": 6891,
+      "exercised": 4036,
+      "equal": 4036,
+      "differing": 0
+    },
+    {
+      "id": "species:infernape",
+      "present": 1940,
+      "exercised": 1565,
+      "equal": 1565,
+      "differing": 0
+    },
+    {
+      "id": "species:inteleon",
+      "present": 2171,
+      "exercised": 841,
+      "equal": 841,
+      "differing": 0
+    },
+    {
+      "id": "species:jolteon",
+      "present": 2385,
+      "exercised": 2124,
+      "equal": 2124,
+      "differing": 0
+    },
+    {
+      "id": "species:kangaskhan",
+      "present": 6265,
+      "exercised": 4022,
+      "equal": 4022,
+      "differing": 0
+    },
+    {
+      "id": "species:kangaskhanmega",
+      "present": 4739,
+      "exercised": 1334,
+      "equal": 1334,
+      "differing": 0
+    },
+    {
+      "id": "species:kingambit",
+      "present": 4412,
+      "exercised": 3471,
+      "equal": 3471,
+      "differing": 0
+    },
+    {
+      "id": "species:kleavor",
+      "present": 6979,
+      "exercised": 2484,
+      "equal": 2484,
+      "differing": 0
+    },
+    {
+      "id": "species:klefki",
+      "present": 7961,
+      "exercised": 3701,
+      "equal": 3701,
+      "differing": 0
+    },
+    {
+      "id": "species:kommoo",
+      "present": 5552,
+      "exercised": 2675,
+      "equal": 2675,
+      "differing": 0
+    },
+    {
+      "id": "species:krookodile",
+      "present": 9076,
+      "exercised": 7233,
+      "equal": 7233,
+      "differing": 0
+    },
+    {
+      "id": "species:latias",
+      "present": 4005,
+      "exercised": 2764,
+      "equal": 2764,
+      "differing": 0
+    },
+    {
+      "id": "species:latiasmega",
+      "present": 1322,
+      "exercised": 1121,
+      "equal": 1121,
+      "differing": 0
+    },
+    {
+      "id": "species:latios",
+      "present": 4552,
+      "exercised": 2199,
+      "equal": 2199,
+      "differing": 0
+    },
+    {
+      "id": "species:latiosmega",
+      "present": 3375,
+      "exercised": 2500,
+      "equal": 2500,
+      "differing": 0
+    },
+    {
+      "id": "species:leafeon",
+      "present": 1034,
+      "exercised": 821,
+      "equal": 821,
+      "differing": 0
+    },
+    {
+      "id": "species:liepard",
+      "present": 2281,
+      "exercised": 1926,
+      "equal": 1926,
+      "differing": 0
+    },
+    {
+      "id": "species:lopunny",
+      "present": 9582,
+      "exercised": 5932,
+      "equal": 5932,
+      "differing": 0
+    },
+    {
+      "id": "species:lopunnymega",
+      "present": 1843,
+      "exercised": 576,
+      "equal": 576,
+      "differing": 0
+    },
+    {
+      "id": "species:lucario",
+      "present": 5358,
+      "exercised": 4564,
+      "equal": 4564,
+      "differing": 0
+    },
+    {
+      "id": "species:lucariomega",
+      "present": 785,
+      "exercised": 641,
+      "equal": 641,
+      "differing": 0
+    },
+    {
+      "id": "species:lucariomegaz",
+      "present": 1496,
+      "exercised": 1238,
+      "equal": 1238,
+      "differing": 0
+    },
+    {
+      "id": "species:luxray",
+      "present": 1404,
+      "exercised": 883,
+      "equal": 883,
+      "differing": 0
+    },
+    {
+      "id": "species:lycanroc",
+      "present": 2611,
+      "exercised": 2193,
+      "equal": 2193,
+      "differing": 0
+    },
+    {
+      "id": "species:lycanrocdusk",
+      "present": 860,
+      "exercised": 773,
+      "equal": 773,
+      "differing": 0
+    },
+    {
+      "id": "species:lycanrocmidnight",
+      "present": 2912,
+      "exercised": 2613,
+      "equal": 2613,
+      "differing": 0
+    },
+    {
+      "id": "species:mabosstiff",
+      "present": 3269,
+      "exercised": 2890,
+      "equal": 2890,
+      "differing": 0
+    },
+    {
+      "id": "species:machamp",
+      "present": 5642,
+      "exercised": 2638,
+      "equal": 2638,
+      "differing": 0
+    },
+    {
+      "id": "species:malamar",
+      "present": 2345,
+      "exercised": 1771,
+      "equal": 1771,
+      "differing": 0
+    },
+    {
+      "id": "species:malamarmega",
+      "present": 2101,
+      "exercised": 1563,
+      "equal": 1563,
+      "differing": 0
+    },
+    {
+      "id": "species:mamoswine",
+      "present": 4186,
+      "exercised": 3423,
+      "equal": 3423,
+      "differing": 0
+    },
+    {
+      "id": "species:manectric",
+      "present": 3692,
+      "exercised": 3041,
+      "equal": 3041,
+      "differing": 0
+    },
+    {
+      "id": "species:manectricmega",
+      "present": 511,
+      "exercised": 495,
+      "equal": 495,
+      "differing": 0
+    },
+    {
+      "id": "species:maushold",
+      "present": 3249,
+      "exercised": 2945,
+      "equal": 2945,
+      "differing": 0
+    },
+    {
+      "id": "species:mausholdfour",
+      "present": 1004,
+      "exercised": 951,
+      "equal": 951,
+      "differing": 0
+    },
+    {
+      "id": "species:mawile",
+      "present": 1841,
+      "exercised": 1758,
+      "equal": 1758,
+      "differing": 0
+    },
+    {
+      "id": "species:mawilemega",
+      "present": 261,
+      "exercised": 253,
+      "equal": 253,
+      "differing": 0
+    },
+    {
+      "id": "species:medicham",
+      "present": 4993,
+      "exercised": 2649,
+      "equal": 2649,
+      "differing": 0
+    },
+    {
+      "id": "species:medichammega",
+      "present": 934,
+      "exercised": 844,
+      "equal": 844,
+      "differing": 0
+    },
+    {
+      "id": "species:meganium",
+      "present": 3557,
+      "exercised": 3032,
+      "equal": 3032,
+      "differing": 0
+    },
+    {
+      "id": "species:meganiummega",
+      "present": 1541,
+      "exercised": 1381,
+      "equal": 1381,
+      "differing": 0
+    },
+    {
+      "id": "species:meowscarada",
+      "present": 6519,
+      "exercised": 3803,
+      "equal": 3803,
+      "differing": 0
+    },
+    {
+      "id": "species:meowstic",
+      "present": 4822,
+      "exercised": 2912,
+      "equal": 2912,
+      "differing": 0
+    },
+    {
+      "id": "species:meowsticf",
+      "present": 5351,
+      "exercised": 2615,
+      "equal": 2615,
+      "differing": 0
+    },
+    {
+      "id": "species:meowsticfmega",
+      "present": 24048,
+      "exercised": 2511,
+      "equal": 2511,
+      "differing": 0
+    },
+    {
+      "id": "species:meowsticmmega",
+      "present": 8772,
+      "exercised": 790,
+      "equal": 790,
+      "differing": 0
+    },
+    {
+      "id": "species:metagross",
+      "present": 4490,
+      "exercised": 3616,
+      "equal": 3616,
+      "differing": 0
+    },
+    {
+      "id": "species:metagrossmega",
+      "present": 1624,
+      "exercised": 766,
+      "equal": 766,
+      "differing": 0
+    },
+    {
+      "id": "species:milotic",
+      "present": 5785,
+      "exercised": 3784,
+      "equal": 3784,
+      "differing": 0
+    },
+    {
+      "id": "species:mimikyu",
+      "present": 3590,
+      "exercised": 1802,
+      "equal": 1802,
+      "differing": 0
+    },
+    {
+      "id": "species:mimikyubusted",
+      "present": 2008,
+      "exercised": 991,
+      "equal": 991,
+      "differing": 0
+    },
+    {
+      "id": "species:morpeko",
+      "present": 4105,
+      "exercised": 3239,
+      "equal": 3239,
+      "differing": 0
+    },
+    {
+      "id": "species:mrmime",
+      "present": 4556,
+      "exercised": 3289,
+      "equal": 3289,
+      "differing": 0
+    },
+    {
+      "id": "species:mrrime",
+      "present": 1104,
+      "exercised": 853,
+      "equal": 853,
+      "differing": 0
+    },
+    {
+      "id": "species:mudsdale",
+      "present": 2826,
+      "exercised": 2098,
+      "equal": 2098,
+      "differing": 0
+    },
+    {
+      "id": "species:musharna",
+      "present": 8313,
+      "exercised": 4032,
+      "equal": 4032,
+      "differing": 0
+    },
+    {
+      "id": "species:ninetales",
+      "present": 5352,
+      "exercised": 3978,
+      "equal": 3978,
+      "differing": 0
+    },
+    {
+      "id": "species:ninetalesalola",
+      "present": 2697,
+      "exercised": 2158,
+      "equal": 2158,
+      "differing": 0
+    },
+    {
+      "id": "species:noivern",
+      "present": 2876,
+      "exercised": 1780,
+      "equal": 1780,
+      "differing": 0
+    },
+    {
+      "id": "species:oranguru",
+      "present": 5366,
+      "exercised": 2778,
+      "equal": 2778,
+      "differing": 0
+    },
+    {
+      "id": "species:orthworm",
+      "present": 2094,
+      "exercised": 1896,
+      "equal": 1896,
+      "differing": 0
+    },
+    {
+      "id": "species:overqwil",
+      "present": 5264,
+      "exercised": 3015,
+      "equal": 3015,
+      "differing": 0
+    },
+    {
+      "id": "species:palafin",
+      "present": 8888,
+      "exercised": 6239,
+      "equal": 6239,
+      "differing": 0
+    },
+    {
+      "id": "species:palafinhero",
+      "present": 2824,
+      "exercised": 2019,
+      "equal": 2019,
+      "differing": 0
+    },
+    {
+      "id": "species:pangoro",
+      "present": 1849,
+      "exercised": 1601,
+      "equal": 1601,
+      "differing": 0
+    },
+    {
+      "id": "species:passimian",
+      "present": 9041,
+      "exercised": 4079,
+      "equal": 4079,
+      "differing": 0
+    },
+    {
+      "id": "species:pawmot",
+      "present": 2936,
+      "exercised": 2658,
+      "equal": 2658,
+      "differing": 0
+    },
+    {
+      "id": "species:pelipper",
+      "present": 5672,
+      "exercised": 2565,
+      "equal": 2565,
+      "differing": 0
+    },
+    {
+      "id": "species:perrserker",
+      "present": 6380,
+      "exercised": 3844,
+      "equal": 3844,
+      "differing": 0
+    },
+    {
+      "id": "species:persian",
+      "present": 1632,
+      "exercised": 1607,
+      "equal": 1607,
+      "differing": 0
+    },
+    {
+      "id": "species:persianalola",
+      "present": 4832,
+      "exercised": 3630,
+      "equal": 3630,
+      "differing": 0
+    },
+    {
+      "id": "species:pidgeot",
+      "present": 1670,
+      "exercised": 968,
+      "equal": 968,
+      "differing": 0
+    },
+    {
+      "id": "species:pidgeotmega",
+      "present": 91,
+      "exercised": 72,
+      "equal": 72,
+      "differing": 0
+    },
+    {
+      "id": "species:pikachu",
+      "present": 1024,
+      "exercised": 943,
+      "equal": 943,
+      "differing": 0
+    },
+    {
+      "id": "species:pincurchin",
+      "present": 1332,
+      "exercised": 1161,
+      "equal": 1161,
+      "differing": 0
+    },
+    {
+      "id": "species:pinsir",
+      "present": 8125,
+      "exercised": 4698,
+      "equal": 4698,
+      "differing": 0
+    },
+    {
+      "id": "species:pinsirmega",
+      "present": 4454,
+      "exercised": 3438,
+      "equal": 3438,
+      "differing": 0
+    },
+    {
+      "id": "species:politoed",
+      "present": 192,
+      "exercised": 161,
+      "equal": 161,
+      "differing": 0
+    },
+    {
+      "id": "species:polteageist",
+      "present": 2032,
+      "exercised": 1332,
+      "equal": 1332,
+      "differing": 0
+    },
+    {
+      "id": "species:polteageistantique",
+      "present": 1315,
+      "exercised": 972,
+      "equal": 972,
+      "differing": 0
+    },
+    {
+      "id": "species:porygonz",
+      "present": 10511,
+      "exercised": 6726,
+      "equal": 6726,
+      "differing": 0
+    },
+    {
+      "id": "species:primarina",
+      "present": 2905,
+      "exercised": 1547,
+      "equal": 1547,
+      "differing": 0
+    },
+    {
+      "id": "species:pyroar",
+      "present": 4455,
+      "exercised": 1804,
+      "equal": 1804,
+      "differing": 0
+    },
+    {
+      "id": "species:pyroarmega",
+      "present": 1230,
+      "exercised": 732,
+      "equal": 732,
+      "differing": 0
+    },
+    {
+      "id": "species:quaquaval",
+      "present": 2356,
+      "exercised": 1964,
+      "equal": 1964,
+      "differing": 0
+    },
+    {
+      "id": "species:qwilfish",
+      "present": 2088,
+      "exercised": 1389,
+      "equal": 1389,
+      "differing": 0
+    },
+    {
+      "id": "species:raichu",
+      "present": 2750,
+      "exercised": 2578,
+      "equal": 2578,
+      "differing": 0
+    },
+    {
+      "id": "species:raichualola",
+      "present": 3503,
+      "exercised": 1633,
+      "equal": 1633,
+      "differing": 0
+    },
+    {
+      "id": "species:raichumegax",
+      "present": 761,
+      "exercised": 441,
+      "equal": 441,
+      "differing": 0
+    },
+    {
+      "id": "species:rampardos",
+      "present": 5345,
+      "exercised": 4589,
+      "equal": 4589,
+      "differing": 0
+    },
+    {
+      "id": "species:regice",
+      "present": 1518,
+      "exercised": 1303,
+      "equal": 1303,
+      "differing": 0
+    },
+    {
+      "id": "species:regidrago",
+      "present": 5709,
+      "exercised": 3257,
+      "equal": 3257,
+      "differing": 0
+    },
+    {
+      "id": "species:regieleki",
+      "present": 599,
+      "exercised": 323,
+      "equal": 323,
+      "differing": 0
+    },
+    {
+      "id": "species:regigigas",
+      "present": 10542,
+      "exercised": 3910,
+      "equal": 3910,
+      "differing": 0
+    },
+    {
+      "id": "species:regirock",
+      "present": 8072,
+      "exercised": 3314,
+      "equal": 3314,
+      "differing": 0
+    },
+    {
+      "id": "species:registeel",
+      "present": 2019,
+      "exercised": 797,
+      "equal": 797,
+      "differing": 0
+    },
+    {
+      "id": "species:reuniclus",
+      "present": 3261,
+      "exercised": 3054,
+      "equal": 3054,
+      "differing": 0
+    },
+    {
+      "id": "species:rhyperior",
+      "present": 4566,
+      "exercised": 2003,
+      "equal": 2003,
+      "differing": 0
+    },
+    {
+      "id": "species:rillaboom",
+      "present": 2869,
+      "exercised": 1803,
+      "equal": 1803,
+      "differing": 0
+    },
+    {
+      "id": "species:roserade",
+      "present": 1943,
+      "exercised": 1866,
+      "equal": 1866,
+      "differing": 0
+    },
+    {
+      "id": "species:rotom",
+      "present": 6053,
+      "exercised": 5408,
+      "equal": 5408,
+      "differing": 0
+    },
+    {
+      "id": "species:rotomfan",
+      "present": 5671,
+      "exercised": 4520,
+      "equal": 4520,
+      "differing": 0
+    },
+    {
+      "id": "species:rotomfrost",
+      "present": 1943,
+      "exercised": 1564,
+      "equal": 1564,
+      "differing": 0
+    },
+    {
+      "id": "species:rotomheat",
+      "present": 2529,
+      "exercised": 1369,
+      "equal": 1369,
+      "differing": 0
+    },
+    {
+      "id": "species:rotommow",
+      "present": 1445,
+      "exercised": 1384,
+      "equal": 1384,
+      "differing": 0
+    },
+    {
+      "id": "species:rotomwash",
+      "present": 970,
+      "exercised": 927,
+      "equal": 927,
+      "differing": 0
+    },
+    {
+      "id": "species:runerigus",
+      "present": 822,
+      "exercised": 777,
+      "equal": 777,
+      "differing": 0
+    },
+    {
+      "id": "species:sableye",
+      "present": 1013,
+      "exercised": 708,
+      "equal": 708,
+      "differing": 0
+    },
+    {
+      "id": "species:salamence",
+      "present": 9170,
+      "exercised": 3653,
+      "equal": 3653,
+      "differing": 0
+    },
+    {
+      "id": "species:salamencemega",
+      "present": 2706,
+      "exercised": 2522,
+      "equal": 2522,
+      "differing": 0
+    },
+    {
+      "id": "species:salazzle",
+      "present": 2750,
+      "exercised": 2277,
+      "equal": 2277,
+      "differing": 0
+    },
+    {
+      "id": "species:samurott",
+      "present": 2670,
+      "exercised": 2383,
+      "equal": 2383,
+      "differing": 0
+    },
+    {
+      "id": "species:samurotthisui",
+      "present": 3336,
+      "exercised": 1502,
+      "equal": 1502,
+      "differing": 0
+    },
+    {
+      "id": "species:sandaconda",
+      "present": 2448,
+      "exercised": 1903,
+      "equal": 1903,
+      "differing": 0
+    },
+    {
+      "id": "species:sceptile",
+      "present": 6194,
+      "exercised": 3662,
+      "equal": 3662,
+      "differing": 0
+    },
+    {
+      "id": "species:sceptilemega",
+      "present": 2561,
+      "exercised": 1231,
+      "equal": 1231,
+      "differing": 0
+    },
+    {
+      "id": "species:scizor",
+      "present": 3343,
+      "exercised": 1879,
+      "equal": 1879,
+      "differing": 0
+    },
+    {
+      "id": "species:scizormega",
+      "present": 1749,
+      "exercised": 590,
+      "equal": 590,
+      "differing": 0
+    },
+    {
+      "id": "species:scolipede",
+      "present": 1559,
+      "exercised": 1216,
+      "equal": 1216,
+      "differing": 0
+    },
+    {
+      "id": "species:scolipedemega",
+      "present": 1670,
+      "exercised": 614,
+      "equal": 614,
+      "differing": 0
+    },
+    {
+      "id": "species:scovillain",
+      "present": 1513,
+      "exercised": 604,
+      "equal": 604,
+      "differing": 0
+    },
+    {
+      "id": "species:scovillainmega",
+      "present": 2048,
+      "exercised": 595,
+      "equal": 595,
+      "differing": 0
+    },
+    {
+      "id": "species:scrafty",
+      "present": 3019,
+      "exercised": 2855,
+      "equal": 2855,
+      "differing": 0
+    },
+    {
+      "id": "species:scraftymega",
+      "present": 4600,
+      "exercised": 3219,
+      "equal": 3219,
+      "differing": 0
+    },
+    {
+      "id": "species:serperior",
+      "present": 3126,
+      "exercised": 2616,
+      "equal": 2616,
+      "differing": 0
+    },
+    {
+      "id": "species:seviper",
+      "present": 2053,
+      "exercised": 1797,
+      "equal": 1797,
+      "differing": 0
+    },
+    {
+      "id": "species:sharpedo",
+      "present": 326,
+      "exercised": 322,
+      "equal": 322,
+      "differing": 0
+    },
+    {
+      "id": "species:sharpedomega",
+      "present": 2482,
+      "exercised": 2122,
+      "equal": 2122,
+      "differing": 0
+    },
+    {
+      "id": "species:simipour",
+      "present": 2972,
+      "exercised": 1886,
+      "equal": 1886,
+      "differing": 0
+    },
+    {
+      "id": "species:simisage",
+      "present": 934,
+      "exercised": 889,
+      "equal": 889,
+      "differing": 0
+    },
+    {
+      "id": "species:simisear",
+      "present": 9267,
+      "exercised": 4592,
+      "equal": 4592,
+      "differing": 0
+    },
+    {
+      "id": "species:sinistcha",
+      "present": 1069,
+      "exercised": 742,
+      "equal": 742,
+      "differing": 0
+    },
+    {
+      "id": "species:sinistchamasterpiece",
+      "present": 5292,
+      "exercised": 2298,
+      "equal": 2298,
+      "differing": 0
+    },
+    {
+      "id": "species:sirfetchd",
+      "present": 4345,
+      "exercised": 1276,
+      "equal": 1276,
+      "differing": 0
+    },
+    {
+      "id": "species:skarmory",
+      "present": 4357,
+      "exercised": 3519,
+      "equal": 3519,
+      "differing": 0
+    },
+    {
+      "id": "species:skarmorymega",
+      "present": 1936,
+      "exercised": 1085,
+      "equal": 1085,
+      "differing": 0
+    },
+    {
+      "id": "species:skeledirge",
+      "present": 1460,
+      "exercised": 1343,
+      "equal": 1343,
+      "differing": 0
+    },
+    {
+      "id": "species:slowbro",
+      "present": 9692,
+      "exercised": 4418,
+      "equal": 4418,
+      "differing": 0
+    },
+    {
+      "id": "species:slowbrogalar",
+      "present": 2256,
+      "exercised": 1155,
+      "equal": 1155,
+      "differing": 0
+    },
+    {
+      "id": "species:slowbromega",
+      "present": 4674,
+      "exercised": 2916,
+      "equal": 2916,
+      "differing": 0
+    },
+    {
+      "id": "species:slowking",
+      "present": 2582,
+      "exercised": 2380,
+      "equal": 2380,
+      "differing": 0
+    },
+    {
+      "id": "species:slowkinggalar",
+      "present": 13232,
+      "exercised": 2783,
+      "equal": 2783,
+      "differing": 0
+    },
+    {
+      "id": "species:slurpuff",
+      "present": 2291,
+      "exercised": 1686,
+      "equal": 1686,
+      "differing": 0
+    },
+    {
+      "id": "species:sneasler",
+      "present": 7219,
+      "exercised": 5969,
+      "equal": 5969,
+      "differing": 0
+    },
+    {
+      "id": "species:snorlax",
+      "present": 3829,
+      "exercised": 2147,
+      "equal": 2147,
+      "differing": 0
+    },
+    {
+      "id": "species:spiritomb",
+      "present": 1957,
+      "exercised": 1768,
+      "equal": 1768,
+      "differing": 0
+    },
+    {
+      "id": "species:squawkabilly",
+      "present": 1892,
+      "exercised": 1476,
+      "equal": 1476,
+      "differing": 0
+    },
+    {
+      "id": "species:squawkabillyblue",
+      "present": 4339,
+      "exercised": 3810,
+      "equal": 3810,
+      "differing": 0
+    },
+    {
+      "id": "species:squawkabillywhite",
+      "present": 3682,
+      "exercised": 2827,
+      "equal": 2827,
+      "differing": 0
+    },
+    {
+      "id": "species:squawkabillyyellow",
+      "present": 1220,
+      "exercised": 691,
+      "equal": 691,
+      "differing": 0
+    },
+    {
+      "id": "species:staraptor",
+      "present": 5415,
+      "exercised": 4777,
+      "equal": 4777,
+      "differing": 0
+    },
+    {
+      "id": "species:staraptormega",
+      "present": 3652,
+      "exercised": 2932,
+      "equal": 2932,
+      "differing": 0
+    },
+    {
+      "id": "species:starmie",
+      "present": 2453,
+      "exercised": 2408,
+      "equal": 2408,
+      "differing": 0
+    },
+    {
+      "id": "species:starmiemega",
+      "present": 851,
+      "exercised": 830,
+      "equal": 830,
+      "differing": 0
+    },
+    {
+      "id": "species:steelix",
+      "present": 1729,
+      "exercised": 1584,
+      "equal": 1584,
+      "differing": 0
+    },
+    {
+      "id": "species:steelixmega",
+      "present": 1688,
+      "exercised": 846,
+      "equal": 846,
+      "differing": 0
+    },
+    {
+      "id": "species:stunfisk",
+      "present": 7290,
+      "exercised": 2408,
+      "equal": 2408,
+      "differing": 0
+    },
+    {
+      "id": "species:stunfiskgalar",
+      "present": 4670,
+      "exercised": 1059,
+      "equal": 1059,
+      "differing": 0
+    },
+    {
+      "id": "species:swalot",
+      "present": 5859,
+      "exercised": 4607,
+      "equal": 4607,
+      "differing": 0
+    },
+    {
+      "id": "species:swampert",
+      "present": 10997,
+      "exercised": 5359,
+      "equal": 5359,
+      "differing": 0
+    },
+    {
+      "id": "species:swampertmega",
+      "present": 2446,
+      "exercised": 1336,
+      "equal": 1336,
+      "differing": 0
+    },
+    {
+      "id": "species:sylveon",
+      "present": 3524,
+      "exercised": 2328,
+      "equal": 2328,
+      "differing": 0
+    },
+    {
+      "id": "species:tatsugiri",
+      "present": 8005,
+      "exercised": 4880,
+      "equal": 4880,
+      "differing": 0
+    },
+    {
+      "id": "species:tatsugiricurlymega",
+      "present": 3110,
+      "exercised": 2465,
+      "equal": 2465,
+      "differing": 0
+    },
+    {
+      "id": "species:tatsugiridroopy",
+      "present": 2233,
+      "exercised": 1511,
+      "equal": 1511,
+      "differing": 0
+    },
+    {
+      "id": "species:tatsugiridroopymega",
+      "present": 35,
+      "exercised": 22,
+      "equal": 22,
+      "differing": 0
+    },
+    {
+      "id": "species:tatsugiristretchy",
+      "present": 2148,
+      "exercised": 2054,
+      "equal": 2054,
+      "differing": 0
+    },
+    {
+      "id": "species:tatsugiristretchymega",
+      "present": 14,
+      "exercised": 14,
+      "equal": 14,
+      "differing": 0
+    },
+    {
+      "id": "species:tauros",
+      "present": 6666,
+      "exercised": 4310,
+      "equal": 4310,
+      "differing": 0
+    },
+    {
+      "id": "species:taurospaldeaaqua",
+      "present": 6095,
+      "exercised": 3898,
+      "equal": 3898,
+      "differing": 0
+    },
+    {
+      "id": "species:taurospaldeablaze",
+      "present": 3497,
+      "exercised": 1892,
+      "equal": 1892,
+      "differing": 0
+    },
+    {
+      "id": "species:taurospaldeacombat",
+      "present": 3653,
+      "exercised": 2598,
+      "equal": 2598,
+      "differing": 0
+    },
+    {
+      "id": "species:terrakion",
+      "present": 2217,
+      "exercised": 1750,
+      "equal": 1750,
+      "differing": 0
+    },
+    {
+      "id": "species:thievul",
+      "present": 1366,
+      "exercised": 911,
+      "equal": 911,
+      "differing": 0
+    },
+    {
+      "id": "species:tinkaton",
+      "present": 4662,
+      "exercised": 3124,
+      "equal": 3124,
+      "differing": 0
+    },
+    {
+      "id": "species:torkoal",
+      "present": 3620,
+      "exercised": 2161,
+      "equal": 2161,
+      "differing": 0
+    },
+    {
+      "id": "species:torterra",
+      "present": 4990,
+      "exercised": 1586,
+      "equal": 1586,
+      "differing": 0
+    },
+    {
+      "id": "species:toucannon",
+      "present": 2028,
+      "exercised": 1554,
+      "equal": 1554,
+      "differing": 0
+    },
+    {
+      "id": "species:toxapex",
+      "present": 3667,
+      "exercised": 2956,
+      "equal": 2956,
+      "differing": 0
+    },
+    {
+      "id": "species:toxicroak",
+      "present": 5606,
+      "exercised": 3786,
+      "equal": 3786,
+      "differing": 0
+    },
+    {
+      "id": "species:toxtricity",
+      "present": 6050,
+      "exercised": 3893,
+      "equal": 3893,
+      "differing": 0
+    },
+    {
+      "id": "species:toxtricitylowkey",
+      "present": 1049,
+      "exercised": 1023,
+      "equal": 1023,
+      "differing": 0
+    },
+    {
+      "id": "species:trevenant",
+      "present": 612,
+      "exercised": 564,
+      "equal": 564,
+      "differing": 0
+    },
+    {
+      "id": "species:tsareena",
+      "present": 4118,
+      "exercised": 3077,
+      "equal": 3077,
+      "differing": 0
+    },
+    {
+      "id": "species:typhlosion",
+      "present": 9034,
+      "exercised": 5868,
+      "equal": 5868,
+      "differing": 0
+    },
+    {
+      "id": "species:typhlosionhisui",
+      "present": 2235,
+      "exercised": 1219,
+      "equal": 1219,
+      "differing": 0
+    },
+    {
+      "id": "species:tyranitar",
+      "present": 3907,
+      "exercised": 2812,
+      "equal": 2812,
+      "differing": 0
+    },
+    {
+      "id": "species:tyranitarmega",
+      "present": 2247,
+      "exercised": 1090,
+      "equal": 1090,
+      "differing": 0
+    },
+    {
+      "id": "species:tyrantrum",
+      "present": 2895,
+      "exercised": 1432,
+      "equal": 1432,
+      "differing": 0
+    },
+    {
+      "id": "species:umbreon",
+      "present": 10151,
+      "exercised": 5929,
+      "equal": 5929,
+      "differing": 0
+    },
+    {
+      "id": "species:vanilluxe",
+      "present": 2428,
+      "exercised": 1411,
+      "equal": 1411,
+      "differing": 0
+    },
+    {
+      "id": "species:vaporeon",
+      "present": 9317,
+      "exercised": 3086,
+      "equal": 3086,
+      "differing": 0
+    },
+    {
+      "id": "species:venusaur",
+      "present": 6367,
+      "exercised": 3716,
+      "equal": 3716,
+      "differing": 0
+    },
+    {
+      "id": "species:venusaurmega",
+      "present": 4234,
+      "exercised": 2157,
+      "equal": 2157,
+      "differing": 0
+    },
+    {
+      "id": "species:victreebel",
+      "present": 85,
+      "exercised": 83,
+      "equal": 83,
+      "differing": 0
+    },
+    {
+      "id": "species:victreebelmega",
+      "present": 469,
+      "exercised": 429,
+      "equal": 429,
+      "differing": 0
+    },
+    {
+      "id": "species:vileplume",
+      "present": 741,
+      "exercised": 677,
+      "equal": 677,
+      "differing": 0
+    },
+    {
+      "id": "species:virizion",
+      "present": 4514,
+      "exercised": 3965,
+      "equal": 3965,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillon",
+      "present": 2420,
+      "exercised": 1445,
+      "equal": 1445,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonarchipelago",
+      "present": 608,
+      "exercised": 533,
+      "equal": 533,
+      "differing": 0
+    },
+    {
+      "id": "species:vivilloncontinental",
+      "present": 936,
+      "exercised": 908,
+      "equal": 908,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonelegant",
+      "present": 4696,
+      "exercised": 1911,
+      "equal": 1911,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonfancy",
+      "present": 253,
+      "exercised": 253,
+      "equal": 253,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillongarden",
+      "present": 450,
+      "exercised": 450,
+      "equal": 450,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonhighplains",
+      "present": 908,
+      "exercised": 868,
+      "equal": 868,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonicysnow",
+      "present": 5204,
+      "exercised": 1912,
+      "equal": 1912,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonjungle",
+      "present": 2445,
+      "exercised": 986,
+      "equal": 986,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonmarine",
+      "present": 2801,
+      "exercised": 2722,
+      "equal": 2722,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonocean",
+      "present": 2773,
+      "exercised": 2153,
+      "equal": 2153,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonpokeball",
+      "present": 2215,
+      "exercised": 1258,
+      "equal": 1258,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonpolar",
+      "present": 940,
+      "exercised": 907,
+      "equal": 907,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonriver",
+      "present": 527,
+      "exercised": 481,
+      "equal": 481,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonsandstorm",
+      "present": 2,
+      "exercised": 2,
+      "equal": 2,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonsavanna",
+      "present": 2117,
+      "exercised": 1714,
+      "equal": 1714,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillonsun",
+      "present": 1556,
+      "exercised": 1219,
+      "equal": 1219,
+      "differing": 0
+    },
+    {
+      "id": "species:vivillontundra",
+      "present": 372,
+      "exercised": 315,
+      "equal": 315,
+      "differing": 0
+    },
+    {
+      "id": "species:volcarona",
+      "present": 521,
+      "exercised": 493,
+      "equal": 493,
+      "differing": 0
+    },
+    {
+      "id": "species:watchog",
+      "present": 1757,
+      "exercised": 1646,
+      "equal": 1646,
+      "differing": 0
+    },
+    {
+      "id": "species:weavile",
+      "present": 7623,
+      "exercised": 3736,
+      "equal": 3736,
+      "differing": 0
+    },
+    {
+      "id": "species:whimsicott",
+      "present": 3647,
+      "exercised": 2063,
+      "equal": 2063,
+      "differing": 0
+    },
+    {
+      "id": "species:wigglytuff",
+      "present": 6083,
+      "exercised": 3705,
+      "equal": 3705,
+      "differing": 0
+    },
+    {
+      "id": "species:wyrdeer",
+      "present": 2578,
+      "exercised": 2146,
+      "equal": 2146,
+      "differing": 0
+    },
+    {
+      "id": "species:zangoose",
+      "present": 986,
+      "exercised": 910,
+      "equal": 910,
+      "differing": 0
+    },
+    {
+      "id": "species:zoroark",
+      "present": 2902,
+      "exercised": 2057,
+      "equal": 2057,
+      "differing": 0
+    },
+    {
+      "id": "species:zoroarkhisui",
+      "present": 2270,
+      "exercised": 2166,
+      "equal": 2166,
+      "differing": 0
+    },
+    {
+      "id": "status:brn",
+      "present": 11123,
+      "exercised": 7889,
+      "equal": 7889,
+      "differing": 0
+    },
+    {
+      "id": "status:frz",
+      "present": 2444,
+      "exercised": 861,
+      "equal": 861,
+      "differing": 0
+    },
+    {
+      "id": "status:par",
+      "present": 29163,
+      "exercised": 18525,
+      "equal": 18525,
+      "differing": 0
+    },
+    {
+      "id": "status:psn",
+      "present": 9413,
+      "exercised": 7080,
+      "equal": 7080,
+      "differing": 0
+    },
+    {
+      "id": "status:slp",
+      "present": 83014,
+      "exercised": 9054,
+      "equal": 9054,
+      "differing": 0
+    },
+    {
+      "id": "status:tox",
+      "present": 19261,
+      "exercised": 13770,
+      "equal": 13770,
+      "differing": 0
+    },
+    {
+      "id": "terrain:electricterrain",
+      "present": 3055,
+      "exercised": 2627,
+      "equal": 2627,
+      "differing": 0
+    },
+    {
+      "id": "terrain:grassyterrain",
+      "present": 9928,
+      "exercised": 5910,
+      "equal": 5910,
+      "differing": 0
+    },
+    {
+      "id": "terrain:mistyterrain",
+      "present": 203,
+      "exercised": 193,
+      "equal": 193,
+      "differing": 0
+    },
+    {
+      "id": "terrain:psychicterrain",
+      "present": 12080,
+      "exercised": 4029,
+      "equal": 4029,
+      "differing": 0
+    },
+    {
+      "id": "volatile:aquaring",
+      "present": 1659,
+      "exercised": 484,
+      "equal": 484,
+      "differing": 0
+    },
+    {
+      "id": "volatile:attract",
+      "present": 3295,
+      "exercised": 369,
+      "equal": 369,
+      "differing": 0
+    },
+    {
+      "id": "volatile:charge",
+      "present": 283,
+      "exercised": 123,
+      "equal": 123,
+      "differing": 0
+    },
+    {
+      "id": "volatile:confusion",
+      "present": 10248,
+      "exercised": 3303,
+      "equal": 3303,
+      "differing": 0
+    },
+    {
+      "id": "volatile:curse",
+      "present": 1181,
+      "exercised": 554,
+      "equal": 554,
+      "differing": 0
+    },
+    {
+      "id": "volatile:disable",
+      "present": 5075,
+      "exercised": 1385,
+      "equal": 1385,
+      "differing": 0
+    },
+    {
+      "id": "volatile:dragoncheer",
+      "present": 1193,
+      "exercised": 361,
+      "equal": 361,
+      "differing": 0
+    },
+    {
+      "id": "volatile:encore",
+      "present": 4123,
+      "exercised": 1449,
+      "equal": 1449,
+      "differing": 0
+    },
+    {
+      "id": "volatile:flashfire",
+      "present": 7060,
+      "exercised": 2372,
+      "equal": 2372,
+      "differing": 0
+    },
+    {
+      "id": "volatile:focusenergy",
+      "present": 7031,
+      "exercised": 2160,
+      "equal": 2160,
+      "differing": 0
+    },
+    {
+      "id": "volatile:futuresight",
+      "present": 2867,
+      "exercised": 0,
+      "equal": 0,
+      "differing": 0
+    },
+    {
+      "id": "volatile:healblock",
+      "present": 555,
+      "exercised": 105,
+      "equal": 105,
+      "differing": 0
+    },
+    {
+      "id": "volatile:imprison",
+      "present": 830,
+      "exercised": 444,
+      "equal": 444,
+      "differing": 0
+    },
+    {
+      "id": "volatile:leechseed",
+      "present": 1171,
+      "exercised": 551,
+      "equal": 551,
+      "differing": 0
+    },
+    {
+      "id": "volatile:magnetrise",
+      "present": 271,
+      "exercised": 143,
+      "equal": 143,
+      "differing": 0
+    },
+    {
+      "id": "volatile:octolock",
+      "present": 270,
+      "exercised": 69,
+      "equal": 69,
+      "differing": 0
+    },
+    {
+      "id": "volatile:perish1",
+      "present": 125,
+      "exercised": 0,
+      "equal": 0,
+      "differing": 0
+    },
+    {
+      "id": "volatile:perish2",
+      "present": 275,
+      "exercised": 0,
+      "equal": 0,
+      "differing": 0
+    },
+    {
+      "id": "volatile:perish3",
+      "present": 430,
+      "exercised": 0,
+      "equal": 0,
+      "differing": 0
+    },
+    {
+      "id": "volatile:slowstart",
+      "present": 4084,
+      "exercised": 0,
+      "equal": 0,
+      "differing": 0
+    },
+    {
+      "id": "volatile:smackdown",
+      "present": 497,
+      "exercised": 252,
+      "equal": 252,
+      "differing": 0
+    },
+    {
+      "id": "volatile:stockpile",
+      "present": 1144,
+      "exercised": 308,
+      "equal": 308,
+      "differing": 0
+    },
+    {
+      "id": "volatile:substitute",
+      "present": 8355,
+      "exercised": 2458,
+      "equal": 2458,
+      "differing": 0
+    },
+    {
+      "id": "volatile:syrupbomb",
+      "present": 45,
+      "exercised": 25,
+      "equal": 25,
+      "differing": 0
+    },
+    {
+      "id": "volatile:taunt",
+      "present": 4599,
+      "exercised": 1277,
+      "equal": 1277,
+      "differing": 0
+    },
+    {
+      "id": "volatile:throatchop",
+      "present": 4936,
+      "exercised": 1871,
+      "equal": 1871,
+      "differing": 0
+    },
+    {
+      "id": "volatile:torment",
+      "present": 10868,
+      "exercised": 3341,
+      "equal": 3341,
+      "differing": 0
+    },
+    {
+      "id": "volatile:typechange",
+      "present": 9379,
+      "exercised": 0,
+      "equal": 0,
+      "differing": 0
+    },
+    {
+      "id": "volatile:uproar",
+      "present": 2279,
+      "exercised": 890,
+      "equal": 890,
+      "differing": 0
+    },
+    {
+      "id": "volatile:yawn",
+      "present": 8216,
+      "exercised": 1257,
+      "equal": 1257,
+      "differing": 0
+    },
+    {
+      "id": "weather:raindance",
+      "present": 20594,
+      "exercised": 13017,
+      "equal": 13017,
+      "differing": 0
+    },
+    {
+      "id": "weather:sandstorm",
+      "present": 16350,
+      "exercised": 9966,
+      "equal": 9966,
+      "differing": 0
+    },
+    {
+      "id": "weather:snowscape",
+      "present": 10631,
+      "exercised": 6818,
+      "equal": 6818,
+      "differing": 0
+    },
+    {
+      "id": "weather:sunnyday",
+      "present": 23590,
+      "exercised": 14688,
+      "equal": 14688,
+      "differing": 0
+    }
+  ],
+  "kinds": {
+    "ability": 200,
+    "field": 1,
+    "item": 178,
+    "kind": 4,
+    "move": 446,
+    "side": 4,
+    "slot": 2,
+    "species": 397,
+    "status": 6,
+    "terrain": 4,
+    "volatile": 30,
+    "weather": 4
+  },
+  "differences": []
+}

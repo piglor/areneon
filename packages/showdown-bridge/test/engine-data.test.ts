@@ -101,7 +101,19 @@ describe("the golden engine-data export (ADR-010 section 3)", () => {
     const nonstandard = (kind: "species" | "abilities", entries: { name: string }[]) =>
       entries.filter((e) => dex[kind].get(e.name).isNonstandard !== null).map((e) => e.name);
     expect(nonstandard("species", fresh.species)).toEqual(["Cramorant", "Eiscue", "Floette", "Meloetta", "Minior", "Ogerpon", "Terapagos"]);
-    expect(nonstandard("abilities", fresh.abilities)).toEqual(["Aura Guard"]);
+    // the M-D format admits these abilities although the engine marks them nonstandard (their species are admitted above)
+    expect(nonstandard("abilities", fresh.abilities)).toEqual([
+      "Embody Aspect (Cornerstone)",
+      "Embody Aspect (Hearthflame)",
+      "Embody Aspect (Teal)",
+      "Embody Aspect (Wellspring)",
+      "Gulp Missile",
+      "Ice Face",
+      "Serene Grace",
+      "Shields Down",
+      "Tera Shell",
+      "Tera Shift",
+    ]);
   });
 
   it("is the table of the format's mod", () => {

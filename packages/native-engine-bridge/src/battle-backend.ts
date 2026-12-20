@@ -151,7 +151,7 @@ export function nativeBattleBackend(engine: Engine, options: NativeBattleOptions
   };
 
   const settle = (item: WireItem, convert: (output: WireOutput, handle: string | undefined) => unknown): Settled<never> => {
-    if (!item.ok) return { ok: false, error: new NativeBattleError(`the server refused the call (${item.error})`) } as Settled<never>;
+    if (!item.ok) return { ok: false, error: new NativeBattleError(`the server refused the call (${item.error}${item.refusal === undefined ? "" : `: ${item.refusal}`})`) } as Settled<never>;
     try {
       return { ok: true, result: convert(item.output, item.handle) } as Settled<never>;
     } catch (error) {
