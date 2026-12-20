@@ -81,6 +81,7 @@ from areneon_ml.model.batch import ResidentQueries, collate
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, init_network
+from areneon_ml.model.options import sheet_set
 
 from scripts import learner_benchmark as base
 from scripts import learner_benchmark_matrix as matrix
@@ -203,9 +204,13 @@ def teacher_examples_for(
     return available if available is not None else max(2 * drawn, 1)
 
 
-def teacher_stream(battle_target: int, seed: int = 0) -> tuple[str, dict[str, Any], list[Path]]:
+def teacher_stream(
+    battle_target: int, seed: int = 0, sheets: GameData | None = None
+) -> tuple[str, dict[str, Any], list[Path]]:
     """The text and manifest of a synthetic teacher stream of at least ``battle_target`` Battle
-    examples: the random-play corpus from both seats, repeated, each repeat its own Episodes."""
+    examples: the random-play corpus from both seats, repeated, each repeat its own Episodes. With
+    ``sheets`` (the game data of a model with the opponent sheet) every example carries a
+    synthetic sheet block (``base.with_sheets``)."""
     refuse_unless_corpus(RANDOM)
     picker = random.Random(seed)
     base_examples = [
@@ -225,6 +230,8 @@ def teacher_stream(battle_target: int, seed: int = 0) -> tuple[str, dict[str, An
                 f"{example['episode_hash']}#{k}".encode()
             ).hexdigest()
             examples.append(copied)
+    if sheets is not None:
+        examples = base.with_sheets(sheets, examples)
     text, manifest = stream_of(examples, TEACHER_POLICY)
     return text, manifest, list(RANDOM)
 
@@ -238,7 +245,8 @@ def build_inputs(
     game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
     steps, per_role = base.synthetic_set(config, game, decisions)
     count = teacher_examples_for(steps, PRODUCTION_PPO["imitation"]["share_ppm"], teacher_examples)
-    text, manifest, _ = teacher_stream(count)
+    sheets = game if sheet_set(config.model.encoder.options) is not None else None
+    text, manifest, _ = teacher_stream(count, sheets=sheets)
     refuse_unless_synthetic(manifest)
     stream = directory / "teacher.jsonl"
     stream.write_text(text)
@@ -260,12 +268,10 @@ def production_config(  # noqa: PLR0913, PLR0917
     sample's: shared trunk, warm start, anchor, imitation, only the minibatch, epochs and device
     set for the measurement."""
     raw = json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
-    if model == "public":
+    raw["model"] = base.model_block(model, raw["model"], root)
+    if base.MODELS[model][0] == "public":
         public = json.loads((root / "config/training/public-gpu16.json").read_text())
-        raw["model"] = public["model"]
         raw["learner"] = public["learner"]
-    elif model != "tiny":
-        raise BenchmarkError(f"the model is public or tiny, not {model!r}")
     raw["model"] = {**raw["model"], "options": {"shared_trunk": True}}
     raw["ppo"] = copy.deepcopy(PRODUCTION_PPO)
     raw["ppo"]["imitation"]["training_set_hash"] = teacher_hash
@@ -951,17 +957,25 @@ def run_matrix(  # noqa: PLR0913
         refuse_private_path(work_dir)
     device = configure_learner(production_config(model, minibatch, epochs, device_name, "0" * 64))
     torch.manual_seed(0)
+    pair_model = matrix.profile_model(profile) or model
+    models = list(dict.fromkeys([*(case.model or model for case in cases), pair_model]))
     with tempfile.TemporaryDirectory(dir=work_dir, prefix="learner-production-") as directory:
-        inputs = build_inputs(model, decisions, Path(directory), teacher_examples)
-        built = clock()
-        inputs.teacher.fetch([0])  # the one-time encode of the whole stream into its cache
-        build_seconds = clock() - built
+        # One set of inputs per model measured (a sheet model reads blocks the others refuse);
+        # each teacher cache is built once and timed before the first case.
+        by_model: dict[str, Inputs] = {}
+        build_seconds = 0.0
+        for name in models if cases or equivalences else []:
+            (Path(directory) / name).mkdir()
+            by_model[name] = build_inputs(name, decisions, Path(directory) / name, teacher_examples)
+            built = clock()
+            by_model[name].teacher.fetch([0])  # the one-time encode of the stream into its cache
+            build_seconds += clock() - built
         started = clock()
         results: list[dict[str, Any]] = []
         for case in cases:
             if budget_seconds is not None and clock() - started > budget_seconds:
                 entry: dict[str, Any] = {
-                    "model": model,
+                    "model": case.model or model,
                     "micro_batch": case.micro_batch,
                     "load_processes": case.load_processes,
                     "teacher_cache": case.teacher_cache,
@@ -973,8 +987,8 @@ def run_matrix(  # noqa: PLR0913
             else:
                 entry = _guarded(
                     measure,
-                    inputs=inputs,
-                    model=model,
+                    inputs=by_model[case.model or model],
+                    model=case.model or model,
                     minibatch=case.minibatch or minibatch,
                     epochs=epochs,
                     placement_name=placement,
@@ -998,8 +1012,8 @@ def run_matrix(  # noqa: PLR0913
                 pair,
                 device,
                 lambda first, second: equivalence(
-                    inputs=inputs,
-                    model=model,
+                    inputs=by_model[pair_model],
+                    model=pair_model,
                     minibatch=minibatch,
                     epochs=epochs,
                     device_name=device_name,
@@ -1011,7 +1025,9 @@ def run_matrix(  # noqa: PLR0913
             )
             for pair in equivalences
         ]
-        per_role, teacher_size = inputs.per_role, inputs.teacher_examples
+        first_inputs = next(iter(by_model.values()), None)
+        per_role = first_inputs.per_role if first_inputs else {}
+        teacher_size = first_inputs.teacher_examples if first_inputs else 0
     return {
         "result_format": RESULT_FORMAT,
         "data": (
@@ -1132,7 +1148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--out", type=Path, default=Path("learner-production-benchmark.json"))
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--model", default="public", choices=("public", "tiny"))
+    parser.add_argument("--model", default="public", choices=sorted(base.MODELS))
     parser.add_argument("--placements", nargs="+", default=list(PLACEMENTS), choices=PLACEMENTS)
     parser.add_argument("--load-processes", type=int, nargs="+", default=[1, 4])
     parser.add_argument("--minibatch", type=int, default=PRODUCTION_PPO["minibatch_size"])

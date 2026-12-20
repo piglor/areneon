@@ -28,10 +28,13 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import copy
 import dataclasses
+import hashlib
 import itertools
 import json
 import math
+import random
 import statistics
 import subprocess
 import sys
@@ -50,9 +53,10 @@ from areneon_ml.model.batch import Batch, collate
 from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, init_network
+from areneon_ml.model.options import sheet_set
 
 from scripts import learner_benchmark_requirements as requirements
-from tests.ml.learner.support import POLICY, make_stream
+from tests.ml.learner.support import POLICY, episode_lines, make_stream, stream_of
 from tests.ml.model.support import FORMAT_DIR, RANDOM, SAMPLES
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -63,8 +67,118 @@ RESULT_FORMAT = 1
 MAX_UTILISATION_READINGS = 200
 
 
+#: The ``opponent_sheet`` encoder option of the benchmark: the sheet set of the production M-D
+#: plan, under a placeholder feature-set hash (the hash names the set; no file is read by it).
+SHEET_OPTIONS: dict[str, Any] = {
+    "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": "c0ba6961" + "0" * 56}
+}
+#: The model a benchmark run measures, by name: (sizes, encoder options added to them). ``public``
+#: is the committed training sizes as they are; ``production-md`` is the network the production
+#: M-D plan trains: the same sizes with the lineage encoder options and the opponent sheet (open
+#: and closed sheets both feed it); ``tiny`` and ``tiny-sheet`` are the tiny sample, for a quick
+#: check. A model with the sheet reads synthetic sheet blocks (``with_sheets``).
+MODELS: dict[str, tuple[str, dict[str, Any]]] = {
+    "public": ("public", {}),
+    "production-md": (
+        "public",
+        {
+            "candidate_matchup": True,
+            "candidate_target": True,
+            "recent_history": True,
+            "history_facts": True,
+            **SHEET_OPTIONS,
+        },
+    ),
+    "tiny": ("tiny", {}),
+    "tiny-sheet": ("tiny", SHEET_OPTIONS),
+}
+
+
 class BenchmarkError(ValueError):
     """The benchmark cannot run as asked."""
+
+
+def model_block(model: str, tiny: dict[str, Any], root: Path = ROOT) -> dict[str, Any]:
+    """The ``model`` record of a run config for ``model`` (see ``MODELS``); ``tiny`` is the tiny
+    sample config's record."""
+    if model not in MODELS:
+        raise BenchmarkError(f"the model is one of {sorted(MODELS)}, not {model!r}")
+    sizes, options = MODELS[model]
+    if sizes == "public":
+        block = json.loads((root / "config/training/public-gpu16.json").read_text())["model"]
+    else:
+        block = copy.deepcopy(tiny)
+    if options:
+        encoder = dict(block["encoder"])
+        encoder["options"] = {**encoder.get("options", {}), **options}
+        block = {**block, "encoder": encoder}
+    return dict(block)
+
+
+def _predicted_slot(game: GameData, species: str, key: str) -> dict[str, Any]:
+    """A predicted sheet slot of ``species`` whose ids and parts per million follow ``key``."""
+    h = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big")
+
+    def pick(ids: Any, count: int, shift: int) -> list[str]:
+        names = sorted(ids)
+        return list(dict.fromkeys(names[(h >> (shift + 7 * j)) % len(names)] for j in range(count)))
+
+    item = pick(game.items.ids, 2, 0)
+    moves = sorted(pick(game.moves.ids, 1 + h % 4, 16))
+    return {
+        "species": species,
+        "brought_ppm": (h >> 40) % 1_000_001,
+        "brought_source": "predicted",
+        "item": {
+            "source": "predicted",
+            "entries": [{"id": item[0], "ppm": 600_000}, {"id": None, "ppm": 300_000}],
+            "other_ppm": 100_000,
+        },
+        "ability": {
+            "source": "predicted",
+            "entries": [{"id": pick(game.abilities.ids, 1, 8)[0], "ppm": 1_000_000}],
+            "other_ppm": 0,
+        },
+        "nature": {
+            "source": "predicted",
+            "entries": [{"id": "adamant", "ppm": 250_000}, {"id": "jolly", "ppm": 250_000}],
+            "other_ppm": 500_000,
+        },
+        "moves": {
+            "source": "predicted",
+            "entries": [{"id": move, "inclusion_ppm": 700_000} for move in moves],
+            "slots_known": 0,
+        },
+    }
+
+
+def with_sheets(game: GameData, examples: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The examples, each with a synthetic ``opponent_sheet`` block of its own channel.
+
+    The opponents are those the native encoder gate's synthesizer finds in the example's channel
+    (``scripts.native_encoder_sheet.synthesize``, one slot per previewed opponent); each slot is a
+    predicted sheet under a belief source (as the tests' blocks are) with ids of the engine data
+    and parts per million derived from the Episode, the request and the slot. Blocks the gate
+    gives a refusal code keep it. No real team or sheet is read."""
+    from scripts.native_encoder_sheet import synthesize  # noqa: PLC0415 (sheet models only)
+
+    out = []
+    for example in examples:
+        key = (example["episode_hash"], example["observation"]["identity"]["request_seq"])
+        block = synthesize(game, example, key)
+        if block is None:
+            out.append(example)
+            continue
+        # The closed regime's source (a belief's marginals): the open one needs every field at
+        # source sheet, which a predicted slot is not; the tensor shapes are the same either way.
+        block["source"]["kind"] = "belief"
+        if "refusal" not in block["source"]:
+            block["slots"] = [
+                _predicted_slot(game, slot["species"], f"{key}:{i}")
+                for i, slot in enumerate(block["slots"])
+            ]
+        out.append({**example, "opponent_sheet": block})
+    return out
 
 
 def head_commit(root: Path = ROOT) -> str:
@@ -95,9 +209,13 @@ def synthetic_set(
     taken from both seats. Repeats share the encoded steps, so the repeated rows are equal in
     value; they cost the learner exactly what distinct rows of the same shape would.
     """
-    text, manifest = make_stream(
-        [(index, player) for index in range(len(RANDOM)) for player in ("p1", "p2")]
-    )
+    episodes = [(index, player) for index in range(len(RANDOM)) for player in ("p1", "p2")]
+    if sheet_set(config.model.encoder.options) is None:
+        text, manifest = make_stream(episodes)
+    else:
+        picker = random.Random(0)  # make_stream's draw, so the choices are the same
+        examples = [e for index, player in episodes for e in episode_lines(index, player, picker)]
+        text, manifest = stream_of(with_sheets(game, examples))
     encoders = {role: Encoder(game, config.model.encoder) for role in ROLES}
     base = trajectories(text, manifest, encoders, POLICY)
     per_pass = sum(len(t.steps) for t in base)
@@ -118,13 +236,11 @@ def benchmark_config(
     minibatch size, the epoch count and the device set for the measurement.
     """
     raw = json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
-    if model == "public":
+    raw["model"] = model_block(model, raw["model"], root)
+    if MODELS[model][0] == "public":
         public = json.loads((root / "config/training/public-gpu16.json").read_text())
-        raw["model"] = public["model"]
         raw["ppo"] = public["ppo"]
         raw["learner"] = public["learner"]
-    elif model != "tiny":
-        raise BenchmarkError(f"the model is public or tiny, not {model!r}")
     raw["ppo"]["minibatch_size"] = minibatch
     raw["ppo"]["epochs"] = epochs
     raw["learner"] = {**raw["learner"], "device": device}
@@ -517,7 +633,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--out", type=Path, default=Path("learner-benchmark.json"))
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--model", default="public", choices=("public", "tiny"))
+    parser.add_argument("--model", default="public", choices=sorted(MODELS))
     parser.add_argument("--minibatches", type=int, nargs="+", default=[256, 1024, 4096])
     parser.add_argument("--precisions", nargs="+", default=["fp32"], choices=PRECISIONS)
     parser.add_argument("--decisions", type=int, default=9474)

@@ -123,8 +123,12 @@ def test_the_production_config_is_the_lineage_settings(inputs: lp.Inputs) -> Non
     assert found.raw["warm_start"] == lp.WARM_START
     assert found.raw["learner"]["device"] == "cuda"
     assert lp.production_config("public", 1024, 1, "cuda", "0" * 64).ppo.minibatch_size == 1024
-    with pytest.raises(lp.BenchmarkError, match="public or tiny"):
+    with pytest.raises(lp.BenchmarkError, match="the model is one of"):
         lp.production_config("huge", 256, 2, "cpu", "0" * 64)
+    sheet = lp.production_config("production-md", 256, 2, "cuda", inputs.teacher_hash)
+    assert sheet.raw["model"]["encoder"]["options"]["opponent_sheet"]
+    assert sheet.raw["model"]["options"] == {"shared_trunk": True}
+    assert sheet.ppo == found.ppo
 
 
 def test_the_learner_is_built_as_the_loop_builds_it(inputs: lp.Inputs) -> None:
@@ -635,6 +639,7 @@ def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
         matrix.Case(8, 1, True, "fp32"),
         matrix.Case(8, 1, True, "fp32", True),
         matrix.Case(16, 1, True, "fp32", False, 16),
+        matrix.Case(8, 1, True, "fp32", True, None, "tiny-sheet"),
     ]
     # on a CPU the graphs flag is refused: the case is an error result, not a crash
     refused = lp.run_matrix(cases=cases[1:2], equivalences=[], work_dir=tmp_path, **MATRIX_ARGS)
@@ -644,12 +649,21 @@ def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
     assert row["cuda_graphs"] is True
     assert row["minibatch_size"] == 256
     # with the capture emulated the graphs case runs and says what the graphs did
+    # and the graphs profile measures its production network, here the tiny one with the sheet
     monkeypatch.setattr(graphs, "backend_for", lambda device: EagerBackend())
+    monkeypatch.setattr(matrix, "PRODUCTION_MODEL", "tiny-sheet")
     record = lp.run_matrix(
-        cases=cases, equivalences=[("8", "8+graphs")], work_dir=tmp_path, **MATRIX_ARGS
+        cases=cases,
+        equivalences=[("8", "8+graphs")],
+        work_dir=tmp_path,
+        profile="graphs",
+        **MATRIX_ARGS,
     )
-    plain, graphed, larger = record["results"]
-    assert [r["status"] for r in record["results"]] == ["ok", "ok", "ok"]
+    plain, graphed, larger, sheet = record["results"]
+    assert [r["status"] for r in record["results"]] == ["ok", "ok", "ok", "ok"]
+    assert sheet["model"] == "tiny-sheet"
+    assert sheet["graph_stats"]["captures"] > 0
+    assert plain["model"] == "tiny"
     assert plain["cuda_graphs"] is False
     assert plain["graph_stats"] is None
     assert graphed["cuda_graphs"] is True
@@ -662,6 +676,7 @@ def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
     assert pair["status"] == "ok"
     assert pair["bit_identical"] is True
     assert pair["variants"][1]["cuda_graphs"] is True
+    assert record["environment"] is not None
     summary = matrix.summarise(record)
     assert summary["cases"][2]["minibatch_size"] == 16
     assert summary["equivalence"][0]["bit_identical"] is True

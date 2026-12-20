@@ -32,6 +32,10 @@ PRODUCTION_MICRO_BATCH = 256
 #: minibatch changes the learning dynamics (fewer optimiser steps per update), so these rows
 #: measure speed, never quality, and have no equivalence pair.
 GRAPH_MINIBATCHES = (512, 1024)
+#: The network the production M-D plan trains (``scripts.learner_benchmark.MODELS``): the training
+#: sizes with the lineage encoder options and the opponent sheet, fed synthetic sheet blocks. The
+#: ``graphs`` profile measures it, cases and equivalence pairs alike, whatever the run's model.
+PRODUCTION_MODEL = "production-md"
 #: The learner as a lineage run takes it today, so every speed-up is read against it.
 BASELINE_MICRO_BATCH = 64
 GIB = 1 << 30
@@ -49,6 +53,8 @@ class Case:
     cuda_graphs: bool = False
     #: A benchmark-only ``ppo.minibatch_size``; ``None`` keeps the production one.
     minibatch: int | None = None
+    #: The model measured (``scripts.learner_benchmark.MODELS``); ``None`` is the run's model.
+    model: str | None = None
 
     @property
     def name(self) -> str:
@@ -56,6 +62,8 @@ class Case:
         name = f"mb{self.micro_batch}-lp{self.load_processes}-{cache}-{self.precision}"
         if self.minibatch is not None:
             name += f"-minibatch{self.minibatch}"
+        if self.model is not None:
+            name += f"-{self.model}"
         return name + ("-graphs" if self.cuda_graphs else "")
 
 
@@ -73,8 +81,9 @@ def build_cases(profile: str, loaders: Sequence[int]) -> list[Case]:
     micro-batches and the other worker counts at the baseline micro-batch.
     ``full``: every micro-batch by workers by cache in fp32, and both precisions at every
     micro-batch.
-    ``graphs``: the production setting (micro-batch 256, cache, fp32) with CUDA graphs off (the
-    baseline) and on, then each of ``GRAPH_MINIBATCHES`` as one micro-batch, graphs off and on.
+    ``graphs``: the production M-D network (``PRODUCTION_MODEL``) at the production setting
+    (micro-batch 256, cache, fp32) with CUDA graphs off (the baseline) and on, then each of
+    ``GRAPH_MINIBATCHES`` as one micro-batch, graphs off and on.
     """
     if profile not in PROFILES:
         raise ValueError(f"the profile is one of {PROFILES}, not {profile!r}")
@@ -82,7 +91,7 @@ def build_cases(profile: str, loaders: Sequence[int]) -> list[Case]:
     top = max(workers)
     if profile == "graphs":
         return [
-            Case(size, top, True, "fp32", graphed, minibatch)
+            Case(size, top, True, "fp32", graphed, minibatch, PRODUCTION_MODEL)
             for size, minibatch in [
                 (PRODUCTION_MICRO_BATCH, None),
                 *((size, size) for size in GRAPH_MINIBATCHES),
@@ -124,11 +133,17 @@ def equivalence_pairs(profile: str) -> list[tuple[str, str]]:
     return [("64", "256"), ("64", "512"), ("64", "64@bf16"), ("64", "64@tf32")]
 
 
+def profile_model(profile: str | None) -> str | None:
+    """The model a profile measures whatever the run's model (``None``: the run's own)."""
+    return PRODUCTION_MODEL if profile == "graphs" else None
+
+
 def _row(entry: dict[str, Any]) -> dict[str, Any]:
     peak = entry.get("peak_memory_bytes")
     return {
         "case": entry["case"],
         "status": entry["status"],
+        "model": entry.get("model"),
         "micro_batch": entry.get("micro_batch"),
         "load_processes": entry.get("load_processes"),
         "teacher_cache": entry.get("teacher_cache"),

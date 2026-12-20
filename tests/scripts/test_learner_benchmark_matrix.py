@@ -59,8 +59,13 @@ def test_a_case_names_its_graphs_and_its_minibatch() -> None:
 
 def test_the_graphs_profile_is_the_production_setting_graphs_off_then_on() -> None:
     cases = m.build_cases("graphs", (1, 2, 4))
-    assert cases[0] == m.Case(256, 4, True, "fp32"), "graphs off at the production setting first"
-    assert cases[1] == m.Case(256, 4, True, "fp32", True)
+    production = m.PRODUCTION_MODEL
+    assert cases[0] == m.Case(256, 4, True, "fp32", False, None, production), "graphs off first"
+    assert cases[1] == m.Case(256, 4, True, "fp32", True, None, production)
+    assert cases[1].name == "mb256-lp4-cache-fp32-production-md-graphs"
+    assert {c.model for c in cases} == {"production-md"}
+    assert m.profile_model("graphs") == "production-md"
+    assert all(m.profile_model(p) is None for p in m.SWEEP_PROFILES)
     assert [(c.micro_batch, c.minibatch, c.cuda_graphs) for c in cases[2:]] == [
         (512, 512, False),
         (512, 512, True),
@@ -71,7 +76,8 @@ def test_the_graphs_profile_is_the_production_setting_graphs_off_then_on() -> No
     # the sweeps never override the production minibatch nor turn graphs on
     for profile in m.SWEEP_PROFILES:
         assert all(
-            c.minibatch is None and not c.cuda_graphs for c in m.build_cases(profile, (1, 4))
+            c.minibatch is None and not c.cuda_graphs and c.model is None
+            for c in m.build_cases(profile, (1, 4))
         )
 
 

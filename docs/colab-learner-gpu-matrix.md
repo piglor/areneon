@@ -25,8 +25,12 @@ effect of a faster setting is measured, not assumed.
 ## CUDA graphs and larger minibatches
 
 `PROFILE = "graphs"` (6 cases) measures the learner's CUDA graph replay (`Learner(..., cuda_graphs=True)`, off by
-default) at the production setting: micro-batch 256, teacher cache, fp32, graphs off (the baseline of this profile)
-and on. With graphs on, each micro-batch's forward, loss and backward is captured once per input shape and replayed
+default) on the network the production M-D plan trains, whatever `MODEL` says: model `production-md`, the training
+sizes with the encoder options `candidate_matchup`, `candidate_target`, `recent_history`, `history_facts` and
+`opponent_sheet`. Its sheet blocks are synthetic: for each example the opponents the channel previewed get a
+predicted sheet under a belief source, with ids of the engine data and parts per million derived from the Episode
+and request (`scripts/learner_benchmark.py`, `with_sheets`). The setting is the production one: micro-batch 256,
+teacher cache, fp32, graphs off (the baseline of this profile) and on. With graphs on, each micro-batch's forward, loss and backward is captured once per input shape and replayed
 afterwards; no shape is padded, so a replay runs the same kernels on the same shapes as the eager step. Each graphs
 row reports `graph_stats`: `captures` (shapes captured), `replays`, `eager` (steps run eagerly, past the shape
 limit) and `failure` (the error type of a capture that failed; the learner then runs eagerly). Its two equivalence
@@ -61,7 +65,8 @@ same text as `learner-gpu-matrix.json`. Paste either back.
 - `environment`: GPU name and memory, driver, torch and CUDA versions, CPU count, commit.
 - `baseline`, `best`: the baseline case and the case with the highest decisions per second.
 - `cases`: one row per case, named `mb<micro-batch>-lp<workers>-<cache|nocache>-<precision>`, then
-  `-minibatch<N>` for a minibatch override and `-graphs` with CUDA graphs on:
+  `-minibatch<N>` for a minibatch override, `-<model>` for a model other than the run's and `-graphs` with CUDA
+  graphs on:
   `status` (`ok`, `out_of_memory`, `unsupported` or `skipped_time_budget`), `decisions_per_second`,
   `median_seconds` (one generation-sized set), `peak_memory_gib`, `speedup_vs_baseline`, and `phase_share` and
   `phase_seconds` (the step breakdown: teacher fetch, frozen scoring, forward and loss, backward, copy,
