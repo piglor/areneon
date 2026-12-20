@@ -1,0 +1,665 @@
+{
+ "prior": "generator-matched.mixture-r-v1.a2eddd7d.json",
+ "config": "belief.v1.json",
+ "block_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+ "battles": [
+  {
+   "id": "b00",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "2e6dcdedd252723e84eb95552323d824cdbf667e8484ec3148a7737b6c503211",
+       "refusal": null
+      },
+      {
+       "line": 34,
+       "unserved": true
+      },
+      {
+       "line": 47,
+       "unserved": true
+      },
+      {
+       "line": 59,
+       "unserved": true
+      },
+      {
+       "line": 73,
+       "unserved": true
+      },
+      {
+       "line": 85,
+       "unserved": true
+      },
+      {
+       "line": 98,
+       "sha256": "f0a818bfce19b88c7d729719cedf18df5182724861c814a7d5d9f6823a158ea4",
+       "refusal": null
+      },
+      {
+       "line": 102,
+       "unserved": true
+      },
+      {
+       "line": 118,
+       "unserved": true
+      },
+      {
+       "line": 131,
+       "unserved": true
+      },
+      {
+       "line": 152,
+       "unserved": true
+      },
+      {
+       "line": 168,
+       "unserved": true
+      },
+      {
+       "line": 183,
+       "sha256": "fd2eec581526acdc828c331397425401c9f3bb43dd22094950b0db4d441c2b12",
+       "refusal": null
+      },
+      {
+       "line": 187,
+       "unserved": true
+      },
+      {
+       "line": 200,
+       "sha256": "fd2eec581526acdc828c331397425401c9f3bb43dd22094950b0db4d441c2b12",
+       "refusal": null
+      },
+      {
+       "line": 205,
+       "unserved": true
+      },
+      {
+       "line": 224,
+       "unserved": true
+      },
+      {
+       "line": 243,
+       "unserved": true
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "8c6795794218d162b3332f98d3d0d4ab847e321d91e312d4faac78cce83a2c60",
+       "refusal": null
+      },
+      {
+       "line": 34,
+       "unserved": true
+      },
+      {
+       "line": 47,
+       "unserved": true
+      },
+      {
+       "line": 59,
+       "unserved": true
+      },
+      {
+       "line": 73,
+       "unserved": true
+      },
+      {
+       "line": 85,
+       "unserved": true
+      },
+      {
+       "line": 98,
+       "sha256": "a2b0839c42924f376929c937dc2fc88ebf37cabb4af5dde5339edaf4cf9f378d",
+       "refusal": null
+      },
+      {
+       "line": 102,
+       "unserved": true
+      },
+      {
+       "line": 118,
+       "unserved": true
+      },
+      {
+       "line": 131,
+       "unserved": true
+      },
+      {
+       "line": 152,
+       "unserved": true
+      },
+      {
+       "line": 168,
+       "unserved": true
+      },
+      {
+       "line": 183,
+       "sha256": "d1257d3fc1760475cae1b61a3b70e93532c1baef61056471a7d2ace518a822ff",
+       "refusal": null
+      },
+      {
+       "line": 187,
+       "unserved": true
+      },
+      {
+       "line": 200,
+       "sha256": "d1257d3fc1760475cae1b61a3b70e93532c1baef61056471a7d2ace518a822ff",
+       "refusal": null
+      },
+      {
+       "line": 205,
+       "unserved": true
+      },
+      {
+       "line": 224,
+       "unserved": true
+      },
+      {
+       "line": 243,
+       "unserved": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "b01",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "b24ee752952eda6888aed26a16a0b2ef56670dee5b82f47e7473c93b4ccd2b82",
+       "refusal": null
+      },
+      {
+       "line": 33,
+       "unserved": true
+      },
+      {
+       "line": 45,
+       "unserved": true
+      },
+      {
+       "line": 60,
+       "unserved": true
+      },
+      {
+       "line": 73,
+       "unserved": true
+      },
+      {
+       "line": 86,
+       "sha256": "5d91490b6587d0481879c8f7dda4cf642d1540191c9dd21ea78674ed0fa21b24",
+       "refusal": null
+      },
+      {
+       "line": 90,
+       "unserved": true
+      },
+      {
+       "line": 103,
+       "unserved": true
+      },
+      {
+       "line": 116,
+       "unserved": true
+      },
+      {
+       "line": 132,
+       "unserved": true
+      },
+      {
+       "line": 146,
+       "unserved": true
+      },
+      {
+       "line": 159,
+       "unserved": true
+      },
+      {
+       "line": 177,
+       "unserved": true
+      },
+      {
+       "line": 196,
+       "sha256": "2e3461d0a80c602cc98ddbdc855636c1f11a778876557ddc21e5ef527dab8e29",
+       "refusal": null
+      },
+      {
+       "line": 200,
+       "unserved": true
+      },
+      {
+       "line": 221,
+       "sha256": "b117bee47db83fbe5f05ce8449429936f4f03c56d3cf64dab2b8b4e7828d6c00",
+       "refusal": null
+      },
+      {
+       "line": 226,
+       "unserved": true
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "b01edf828c4edde2203b476169da17d03be579913c956edb44b96af489322c60",
+       "refusal": null
+      },
+      {
+       "line": 33,
+       "unserved": true
+      },
+      {
+       "line": 45,
+       "unserved": true
+      },
+      {
+       "line": 60,
+       "unserved": true
+      },
+      {
+       "line": 73,
+       "unserved": true
+      },
+      {
+       "line": 86,
+       "sha256": "2517cc8237d655ba1f2f3d8e68d36e2147e689a2376dd50136a5d0d88026158f",
+       "refusal": null
+      },
+      {
+       "line": 90,
+       "unserved": true
+      },
+      {
+       "line": 103,
+       "unserved": true
+      },
+      {
+       "line": 116,
+       "unserved": true
+      },
+      {
+       "line": 132,
+       "unserved": true
+      },
+      {
+       "line": 146,
+       "unserved": true
+      },
+      {
+       "line": 159,
+       "unserved": true
+      },
+      {
+       "line": 177,
+       "unserved": true
+      },
+      {
+       "line": 196,
+       "sha256": "f7e73fe1b7d2be694d401558c5955e8428cdb0de9bee15fb24cc7ffd1af8e670",
+       "refusal": null
+      },
+      {
+       "line": 200,
+       "unserved": true
+      },
+      {
+       "line": 221,
+       "sha256": "444b3ac57d65f667b0f4afc8a4a1bdbfe02cb701d3beb427b1c9fdf2bf9ecc06",
+       "refusal": null
+      },
+      {
+       "line": 226,
+       "unserved": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "b02",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "5f2fe8bfd558d7537050fd25ae43930f81fc985345b0c79f9ce95065edfcc5a4",
+       "refusal": null
+      },
+      {
+       "line": 33,
+       "unserved": true
+      },
+      {
+       "line": 47,
+       "unserved": true
+      },
+      {
+       "line": 58,
+       "unserved": true
+      },
+      {
+       "line": 73,
+       "sha256": "f8a4d623f2868ab2313b1410e15f407d94981c823abb27f91b512daa1f81710b",
+       "refusal": null
+      },
+      {
+       "line": 77,
+       "unserved": true
+      },
+      {
+       "line": 93,
+       "unserved": true
+      },
+      {
+       "line": 112,
+       "unserved": true
+      },
+      {
+       "line": 128,
+       "unserved": true
+      },
+      {
+       "line": 144,
+       "sha256": "139c90ca67c60d89c178e725b352cf74ebc574a6655615687c38e6c698934340",
+       "refusal": null
+      },
+      {
+       "line": 150,
+       "unserved": true
+      },
+      {
+       "line": 165,
+       "unserved": true
+      },
+      {
+       "line": 179,
+       "unserved": true
+      },
+      {
+       "line": 195,
+       "unserved": true
+      },
+      {
+       "line": 211,
+       "unserved": true
+      },
+      {
+       "line": 230,
+       "unserved": true
+      },
+      {
+       "line": 241,
+       "unserved": true
+      },
+      {
+       "line": 253,
+       "unserved": true
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "6bc2dd9303f5f3e92aed3099e07f9c248f391400100a623e35b5798703827aae",
+       "refusal": null
+      },
+      {
+       "line": 33,
+       "unserved": true
+      },
+      {
+       "line": 47,
+       "unserved": true
+      },
+      {
+       "line": 58,
+       "unserved": true
+      },
+      {
+       "line": 73,
+       "sha256": "70a0e5843665e6769f7331aacdaa625ab9f3454b7eb28728be1d97fa58ac9129",
+       "refusal": null
+      },
+      {
+       "line": 77,
+       "unserved": true
+      },
+      {
+       "line": 93,
+       "unserved": true
+      },
+      {
+       "line": 112,
+       "unserved": true
+      },
+      {
+       "line": 128,
+       "unserved": true
+      },
+      {
+       "line": 144,
+       "sha256": "19edc580b48f4086b080423a4e4560976737c02c14aab099c2e52d09f42638c1",
+       "refusal": null
+      },
+      {
+       "line": 150,
+       "unserved": true
+      },
+      {
+       "line": 165,
+       "unserved": true
+      },
+      {
+       "line": 179,
+       "unserved": true
+      },
+      {
+       "line": 195,
+       "unserved": true
+      },
+      {
+       "line": 211,
+       "unserved": true
+      },
+      {
+       "line": 230,
+       "unserved": true
+      },
+      {
+       "line": 241,
+       "unserved": true
+      },
+      {
+       "line": 253,
+       "unserved": true
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "b03",
+   "seats": [
+    {
+     "player": "p1",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "389fb30e6c24edf3cacddfc02d2e76f31880d860628b76404753c6ac78049adc",
+       "refusal": null
+      },
+      {
+       "line": 37,
+       "unserved": true
+      },
+      {
+       "line": 51,
+       "unserved": true
+      },
+      {
+       "line": 64,
+       "unserved": true
+      },
+      {
+       "line": 79,
+       "unserved": true
+      },
+      {
+       "line": 100,
+       "sha256": "cde31f79d693aa6517b4f4eecdccd8feefd96c5345046bc40c0ff2b0a8cde538",
+       "refusal": null
+      },
+      {
+       "line": 107,
+       "unserved": true
+      },
+      {
+       "line": 126,
+       "unserved": true
+      },
+      {
+       "line": 142,
+       "sha256": "b647d6d4e8678f1a6333e24c9f190e199d85884e3c90df3a5775dec8fd875db2",
+       "refusal": null
+      },
+      {
+       "line": 146,
+       "unserved": true
+      },
+      {
+       "line": 165,
+       "unserved": true
+      },
+      {
+       "line": 179,
+       "unserved": true
+      },
+      {
+       "line": 193,
+       "sha256": "b647d6d4e8678f1a6333e24c9f190e199d85884e3c90df3a5775dec8fd875db2",
+       "refusal": null
+      },
+      {
+       "line": 198,
+       "unserved": true
+      },
+      {
+       "line": 214,
+       "unserved": true
+      },
+      {
+       "line": 229,
+       "unserved": true
+      },
+      {
+       "line": 244,
+       "unserved": true
+      },
+      {
+       "line": 257,
+       "unserved": true
+      }
+     ]
+    },
+    {
+     "player": "p2",
+     "outcomes": [
+      {
+       "line": 22,
+       "sha256": "6e61a245b9a37f9e442a7f8bdf74fab87cd2406190677cd7e64694ee978df430",
+       "refusal": null
+      },
+      {
+       "line": 37,
+       "unserved": true
+      },
+      {
+       "line": 51,
+       "unserved": true
+      },
+      {
+       "line": 64,
+       "unserved": true
+      },
+      {
+       "line": 79,
+       "unserved": true
+      },
+      {
+       "line": 100,
+       "sha256": "74b3cd1f360cfccae5de693b280d629fcf6875250aa82681c74c32f6ec960d56",
+       "refusal": null
+      },
+      {
+       "line": 107,
+       "unserved": true
+      },
+      {
+       "line": 126,
+       "unserved": true
+      },
+      {
+       "line": 142,
+       "sha256": "995690d325c5f52905cb2f57fbb29a2514e3ba231771c5d3f2b048aeb29dccec",
+       "refusal": null
+      },
+      {
+       "line": 146,
+       "unserved": true
+      },
+      {
+       "line": 165,
+       "unserved": true
+      },
+      {
+       "line": 179,
+       "unserved": true
+      },
+      {
+       "line": 193,
+       "sha256": "77befc67144824c5843e59e0c828c27c6cf4a7e61a64e680d842b5a84eb4fdae",
+       "refusal": null
+      },
+      {
+       "line": 198,
+       "unserved": true
+      },
+      {
+       "line": 214,
+       "unserved": true
+      },
+      {
+       "line": 229,
+       "unserved": true
+      },
+      {
+       "line": 244,
+       "unserved": true
+      },
+      {
+       "line": 257,
+       "unserved": true
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
