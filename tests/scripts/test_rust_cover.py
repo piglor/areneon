@@ -15,6 +15,13 @@ from scripts import rust_cover
 TESTS = ["a", "b", "rows_wave", "sheet_rows", "z"]
 
 
+@pytest.fixture(autouse=True)
+def three_shards(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tests read a fixed plan, whatever the heavy targets of the day are."""
+    monkeypatch.setattr(rust_cover, "HEAVY", ("rows_wave", "sheet_rows"))
+    monkeypatch.setattr(rust_cover, "SHARDS", 3)
+
+
 def test_the_shards_partition_the_test_targets_and_the_last_takes_the_rest() -> None:
     assert rust_cover.selectors(1, TESTS) == ["--test", "rows_wave"]
     assert rust_cover.selectors(2, TESTS) == ["--test", "sheet_rows"]
@@ -91,17 +98,35 @@ def test_the_floors_hold_in_total_and_per_file() -> None:
     assert rust_cover.total_percent({"data": [{"files": []}]}) == 100.0
 
 
-def test_the_merge_command_reads_files_and_reports(
+def test_the_merge_command_reads_the_shards_files_and_reports(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    ok = tmp_path / "a.info"
-    ok.write_text(lcov(("/w/crates/x/a.rs", {1: 1, 2: 1})), encoding="utf-8")
-    assert rust_cover.main(["merge", str(ok)]) == 0
+    def shards(*bodies: str) -> list[str]:
+        paths = []
+        for n, body in enumerate(bodies, 1):
+            path = tmp_path / f"lcov-shard-{n}.info"
+            path.write_text(body, encoding="utf-8")
+            paths.append(str(path))
+        return paths
+
+    good = lcov(("/w/crates/x/a.rs", {1: 1, 2: 1}))
+    assert rust_cover.main(["merge", *shards(good, "", "")]) == 0
     assert "100.00% of lines" in capsys.readouterr().out
-    no = tmp_path / "b.info"
-    no.write_text(lcov(("/w/crates/x/b.rs", {1: 0, 2: 1})), encoding="utf-8")
-    assert rust_cover.main(["merge", str(no)]) == 1
+    bad = lcov(("/w/crates/x/b.rs", {1: 0, 2: 1}))
+    assert rust_cover.main(["merge", *shards(bad, "", "")]) == 1
     assert "coverage:" in capsys.readouterr().err
+    # A shard's file missing, or one too many, fails before any coverage is read.
+    assert rust_cover.main(["merge", *shards(good, "")]) == 1
+    assert "not exactly" in capsys.readouterr().err
+    assert rust_cover.main(["merge", "--shards", "2", *shards(good, "")]) == 0
+
+
+def test_the_shard_files_are_exactly_one_per_shard() -> None:
+    names = ["lcov-shard-1.info", "lcov-shard-2.info"]
+    assert rust_cover.shard_files_problem(names, 2) is None
+    assert rust_cover.shard_files_problem(names[:1], 2) is not None
+    assert rust_cover.shard_files_problem([*names, names[0]], 2) is not None
+    assert rust_cover.shard_files_problem(["lcov-shard-1.info", "other.info"], 2) is not None
 
 
 def test_the_check_and_shard_commands_use_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -28,7 +28,7 @@ from scripts.check_rust_coverage import below_floor
 
 #: The integration test targets that have a shard to themselves (each takes a quarter of an hour or
 #: more under coverage).
-HEAVY: tuple[str, ...] = ("rows_wave", "sheet_rows")
+HEAVY: tuple[str, ...] = ("rows_wave",)
 SHARDS = len(HEAVY) + 1
 
 
@@ -151,6 +151,14 @@ def verdict(summary: dict[str, Any], floor: float) -> list[str]:
     return problems
 
 
+def shard_files_problem(names: list[str], shards: int) -> str | None:
+    """None when ``names`` are exactly the lcov files of shards 1..``shards``, else what differs."""
+    want = {f"lcov-shard-{n}.info" for n in range(1, shards + 1)}
+    if len(names) != len(set(names)) or set(names) != want:
+        return f"the lcov files {sorted(names)} are not exactly {sorted(want)}"
+    return None
+
+
 def run_shard(shard: int) -> int:
     tests = workspace_tests()
     problem = partition_problem(tests)
@@ -174,6 +182,7 @@ def main(argv: list[str]) -> int:
     merged = sub.add_parser("merge")
     merged.add_argument("files", nargs="+", type=Path)
     merged.add_argument("--min", type=float, default=90.0)
+    merged.add_argument("--shards", type=int, default=SHARDS)
     args = parser.parse_args(argv)
     if args.command == "shard":
         return run_shard(args.number)
@@ -182,6 +191,10 @@ def main(argv: list[str]) -> int:
         if problem is not None:
             print(f"rust-cover: {problem}", file=sys.stderr)
         return 0 if problem is None else 1
+    problem = shard_files_problem([path.name for path in args.files], args.shards)
+    if problem is not None:
+        print(f"rust-cover: {problem}", file=sys.stderr)
+        return 1
     summary = summary_of(merge([path.read_text(encoding="utf-8") for path in args.files]))
     bad = verdict(summary, args.min)
     for line in bad:
