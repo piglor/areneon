@@ -59,7 +59,7 @@ from areneon_ml.native_play.host import (
     NativeDriver,
     QuerySource,
 )
-from areneon_ml.native_play.inference import BucketedInference
+from areneon_ml.native_play.inference import BucketedInference, token_rows_of
 from areneon_ml.native_play.rust_host import PlanRow, RustHostPort
 
 REQUEST_FORMAT = "wave-request/1"
@@ -531,6 +531,7 @@ def rinv_pool(
         pool += corpus.encode_pool(
             encoder, [v for v in views if v["observation"]["kind"] == role], args.seed
         )
+    pool = fitting(pool, nets)
     if store is not None and key is not None:
         store.store_pool(key, pool)
     return pool
@@ -585,7 +586,18 @@ def rinv_probe(
         step = max(1, len(mine) // cache.PROBE_PER_ROLE)
         encoder = Encoder(game, net.config.encoder)
         probe += [encoder.encode(v) for v in mine[::step][: cache.PROBE_PER_ROLE]]
-    return probe
+    return fitting(probe, nets)
+
+
+def fitting(queries: list[EncodedQuery], nets: dict[str, PolicyNetwork]) -> list[EncodedQuery]:
+    """The queries that fit the graphs' fixed token rows (``token_rows_of``).
+
+    A corpus view with an Illusion phantom entry has more Pokémon rows than both teams; the
+    service can never serve such a query (a run's teams leave Illusion out), so the R-inv pool
+    and the cache probe leave it out instead of failing the whole environment check on it.
+    """
+    rows = token_rows_of(nets)
+    return [q for q in queries if q.mon_cat.shape[0] <= rows]
 
 
 DEFAULT_PORTS = Ports(load_networks, rinv_pool, native_port, rinv_pool_identity, rinv_probe)

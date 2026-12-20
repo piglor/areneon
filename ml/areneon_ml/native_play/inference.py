@@ -81,6 +81,15 @@ class _Slot:
     """The leading rows of ``static`` that may hold something other than filler."""
 
 
+def token_rows_of(networks: Mapping[str, PolicyNetwork]) -> int:
+    """The fixed token rows of the captured graphs: both sides' ``max_team`` Pokémon.
+
+    A query with more rows (an Illusion phantom entry, which ``max_team`` does not count) does
+    not fit the fixed shape and is refused when it is served.
+    """
+    return 2 * max(n.config.encoder.max_team for n in networks.values())
+
+
 def _new_stream(device: torch.device) -> torch.cuda.Stream | None:
     """The one dedicated stream of a CUDA device, none for the CPU twin."""
     if device.type != "cuda":
@@ -144,7 +153,7 @@ class BucketedInference:
         if self.use_graphs and device.type != "cuda":
             raise InferenceError("CUDA graphs need a CUDA device")
         configure_native_inference(device)
-        self.token_rows = 2 * max(n.config.encoder.max_team for n in networks.values())
+        self.token_rows = token_rows_of(networks)
         self._fillers = dict(fillers)
         self._networks = {role: net.to(device).eval() for role, net in networks.items()}
         self.stream: torch.cuda.Stream | None = _new_stream(device)
