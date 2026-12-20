@@ -122,11 +122,13 @@ describe("what it refuses to build", () => {
   });
 
   it("a prior that was not derived from the committed generator config", () => {
-    const generator = join(scratch, "generator.json");
-    const value = JSON.parse(readFileSync(files.generator_file, "utf8")) as Record<string, unknown>;
+    const generators = join(scratch, "generators");
+    cpSync(files.generators_dir, generators, { recursive: true });
+    const file = join(generators, "generator.json");
+    const value = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
     value.moves_per_set = (value.moves_per_set as number) - 1;
-    writeFileSync(generator, JSON.stringify(value));
-    expect(() => createBeliefWorlds(context, { ...files, generator_file: generator })).toThrow("not derived from the committed generator config");
+    writeFileSync(file, JSON.stringify(value));
+    expect(() => createBeliefWorlds(context, { ...files, generators_dir: generators })).toThrow("not derived from the committed generator config");
   });
 
   it("the prior file's hash is the record's (the committed pair agree)", () => {

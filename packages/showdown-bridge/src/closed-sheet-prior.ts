@@ -5,8 +5,9 @@
 // Consumers resolve every file from the record by hash (`closedSheetFiles`), and a hash no committed file has is refused.
 
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { type Json, jcs } from "./canonical-json.ts";
 
 export class ClosedSheetPriorError extends Error {
@@ -39,10 +40,31 @@ export function readClosedSheetBelief(value: unknown, formatId: string): ClosedS
 
 const hashOf = (value: unknown): string => createHash("sha256").update(jcs(value as Json), "utf8").digest("hex");
 
+const readJson = (path: string): unknown => {
+  try {
+    return JSON.parse(readFileSync(path, "utf8")) as unknown;
+  } catch {
+    throw new ClosedSheetPriorError("a committed file the closed-sheet belief reads is not valid JSON");
+  }
+};
+
+// The hash of a file, kept while the file is the same (path, size and modification time): the priors are megabytes each.
+const hashes = new Map<string, string>();
+const fileHash = (path: string): string => {
+  const { size, mtimeMs } = statSync(path);
+  const key = `${path}\0${size}\0${mtimeMs}`;
+  let hash = hashes.get(key);
+  if (hash === undefined) {
+    hash = hashOf(readJson(path));
+    hashes.set(key, hash);
+  }
+  return hash;
+};
+
 /** The `.json` file of `dir` that starts with `prefix` and whose JCS SHA-256 is `hash`. Fails closed when there is none. */
 export function fileNamedByHash(dir: string, prefix: string, hash: string): string {
   for (const name of readdirSync(dir).filter((n) => n.startsWith(prefix) && n.endsWith(".json")).sort()) {
-    if (hashOf(JSON.parse(readFileSync(join(dir, name), "utf8"))) === hash) return join(dir, name);
+    if (fileHash(join(dir, name)) === hash) return join(dir, name);
   }
   throw new ClosedSheetPriorError("no committed file has the hash the closed-sheet belief record names");
 }
@@ -59,7 +81,7 @@ const modelDirOf = (repoRoot: string, formatId: string): string => join(repoRoot
 export function loadClosedSheetBelief(repoRoot: string, formatId: string, modelDir: string = modelDirOf(repoRoot, formatId)): ClosedSheetBelief {
   const records = readdirSync(modelDir).filter((n) => n.startsWith("closed-sheet-belief.v1.") && n.endsWith(".json"));
   if (records.length !== 1) throw new ClosedSheetPriorError("exactly one closed-sheet belief record is committed per format");
-  return readClosedSheetBelief(JSON.parse(readFileSync(join(modelDir, records[0] as string), "utf8")), formatId);
+  return readClosedSheetBelief(readJson(join(modelDir, records[0] as string)), formatId);
 }
 
 /** The three files the record names. */
@@ -71,3 +93,8 @@ export function closedSheetFiles(repoRoot: string, formatId: string, modelDir: s
     generator_file: fileNamedByHash(join(repoRoot, "config", "teams", formatId), "generator.", record.generator_config_hash),
   };
 }
+
+const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
+
+/** This checkout's closed-sheet belief record of a format. */
+export const activeClosedSheetBelief = (formatId: string): ClosedSheetBelief => loadClosedSheetBelief(REPO_ROOT, formatId);
