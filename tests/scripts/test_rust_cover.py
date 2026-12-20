@@ -129,18 +129,36 @@ def test_the_shard_files_are_exactly_one_per_shard() -> None:
     assert rust_cover.shard_files_problem(["lcov-shard-1.info", "other.info"], 2) is not None
 
 
-def test_the_check_and_shard_commands_use_the_workspace(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_check_command_proves_the_partition(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(rust_cover, "workspace_tests", lambda: TESTS)
     assert rust_cover.main(["check"]) == 0
     monkeypatch.setattr(rust_cover, "workspace_tests", lambda: ["a"])
     assert rust_cover.main(["check"]) == 1
     assert rust_cover.main(["shard", "1"]) == 1
+
+
+def test_a_shard_starts_from_no_profiles_and_stops_if_any_survive(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
     calls: list[list[str]] = []
     monkeypatch.setattr(rust_cover, "workspace_tests", lambda: TESTS)
     monkeypatch.setattr(subprocess, "run", lambda cmd, **_: calls.append(cmd))
-    assert rust_cover.main(["shard", "3"]) == 0
-    assert calls[0][:5] == ["cargo", "llvm-cov", "--locked", "--workspace", "--no-report"]
-    assert calls[1][:4] == ["cargo", "llvm-cov", "report", "--lcov"]
+    target = tmp_path / "target"
+    target.mkdir()
+    assert rust_cover.run_shard(3, target) == 0
+    # The clean comes first, then the run without a report, then the report.
+    assert calls[-3][:4] == ["cargo", "llvm-cov", "clean", "--workspace"]
+    assert calls[-2][:5] == ["cargo", "llvm-cov", "--locked", "--workspace", "--no-report"]
+    assert calls[-1][:4] == ["cargo", "llvm-cov", "report", "--lcov"]
+    # A profile that survives the clean ends the shard before anything runs.
+    (target / "llvm-cov-target").mkdir()
+    (target / "llvm-cov-target" / "x-1.profraw").write_text("", encoding="utf-8")
+    calls.clear()
+    assert rust_cover.run_shard(3, target) == 1
+    assert [c[2] for c in calls] == ["clean"]
+    assert rust_cover.leftover_profiles(tmp_path / "none") == []
+    (target / "merged.profdata").write_text("", encoding="utf-8")
+    assert len(rust_cover.leftover_profiles(target)) == 2
 
 
 def test_the_workspace_targets_come_from_cargo_metadata(monkeypatch: pytest.MonkeyPatch) -> None:

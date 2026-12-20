@@ -652,7 +652,9 @@ jobs:
         include:
           - { name: cover-1, shard: 1, cover: true, ref: false }
           - { name: cover-2, shard: 2, cover: true, ref: false }
-          - { name: cover-3, shard: 3, cover: true, ref: true }
+          - { name: cover-3, shard: 3, cover: true, ref: false }
+          - { name: cover-4, shard: 4, cover: true, ref: false }
+          - { name: cover-5, shard: 5, cover: true, ref: true }
           - { name: gates, shard: 0, cover: false, ref: false }
     env:
       CARGO_DENY_VERSION: 0.22.1
@@ -702,6 +704,8 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
+            !target/**/*.profraw
+            !target/**/*.profdata
           key: cargo-root-${{ runner.os }}-1.97.1-${{ hashFiles('Cargo.lock') }}
           restore-keys: cargo-root-${{ runner.os }}-1.97.1-
       - name: pinned cargo-deny and cargo-llvm-cov
