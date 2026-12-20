@@ -5,15 +5,15 @@ import { describe, expect, it } from "vitest";
 import { readTeamVocabulary, readUsageWeightTable, teamVocabularyHash, UsageWeightTableError, usageTableHash } from "../src/index.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { exportEngineData } from "../src/engine-data.ts";
-import { loadEngine } from "../src/engine.ts";
-import { GOLDEN_FORMAT } from "../src/golden.ts";
+import { loadSampleEngine } from "../src/sample-engine.ts";
+import { SAMPLE_FORMAT } from "../src/sample-inputs.ts";
 import { sha256Hex } from "../src/rules.ts";
 import { jcs, type Json } from "../src/canonical-json.ts";
 import { integerRoot, rootedWeight } from "../src/usage-weight-table.ts";
 
 // The corpus's slim vocabulary (two species, two items, three natures) is what the samples were built against.
 const committed = (file: string): any => JSON.parse(readFileSync(join(SAMPLES_DIR, file), "utf8"));
-const full = exportEngineData(loadEngine(), GOLDEN_FORMAT);
+const full = exportEngineData(loadSampleEngine(), SAMPLE_FORMAT);
 const slim = () => {
   const vocabulary = committed("v1/team-vocabulary/valid/golden.json");
   return readTeamVocabulary(vocabulary, {

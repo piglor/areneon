@@ -54,12 +54,12 @@ use crate::engine::Request;
 use crate::policy::{NULL_DIGEST, Observer};
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
+use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
 use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
 use crate::belief::slot::{BeliefError, SlotEvidence};
 use crate::belief::solve::{OpponentMon, Trapping, belief};
 use crate::belief::trapping::{OwnMon, ProbedCheck, TrapInput, TrapLevel, TrapMon, TrapProbe};
-use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
 const REQUEST: &str = "|request|";
 /// Why a configuration with `opponent_sheet` is refused when the row encoder is built.

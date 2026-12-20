@@ -62,7 +62,7 @@ def test_a_trained_state_holds_the_moments_the_steps_and_the_generation() -> Non
     assert sidecar["ppo"] == tiny_config().raw["ppo"]
     battle = sidecar["optimizer_steps"]["battle"]
     assert battle
-    assert set(battle.values()) == {2 * 4}  # 2 epochs of 4 minibatches (55 decisions, 16 each)
+    assert set(battle.values()) == {2 * 3}  # 2 epochs of 3 minibatches (46 decisions, 16 each)
     names = set(read_header(packed.tensors))
     for name in battle:
         assert f"opt.battle.exp_avg.{name}" in names

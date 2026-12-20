@@ -62,15 +62,13 @@ export function parseSampleEngine(text: string): SampleEngineRecord {
   };
 }
 
-const RECORD = parseSampleEngine(readFileSync(SAMPLE_ENGINE_FILE, "utf8"));
-
-/** The commit every contract sample names as its engine. */
-export const SAMPLE_SHOWDOWN_COMMIT = RECORD.showdown_commit;
+/** The commit every contract sample names as its engine (read when asked: the record is a fixture, absent from an image that only imports the package). */
+export const sampleShowdownCommit = (): string => parseSampleEngine(readFileSync(SAMPLE_ENGINE_FILE, "utf8")).showdown_commit;
 
 /** Load the frozen engine build; refuses a missing build (`SampleEngineError`) or a checkout at any other commit (`EngineError`). */
 export function loadSampleEngine(dir: string = SAMPLE_ENGINE_DIR): Engine {
   if (!existsSync(join(dir, "dist", "sim", "index.js"))) {
     throw new SampleEngineError("the frozen sample engine is not built; run `make sample-engine`");
   }
-  return loadEngine(dir, SAMPLE_SHOWDOWN_COMMIT);
+  return loadEngine(dir, sampleShowdownCommit());
 }

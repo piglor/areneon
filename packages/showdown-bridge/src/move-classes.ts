@@ -46,6 +46,7 @@ export const TARGET_KINDS: Record<string, "friendly" | "foe" | "none"> = {
   allies: "friendly",
   allyTeam: "friendly",
   self: "friendly",
+  adjacentFoe: "foe",
   allAdjacent: "foe",
   allAdjacentFoes: "foe",
   any: "foe",

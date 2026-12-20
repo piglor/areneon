@@ -30,6 +30,7 @@ import {
 } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { firstLegal } from "../../showdown-bridge/src/golden.ts";
+import { sampleFormat } from "../../showdown-bridge/src/sample-format.ts";
 import { loadRandomCorpus, type RandomBattleFile } from "../../showdown-bridge/src/random-corpus.ts";
 import { comparable, mutated, withGenders } from "../../showdown-bridge/test/damage-aware-invariance-support.ts";
 import { engine, FORMAT } from "./support.ts";
@@ -128,7 +129,7 @@ describe("the setup", () => {
   it("refuses a config for another format, another belief, another prior arm and a prior of another format", () => {
     const port = portFor();
     const config = loadSearchConfig(FORMAT);
-    expect(() => setupFor(port, { config: { ...config, format_id: "gen9championsvgc2026regmd" } })).toThrow(SearchError);
+    expect(() => setupFor(port, { config: { ...config, format_id: sampleFormat() } })).toThrow(SearchError);
     expect(() => setupFor(port, { config: { ...config, belief_identity_hash: "0".repeat(64) } })).toThrow("belief identity");
     const arm = portFor("role-sets");
     expect(() => setupFor(arm, { config: { ...config, belief_identity_hash: arm.identity_hash } })).toThrow("prior arm");

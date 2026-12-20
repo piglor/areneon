@@ -27,8 +27,8 @@ const fromBytes: BatchRunner = (queries) =>
     return { ok: true as const, result: wire.outcome };
   });
 
-function build(route: BatchRunner, player: Player, line: number): { queries: string[]; digest: string } {
-  const lines = battle.channels[player].lines;
+function build(route: BatchRunner, player: Player, line: number, from = battle): { queries: string[]; digest: string } {
+  const lines = from.channels[player].lines;
   const decoded = decodeRequest((lines[line] as string).slice("|request|".length));
   const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
   const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, line + 1) });
@@ -40,7 +40,7 @@ function build(route: BatchRunner, player: Player, line: number): { queries: str
     return settled.result;
   };
   try {
-    const features = driveSync(buildFeaturesG(engine, configs.sets[FEATURE_SET], channel, battle.teams[player] as PokemonSet[], candidates, createFeatureMemo(), FEATURE_SET), ask);
+    const features = driveSync(buildFeaturesG(engine, configs.sets[FEATURE_SET], channel, from.teams[player] as PokemonSet[], candidates, createFeatureMemo(), FEATURE_SET), ask);
     return { queries, digest: JSON.stringify(features) };
   } catch (error) {
     if (!(error instanceof FeatureBuildError)) throw error;
@@ -49,17 +49,17 @@ function build(route: BatchRunner, player: Player, line: number): { queries: str
 }
 
 describe("the builder's queries and rows do not depend on the route that answered", () => {
-  it("search-fidelity b00, p2, request line 86: the same queries and rows from a native stub that reports the pinned note", () => {
-    const a = build(pinned, "p2", 86);
-    const b = build(fromBytes, "p2", 86);
+  it("search-fidelity b00, p2, request line 35: the same queries and rows from a native stub that reports the pinned note", () => {
+    const a = build(pinned, "p2", 35);
+    const b = build(fromBytes, "p2", 35);
     expect(b.queries).toEqual(a.queries);
     expect(b.digest).toBe(a.digest);
     expect(a.queries.length).toBeGreaterThan(30);
   });
 
   it("negative control: answers with no note are never folded, so the builder asks more queries", () => {
-    const folded = build(pinned, "p2", 86).queries.length;
-    expect(build(unnoted, "p2", 86).queries.length).toBeGreaterThan(folded);
+    const folded = build(pinned, "p2", 35).queries.length;
+    expect(build(unnoted, "p2", 35).queries.length).toBeGreaterThan(folded);
   });
 
   it("every decision of both seats of the first battle", () => {
@@ -83,7 +83,8 @@ describe("the builder's queries and rows do not depend on the route that answere
       ran.push(...queries);
       return pinned(queries);
     };
-    build(record, "p2", 86);
+    // the eighth battle: a request that offers an action the probe cannot queue (the first battle has none)
+    build(record, "p1", 33, [...corpusBattles(corpus.dir, 8)][7] as typeof battle);
     expect(ran.length).toBeGreaterThan(30);
     const text = (settled: ReturnType<BatchRunner>[number]): string => (settled.ok ? JSON.stringify(settled.result) : `refused: ${(settled.error as Error).message}`);
     const inOrder = ran.map((query) => text(pinned([query])[0] as never));

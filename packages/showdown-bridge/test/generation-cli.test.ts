@@ -16,9 +16,11 @@ import { resetProfile } from "../src/profile.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { writeCheckpoint } from "./checkpoint-store.ts";
 import { populationConfig } from "./population-support.ts";
+import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const DATA = join(GOLDEN_DIR, "engine-data.json");
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 
 let dir: string;
 let PREVIEW = "";
@@ -331,7 +333,7 @@ describe("a run config that names an opponent sheet source (ADR-027 slice 4)", (
 
 describe("a run config that asks for search labels (ADR-026 erratum E2, #1290)", () => {
   const withLabels = (_generation: number, hash: string, name: string): string => {
-    const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/search-distill.json"), "utf8")) as { generation: { search_labels: { search_config_hash: string; start_generation: number } } };
+    const raw = { ...JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/search-distill.json"), "utf8")), format_id: ACTIVE_FORMAT } as { generation: { search_labels: { search_config_hash: string; start_generation: number } } };
     raw.generation.search_labels.search_config_hash = hash;
     const file = join(dir, `labels-${name}.json`);
     writeFileSync(file, JSON.stringify(raw));

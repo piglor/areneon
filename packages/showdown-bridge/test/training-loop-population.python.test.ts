@@ -12,6 +12,7 @@ import { GOLDEN_DIR } from "../src/golden.ts";
 import { checkLadderRecord, type LadderRecord, readLadderRecord } from "../src/ladder-record.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
@@ -101,7 +102,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "areneon-population-"));
-    const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown> & { seeds: { run_key: string } };
+    const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown> & { seeds: { run_key: string } };
     const sample = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/population.json"), "utf8")) as { population: Record<string, unknown> & { explore: { bounds: Record<string, unknown> }; selection: Record<string, unknown> } };
     const population = sample.population;
     population.members = 2;

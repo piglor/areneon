@@ -99,6 +99,7 @@ native-loop-ninjask:
 # `areneon_loop_py.abi3.so` under .tmp/loop-py/python (put it on PYTHONPATH; CPython 3.12 or later, no PyPI tool),
 # and `native-loop-py-smoke` imports it and plays a plan through the exported calls.
 LOOP_PY_OUT ?= $(CURDIR)/.tmp/loop-py
+LOOP_PY_FORMAT := $(shell node -p "require('./config/regulation/active.json').format_id")
 LOOP_PY_MANIFEST = crates/areneon-loop-py/Cargo.toml
 
 native-loop-py-check:
@@ -124,10 +125,10 @@ native-loop-worker:
 # set JSON (`team-sets.json`, the encoder's input) (`make showdown` first).
 native-loop-py-teams:
 	mkdir -p $(LOOP_PY_OUT)
-	node -e 'const {Teams}=require("./vendor/pokemon-showdown/dist/sim");const fs=require("fs");const d="fixtures/teams/gen9championsvgc2026regmc/";const t=["legal-synthetic.txt","legal-opponent.txt"].map((f)=>Teams.import(fs.readFileSync(d+f,"utf8")));fs.writeFileSync(process.argv[1],t.map((s)=>Teams.pack(s)).join("\n")+"\n");fs.writeFileSync(process.argv[2],JSON.stringify(t))' $(LOOP_PY_OUT)/teams.txt $(LOOP_PY_OUT)/team-sets.json
+	node -e 'const {Teams}=require("./vendor/pokemon-showdown/dist/sim");const fs=require("fs");const d="fixtures/teams/"+process.argv[3]+"/";const t=["legal-synthetic.txt","legal-opponent.txt"].map((f)=>Teams.import(fs.readFileSync(d+f,"utf8")));fs.writeFileSync(process.argv[1],t.map((s)=>Teams.pack(s)).join("\n")+"\n");fs.writeFileSync(process.argv[2],JSON.stringify(t))' $(LOOP_PY_OUT)/teams.txt $(LOOP_PY_OUT)/team-sets.json $(LOOP_PY_FORMAT)
 
 native-loop-py-smoke:
-	PYTHONPATH=$(LOOP_PY_OUT)/python python3 crates/areneon-loop-py/smoke/smoke.py $(NINJASK_OUT)/data/format/gen9championsvgc2026regmc.json $(LOOP_PY_OUT)/teams.txt
+	PYTHONPATH=$(LOOP_PY_OUT)/python python3 crates/areneon-loop-py/smoke/smoke.py $(NINJASK_OUT)/data/format/$(LOOP_PY_FORMAT).json $(LOOP_PY_OUT)/teams.txt
 
 # The root Cargo workspace (crates/, ADR-032): the first-party Rust gates of AGENTS.md. The toolchain is
 # rust-toolchain.toml's and the dependencies are Cargo.lock's (--locked). The sampler test compares against

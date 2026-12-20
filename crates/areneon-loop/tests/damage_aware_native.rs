@@ -21,7 +21,8 @@ use std::time::Duration;
 
 use areneon_loop::native_port::{Probe, ProbeFailure, ProbeQuery, ProbeResult, Routed};
 use areneon_loop::native_probe::{
-    LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
+    LEDGER_SUFFIX, LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT,
+    read_ko_blockers,
 };
 use areneon_loop::observed::SeatTables;
 use areneon_loop::replay::{
@@ -30,8 +31,6 @@ use areneon_loop::replay::{
 use areneon_loop::shadow::ShadowPolicy;
 use areneon_loop::wire::WireProbe;
 use serde_json::Value;
-
-const FORMAT: &str = "gen9championsvgc2026regmc";
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -85,21 +84,23 @@ fn process() -> Option<(ProcessSpec, Blockers)> {
         eprintln!("skipped: no native probe process");
         return None;
     };
+    let format_id = areneon_loop::active::format_id().unwrap();
     let spec = ProcessSpec {
         bin: PathBuf::from(bin),
         prefix: Vec::new(),
-        dex: PathBuf::from(data).join(format!("format/{FORMAT}.json")),
+        dex: PathBuf::from(data).join(format!("format/{format_id}.json")),
         timeout: Duration::from_secs(120),
         start: START_TIMEOUT,
     };
-    let blockers = read_ko_blockers(&root().join(format!("config/mechanics/{FORMAT}.json")))
+    let blockers = read_ko_blockers(&root().join(format!("config/mechanics/{format_id}.json")))
         .expect("the mechanics config's ko blockers");
     Some((spec, blockers))
 }
 
 fn ledger_path() -> PathBuf {
+    let format_id = areneon_loop::active::format_id().unwrap();
     root().join(format!(
-        "config/backends/{FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl"
+        "config/backends/{format_id}.native-probe.admission.{LEDGER_SUFFIX}.jsonl"
     ))
 }
 

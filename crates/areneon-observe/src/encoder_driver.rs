@@ -30,7 +30,7 @@ use crate::feature_rows;
 use crate::history_driver::Record;
 use crate::jcs::canonicalize;
 use crate::query_digest::{self, Data, Tensor};
-use crate::reducer_driver::{ENGINE_FILE, ReducerData, feed_line, make_reducer};
+use crate::reducer_driver::{ReducerData, engine_file, feed_line, make_reducer};
 use crate::sheet_block;
 
 /// `ENCODER_FORMAT`: bumped when a value is computed differently with the same names and widths.
@@ -958,7 +958,7 @@ impl EncoderData {
     /// A file is missing or malformed, a list is not ascending ASCII, or the configuration is out of range.
     pub fn load(root: &Path, config: Config) -> Result<Self, String> {
         let reducer = ReducerData::load(root)?;
-        let path = root.join(ENGINE_FILE);
+        let path = root.join(engine_file()?);
         let table_text =
             std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let table: Value =

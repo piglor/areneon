@@ -10,11 +10,12 @@ import { featureSetup, playGeneration, trainingTeamPool } from "../src/league-ge
 import type { PolicyClient } from "../src/policy-worker.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 vi.mock("../src/feature-recompute.ts", async (original) => ({ ...(await original<typeof import("../src/feature-recompute.ts")>()), writeFeatureRows: () => Promise.resolve(0) }));
 
 const engine = loadEngine();
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 const POLICY = `policy:${"c".repeat(64)}`;
 const withSet = (hash: string) => {
   const raw = structuredClone(tiny) as { model: { encoder: { options?: unknown } } };

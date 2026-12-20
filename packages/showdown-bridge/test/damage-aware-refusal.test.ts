@@ -5,7 +5,7 @@ import type { ParsedMechanicsQuery } from "../src/mechanics-query.ts";
 import type { PublicMon } from "@areneon/public-state";
 import { probeMechanics } from "../src/mechanics-probe.ts";
 import { readFileSync } from "node:fs";
-import { capture, type Captured, corpus, newActor, stateOf, stubProbe } from "./damage-aware-support.ts";
+import { capture, type Captured, corpus, newActor, stateOf, stubProbe, vocabulary } from "./damage-aware-support.ts";
 
 // public-main-004 stopped at game 604 with `baseline_failure: the engine does not take that status`: a Pokemon
 // the player SAW paralysed was declared against an assumed ability (Limber) that blocks paralysis, so the probe
@@ -28,6 +28,8 @@ function statused(): { c: Captured; foe: PublicMon } {
     for (const letter of Object.keys(state.opponent.slots).sort()) {
       const mon = state.opponent.roster[state.opponent.slots[letter] as number] as PublicMon;
       if (mon.fainted || mon.ability !== null || mon.hp_num === null) continue;
+      // the test rules the first assumed ability out, so the species must list a second one
+      if ((vocabulary.roster.find((r) => r.id === (mon.species ?? mon.base_species))?.abilities.length ?? 0) < 2) continue;
       const foeSide = c.context.player === "p1" ? "p2" : "p1";
       const channel = [...c.context.channel, `|-status|${foeSide}${letter}: ${mon.name}|par`];
       return { c: { ...c, context: { ...c.context, channel } }, foe: mon };

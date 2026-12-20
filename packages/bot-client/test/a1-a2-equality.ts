@@ -5,6 +5,7 @@ import { type HarnessFixture, type HarnessFixtureV2, reconnectEvidence, type Sea
 import {
   battleClass,
   type BattleRecord,
+  ACTIVE_FORMAT,
   type Engine,
   jcs,
   type Observation,
@@ -68,10 +69,10 @@ const realAdapter: AdapterFactory = (options) => new A2Channel(options);
 export const SEATS: readonly Seat[] = ["p1", "p2"];
 export const A2_FIXTURES_DIR = fileURLToPath(new URL("../../../fixtures/a2/", import.meta.url));
 
-/** Every committed A2 fixture, as `<format>/<file>`. */
+/** Every committed A2 fixture of the active regulation, as `<format>/<file>` (an earlier regulation's were recorded on its own pin). */
 export function fixtureFiles(): string[] {
   return readdirSync(A2_FIXTURES_DIR, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
+    .filter((entry) => entry.isDirectory() && entry.name === ACTIVE_FORMAT)
     .flatMap((dir) =>
       readdirSync(`${A2_FIXTURES_DIR}${dir.name}`)
         .filter((file) => file.endsWith(".json"))

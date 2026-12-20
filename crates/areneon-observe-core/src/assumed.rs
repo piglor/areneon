@@ -1111,8 +1111,15 @@ mod tests {
     fn the_ruled_out_capacity_covers_the_roster_s_longest_ability_list() {
         // RULED_OUT bounds the abilities one Pokemon can have ruled out; a status rules out at most all but one of a roster
         // entry's abilities, so the longest list of the golden vocabulary must fit (a pin bump that lengthens one fails here).
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../fixtures/showdown/gen9championsvgc2026regmc/team-vocabulary.json");
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let active: serde_json::Value = serde_json::from_str(
+            &std::fs::read_to_string(root.join("config/regulation/active.json")).unwrap(),
+        )
+        .unwrap();
+        let path = root.join(format!(
+            "fixtures/showdown/{}/team-vocabulary.json",
+            active["format_id"].as_str().unwrap()
+        ));
         let value: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let longest = value["roster"]

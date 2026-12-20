@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from typing import Any
 
 from areneon_ml.loop.label_counts import LabelCountsError, read_label_counts
-from areneon_ml.loop.sheet_counts import SheetCounts, SheetCountsError, read_sheet_counts
+from areneon_ml.loop.private_refusals import PrivateRefusalsError, read_by_opponent
+from areneon_ml.loop.sheet_counts import SheetCounts, SheetCountsError, read_sheet_counts, total
 
 HEX64 = re.compile(r"[0-9a-f]{64}")
 SEED = re.compile(r"sodium,[0-9a-f]{32}")
@@ -30,7 +31,7 @@ PLAN_KEYS = (
 BASELINE_KEYS = (frozenset({"actor", "policy_id"}), frozenset[str]())
 GAME_KEYS = (
     frozenset({"game", "opponent", "outcome", "seed", "turns", "winner"}),
-    frozenset({"forfeit", "feature_belief", "sheet", "engine"}),
+    frozenset({"forfeit", "feature_belief", "sheet", "sheet_by_opponent", "engine"}),
 )
 BELIEF_KEYS = (
     frozenset({"decisions", "worlds_sampled", "redraws", "contradicted_worlds", "fallbacks"}),
@@ -157,6 +158,9 @@ class GameRow:
     forfeit: Forfeit | None
     #: The opponent sheet block counts of the game (only a pair that reads ``opponent_sheet``).
     sheet: SheetCounts | None = None
+    #: The same counts split by the class of the opponent's team (``private`` or ``synthetic``);
+    #: only a closed-sheet game of a pool with a private component (``loop/private_refusals``).
+    sheet_by_opponent: dict[str, SheetCounts] | None = None
     #: The engine that played the game (ADR-031 section 4); only a native generation says.
     engine: str | None = None
 
@@ -230,6 +234,23 @@ def _check_outcome(row: dict[str, Any], what: str) -> None:
         raise InspectError(f"{what} was skipped but has a winner or turns")
 
 
+def _read_by_opponent(
+    row: dict[str, Any], sheet: SheetCounts | None, what: str
+) -> dict[str, SheetCounts] | None:
+    """The optional ``sheet_by_opponent`` of a game row: it splits the row's own ``sheet``."""
+    if "sheet_by_opponent" not in row:
+        return None
+    if sheet is None:
+        raise InspectError(f"{what} sheet_by_opponent needs the game's sheet")
+    try:
+        found = read_by_opponent(row["sheet_by_opponent"], what)
+    except PrivateRefusalsError as exc:
+        raise InspectError(str(exc)) from exc
+    if total(found.values()) != sheet:
+        raise InspectError(f"{what} sheet_by_opponent does not add up to the game's sheet")
+    return found
+
+
 def _read_game(item: object, index: int) -> GameRow:
     what = f"generation.json game {index}"
     row = closed(item, GAME_KEYS, what)
@@ -267,6 +288,7 @@ def _read_game(item: object, index: int) -> GameRow:
             sheet = read_sheet_counts(row["sheet"], f"{what} sheet")
         except SheetCountsError as exc:
             raise InspectError(str(exc)) from exc
+    by_opponent = _read_by_opponent(row, sheet, what)
     engine = _read_engine(row, what)
     return GameRow(
         index,
@@ -277,6 +299,7 @@ def _read_game(item: object, index: int) -> GameRow:
         integer(row["turns"], f"{what} turns"),
         forfeit,
         sheet,
+        by_opponent,
         engine,
     )
 

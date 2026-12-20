@@ -22,6 +22,7 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetTeamPool } from "../src/loop-pool.ts";
 import { runWaveLauncher, WaveLauncherError } from "../src/throughput/wave-launcher.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const FORMAT = ACTIVE_FORMAT;
@@ -79,7 +80,7 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     engine = loadEngine();
     const ledger = readAdmissionLines(readFileSync(ledgerPath as string, "utf8"), { showdown_commit: engine.commit });
     const source = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-    const tiny = json<{ generation: Record<string, unknown>; seeds: Record<string, unknown> }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json");
+    const tiny = activeFormatSample(json<{ generation: Record<string, unknown>; seeds: Record<string, unknown> }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"));
     const backends = [{ kind: "battle-native", backend_format: ledger.backend.backend_format, backend_commit: ledger.backend.backend_commit, admission_hash: admissionHash(ledger), routing_format: 2, tier: ledger.tier }];
     const config = {
       ...tiny,

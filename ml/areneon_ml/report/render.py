@@ -605,6 +605,48 @@ def _sheet_section(model: ReportModel) -> str:
     )
 
 
+def _private_sheet_section(model: ReportModel) -> str:
+    """Closed-sheet refusals by the class of the opponent's team, per generation (counts only).
+
+    Empty for a run whose rows carry no split (no pool with a private component).
+    """
+    rows = [g for g in model.generations if g.sheet_by_opponent is not None]
+    if not rows:
+        return ""
+    body = []
+    for g in rows:
+        stat = g.sheet_by_opponent
+        assert stat is not None
+        for label, one in (("private", stat.private), ("synthetic", stat.synthetic)):
+            by_code = ", ".join(f"{code} {n}" for code, n in one.refusals) or "none"
+            body.append(
+                [
+                    f"g{g.number}",
+                    label,
+                    str(one.games),
+                    str(one.refused_games),
+                    str(one.blocks),
+                    str(one.refused_blocks),
+                    esc(by_code),
+                ]
+            )
+    return "<h2>Closed-sheet refusals by opponent team class</h2>" + _table(
+        [
+            ("Generation", False),
+            ("Opponent team", False),
+            ("Games", True),
+            ("Games with a refusal", True),
+            ("Blocks", True),
+            ("Refused", True),
+            ("By code", False),
+        ],
+        body,
+        "Closed-sheet games only, counted over the seats that read the opponent sheet. A private "
+        "game with a refusal moves the owner's teams to open-sheet games only. Counts and fixed "
+        "refusal codes: no team, hash or species is recorded.",
+    )
+
+
 def _progress_sheet_section(model: ReportModel) -> str:
     """The candidate seat's opponent sheet blocks per evaluated match, with E4's validity rule."""
     body = []
@@ -1219,6 +1261,7 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
             _training_section(model, tips),
             _forfeit_section(model, tips),
             _sheet_section(model),
+            _private_sheet_section(model),
             _progress_sheet_section(model),
             _counts_section(model, tips),
             _metrics_section(model),

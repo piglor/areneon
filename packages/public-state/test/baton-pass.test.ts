@@ -134,6 +134,12 @@ describe("a Baton Pass or Shed Tail switch", () => {
     expect(onlyVolatileCopy(dir)).toEqual(table);
     writeFileSync(join(dir, "volatile-copy.two.json"), JSON.stringify(table));
     expect(onlyVolatileCopy(dir)).toBeNull();
+    expect(onlyVolatileCopy(dir, null)).toBeNull();
+    // with a history regulation's table beside it, the active regulation's table is the default
+    const active = { not_copied: ["c"], shed_tail_copies: [] as string[] };
+    writeFileSync(join(dir, "volatile-copy.three.json"), JSON.stringify(active));
+    expect(onlyVolatileCopy(dir, "three")).toEqual(active);
+    expect(onlyVolatileCopy(dir, "absent")).toBeNull();
     expect(applyVolatileCopy(undefined, table)).toEqual({ volatile_copy: table });
     expect(applyVolatileCopy({ terrains: [] }, null)).toEqual({ terrains: [] });
     expect(applyVolatileCopy(undefined, null)).toBeUndefined();

@@ -31,6 +31,7 @@ from areneon_ml.report.dominated import (
 )
 from areneon_ml.report.model import read_report_model
 from areneon_ml.report.move_use import (
+    REPO,
     StoredGame,
     class_files,
     committed_move_classes,
@@ -358,10 +359,15 @@ def test_the_page_shows_the_label_the_config_hash_and_the_interval_label(
     text = build_report(model)
     assert LABEL in text
     assert "Statically dominated damaging moves" in text
-    assert TABLE.config_hash in text
-    assert TABLE.engine_data_hash in text
+    # the run's config is the contract sample's, frozen at its own format: the table shown is
+    # that format's, bound to its own pin
+    shown = config_of(run).format_id
+    table = committed_dominated_table(shown)
+    assert table is not None
+    assert table.config_hash in text
+    assert table.engine_data_hash in text
     assert INTERVAL_LABEL in text
-    assert f"config/diagnostics/{FORMAT}/dominated-move.v1.27c735b6.json" in model.inputs
+    assert config_file(shown).relative_to(REPO).as_posix() in model.inputs
     assert_inert(text, ())
 
 

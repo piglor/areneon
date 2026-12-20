@@ -12,7 +12,7 @@ node packages/bot-client/scripts/capture-frames.ts
 
 ## `battle.json`: the pinned engine's own output
 
-The choice corpus's `maybe-trapped` case (`fixtures/showdown/gen9championsvgc2026regmc/choices/maybe-trapped.json`: its seed, its synthetic teams and its choice log) is played on the pinned in-process sim (`BattleStream` + `getPlayerStreams`). p1 replays the log, then sends:
+The choice corpus's `maybe-trapped` case (`fixtures/showdown/gen9championsvgc2026regmd/choices/maybe-trapped.json`: its seed, its synthetic teams and its choice log) is played on the pinned in-process sim (`BattleStream` + `getPlayerStreams`). p1 replays the log, then sends:
 
 1. a pending switch (foe Mega Gengar may have Shadow Tag): the engine answers `[Unavailable choice]` and an updated request (`update: true`);
 2. `move 9, move 1 1`: the engine answers `[Invalid choice]`. The tests use this real refusal to stand in for an enumerator defect, by offering the string as a non-pending candidate; the real enumerator never offers it;

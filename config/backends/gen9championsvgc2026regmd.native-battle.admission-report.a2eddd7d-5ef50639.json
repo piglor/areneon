@@ -1,0 +1,165 @@
+{
+  "admission_hash": "e7a1129fe12907faf9fffe015f89e3ded7348fa13e9368ebf56148e3b5db5d7d",
+  "tier": "provisional",
+  "audits": [
+    "8e9582b183f577e3d8ab517a6f81104f4b4e8af9b96099c74bd705571ed73575",
+    "955dce0e6488a00c4dcc7b9b60af1e6065975b6962f80ade28443e04cec1fa4c",
+    "e94d143bfa91865ef9b676df6df1371f3f0c9e1346c6d00f5005bbb28d267b6b"
+  ],
+  "fresh": {
+    "battles": 30000,
+    "steps": 528113,
+    "compared_steps": 528113,
+    "unreached_steps": 0,
+    "differences": 0,
+    "differences_by_kind": {},
+    "first_differences": [],
+    "entity_kinds": {
+      "ability": {
+        "entities": 228,
+        "exercised": 228
+      },
+      "field": {
+        "entities": 8,
+        "exercised": 8
+      },
+      "item": {
+        "entities": 177,
+        "exercised": 177
+      },
+      "move": {
+        "entities": 520,
+        "exercised": 520
+      },
+      "side": {
+        "entities": 9,
+        "exercised": 9
+      },
+      "species": {
+        "entities": 412,
+        "exercised": 411
+      },
+      "status": {
+        "entities": 6,
+        "exercised": 6
+      },
+      "volatile": {
+        "entities": 73,
+        "exercised": 73
+      },
+      "weather": {
+        "entities": 4,
+        "exercised": 4
+      }
+    },
+    "classes": [
+      {
+        "id": "faint_replacement",
+        "tagged": 151698,
+        "equal": 151698
+      },
+      {
+        "id": "item_consumption",
+        "tagged": 27770,
+        "equal": 27770
+      },
+      {
+        "id": "mega_timing",
+        "tagged": 33478,
+        "equal": 33478
+      },
+      {
+        "id": "protection_multi_target",
+        "tagged": 4277,
+        "equal": 4277
+      },
+      {
+        "id": "redirection",
+        "tagged": 2977,
+        "equal": 2977
+      },
+      {
+        "id": "residual_order",
+        "tagged": 115956,
+        "equal": 115956
+      },
+      {
+        "id": "speed_control",
+        "tagged": 17639,
+        "equal": 17639
+      },
+      {
+        "id": "speed_order_tie",
+        "tagged": 88937,
+        "equal": 88937
+      },
+      {
+        "id": "switch_in_trigger",
+        "tagged": 62217,
+        "equal": 62217
+      },
+      {
+        "id": "weather_terrain_readers",
+        "tagged": 24278,
+        "equal": 24278
+      }
+    ],
+    "tally_hash": "a84b291b90c90124262d5441cba4ddeb2cdd290d8d87a828d60696f64fa088c1"
+  },
+  "unplayable_battles": [],
+  "pool": {
+    "kind": "dataset",
+    "pool_hash": "3e7a970589c9586b007ece8e36eaf57678f10e63f3b9f4d7b4ac6d6c6c121766",
+    "dataset_hash": "4424e6a854a5421cef297408cb3cb405250ec186506169787b9415a1e06297d9",
+    "teams": 18614,
+    "excluded_teams": 652,
+    "excluded_abilities": [
+      "Illusion"
+    ],
+    "refused": {
+      "teams": 983,
+      "entities": [
+        {
+          "entity": "item:mirrorherb",
+          "teams": 983
+        }
+      ]
+    }
+  },
+  "native_share_ppm": 433,
+  "native_share_basis": "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
+  "cost_ms": {
+    "record": 10379788,
+    "natural": 1826741,
+    "forced": 1864177
+  },
+  "regression": [
+    {
+      "id": "regression-committed-battles",
+      "battles": 214,
+      "steps": 4117,
+      "differences": 0,
+      "refused_battles": 25
+    }
+  ],
+  "entities": {
+    "listed": 1442,
+    "admitted": 1396,
+    "by_kind": {
+      "ability": 222,
+      "field": 8,
+      "item": 177,
+      "move": 496,
+      "side": 9,
+      "species": 411,
+      "status": 6,
+      "volatile": 63,
+      "weather": 4
+    }
+  },
+  "pairs": {
+    "listed": 846232,
+    "admitted": 586945
+  },
+  "revoked": 0
+}

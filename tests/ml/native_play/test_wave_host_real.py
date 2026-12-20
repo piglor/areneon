@@ -22,6 +22,8 @@ from areneon_contracts.contracts import jcs
 from areneon_ml.native_play import wave_host as wh
 from areneon_ml.regulation import ACTIVE_FORMAT
 
+from tests.native_ledger_names import native_ledger_name
+
 REPO = Path(__file__).resolve().parents[3]
 FORMAT = ACTIVE_FORMAT
 TEAMS = os.environ.get("ARENEON_LOOP_TEAMS")
@@ -181,7 +183,7 @@ SHOWDOWN_COMMIT = os.environ.get("ARENEON_SHOWDOWN_COMMIT")
 HAVE_SEAT = HAVE and None not in (PROBE, NINJASK_COMMIT, SHOWDOWN_COMMIT)
 if HAVE and not HAVE_SEAT and os.environ.get("ARENEON_REQUIRE_NINJASK") == "1":
     raise RuntimeError("ARENEON_REQUIRE_NINJASK=1: the native probe process and both commits")
-LEDGER = REPO / "config" / "backends" / f"{FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl"
+LEDGER = REPO / "config" / "backends" / native_ledger_name(FORMAT, "probe-ledger")
 BACKEND_COMMIT = "b" * 40
 
 

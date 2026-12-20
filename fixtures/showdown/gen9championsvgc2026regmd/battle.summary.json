@@ -1,0 +1,125 @@
+{
+  "provenance": "synthetic: Areneon golden battle, each side plays its first legal choice (ADR-006)",
+  "manifest": {
+    "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+    "format_id": "gen9championsvgc2026regmd",
+    "regulation": "M-D",
+    "ruleset_hash": "4dd1f039bbcc6156e08c434972beae2370dc5fe8c9c6a263da7383c3247b68f3",
+    "format_rules_hash": "2c9a14b3d52d46e786b1f30f3b7cc7d0cc5de2b717ff8bac15c29ad214201e7a"
+  },
+  "format_rules": {
+    "schema_version": 1,
+    "format_id": "gen9championsvgc2026regmd",
+    "regulation": "M-D",
+    "game_type": "doubles",
+    "forbidden_rules": [
+      "forceopenteamsheets"
+    ]
+  },
+  "seed": "sodium,000102030405060708090a0b0c0d0e0f",
+  "winner": "p2",
+  "turns": 7,
+  "omniscient_log_sha256": "92cb3900e3426583395cda1d3591af67163156aa574483323cbf082159ebe155",
+  "choices": [
+    {
+      "player": "p1",
+      "request_seq": 1,
+      "choice": "team 1234"
+    },
+    {
+      "player": "p2",
+      "request_seq": 1,
+      "choice": "team 1234"
+    },
+    {
+      "player": "p1",
+      "request_seq": 2,
+      "choice": "move 1 1, move 1 1"
+    },
+    {
+      "player": "p2",
+      "request_seq": 2,
+      "choice": "move 1 1, move 1 1"
+    },
+    {
+      "player": "p2",
+      "request_seq": 3,
+      "choice": "switch 3, pass"
+    },
+    {
+      "player": "p1",
+      "request_seq": 4,
+      "choice": "move 1 1, move 1 1"
+    },
+    {
+      "player": "p2",
+      "request_seq": 4,
+      "choice": "move 1, move 1 1"
+    },
+    {
+      "player": "p1",
+      "request_seq": 5,
+      "choice": "switch 3, pass"
+    },
+    {
+      "player": "p1",
+      "request_seq": 6,
+      "choice": "move 1, move 1 1"
+    },
+    {
+      "player": "p2",
+      "request_seq": 6,
+      "choice": "move 1, move 1 1"
+    },
+    {
+      "player": "p1",
+      "request_seq": 7,
+      "choice": "pass, switch 4"
+    },
+    {
+      "player": "p2",
+      "request_seq": 7,
+      "choice": "pass, switch 4"
+    },
+    {
+      "player": "p1",
+      "request_seq": 8,
+      "choice": "move 1, move 1 1"
+    },
+    {
+      "player": "p2",
+      "request_seq": 8,
+      "choice": "move 1, move 1 1"
+    },
+    {
+      "player": "p1",
+      "request_seq": 9,
+      "choice": "pass, move 1 1"
+    },
+    {
+      "player": "p2",
+      "request_seq": 9,
+      "choice": "pass, move 1 1"
+    },
+    {
+      "player": "p1",
+      "request_seq": 10,
+      "choice": "pass, move 1 1"
+    },
+    {
+      "player": "p2",
+      "request_seq": 10,
+      "choice": "pass, move 1 1"
+    },
+    {
+      "player": "p1",
+      "request_seq": 11,
+      "choice": "pass, move 1 1"
+    },
+    {
+      "player": "p2",
+      "request_seq": 11,
+      "choice": "pass, move 1 1"
+    }
+  ]
+}

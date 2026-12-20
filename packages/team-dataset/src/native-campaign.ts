@@ -51,6 +51,11 @@ export interface CampaignSource {
    * the pair mix the frozen pair (checkpoints, generation, policy id). Absent: the three scripted mixes, and the line is today's bytes.
    */
   actor_mix?: ActorMixRecord;
+  /**
+   * The teams of the dataset's pool the native engine refuses to play, left out of the corpus (the engine's own typed refusal, re-derived by the ledger):
+   * how many, and per entity how many. Absent: it refused none, and the line is today's bytes.
+   */
+  refused?: { teams: number; entities: { entity: string; teams: number }[] };
 }
 
 /** What a shard records of its actors, so a ledger can carry it. */

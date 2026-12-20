@@ -11,9 +11,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { playBackendGame } from "../src/index.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
-const config = readTrainingRunConfig(JSON.parse(readFileSync(join(fileURLToPath(new URL("../../../fixtures/contracts", import.meta.url)), "v1/training-run-config/valid/tiny.json"), "utf8")) as object);
+const config = readTrainingRunConfig(activeFormatSample(JSON.parse(readFileSync(join(fileURLToPath(new URL("../../../fixtures/contracts", import.meta.url)), "v1/training-run-config/valid/tiny.json"), "utf8"))) as object);
 const pool = trainingTeamPool(engine, config.generation.excluded_abilities);
 const first: Actor = (request) => actorRule({ choices: request.legal?.choices ?? [], pending: request.legal?.pending ?? [] });
 const backend = (): BattleBackend => showdownBattleBackend(engine) as unknown as BattleBackend;

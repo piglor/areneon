@@ -1,0 +1,92 @@
+{
+  "schema_version": 1,
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "format_id": "gen9championsvgc2026regmd",
+  "sources": [
+    {
+      "path": "data/abilities.ts",
+      "sha256": "f254a559224412c9a46fccb6ee4d18afe31ead87245e8a474552b23a982bf0c3"
+    },
+    {
+      "path": "data/conditions.ts",
+      "sha256": "58dbc48efbf3630e74a4ddb0aef19ab3128e1644fed893e7d6885328cb235e85"
+    },
+    {
+      "path": "data/items.ts",
+      "sha256": "2e723c4972af88b555e30308e63b3ff2db405ff58cbc57e60490ef7afa6bae03"
+    },
+    {
+      "path": "data/mods/champions/abilities.ts",
+      "sha256": "938220f1903ff295f02759a29ae007abad71216c5a37f5e950681cea9e36873f"
+    },
+    {
+      "path": "data/mods/champions/conditions.ts",
+      "sha256": "42f814656a23a386398fc66f20915f9d4df1dd9f23c5ad0071dc50a799faa738"
+    },
+    {
+      "path": "data/mods/champions/items.ts",
+      "sha256": "6ef65fb0c302465dd9e72036b0d3db2440bf6f572944e0e77c017999fa92b769"
+    },
+    {
+      "path": "data/mods/champions/moves.ts",
+      "sha256": "714ecbf5dd6f029b286dd944c5f6366d40a6f2958d624c737aefba461d6d3cc8"
+    },
+    {
+      "path": "data/moves.ts",
+      "sha256": "2f65fb16bc8431e14c6032149ae8790b8926562b44eda6cc47a9feee7a922fa2"
+    },
+    {
+      "path": "sim/battle-actions.ts",
+      "sha256": "b9ccc12accdaa1189dcfdd6807c8d4a955756d46f8299ac9b0ab08edb38f7236"
+    },
+    {
+      "path": "sim/battle.ts",
+      "sha256": "e64d60e5a89b145644cd47b222e7754228d3347a656e49a7d84c34d52cae9df9"
+    },
+    {
+      "path": "sim/field.ts",
+      "sha256": "73ff8950ef5e327b1e79671aa0d34e22bd198dfee01c95a86216e37a97bc5ffd"
+    },
+    {
+      "path": "sim/side.ts",
+      "sha256": "512cd254f609daead5ab836f741531b397cde1a1d46bd1d8dcb6be17063069bd"
+    }
+  ],
+  "side_conditions": [
+    "auroraveil",
+    "craftyshield",
+    "firepledge",
+    "gmaxcannonade",
+    "gmaxsteelsurge",
+    "gmaxvinelash",
+    "gmaxvolcalith",
+    "gmaxwildfire",
+    "grasspledge",
+    "lightscreen",
+    "luckychant",
+    "matblock",
+    "mist",
+    "quickguard",
+    "reflect",
+    "safeguard",
+    "spikes",
+    "stealthrock",
+    "stickyweb",
+    "tailwind",
+    "toxicspikes",
+    "waterpledge",
+    "wideguard"
+  ],
+  "pseudo_weathers": [
+    "echoedvoice",
+    "fairylock",
+    "gravity",
+    "iondeluge",
+    "magicroom",
+    "mudsport",
+    "trickroom",
+    "watersport",
+    "wonderroom"
+  ],
+  "field_conditions_hash": "d0c3211eed9e4fcdfb1c2ace3b0573da38918e306b6858ce2d56e9cf37f469fd"
+}

@@ -246,7 +246,15 @@ fn a_belief_refuses_what_it_should_without_evidence_of_a_world() {
         max_disguise_assignments: 64,
         support_floor_ppm: None,
     };
-    let case = &reference["cases"][0];
+    // The first case the reference serves (neither refused nor a mixture): the refusals below start from it.
+    let case = reference["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| {
+            c.get("error").is_none() && c.get("assignments").is_none() && c.get("mixture").is_none()
+        })
+        .unwrap();
     let mons: Vec<OpponentMon> = case["species"]
         .as_array()
         .unwrap()

@@ -71,6 +71,10 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
     if (config.population !== undefined) throw new TrainingRunConfigError("generation.inference cannot be combined with a population (the population run plays batch 1)");
     if (generation.search_labels !== undefined) throw new TrainingRunConfigError("generation.inference cannot be combined with generation.search_labels (labels are training targets and stay batch-1 functions of the Episode)");
   }
+  if (config.learner.cuda_graphs === true) {
+    if (config.learner.device !== "cuda") throw new TrainingRunConfigError("learner.cuda_graphs needs learner.device cuda (CUDA graphs exist only on a CUDA device)");
+    if (config.population !== undefined) throw new TrainingRunConfigError("learner.cuda_graphs cannot be combined with a population (the population learner runs on the host)");
+  }
   checkSearchDistillation(config);
   if (config.ppo.shaping !== undefined && config.ppo.search_distill !== undefined) {
     throw new TrainingRunConfigError("ppo.shaping cannot be combined with ppo.search_distill: the search labels read the value head as a score");

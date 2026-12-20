@@ -81,10 +81,24 @@ export function megaPreviewSpecies(engine: Engine, vocabulary: TeamVocabulary, t
       .filter(([, to]) => to === mega)
       .map(([name]) => ids.get(name));
     if (from.length === 0) continue;
-    if (from.length > 1 || from[0] === undefined || !roster.has(from[0])) bad(`roster entry ${entry.id}: its stone does not name exactly one pre-Mega forme of the roster`);
-    shows.set(entry.id, from[0]);
+    // A pre-Mega forme the roster does not hold cannot be brought: only the roster's own formes count.
+    const known = from.filter((id): id is string => id !== undefined && roster.has(id));
+    if (known.length === 0 || from.includes(undefined)) bad(`roster entry ${entry.id}: its stone does not name exactly one pre-Mega forme of the roster`);
+    // A stone that several roster formes can hold (Greninja and Greninja-Bond): the pinned validator says which one a holder of the Mega forme becomes.
+    const shown = known.length === 1 ? (known[0] as string) : validatorChoice(engine, vocabulary, entry, known);
+    shows.set(entry.id, shown);
   }
   return shows;
+}
+
+/** The pre-Mega forme (of `candidates`) the validator turns a holder of `entry`'s Mega forme into. */
+function validatorChoice(engine: Engine, vocabulary: TeamVocabulary, entry: RosterEntry, candidates: string[]): string {
+  const sim = engine.sim as unknown as { TeamValidator?: unknown };
+  if (sim.TeamValidator === undefined) bad(`roster entry ${entry.id}: its stone does not name exactly one pre-Mega forme of the roster`);
+  const results = new Set([...new Set(entry.abilities)].map((ability) => toId(holderProbe(engine, vocabulary)(entry, ability).species)));
+  const [only] = [...results];
+  if (results.size !== 1 || only === undefined || !candidates.includes(only)) bad(`roster entry ${entry.id}: the validator does not turn its holder into one of ${candidates.join(", ")}`);
+  return only as string;
 }
 
 type RawValidator = { validateSet(set: unknown, teamHas: unknown): string[] | null };
@@ -101,10 +115,7 @@ type RawSet = { species: string; ability: string; item: string };
  * (a neutral nature, one Stat Point and the first move of the pool, as the vocabulary export probes).
  */
 export function megaHolderAbilities(engine: Engine, vocabulary: TeamVocabulary, shows_as: ReadonlyMap<string, string>): ReadonlyMap<string, ReadonlyMap<string, number>> {
-  const sim = engine.sim as unknown as { Dex: { formats: { get(id: string): { mod: string } }; mod(name: string): { species: { get(id: string): { name: string } }; items: { get(id: string): { name: string } }; abilities: { get(id: string): { name: string }; }; moves: { get(id: string): { name: string } }; natures: { all(): { name: string; plus?: string; minus?: string }[] } } }; TeamValidator: { get(id: string): RawValidator } };
-  const dex = sim.Dex.mod(sim.Dex.formats.get(vocabulary.format_id).mod);
-  const validator = sim.TeamValidator.get(vocabulary.format_id);
-  const nature = dex.natures.all().find((n) => n.plus === n.minus) ?? bad("the engine lists no neutral nature");
+  const probe = holderProbe(engine, vocabulary);
   const out = new Map<string, Map<string, number>>();
   for (const entry of vocabulary.roster) {
     const preview = shows_as.get(entry.id);
@@ -112,19 +123,7 @@ export function megaHolderAbilities(engine: Engine, vocabulary: TeamVocabulary, 
     const stone = entry.required_item ?? bad(`${entry.id}: a Mega forme without a stone`);
     const counts = new Map<string, number>();
     for (const ability of [...new Set(entry.abilities)]) {
-      const set = {
-        name: "",
-        species: dex.species.get(entry.id).name,
-        item: dex.items.get(stone).name,
-        ability: dex.abilities.get(ability).name,
-        moves: [dex.moves.get(entry.moves[0]).name],
-        nature: nature.name,
-        gender: "",
-        evs: { hp: 1, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
-      };
-      const problems = validator.validateSet(set, {});
-      if (problems !== null && problems.length > 0) bad(`${entry.id}: the validator refuses the probe set of ability ${ability}`);
-      const result = set as unknown as RawSet;
+      const result = probe(entry, ability);
       if (toId(result.species) !== preview) bad(`${entry.id}: the validator leaves the species ${result.species}, not ${preview}`);
       if (toId(result.item) !== stone) bad(`${entry.id}: the validator changes the stone`);
       const id = toId(result.ability);
@@ -133,6 +132,29 @@ export function megaHolderAbilities(engine: Engine, vocabulary: TeamVocabulary, 
     out.set(entry.id, counts);
   }
   return out;
+}
+
+/** The set the proposal writes for a Mega roster entry holding its stone with one of its abilities, after the validator has rewritten it. */
+function holderProbe(engine: Engine, vocabulary: TeamVocabulary): (entry: RosterEntry, ability: string) => RawSet {
+  const sim = engine.sim as unknown as { Dex: { formats: { get(id: string): { mod: string } }; mod(name: string): { species: { get(id: string): { name: string } }; items: { get(id: string): { name: string } }; abilities: { get(id: string): { name: string }; }; moves: { get(id: string): { name: string } }; natures: { all(): { name: string; plus?: string; minus?: string }[] } } }; TeamValidator: { get(id: string): RawValidator } };
+  const dex = sim.Dex.mod(sim.Dex.formats.get(vocabulary.format_id).mod);
+  const validator = sim.TeamValidator.get(vocabulary.format_id);
+  const nature = dex.natures.all().find((n) => n.plus === n.minus) ?? bad("the engine lists no neutral nature");
+  return (entry, ability) => {
+    const set = {
+      name: "",
+      species: dex.species.get(entry.id).name,
+      item: dex.items.get(entry.required_item ?? bad(`${entry.id}: a Mega forme without a stone`)).name,
+      ability: dex.abilities.get(ability).name,
+      moves: [dex.moves.get(entry.moves[0]).name],
+      nature: nature.name,
+      gender: "",
+      evs: { hp: 1, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 },
+    };
+    const problems = validator.validateSet(set, {});
+    if (problems !== null && problems.length > 0) bad(`${entry.id}: the validator refuses the probe set of ability ${ability}`);
+    return set as unknown as RawSet;
+  };
 }
 
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");

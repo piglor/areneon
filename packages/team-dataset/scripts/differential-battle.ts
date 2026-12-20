@@ -9,7 +9,7 @@
 // --max-turns is the turn cap (default 100, the committed GPU run config's `generation.max_turns`).
 //
 // Nothing is written but --out (the summary). The traces are dropped chunk by chunk.
-import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, activeFormatSample } from "@areneon/showdown-bridge";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -35,7 +35,7 @@ const FORMAT = ACTIVE_FORMAT;
 const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
 const replay = loadEngine(process.env.SHOWDOWN_DIR || undefined);
 const source = values.dataset ?? join(DATASETS_DIR(FORMAT), "fixtures-v1");
-const config = readTrainingRunConfig({ ...structuredClone(tiny), team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) } });
+const config = readTrainingRunConfig({ ...activeFormatSample(tiny), team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) } });
 const pool = datasetTeamPool(engine, config);
 const seed = battleFreshSeed(engine);
 const classes = loadInteractionClasses();

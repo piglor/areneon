@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import gc
 import json
 import os
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_ml.learner import graphs
 from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner
 from areneon_ml.model.batch import collate
 from areneon_ml.model.network import ROLES, PolicyNetwork
@@ -18,6 +20,7 @@ from scripts import learner_benchmark as base
 from scripts import learner_benchmark_matrix as matrix
 from scripts import learner_production_benchmark as lp
 from tests.ml.learner.support import networks as support_networks
+from tests.ml.learner.test_cuda_graphs import EagerBackend
 from tests.ml.model.support import RANDOM
 
 CPU = torch.device("cpu")
@@ -121,8 +124,12 @@ def test_the_production_config_is_the_lineage_settings(inputs: lp.Inputs) -> Non
     assert found.raw["warm_start"] == lp.WARM_START
     assert found.raw["learner"]["device"] == "cuda"
     assert lp.production_config("public", 1024, 1, "cuda", "0" * 64).ppo.minibatch_size == 1024
-    with pytest.raises(lp.BenchmarkError, match="public or tiny"):
+    with pytest.raises(lp.BenchmarkError, match="the model is one of"):
         lp.production_config("huge", 256, 2, "cpu", "0" * 64)
+    sheet = lp.production_config("production-md", 256, 2, "cuda", inputs.teacher_hash)
+    assert sheet.raw["model"]["encoder"]["options"]["opponent_sheet"]
+    assert sheet.raw["model"]["options"] == {"shared_trunk": True}
+    assert sheet.ppo == found.ppo
 
 
 def test_the_learner_is_built_as_the_loop_builds_it(inputs: lp.Inputs) -> None:
@@ -200,6 +207,31 @@ def test_a_zero_length_profile_has_zero_shares() -> None:
     clock = iter([0.0, 0.0])
     found = lp.profile_step(lambda _t: TrainReport({}), None, CPU, lambda: next(clock))  # type: ignore[arg-type]
     assert set(found["phase_share"].values()) == {0.0}
+
+
+def test_the_timed_teacher_says_what_its_fetch_time_went_to() -> None:
+    class Source:
+        def __len__(self) -> int:
+            return 3
+
+        def fetch(self, indices: Any) -> tuple[Any, ...]:
+            gc.collect()  # one full collection, inside the fetch
+            return tuple(indices)
+
+    timer = lp.PhaseTimer(CPU)
+    timed = lp.TimedTeacher(Source(), timer)  # type: ignore[arg-type]
+    gc.collect()  # outside the fetch: not counted
+    assert len(timed) == 3
+    assert len(timed.fetch([1, 2])) == 2
+    assert timed.detail["gc_collections"][2] == 1
+    assert timed.detail["gc_seconds"] > 0.0
+    assert timed.detail["cpu_seconds"] > 0.0
+    assert timed.detail["tracked_objects"] > 0
+    assert timer.totals["teacher_fetch"] > 0.0
+    seconds = {name: 1.0 for name in lp.PHASES} | {"other": 0.0}
+    profiled = {"total_seconds": 9.0, "phase_seconds": seconds}
+    profiled["teacher_fetch_detail"] = timed.detail
+    assert lp.median_split([profiled])["teacher_fetch_detail"] == timed.detail
 
 
 def test_the_median_split_takes_each_phase_median() -> None:
@@ -393,6 +425,15 @@ def test_a_variant_is_parsed_and_a_bad_one_refused() -> None:
             lp.parse_variant(bad)
 
 
+def test_a_variant_may_ask_for_cuda_graphs() -> None:
+    assert lp.parse_variant("256+graphs") == lp.Variant(256, None, cuda_graphs=True)
+    assert not lp.parse_variant("256").cuda_graphs
+    steps_only = lp.parse_variant("256+stepgraphs")
+    assert steps_only == lp.Variant(256, None, cuda_graphs=True, graph_scoring=False)
+    with pytest.raises(lp.BenchmarkError, match="one of"):
+        lp.parse_variant("256+graphs+stepgraphs")
+
+
 def equivalent(inputs: lp.Inputs, first: str, second: str) -> dict[str, Any]:
     return lp.equivalence(
         inputs=inputs,
@@ -411,6 +452,7 @@ def test_the_same_variant_twice_is_zero_apart_and_the_update_moves_the_policy(
 ) -> None:
     found = equivalent(inputs, "64", "64")
     json.dumps(found)
+    assert found["bit_identical"] is True
     assert found["parameters"]["relative_max"] == 0.0
     assert found["parameters"]["max_abs_element"] == 0.0
     assert found["policy_between_variants"] == {
@@ -429,6 +471,7 @@ def test_another_micro_batch_is_close_and_far_closer_than_the_update_moved(
     inputs: lp.Inputs,
 ) -> None:
     found = equivalent(inputs, "64", "256:1024")
+    assert found["bit_identical"] is False
     moved = found["policy_start_to_end"]["first"]["kl_mean"]
     assert found["policy_between_variants"]["kl_mean"] <= moved
     assert found["parameters"]["relative_max"] < 1e-2
@@ -617,6 +660,68 @@ def test_the_matrix_budget_skips_the_tail_and_unsupported_or_full_equivalences_a
         cases=[], equivalences=[("64", "256")], work_dir=tmp_path, **MATRIX_ARGS
     )  # fmt: skip
     assert full["equivalence"] == [{"pair": "64,256", "status": "out_of_memory"}]
+
+
+def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = [
+        matrix.Case(8, 1, True, "fp32"),
+        matrix.Case(8, 1, True, "fp32", True),
+        matrix.Case(16, 1, True, "fp32", False, 16),
+        matrix.Case(8, 1, True, "fp32", True, None, "tiny-sheet"),
+        matrix.Case(8, 1, True, "fp32", True, graph_scoring=False),
+    ]
+    # on a CPU the graphs flag is refused: the case is an error result, not a crash
+    refused = lp.run_matrix(cases=cases[1:2], equivalences=[], work_dir=tmp_path, **MATRIX_ARGS)
+    (row,) = refused["results"]
+    assert row["status"] == "error"
+    assert row["error_type"] == "LearnerError"
+    assert row["cuda_graphs"] is True
+    assert row["minibatch_size"] == 256
+    # with the capture emulated the graphs case runs and says what the graphs did
+    # and the graphs profile measures its production network, here the tiny one with the sheet
+    monkeypatch.setattr(graphs, "backend_for", lambda device: EagerBackend())
+    monkeypatch.setattr(matrix, "PRODUCTION_MODEL", "tiny-sheet")
+    record = lp.run_matrix(
+        cases=cases,
+        equivalences=[("8", "8+graphs")],
+        work_dir=tmp_path,
+        profile="graphs",
+        **{**MATRIX_ARGS, "profile_runs": 1},
+    )
+    plain, graphed, larger, sheet, steps_only = record["results"]
+    assert [r["status"] for r in record["results"]] == ["ok"] * 5
+    # the steps alone: no scoring pass is captured; with them, the scoring passes are
+    assert steps_only["graph_scoring"] is False
+    assert steps_only["graph_stats"]["score_captures"] == 0
+    assert graphed["graph_scoring"] is True
+    assert graphed["graph_stats"]["score_eager"] > 0
+    # what the teacher fetch's time went to is reported, graphs off and on
+    for row in (plain, graphed):
+        detail = row["teacher_fetch_detail"]
+        assert set(detail) == {"gc_collections", "gc_seconds", "cpu_seconds", "tracked_objects"}
+        assert len(detail["gc_collections"]) == 3
+        assert detail["tracked_objects"] > 0
+    assert sheet["model"] == "tiny-sheet"
+    assert sheet["graph_stats"]["captures"] > 0
+    assert plain["model"] == "tiny"
+    assert plain["cuda_graphs"] is False
+    assert plain["graph_stats"] is None
+    assert graphed["cuda_graphs"] is True
+    assert graphed["graph_stats"]["captures"] > 0
+    assert graphed["graph_stats"]["failure"] is None
+    assert graphed["optimiser_steps_per_iteration"] == plain["optimiser_steps_per_iteration"]
+    assert larger["minibatch_size"] == 16
+    assert plain["minibatch_size"] == 256
+    (pair,) = record["equivalence"]
+    assert pair["status"] == "ok"
+    assert pair["bit_identical"] is True
+    assert pair["variants"][1]["cuda_graphs"] is True
+    assert record["environment"] is not None
+    summary = matrix.summarise(record)
+    assert summary["cases"][2]["minibatch_size"] == 16
+    assert summary["equivalence"][0]["bit_identical"] is True
 
 
 def test_the_matrix_refuses_a_private_directory(tmp_path: Path) -> None:

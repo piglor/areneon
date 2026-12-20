@@ -22,7 +22,7 @@ use areneon_observe::service::ProcessClient;
 use serde_json::Value;
 
 /// The entries of the committed gate: a new entry is an edit to this count and to the fixture.
-const ENTRIES: usize = 224;
+const ENTRIES: usize = 208;
 /// The hand-written sets of `native-legality-gate.ts`: a new one is an edit to this list and to the script.
 const HAND_WRITTEN: [&str; 8] = [
     "legal-plain",
@@ -123,7 +123,8 @@ fn the_gate_is_the_committed_size_and_covers_the_hand_written_cases() {
         .iter()
         .filter(|e| e.outcome_json["verdict"] == "refused")
         .count();
-    assert!((5..g.entries.len()).contains(&refused));
+    // the four hand-written refusals (the regmd corpus sets are all legal), and not every entry
+    assert!((4..g.entries.len()).contains(&refused));
     assert!(
         g.entries
             .iter()

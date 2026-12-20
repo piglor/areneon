@@ -27,8 +27,13 @@ pub const CRASH_MESSAGE: &str = "reducer: a line the reference cannot take";
 
 /// The gate's data file (the pinned engine-data digest and the reviewed history data), relative to the root.
 pub const DATA_FILE: &str = "fixtures/native-observation/reducer-view/data.json";
-/// The engine-data table the reference builds its vocabulary from.
-pub const ENGINE_FILE: &str = "fixtures/showdown/gen9championsvgc2026regmc/engine-data-2.json";
+/// The engine-data table the reference builds its vocabulary from, of the active format.
+///
+/// # Errors
+/// The active regulation record is malformed.
+pub fn engine_file() -> Result<String, String> {
+    crate::active::fixture_file("engine-data-2.json")
+}
 
 const REQUEST_KEYS: [&str; 9] = [
     "wait",
@@ -966,8 +971,9 @@ impl ReducerData {
         let text = std::fs::read_to_string(root.join(DATA_FILE))
             .map_err(|e| format!("{DATA_FILE}: {e}"))?;
         let data: Value = serde_json::from_str(&text).map_err(|e| format!("{DATA_FILE}: {e}"))?;
-        let engine_text = std::fs::read_to_string(root.join(ENGINE_FILE))
-            .map_err(|e| format!("{ENGINE_FILE}: {e}"))?;
+        let engine_file = engine_file()?;
+        let engine_text = std::fs::read_to_string(root.join(&engine_file))
+            .map_err(|e| format!("{engine_file}: {e}"))?;
         let digest = {
             use sha2::{Digest, Sha256};
             let mut hex = String::new();
@@ -984,7 +990,7 @@ impl ReducerData {
             return Err("reducer data: the engine-data table is not the pinned one".to_owned());
         }
         let engine: Value =
-            serde_json::from_str(&engine_text).map_err(|e| format!("{ENGINE_FILE}: {e}"))?;
+            serde_json::from_str(&engine_text).map_err(|e| format!("{engine_file}: {e}"))?;
         let history = data
             .get("history_data")
             .cloned()

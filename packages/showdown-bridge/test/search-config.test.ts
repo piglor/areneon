@@ -34,10 +34,10 @@ const inputs: SearchIdentityInputs = {
   version_manifest: { showdown_commit: "c".repeat(40), format_id: FORMAT, regulation: "M-C", ruleset_hash: h("5"), format_rules_hash: h("6") },
 };
 // Computed with Python (areneon_ml.loop.records), outside the TS code.
-const CONFIG_HASH = "ada7e7b6a053677af5ed4ed3cc29757562981fdcd9a4d933c58c2a33afb8d9b1";
+const CONFIG_HASH = "bbdd43a2d86cb15664a14f5b63cadff50f145d1b951af17f10d064dede72a89c";
 // Moved by #248's format bumps (WORLD_BUILDER_FORMAT 1 -> 2, world-facts/2 -> 3) and by #1282 (world-facts/3 -> 4); recomputed with Python hashlib over the
 // canonical JSON, sort_keys, separators (",", ":"), of the 13 inputs below with search_config_hash = CONFIG_HASH (world-facts/3 still gives 3508d46a...). #1287 moved it again with LEAF_FORMAT 2 (leaf_format 1 gave 17e58d7c...). The policy-id vectors below take a search hash as an opaque string, so they keep edd348bd....
-const SEARCH_HASH = "40d4b90dc83543029c4a493470fc2c3ab261ffefea8dc7ca717844ed76a98f29";
+const SEARCH_HASH = "003d5615560178483c5e4a90396cdc2a4eb9ad8d2f2aad9b47423cf94c7520d0";
 const ID_VECTOR_SEARCH = "edd348bdf8b9f5069ada74afae22d3ba99e1b349e2748b245de73384c9d666b9";
 
 describe("the committed SearchConfig", () => {
@@ -75,11 +75,11 @@ describe("the committed SearchConfig", () => {
 
 // The label search config of the search distillation (ADR-026 erratum E2 decision 2, SD-b). Hashes computed with Python hashlib over the canonical
 // JSON (sort_keys, separators (",", ":")) of the file and, for the identity, of the same 13 inputs as above with search_config_hash = LABEL_CONFIG_HASH.
-const LABEL_CONFIG_HASH = "71602cbb7c3e445d471c51dc4af5b518a68b231f42f1c0a626a8dc9dcab2b2bf";
-const LABEL_SEARCH_HASH = "390b90e52315cac623eab48aa0b9f40458eb8be28cffd1aae74c5111a831a464";
+const LABEL_CONFIG_HASH = "19a4205054c6ed401c6a0a81d97d3b742f0b5e662970926927203a2bfba24eb0";
+const LABEL_SEARCH_HASH = "b2b0c0889649daf2b5571e3762ccf33195b94e225797e2bfb15f7c89b6d42011";
 
 describe("the label search config", () => {
-  const label = loadSearchConfig(FORMAT, "rerank-1-label.v1.27c735b6");
+  const label = loadSearchConfig(FORMAT, "rerank-1-label.v1.a2eddd7d");
 
   it("is S0's search except the slot-cover set, 4 worlds, 2 replies and 2 valid worlds, with its own pinned hash and identity", () => {
     expect(label).toMatchObject({ top_k_rule: "slot-cover", k_max: 16, worlds: { n: 4, redraws: 4 }, replies: { max_damage_ppm: 500000, uniform_draws: 1 }, min_valid_worlds: 2, leaf: { kind: "value-head" } });

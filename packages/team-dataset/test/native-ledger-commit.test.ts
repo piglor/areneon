@@ -1,16 +1,16 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { AdmissionError, admissionHash, readAdmissionLines } from "@areneon/differential";
-import { PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, nativeLedgerPath, PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { PINNED_NINJASK_COMMIT } from "../../showdown-bridge/src/ninjask-pin.ts";
 
 // Always runs (no engine, no build): the committed ledger of the native probe was built by a campaign on Actions at the live fork (open-sheet channels)
-// and Showdown 27c735b6. A fork bump needs a campaign at the new fork, committed beside this one: the router's reader refuses a ledger of another fork
+// and the live Showdown pin. A fork bump needs a campaign at the new fork, committed beside this one: the router's reader refuses a ledger of another fork
 // (`readProbeLedger` checks the fork commit). The ledger of the fork before (b50684fa) and of the pins before (fork 10f88a12, Showdown 7244fe8e) stay beside it
 // unchanged as history, and the readers refuse it: every query routes to the engine, nothing is admitted from it.
-const LEDGER = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.27c735b6-f1623a2d.jsonl", import.meta.url);
-const REPORT = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission-report.27c735b6-f1623a2d.json", import.meta.url);
+const LEDGER = new URL(`../../../${nativeLedgerPath(ACTIVE_FORMAT, "probe-ledger")}`, import.meta.url);
+const REPORT = new URL(`../../../${nativeLedgerPath(ACTIVE_FORMAT, "probe-report")}`, import.meta.url);
 const HISTORY = new URL("../../../config/backends/gen9championsvgc2026regmc.native-probe.admission.jsonl", import.meta.url);
 const ROOT = new URL("../../../", import.meta.url).pathname;
 const HISTORY_FORK = "10f88a127830f30d96995f2f7cd431b4658529be";

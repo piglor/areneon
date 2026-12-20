@@ -604,7 +604,7 @@ class HistoryTracker:
         fainted = side.active[letter]
         side.active[letter] = None
         side.total_fainted += 1
-        # The reset of `Battle.faintMessages` comes before the hits of the move being read,
+        # The reset of `Battle.resolveFaints` comes before the hits of the move being read,
         # which land after it.
         entry = side.roster.get(name)
         if entry is not None and fainted is not None and not fainted.unknown:
