@@ -19,7 +19,7 @@ import { featureSetIdentity, type BeliefFeatureCounts, type BeliefFeatureSetup, 
 import { configuredSetHash, featureSetOf } from "./feature-build.ts";
 import { approvedFeatureSetRebind, FeatureSetRebindError, REBIND_DIR } from "./feature-set-rebind.ts";
 import { BELIEF_EVIDENCE_MODES, type BeliefEvidenceMode, type BeliefFeaturesFactory, type BeliefFeaturesPort, createSheetBuilder, type SheetSetup, sheetStatement } from "./belief-features.ts";
-import { type SheetCounts, sumSheetCounts } from "./sheet-counts.ts";
+import { type SheetByOpponent, type SheetCounts, sheetCountsByOpponent, sumSheetCounts, teamIsPrivate } from "./sheet-counts.ts";
 import { checkScenario } from "./mechanics-scenario.ts";
 import { loadDamageAwareConfig, loadDamageAwareConfigV2 } from "./damage-aware-config.ts";
 import type { BeliefWorldsFactory } from "./damage-aware-worlds.ts";
@@ -607,6 +607,12 @@ export interface GameRow {
    * and the refusals by code, summed over the seats. Absent for every other run, so those keep their bytes.
    */
   sheet?: SheetCounts;
+  /**
+   * Only a closed-format game of a pool with a private component whose pair reads `opponent_sheet`: the same counts split by the
+   * class of the team the counting seat faced (`private`, `synthetic`; a class no seat faced is absent). Counts only, no team,
+   * index or hash. Absent for every other run, so those keep their bytes.
+   */
+  sheet_by_opponent?: SheetByOpponent;
 }
 
 /** `BeliefFeatureCounts` as a game row holds it: integers, the fallback causes sorted. */
@@ -740,6 +746,8 @@ interface PlayedOne extends PlayedGame {
   feature_belief?: BeliefRowCounts;
   /** The pair's seats' sheet block counts, when the pair reads `opponent_sheet`. */
   sheet?: SheetCounts;
+  /** The same counts by the class of the opponent's team, for a closed-format game of a pool with a private component. */
+  sheet_by_opponent?: SheetByOpponent;
   /** The pair's seats' sheet blocks as they were attached to the queries (with `features_dir`), per seat. */
   play_sheets?: Partial<Record<Player, ReadonlyMap<number, OpponentSheet>>>;
 }
@@ -754,6 +762,7 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
   const rows: Partial<Record<Player, Map<number, AnyCandidateFeatures>>> = {};
   const keepRows = options.features !== undefined && options.features_dir !== undefined && options.episodes_dir !== undefined;
   const builders: ReturnType<typeof createSheetBuilder>[] = [];
+  const builderSeats: Player[] = [];
   const keepSheets = options.sheet !== undefined && options.features_dir !== undefined && options.episodes_dir !== undefined;
   // The game's sheet regime (ADR-027 section 3): a plan entry of another format than the run's closed one is an open-format game
   // (`checkRegimes` has proved the plan names the config's two formats), whose block is the engine sheet with the belief's brought share.
@@ -763,6 +772,7 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
     if (options.sheet === undefined) return {};
     const builder = createSheetBuilder(options.sheet, sheetRegime);
     builders.push(builder);
+    builderSeats.push(player);
     if (!keepSheets) return { sheet: { builder } };
     const kept = new Map<number, OpponentSheet>();
     sheets[player] = kept;
@@ -795,6 +805,7 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
   });
   const sheetCounts = builders.length === 0 ? undefined : sumSheetCounts(builders.map((b) => b.counts()));
   options.on_sheet_counts?.(plan.game, builders.map((b) => b.counts()));
+  const byOpponent = gameSheetByOpponent(plan, poolShape(pool), sheetRegime, builderSeats.map((player, i) => ({ player, counts: (builders[i] as (typeof builders)[number]).counts() })));
   const belief = beliefRowCounts(Object.values(memos));
   return {
     ...played,
@@ -803,7 +814,18 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
     ...(keepSheets ? { play_sheets: sheets } : {}),
     ...(belief === undefined ? {} : { feature_belief: belief }),
     ...(sheetCounts === undefined ? {} : { sheet: sheetCounts }),
+    ...(byOpponent === undefined ? {} : { sheet_by_opponent: byOpponent }),
   };
+}
+
+/**
+ * The counts of a closed-format game's reading seats split by the class of the team each faced (a seat faces the other seat's team).
+ * Undefined for an open-format game (the question is about closed sheets), a pool with no private component or a game with no
+ * reading seat, so a run without private teams keeps every byte of its rows.
+ */
+export function gameSheetByOpponent(plan: Pick<GamePlan, "teams">, shape: PoolShape, regime: SheetRegime, seats: readonly { player: Player; counts: SheetCounts }[]): SheetByOpponent | undefined {
+  if (regime !== "closed" || shape.private === undefined || seats.length === 0) return undefined;
+  return sheetCountsByOpponent(seats.map(({ player, counts }) => ({ opponent_private: teamIsPrivate(shape, plan.teams[player === "p1" ? "p2" : "p1"]), counts })));
 }
 
 const idOf = (opponent: GamePlan["opponent"], policy_id: string): string => (opponent === "self" ? policy_id : opponent.policy_id);
@@ -951,7 +973,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
       const { outcome, record, baseline } = game;
       const reported = baseline === undefined ? {} : { baseline };
       if (outcome.kind === "incident") throw new GenerationError(`game ${entry.game} (${entry.seed}): ${outcome.incident}: ${outcome.message}`);
-      const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, showdownId), ...(options.native === undefined ? {} : { engine: "showdown" as const }), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }), ...(game.sheet === undefined ? {} : { sheet: game.sheet }) };
+      const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, showdownId), ...(options.native === undefined ? {} : { engine: "showdown" as const }), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }), ...(game.sheet === undefined ? {} : { sheet: game.sheet }), ...(game.sheet_by_opponent === undefined ? {} : { sheet_by_opponent: game.sheet_by_opponent }) };
       if (outcome.kind === "forfeit" || record === null) {
         // A forfeit has no Episode, but it is kept the way its generation keeps them: an empty list of references on the spilled path (#1184).
         const kept = options.episodes_dir === undefined ? {} : { stored: [] };

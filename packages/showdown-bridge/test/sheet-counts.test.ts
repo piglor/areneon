@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_REFUSED_PPM, refusedSharePpm, sheetCountsProblem, sheetCountsValid, sortedByCode, sumSheetCounts } from "../src/sheet-counts.ts";
+import { MAX_REFUSED_PPM, refusedSharePpm, sheetCountsByOpponent, sheetCountsProblem, sheetCountsValid, sortedByCode, sumSheetCounts, teamIsPrivate } from "../src/sheet-counts.ts";
 
 const counts = (requests: number, refused: number, ...refusals: [string, number][]) => ({ requests, refused, refusals: refusals.map(([code, count]) => ({ code, count })) });
 
@@ -32,5 +32,31 @@ describe("sheet counts (ADR-025 erratum E4 point 5)", () => {
     const edge = counts(9_999_999, 100_000);
     expect(refusedSharePpm(edge)).toBe(MAX_REFUSED_PPM); // the display floors to the limit
     expect(sheetCountsValid(edge)).toBe(false); // the rule does not
+  });
+});
+
+describe("sheet counts by the class of the opponent's team", () => {
+  const seat = (opponent_private: boolean, c: ReturnType<typeof counts>) => ({ opponent_private, counts: c });
+
+  it("sums the seats that face a private team apart from the seats that face a synthetic one", () => {
+    const found = sheetCountsByOpponent([seat(true, counts(10, 2, ["b", 1], ["a", 1])), seat(false, counts(8, 1, ["a", 1])), seat(true, counts(4, 1, ["b", 1]))]);
+    expect(found).toEqual({ private: counts(14, 3, ["a", 1], ["b", 2]), synthetic: counts(8, 1, ["a", 1]) });
+  });
+
+  it("leaves out a class no seat faced, so a game against synthetic teams only has no private entry", () => {
+    expect(sheetCountsByOpponent([seat(false, counts(3, 0))])).toEqual({ synthetic: counts(3, 0) });
+    expect(sheetCountsByOpponent([seat(true, counts(3, 0))])).toEqual({ private: counts(3, 0) });
+    expect(sheetCountsByOpponent([])).toEqual({});
+  });
+
+  it("keeps a private seat that built no block (so the game still counts) apart from a missing one", () => {
+    expect(sheetCountsByOpponent([seat(true, counts(0, 0))])).toEqual({ private: counts(0, 0) });
+  });
+
+  it("takes a team as private when its pool index is in the private tail", () => {
+    expect(teamIsPrivate({ size: 10, private: { count: 3, share_permille: 500 } }, 6)).toBe(false);
+    expect(teamIsPrivate({ size: 10, private: { count: 3, share_permille: 500 } }, 7)).toBe(true);
+    expect(teamIsPrivate({ size: 10, private: { count: 3, share_permille: 500 } }, 9)).toBe(true);
+    expect(teamIsPrivate({ size: 10 }, 9)).toBe(false);
   });
 });
