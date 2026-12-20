@@ -3,7 +3,7 @@
 //
 //   engine-arm.ts --engine showdown|native --fork-commit SHA --games N [--start 0] [--max-turns 100] [--concurrency 32] [--dataset DIR]
 //                 --report FILE [--games-out FILE] [--native-python PY --native-data DIR --native-module DIR --fork-commit SHA]
-import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, activeFormatSample } from "@areneon/showdown-bridge";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
@@ -42,7 +42,7 @@ const OPTIONS = {
 export function armPoolDetail(engine: Engine, dataset?: string): { pool: GenerationTeamPool; dataset_hash: string; excluded_teams: number; excluded_abilities: string[] } {
   const source = dataset ?? join(DATASETS_DIR(FORMAT), "fixtures-v1");
   // The hash in the config is never read: `readPoolDetail` computes it from the dataset it verified.
-  const config = readTrainingRunConfig({ ...structuredClone(tiny), team_dataset: { path: source, dataset_hash: "0".repeat(64) } });
+  const config = readTrainingRunConfig({ ...activeFormatSample(tiny), team_dataset: { path: source, dataset_hash: "0".repeat(64) } });
   const detail = readPoolDetail(engine, config, source);
   return { pool: detail.pool, dataset_hash: detail.dataset_hash, excluded_teams: detail.records_before - detail.pool.hashes.length, excluded_abilities: [...config.generation.excluded_abilities].sort() };
 }

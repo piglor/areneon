@@ -24,8 +24,9 @@ const scratch = mkdtempSync(join(tmpdir(), "belief-features-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const portOf = (f = files) => createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest }, f);
+// Re-pinned for M-D: the reader now takes the active regulation's volatile-copy table, so a Baton Pass or Shed Tail switch is read, not flagged.
 /** SHA-256 of the JSON of the blocks of the sampled decisions (source hash left out) under the committed prior and belief config. */
-const GOLDEN_BLOCKS = "7cab6ff0ea6485e9f84fa3283d2b36201dcdce7d7e510e89e26d48f2661fa1a9";
+const GOLDEN_BLOCKS = "e5a32b26b31c304d911d72c923e09d46d89dd8ece33b4f4ec7408e655d4dcbde";
 const scenario_id = checkScenario(engine, loadMechanicsConfig(FORMAT));
 // Every fourth committed move request of both seats (the same sample the search worlds use).
 const decisions = cases().filter((_, i) => i % 4 === 0);
@@ -50,7 +51,7 @@ describe("the port", () => {
     const model = join(scratch, "model");
     mkdirSync(model, { recursive: true });
     cpSync(files.model_dir, model, { recursive: true });
-    const target = join(model, "generator-matched.uniform-v1.27c735b6.json");
+    const target = join(model, "generator-matched.uniform-v1.a2eddd7d.json");
     const v = JSON.parse(readFileSync(target, "utf8")) as { source: { generator_config_hash: string } };
     v.source.generator_config_hash = "0".repeat(64);
     writeFileSync(target, JSON.stringify(v));

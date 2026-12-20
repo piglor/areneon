@@ -45,6 +45,10 @@ pub const MAX_DEATHS: u32 = 3;
 /// How long a child may take to open its pipes.
 /// How long a child may take to connect.
 pub const START_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// The suffix of the native ledgers of the live pins (`config/backends/<format>.native-probe.admission.<suffix>.jsonl`): the Showdown
+/// commit then the fork's, eight hex digits each. A pin bump moves this one line (a TypeScript test holds it to the pins).
+pub const LEDGER_SUFFIX: &str = "a2eddd7d-5ef50639";
 /// Linux's `O_NONBLOCK`, for opening a pipe's write end before its reader exists.
 const O_NONBLOCK: i32 = 0o4000;
 
@@ -589,7 +593,7 @@ const MIN_FRESH_ITEMS: u64 = 200_000;
 /// Fresh exercising items an entity needs, all equal (`N_EXERCISED`).
 const N_EXERCISED: u64 = 20;
 
-/// The ledger's verdict, read from its lines form (`config/backends/<format>.native-probe.admission.27c735b6-f1623a2d.jsonl`).
+/// The ledger's verdict, read from its lines form (`config/backends/<format>.native-probe.admission.<LEDGER_SUFFIX>.jsonl`).
 #[derive(Debug, Default)]
 pub struct LedgerAdmission {
     admitted: HashSet<String>,
@@ -1374,7 +1378,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let format = crate::active::format_id().unwrap();
         let path = root.join(format!(
-            "config/backends/{format}.native-probe.admission.27c735b6-f1623a2d.jsonl"
+            "config/backends/{format}.native-probe.admission.{LEDGER_SUFFIX}.jsonl"
         ));
         let header: Value =
             serde_json::from_str(fs::read_to_string(&path).unwrap().lines().next().unwrap())
@@ -1440,19 +1444,17 @@ mod tests {
                 *reasons.entry(kind).or_default() += 1;
             }
         }
-        // the recorded queries the ledger refuses (476 of 1,794) name an entity or pair it lacks; none is refused for want of a name
-        assert_eq!(reasons.values().sum::<u64>(), 1794 - 1318, "{reasons:?}");
+        // the recorded queries the ledger refuses name an entity or pair it lacks; none is refused for want of a name
+        let total = expected["queries"].as_u64().unwrap();
+        let want = expected["admitted_by_committed_ledger"].as_u64().unwrap();
+        assert_eq!(reasons.values().sum::<u64>(), total - want, "{reasons:?}");
         assert!(!reasons.contains_key("mega") && !reasons.contains_key("unnamed"));
         assert!(!reasons.contains_key("admitted"));
-        assert_eq!((queries, named + declared_mega), (1794, 1794));
+        assert_eq!((queries, named + declared_mega), (total, total));
         assert!(declared_mega > 0);
         assert_eq!(
-            admitted, 1318,
-            "the router's rule admits 1318 of the recorded queries"
-        );
-        assert_eq!(
-            expected["admitted_by_committed_ledger"], 1318,
-            "the fixture names the same count"
+            admitted, want,
+            "the router's rule admits the count the fixture names of the recorded queries"
         );
     }
 

@@ -30,6 +30,7 @@ import { checkLeagueRunRecord, LEAGUE_SEED_DERIVATION, leagueBattleSeed, loadEng
 import { type PolicyClient, PolicyWorkerError } from "../src/index.ts";
 import { UnsupportedCandidateError } from "../src/evaluation-harness.ts";
 import { loadTrainingSet, readTrainingSet, TrainingLoaderError } from "../src/training-loader.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { startShard } from "../src/generation-cli.ts";
 import { readPoolFile, writePoolFile } from "../src/pool-share.ts";
@@ -44,7 +45,7 @@ const memoryStream = (result: GenerationResult): string => {
   if (result.stream === null) throw new Error("the stream was written to a file");
   return result.stream;
 };
-const sample = (name: string): unknown => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8"));
+const sample = (name: string): unknown => activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>);
 const config = readTrainingRunConfig(sample("tiny"));
 const POLICY = `policy:${"c".repeat(64)}`;
 

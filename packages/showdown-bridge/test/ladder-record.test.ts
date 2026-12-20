@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { checkLadderRecord, LADDER_REFERENCE_ANCHOR, LADDER_REFERENCE_STRENGTH, LadderRecordError, ladderRecordHash, readLadderRecord, readTrainingRunConfig, runConfigHash } from "../src/index.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 const dir = (kind: string): string => join(SAMPLES_DIR, `v1/ladder-record/${kind}`);
 const load = (kind: string, name: string): Record<string, any> => JSON.parse(readFileSync(join(dir(kind), `${name}.json`), "utf8")) as Record<string, any>;
@@ -167,7 +168,7 @@ describe("the LadderRecord reader (ADR-021 §4, §6, §8)", () => {
     });
 
     it("refuses a config with no population", async () => {
-      const config = readTrainingRunConfig(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")));
+      const config = readTrainingRunConfig(activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))));
       const raw = load("valid", "none");
       raw.run_id = config.seeds.run_key;
       raw.run_config_hash = await runConfigHash(config);

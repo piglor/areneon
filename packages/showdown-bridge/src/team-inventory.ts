@@ -7,10 +7,11 @@
 // stdout carries counts only, the detail goes to the terminal device, and an
 // error names a team's label, never what is in it.
 
+import { ACTIVE_FORMAT } from "./active-regulation.ts";
 import { type Engine, type PokemonSet } from "./engine.ts";
 import { resolveFormat } from "./formats.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
-import { type RulesSnapshot, teamSheetsOf } from "./rules.ts";
+import type { RulesSnapshot } from "./rules.ts";
 import { type PrivateTeamSource, InventoryError } from "./private-team-source.ts";
 import { importPaste, TeamImportError, validateTeam } from "./teams.ts";
 
@@ -202,7 +203,7 @@ export function countReport(report: InventoryReport): InventoryCounts {
 export interface InventoryRun {
   engine: Engine;
   source: PrivateTeamSource;
-  /** Defaults to the only closed-sheet format in the rules snapshot (an open-sheet variant is not an owner-team format). */
+  /** Defaults to the active regulation's format (`config/regulation/active.json`). */
   formatId?: string;
   snapshot?: RulesSnapshot;
 }
@@ -210,9 +211,7 @@ export interface InventoryRun {
 /** Build the report for every team the source yields. Writes nothing. */
 export async function buildReport(run: InventoryRun): Promise<InventoryReport> {
   const snapshot = run.snapshot ?? loadRulesSnapshot(run.engine.commit);
-  const formats = Object.entries(snapshot.formats).filter(([, spec]) => teamSheetsOf(spec) === "closed").map(([id]) => id);
-  const formatId = run.formatId ?? (formats.length === 1 ? formats[0] : undefined);
-  if (formatId === undefined) throw new InventoryError("several formats are supported: pass --format");
+  const formatId = run.formatId ?? ACTIVE_FORMAT;
   const format = resolveFormat(run.engine, formatId, snapshot);
   const teams: TeamInventory[] = [];
   for await (const entry of run.source.entries()) {

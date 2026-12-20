@@ -1,0 +1,25 @@
+{
+  "inventory_hash": "9bf1b3fcd5479b95adf504baba36bed0db6c521e46f73e257dfe60e948edb369",
+  "engine_data_hash": "01d586205b5717a99ca9f0bcc94d9ad663a8cec8e683240b0f1c571e937a1b61",
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "counts": {
+    "species": 414,
+    "moves": 520,
+    "moves_with_handlers": 233,
+    "moves_with_damage_handlers": 74,
+    "move_damage_handler_definitions": 78,
+    "abilities": 228,
+    "abilities_with_handlers": 222,
+    "abilities_with_damage_handlers": 67,
+    "ability_damage_handler_definitions": 88,
+    "items": 178,
+    "items_with_handlers": 171,
+    "items_with_damage_handlers": 50,
+    "item_damage_handler_definitions": 53,
+    "conditions": 166,
+    "conditions_with_handlers": 161,
+    "conditions_with_damage_handlers": 41,
+    "condition_damage_handler_definitions": 25,
+    "sim_referenced": 80
+  }
+}

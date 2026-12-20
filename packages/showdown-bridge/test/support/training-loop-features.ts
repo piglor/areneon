@@ -13,6 +13,7 @@ import { loadEngine } from "../../src/engine.ts";
 import { featureSetup } from "../../src/league-generation.ts";
 import { SAMPLES_DIR } from "../../src/samples.ts";
 import { readTrainingRunConfig } from "../../src/training-run-config.ts";
+import { activeFormatSample } from "../../src/active-sample.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
@@ -37,7 +38,7 @@ export function trainingLoopFeaturesCase(name: string, set: string, history: boo
 
     it("plays, trains, and a run resumed after generation 1 reaches the same learner state as an uninterrupted one (" + name + ")", () => {
       const base = join(dir, name.replace(/[^a-z0-9]+/g, "-"));
-      const raw = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } } };
+      const raw = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { model: { encoder: { options?: unknown } } };
       const options = (hash: string) => ({ candidate_features: { feature_set: set, feature_set_hash: hash }, ...(history ? { history_facts: true } : {}) });
       raw.model.encoder.options = options("0".repeat(64));
       let hash = "";

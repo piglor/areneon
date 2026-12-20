@@ -18,6 +18,7 @@ from areneon_ml.loop.driver import Frozen
 from areneon_ml.loop.records import features_hash, policy_id
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
+from areneon_ml.regulation import active_format_sample
 
 from tests.ml.model.support import FORMAT_DIR, sample
 
@@ -49,7 +50,7 @@ def run(
 def test_a_plain_run_gets_the_plain_policy_id_and_the_encoder_version_of_its_model(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    raw = sample("training-run-config/valid/tiny.json")
+    raw = active_format_sample(sample("training-run-config/valid/tiny.json"))
     found = run(tmp_path, raw, capsys)
     config = read_run_config(raw)
     assert found["policy_id"] == policy_id(PREVIEW, BATTLE)
@@ -62,7 +63,7 @@ def test_a_plain_run_gets_the_plain_policy_id_and_the_encoder_version_of_its_mod
 def test_the_settings_that_enter_the_policy_id_are_the_drivers(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    raw = copy.deepcopy(sample("training-run-config/valid/tiny.json"))
+    raw = copy.deepcopy(active_format_sample(sample("training-run-config/valid/tiny.json")))
     raw["generation"]["play"] = {"temperature_ppm": 500_000}
     raw["generation"]["inference"] = {"kind": "batched", "max_batch": 2}
     found = run(tmp_path, raw, capsys)
@@ -119,7 +120,10 @@ def test_a_checkpoint_id_that_is_not_a_digest_is_refused(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     config = tmp_path / "config.json"
-    config.write_text(json.dumps(sample("training-run-config/valid/tiny.json")), encoding="utf-8")
+    config.write_text(
+        json.dumps(active_format_sample(sample("training-run-config/valid/tiny.json"))),
+        encoding="utf-8",
+    )
     code = play_ids.main(
         [
             *("--config", str(config)),

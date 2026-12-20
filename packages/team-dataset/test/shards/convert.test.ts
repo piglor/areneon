@@ -32,7 +32,7 @@ describe("convertDataset", () => {
     const out = dir();
     const { snapshot, snapshotFile } = await convert(out);
     expect(snapshot.shards).toHaveLength(6);
-    expect(snapshot.shards.map((s) => s.rows).reduce((a, b) => a + b)).toBe(240);
+    expect(snapshot.shards.map((s) => s.rows).reduce((a, b) => a + b)).toBe(254);
     expect(snapshot.writer).toMatchObject({ name: "duckdb", version: "1.5.6" });
     expect(snapshot.dataset_hashes).toEqual([recordHash(manifest)]);
     expect(snapshot.manifest).toEqual(manifest.generator.manifest);
@@ -77,7 +77,7 @@ describe("convertDataset", () => {
       const lines = readFileSync(join(DATASET_DIR, `teams-${split}.jsonl`), "utf8").split("\n").filter((l) => l !== "");
       expect(records.map((r) => jcs(r as never))).toEqual(lines);
     }
-    expect(await verifySnapshot({ snapshotFile, shardsDir: out, datasetDir: DATASET_DIR, labelSet, shardRows: 50 })).toEqual({ dev: 120, validation: 120 });
+    expect(await verifySnapshot({ snapshotFile, shardsDir: out, datasetDir: DATASET_DIR, labelSet, shardRows: 50 })).toEqual({ dev: 127, validation: 127 });
   });
 
   it("agrees with the committed fixture's record hashes, split by split (and refuses when it does not)", async () => {
@@ -87,7 +87,7 @@ describe("convertDataset", () => {
     const perSplit = { dev: [] as string[], validation: [] as string[] };
     for await (const { entry, read } of eachSnapshotShard(snapshot, shardsInDirectory(out), plan, 50)) perSplit[entry.split as "dev"].push(...read.recordHashes);
     for (const split of SPLITS) checkFixtureAgreement(split, perSplit[split], hashes);
-    expect(() => checkFixtureAgreement("dev", perSplit.dev.slice(1), hashes)).toThrow(/the shards hold 119 records, the committed fixture 120/);
+    expect(() => checkFixtureAgreement("dev", perSplit.dev.slice(1), hashes)).toThrow(/the shards hold 126 records, the committed fixture 127/);
     expect(() => checkFixtureAgreement("dev", [...perSplit.dev.slice(1), "f".repeat(64)], hashes)).toThrow(/differs from the committed fixture's/);
     expect(() => checkFixtureAgreement("validation", perSplit.dev, hashes)).toThrow(ShardError);
   });
@@ -105,7 +105,7 @@ describe("convertDataset", () => {
     cpSync(DATASET_DIR, copy, { recursive: true });
     const lines = readFileSync(join(copy, "teams-dev.jsonl"), "utf8").split("\n").filter((l) => l !== "");
     writeFileSync(join(copy, "teams-dev.jsonl"), `${lines.slice(1).join("\n")}\n`);
-    await expect(convert(dir(), { datasetDir: copy })).rejects.toThrow(/holds 119 records, the manifest says 120/);
+    await expect(convert(dir(), { datasetDir: copy })).rejects.toThrow(/holds 126 records, the manifest says 127/);
     writeFileSync(join(copy, "teams-dev.jsonl"), `${lines.map((l, k) => (k === 0 ? ` ${l}` : l)).join("\n")}\n`);
     await expect(convert(dir(), { datasetDir: copy })).rejects.toThrow(/not in canonical \(JCS\) form/);
     const surrogate = lines.map((l, k) => (k === 0 ? l.replace(/"paste":"/, '"paste":"\\ud800') : l));
@@ -161,7 +161,7 @@ describe("verifySnapshot", () => {
     rmSync(file);
     await expect(check()).rejects.toThrow(/ENOENT/);
     writeFileSync(file, original);
-    await expect(check()).resolves.toEqual({ dev: 120, validation: 120 });
+    await expect(check()).resolves.toEqual({ dev: 127, validation: 127 });
     const stranger = { ...snapshot, dataset_hashes: ["0".repeat(64)] };
     writeFileSync(join(out, "other.json"), pretty({ ...stranger, logical_snapshot_hash: buildSnapshotManifest({ ...stranger, shards: snapshot.shards }).logical_snapshot_hash }));
     await expect(check({ snapshotFile: join(out, "other.json") })).rejects.toThrow(/does not list this dataset's hash/);
@@ -190,13 +190,13 @@ describe("verifySnapshot", () => {
     const copy = dir();
     cpSync(DATASET_DIR, copy, { recursive: true });
     rmSync(join(copy, "hashes.json"));
-    await expect(verifySnapshot({ snapshotFile, shardsDir: out, datasetDir: copy, labelSet, shardRows: 50 })).resolves.toEqual({ dev: 120, validation: 120 });
+    await expect(verifySnapshot({ snapshotFile, shardsDir: out, datasetDir: copy, labelSet, shardRows: 50 })).resolves.toEqual({ dev: 127, validation: 127 });
   });
 
   it("refuses a manifest whose shard count is not ceil(rows / 2^18)", async () => {
     const out = dir();
     const { snapshotFile } = await convert(out);
-    await expect(verifySnapshot({ snapshotFile, shardsDir: out, datasetDir: DATASET_DIR, labelSet })).rejects.toThrow(/120 rows need 1 shards, the manifest lists 3/);
+    await expect(verifySnapshot({ snapshotFile, shardsDir: out, datasetDir: DATASET_DIR, labelSet })).rejects.toThrow(/127 rows need 1 shards, the manifest lists 3/);
   });
 });
 

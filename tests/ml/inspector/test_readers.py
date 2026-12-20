@@ -257,6 +257,44 @@ def test_a_sheet_pair_game_row_is_read_and_checked() -> None:
             readers.read_generation(broken, 1)
 
 
+def test_a_game_row_may_split_its_sheet_counts_by_the_class_of_the_opponent_team() -> None:
+    generation = load("generation.json")
+    row = generation["games"][0]
+    row["sheet"] = {"requests": 11, "refused": 2, "refusals": [{"code": "a", "count": 2}]}
+    row["sheet_by_opponent"] = {
+        "private": {"requests": 6, "refused": 2, "refusals": [{"code": "a", "count": 2}]},
+        "synthetic": {"requests": 5, "refused": 0, "refusals": []},
+    }
+    read = readers.read_generation(generation, 1).games[0]
+    assert read.sheet_by_opponent is not None
+    assert read.sheet_by_opponent["private"].refused == 2
+    assert readers.read_generation(load("generation.json"), 1).games[0].sheet_by_opponent is None
+
+
+def test_a_split_that_breaks_a_rule_is_refused_with_no_value_in_the_message() -> None:
+    sheet = {"requests": 11, "refused": 2, "refusals": [{"code": "a", "count": 2}]}
+    split: dict[str, Any] = {
+        "private": {"requests": 6, "refused": 2, "refusals": [{"code": "a", "count": 2}]},
+        "synthetic": {"requests": 5, "refused": 0, "refusals": []},
+    }
+    changes: list[tuple[Callable[[dict[str, Any], dict[str, Any]], object], str]] = [
+        (lambda r, s: r.pop("sheet"), "needs the game's sheet"),
+        (lambda r, s: s.update(owner=s["private"]), "only private and synthetic"),
+        (lambda r, s: s["private"].update(requests=7), "does not add up to the game's sheet"),
+        (lambda r, s: s["private"].update(refused=3), "add up"),
+        (lambda r, s: (s.pop("private"), s.pop("synthetic")), "at least one class"),
+    ]
+    for change, message in changes:
+        broken = load("generation.json")
+        row = broken["games"][0]
+        row["sheet"] = json.loads(json.dumps(sheet))
+        copy = json.loads(json.dumps(split))
+        row["sheet_by_opponent"] = copy
+        change(row, copy)
+        with pytest.raises(InspectError, match=message):
+            readers.read_generation(broken, 1)
+
+
 def test_a_game_row_names_the_engine_that_played_it() -> None:
     """ADR-031 section 4: `engine` is showdown or native, and nothing else."""
     assert readers.read_generation(load("generation.json"), 1).games[0].engine is None

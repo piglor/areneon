@@ -17,6 +17,7 @@ from areneon_ml.model.gamedata import GameData
 
 from scripts import learner_benchmark as lb
 from scripts import learner_benchmark_requirements as requirements
+from tests.ml.learner.support import make_stream
 from tests.ml.model.support import FORMAT_DIR
 
 
@@ -45,8 +46,41 @@ def test_the_public_config_takes_its_sizes_from_the_committed_record() -> None:
     record = json.loads((lb.ROOT / "config/training/public-gpu16.json").read_text())
     assert config.model.d_model == record["model"]["d_model"]
     assert (config.ppo.minibatch_size, config.ppo.epochs) == (1024, 2)
-    with pytest.raises(lb.BenchmarkError, match="public or tiny"):
+    with pytest.raises(lb.BenchmarkError, match="the model is one of"):
         lb.benchmark_config("huge", 16, 1, "cpu")
+
+
+def test_the_production_md_model_is_the_public_sizes_with_the_lineage_options_and_the_sheet() -> (
+    None
+):
+    config = lb.benchmark_config("production-md", 256, 2, "cpu")
+    public = lb.benchmark_config("public", 256, 2, "cpu")
+    assert config.model.d_model == public.model.d_model
+    assert config.model.n_layers == public.model.n_layers
+    options = config.raw["model"]["encoder"]["options"]
+    assert options["opponent_sheet"] == lb.SHEET_OPTIONS["opponent_sheet"]
+    assert {"candidate_matchup", "candidate_target", "recent_history", "history_facts"} <= set(
+        options
+    )
+    assert "options" not in public.raw["model"]["encoder"]
+
+
+def test_a_sheet_model_reads_a_synthetic_block_on_every_battle_example() -> None:
+    config = lb.benchmark_config("tiny-sheet", 16, 1, "cpu")
+    game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    steps, per_role = lb.synthetic_set(config, game, 1)
+    plain, _ = lb.synthetic_set(lb.benchmark_config("tiny", 16, 1, "cpu"), game, 1)
+    assert per_role["battle"] > 0
+    battle = next(t for t in steps if t.role == "battle").steps[0].query
+    unsheeted = next(t for t in plain if t.role == "battle").steps[0].query
+    assert battle.mon_num.shape[1] > unsheeted.mon_num.shape[1]  # the sheet columns are there
+    examples = lb.with_sheets(game, [json.loads(line) for line in _first_lines(3)])
+    assert all(e["opponent_sheet"]["source"]["kind"] == "belief" for e in examples)
+
+
+def _first_lines(count: int) -> list[str]:
+    text, _ = make_stream([(0, "p1")])
+    return text.splitlines()[:count]
 
 
 def test_the_requirements_come_from_the_manifests_without_torch() -> None:

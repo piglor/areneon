@@ -18,15 +18,15 @@ from tests.ml.inspector.support import FIXTURE, ROOT, fixture_model
 from tests.ml.inspector.test_replay_pages import table
 
 PAGES = {
-    "index.html": "d7673611d4e07259fe7fe17b9d64b1d18b9ad8be2e9dda622ed1c1f5a6a6eb3f",
-    "distributions.html": "b580abfd7dfdb82086541cbd99a2ae4f6cf8f868aa9caf188b3c6fad5ba76419",
-    "games-g000001.html": "dcc679a264b00f67a328e8ecc06a490d46bd57d79d51750827ac799bafd9d1f1",
-    "games-g000002.html": "8c64827a1cba200161a5e7191dbdd7b69ed9e0870a23e1cfbcc17597346e62fa",
-    "drawn-g000001.html": "ca56fb188a12fa6a9999c7260a4d2d861552bee81865c486774434010cdf028d",
-    "drawn-g000002.html": "7f768c716ec62bce4c814c1fe0681a6a710089478a50a29d6a819bb8bdb65deb",
-    "teams-0001.html": "5d98a711e0921ea830cfee41d0869c23bd271e540cf571eb103557dbb4b47450",
+    "index.html": "b98f095cf8c6eb33cb49fd458ac1693bf59f1bf7b3757ebca090e27c2e295c23",
+    "distributions.html": "5d2130864ca938a52651091757639c11f6bbd63bbc921fc55b135a315ea8f6b2",
+    "games-g000001.html": "caf9059d7e08bcc8c463d1a9db1e5ee9c0e46aa58fd170078f00540a4e29c851",
+    "games-g000002.html": "0f37f3ec893371a37169a5e622f90f0b3dc101fccc13ec98368adad33ad199fa",
+    "drawn-g000001.html": "5dd695cf2b86c675c0799c1911d99ac5d8484ce31bf3b5b268bd7d10e0a5dfc3",
+    "drawn-g000002.html": "751a8e00e4bba96cf86b1d10d485425fe859f5427dba9dfd3aab886dabe0da27",
+    "teams-0001.html": "f8d617948de1bf14efc0beb56727f58b638adda8f7c140cb783c44ad852f3f50",
     "replays/g000001/game-000000.html": (
-        "605408e4c7ea67e8ab673410d36410208863855691b4226009dbab19ecbdfe49"
+        "e1ce9c28a59789a8c4d81f3bbe539ce965cdf60deb29fbacedd2f340d4e80738"
     ),
     "replays/index.html": "edee6dde38b43b82a4d7d95c89184272ea88a99b142069c5d39afb090a3eb066",
 }

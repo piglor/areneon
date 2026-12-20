@@ -29,7 +29,13 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const GATE: &str = "fixtures/native-observation/encoder-view";
-const FORMAT_DIR: &str = "fixtures/showdown/gen9championsvgc2026regmc";
+/// The active format's golden directory, relative to the repository root.
+static FORMAT_DIR: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "fixtures/showdown/{}",
+        areneon_observe::active::format_id().unwrap()
+    )
+});
 /// The hand-written cases of `features/cases/` (the `probe-outcome/1` sets): a new case is an edit to this count and
 /// to the fixtures.
 const FEATURE_CASES: usize = 32;
@@ -178,7 +184,7 @@ fn run_jobs(config: Config, feature_set: &str, mode: Mode, channels: bool, queri
     }
     let rows = read(&format!("{GATE}/features/rows.json"));
     let rows = &rows["rows"];
-    let pairs_path = format!("{FORMAT_DIR}/a2-pairs.json");
+    let pairs_path = format!("{}/a2-pairs.json", FORMAT_DIR.as_str());
     let pairs = read(&pairs_path);
     for side in ["a1", "a2"] {
         let forms = with_rows(
@@ -191,9 +197,12 @@ fn run_jobs(config: Config, feature_set: &str, mode: Mode, channels: bool, queri
             queries_records(&data, &forms, mode).unwrap(),
         ));
     }
-    let channel_lines = read(&format!("{FORMAT_DIR}/choice-channels/channels.json"));
-    for name in json_files(&format!("{FORMAT_DIR}/choices")) {
-        let path = format!("{FORMAT_DIR}/choices/{name}");
+    let channel_lines = read(&format!(
+        "{}/choice-channels/channels.json",
+        FORMAT_DIR.as_str()
+    ));
+    for name in json_files(&format!("{}/choices", FORMAT_DIR.as_str())) {
+        let path = format!("{}/choices/{name}", FORMAT_DIR.as_str());
         let case = read(&path);
         let query = choice_query(&case, &channel_lines[&name]["lines"]).unwrap();
         let seat = case["player"].as_str().unwrap();

@@ -1,5 +1,5 @@
 // The world facts (ADR-026 section 1, slice L, finding N-H). The scenario worlds of decision-time search
-// are written by reviewed writers (config/search/world-writers.v1.json), and those writers need facts the
+// are written by reviewed writers (config/search/world-writers.v1.a2eddd7d.json), and those writers need facts the
 // shared reader (`interpreter.cjs`) does not track: turns since the switch-in, the Protect streak, the last
 // move, faints per turn, the start turn of every timed condition, hazard layers and the Toxic stage. This
 // module derives them from ONE player's own channel and nothing else.

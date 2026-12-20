@@ -1,21 +1,18 @@
 {
- "engine_data_sha256": "ad14ed029d3337a412aa919b393936202cfd289be298f4d34afcc114a326c062",
+ "engine_data_sha256": "34e8b77bd3c16728781d81845dee38612ee62d2edec18b612d47747729e9ae31",
  "history_data": {
   "schema_version": 1,
-  "showdown_commit": "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa",
-  "format_id": "gen9championsvgc2026regmc",
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "format_id": "gen9championsvgc2026regmd",
   "stall_counter": {
    "start": 3,
    "factor": 3,
    "max": 729
   },
   "action_sources": [
-   "ability: Dancer",
    "move: Round"
   ],
-  "external_action_sources": [
-   "ability: Dancer"
-  ],
+  "external_action_sources": [],
   "item_use_sources": [
    "move: Fling"
   ],

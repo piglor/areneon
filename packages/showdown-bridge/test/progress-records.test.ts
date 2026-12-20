@@ -7,7 +7,7 @@ import { omniscientLogHash, outcomeWinner, progressRecordHash, ProgressRecordErr
   readProgressEvaluationRecordV2, readProgressGameRecord } from "../src/progress-records.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { loadTrainingSet, TrainingLoaderError } from "../src/training-loader.ts";
-import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
+import { SAMPLE_FORMAT } from "../src/sample-inputs.ts";
 
 const sample = (name: string): Record<string, any> => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/${name}.json`), "utf8")) as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
 const EVALUATION = "progress-evaluation-record";
@@ -292,7 +292,7 @@ describe("the open-sheet matches and game_manifests (ADR-027 section 5a, ADR-017
   it("reads the valid sample: the closed match and its open twin, both manifests listed", () => {
     const record = readProgressEvaluationRecordV2(sample(`${V2}/valid/open-match`));
     expect(record.matches.map((m) => [m.match_id, m.team_sheets])).toEqual([["actor-rule-argmax", undefined], ["open-actor-rule-argmax", "open"]]);
-    expect(record.game_manifests?.map((m) => m.format_id).sort()).toEqual([ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT]);
+    expect(record.game_manifests?.map((m) => m.format_id).sort()).toEqual([SAMPLE_FORMAT, `${SAMPLE_FORMAT}bo3`]);
   });
 
   it.each([

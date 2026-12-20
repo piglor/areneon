@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "format_id": "gen9championsvgc2026regmd",
+  "algorithm": { "kind": "preview-solve-1" },
+  "k_own": 4,
+  "k_opp": 4,
+  "selection_rule": "distinct-leads",
+  "worlds": {
+    "n": 4,
+    "min_valid": 3,
+    "prior": { "kind": "generator-matched", "label": "belief matched to the synthetic generator: an upper bound for this evaluation" }
+  },
+  "belief_identity_hash": "0686bf1bbc95428dcb9114cac8d09d5fa045d16017b755c92a3ed057937743bf",
+  "leaf": { "kind": "value-at-first-request" },
+  "solver": { "kind": "regret-matching", "iterations": 4096 },
+  "budget_ms": 30000,
+  "a2_clock_floor_ms": 30000,
+  "seed_derivation": "preview-solve/1"
+}

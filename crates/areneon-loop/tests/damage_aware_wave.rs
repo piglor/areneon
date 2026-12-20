@@ -41,7 +41,8 @@ use areneon_loop::native_port::{
     Admission, NativeFailure, NativeProbe, ProbeFailure, ProbeQuery, ProbeResult,
 };
 use areneon_loop::native_probe::{
-    LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT, read_ko_blockers,
+    LEDGER_SUFFIX, LedgerAdmission, NativeProbeProcess, ProcessSpec, START_TIMEOUT,
+    read_ko_blockers,
 };
 use areneon_loop::observed::SeatTables;
 use areneon_loop::plan::{PlanEntry, SeatKind};
@@ -57,7 +58,6 @@ use areneon_observe::player_view::Regime;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-const FORMAT: &str = "gen9championsvgc2026regmc";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
 
 fn root() -> PathBuf {
@@ -782,8 +782,8 @@ fn opponents_that_differ_in_everything_unrevealed_change_nothing_and_a_forged_ch
                 }
             }
         }
-        // measured on the committed record (the nine equal-channel requests of its three pairs)
-        assert_eq!(compared, 9);
+        // measured on the committed record (the eleven equal-channel requests of its pairs)
+        assert_eq!(compared, 11);
         // negative control: a channel that carries the other seat's request is not a player's own view; the attempt fails
         let forged = play(&games, &cfg, &plan(&games, &[0]), 1, 1, true).unwrap_err();
         assert!(
@@ -817,18 +817,19 @@ fn built_probe() -> Option<(ProcessSpec, (Vec<String>, Vec<String>), LedgerAdmis
         eprintln!("skipped: no native probe process");
         return None;
     };
+    let format_id = areneon_loop::active::format_id().unwrap();
     let spec = ProcessSpec {
         bin: PathBuf::from(bin),
         prefix: Vec::new(),
-        dex: PathBuf::from(data).join(format!("format/{FORMAT}.json")),
+        dex: PathBuf::from(data).join(format!("format/{format_id}.json")),
         timeout: Duration::from_secs(120),
         start: START_TIMEOUT,
     };
-    let blockers = read_ko_blockers(&root().join(format!("config/mechanics/{FORMAT}.json")))
+    let blockers = read_ko_blockers(&root().join(format!("config/mechanics/{format_id}.json")))
         .expect("the mechanics config's ko blockers");
     let ledger = LedgerAdmission::read(
         &root().join(format!(
-            "config/backends/{FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl"
+            "config/backends/{format_id}.native-probe.admission.{LEDGER_SUFFIX}.jsonl"
         )),
         &commit,
         &engine,

@@ -61,10 +61,21 @@ pub const SET_1: &str = "probe-damage/1";
 /// The feature set that adds threats, speeds and priorities.
 pub const SET_2: &str = "probe-damage/2";
 
-/// The engine's table of a format's moves and species, the item names and the terrain ids, relative to the repository root.
-pub const ENGINE_DATA_FILE: &str = "fixtures/showdown/gen9championsvgc2026regmc/engine-data-2.json";
-/// The exported item names.
-pub const NAMES_FILE: &str = "fixtures/showdown/gen9championsvgc2026regmc/assumed-set-names.json";
+/// The engine's table of the active format's moves and species, the item names and the terrain ids, relative to the repository root.
+///
+/// # Errors
+/// The active regulation record is malformed.
+pub fn engine_data_file() -> Result<String, RowsError> {
+    crate::active::fixture_file("engine-data-2.json").map_err(RowsError::Data)
+}
+
+/// The exported item names of the active format.
+///
+/// # Errors
+/// The active regulation record is malformed.
+pub fn names_file() -> Result<String, RowsError> {
+    crate::active::fixture_file("assumed-set-names.json").map_err(RowsError::Data)
+}
 /// The terrain ids of the engine (the world facts' data).
 pub const TERRAINS_FILE: &str = "fixtures/native-observation/world-facts/data.json";
 /// The reviewed assumption record (its `hp_rounding`).
@@ -225,7 +236,7 @@ impl RowsEnv {
     /// # Errors
     /// A file is unreadable or not of the expected shape.
     pub fn load(root: &Path) -> Result<Self, RowsError> {
-        let data = read_json(root, ENGINE_DATA_FILE)?;
+        let data = read_json(root, &engine_data_file()?)?;
         let mut moves = HashMap::new();
         for entry in data["moves"].as_array().map_or(&[][..], Vec::as_slice) {
             moves.insert(
@@ -248,7 +259,7 @@ impl RowsEnv {
             bases.insert(id, names.get(&base).cloned().unwrap_or(base));
         }
         let mut items = HashMap::new();
-        let item_names = read_json(root, NAMES_FILE)?;
+        let item_names = read_json(root, &names_file()?)?;
         for entry in item_names["items"]
             .as_array()
             .map_or(&[][..], Vec::as_slice)

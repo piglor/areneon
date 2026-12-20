@@ -67,8 +67,13 @@ def encoders(config: RunConfig) -> dict[str, Encoder]:
     return {role: Encoder(game(), config.model.encoder) for role in ROLES}
 
 
+# The default stream plus both seats of one M-D corpus battle (b06) where abilities are revealed:
+# the first two battles carry opponent item and move labels but no ability reveal.
+OPP_EPISODES = [(0, "p1"), (0, "p2"), (1, "p1"), (6, "p1"), (6, "p2")]
+
+
 def opp_trajectories(config: RunConfig, seed: int = 0) -> list[Trajectory]:
-    text, manifest = make_stream(seed=seed)
+    text, manifest = make_stream(OPP_EPISODES, seed=seed)
     settings = config.ppo.aux_opponent
     assert settings is not None
     return trajectories(text, manifest, encoders(config), POLICY, aux_opponent=settings.heads)
@@ -451,7 +456,12 @@ def test_the_lookup_reads_the_vocabularies_by_id_and_puts_switch_after_the_moves
 
 def test_the_effect_ids_the_masks_name_are_in_the_engine_data() -> None:
     assert aux_opponent.SKILL_SWAP in game().moves.index
-    assert aux_opponent.NEUTRALIZING_GAS in game().abilities.index
+    # Neutralizing Gas is a real ability of the engine, but the engine data lists an ability only
+    # when a species of the format can hold it, and Reg M-D has none: it is checked against the
+    # frozen sample engine data (Reg M-C, where a species holds it).
+    sample = Path(__file__).parents[3] / "fixtures/contracts/sample-inputs/engine-data-2.json"
+    frozen = json.loads(sample.read_text())
+    assert aux_opponent.NEUTRALIZING_GAS in {row["id"] for row in frozen["abilities"]}
     assert aux_opponent.STRUGGLE in game().moves.index
     assert to_id(aux_opponent.FRISK.partition(": ")[2]) in game().abilities.index
 
@@ -499,7 +509,7 @@ def test_the_loader_gives_every_battle_step_its_targets_and_a_run_without_the_op
     assert all(s.opp is None for t in found if t.role == "preview" for s in t.steps)
     assert any(s.opp and s.opp.action for t in battle for s in t.steps)
     assert any(s.opp and (s.opp.item or s.opp.ability) for t in battle for s in t.steps)
-    text, manifest = make_stream()
+    text, manifest = make_stream(OPP_EPISODES)
     plain = trajectories(text, manifest, encoders(config), POLICY)
     assert all(s.opp is None for t in plain for s in t.steps)
     for a, b in zip(found, plain, strict=True):  # the option adds the labels and nothing else

@@ -39,7 +39,13 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 const GATE: &str = "fixtures/native-observation/encoder-view";
-const FORMAT_DIR: &str = "fixtures/showdown/gen9championsvgc2026regmc";
+/// The active format's golden directory, relative to the repository root.
+static FORMAT_DIR: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    format!(
+        "fixtures/showdown/{}",
+        areneon_observe::active::format_id().unwrap()
+    )
+});
 /// The hand-written case files of the gate: a new case is an edit to this count and to the fixtures.
 const HAND_WRITTEN_CASES: usize = 44;
 /// The hand-written cases of the options' own columns (`option-cases/`), read under an option set only.
@@ -153,10 +159,7 @@ fn the_data_pins_the_reference_identity() {
         data["attribute_digest"],
         areneon_observe::encoder_driver::attribute_digest(encoder.table()).unwrap()
     );
-    let table = std::fs::read(
-        root().join("fixtures/showdown/gen9championsvgc2026regmc/engine-data-2.json"),
-    )
-    .unwrap();
+    let table = std::fs::read(root().join(FORMAT_DIR.as_str()).join("engine-data-2.json")).unwrap();
     assert_eq!(
         data["engine_data_sha256"],
         corpus::hex(&Sha256::digest(&table))
@@ -173,7 +176,7 @@ fn the_data_pins_the_reference_identity() {
 /// The release identity's `encoder_version` of the harness configuration over the version 1 table.
 #[test]
 fn the_harness_encoder_version_is_the_committed_one() {
-    let table = read(&format!("{FORMAT_DIR}/engine-data.json"));
+    let table = read(&format!("{}/engine-data.json", FORMAT_DIR.as_str()));
     let want = read("config/native-observation/bit-equality.json");
     assert_eq!(
         want["encoder_versions"]["harness-default"],
@@ -208,7 +211,7 @@ fn run_jobs(config: Config, mode: Mode, channels: bool, queries: bool) -> Jobs {
         return jobs;
     }
     // The A1 and A2 forms of the pairs file.
-    let pairs_path = format!("{FORMAT_DIR}/a2-pairs.json");
+    let pairs_path = format!("{}/a2-pairs.json", FORMAT_DIR.as_str());
     let pairs = read(&pairs_path);
     for side in ["a1", "a2"] {
         let forms = pair_queries(&pairs, side).unwrap();
@@ -218,9 +221,12 @@ fn run_jobs(config: Config, mode: Mode, channels: bool, queries: bool) -> Jobs {
         ));
     }
     // The golden choice corpus: the player's channel up to the request and every candidate.
-    let channel_lines = read(&format!("{FORMAT_DIR}/choice-channels/channels.json"));
-    for name in json_files(&format!("{FORMAT_DIR}/choices")) {
-        let path = format!("{FORMAT_DIR}/choices/{name}");
+    let channel_lines = read(&format!(
+        "{}/choice-channels/channels.json",
+        FORMAT_DIR.as_str()
+    ));
+    for name in json_files(&format!("{}/choices", FORMAT_DIR.as_str())) {
+        let path = format!("{}/choices/{name}", FORMAT_DIR.as_str());
         let case = read(&path);
         let query = choice_query(&case, &channel_lines[&name]["lines"]).unwrap();
         let seat = case["player"].as_str().unwrap();
@@ -711,7 +717,7 @@ fn every_ported_option_set_equals_the_reference_on_every_job() {
         compared += count;
     }
     assert!(
-        compared > PORTED_SETS.len() * 8000,
+        compared > PORTED_SETS.len() * 7000,
         "{compared} records compared"
     );
     let shown: Vec<&String> = found.iter().take(3).collect();

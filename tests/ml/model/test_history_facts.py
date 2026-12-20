@@ -402,6 +402,10 @@ def test_every_request_of_the_random_corpus_encodes_with_only_known_or_no_facts(
     seen = 0
     for path in RANDOM[:8]:
         d = json.loads(path.read_text())
+        # An Illusion user is unknown until its |replace| (the module's contract): only a battle
+        # with one may show the unknown state.
+        illusion = any(m["ability"] == "Illusion" for team in d["teams"].values() for m in team)
+        allowed = {NONE, KNOWN, UNKNOWN} if illusion else {NONE, KNOWN}
         for player in ("p1", "p2"):
             log = d["channels"][player]["lines"]
             for i, body in request_points(log):
@@ -412,7 +416,7 @@ def test_every_request_of_the_random_corpus_encodes_with_only_known_or_no_facts(
                 }
                 encoded = ENCODE.encode(q)
                 states = set(encoded.mon_cat[:, STATE].tolist())
-                assert states <= {NONE, KNOWN}
+                assert states <= allowed, (path.name, player, i)
                 assert torch.isfinite(encoded.mon_num).all()
                 seen += 1
     assert seen > 100

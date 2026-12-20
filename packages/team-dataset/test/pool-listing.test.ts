@@ -8,11 +8,12 @@ import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetPoolDetail, datasetTeamPool } from "../src/loop-pool.ts";
 import { listPool } from "../src/pool-listing.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const RUN = join(ROOT, `fixtures/loop/${ACTIVE_FORMAT}/inspector-run`);
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 const datasetConfig = (): TrainingRunConfig =>
   readTrainingRunConfig({ ...tiny, team_dataset: { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) } });
 

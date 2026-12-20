@@ -63,6 +63,11 @@ const TARGETS: PokemonSet[] = [
   set("Arcanine", "Charcoal", "Intimidate", ["Howl", "Flamethrower", "Extreme Speed", "Protect"]),
 ];
 
+/** The same team with Grafaiai in Talonflame's place: Doodle, the one move of the Reg M-D pool that targets one adjacent foe (adjacentFoe). */
+const DOODLER: PokemonSet[] = TARGETS.map((s) =>
+  s.species === "Talonflame" ? set("Grafaiai", "Lum Berry", "Prankster", ["Doodle", "Poison Jab", "Taunt", "Protect"]) : s,
+);
+
 /** Golden team; its first Pokémon is a Pawmot that knows Revival Blessing. */
 const REVIVER: PokemonSet[] = [
   set("Pawmot", "Lum Berry", "Iron Fist", [
@@ -137,6 +142,14 @@ const SEARCHES: Search[] = [
     kind: "targets",
     purpose: "target types any, allySide, allies",
     teams: { p1: TARGETS, p2: GOLDEN },
+    player: "p1",
+    preview: { p1: "team 5612" },
+  },
+  {
+    id: "targets-grafaiai-arcanine",
+    kind: "targets",
+    purpose: "target type adjacentFoe",
+    teams: { p1: DOODLER, p2: GOLDEN },
     player: "p1",
     preview: { p1: "team 5612" },
   },

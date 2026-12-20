@@ -3,7 +3,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BEST_RESPONSE_FILE, parseLeaf, runBestResponseCli, UsageError } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, BEST_RESPONSE_FILE, parseLeaf, runBestResponseCli, UsageError } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
@@ -13,7 +13,7 @@ import { engine, FORMAT } from "./support.ts";
 const ROOT = new URL("../../..", import.meta.url).pathname;
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
 const json = <T>(path: string): T => JSON.parse(readFileSync(path, "utf8")) as T;
-const sample = (name: string): Record<string, unknown> => json(join(ROOT, "fixtures/contracts/v1/training-run-config/valid", name));
+const sample = (name: string): Record<string, unknown> => ({ ...json(join(ROOT, "fixtures/contracts/v1/training-run-config/valid", name)), format_id: ACTIVE_FORMAT });
 
 describe("parseLeaf", () => {
   it("reads first-request and rollout:<turns> and nothing else", () => {

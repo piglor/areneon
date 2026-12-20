@@ -43,7 +43,7 @@ export interface WireOutput {
   request_hash: { p1?: string | null | undefined; p2?: string | null | undefined };
 }
 
-export type WireItem = { ok: true; handle?: string; output: WireOutput } | { ok: false; error: string };
+export type WireItem = { ok: true; handle?: string; output: WireOutput } | { ok: false; error: string; refusal?: string };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const strings = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === "string");
@@ -91,7 +91,7 @@ export function readItems(frame: unknown, count: number): WireItem[] {
   if (!isObject(frame) || !Array.isArray(frame.items) || frame.items.length !== count) throw new NativeBattleError("the server answered another number of items than it was sent");
   return frame.items.map((item): WireItem => {
     if (!isObject(item) || typeof item.ok !== "boolean") throw new NativeBattleError("a response item says whether it is ok");
-    if (!item.ok) return { ok: false, error: typeof item.error === "string" ? item.error : "unknown" };
+    if (!item.ok) return { ok: false, error: typeof item.error === "string" ? item.error : "unknown", ...(typeof item.refusal === "string" ? { refusal: item.refusal } : {}) };
     if (item.handle !== undefined && typeof item.handle !== "string") throw new NativeBattleError("a handle is a string");
     return { ok: true, ...(item.handle === undefined ? {} : { handle: item.handle }), output: readOutput(item.output) };
   });

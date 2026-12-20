@@ -1,5 +1,5 @@
 {
- "prior": "usage-prior.2026-09-1630.v2.27c735b6.json",
+ "prior": "generator-matched.uniform-v1.a2eddd7d.json",
  "config": "belief.v1.json",
  "block_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
  "battles": [
@@ -11,61 +11,66 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "e5b76a6180f7db09905ac7eaafb4f05b782de30737b65a1552b86c15a2bef162",
+       "sha256": "3c15453618c21f2cc82c3aceaf21cead9908bb47dd5396cdf874ff0682b3b767",
        "refusal": null
       },
       {
-       "line": 33,
+       "line": 34,
        "unserved": true
       },
       {
-       "line": 52,
+       "line": 47,
        "unserved": true
       },
       {
-       "line": 65,
+       "line": 59,
        "unserved": true
       },
       {
-       "line": 79,
+       "line": 73,
        "unserved": true
       },
       {
-       "line": 93,
+       "line": 85,
        "unserved": true
       },
       {
-       "line": 108,
-       "unserved": true
-      },
-      {
-       "line": 125,
-       "unserved": true
-      },
-      {
-       "line": 139,
-       "unserved": true
-      },
-      {
-       "line": 153,
-       "unserved": true
-      },
-      {
-       "line": 170,
-       "unserved": true
-      },
-      {
-       "line": 182,
-       "sha256": "b893dfa5691013fd38304b3ae95b34452c3d5d6ff282a85e92a2e648e977a87f",
+       "line": 98,
+       "sha256": "b450b77d972d048b328861a368e3a63a803059ac3e1449a16da5708d085fa48c",
        "refusal": null
       },
       {
-       "line": 186,
+       "line": 102,
        "unserved": true
       },
       {
-       "line": 201,
-       "sha256": "b893dfa5691013fd38304b3ae95b34452c3d5d6ff282a85e92a2e648e977a87f",
+       "line": 118,
+       "unserved": true
+      },
+      {
+       "line": 131,
+       "unserved": true
+      },
+      {
+       "line": 152,
+       "unserved": true
+      },
+      {
+       "line": 168,
+       "unserved": true
+      },
+      {
+       "line": 183,
+       "sha256": "037d4932130e60dade87d51609e62495dd44f7039fdb8dd6236eb2adbc87db23",
+       "refusal": null
+      },
+      {
+       "line": 187,
+       "unserved": true
+      },
+      {
+       "line": 200,
+       "sha256": "037d4932130e60dade87d51609e62495dd44f7039fdb8dd6236eb2adbc87db23",
        "refusal": null
       },
       {
@@ -73,19 +78,11 @@
        "unserved": true
       },
       {
-       "line": 219,
+       "line": 224,
        "unserved": true
       },
       {
-       "line": 230,
-       "unserved": true
-      },
-      {
-       "line": 242,
-       "unserved": true
-      },
-      {
-       "line": 253,
+       "line": 243,
        "unserved": true
       }
      ]
@@ -95,61 +92,66 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "3cbc39308f7f35b81a95c99ff3ee212b3ae36ed546e96fbc781d9a9ab920fa31",
+       "sha256": "9b98007cb26019e5788fa0f83d0c79b52ffccbebf770f899e1c4dc0e05499038",
        "refusal": null
       },
       {
-       "line": 33,
+       "line": 34,
        "unserved": true
       },
       {
-       "line": 52,
+       "line": 47,
        "unserved": true
       },
       {
-       "line": 65,
+       "line": 59,
        "unserved": true
       },
       {
-       "line": 79,
+       "line": 73,
        "unserved": true
       },
       {
-       "line": 93,
+       "line": 85,
        "unserved": true
       },
       {
-       "line": 108,
-       "unserved": true
-      },
-      {
-       "line": 125,
-       "unserved": true
-      },
-      {
-       "line": 139,
-       "unserved": true
-      },
-      {
-       "line": 153,
-       "unserved": true
-      },
-      {
-       "line": 170,
-       "unserved": true
-      },
-      {
-       "line": 182,
-       "sha256": "0e0fff0e15c7246fe8ec5b10fb83331e00973f6e81ad7247135b75bc906cf302",
+       "line": 98,
+       "sha256": "c698d22d11fb4f9c80cb7b69ab908d84f57c65a7a190ba7e92601ed40d201226",
        "refusal": null
       },
       {
-       "line": 186,
+       "line": 102,
        "unserved": true
       },
       {
-       "line": 201,
-       "sha256": "0e0fff0e15c7246fe8ec5b10fb83331e00973f6e81ad7247135b75bc906cf302",
+       "line": 118,
+       "unserved": true
+      },
+      {
+       "line": 131,
+       "unserved": true
+      },
+      {
+       "line": 152,
+       "unserved": true
+      },
+      {
+       "line": 168,
+       "unserved": true
+      },
+      {
+       "line": 183,
+       "sha256": "f67e9fc6a2cc12a0f2fae8e3f161f9ee95e533978168881379deabedfae4e71c",
+       "refusal": null
+      },
+      {
+       "line": 187,
+       "unserved": true
+      },
+      {
+       "line": 200,
+       "sha256": "f67e9fc6a2cc12a0f2fae8e3f161f9ee95e533978168881379deabedfae4e71c",
        "refusal": null
       },
       {
@@ -157,19 +159,11 @@
        "unserved": true
       },
       {
-       "line": 219,
+       "line": 224,
        "unserved": true
       },
       {
-       "line": 230,
-       "unserved": true
-      },
-      {
-       "line": 242,
-       "unserved": true
-      },
-      {
-       "line": 253,
+       "line": 243,
        "unserved": true
       }
      ]
@@ -184,7 +178,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "b73eddbc2fde4a0afa1c0ff4a609e46a708cbc23e27b1ae8bd447c85a2c75292",
+       "sha256": "689c01736de7415d9201f1345adfcc4eb15604ebaa8e6a385dc8db7df532bc13",
        "refusal": null
       },
       {
@@ -192,90 +186,66 @@
        "unserved": true
       },
       {
-       "line": 47,
+       "line": 45,
        "unserved": true
       },
       {
-       "line": 61,
+       "line": 60,
        "unserved": true
       },
       {
-       "line": 78,
+       "line": 73,
        "unserved": true
       },
       {
-       "line": 93,
-       "unserved": true
-      },
-      {
-       "line": 106,
-       "sha256": "750e2461488ad5390717025d7509f8ce7f8be9848516db000478794585e551da",
+       "line": 86,
+       "sha256": "cafa7d1c599e40d56f6db49820d5e9b23864df8734054c52a9bc1674ca4bfef2",
        "refusal": null
       },
       {
-       "line": 110,
+       "line": 90,
        "unserved": true
       },
       {
-       "line": 123,
+       "line": 103,
        "unserved": true
       },
       {
-       "line": 136,
+       "line": 116,
        "unserved": true
       },
       {
-       "line": 152,
-       "sha256": "750e2461488ad5390717025d7509f8ce7f8be9848516db000478794585e551da",
+       "line": 132,
+       "unserved": true
+      },
+      {
+       "line": 146,
+       "unserved": true
+      },
+      {
+       "line": 159,
+       "unserved": true
+      },
+      {
+       "line": 177,
+       "unserved": true
+      },
+      {
+       "line": 196,
+       "sha256": "63dd6e078e3ab2cc112bb03b75a99cf80e6d38ba588ea0c1c579d99564d63a94",
        "refusal": null
-      },
-      {
-       "line": 157,
-       "unserved": true
-      },
-      {
-       "line": 171,
-       "unserved": true
-      },
-      {
-       "line": 187,
-       "unserved": true
       },
       {
        "line": 200,
-       "sha256": "d07f5653756572acf06bd17a1609adde44c5c98f7b453d57c8107bc2377798c8",
+       "unserved": true
+      },
+      {
+       "line": 221,
+       "sha256": "c6d713eccfe615ce72c7d1a91bbd6f1255610752513bf69f1b135cc5587c25b3",
        "refusal": null
       },
       {
-       "line": 204,
-       "unserved": true
-      },
-      {
-       "line": 219,
-       "unserved": true
-      },
-      {
-       "line": 235,
-       "unserved": true
-      },
-      {
-       "line": 246,
-       "unserved": true
-      },
-      {
-       "line": 262,
-       "unserved": true
-      },
-      {
-       "line": 275,
-       "unserved": true
-      },
-      {
-       "line": 287,
-       "unserved": true
-      },
-      {
-       "line": 296,
+       "line": 226,
        "unserved": true
       }
      ]
@@ -285,7 +255,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "54f83d76bd144737aeb69c11f91e147919549a371ac78aa942cad05e04a93ef1",
+       "sha256": "30cae2c52b43f00bbc4183a1fbf3a601a3d0e7bf75245c577c837da64b552598",
        "refusal": null
       },
       {
@@ -293,90 +263,66 @@
        "unserved": true
       },
       {
-       "line": 47,
+       "line": 45,
        "unserved": true
       },
       {
-       "line": 61,
+       "line": 60,
        "unserved": true
       },
       {
-       "line": 78,
+       "line": 73,
        "unserved": true
       },
       {
-       "line": 93,
-       "unserved": true
-      },
-      {
-       "line": 106,
-       "sha256": "e5723312701e5d738955c43436ce0d71a040f1d5b8155a117f31077530dba59c",
+       "line": 86,
+       "sha256": "b35e8993e74168c6a7ae7979d4a850ede28d7a5a19721256b09460ba85aef84d",
        "refusal": null
       },
       {
-       "line": 110,
+       "line": 90,
        "unserved": true
       },
       {
-       "line": 123,
+       "line": 103,
        "unserved": true
       },
       {
-       "line": 136,
+       "line": 116,
        "unserved": true
       },
       {
-       "line": 152,
-       "sha256": "25c0d66bf8fa3bfbd9ae5468bd95efa2c2de3e17f052273bddb013e7ec2eba31",
+       "line": 132,
+       "unserved": true
+      },
+      {
+       "line": 146,
+       "unserved": true
+      },
+      {
+       "line": 159,
+       "unserved": true
+      },
+      {
+       "line": 177,
+       "unserved": true
+      },
+      {
+       "line": 196,
+       "sha256": "ecb59d3030e4c456b9020313368c88b1afb14767f29ecd70fe07a361b14c3f3e",
        "refusal": null
-      },
-      {
-       "line": 157,
-       "unserved": true
-      },
-      {
-       "line": 171,
-       "unserved": true
-      },
-      {
-       "line": 187,
-       "unserved": true
       },
       {
        "line": 200,
-       "sha256": "8c7ae25ecbae6afdb9487f56af0ce73dfe895ae0b5e5b3951fb8e14cf1bff319",
+       "unserved": true
+      },
+      {
+       "line": 221,
+       "sha256": "c94f6993f16cf58522b99916121135c4ba7746f61d061f9dbeecc30801841886",
        "refusal": null
       },
       {
-       "line": 204,
-       "unserved": true
-      },
-      {
-       "line": 219,
-       "unserved": true
-      },
-      {
-       "line": 235,
-       "unserved": true
-      },
-      {
-       "line": 246,
-       "unserved": true
-      },
-      {
-       "line": 262,
-       "unserved": true
-      },
-      {
-       "line": 275,
-       "unserved": true
-      },
-      {
-       "line": 287,
-       "unserved": true
-      },
-      {
-       "line": 296,
+       "line": 226,
        "unserved": true
       }
      ]
@@ -391,7 +337,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "e82c187c5032cb15cd5cc8cbcc98fafa4c1ebe7138697abc0d4add66672d93f7",
+       "sha256": "94410a875d2cec305514aaeb9bd5595aed2c7baaa993bc5b6fa65d2d371037b3",
        "refusal": null
       },
       {
@@ -399,51 +345,69 @@
        "unserved": true
       },
       {
-       "line": 40,
-       "sha256": "70aecd2bf8801d802fd3d18fab6f7381276f7cbff9617a962d2d5aa22247d01e",
+       "line": 47,
+       "unserved": true
+      },
+      {
+       "line": 58,
+       "unserved": true
+      },
+      {
+       "line": 73,
+       "sha256": "5bc9c3335e4128593c3fc4b8997b091424140dfb2b7efa663b975148500fe386",
        "refusal": null
       },
       {
-       "line": 51,
+       "line": 77,
        "unserved": true
       },
       {
-       "line": 66,
+       "line": 93,
        "unserved": true
       },
       {
-       "line": 80,
-       "sha256": "ab3c9500c276a0e38d5c8c9b9ac501ca93564227de2026861602499bccd49fc7",
+       "line": 112,
+       "unserved": true
+      },
+      {
+       "line": 128,
+       "unserved": true
+      },
+      {
+       "line": 144,
+       "sha256": "d388108fb6b2539d23ba2a872c2022dbd0e57baaca0a39b34d5f742c0ad770ee",
        "refusal": null
       },
       {
-       "line": 84,
+       "line": 150,
        "unserved": true
       },
       {
-       "line": 99,
-       "sha256": "6b7cf0002eb8473ae89fdd2b0a55c8260b3ffe421e6f88be876fe7d2da7fa952",
-       "refusal": null
-      },
-      {
-       "line": 105,
+       "line": 165,
        "unserved": true
       },
       {
-       "line": 117,
+       "line": 179,
        "unserved": true
       },
       {
-       "line": 133,
-       "sha256": "f61b72a380fe612b22fc180650ce76d973497ff66628ff1fe599b2e6d0714371",
-       "refusal": null
-      },
-      {
-       "line": 138,
+       "line": 195,
        "unserved": true
       },
       {
-       "line": 153,
+       "line": 211,
+       "unserved": true
+      },
+      {
+       "line": 230,
+       "unserved": true
+      },
+      {
+       "line": 241,
+       "unserved": true
+      },
+      {
+       "line": 253,
        "unserved": true
       }
      ]
@@ -453,7 +417,7 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "2ca4906578b2c7d64d9a69996bca4f4058de8b810a36972455ae5c4570b5f928",
+       "sha256": "ea2d03f05a8f72b7eb1859cc3e18c2e067e9798782a20ca1dbf8e3f1585faddd",
        "refusal": null
       },
       {
@@ -461,51 +425,69 @@
        "unserved": true
       },
       {
-       "line": 40,
-       "sha256": "155b98469fbd3087214495ddee6a51501062f038aeed28ce5b7eb56faa495fc6",
+       "line": 47,
+       "unserved": true
+      },
+      {
+       "line": 58,
+       "unserved": true
+      },
+      {
+       "line": 73,
+       "sha256": "75b2f4162007e3564150d2540655d4d4c848c38333163b4f2ae3d2c27e49723d",
        "refusal": null
       },
       {
-       "line": 51,
+       "line": 77,
        "unserved": true
       },
       {
-       "line": 66,
+       "line": 93,
        "unserved": true
       },
       {
-       "line": 80,
-       "sha256": "bd7dca8d10201640d0b06a7966a695166d5f7c2c90057859b7b515f8815928f3",
+       "line": 112,
+       "unserved": true
+      },
+      {
+       "line": 128,
+       "unserved": true
+      },
+      {
+       "line": 144,
+       "sha256": "259ca2fe332534bbbae0a6953f3c2861cdcff9aeb3d5f9df1a540c6462f372b3",
        "refusal": null
       },
       {
-       "line": 84,
+       "line": 150,
        "unserved": true
       },
       {
-       "line": 99,
-       "sha256": "68ad6b96ad4f29c33aa46b59d1e74097fd5f5ea71390aeb43842157fc6a4e46d",
-       "refusal": null
-      },
-      {
-       "line": 105,
+       "line": 165,
        "unserved": true
       },
       {
-       "line": 117,
+       "line": 179,
        "unserved": true
       },
       {
-       "line": 133,
-       "sha256": "c983294990725ef1d2708248a88de8965f588b020c8b99f3a4f8e31c7a2f63c8",
-       "refusal": null
-      },
-      {
-       "line": 138,
+       "line": 195,
        "unserved": true
       },
       {
-       "line": 153,
+       "line": 211,
+       "unserved": true
+      },
+      {
+       "line": 230,
+       "unserved": true
+      },
+      {
+       "line": 241,
+       "unserved": true
+      },
+      {
+       "line": 253,
        "unserved": true
       }
      ]
@@ -520,62 +502,78 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "93e3f32c169437a61c791e1d908f2b2b22356de0b8821f1253681dad19d3bb8f",
+       "sha256": "4311f2e8f807107e1f981cf77a2dc15dff1c24fefddf4a7a52be73ec460f8615",
        "refusal": null
       },
       {
-       "line": 33,
+       "line": 37,
        "unserved": true
       },
       {
-       "line": 49,
+       "line": 51,
        "unserved": true
       },
       {
-       "line": 65,
+       "line": 64,
        "unserved": true
       },
       {
-       "line": 81,
-       "sha256": "789b647b374e330ab2c63ec131a60ffd3bb8d6869eedc470b3af51abc3999790",
+       "line": 79,
+       "unserved": true
+      },
+      {
+       "line": 100,
+       "sha256": "54db91c4bed19512d7f28ff51cea4afefb915dca58f8c8dbddb48c5de023fef3",
        "refusal": null
       },
       {
-       "line": 85,
+       "line": 107,
        "unserved": true
       },
       {
-       "line": 101,
+       "line": 126,
        "unserved": true
       },
       {
-       "line": 117,
-       "sha256": "fd6d1e11d73a30628b34c0fb9d51b42c049309162013eb464dfcc10adb08d6df",
+       "line": 142,
+       "sha256": "99b259161cd8f06a0d86710eca66d1b8f06075a080b481b37a8567046bbd89e0",
        "refusal": null
       },
       {
-       "line": 123,
+       "line": 146,
        "unserved": true
       },
       {
-       "line": 138,
+       "line": 165,
        "unserved": true
       },
       {
-       "line": 151,
-       "sha256": "7c9ad9f1fe52b3b0793374b32391feb49dcfbcdcf8453f70133130fd25807090",
+       "line": 179,
+       "unserved": true
+      },
+      {
+       "line": 193,
+       "sha256": "99b259161cd8f06a0d86710eca66d1b8f06075a080b481b37a8567046bbd89e0",
        "refusal": null
       },
       {
-       "line": 156,
+       "line": 198,
        "unserved": true
       },
       {
-       "line": 173,
+       "line": 214,
        "unserved": true
       },
       {
-       "line": 190,
+       "line": 229,
+       "unserved": true
+      },
+      {
+       "line": 244,
+       "unserved": true
+      },
+      {
+       "line": 257,
        "unserved": true
       }
      ]
@@ -585,62 +583,78 @@
      "outcomes": [
       {
        "line": 22,
-       "sha256": "c3ee278f4fc9fae469271f11318b3bab08b6f67124ff2d4bd57d24d02fd29212",
+       "sha256": "228ffba20a990b2ec78113008953bc1b32108f377f0e2085ec3248359f778092",
        "refusal": null
       },
       {
-       "line": 33,
+       "line": 37,
        "unserved": true
       },
       {
-       "line": 49,
+       "line": 51,
        "unserved": true
       },
       {
-       "line": 65,
+       "line": 64,
        "unserved": true
       },
       {
-       "line": 81,
-       "sha256": "3280ebb42dea6ccae7608b6dca65a7cad85ea3a9ee9684548f08204c03c04c02",
+       "line": 79,
+       "unserved": true
+      },
+      {
+       "line": 100,
+       "sha256": "04bd227dc4f52fa968e4c9155336576bd4a86beebd7cebdabee8fc3b2f26f0c6",
        "refusal": null
       },
       {
-       "line": 85,
+       "line": 107,
        "unserved": true
       },
       {
-       "line": 101,
+       "line": 126,
        "unserved": true
       },
       {
-       "line": 117,
-       "sha256": "bbb88ebd5c0d040606503333b7dd556605ec76a5dffd8185f841f359a56c505e",
+       "line": 142,
+       "sha256": "643a2df34219a98df8ed5431a20fbc05279690c56fe312d07c5c95c59c57f21e",
        "refusal": null
       },
       {
-       "line": 123,
+       "line": 146,
        "unserved": true
       },
       {
-       "line": 138,
+       "line": 165,
        "unserved": true
       },
       {
-       "line": 151,
-       "sha256": "6e803ef91c6d29879e1b7d7e82521d1cc9b813a289c82c58b132dfeff9d89691",
+       "line": 179,
+       "unserved": true
+      },
+      {
+       "line": 193,
+       "sha256": "0b02e27380926d6f8fab1918ee2bf7e5766d9d00ccd44822b3429ac80b81e045",
        "refusal": null
       },
       {
-       "line": 156,
+       "line": 198,
        "unserved": true
       },
       {
-       "line": 173,
+       "line": 214,
        "unserved": true
       },
       {
-       "line": 190,
+       "line": 229,
+       "unserved": true
+      },
+      {
+       "line": 244,
+       "unserved": true
+      },
+      {
+       "line": 257,
        "unserved": true
       }
      ]

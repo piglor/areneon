@@ -14,7 +14,7 @@ import type { TeamVocabulary } from "../src/team-vocabulary.ts";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
 const vocabulary = JSON.parse(readFileSync(join(ROOT, "fixtures", "showdown", GOLDEN_FORMAT, "team-vocabulary.json"), "utf8")) as TeamVocabulary;
-const config = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", GOLDEN_FORMAT, "belief.damage-v1.json"), "utf8")), vocabulary);
+const config = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", GOLDEN_FORMAT, "belief.damage-v2.json"), "utf8")), vocabulary);
 const rules = (config.damage_evidence as NonNullable<typeof config.damage_evidence>).non_isolating;
 
 /** The golden battle as the second player saw it: the first player's Charizard uses Flamethrower on the second player's Blastoise in turn 3. */

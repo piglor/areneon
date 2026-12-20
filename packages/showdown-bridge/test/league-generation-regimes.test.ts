@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { activeFormatSample } from "../src/active-sample.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,7 +18,7 @@ const engine = loadEngine();
 const CLOSED = ACTIVE_FORMAT;
 const OPEN = ACTIVE_OPEN_FORMAT;
 const POLICY = `policy:${"c".repeat(64)}`;
-const sample = (name: string): Record<string, unknown> => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>;
+const sample = (name: string): Record<string, unknown> => activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>);
 const plain = readTrainingRunConfig(sample("tiny"));
 // 4 self-play games and 2 random-legal baseline games per generation; generation 1 is open only, later ones half closed.
 const mixed = readTrainingRunConfig({ ...sample("tiny"), sheet_regimes: { open_format: OPEN, closed_share_ppm: 500_000, open_only_generations: 1, closed_sheet_source: "revealed-only/1" } });

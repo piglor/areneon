@@ -84,8 +84,8 @@ describe("checkKoBlockers", () => {
 
   it("flags an item the format starts to allow", () => {
     const grown = structuredClone(vocabulary);
-    grown.items = [...grown.items, "assaultvest", "protectivepads", "weaknesspolicy"].sort();
-    expect(checkKoBlockers(engine, config, grown).map((p) => p.split(" has ")[0])).toEqual(["ko_blockers: item weaknesspolicy"]);
+    grown.items = [...grown.items, "absorbbulb", "assaultvest", "protectivepads"].sort();
+    expect(checkKoBlockers(engine, config, grown).map((p) => p.split(" has ")[0])).toEqual(["ko_blockers: item absorbbulb"]);
   });
 
   it("refuses a vocabulary of another commit or format", () => {

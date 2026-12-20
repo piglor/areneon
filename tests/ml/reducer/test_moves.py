@@ -76,7 +76,11 @@ def test_a_move_list_stays_within_four_slots_and_struggle() -> None:
     assert moves == ["protect", "roost", "tailwind", "batonpass", "struggle"]
 
 
-BATTLE: dict[str, Any] = json.loads((FORMAT_DIR / "transform" / "battle.json").read_text())
+# The battle that stopped a run was an M-C one: its capture stays the frozen format's (the active
+# format's transform capture is another battle).
+BATTLE: dict[str, Any] = json.loads(
+    (FORMAT_DIR.parent / "gen9championsvgc2026regmc" / "transform" / "battle.json").read_text()
+)
 
 
 def _requests(lines: list[str]) -> list[int]:

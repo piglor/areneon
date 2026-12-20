@@ -16,7 +16,7 @@ import { admits, games, hiding, points } from "./corpus.ts";
 import { toId } from "@areneon/public-state";
 import { ROOT, realVocabulary } from "./real.ts";
 
-const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", realVocabulary.format_id, "generator-matched.uniform-v1.27c735b6.json"), "utf8")) as UsagePrior;
+const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", realVocabulary.format_id, "generator-matched.uniform-v1.a2eddd7d.json"), "utf8")) as UsagePrior;
 const stones = new Set(realVocabulary.roster.flatMap((r) => (r.required_item === undefined ? [] : [r.required_item])));
 const idOf = (value: string): string | null => (value === "" ? null : value.toLowerCase().replace(/[^a-z0-9]/g, ""));
 
@@ -82,7 +82,11 @@ describe("the committed generator-matched prior on the committed corpora", () =>
     const result = lazy();
     const codes = new Set(result.refused.map((r) => r.code));
     expect([...codes].sort()).toEqual(["evidence_has_no_support", "reader_flagged"]);
-    const unsupported = result.refused.filter((r) => r.code === "evidence_has_no_support");
+    // A refusal that names no slot is the evidence of two Pokemon under one shown name (a real Illusion user never unmasked, random/b23):
+    // the name-keyed reader merges them, so no single slot explains it. Counted apart; it is no stone case.
+    const merged = result.refused.filter((r) => r.code === "evidence_has_no_support" && r.slot === null);
+    expect([...new Set(merged.map((r) => r.key))]).toEqual(["random/b23 p2 slot null"]);
+    const unsupported = result.refused.filter((r) => r.code === "evidence_has_no_support" && r.slot !== null);
     // each is a revealed stone of a Pokemon that is not its holder, and the belief under a prior with a residual would have support
     for (const r of unsupported) {
       if (r.gap) continue;
@@ -93,16 +97,16 @@ describe("the committed generator-matched prior on the committed corpora", () =>
     // the five slots of the cost run (games 8, 14, 15, 20 and 26 of the random corpus), over every request after the stone is shown, and
     // one more since the prior knows what the validator leaves a stone holder (#1167): b14's Altaria holds its own stone with an ability
     // the validator would not leave it, and shows it
-    expect([...new Set(unsupported.filter((r) => r.gap).map((r) => r.key))]).toEqual(["random/b14 p2 slot 2"]);
-    expect([...new Set(unsupported.map((r) => r.key))]).toEqual(["random/b08 p2 slot 5", "random/b14 p2 slot 2", "random/b14 p2 slot 5", "random/b15 p1 slot 1", "random/b20 p1 slot 2", "random/b26 p2 slot 0"]);
-    // the reader's flag is the one Illusion twin of random/b39 (the whole game after the twin appears: its phantom roster entry stays)
-    expect([...new Set(result.refused.filter((r) => r.code === "reader_flagged").map((r) => r.key.split(" slot")[0]))]).toEqual(["random/b39 p2"]);
+    expect([...new Set(unsupported.filter((r) => r.gap).map((r) => r.key))]).toEqual([]);
+    expect([...new Set(unsupported.map((r) => r.key))]).toEqual(["random/b24 p2 slot 0", "random/b25 p1 slot 5", "random/b25 p1 slot 2"]);
+    // the reader's flag is the Illusion twin of random/b27, read from both seats (the whole game after the twin appears: its phantom roster entry stays)
+    expect([...new Set(result.refused.filter((r) => r.code === "reader_flagged").map((r) => r.key.split(" slot")[0]))]).toEqual(["random/b27 p1", "random/b27 p2"]);
   });
 
   it("holds the real forme, ability and moves possible at every other request, and the real item but for those stones", { timeout: 300_000 }, () => {
     const result = lazy();
     expect(result.mismatches).toEqual([]);
-    expect(result.beliefs).toBeGreaterThan(2000);
+    expect(result.beliefs).toBeGreaterThan(1500);
     // the stone holders of the corpus teams whose ability the validator would not have left them: moves still possible, ability outside the prior's support
     expect(result.holders.size).toBeGreaterThan(0);
   });

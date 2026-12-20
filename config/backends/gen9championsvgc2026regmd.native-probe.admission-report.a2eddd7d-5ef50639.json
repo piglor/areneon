@@ -1,0 +1,276 @@
+{
+  "admission_hash": "132e16bf5de3f67e902ed12b7ffb1a645f39f184f37e1ade271e0852cd7eb89d",
+  "corpus": {
+    "id": "fresh-1e03ae1651de150e",
+    "feature_sets": [
+      "probe-damage/2",
+      "probe-outcome/1"
+    ],
+    "pool_hash": "fbbb0ad55fc7138fae8158506513f97a29f56931135a55f4f46924eba42ac8d2"
+  },
+  "fresh": {
+    "battles": 275,
+    "queries": 432676,
+    "answered": 200000,
+    "differences": 0,
+    "note_differences": {},
+    "count_mismatches": 0
+  },
+  "regression": {
+    "random": {
+      "battles": 40,
+      "queries": {
+        "stats": 993,
+        "damage": 14118,
+        "speed_order": 8592
+      },
+      "answered": {
+        "stats": 993,
+        "damage": 14059,
+        "speed_order": 8446
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "state:scenario": 115,
+        "move:focuspunch": 52,
+        "move:counter": 20,
+        "move:mirrorcoat": 18
+      }
+    },
+    "random-probe-outcome-1": {
+      "battles": 40,
+      "queries": {
+        "stats": 993,
+        "damage": 17040,
+        "speed_order": 12964,
+        "move_outcome": 25101
+      },
+      "answered": {
+        "stats": 993,
+        "move_outcome": 18563
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "query:history": 30004,
+        "history:volatiles": 4723,
+        "move:tackle": 413,
+        "state:scenario": 162,
+        "move:focuspunch": 120,
+        "move:uproar": 80,
+        "move:raindance": 75,
+        "move:icywind": 68,
+        "move:helpinghand": 64,
+        "move:sunnyday": 51,
+        "move:wideguard": 35,
+        "move:snarl": 33,
+        "move:hypervoice": 31,
+        "move:aromaticmist": 31,
+        "move:mirrorcoat": 31,
+        "move:sandstorm": 31,
+        "move:lightscreen": 30,
+        "move:earthquake": 30,
+        "move:stealthrock": 28,
+        "move:rockslide": 27,
+        "move:bulldoze": 27,
+        "move:quickguard": 27,
+        "history:pending_slots": 27,
+        "move:outrage": 23,
+        "move:snowscape": 23
+      }
+    },
+    "search-fidelity": {
+      "battles": 191,
+      "queries": {
+        "stats": 4074,
+        "damage": 72508,
+        "speed_order": 43684
+      },
+      "answered": {
+        "stats": 4074,
+        "damage": 71812,
+        "speed_order": 41692
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "state:scenario": 1565,
+        "move:focuspunch": 457,
+        "move:counter": 310,
+        "move:mirrorcoat": 286,
+        "state:status:slp": 56,
+        "move:chillyreception": 10,
+        "move:shellsidearm": 4
+      }
+    },
+    "search-fidelity-probe-outcome-1": {
+      "battles": 191,
+      "queries": {
+        "stats": 4074,
+        "damage": 84640,
+        "speed_order": 64036,
+        "move_outcome": 123381
+      },
+      "answered": {
+        "stats": 4074,
+        "move_outcome": 87902
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "query:history": 148676,
+        "history:volatiles": 24664,
+        "state:scenario": 3031,
+        "history:pending_slots": 846,
+        "move:tackle": 792,
+        "move:focuspunch": 701,
+        "move:helpinghand": 270,
+        "move:mirrorcoat": 252,
+        "move:counter": 228,
+        "move:reflect": 220,
+        "move:sunnyday": 195,
+        "move:bulldoze": 183,
+        "move:raindance": 182,
+        "move:icywind": 182,
+        "move:outrage": 178,
+        "move:lightscreen": 162,
+        "move:trickroom": 147,
+        "move:tailwind": 144,
+        "move:hypervoice": 142,
+        "move:safeguard": 135,
+        "move:earthquake": 134,
+        "move:uproar": 120,
+        "move:blizzard": 111,
+        "move:sludgewave": 101,
+        "move:brutalswing": 101
+      }
+    },
+    "unavailable": {
+      "battles": 2,
+      "queries": {
+        "stats": 45,
+        "damage": 948,
+        "speed_order": 580
+      },
+      "answered": {
+        "stats": 45,
+        "damage": 948,
+        "speed_order": 580
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {}
+    },
+    "unavailable-probe-outcome-1": {
+      "battles": 2,
+      "queries": {
+        "stats": 45,
+        "damage": 1285,
+        "speed_order": 987,
+        "move_outcome": 1895
+      },
+      "answered": {
+        "stats": 45,
+        "move_outcome": 1721
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "query:history": 2272,
+        "history:volatiles": 155,
+        "move:howl": 10,
+        "move:earthquake": 6,
+        "move:hypervoice": 3
+      }
+    },
+    "targeted": {
+      "battles": 0,
+      "queries": {
+        "damage": 13
+      },
+      "answered": {
+        "damage": 11
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:shellsidearm": 1,
+        "state:status:slp": 1
+      }
+    },
+    "interaction-sweep": {
+      "battles": 0,
+      "queries": {
+        "damage": 16156
+      },
+      "answered": {
+        "damage": 16156
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {}
+    },
+    "move-sweep": {
+      "battles": 0,
+      "queries": {
+        "damage": 12400
+      },
+      "answered": {
+        "damage": 12302
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:aurawheel": 40,
+        "state:status:slp": 38,
+        "move:shellsidearm": 20
+      }
+    },
+    "speed-sweep-20261125": {
+      "battles": 0,
+      "queries": {
+        "speed_order": 20000
+      },
+      "answered": {
+        "speed_order": 19059
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "state:scenario": 236,
+        "move:focuspunch": 191,
+        "move:counter": 140,
+        "state:status:slp": 126,
+        "state:fractional_priority": 89,
+        "state:status:par": 30,
+        "move:mirrorcoat": 29,
+        "state:status:frz": 28,
+        "state:status:brn": 27,
+        "state:status:tox": 23,
+        "state:status:psn": 22
+      }
+    }
+  },
+  "entities": {
+    "listed": 1357,
+    "admitted": 1151,
+    "by_kind": {
+      "ability": 198,
+      "field": 1,
+      "item": 175,
+      "kind": 4,
+      "move": 376,
+      "side": 4,
+      "species": 379,
+      "status": 6,
+      "terrain": 4,
+      "weather": 4
+    }
+  },
+  "pairs": {
+    "listed": 123835,
+    "admitted": 95341
+  },
+  "revoked": 0
+}

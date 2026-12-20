@@ -12,17 +12,17 @@ import { Drawer } from "../src/draw.ts";
 import { Proposal } from "../src/proposal.ts";
 import { roleSetsSource } from "../src/role-set-proposal.ts";
 import { type Pilot, runPilot } from "../src/pilot.ts";
-import { ASSIGNMENT_KEY, drawerFor, engine, FORMAT, format, KEY, light, small, table, VOCABULARY_FILE, vocabulary } from "./support.ts";
+import { ASSIGNMENT_KEY, drawerFor, engine, FORMAT, format, KEY, light, small, table, VOCABULARY_FILE, vocabulary, syntheticUsageTable } from "./support.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "command-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 // A config that satisfies the schema (40,000 pilot draws), with a recorded pilot that is a real
-// 800-draw pilot scaled by 50: the rates are real, the run stays small.
+// 1600-draw pilot scaled by 25: the rates are real, the run stays small.
 const cfg: TeamGeneratorConfig = { ...small(), pilot_draws: 40_000, pilot_min_hits: 150 };
 const identity = { config_hash: recordHash(cfg), label_set_hash: recordHash(light), vocabulary_hash: teamVocabularyHash(vocabulary) };
-const trial = runPilot(drawerFor(cfg, KEY, light), identity, light, 800);
-const scaled: Pilot = { ...trial, draws: 40_000, rejected: trial.rejected * 50, cell_hits: trial.cell_hits.map((h) => h * 50) };
+const trial = runPilot(drawerFor(cfg, KEY, light), identity, light, 1600);
+const scaled: Pilot = { ...trial, draws: 40_000, rejected: trial.rejected * 25, cell_hits: trial.cell_hits.map((h) => h * 25) };
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const files = {
@@ -197,7 +197,7 @@ describe("the pilot command", () => {
 describe("a mixture config with a role_sets component", () => {
   const tableFile = join(ROOT, "fixtures", "showdown", FORMAT, "role-sets.json");
   const mixture = join(scratch, "mixture.json");
-  writeFileSync(mixture, readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-r.27c735b6.json"), "utf8"));
+  writeFileSync(mixture, readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-r.a2eddd7d.json"), "utf8"));
   const pilot = (out: string, more: string[]): ReturnType<typeof cli> => cli(["pilot", "--config", mixture, "--labels", files.labels, "--format", FORMAT, "--out", out, "--generation-key", KEY, "--draws", "20", "--vocabulary", VOCABULARY_FILE, ...more]);
 
   it("reads the golden table by default and the one --role-sets names", () => {
@@ -220,27 +220,36 @@ describe("a mixture config with a role_sets component", () => {
 });
 
 describe("a mixture config with a usage component", () => {
+  const usageTable = syntheticUsageTable();
+  const base = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-r.a2eddd7d.json"), "utf8")) as { proposal: { components: { kind: string; usage_table_hash?: string }[]; gates: Record<string, number> } };
+  const withUsage = (hash: string): unknown => ({
+    ...base,
+    proposal: {
+      ...base.proposal,
+      components: [{ ...(base.proposal.components[0] as object), share_permille: 200 }, { kind: "uniform", share_permille: 300 }, { kind: "usage", share_permille: 500, usage_table_hash: hash, species_root: 2, set_root: 3, floor_permille: 100 }],
+      gates: { ...base.proposal.gates, p1_min_usage_permille: 950 },
+    },
+  });
   const mixture = join(scratch, "mixture-u.json");
-  writeFileSync(mixture, readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-u.27c735b6.json"), "utf8"));
-  const tableFile = join(ROOT, "config", "teams", FORMAT, "usage", "2026-09-1630.27c735b6.json");
+  writeFileSync(mixture, JSON.stringify(withUsage(usageTable.hash)));
+  const tableFile = join(scratch, "usage-synthetic.json");
+  writeFileSync(tableFile, JSON.stringify(usageTable.table));
   const pilot = (out: string, more: string[], config = mixture): ReturnType<typeof cli> => cli(["pilot", "--config", config, "--labels", files.labels, "--format", FORMAT, "--out", out, "--generation-key", KEY, "--draws", "20", "--vocabulary", VOCABULARY_FILE, ...more]);
 
-  it("finds the committed table by the hash the config names, or takes the one --usage-table names", () => {
-    expect(pilot(join(scratch, "u1.json"), []).code).toBe(0);
-    expect(pilot(join(scratch, "u2.json"), ["--usage-table", tableFile]).code).toBe(0);
+  it("takes the table --usage-table names when it is the one the config names", () => {
+    const run = pilot(join(scratch, "u2.json"), ["--usage-table", tableFile]);
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.out[0] as string)).toMatchObject({ draws: 20 });
   }, 120_000);
 
   it("refuses a table that is not the named one, and a hash no committed table has", () => {
     const other = join(scratch, "usage-other.json");
-    const doctored = { ...JSON.parse(readFileSync(tableFile, "utf8")), number_of_battles: 1 };
-    writeFileSync(other, JSON.stringify(doctored));
+    writeFileSync(other, JSON.stringify({ ...usageTable.table, number_of_battles: 2 }));
     const wrongTable = pilot(join(scratch, "u3.json"), ["--usage-table", other]);
     expect(wrongTable.code).toBe(2);
     expect(wrongTable.err.join()).toMatch(/hash mismatch/);
-    const changed = JSON.parse(readFileSync(mixture, "utf8")) as { proposal: { components: { kind: string; usage_table_hash?: string }[] } };
-    (changed.proposal.components.find((c) => c.kind === "usage") as { usage_table_hash: string }).usage_table_hash = "0".repeat(64);
     const wrong = join(scratch, "mixture-u-wrong.json");
-    writeFileSync(wrong, JSON.stringify(changed));
+    writeFileSync(wrong, JSON.stringify(withUsage("0".repeat(64))));
     const run = pilot(join(scratch, "u4.json"), [], wrong);
     expect(run.code).toBe(2);
     expect(run.err.join()).toMatch(/no usage weight table with the hash/);

@@ -36,10 +36,6 @@ on:
 permissions:
   contents: read
 
-env:
-  FORMAT_ID: gen9championsvgc2026regmc
-  FIDELITY_DIR: fixtures/showdown/gen9championsvgc2026regmc/search-fidelity
-
 jobs:
   compare:
     if: ${{ inputs.jobs != 'recapture' && inputs.jobs != 'size-check' }}
@@ -181,6 +177,13 @@ jobs:
         continue-on-error: true
         shell: bash
         run: make migrate-check MIGRATE_ARGS="--recapture --json $RUNNER_TEMP/recapture-suite.json"
+      - name: the active regulation's format, for the steps below
+        shell: bash
+        run: |
+          set -euo pipefail
+          format_id="$(node -p "require('./config/regulation/active.json').format_id")"
+          echo "FORMAT_ID=$format_id" >> "$GITHUB_ENV"
+          echo "FIDELITY_DIR=fixtures/showdown/$format_id/search-fidelity" >> "$GITHUB_ENV"
       - name: the dataset the search-fidelity corpus draws its teams from (synthetic, generated here; the keys are public)
         shell: bash
         run: |

@@ -25,6 +25,7 @@ import { cpus, loadavg, tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  activeFormatSample,
   type Actor,
   battleClass,
   COST_COMPONENTS,
@@ -88,7 +89,7 @@ const manifest = resolveFormat(engine, GOLDEN_FORMAT, snapshot).manifest;
 const dataFile = join(GOLDEN_DIR, "engine-data.json");
 
 // The pool is the loop's own function over the verified committed dataset (Illusion excluded, as the run configs do).
-const raw = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const raw = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>);
 (raw.generation as Record<string, unknown>).excluded_abilities = ["Illusion"];
 const dataset = join(DATASETS_DIR(GOLDEN_FORMAT), "fixtures-v1");
 raw.team_dataset = { path: dataset, dataset_hash: verifiedDatasetHash(engine, dataset, GOLDEN_FORMAT) };

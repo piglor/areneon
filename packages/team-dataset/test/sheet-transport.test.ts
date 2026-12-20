@@ -33,6 +33,7 @@ import { checkScenario } from "../../showdown-bridge/src/mechanics-scenario.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { engine } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const vocabulary = goldenTeamVocabulary();
 const manifest = resolveFormat(engine, GOLDEN_FORMAT, loadRulesSnapshot(engine.commit)).manifest;
@@ -139,9 +140,9 @@ describe("a played game: the blocks sent equal the blocks the loader recomputes"
 });
 
 describe("sheetSetup (the run config names the source)", () => {
-  const sample = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/opponent-sheet.json"), "utf8")) as Record<string, unknown>;
+  const sample = { ...(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/opponent-sheet.json"), "utf8")) as Record<string, unknown>), format_id: GOLDEN_FORMAT };
   const configOf = (hash: string): TrainingRunConfig => {
-    const copy = structuredClone(sample) as { model: { encoder: { options: { opponent_sheet: { feature_set_hash: string } } } } };
+    const copy = structuredClone(sample) as unknown as { model: { encoder: { options: { opponent_sheet: { feature_set_hash: string } } } } };
     copy.model.encoder.options.opponent_sheet.feature_set_hash = hash;
     return readTrainingRunConfig(copy);
   };
@@ -156,7 +157,7 @@ describe("sheetSetup (the run config names the source)", () => {
   it("is refused for another hash, and for a script with no factory; a config without the option has none", () => {
     expect(() => sheetSetup(engine, configOf("0".repeat(64)), factory)).toThrow(GenerationError);
     expect(() => sheetSetup(engine, configOf(port.features_hash))).toThrow(/no belief features factory/);
-    const plain = readTrainingRunConfig(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")));
+    const plain = readTrainingRunConfig(activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))));
     expect(sheetSetup(engine, plain, factory)).toBeUndefined();
   });
 });

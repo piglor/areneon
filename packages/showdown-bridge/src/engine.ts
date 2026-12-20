@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
  * one patch (Revival Blessing refuses `pass`). Bumping it is a deliberate PR that also moves the
  * `vendor/pokemon-showdown` submodule and re-captures the golden fixtures.
  */
-export const PINNED_SHOWDOWN_COMMIT = "27c735b68cf257c2c0c2d369c098d6a35ce7bdfa";
+export const PINNED_SHOWDOWN_COMMIT = "a2eddd7d8df75e8b163cebbabb8d187a1c790d16";
 
 export const DEFAULT_SHOWDOWN_DIR = fileURLToPath(
   new URL("../../../vendor/pokemon-showdown", import.meta.url),
