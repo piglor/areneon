@@ -606,6 +606,34 @@ is bounded by the per-decision latency budget, not by the match budget. The read
 the records agree on one identity hash; the evaluation recomputes it from the reviewed records
 and the pinned engine when it plays.
 
+### Closed-sheet refusals against private teams
+
+A run whose pool has a private component and whose pair reads `opponent_sheet` records, for each
+closed-sheet game, how many opponent-sheet blocks each seat built and how many the belief or the
+sheet builder refused, split by the class of the team that seat faced. The row of
+`generations/gNNNNNN/generation.json` carries `sheet_by_opponent`: `private` and `synthetic`, each
+`{requests, refused, refusals: [{code, count}]}` (refusals sorted by code), and the two add up to
+the row's `sheet`. A class no seat faced is absent, so `private` present means a seat faced one of
+the owner's teams. Open-sheet games and runs without a private component carry no split, and their
+rows keep every byte.
+
+The report adds the table "Closed-sheet refusals by opponent team class" (`python -m areneon_ml.loop
+report`), one `private` and one `synthetic` line per generation: the games, the games with at
+least one refusal, the blocks, the refused blocks and the refusals by code. To read one generation
+by hand:
+
+```bash
+jq '[.games[] | select(.sheet_by_opponent.private) | .sheet_by_opponent.private] |
+    {games: length, refused_games: map(select(.refused > 0)) | length,
+     refused: (map(.refused) | add), blocks: (map(.requests) | add)}' \
+  RUN/generations/g000007/generation.json
+```
+
+If "Games with a refusal" for `private` is ever above 0, the private teams move to open-sheet
+games only. Everything recorded is a count or one of the belief's fixed refusal codes: no team, hash,
+pool index, species or set. A refusal that throws (a defect of the run, not a refused block) stops
+the game and is not counted here.
+
 ## 5. Teacher data for the cloning learner
 
 The cloning learner (ADR-019 track 1, `python -m areneon_ml.learner clone`) imitates
