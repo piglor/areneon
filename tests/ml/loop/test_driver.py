@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -13,7 +14,7 @@ from areneon_ml.checkpoint.__main__ import main as checkpoint_main
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id
 from areneon_ml.checkpoint.provenance import HELD_OUT, SEEN
 from areneon_ml.checkpoint.record import read_record
-from areneon_ml.learner import parallel
+from areneon_ml.learner import graphs, parallel
 from areneon_ml.learner.data import LearnerDataError
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.loop import layout, records
@@ -733,3 +734,42 @@ def test_a_feature_set_enters_the_policy_id_only_for_a_pair_that_reads_one() -> 
     )
     with pytest.raises(ValueError, match="feature_set_hash"):
         policy_id(a, b, features="C199")
+
+
+# -- CUDA graphs: the run config's learner.cuda_graphs and --learner-cuda-graphs ------------------
+
+
+class _EmulatedBackend:
+    """Stands in for the CUDA graph backend on a CPU: the loop's part is only to ask for it."""
+
+    def warm(self, body: Any) -> None:
+        body()
+
+    def graph(self) -> Any:
+        raise AssertionError("not captured here")
+
+    def release(self) -> None:
+        raise AssertionError("not released here")
+
+
+@pytest.mark.parametrize("source", ["config", "flag"])
+def test_cuda_graphs_reach_the_learner_from_the_config_or_the_flag(
+    source: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(graphs, "backend_for", lambda device: _EmulatedBackend())
+    config = tiny_config()
+    plain = make_loop(tmp_path / "plain", config)
+    plain.learner_micro_batch = 4
+    assert plain._new_learner().cuda_graphs is False
+    # the reader keeps learner.cuda_graphs to CUDA runs; the loop only passes the flag on
+    loop = make_loop(tmp_path / source, replace(config, cuda_graphs=source == "config"))
+    loop.learner_micro_batch = 4
+    loop.learner_cuda_graphs = source == "flag"
+    assert loop._new_learner().cuda_graphs is True
+
+
+def test_cuda_graphs_without_a_micro_batch_are_refused_before_any_play(tmp_path: Path) -> None:
+    loop = make_loop(tmp_path / "r", replace(tiny_config(), cuda_graphs=True))
+    with pytest.raises(LoopError, match="cuda_graphs needs --learner-micro-batch"):
+        loop.run(1)
+    assert not (tmp_path / "r").exists()  # refused before the run directory is made

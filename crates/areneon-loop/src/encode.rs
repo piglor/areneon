@@ -56,6 +56,10 @@ use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
 use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
+use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
+use crate::belief::slot::{BeliefError, SlotEvidence};
+use crate::belief::solve::{OpponentMon, belief};
+
 const REQUEST: &str = "|request|";
 /// Why a configuration with `opponent_sheet` is refused when the row encoder is built.
 const SHEET_NOT_SERVED: &str =
@@ -962,6 +966,17 @@ pub struct SeatRows {
     shown: Vec<String>,
 }
 
+/// Why the block of a request was not given.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BlockError {
+    /// The channel does not end in a request.
+    NotAtRequest,
+    /// The channel is not one the native belief serves: the run plays it on Showdown. Never a refusal of the block.
+    Unserved(&'static str),
+    /// A defect of the run (a prior of another format, an Item Clause the engine does not have).
+    Defect(BeliefError),
+}
+
 /// The id of a forme name (`toId`): lower-case letters and digits only.
 fn id_of_name(name: &str) -> String {
     name.chars()
@@ -1083,6 +1098,114 @@ impl SeatRows {
             "the channel holds no opponent team sheet",
         ))?;
         engine_sheet_of(opponent, &self.shown)
+    }
+
+    /// The closed-regime `opponent_sheet` block at the request the seat's channel ends in, from the belief over the setup's
+    /// prior, or a refused block with the fixed code of the belief's refusal.
+    ///
+    /// A line the reader flags makes the reducer refuse the channel when it is taken in, so such a game never reaches this
+    /// call: it fails closed and the game goes to Showdown (the belief's `reader_flagged` is not a block here).
+    ///
+    /// # Errors
+    /// The channel does not end in a request; the channel is one the native belief does not serve (an engine-sent sheet, or a
+    /// move request whose own trapping flags the belief would read through the engine); a defect of the run.
+    pub fn belief_sheet(&self, setup: &BeliefSetup) -> Result<Value, BlockError> {
+        if !self.ends_in_request() {
+            return Err(BlockError::NotAtRequest);
+        }
+        let (_, sides) = self.reducer.view();
+        let opponent = sides.get(1).ok_or(BlockError::NotAtRequest)?;
+        if opponent.sheet.is_some() {
+            return Err(BlockError::Unserved(
+                "an engine-sent sheet belongs to the open regime's builder",
+            ));
+        }
+        if self.is_move_request() {
+            return Err(BlockError::Unserved(
+                "the own trapping flags of a move request are read through the engine",
+            ));
+        }
+        let mons: Vec<OpponentMon> = opponent
+            .roster
+            .as_slice()
+            .iter()
+            .enumerate()
+            .map(|(at, mon)| {
+                let transformed = mon
+                    .volatiles
+                    .as_slice()
+                    .iter()
+                    .any(|v| v.as_str() == "transform");
+                let text = |id: &Option<areneon_observe_core::reducer::text::Id>| {
+                    id.as_ref().map(|i| i.as_str().to_owned())
+                };
+                OpponentMon {
+                    // The shown `|poke|` forme; an entry the preview did not list (an Illusion twin) is the forme it shows.
+                    base_species: self
+                        .shown
+                        .get(at)
+                        .cloned()
+                        .unwrap_or_else(|| id_of_name(&text(&mon.species).unwrap_or_default())),
+                    species: text(&mon.species),
+                    phantom: mon.phantom,
+                    evidence: SlotEvidence {
+                        shown: text(&mon.species),
+                        settled: mon.brought == Some(true)
+                            || mon.fainted
+                            || mon.active_slot.is_some(),
+                        item: if mon.item_known && !mon.item_received {
+                            text(&mon.item)
+                        } else {
+                            None
+                        },
+                        ability: if mon.ability_received {
+                            None
+                        } else {
+                            text(&mon.ability)
+                        },
+                        moves: if transformed {
+                            Vec::new()
+                        } else {
+                            mon.moves_revealed
+                                .as_slice()
+                                .iter()
+                                .map(|m| m.as_str().to_owned())
+                                .collect()
+                        },
+                        transformed,
+                        mega: mon.mega,
+                        mega_stone: if mon.mega {
+                            text(&mon.mega_stone)
+                        } else {
+                            None
+                        },
+                    },
+                }
+            })
+            .collect();
+        let found = belief(&setup.prior, &setup.vocabulary, &setup.config, &mons);
+        Ok(match found {
+            Ok(outcome) => closed_block(&outcome, &mons, &setup.features_hash, setup.k),
+            Err(e) => match refusal_of(e) {
+                Ok(code) => refused_block(&mons, code, &setup.features_hash),
+                Err(defect) => return Err(BlockError::Defect(defect)),
+            },
+        })
+    }
+
+    /// Whether the last request is a move request: it has `active` and is not a wait, a team preview or a forced switch.
+    fn is_move_request(&self) -> bool {
+        let Some(raw) = self.last.as_deref().and_then(|l| l.strip_prefix(REQUEST)) else {
+            return false;
+        };
+        let Ok(Value::Object(map)) = serde_json::from_str::<Value>(raw) else {
+            return false;
+        };
+        let truthy = |k: &str| map.get(k).is_some_and(|v| v == &Value::Bool(true));
+        map.contains_key("active")
+            && !truthy("wait")
+            && !truthy("teamPreview")
+            && !map.contains_key("forceSwitch")
     }
 
     /// Whether the last line taken is a request: the channel of a parked seat ends in its request.
