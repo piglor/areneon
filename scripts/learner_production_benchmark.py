@@ -81,6 +81,7 @@ from areneon_ml.model.batch import ResidentQueries, collate
 from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, init_network
+from areneon_ml.model.options import sheet_set
 
 from scripts import learner_benchmark as base
 from scripts import learner_benchmark_matrix as matrix
@@ -203,9 +204,13 @@ def teacher_examples_for(
     return available if available is not None else max(2 * drawn, 1)
 
 
-def teacher_stream(battle_target: int, seed: int = 0) -> tuple[str, dict[str, Any], list[Path]]:
+def teacher_stream(
+    battle_target: int, seed: int = 0, sheets: GameData | None = None
+) -> tuple[str, dict[str, Any], list[Path]]:
     """The text and manifest of a synthetic teacher stream of at least ``battle_target`` Battle
-    examples: the random-play corpus from both seats, repeated, each repeat its own Episodes."""
+    examples: the random-play corpus from both seats, repeated, each repeat its own Episodes. With
+    ``sheets`` (the game data of a model with the opponent sheet) every example carries a
+    synthetic sheet block (``base.with_sheets``)."""
     refuse_unless_corpus(RANDOM)
     picker = random.Random(seed)
     base_examples = [
@@ -225,6 +230,8 @@ def teacher_stream(battle_target: int, seed: int = 0) -> tuple[str, dict[str, An
                 f"{example['episode_hash']}#{k}".encode()
             ).hexdigest()
             examples.append(copied)
+    if sheets is not None:
+        examples = base.with_sheets(sheets, examples)
     text, manifest = stream_of(examples, TEACHER_POLICY)
     return text, manifest, list(RANDOM)
 
@@ -238,7 +245,8 @@ def build_inputs(
     game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
     steps, per_role = base.synthetic_set(config, game, decisions)
     count = teacher_examples_for(steps, PRODUCTION_PPO["imitation"]["share_ppm"], teacher_examples)
-    text, manifest, _ = teacher_stream(count)
+    sheets = game if sheet_set(config.model.encoder.options) is not None else None
+    text, manifest, _ = teacher_stream(count, sheets=sheets)
     refuse_unless_synthetic(manifest)
     stream = directory / "teacher.jsonl"
     stream.write_text(text)
@@ -260,12 +268,10 @@ def production_config(  # noqa: PLR0913, PLR0917
     sample's: shared trunk, warm start, anchor, imitation, only the minibatch, epochs and device
     set for the measurement."""
     raw = json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
-    if model == "public":
+    raw["model"] = base.model_block(model, raw["model"], root)
+    if base.MODELS[model][0] == "public":
         public = json.loads((root / "config/training/public-gpu16.json").read_text())
-        raw["model"] = public["model"]
         raw["learner"] = public["learner"]
-    elif model != "tiny":
-        raise BenchmarkError(f"the model is public or tiny, not {model!r}")
     raw["model"] = {**raw["model"], "options": {"shared_trunk": True}}
     raw["ppo"] = copy.deepcopy(PRODUCTION_PPO)
     raw["ppo"]["imitation"]["training_set_hash"] = teacher_hash
@@ -285,6 +291,7 @@ def build_learner(  # noqa: PLR0913, PLR0917
     score_batch: int | None = None,
     prefetch: bool = False,
     fused_adam: bool = False,
+    cuda_graphs: bool = False,
 ) -> Learner:
     """A seeded learner as the loop builds one: both networks, the frozen anchor of the warm-started
     Battle network, the micro-batch and the resident budget, at the lineage run's update index."""
@@ -303,6 +310,7 @@ def build_learner(  # noqa: PLR0913, PLR0917
         score_batch,
         prefetch=prefetch,
         fused_adam=fused_adam,
+        cuda_graphs=cuda_graphs,
     )
     learner.generation = PRODUCTION_GENERATION
     return learner
@@ -529,9 +537,12 @@ def measure(  # noqa: PLR0913
     teacher_cache: bool = True,
     prefetch: bool = False,
     fused_adam: bool = False,
+    cuda_graphs: bool = False,
 ) -> dict[str, Any]:
     """One configuration on a fresh seeded learner: timed, then profiled; an out-of-memory
-    on the device is a result, and so is a precision the device cannot run."""
+    on the device is a result, and so is a precision the device cannot run. With
+    ``cuda_graphs`` the entry carries what the graphs did (captures, replays, eager steps and
+    the type of a failed capture)."""
     if precision not in PRECISIONS:
         raise BenchmarkError(f"the precision is one of {PRECISIONS}, not {precision!r}")
     if placement_name not in PLACEMENTS:
@@ -547,6 +558,8 @@ def measure(  # noqa: PLR0913
         "score_batch": score_batch,
         "prefetch": prefetch,
         "fused_adam": fused_adam,
+        "cuda_graphs": cuda_graphs,
+        "graph_stats": None,
         "epochs": epochs,
         "placement": placement_name,
         "load_processes": load_processes,
@@ -570,6 +583,7 @@ def measure(  # noqa: PLR0913
             score_batch,
             prefetch,
             fused_adam,
+            cuda_graphs,
         )
         teacher_set.processes = load_processes
 
@@ -598,6 +612,8 @@ def measure(  # noqa: PLR0913
         ]
         if profiles:
             entry |= median_split(profiles)
+        stats = learner.graph_stats
+        entry["graph_stats"] = None if stats is None else stats.as_dict()
     except torch.cuda.OutOfMemoryError:
         entry["status"] = "out_of_memory"
     finally:
@@ -633,15 +649,17 @@ class Variant:
     prefetch: bool = False
     #: ``+fused``: the fused Adam kernel (rounds differently from the default).
     fused_adam: bool = False
+    #: ``+graphs``: the CUDA graph replay of the micro-batch step (bit-identical, CUDA only).
+    cuda_graphs: bool = False
 
 
 def parse_variant(text: str) -> Variant:
     """``64``, ``64:1024`` (micro-batch, then scoring batch) or ``none`` for the unset value, each
     optionally followed by ``@fp32``, ``@tf32`` or ``@bf16`` (default ``fp32``), then by
-    ``+prefetch`` and/or ``+fused`` (``64@bf16+prefetch+fused``)."""
+    ``+prefetch``, ``+fused`` and/or ``+graphs`` (``64@bf16+prefetch+fused``)."""
     head, *flags = text.split("+")
-    if not set(flags) <= {"prefetch", "fused"}:
-        raise BenchmarkError(f"a variant's options are +prefetch and +fused, not {flags}")
+    if not set(flags) <= {"prefetch", "fused", "graphs"}:
+        raise BenchmarkError(f"a variant's options are +prefetch, +fused and +graphs, not {flags}")
     body, *tail = head.split("@")
     if len(tail) > 1 or (tail and tail[0] not in PRECISIONS):
         raise BenchmarkError(f"a variant ends in @{'|@'.join(PRECISIONS)} or nothing, not {text!r}")
@@ -659,6 +677,7 @@ def parse_variant(text: str) -> Variant:
         tail[0] if tail else "fp32",
         "prefetch" in flags,
         "fused" in flags,
+        "graphs" in flags,
     )
 
 
@@ -780,6 +799,7 @@ def equivalence(  # noqa: PLR0913
             variant.score_batch,
             variant.prefetch,
             variant.fused_adam,
+            variant.cuda_graphs,
         )
         start_params = _floats(learner)
         start_rows, start_values = probe_outputs(learner, held_out)
@@ -794,6 +814,7 @@ def equivalence(  # noqa: PLR0913
         "result_format": RESULT_FORMAT,
         "variants": [dataclasses.asdict(first), dataclasses.asdict(second)],
         "probe_decisions": len(held_out),
+        "bit_identical": pa.keys() == pb.keys() and all(torch.equal(pa[k], pb[k]) for k in pa),
         "parameters": parameter_distance(pa, pb, p0),
         "policy_between_variants": policy_distance(ra, rb),
         "value_mse_between_variants": float(((va - vb) ** 2).mean()),
@@ -936,29 +957,39 @@ def run_matrix(  # noqa: PLR0913
         refuse_private_path(work_dir)
     device = configure_learner(production_config(model, minibatch, epochs, device_name, "0" * 64))
     torch.manual_seed(0)
+    pair_model = matrix.profile_model(profile) or model
+    models = list(dict.fromkeys([*(case.model or model for case in cases), pair_model]))
     with tempfile.TemporaryDirectory(dir=work_dir, prefix="learner-production-") as directory:
-        inputs = build_inputs(model, decisions, Path(directory), teacher_examples)
-        built = clock()
-        inputs.teacher.fetch([0])  # the one-time encode of the whole stream into its cache
-        build_seconds = clock() - built
+        # One set of inputs per model measured (a sheet model reads blocks the others refuse);
+        # each teacher cache is built once and timed before the first case.
+        by_model: dict[str, Inputs] = {}
+        build_seconds = 0.0
+        for name in models if cases or equivalences else []:
+            (Path(directory) / name).mkdir()
+            by_model[name] = build_inputs(name, decisions, Path(directory) / name, teacher_examples)
+            built = clock()
+            by_model[name].teacher.fetch([0])  # the one-time encode of the stream into its cache
+            build_seconds += clock() - built
         started = clock()
         results: list[dict[str, Any]] = []
         for case in cases:
             if budget_seconds is not None and clock() - started > budget_seconds:
                 entry: dict[str, Any] = {
-                    "model": model,
+                    "model": case.model or model,
                     "micro_batch": case.micro_batch,
                     "load_processes": case.load_processes,
                     "teacher_cache": case.teacher_cache,
                     "precision": case.precision,
+                    "cuda_graphs": case.cuda_graphs,
+                    "minibatch_size": case.minibatch or minibatch,
                     "status": "skipped_time_budget",
                 }
             else:
                 entry = _guarded(
                     measure,
-                    inputs=inputs,
-                    model=model,
-                    minibatch=minibatch,
+                    inputs=by_model[case.model or model],
+                    model=case.model or model,
+                    minibatch=case.minibatch or minibatch,
                     epochs=epochs,
                     placement_name=placement,
                     load_processes=case.load_processes,
@@ -971,6 +1002,7 @@ def run_matrix(  # noqa: PLR0913
                     clock=clock,
                     precision=case.precision,
                     teacher_cache=case.teacher_cache,
+                    cuda_graphs=case.cuda_graphs,
                 )
             entry["case"] = case.name
             results.append(entry)
@@ -980,8 +1012,8 @@ def run_matrix(  # noqa: PLR0913
                 pair,
                 device,
                 lambda first, second: equivalence(
-                    inputs=inputs,
-                    model=model,
+                    inputs=by_model[pair_model],
+                    model=pair_model,
                     minibatch=minibatch,
                     epochs=epochs,
                     device_name=device_name,
@@ -993,7 +1025,9 @@ def run_matrix(  # noqa: PLR0913
             )
             for pair in equivalences
         ]
-        per_role, teacher_size = inputs.per_role, inputs.teacher_examples
+        first_inputs = next(iter(by_model.values()), None)
+        per_role = first_inputs.per_role if first_inputs else {}
+        teacher_size = first_inputs.teacher_examples if first_inputs else 0
     return {
         "result_format": RESULT_FORMAT,
         "data": (
@@ -1026,6 +1060,8 @@ def _guarded(function: Callable[..., dict[str, Any]], **arguments: Any) -> dict[
             "load_processes": arguments.get("load_processes"),
             "teacher_cache": arguments.get("teacher_cache"),
             "precision": arguments.get("precision"),
+            "cuda_graphs": arguments.get("cuda_graphs", False),
+            "minibatch_size": arguments.get("minibatch"),
             "status": "error",
             "error_type": type(error).__name__,
         }
@@ -1112,7 +1148,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0] if __doc__ else None)
     parser.add_argument("--out", type=Path, default=Path("learner-production-benchmark.json"))
     parser.add_argument("--device", default="cuda")
-    parser.add_argument("--model", default="public", choices=("public", "tiny"))
+    parser.add_argument("--model", default="public", choices=sorted(base.MODELS))
     parser.add_argument("--placements", nargs="+", default=list(PLACEMENTS), choices=PLACEMENTS)
     parser.add_argument("--load-processes", type=int, nargs="+", default=[1, 4])
     parser.add_argument("--minibatch", type=int, default=PRODUCTION_PPO["minibatch_size"])
