@@ -12,7 +12,7 @@ import { Drawer } from "../src/draw.ts";
 import { Proposal } from "../src/proposal.ts";
 import { roleSetsSource } from "../src/role-set-proposal.ts";
 import { type Pilot, runPilot } from "../src/pilot.ts";
-import { ASSIGNMENT_KEY, drawerFor, engine, FORMAT, format, KEY, light, small, table, VOCABULARY_FILE, vocabulary, MC_CONFIG_DIR, MC_HISTORY_SKIP } from "./support.ts";
+import { ASSIGNMENT_KEY, drawerFor, engine, FORMAT, format, KEY, light, small, table, VOCABULARY_FILE, vocabulary, syntheticUsageTable } from "./support.ts";
 
 const scratch = mkdtempSync(join(tmpdir(), "command-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -219,28 +219,37 @@ describe("a mixture config with a role_sets component", () => {
   }, 120_000);
 });
 
-describe.skip(`a mixture config with a usage component (${MC_HISTORY_SKIP})`, () => {
+describe("a mixture config with a usage component", () => {
+  const usageTable = syntheticUsageTable();
+  const base = JSON.parse(readFileSync(join(ROOT, "config", "teams", FORMAT, "generator.mixture-r.a2eddd7d.json"), "utf8")) as { proposal: { components: { kind: string; usage_table_hash?: string }[]; gates: Record<string, number> } };
+  const withUsage = (hash: string): unknown => ({
+    ...base,
+    proposal: {
+      ...base.proposal,
+      components: [{ ...(base.proposal.components[0] as object), share_permille: 200 }, { kind: "uniform", share_permille: 300 }, { kind: "usage", share_permille: 500, usage_table_hash: hash, species_root: 2, set_root: 3, floor_permille: 100 }],
+      gates: { ...base.proposal.gates, p1_min_usage_permille: 950 },
+    },
+  });
   const mixture = join(scratch, "mixture-u.json");
-  writeFileSync(mixture, readFileSync(join(MC_CONFIG_DIR, "generator.mixture-u.27c735b6.json"), "utf8"));
-  const tableFile = join(MC_CONFIG_DIR, "usage", "2026-09-1630.27c735b6.json");
+  writeFileSync(mixture, JSON.stringify(withUsage(usageTable.hash)));
+  const tableFile = join(scratch, "usage-synthetic.json");
+  writeFileSync(tableFile, JSON.stringify(usageTable.table));
   const pilot = (out: string, more: string[], config = mixture): ReturnType<typeof cli> => cli(["pilot", "--config", config, "--labels", files.labels, "--format", FORMAT, "--out", out, "--generation-key", KEY, "--draws", "20", "--vocabulary", VOCABULARY_FILE, ...more]);
 
-  it("finds the committed table by the hash the config names, or takes the one --usage-table names", () => {
-    expect(pilot(join(scratch, "u1.json"), []).code).toBe(0);
-    expect(pilot(join(scratch, "u2.json"), ["--usage-table", tableFile]).code).toBe(0);
+  it("takes the table --usage-table names when it is the one the config names", () => {
+    const run = pilot(join(scratch, "u2.json"), ["--usage-table", tableFile]);
+    expect(run.code).toBe(0);
+    expect(JSON.parse(run.out[0] as string)).toMatchObject({ draws: 20 });
   }, 120_000);
 
   it("refuses a table that is not the named one, and a hash no committed table has", () => {
     const other = join(scratch, "usage-other.json");
-    const doctored = { ...JSON.parse(readFileSync(tableFile, "utf8")), number_of_battles: 1 };
-    writeFileSync(other, JSON.stringify(doctored));
+    writeFileSync(other, JSON.stringify({ ...usageTable.table, number_of_battles: 2 }));
     const wrongTable = pilot(join(scratch, "u3.json"), ["--usage-table", other]);
     expect(wrongTable.code).toBe(2);
     expect(wrongTable.err.join()).toMatch(/hash mismatch/);
-    const changed = JSON.parse(readFileSync(mixture, "utf8")) as { proposal: { components: { kind: string; usage_table_hash?: string }[] } };
-    (changed.proposal.components.find((c) => c.kind === "usage") as { usage_table_hash: string }).usage_table_hash = "0".repeat(64);
     const wrong = join(scratch, "mixture-u-wrong.json");
-    writeFileSync(wrong, JSON.stringify(changed));
+    writeFileSync(wrong, JSON.stringify(withUsage("0".repeat(64))));
     const run = pilot(join(scratch, "u4.json"), [], wrong);
     expect(run.code).toBe(2);
     expect(run.err.join()).toMatch(/no usage weight table with the hash/);
