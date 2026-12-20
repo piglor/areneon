@@ -15,7 +15,9 @@ import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
 import { BeliefError } from "../../opponent-model/src/error.ts";
 import { belief } from "../../opponent-model/src/belief.ts";
+import { digest } from "../../opponent-model/src/canonical.ts";
 import { slotEvidence } from "../../opponent-model/src/evidence.ts";
+import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
 import type { Ratio } from "../../opponent-model/src/ratio.ts";
 import type { DisguiseAssignment, Marginal, SlotBelief } from "../../opponent-model/src/types.ts";
 
@@ -44,6 +46,8 @@ const list = <T extends string | null>(m: readonly Marginal<T>[]): [T, string][]
 const roster = new Map(vocabulary.roster.map((r) => [r.id, r]));
 const usable = prior.species.filter((s) => roster.has(s.id) && s.formes.every((f) => roster.has(f.id)));
 const HIDING = ["illusion"];
+/** The block's `source.hash` in these cases: any fixed hash (the real one comes from the run's configuration). */
+const BLOCK_HASH = "c".repeat(64);
 
 interface Evidence {
   base_species: string;
@@ -129,8 +133,10 @@ export function build(): unknown {
     const hides = mons.map((m) => (hiding.length > 0 ? hidesOf(prior.species.find((s) => s.id === m.base_species) as (typeof usable)[number]) : false));
     const mixed = hides.some((h, i) => h && !(evidence[i] as { settled: boolean }).settled) && evidence.some((e) => e.settled);
     const head = { floor, hiding, species: mons.map((m) => ({ base_species: m.base_species, species: m.species })), evidence };
+    const opponent = { roster: publicMons } as unknown as PublicSide;
     try {
-      const result = belief({ prior, vocabulary, config: config as never, opponent: { roster: publicMons } as unknown as PublicSide, flags: [] });
+      const result = belief({ prior, vocabulary, config: config as never, opponent, flags: [] });
+      const block = digest(opponentSheet(result, opponent, BLOCK_HASH, SHEET_K));
       const slotOf = (s: SlotBelief): unknown => {
         // The whole slot as one array (a fixed order), digested: the marginals' exact ratios are long.
         const whole = [s.species, s.settled, show(s.p_brought), s.formes.map((f) => [f.id, f.mega, show(f.p)]), list(s.abilities), list(s.items), list(s.moves), list(s.spreads)];
@@ -139,12 +145,13 @@ export function build(): unknown {
       const only = result.assignments[0] as DisguiseAssignment;
       // A disguise mixture is the belief with more than the identity assignment (or a moved one): the native result lists the assignments.
       if (mixed) {
-        return { ...head, assignments: result.assignments.map((a) => ({ moved: a.moved.map((m) => [m.position, m.slot]), weight: a.weight.toString(), p: show(a.p), normaliser: a.normaliser.toString(), required: [...a.required], slots: a.slots.map(slotOf) })) };
+        return { ...head, block, assignments: result.assignments.map((a) => ({ moved: a.moved.map((m) => [m.position, m.slot]), weight: a.weight.toString(), p: show(a.p), normaliser: a.normaliser.toString(), required: [...a.required], slots: a.slots.map(slotOf) })) };
       }
-      return { ...head, slots: only.slots.map(slotOf) };
+      return { ...head, block, slots: only.slots.map(slotOf) };
     } catch (e) {
       if (!(e instanceof BeliefError)) throw e;
-      return { ...head, error: e.code };
+      const refused = sheetRefusalOf(e) === null ? null : digest(refusedSheet(opponent, sheetRefusalOf(e) as never, BLOCK_HASH));
+      return { ...head, block: refused, error: e.code };
     }
   });
   return { prior: PRIOR_NAME, cases };
