@@ -17,15 +17,13 @@ interface RawSim {
   Pokemon: { prototype: { getUpdatedDetails(this: unknown, level?: number): string } };
 }
 
-const cmp = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
-
 /**
  * The species the engine's details name for a Pokemon of `species`: the engine method run on the fields it reads (the species,
  * level 100 so no level is printed, no gender, no shiny flag). The species is the first comma-separated field.
  */
 function shownName(sim: RawSim, species: RawSpecies): string {
   const details = sim.Pokemon.prototype.getUpdatedDetails.call({ species, level: 100, gender: "", set: {} });
-  return details.split(", ")[0] ?? "";
+  return details.split(", ")[0] as string; // a split always holds a first field
 }
 
 /** The shown-species table of `formatId`'s mod in the pinned engine. */
@@ -35,8 +33,9 @@ export function exportShownSpecies(engine: Engine, formatId: string): ShownSpeci
   if (!format.exists) throw new EngineError(`unknown format ${formatId}`);
   const dex = sim.Dex.mod(format.mod);
   const shown_as: Record<string, string> = {};
-  for (const species of [...dex.species.all()].sort((a, b) => cmp(a.id, b.id))) {
-    if (!species.exists) continue;
+  // Species ids are unique, so the order has no ties. Every species the mod lists is one of it (a listed species that does not exist
+  // is no species the engine prints: the check below refuses it).
+  for (const species of [...dex.species.all()].sort((a, b) => (a.id < b.id ? -1 : 1))) {
     const name = shownName(sim, species);
     const shown = dex.species.get(name);
     // The engine prints a species name: anything else is a change of the method this export reads, so it refuses the engine.
