@@ -382,6 +382,11 @@ class _StepInputs:
         return flat, _Rebuild(signature)
 
 
+def _is_unit(share: float | torch.Tensor) -> bool:
+    """Whether a term's share is the plain 1.0 that multiplies nothing (a graph input never is)."""
+    return isinstance(share, float) and share == 1.0
+
+
 def _targets(step: Step, head: str) -> tuple[tuple[int, int], ...]:
     """A step's unmasked (row, label) targets of an opponent head (none without labels)."""
     return step.opp.of(head) if step.opp is not None else ()
@@ -1271,13 +1276,20 @@ class Learner:
         coefficients = [self._coefficient(weights.entropy_coef)]
         coefficients += [self._coefficient(beta)] if anchored else []
         coefficients += [self._coefficient(imitation_coef)] if imitating else []
+        # A chunk's shares follow its rows, so they are graph inputs too, as the same float32
+        # scalars (a share of exactly 1.0 multiplies nothing, in the eager step and here, so which
+        # shares are 1.0 is part of the signature and the others are inputs).
+        unit = tuple(share == 1.0 for share in shares)
+        coefficients += [
+            self._coefficient(share) for share, one in zip(shares, unit, strict=True) if not one
+        ]
         network = self.networks[role]
         params = [p for p in network.parameters() if p.requires_grad]
         signature = (
             role,
             warm,
             (weights.clip, weights.value_coef),
-            shares,
+            unit,
             self.config.generation.temperature_ppm,
             tuple(p.requires_grad for p in network.parameters()),
             rebuild.signature,
@@ -1291,8 +1303,9 @@ class Learner:
             scaled = replace(weights, entropy_coef=coefs.pop(0))
             beta_t = coefs.pop(0) if anchored else 0.0
             imitation_t = coefs.pop(0) if imitating else 0.0
+            shares_t = tuple(1.0 if one else coefs.pop(0) for one in unit)
             backward, loss, kl = self._terms(
-                role, table, warm, index, None, scaled, shares, rebuilt, beta_t, imitation_t, None
+                role, table, warm, index, None, scaled, shares_t, rebuilt, beta_t, imitation_t, None
             )
             terms = (
                 loss.total,
@@ -1326,7 +1339,7 @@ class Learner:
         index: list[int],
         rows: torch.Tensor | None,
         weights: LossWeights,
-        shares: tuple[float, ...],
+        shares: tuple[float | torch.Tensor, ...],
         inputs: _StepInputs,
         beta: float | torch.Tensor,
         imitation_coef: float | torch.Tensor,
@@ -1338,8 +1351,8 @@ class Learner:
         main_share, label_share, teacher_share, aux_share, uniform_share, *head_shares = shares
         opp_shares = dict(zip(HEADS, head_shares, strict=True))
 
-        def scaled(term: torch.Tensor, share: float) -> torch.Tensor:
-            return term if share == 1.0 else term * share
+        def scaled(term: torch.Tensor, share: float | torch.Tensor) -> torch.Tensor:
+            return term if _is_unit(share) else term * share
 
         tau = self.config.generation.temperature_ppm
         batch = inputs.batch
@@ -1445,7 +1458,7 @@ class Learner:
         return out, self._aux_ce(moves, steps), {}
 
     def _opp_loss(
-        self, opp_ce: Mapping[str, torch.Tensor], shares: Mapping[str, float]
+        self, opp_ce: Mapping[str, torch.Tensor], shares: Mapping[str, float | torch.Tensor]
     ) -> torch.Tensor | float:
         """ADR-010 erratum A14.2: per head, coef * the mean cross-entropy over the minibatch's
         unmasked targets, scaled by the chunk's share of the head's targets (1.0 unchunked)."""
@@ -1454,7 +1467,7 @@ class Learner:
         for head, ce in opp_ce.items():
             assert opp is not None
             term = (opp.coef_micro(head) or 0) / MICRO * ce.mean()
-            total = total + (term if shares[head] == 1.0 else term * shares[head])
+            total = total + (term if _is_unit(shares[head]) else term * shares[head])
         return total
 
     def _accumulate(  # noqa: PLR0913, PLR0917

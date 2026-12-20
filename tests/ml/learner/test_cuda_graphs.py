@@ -423,23 +423,82 @@ def test_a_scheduled_entropy_coefficient_needs_no_new_capture(
     same_state(eager, replayed)
 
 
-def test_a_learner_over_its_signature_limit_runs_the_rest_eagerly(
+def test_a_learner_over_its_signature_limit_drops_the_least_recently_replayed(
     emulated: EagerBackend, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(graphs, "GRAPH_LIMIT", 1)
     config = production_like(2)
-    eager, eager_reports = run(
-        config, tmp_path, cuda_graphs=False, anchors=battle_anchor(), generation=3
-    )
-    replayed, replayed_reports = run(
-        config, tmp_path, cuda_graphs=True, anchors=battle_anchor(), generation=3
-    )
+    kwargs: dict[str, Any] = {"anchors": battle_anchor(), "generation": 3, "updates": 4}
+    eager, eager_reports = run(config, tmp_path, cuda_graphs=False, **kwargs)
+    control, _ = run(config, tmp_path, cuda_graphs=True, **kwargs)
+    assert control.graph_stats is not None
+    distinct = control.graph_stats.captures  # every signature the run meets, none dropped
+    assert distinct >= 2
+    assert control.graph_stats.step_evictions == 0
+    limit = max(1, distinct // 2)
+    monkeypatch.setattr(graphs, "GRAPH_LIMIT", limit)
+    replayed_after_eviction: list[int] = []
+    original = graphs.StepGraphs.run
+
+    def spy(self: graphs.StepGraphs, *args: Any, **kwargs: Any) -> Any:
+        before = (self.stats.replays, self.stats.captures)
+        out = original(self, *args, **kwargs)
+        replayed_only = (self.stats.replays, self.stats.captures) == (before[0] + 1, before[1])
+        if replayed_only and self.stats.step_evictions > 0:
+            replayed_after_eviction.append(self.stats.replays)
+        return out
+
+    monkeypatch.setattr(graphs.StepGraphs, "run", spy)
+    replayed, replayed_reports = run(config, tmp_path, cuda_graphs=True, **kwargs)
     assert replayed_reports == eager_reports
     same_state(eager, replayed)
     stats = replayed.graph_stats
     assert stats is not None
-    assert stats.captures == 1
-    assert stats.eager > 0
+    assert stats.failure is None
+    assert stats.eager == 0  # nothing runs eagerly for want of room
+    assert stats.step_evictions > 0
+    # a signature dropped may come back and is captured again, at most once per drop
+    assert distinct <= stats.captures <= distinct + stats.step_evictions
+    assert replayed_after_eviction  # a recurring signature still replays once others were dropped
+
+
+def test_the_least_recently_replayed_step_is_the_one_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(graphs, "GRAPH_LIMIT", 2)
+    weight = torch.nn.Parameter(torch.ones(3))
+    step_graphs = graphs.StepGraphs(EagerBackend())
+    x = torch.ones(3)
+    for name in ["a", "b", "a", "c", "a", "b"]:
+        step_graphs.run(name, linear_step(weight), [weight], [x])
+    stats = step_graphs.stats
+    # a, b captured; a replayed (so b is the older); c drops b; a replayed; b captured, dropping c
+    # (a capture is followed by its replay: six replays in all)
+    assert (stats.captures, stats.replays, stats.step_evictions, stats.eager) == (4, 6, 2, 0)
+
+
+def linear_step(weight: torch.Tensor) -> Callable[..., tuple[torch.Tensor, ...]]:
+    def step(x: torch.Tensor) -> tuple[torch.Tensor, ...]:
+        return ((weight * x).sum(),)
+
+    return step
+
+
+def test_a_step_with_its_backward_to_come_is_never_dropped(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(graphs, "GRAPH_LIMIT", 1)
+    weight = torch.nn.Parameter(torch.ones(3))
+    step_graphs = graphs.StepGraphs(EagerBackend())
+    x = torch.ones(3)
+    first = step_graphs.run("a", linear_step(weight), [weight], [x])
+    second = step_graphs.run("b", linear_step(weight), [weight], [x])
+    assert step_graphs.stats.step_evictions == 0  # both are in flight: over the limit, kept
+    torch.autograd.backward(first[0])  # a's backward has run
+    del second  # b's node is dropped without its backward
+    step_graphs.run("c", linear_step(weight), [weight], [x])
+    assert step_graphs.stats.step_evictions == 2  # a and b made room for c
+    assert weight.grad is not None
+    assert torch.equal(weight.grad, torch.ones(3))  # a's gradient, from its own graph
 
 
 def test_a_failed_capture_turns_graphs_off_and_the_update_stays_eager(
@@ -523,16 +582,20 @@ def test_a_scoring_signature_is_captured_when_seen_again_and_replays_are_the_cal
     assert backend.warmed == 1
 
 
-def test_scoring_signatures_past_their_limit_run_eagerly(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_scoring_signatures_past_their_limit_drop_the_least_recently_replayed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setattr(graphs, "SCORE_GRAPH_LIMIT", 1)
     step_graphs = graphs.StepGraphs(EagerBackend())
     x = torch.ones(3)
-    for name in ["a", "a", "b", "b", "b"]:
-        step_graphs.score(name, doubled, [x])
+    for name in ["a", "a", "b", "b", "a", "a", "a"]:
+        assert torch.equal(step_graphs.score(name, doubled, [x])[0], x * 2.0)
     stats = step_graphs.stats
-    assert stats.score_captures == 1  # "a"; "b" is seen again, but over the limit
-    assert stats.score_replays == 1
-    assert stats.score_eager == 4
+    # a captured at its second sighting; b's capture drops it; a seen again is a first sighting
+    # (eager), is captured at the next and drops b, then replays (a capture is followed by its
+    # replay)
+    assert (stats.score_captures, stats.score_evictions) == (3, 2)
+    assert (stats.score_replays, stats.score_eager) == (4, 3)
 
 
 def test_the_memory_of_signatures_seen_once_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -570,6 +633,49 @@ def test_an_out_of_memory_scoring_capture_frees_the_pool() -> None:
     assert backend.released == 1
     # "a" was captured before the failure and dropped with the pool: it runs eagerly after it
     assert (stats.score_captures, stats.score_replays, stats.score_eager) == (1, 1, 4)
+
+
+def test_an_exception_chain_that_loops_ends_the_out_of_memory_walk() -> None:
+    one, other = RuntimeError("one"), RuntimeError("other")
+    one.__context__, other.__context__ = other, one
+    assert not graphs.out_of_memory(one)
+    other.__cause__ = torch.cuda.OutOfMemoryError("CUDA out of memory")
+    assert graphs.out_of_memory(one)
+
+
+def test_a_chunks_shares_are_graph_inputs_and_not_part_of_the_signature(
+    emulated: EagerBackend, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = production_like(2)
+    kwargs: dict[str, Any] = {"anchors": battle_anchor(), "generation": 3, "updates": 3}
+    eager, eager_reports = run(config, tmp_path, cuda_graphs=False, **kwargs)
+    pairs: list[tuple[Any, tuple[float, ...]]] = []
+    current: dict[str, tuple[float, ...]] = {}
+    original_terms, original_run = Learner._replayed_terms, graphs.StepGraphs.run
+
+    def spy_terms(self: Learner, *args: Any) -> Any:
+        current["shares"] = args[5]  # role, table, warm, index, weights, shares, ...
+        return original_terms(self, *args)
+
+    def spy_run(self: graphs.StepGraphs, signature: Any, *rest: Any) -> Any:
+        pairs.append((signature, current["shares"]))
+        return original_run(self, signature, *rest)
+
+    monkeypatch.setattr(Learner, "_replayed_terms", spy_terms)
+    monkeypatch.setattr(graphs.StepGraphs, "run", spy_run)
+    replayed, replayed_reports = run(config, tmp_path, cuda_graphs=True, **kwargs)
+    shares_by_signature: dict[Any, set[tuple[float, ...]]] = {}
+    for signature, shares in pairs:
+        shares_by_signature.setdefault(signature, set()).add(shares)
+    assert len({shares for _, shares in pairs}) > 1  # the shares vary between chunks
+    # one signature met with different shares is one capture: they did not make new signatures
+    assert any(len(found) > 1 for found in shares_by_signature.values())
+    stats = replayed.graph_stats
+    assert stats is not None
+    assert stats.captures == len(shares_by_signature)
+    assert stats.eager == 0
+    assert replayed_reports == eager_reports
+    same_state(eager, replayed)
 
 
 # -- the CUDA backend's calls, with torch.cuda faked ---------------------------------------------

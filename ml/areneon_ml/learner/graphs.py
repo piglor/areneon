@@ -27,14 +27,19 @@ anything else replays.
 The first capture that fails (an operation the capture cannot hold) stops the learner capturing:
 that step, and every later one of a signature not captured before, runs eagerly. A capture that
 runs out of device memory also drops every captured graph and frees the pool, so every later step
-runs eagerly and gets that memory back. A learner
-holds at most ``GRAPH_LIMIT`` step signatures and ``SCORE_GRAPH_LIMIT`` scoring ones; a step or
-pass of a new signature past its limit runs eagerly.
+runs eagerly and gets that memory back.
+
+A learner holds at most ``GRAPH_LIMIT`` step signatures and ``SCORE_GRAPH_LIMIT`` scoring ones, in
+least-recently-replayed order: capturing one past the limit drops the signature replayed longest
+ago (a signature seen again later is captured again). A step whose backward has not run yet is never
+dropped. The widths of a micro-batch follow its rows, so most signatures of a long run never come
+back, and this keeps the room for the ones that do.
 """
 
 from __future__ import annotations
 
 import gc
+from collections import OrderedDict
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol, TypeVar
@@ -122,9 +127,11 @@ def out_of_memory(error: BaseException) -> bool:
     """Whether ``error`` is, or was raised while handling, a device out-of-memory error (the end of
     a CUDA capture raises an error of its own after an out-of-memory error inside it)."""
     found: BaseException | None = error
-    while found is not None:
+    seen: set[int] = set()
+    while found is not None and id(found) not in seen:
         if isinstance(found, torch.cuda.OutOfMemoryError):
             return True
+        seen.add(id(found))
         found = found.__cause__ or found.__context__
     return False
 
@@ -134,7 +141,8 @@ class GraphStats:
     """What the graphs did: signatures captured, steps replayed, steps run eagerly, the same three
     for the scoring passes' chunks (``score_*``), and the exception type of the capture that turned
     them off (``None`` while they are on; ``OutOfMemoryError`` when the device ran out of memory
-    during a capture, whatever error the capture's end raised after it)."""
+    during a capture, whatever error the capture's end raised after it), and how many step and
+    scoring signatures were dropped to make room (``step_evictions``, ``score_evictions``)."""
 
     captures: int = 0
     replays: int = 0
@@ -143,6 +151,8 @@ class GraphStats:
     score_captures: int = 0
     score_replays: int = 0
     score_eager: int = 0
+    step_evictions: int = 0
+    score_evictions: int = 0
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -157,6 +167,7 @@ class _Captured:
     outputs: tuple[torch.Tensor, ...]
     grad_output: torch.Tensor
     grads: tuple[torch.Tensor | None, ...] = field(default=())
+    pending: int = 0  # replays whose backward has not run (and whose node is still alive)
 
 
 @dataclass
@@ -164,6 +175,24 @@ class _Scored:
     graph: Graph
     inputs: tuple[torch.Tensor, ...]
     outputs: tuple[torch.Tensor, ...]
+    pending: int = 0  # never replayed in flight; keeps the cache's entries alike
+
+
+class _Flight:
+    """One replay between its forward and its backward: counts the step as in use, until the
+    backward has run or the autograd node is dropped without running it."""
+
+    def __init__(self, step: _Captured) -> None:
+        self._step: _Captured | None = step
+        step.pending += 1
+
+    def land(self) -> None:
+        if self._step is not None:
+            self._step.pending -= 1
+            self._step = None
+
+    def __del__(self) -> None:
+        self.land()
 
 
 class _Replay(torch.autograd.Function):
@@ -174,6 +203,7 @@ class _Replay(torch.autograd.Function):
         del params  # inputs only so the node reaches each parameter's gradient
         step.forward.replay()
         ctx.step = step
+        ctx.flight = _Flight(step)
         outputs = tuple(o.detach() for o in step.outputs)
         ctx.mark_non_differentiable(*outputs[1:])
         return outputs
@@ -182,6 +212,7 @@ class _Replay(torch.autograd.Function):
     @torch.autograd.function.once_differentiable
     def backward(ctx: Any, *grads: torch.Tensor) -> tuple[torch.Tensor | None, ...]:
         step: _Captured = ctx.step
+        ctx.flight.land()
         step.grad_output.copy_(grads[0])
         step.backward.replay()
         # A copy, not the static buffer: the next replay rewrites that buffer, and a parameter's
@@ -192,13 +223,26 @@ class _Replay(torch.autograd.Function):
 Step = Callable[..., tuple[torch.Tensor, ...]]
 
 
+def _evict(cache: OrderedDict[Hashable, Any], limit: int) -> int:
+    """Drop the least recently used entries over ``limit`` (never the newest, never one with a
+    replay in flight); the number dropped. A dropped signature seen again is captured again."""
+    dropped = 0
+    for key in list(cache)[:-1]:
+        if len(cache) <= limit:
+            break
+        if cache[key].pending == 0:
+            del cache[key]
+            dropped += 1
+    return dropped
+
+
 class StepGraphs:
     """The captured steps and scoring passes of one learner, by signature."""
 
     def __init__(self, backend: GraphBackend) -> None:
         self._backend = backend
-        self._steps: dict[Hashable, _Captured] = {}
-        self._scores: dict[Hashable, _Scored] = {}
+        self._steps: OrderedDict[Hashable, _Captured] = OrderedDict()
+        self._scores: OrderedDict[Hashable, _Scored] = OrderedDict()
         self._sighted: set[Hashable] = set()
         self.stats = GraphStats()
 
@@ -218,11 +262,13 @@ class StepGraphs:
                 else:
                     self._scores[signature] = scored
                     self.stats.score_captures += 1
+                    self.stats.score_evictions += _evict(self._scores, SCORE_GRAPH_LIMIT)
                 if self.stats.failure == "OutOfMemoryError":
                     self._release()
             if scored is None:
                 self.stats.score_eager += 1
                 return body(*inputs)
+            self._scores.move_to_end(signature)
             for static, value in zip(scored.inputs, inputs, strict=True):
                 static.copy_(value)
             scored.graph.replay()
@@ -230,8 +276,8 @@ class StepGraphs:
             return tuple(o.clone() for o in scored.outputs)
 
     def _may_capture_score(self, signature: Hashable) -> bool:
-        """Whether to capture ``signature`` now: graphs on, room left, and seen once before."""
-        if self.stats.failure is not None or len(self._scores) >= SCORE_GRAPH_LIMIT:
+        """Whether to capture ``signature`` now: graphs on and seen once before."""
+        if self.stats.failure is not None:
             return False
         if signature in self._sighted:
             self._sighted.discard(signature)
@@ -267,7 +313,7 @@ class StepGraphs:
         ``params`` (the parameters that take a gradient) and whose others carry no gradient;
         replayed from the capture of ``signature``, captured now, or run eagerly."""
         captured = self._steps.get(signature)
-        if captured is None and self.stats.failure is None and len(self._steps) < GRAPH_LIMIT:
+        if captured is None and self.stats.failure is None:
             try:
                 captured = self._capture(step, tuple(params), inputs)
             except RuntimeError as error:
@@ -275,11 +321,13 @@ class StepGraphs:
             else:
                 self._steps[signature] = captured
                 self.stats.captures += 1
+                self.stats.step_evictions += _evict(self._steps, GRAPH_LIMIT)
             if self.stats.failure == "OutOfMemoryError":
                 self._release()
         if captured is None:
             self.stats.eager += 1
             return step(*inputs)
+        self._steps.move_to_end(signature)
         for static, value in zip(captured.inputs, inputs, strict=True):
             static.copy_(value)
         self.stats.replays += 1
