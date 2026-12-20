@@ -1086,7 +1086,7 @@
   ],
   "crate_trees": {
     "areneon-observe": "00948b123a0f597d8268003cc6faa8bb39ac3152",
-    "areneon-observe-core": "2d1dc509abaaba2c579442ab990fd90e0fcf7299"
+    "areneon-observe-core": "42acd252dd3a65f49a26b705e30bf02b272c3e46"
   },
   "encoder_versions": {
     "harness-default": "enc1:1a4b3016fbc502aba3b4e2528ad9168f6e98110750dcddb657aac8e5501b6cb6"
@@ -1101,7 +1101,7 @@
     "rust-toolchain.toml": "ab4fa0aa7162bcd556f8a67caaef6fffeae13e8b82aa384c4493a0d0ec01d360"
   },
   "format": "gen9championsvgc2026regmd",
-  "ninjask_commit": "5ef5063962d3dc8f37f49fee1ea1226cb1cc7e19",
+  "ninjask_commit": "44618a3a21ed46dcc7521776bbd85cf89bc3012e",
   "schema_version": 1,
   "showdown_pin": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16"
 }
