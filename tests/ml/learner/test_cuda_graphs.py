@@ -493,10 +493,11 @@ def test_a_step_with_its_backward_to_come_is_never_dropped(
     first = step_graphs.run("a", linear_step(weight), [weight], [x])
     second = step_graphs.run("b", linear_step(weight), [weight], [x])
     assert step_graphs.stats.step_evictions == 0  # both are in flight: over the limit, kept
-    first[0].backward()  # a's backward has run
+    torch.autograd.backward(first[0])  # a's backward has run
     del second  # b's node is dropped without its backward
     step_graphs.run("c", linear_step(weight), [weight], [x])
     assert step_graphs.stats.step_evictions == 2  # a and b made room for c
+    assert weight.grad is not None
     assert torch.equal(weight.grad, torch.ones(3))  # a's gradient, from its own graph
 
 
