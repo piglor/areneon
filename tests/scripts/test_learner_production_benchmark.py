@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_ml.learner import graphs
 from areneon_ml.learner.trainer import Learner, TrainReport, configure_learner
 from areneon_ml.model.batch import collate
 from areneon_ml.model.network import ROLES, PolicyNetwork
@@ -18,6 +19,7 @@ from scripts import learner_benchmark as base
 from scripts import learner_benchmark_matrix as matrix
 from scripts import learner_production_benchmark as lp
 from tests.ml.learner.support import networks as support_networks
+from tests.ml.learner.test_cuda_graphs import EagerBackend
 from tests.ml.model.support import RANDOM
 
 CPU = torch.device("cpu")
@@ -393,6 +395,11 @@ def test_a_variant_is_parsed_and_a_bad_one_refused() -> None:
             lp.parse_variant(bad)
 
 
+def test_a_variant_may_ask_for_cuda_graphs() -> None:
+    assert lp.parse_variant("256+graphs") == lp.Variant(256, None, cuda_graphs=True)
+    assert not lp.parse_variant("256").cuda_graphs
+
+
 def equivalent(inputs: lp.Inputs, first: str, second: str) -> dict[str, Any]:
     return lp.equivalence(
         inputs=inputs,
@@ -411,6 +418,7 @@ def test_the_same_variant_twice_is_zero_apart_and_the_update_moves_the_policy(
 ) -> None:
     found = equivalent(inputs, "64", "64")
     json.dumps(found)
+    assert found["bit_identical"] is True
     assert found["parameters"]["relative_max"] == 0.0
     assert found["parameters"]["max_abs_element"] == 0.0
     assert found["policy_between_variants"] == {
@@ -429,6 +437,7 @@ def test_another_micro_batch_is_close_and_far_closer_than_the_update_moved(
     inputs: lp.Inputs,
 ) -> None:
     found = equivalent(inputs, "64", "256:1024")
+    assert found["bit_identical"] is False
     moved = found["policy_start_to_end"]["first"]["kl_mean"]
     assert found["policy_between_variants"]["kl_mean"] <= moved
     assert found["parameters"]["relative_max"] < 1e-2
@@ -617,6 +626,45 @@ def test_the_matrix_budget_skips_the_tail_and_unsupported_or_full_equivalences_a
         cases=[], equivalences=[("64", "256")], work_dir=tmp_path, **MATRIX_ARGS
     )  # fmt: skip
     assert full["equivalence"] == [{"pair": "64,256", "status": "out_of_memory"}]
+
+
+def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cases = [
+        matrix.Case(8, 1, True, "fp32"),
+        matrix.Case(8, 1, True, "fp32", True),
+        matrix.Case(16, 1, True, "fp32", False, 16),
+    ]
+    # on a CPU the graphs flag is refused: the case is an error result, not a crash
+    refused = lp.run_matrix(cases=cases[1:2], equivalences=[], work_dir=tmp_path, **MATRIX_ARGS)
+    (row,) = refused["results"]
+    assert row["status"] == "error"
+    assert row["error_type"] == "LearnerError"
+    assert row["cuda_graphs"] is True
+    assert row["minibatch_size"] == 256
+    # with the capture emulated the graphs case runs and says what the graphs did
+    monkeypatch.setattr(graphs, "backend_for", lambda device: EagerBackend())
+    record = lp.run_matrix(
+        cases=cases, equivalences=[("8", "8+graphs")], work_dir=tmp_path, **MATRIX_ARGS
+    )
+    plain, graphed, larger = record["results"]
+    assert [r["status"] for r in record["results"]] == ["ok", "ok", "ok"]
+    assert plain["cuda_graphs"] is False
+    assert plain["graph_stats"] is None
+    assert graphed["cuda_graphs"] is True
+    assert graphed["graph_stats"]["captures"] > 0
+    assert graphed["graph_stats"]["failure"] is None
+    assert graphed["optimiser_steps_per_iteration"] == plain["optimiser_steps_per_iteration"]
+    assert larger["minibatch_size"] == 16
+    assert plain["minibatch_size"] == 256
+    (pair,) = record["equivalence"]
+    assert pair["status"] == "ok"
+    assert pair["bit_identical"] is True
+    assert pair["variants"][1]["cuda_graphs"] is True
+    summary = matrix.summarise(record)
+    assert summary["cases"][2]["minibatch_size"] == 16
+    assert summary["equivalence"][0]["bit_identical"] is True
 
 
 def test_the_matrix_refuses_a_private_directory(tmp_path: Path) -> None:

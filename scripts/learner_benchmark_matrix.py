@@ -22,7 +22,16 @@ ROOT = Path(__file__).resolve().parents[1]
 SUMMARY_FORMAT = 1
 MICRO_BATCHES = (64, 128, 256, 512)
 PRECISIONS = ("fp32", "tf32", "bf16")
-PROFILES = ("quick", "standard", "full")
+#: The sweeps of every setting, each a superset of the one before.
+SWEEP_PROFILES = ("quick", "standard", "full")
+#: ``graphs``: CUDA graphs off and on at the production setting, and the larger minibatches.
+PROFILES = (*SWEEP_PROFILES, "graphs")
+#: The production micro-batch (the whole minibatch of 256 in one chunk), the ``graphs`` baseline.
+PRODUCTION_MICRO_BATCH = 256
+#: Speed-only minibatch overrides of the ``graphs`` profile, each run as one micro-batch. A
+#: minibatch changes the learning dynamics (fewer optimiser steps per update), so these rows
+#: measure speed, never quality, and have no equivalence pair.
+GRAPH_MINIBATCHES = (512, 1024)
 #: The learner as a lineage run takes it today, so every speed-up is read against it.
 BASELINE_MICRO_BATCH = 64
 GIB = 1 << 30
@@ -36,11 +45,18 @@ class Case:
     load_processes: int
     teacher_cache: bool
     precision: str
+    #: The learner's CUDA graph replay of the micro-batch step (``cuda_graphs``).
+    cuda_graphs: bool = False
+    #: A benchmark-only ``ppo.minibatch_size``; ``None`` keeps the production one.
+    minibatch: int | None = None
 
     @property
     def name(self) -> str:
         cache = "cache" if self.teacher_cache else "nocache"
-        return f"mb{self.micro_batch}-lp{self.load_processes}-{cache}-{self.precision}"
+        name = f"mb{self.micro_batch}-lp{self.load_processes}-{cache}-{self.precision}"
+        if self.minibatch is not None:
+            name += f"-minibatch{self.minibatch}"
+        return name + ("-graphs" if self.cuda_graphs else "")
 
 
 def _checked_loaders(loaders: Sequence[int]) -> tuple[int, ...]:
@@ -57,11 +73,22 @@ def build_cases(profile: str, loaders: Sequence[int]) -> list[Case]:
     micro-batches and the other worker counts at the baseline micro-batch.
     ``full``: every micro-batch by workers by cache in fp32, and both precisions at every
     micro-batch.
+    ``graphs``: the production setting (micro-batch 256, cache, fp32) with CUDA graphs off (the
+    baseline) and on, then each of ``GRAPH_MINIBATCHES`` as one micro-batch, graphs off and on.
     """
     if profile not in PROFILES:
         raise ValueError(f"the profile is one of {PROFILES}, not {profile!r}")
     workers = _checked_loaders(loaders)
     top = max(workers)
+    if profile == "graphs":
+        return [
+            Case(size, top, True, "fp32", graphed, minibatch)
+            for size, minibatch in [
+                (PRODUCTION_MICRO_BATCH, None),
+                *((size, size) for size in GRAPH_MINIBATCHES),
+            ]
+            for graphed in (False, True)
+        ]
     low = BASELINE_MICRO_BATCH
     cases = [Case(low, top, False, "fp32")]
     if profile == "quick":
@@ -84,9 +111,14 @@ def build_cases(profile: str, loaders: Sequence[int]) -> list[Case]:
 
 def equivalence_pairs(profile: str) -> list[tuple[str, str]]:
     """Variant pairs (``MICRO`` or ``MICRO@PRECISION``) whose one update is compared: the batch
-    sizes against the baseline and each precision against fp32."""
+    sizes against the baseline and each precision against fp32. ``graphs``: the eager production
+    update against itself (whether the device repeats an update to the bit at all), then against
+    the CUDA graph replay (``+graphs``)."""
     if profile not in PROFILES:
         raise ValueError(f"the profile is one of {PROFILES}, not {profile!r}")
+    if profile == "graphs":
+        size = str(PRODUCTION_MICRO_BATCH)
+        return [(size, size), (size, f"{size}+graphs")]
     if profile == "quick":
         return [("64", "256"), ("64", "64@bf16")]
     return [("64", "256"), ("64", "512"), ("64", "64@bf16"), ("64", "64@tf32")]
@@ -101,6 +133,10 @@ def _row(entry: dict[str, Any]) -> dict[str, Any]:
         "load_processes": entry.get("load_processes"),
         "teacher_cache": entry.get("teacher_cache"),
         "precision": entry.get("precision"),
+        "cuda_graphs": entry.get("cuda_graphs"),
+        "graph_stats": entry.get("graph_stats"),
+        "minibatch_size": entry.get("minibatch_size"),
+        "optimiser_steps_per_iteration": entry.get("optimiser_steps_per_iteration"),
         "median_seconds": entry.get("median_seconds"),
         "decisions_per_second": entry.get("samples_per_second"),
         "peak_memory_gib": None if peak is None else peak / GIB,
@@ -116,6 +152,8 @@ def _equivalence_row(entry: dict[str, Any]) -> dict[str, Any]:
         "pair": entry["pair"],
         "status": "ok",
         "probe_decisions": entry["probe_decisions"],
+        "bit_identical": entry.get("bit_identical"),
+        "parameter_max_abs_element": entry["parameters"].get("max_abs_element"),
         "parameter_relative_max": entry["parameters"]["relative_max"],
         "policy_kl_mean": entry["policy_between_variants"]["kl_mean"],
         "policy_kl_max": entry["policy_between_variants"]["kl_max"],

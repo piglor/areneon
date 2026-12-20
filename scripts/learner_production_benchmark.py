@@ -285,6 +285,7 @@ def build_learner(  # noqa: PLR0913, PLR0917
     score_batch: int | None = None,
     prefetch: bool = False,
     fused_adam: bool = False,
+    cuda_graphs: bool = False,
 ) -> Learner:
     """A seeded learner as the loop builds one: both networks, the frozen anchor of the warm-started
     Battle network, the micro-batch and the resident budget, at the lineage run's update index."""
@@ -303,6 +304,7 @@ def build_learner(  # noqa: PLR0913, PLR0917
         score_batch,
         prefetch=prefetch,
         fused_adam=fused_adam,
+        cuda_graphs=cuda_graphs,
     )
     learner.generation = PRODUCTION_GENERATION
     return learner
@@ -529,9 +531,12 @@ def measure(  # noqa: PLR0913
     teacher_cache: bool = True,
     prefetch: bool = False,
     fused_adam: bool = False,
+    cuda_graphs: bool = False,
 ) -> dict[str, Any]:
     """One configuration on a fresh seeded learner: timed, then profiled; an out-of-memory
-    on the device is a result, and so is a precision the device cannot run."""
+    on the device is a result, and so is a precision the device cannot run. With
+    ``cuda_graphs`` the entry carries what the graphs did (captures, replays, eager steps and
+    the type of a failed capture)."""
     if precision not in PRECISIONS:
         raise BenchmarkError(f"the precision is one of {PRECISIONS}, not {precision!r}")
     if placement_name not in PLACEMENTS:
@@ -547,6 +552,8 @@ def measure(  # noqa: PLR0913
         "score_batch": score_batch,
         "prefetch": prefetch,
         "fused_adam": fused_adam,
+        "cuda_graphs": cuda_graphs,
+        "graph_stats": None,
         "epochs": epochs,
         "placement": placement_name,
         "load_processes": load_processes,
@@ -570,6 +577,7 @@ def measure(  # noqa: PLR0913
             score_batch,
             prefetch,
             fused_adam,
+            cuda_graphs,
         )
         teacher_set.processes = load_processes
 
@@ -598,6 +606,8 @@ def measure(  # noqa: PLR0913
         ]
         if profiles:
             entry |= median_split(profiles)
+        stats = learner.graph_stats
+        entry["graph_stats"] = None if stats is None else stats.as_dict()
     except torch.cuda.OutOfMemoryError:
         entry["status"] = "out_of_memory"
     finally:
@@ -633,15 +643,17 @@ class Variant:
     prefetch: bool = False
     #: ``+fused``: the fused Adam kernel (rounds differently from the default).
     fused_adam: bool = False
+    #: ``+graphs``: the CUDA graph replay of the micro-batch step (bit-identical, CUDA only).
+    cuda_graphs: bool = False
 
 
 def parse_variant(text: str) -> Variant:
     """``64``, ``64:1024`` (micro-batch, then scoring batch) or ``none`` for the unset value, each
     optionally followed by ``@fp32``, ``@tf32`` or ``@bf16`` (default ``fp32``), then by
-    ``+prefetch`` and/or ``+fused`` (``64@bf16+prefetch+fused``)."""
+    ``+prefetch``, ``+fused`` and/or ``+graphs`` (``64@bf16+prefetch+fused``)."""
     head, *flags = text.split("+")
-    if not set(flags) <= {"prefetch", "fused"}:
-        raise BenchmarkError(f"a variant's options are +prefetch and +fused, not {flags}")
+    if not set(flags) <= {"prefetch", "fused", "graphs"}:
+        raise BenchmarkError(f"a variant's options are +prefetch, +fused and +graphs, not {flags}")
     body, *tail = head.split("@")
     if len(tail) > 1 or (tail and tail[0] not in PRECISIONS):
         raise BenchmarkError(f"a variant ends in @{'|@'.join(PRECISIONS)} or nothing, not {text!r}")
@@ -659,6 +671,7 @@ def parse_variant(text: str) -> Variant:
         tail[0] if tail else "fp32",
         "prefetch" in flags,
         "fused" in flags,
+        "graphs" in flags,
     )
 
 
@@ -780,6 +793,7 @@ def equivalence(  # noqa: PLR0913
             variant.score_batch,
             variant.prefetch,
             variant.fused_adam,
+            variant.cuda_graphs,
         )
         start_params = _floats(learner)
         start_rows, start_values = probe_outputs(learner, held_out)
@@ -794,6 +808,7 @@ def equivalence(  # noqa: PLR0913
         "result_format": RESULT_FORMAT,
         "variants": [dataclasses.asdict(first), dataclasses.asdict(second)],
         "probe_decisions": len(held_out),
+        "bit_identical": pa.keys() == pb.keys() and all(torch.equal(pa[k], pb[k]) for k in pa),
         "parameters": parameter_distance(pa, pb, p0),
         "policy_between_variants": policy_distance(ra, rb),
         "value_mse_between_variants": float(((va - vb) ** 2).mean()),
@@ -951,6 +966,8 @@ def run_matrix(  # noqa: PLR0913
                     "load_processes": case.load_processes,
                     "teacher_cache": case.teacher_cache,
                     "precision": case.precision,
+                    "cuda_graphs": case.cuda_graphs,
+                    "minibatch_size": case.minibatch or minibatch,
                     "status": "skipped_time_budget",
                 }
             else:
@@ -958,7 +975,7 @@ def run_matrix(  # noqa: PLR0913
                     measure,
                     inputs=inputs,
                     model=model,
-                    minibatch=minibatch,
+                    minibatch=case.minibatch or minibatch,
                     epochs=epochs,
                     placement_name=placement,
                     load_processes=case.load_processes,
@@ -971,6 +988,7 @@ def run_matrix(  # noqa: PLR0913
                     clock=clock,
                     precision=case.precision,
                     teacher_cache=case.teacher_cache,
+                    cuda_graphs=case.cuda_graphs,
                 )
             entry["case"] = case.name
             results.append(entry)
@@ -1026,6 +1044,8 @@ def _guarded(function: Callable[..., dict[str, Any]], **arguments: Any) -> dict[
             "load_processes": arguments.get("load_processes"),
             "teacher_cache": arguments.get("teacher_cache"),
             "precision": arguments.get("precision"),
+            "cuda_graphs": arguments.get("cuda_graphs", False),
+            "minibatch_size": arguments.get("minibatch"),
             "status": "error",
             "error_type": type(error).__name__,
         }

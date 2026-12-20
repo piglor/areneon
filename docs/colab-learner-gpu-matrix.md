@@ -16,11 +16,27 @@ and nothing is downloaded but the repo commit and the pinned Python packages.
 | Precision | fp32, TF32, bf16 autocast | **measurement only**: the learner's default does not change |
 
 The first case of every run is the baseline (micro-batch 64, no teacher cache, fp32, the most workers). Every other
-case reports its speed-up over it. The profiles are `quick` (6 cases), `standard` (18) and `full` (32).
+case reports its speed-up over it. The profiles are `quick` (6 cases), `standard` (18) and `full` (32); `graphs` is described below.
 
 It also runs the **equivalence pairs**: one update from identical weights, data and seeds under two settings, and
 how far apart the two updated networks end (64 vs 256, 64 vs 512, fp32 vs bf16, fp32 vs TF32), so the accuracy
 effect of a faster setting is measured, not assumed.
+
+## CUDA graphs and larger minibatches
+
+`PROFILE = "graphs"` (6 cases) measures the learner's CUDA graph replay (`Learner(..., cuda_graphs=True)`, off by
+default) at the production setting: micro-batch 256, teacher cache, fp32, graphs off (the baseline of this profile)
+and on. With graphs on, each micro-batch's forward, loss and backward is captured once per input shape and replayed
+afterwards; no shape is padded, so a replay runs the same kernels on the same shapes as the eager step. Each graphs
+row reports `graph_stats`: `captures` (shapes captured), `replays`, `eager` (steps run eagerly, past the shape
+limit) and `failure` (the error type of a capture that failed; the learner then runs eagerly). Its two equivalence
+pairs are the eager update against itself, which shows whether the GPU repeats an update to the bit at all, and the
+eager update against the replay; `bit_identical: true` on the second means the graphs change no training number.
+
+The same profile times minibatch 512 and 1024, each as one micro-batch, graphs off and on. A minibatch change alters
+the learning dynamics (fewer optimiser steps per update, as `optimiser_steps_per_iteration` and `minibatch_size` in
+each row show), so these rows are speed only, not quality, and have no equivalence pair. The production minibatch
+stays 256.
 
 ## Running it
 
@@ -44,13 +60,16 @@ same text as `learner-gpu-matrix.json`. Paste either back.
 
 - `environment`: GPU name and memory, driver, torch and CUDA versions, CPU count, commit.
 - `baseline`, `best`: the baseline case and the case with the highest decisions per second.
-- `cases`: one row per case, named `mb<micro-batch>-lp<workers>-<cache|nocache>-<precision>`:
+- `cases`: one row per case, named `mb<micro-batch>-lp<workers>-<cache|nocache>-<precision>`, then
+  `-minibatch<N>` for a minibatch override and `-graphs` with CUDA graphs on:
   `status` (`ok`, `out_of_memory`, `unsupported` or `skipped_time_budget`), `decisions_per_second`,
   `median_seconds` (one generation-sized set), `peak_memory_gib`, `speedup_vs_baseline`, and `phase_share` and
   `phase_seconds` (the step breakdown: teacher fetch, frozen scoring, forward and loss, backward, copy,
-  optimiser, other; taken from a separate synchronised run, so read them as shares).
+  optimiser, other; taken from a separate synchronised run, so read them as shares), `minibatch_size`,
+  `optimiser_steps_per_iteration`, `cuda_graphs` and `graph_stats`.
 - `teacher_cache_build_seconds`: the one-time cost of building the cache.
-- `equivalence`: per pair, `policy_kl_mean` and `policy_kl_max` (how far apart the two updated policies are on
+- `equivalence`: per pair, `bit_identical` (every updated parameter equal to the bit),
+  `parameter_max_abs_element`, `policy_kl_mean` and `policy_kl_max` (how far apart the two updated policies are on
   held-out decisions), `top1_agreement`, `parameter_relative_max`, `value_mse`, and `update_moved_policy_kl_mean`
   (how far one update moves the policy, to set the difference against). A difference far below the update's own
   movement, with top-1 agreement near 1, means the setting is equivalent for training.
