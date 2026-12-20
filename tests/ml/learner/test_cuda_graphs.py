@@ -9,29 +9,42 @@ runs in the CUDA-only tests at the end, skipped without a CUDA device.
 
 from __future__ import annotations
 
+import random
 from collections.abc import Callable
-from dataclasses import replace
+from functools import cache
 from pathlib import Path
 from typing import Any
 
 import pytest
 import torch
+from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.learner import graphs
 from areneon_ml.learner.config import RunConfig
+from areneon_ml.learner.data import trajectories
+from areneon_ml.learner.imitation import TeacherSet, open_teacher
 from areneon_ml.learner.trainer import Learner, LearnerError, configure_learner
+from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.network import ROLES, init_network
+from areneon_ml.model.options import sheet_set
 
-from tests.ml.learner.support import edited_config, networks, tiny_config
+from scripts.learner_benchmark import SHEET_OPTIONS, with_sheets
+from tests.ml.learner.support import (
+    POLICY,
+    edited_config,
+    episode_lines,
+    networks,
+    stream_of,
+    tiny_config,
+)
 from tests.ml.learner.test_anchor import anchored, other_anchors
 from tests.ml.learner.test_anchor_threatened import threatening
 from tests.ml.learner.test_aux_moves import aux_config
 from tests.ml.learner.test_aux_opponent import opp_config
-from tests.ml.learner.test_imitation import imitating, teacher_steps, teacher_stream
+from tests.ml.learner.test_imitation import TEACHER_ID, imitating, teacher_steps, teacher_stream
 from tests.ml.learner.test_search_distill import distilled
-from tests.ml.learner.test_sheet import ON as SHEET_ENCODER
 from tests.ml.learner.test_trainer import trajs
 from tests.ml.learner.test_uniform_kl import uniform
-from tests.ml.model.support import TINY_MODEL, game
+from tests.ml.model.support import game
 
 CPU = torch.device("cpu")
 MICRO = 5  # does not divide the minibatch of 16, nor the 55 Battle steps: a last partial chunk
@@ -42,12 +55,33 @@ def deterministic() -> None:
     torch.use_deterministic_algorithms(True)
 
 
-def production_like(warmup: int | None = None) -> RunConfig:
+@cache
+def sheet_streams() -> tuple[tuple[str, dict[str, Any]], tuple[str, dict[str, Any], str]]:
+    """The default stream and the teacher stream, every example with a synthetic sheet block (the
+    benchmark's ``with_sheets``)."""
+    picker = random.Random(0)  # make_stream's draw
+    episodes = [(0, "p1"), (0, "p2"), (1, "p1")]
+    examples = with_sheets(
+        game(), [e for index, player in episodes for e in episode_lines(index, player, picker)]
+    )
+    work = stream_of(examples)
+    text, manifest = stream_of(examples, TEACHER_ID)
+    return work, (text, manifest, sha256_hex(jcs(manifest)))
+
+
+def sheet_reading(config: RunConfig) -> bool:
+    return sheet_set(config.model.encoder.options) is not None
+
+
+def production_like(warmup: int | None = None, *, sheet: bool = False) -> RunConfig:
     """The shape of the production run: shared trunk, a Battle warm start with its anchor on a
-    linear schedule, teacher imitation and a value warm-up."""
-    digest = teacher_stream()[2]
+    linear schedule, teacher imitation and a value warm-up; with ``sheet`` the network reads the
+    opponent sheet."""
+    digest = sheet_streams()[1][2] if sheet else teacher_stream()[2]
 
     def edit(config: dict[str, Any]) -> None:
+        if sheet:
+            config["model"]["encoder"]["options"] = dict(SHEET_OPTIONS)
         config["warm_start"] = {"battle": "b" * 64}
         config["model"]["options"] = {"shared_trunk": True}
         config["ppo"]["anchor"] = {
@@ -66,8 +100,12 @@ def production_like(warmup: int | None = None) -> RunConfig:
     return edited_config(edit)
 
 
-def battle_anchor() -> dict[str, Any]:
-    return {"battle": other_anchors()["battle"]}
+def battle_anchor(config: RunConfig | None = None) -> dict[str, Any]:
+    """A Battle anchor unlike the learner's network (another seed), of ``config``'s model (the
+    tiny sample's by default)."""
+    if config is None:
+        return {"battle": other_anchors()["battle"]}
+    return {"battle": init_network("battle", game(), config.model, 901)}
 
 
 # -- an emulated capture on a CPU ---------------------------------------------------------------
@@ -146,8 +184,18 @@ def run(  # noqa: PLR0913
         cuda_graphs=cuda_graphs,
     )
     student.generation = generation
-    teacher = teacher_steps(config, tmp_path) if config.ppo.imitation is not None else None
-    reports = [student.train(trajs(config), None, teacher).as_dict() for _ in range(updates)]
+    teacher: TeacherSet | None
+    if sheet_reading(config):
+        encoders = {role: Encoder(game(), config.model.encoder) for role in ROLES}
+        (work_text, work_manifest), (text, manifest, digest) = sheet_streams()
+        work = trajectories(work_text, work_manifest, encoders, POLICY)
+        path = tmp_path / "sheet-teacher.jsonl"
+        path.write_text(text)
+        teacher = open_teacher(path, manifest, digest, encoders)
+    else:
+        work = trajs(config)
+        teacher = teacher_steps(config, tmp_path) if config.ppo.imitation is not None else None
+    reports = [student.train(work, None, teacher).as_dict() for _ in range(updates)]
     return student, reports
 
 
@@ -207,13 +255,6 @@ def test_a_term_with_host_reads_is_refused(make: Callable[[], RunConfig], block:
         Learner(config, networks(config), CPU, anchors, micro_batch=MICRO, cuda_graphs=True)
 
 
-def test_an_opponent_sheet_network_is_refused() -> None:
-    model = replace(TINY_MODEL, encoder=SHEET_ENCODER)
-    sheet = {role: init_network(role, game(), model, seed=1) for role in ROLES}
-    with pytest.raises(LearnerError, match="cuda_graphs cannot capture the opponent_sheet"):
-        Learner(tiny_config(), sheet, CPU, micro_batch=MICRO, cuda_graphs=True)
-
-
 # -- the emulated replay equals the eager step to the bit --------------------------------------
 
 
@@ -221,16 +262,23 @@ def test_an_opponent_sheet_network_is_refused() -> None:
     ("name", "make", "anchors", "generation"),
     [
         ("plain", tiny_config, None, 0),
-        ("anchor", anchored, other_anchors, 0),
+        ("anchor", anchored, lambda _config: other_anchors(), 0),
         ("imitation", lambda: imitating(coef=1_000_000, share=1_000_000), None, 0),
         ("production, policy updates", lambda: production_like(2), battle_anchor, 3),
         ("production, value warm-up", lambda: production_like(2), battle_anchor, 0),
+        (
+            "production with the opponent sheet",
+            lambda: production_like(2, sheet=True),
+            battle_anchor,
+            3,
+        ),
+        ("opponent sheet, value warm-up", lambda: production_like(2, sheet=True), battle_anchor, 0),
     ],
 )
 def test_the_replayed_update_is_the_eager_update_to_the_bit(  # noqa: PLR0913, PLR0917
     name: str,
     make: Callable[[], RunConfig],
-    anchors: Callable[[], dict[str, Any]] | None,
+    anchors: Callable[[RunConfig], dict[str, Any]] | None,
     generation: int,
     emulated: EagerBackend,
     tmp_path: Path,
@@ -240,14 +288,14 @@ def test_the_replayed_update_is_the_eager_update_to_the_bit(  # noqa: PLR0913, P
         config,
         tmp_path,
         cuda_graphs=False,
-        anchors=None if anchors is None else anchors(),
+        anchors=None if anchors is None else anchors(config),
         generation=generation,
     )
     replayed, replayed_reports = run(
         config,
         tmp_path,
         cuda_graphs=True,
-        anchors=None if anchors is None else anchors(),
+        anchors=None if anchors is None else anchors(config),
         generation=generation,
     )
     assert replayed_reports == eager_reports, name
@@ -394,12 +442,13 @@ needs_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a C
 
 
 @needs_cuda
+@pytest.mark.parametrize("sheet", [False, True])
 @pytest.mark.parametrize("micro", [MICRO, 16])
 @pytest.mark.parametrize("generation", [0, 3])
 def test_a_cuda_replay_is_the_eager_cuda_update_to_the_bit(
-    micro: int, generation: int, tmp_path: Path
+    sheet: bool, micro: int, generation: int, tmp_path: Path
 ) -> None:
-    config = production_like(2)
+    config = production_like(2, sheet=sheet)
     device = configure_learner(
         type("Placement", (), {"device": "cuda", "threads": torch.get_num_threads()})()
     )
@@ -408,7 +457,7 @@ def test_a_cuda_replay_is_the_eager_cuda_update_to_the_bit(
             config,
             tmp_path,
             cuda_graphs=graphed,
-            anchors=battle_anchor(),
+            anchors=battle_anchor(config),
             generation=generation,
             device=device,
             micro=micro,

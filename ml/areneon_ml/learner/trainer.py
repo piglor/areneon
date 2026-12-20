@@ -411,15 +411,9 @@ def _at_least_one(value: int | None, message: str) -> None:
 
 
 def _graph_backend(
-    config: RunConfig,
-    networks: Mapping[str, PolicyNetwork],
-    micro_batch: int | None,
-    device: torch.device,
+    config: RunConfig, micro_batch: int | None, device: torch.device
 ) -> graphs.GraphBackend:
     """The graph backend of a ``cuda_graphs`` learner, or the reason it cannot have one."""
-    if any(network.sheet_fields for network in networks.values()):
-        # its column picks read a device index back to the host inside the forward
-        raise LearnerError("cuda_graphs cannot capture the opponent_sheet encoder")
     ppo = config.ppo
     blocks = {
         "ppo.aux_moves": ppo.aux_moves,
@@ -493,7 +487,7 @@ class Learner:
         self._graphs: graphs.StepGraphs | None = None
         self._coefficients: dict[float, torch.Tensor] = {}
         if cuda_graphs:
-            self._graphs = graphs.StepGraphs(_graph_backend(config, networks, micro_batch, device))
+            self._graphs = graphs.StepGraphs(_graph_backend(config, micro_batch, device))
         if set(networks) != set(ROLES):
             raise LearnerError(f"one network per role is needed: {sorted(ROLES)}")
         if (anchors is None) != (config.ppo.anchor is None):
