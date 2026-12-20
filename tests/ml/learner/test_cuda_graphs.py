@@ -111,19 +111,39 @@ def battle_anchor(config: RunConfig | None = None) -> dict[str, Any]:
 # -- an emulated capture on a CPU ---------------------------------------------------------------
 
 
+def capture_end_after_oom() -> RuntimeError:
+    """What the end of a CUDA capture raises after an out-of-memory error inside it: another
+    error, whose context is the out-of-memory one."""
+    try:
+        try:
+            raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+        except torch.cuda.OutOfMemoryError:
+            raise RuntimeError("operation failed due to a previous error during capture")  # noqa: B904
+    except RuntimeError as error:
+        return error
+
+
+#: The error a failing capture raises, by kind.
+FAILURES: dict[str, Callable[[], BaseException]] = {
+    "capture": lambda: RuntimeError("operation not permitted when stream is capturing"),
+    "oom": lambda: torch.cuda.OutOfMemoryError("CUDA out of memory"),
+    "oom at capture end": capture_end_after_oom,
+}
+
+
 class EagerGraph:
     """A graph whose replay re-runs the captured body and writes the results into the tensors the
     capture returned: what a CUDA replay does to its static outputs."""
 
-    def __init__(self, fail: bool) -> None:
+    def __init__(self, fail: str | None) -> None:
         self.fail = fail
         self.body: Callable[[], Any] | None = None
         self.result: Any = None
         self.replays = 0
 
     def capture(self, body: Callable[[], Any]) -> Any:
-        if self.fail:
-            raise RuntimeError("operation not permitted when stream is capturing")
+        if self.fail is not None:
+            raise FAILURES[self.fail]()
         self.body, self.result = body, body()
         return self.result
 
@@ -140,19 +160,26 @@ class EagerGraph:
 
 
 class EagerBackend:
-    def __init__(self, fail: bool = False) -> None:
-        self.fail = fail
+    """Emulated graphs; with ``fail``, the capture of graph number ``fail_at`` (from 0) and of
+    every later one fails with that kind of error."""
+
+    def __init__(self, fail: str | None = None, fail_at: int = 0) -> None:
+        self.fail, self.fail_at = fail, fail_at
         self.graphs: list[EagerGraph] = []
         self.warmed = 0
+        self.released = 0
 
     def warm(self, body: Callable[[], object]) -> None:
         self.warmed += 1
         body()
 
     def graph(self) -> EagerGraph:
-        made = EagerGraph(self.fail)
+        made = EagerGraph(self.fail if len(self.graphs) >= self.fail_at else None)
         self.graphs.append(made)
         return made
+
+    def release(self) -> None:
+        self.released += 1
 
 
 @pytest.fixture
@@ -382,7 +409,7 @@ def test_a_learner_over_its_signature_limit_runs_the_rest_eagerly(
 def test_a_failed_capture_turns_graphs_off_and_the_update_stays_eager(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    backend = EagerBackend(fail=True)
+    backend = EagerBackend(fail="capture")
     monkeypatch.setattr(graphs, "backend_for", lambda device: backend)
     config = production_like(2)
     eager, eager_reports = run(
@@ -400,6 +427,35 @@ def test_a_failed_capture_turns_graphs_off_and_the_update_stays_eager(
     assert stats.replays == 0
     assert len(backend.graphs) == 1  # tried once, then never again
     assert stats.as_dict()["failure"] == "RuntimeError"
+    assert backend.released == 0  # nothing captured, nothing to free
+
+
+@pytest.mark.parametrize("kind", ["oom", "oom at capture end"])
+def test_an_out_of_memory_capture_frees_every_graph_and_the_rest_runs_eagerly(
+    kind: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # two steps captured (four graphs), the third capture runs out of memory
+    backend = EagerBackend(fail=kind, fail_at=4)
+    monkeypatch.setattr(graphs, "backend_for", lambda device: backend)
+    config = production_like(2)
+    eager, eager_reports = run(
+        config, tmp_path, cuda_graphs=False, anchors=battle_anchor(), generation=3
+    )
+    replayed, replayed_reports = run(
+        config, tmp_path, cuda_graphs=True, anchors=battle_anchor(), generation=3
+    )
+    assert replayed_reports == eager_reports
+    same_state(eager, replayed)
+    stats = replayed.graph_stats
+    assert stats is not None
+    assert stats.failure == "OutOfMemoryError"
+    assert stats.captures == 2
+    assert backend.released == 1
+    assert len(backend.graphs) == 5  # never tried again
+    # the two captured steps are dropped with the pool: none of them is replayed after the failure
+    replays_at_failure = stats.replays
+    replayed.train(trajs(config), None, teacher_steps(config, tmp_path))
+    assert stats.replays == replays_at_failure
 
 
 # -- the CUDA backend's calls, with torch.cuda faked ---------------------------------------------
@@ -454,8 +510,11 @@ def test_the_cuda_backend_warms_on_a_side_stream_and_captures_into_one_pool(
         log.append("captured")
         return 7
 
+    monkeypatch.setattr(torch.cuda, "synchronize", lambda device=None: log.append("synchronize"))
+    monkeypatch.setattr(torch.cuda, "empty_cache", lambda: log.append("empty_cache"))
     assert first.capture(body) == 7
     second.replay()
+    backend.release()
     assert made == ["stream"]  # one side stream for every warm-up and capture
     assert log == [
         "side.wait(current)",
@@ -467,6 +526,8 @@ def test_the_cuda_backend_warms_on_a_side_stream_and_captures_into_one_pool(
         "captured",
         "exit(graph:pool:side)",
         "replay",
+        "synchronize",
+        "empty_cache",
     ]
 
 

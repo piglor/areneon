@@ -17,12 +17,14 @@ back to back and its outputs are read before the next step replays anything: a r
 overwrite memory another graph only uses while that graph's own step is running.
 
 The first capture that fails (an operation the capture cannot hold) turns the graphs off for the
-learner; that step and every later one run eagerly. A learner holds at most ``GRAPH_LIMIT``
-signatures; steps of a new signature past it run eagerly.
+learner; that step and every later one run eagerly. A capture that runs out of device memory also
+drops every captured step and frees the pool, so the eager steps get that memory back. A learner
+holds at most ``GRAPH_LIMIT`` signatures; steps of a new signature past it run eagerly.
 """
 
 from __future__ import annotations
 
+import gc
 from collections.abc import Callable, Hashable, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any, Protocol, TypeVar
@@ -52,6 +54,8 @@ class GraphBackend(Protocol):
     def warm(self, body: Callable[[], object]) -> None: ...
 
     def graph(self) -> Graph: ...
+
+    def release(self) -> None: ...
 
 
 class _CudaGraph:
@@ -85,6 +89,12 @@ class _CudaBackend:
     def graph(self) -> Graph:
         return _CudaGraph(self._pool, self._stream)
 
+    def release(self) -> None:
+        """Hand the memory of the dropped graphs back to the device (their pool included)."""
+        gc.collect()  # a failed capture's frames may still hold its graph in a cycle
+        torch.cuda.synchronize(self._device)
+        torch.cuda.empty_cache()
+
 
 def backend_for(device: torch.device) -> GraphBackend:
     """The graph backend of ``device``; ``GraphUnavailable`` off a CUDA device."""
@@ -93,10 +103,23 @@ def backend_for(device: torch.device) -> GraphBackend:
     return _CudaBackend(device)
 
 
+def out_of_memory(error: BaseException) -> bool:
+    """Whether ``error`` is, or was raised while handling, a device out-of-memory error (the end of
+    a CUDA capture raises an error of its own after an out-of-memory error inside it)."""
+    found: BaseException | None = error
+    while found is not None:
+        if isinstance(found, torch.cuda.OutOfMemoryError):
+            return True
+        found = found.__cause__ or found.__context__
+    return False
+
+
 @dataclass
 class GraphStats:
     """What the graphs did: signatures captured, steps replayed, steps run eagerly, and the
-    exception type of the capture that turned them off (``None`` while they are on)."""
+    exception type of the capture that turned them off (``None`` while they are on;
+    ``OutOfMemoryError`` when the device ran out of memory during a capture, whatever error the
+    capture's end raised after it)."""
 
     captures: int = 0
     replays: int = 0
@@ -167,10 +190,14 @@ class StepGraphs:
             try:
                 captured = self._capture(step, tuple(params), inputs)
             except RuntimeError as error:
-                self.stats.failure = type(error).__name__
+                self.stats.failure = (
+                    "OutOfMemoryError" if out_of_memory(error) else type(error).__name__
+                )
             else:
                 self._steps[signature] = captured
                 self.stats.captures += 1
+            if self.stats.failure == "OutOfMemoryError":
+                self._release()
         if captured is None:
             self.stats.eager += 1
             return step(*inputs)
@@ -178,6 +205,12 @@ class StepGraphs:
             static.copy_(value)
         self.stats.replays += 1
         return tuple(_Replay.apply(captured, *captured.params))
+
+    def _release(self) -> None:
+        """Drop every captured step and free the graphs' memory: after an out-of-memory capture
+        the eager steps need the device memory the pool holds."""
+        self._steps.clear()
+        self._backend.release()
 
     def _capture(
         self,
