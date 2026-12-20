@@ -25,8 +25,8 @@ const inputs: PreviewSolveIdentityInputs = {
   hypothetical_battle_format: 1,
 };
 // Vectors computed with Python hashlib over the sorted-key compact JSON (tests/ml/loop/test_preview_solve_identity.py).
-const CONFIG_HASH = "3d5f29345344ae63fc307b53a5648059396d87499dfffd379acc183af244f60d";
-const IDENTITY_HASH = "9dea4fcf7232b8fd89bb0f1cfe63d99890f4839e7d912e7681282d6e5bfec020";
+const CONFIG_HASH = "311de776e1a1df0ec47f880c596a8f763dcac5c5d861bfcb48487bd7bf59952c";
+const IDENTITY_HASH = "5cb11b59b8e60d5cbd25de537e8a1223340811a75ffaebe06ed7db074ee0e12b";
 // The policy-id vectors take a solver identity as an opaque string and keep the one they were computed with.
 const ID_VECTOR_SOLVE = "89ae2b2359f6d1d272b03efc8d7959f9c0a2135d87ae4eefb48270b519caf932";
 const SEARCH_VECTOR = "edd348bdf8b9f5069ada74afae22d3ba99e1b349e2748b245de73384c9d666b9";

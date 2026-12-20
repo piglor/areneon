@@ -5,7 +5,7 @@
 // (the stream `sampleWorlds` gives world `index`). There is one sampler, in the model; this file adds none.
 //
 // Two prior arms through the same `sample`. Primary: the committed `generator-matched` prior, for opponents the
-// `uniform-v1` generator drew (labelled as an upper bound for this evaluation). Secondary: the committed
+// `mixture-r-v1` generator drew (labelled as an upper bound for this evaluation). Secondary: the committed
 // `role-sets` prior, whose fill is the primary prior (checked by hash) and whose table is the golden role-set
 // table (checked by hash). A prior of another format is refused by `readUsagePrior` against the vocabulary
 // (review finding N10: never the M-C prior silently after a pin bump); a prior not derived from the committed generator config
@@ -18,6 +18,7 @@ import { belief, beliefIdentityHash, createSampler, type SetLegality, shownSpeci
 import { shownSpecies } from "../../public-state/src/index.ts";
 import {
   beliefConfigHash,
+  closedSheetFiles,
   evidenceCheckFormats,
   createSetLegality,
   type Engine,
@@ -52,7 +53,7 @@ export interface SearchWorldsFiles {
   readonly model_dir: string;
   readonly generator_prior_file: string;
   readonly role_sets_prior_file: string;
-  /** `config/teams/<format>/generator.json`. */
+  /** The generator config the primary prior was derived from (all three files are the ones the closed-sheet belief record names by hash). */
   readonly generator_file: string;
   /** The golden engine-data table the generator config is read against. */
   readonly engine_data_file: string;
@@ -64,9 +65,7 @@ export const searchWorldsFiles = (formatId: string): SearchWorldsFiles => {
   const model_dir = join(REPO_ROOT, "config", "opponent-model", formatId);
   return {
     model_dir,
-    generator_prior_file: join(model_dir, "generator-matched.uniform-v1.a2eddd7d.json"),
-    role_sets_prior_file: join(model_dir, "role-sets.fill-uniform-v1.a2eddd7d.json"),
-    generator_file: join(REPO_ROOT, "config", "teams", formatId, "generator.json"),
+    ...closedSheetFiles(REPO_ROOT, formatId),
     engine_data_file: join(REPO_ROOT, "fixtures", "showdown", formatId, "engine-data.json"),
     role_sets_file: join(REPO_ROOT, "fixtures", "showdown", formatId, "role-sets.json"),
   };

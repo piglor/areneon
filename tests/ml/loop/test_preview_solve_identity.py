@@ -18,15 +18,14 @@ from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
 CONFIG = json.loads(
-    (ROOT / f"config/preview/{ACTIVE_FORMAT}/preview-solve-1.v1.a2eddd7d.json").read_text()
+    (ROOT / f"config/preview/{ACTIVE_FORMAT}/preview-solve-1.v2.a2eddd7d.json").read_text()
 )
 EXISTING = json.loads((ROOT / "fixtures/policy-ids/existing.json").read_text())
 H = "a" * 64
 # Vectors shared with packages/showdown-bridge/test/preview-solve-config.test.ts, computed with
-# hashlib over the sorted-key compact JSON of these inputs (#1757 moved both: the M-D config names
-# the belief identity with its shown-species part).
-CONFIG_HASH = "3d5f29345344ae63fc307b53a5648059396d87499dfffd379acc183af244f60d"
-IDENTITY_HASH = "9dea4fcf7232b8fd89bb0f1cfe63d99890f4839e7d912e7681282d6e5bfec020"
+# hashlib over the sorted-key compact JSON of these inputs.
+CONFIG_HASH = "311de776e1a1df0ec47f880c596a8f763dcac5c5d861bfcb48487bd7bf59952c"
+IDENTITY_HASH = "5cb11b59b8e60d5cbd25de537e8a1223340811a75ffaebe06ed7db074ee0e12b"
 # The policy-id vectors take a solver identity as an opaque string and keep the one
 # they were computed with.
 ID_VECTOR_SOLVE = "89ae2b2359f6d1d272b03efc8d7959f9c0a2135d87ae4eefb48270b519caf932"

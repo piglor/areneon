@@ -7,6 +7,7 @@ pub mod item_clause;
 pub mod moves;
 pub mod prior;
 pub mod ratio;
+pub mod sheet;
 pub mod slot;
 pub mod solve;
 pub mod vocab;

@@ -12,18 +12,16 @@ from areneon_ml.loop.records import policy_id, search_identity_hash
 from areneon_ml.regulation import ACTIVE_FORMAT
 
 ROOT = Path(__file__).resolve().parents[3]
-CONFIG = json.loads((ROOT / "config/search/rerank-1.v1.a2eddd7d.json").read_text())
+CONFIG = json.loads((ROOT / "config/search/rerank-1.v2.a2eddd7d.json").read_text())
 EXISTING = json.loads((ROOT / "fixtures/policy-ids/existing.json").read_text())
 H = "a" * 64
 # Vectors shared with packages/showdown-bridge/test/search-config.test.ts.
-CONFIG_HASH = "66442958de533a4261eafe7ea844dfcc6577639aea7bc6095fa42c3712cec5c5"
-# #1757 moved CONFIG_HASH and SEARCH_HASH: the M-D config names the belief identity with its
-# shown-species part (the committed prior holds a hidden forme).
+CONFIG_HASH = "29000b0d991d8bfb19b3bd0ba0ac9fe415f2ba4b3dba3f7fdb00cfe13a6f4fe7"
 # Moved by #248's format bumps (WORLD_BUILDER_FORMAT 2, world-facts/3), by #1282 (world-facts/4;
 # sha256 of the sorted-key compact JSON of these inputs with hashlib; /3 gave 3508d46a...), and by
 # belief/5 and belief/6 through the belief identity hash named in the config, and by #1287
 # (LEAF_FORMAT 2: value-only leaf queries; leaf_format 1 gave 17e58d7c...).
-SEARCH_HASH = "62f0c975bf1a336c2b272ebe7769d7f53025f1371cf9a679f6acad8e27e2a231"
+SEARCH_HASH = "4bf47089f28667e0adcf0f4dac1738f39c9e820060e7555491e394e96f0c190d"
 # The policy-id vectors take a search hash as an opaque string and keep the one
 # they were computed with.
 ID_VECTOR_SEARCH = "edd348bdf8b9f5069ada74afae22d3ba99e1b349e2748b245de73384c9d666b9"

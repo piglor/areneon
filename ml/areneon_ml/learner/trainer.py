@@ -17,8 +17,8 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import torch
@@ -451,6 +451,7 @@ class Learner:
         prefetch: bool = False,
         fused_adam: bool = False,
         cuda_graphs: bool = False,
+        graph_scoring: bool = True,
     ) -> None:
         _at_least_one(micro_batch, "the learner micro-batch must be at least 1")
         _at_least_one(resident_bytes, "the learner resident budget must be at least 1 byte")
@@ -478,12 +479,16 @@ class Learner:
         #: training and the no-gradient scoring passes). Copies only: every value, gradient and
         #: report is the default path's. Off keeps the copy inline.
         self.prefetch = prefetch
-        #: Operational (not a config field): on a CUDA device, each micro-batch's forward, loss and
-        #: backward is captured once per shape as a CUDA graph and replayed (``graphs``). The
-        #: kernels, shapes and order are the eager step's, so every value, gradient and report is
-        #: the eager path's to the bit. Refused off a CUDA device, without a micro-batch, and with
-        #: a term that reads values back to the host inside the step.
+        #: Operational: on a CUDA device, each micro-batch's forward, loss and backward, and each
+        #: chunk of the no-gradient scoring passes, is captured once per shape as a CUDA graph and
+        #: replayed (``graphs``). The kernels, shapes and order are the eager path's, so every
+        #: value, gradient and report is the eager path's to the bit. Refused off a CUDA device,
+        #: without a micro-batch, and with a term that reads values back to the host inside the
+        #: step. A run turns it on with ``learner.cuda_graphs`` or ``--learner-cuda-graphs``.
         self.cuda_graphs = cuda_graphs
+        #: With ``cuda_graphs``: capture the scoring passes too (the default); off captures the
+        #: micro-batch steps alone (a measurement of what the scoring capture adds).
+        self.graph_scoring = graph_scoring
         self._graphs: graphs.StepGraphs | None = None
         self._coefficients: dict[float, torch.Tensor] = {}
         if cuda_graphs:
@@ -706,6 +711,9 @@ class Learner:
         self.last_uniform_kl_coef_micro = self.uniform_kl_coef_micro(self.generation)
         self._opp_tally = {head: [0.0, 0.0, 0.0] for head in HEADS}
         self.last_entropy_coef_micro = self.entropy_coef_micro(self.generation)
+        # One device scalar per coefficient value of this update (``cuda_graphs``): a schedule
+        # moves the values every update, and last update's are not needed again.
+        self._coefficients = {}
         self.last_imitation_coef_micro = self.imitation_coef_micro(self.generation)
         # Under ``ppo.preview_bootstrap_micro`` (> 0) both roles' targets are fixed from the
         # frozen (pre-update) weights BEFORE either role is updated: the Battle network is trained
@@ -807,13 +815,48 @@ class Learner:
             batches = self._batches(
                 steps, store, [range(s, min(s + size, len(steps))) for s in starts]
             )
+
+            def score(batch: Batch, chosen: torch.Tensor) -> tuple[torch.Tensor, ...]:
+                out = network(batch)
+                return policy_terms(out.logits, batch.cand_mask, chosen, tau).log_prob, out.value
+
             for start, batch in zip(starts, batches, strict=True):
                 chunk = steps[start : start + size]
-                out = network(batch)
                 chosen = torch.tensor([s.chosen for s in chunk], device=self.device)
-                log_probs.append(policy_terms(out.logits, batch.cand_mask, chosen, tau).log_prob)
-                values.append(out.value)
+                log_prob, value = self._scored(f"score:{role}", network, score, batch, chosen)
+                log_probs.append(log_prob)
+                values.append(value)
         return torch.cat(log_probs), torch.cat(values)
+
+    def _scored(
+        self,
+        name: str,
+        network: torch.nn.Module,
+        body: Callable[..., tuple[torch.Tensor, ...]],
+        batch: Batch,
+        *extra: torch.Tensor,
+    ) -> tuple[torch.Tensor, ...]:
+        """``body(batch, *extra)`` of a no-gradient pass (``name``: the pass and its network);
+        under ``cuda_graphs`` replayed from the capture of the chunk's signature (``graphs``),
+        else run here. The same kernels on the same shapes either way."""
+        if self._graphs is None or not self.graph_scoring:
+            return body(batch, *extra)
+        names, flat = _batch_tensors(batch)
+        inputs = [*flat, *extra]
+        signature = (
+            name,
+            network.training,
+            self.config.generation.temperature_ppm,
+            batch.kind,
+            names,
+            tuple((t.shape, t.dtype) for t in inputs),
+        )
+
+        def replayable(*tensors: torch.Tensor) -> tuple[torch.Tensor, ...]:
+            rebuilt = Batch(kind=batch.kind, **dict(zip(names, tensors[: len(names)], strict=True)))
+            return body(rebuilt, *tensors[len(names) :])
+
+        return self._graphs.score(signature, replayable, inputs)
 
     def _frozen_battle(self, trajectories: Sequence[Trajectory]) -> _FrozenBattle | None:
         """The Battle network's frozen log-probabilities and values, and its first value per
@@ -863,13 +906,17 @@ class Learner:
         masks: list[torch.Tensor] = []
         with torch.no_grad():
             starts = range(0, len(steps), size)
-            for batch in self._batches(
-                steps, store, [range(s, min(s + size, len(steps))) for s in starts]
-            ):
+
+            def score(batch: Batch) -> tuple[torch.Tensor, ...]:
                 logits = temper(network(batch).logits, tau)
                 floor = torch.finfo(logits.dtype).min
                 log_probs = torch.log_softmax(logits.masked_fill(~batch.cand_mask, floor), dim=-1)
-                dense.append(log_probs.masked_fill(~batch.cand_mask, 0.0))
+                return (log_probs.masked_fill(~batch.cand_mask, 0.0),)
+
+            for batch in self._batches(
+                steps, store, [range(s, min(s + size, len(steps))) for s in starts]
+            ):
+                dense.extend(self._scored(f"anchor:{role}", network, score, batch))
                 masks.append(batch.cand_mask)
         if not dense:
             empty = torch.zeros((0, 0), device=self.device)
@@ -1060,15 +1107,21 @@ class Learner:
         total = torch.zeros(())
         hits = 0
         network.eval()
+
+        def score(batch: Batch, chosen: torch.Tensor) -> tuple[torch.Tensor, ...]:
+            logits = network(batch).logits
+            ce = (-policy_terms(logits, batch.cand_mask, chosen, tau).log_prob).sum()
+            top = logits.masked_fill(~batch.cand_mask, torch.finfo(logits.dtype).min).argmax(-1)
+            return ce, (top == chosen).sum()
+
         with torch.no_grad():
             for start in range(0, len(steps), size):
                 chunk = steps[start : start + size]
                 batch = self._batch(steps, store, range(start, start + len(chunk)))
-                logits = network(batch).logits
                 chosen = torch.tensor([s.chosen for s in chunk], device=self.device)
-                total += (-policy_terms(logits, batch.cand_mask, chosen, tau).log_prob).sum().cpu()
-                top = logits.masked_fill(~batch.cand_mask, torch.finfo(logits.dtype).min).argmax(-1)
-                hits += int((top == chosen).sum())
+                ce, top_hits = self._scored("teacher:battle", network, score, batch, chosen)
+                total += ce.cpu()
+                hits += int(top_hits)
         return float(total) / len(steps), hits
 
     def _label_dense(self, labels: Sequence[LabelStep], batch: Batch) -> torch.Tensor:
@@ -1213,14 +1266,17 @@ class Learner:
         assert self._graphs is not None
         flat, rebuild = inputs.flatten()
         anchored, imitating = inputs.dense is not None, inputs.teacher is not None
-        coefficients = [self._coefficient(beta)] if anchored else []
+        # The entropy coefficient follows ``ppo.entropy_schedule`` (a new value every update) and
+        # the anchor and imitation coefficients their schedules: all three are graph inputs.
+        coefficients = [self._coefficient(weights.entropy_coef)]
+        coefficients += [self._coefficient(beta)] if anchored else []
         coefficients += [self._coefficient(imitation_coef)] if imitating else []
         network = self.networks[role]
         params = [p for p in network.parameters() if p.requires_grad]
         signature = (
             role,
             warm,
-            weights,
+            (weights.clip, weights.value_coef),
             shares,
             self.config.generation.temperature_ppm,
             tuple(p.requires_grad for p in network.parameters()),
@@ -1232,10 +1288,11 @@ class Learner:
             parts = len(flat)
             rebuilt = rebuild(tensors[:parts])
             coefs = list(tensors[parts:])
+            scaled = replace(weights, entropy_coef=coefs.pop(0))
             beta_t = coefs.pop(0) if anchored else 0.0
             imitation_t = coefs.pop(0) if imitating else 0.0
             backward, loss, kl = self._terms(
-                role, table, warm, index, None, weights, shares, rebuilt, beta_t, imitation_t, None
+                role, table, warm, index, None, scaled, shares, rebuilt, beta_t, imitation_t, None
             )
             terms = (
                 loss.total,
@@ -1251,9 +1308,10 @@ class Learner:
         kl = out[7] if anchored else None
         return out[0], LossParts(*out[1:7]), kl
 
-    def _coefficient(self, value: float) -> torch.Tensor:
-        """``value`` as a float32 scalar on the device (one copy per distinct value): multiplying
-        by it rounds as multiplying by the Python float does."""
+    def _coefficient(self, value: float | torch.Tensor) -> torch.Tensor:
+        """``value`` as a float32 scalar on the device (one copy per distinct value in an update):
+        multiplying by it rounds as multiplying by the Python float does."""
+        assert isinstance(value, float)  # the configured weights are floats
         found = self._coefficients.get(value)
         if found is None:
             found = torch.tensor(value, dtype=torch.float32, device=self.device)

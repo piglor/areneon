@@ -8,14 +8,17 @@
 //   writes fixtures/native-loop/belief-cases.json, or with --check fails when the committed file is not what this run gives.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type PublicMon, type PublicSide, shownSpecies } from "@areneon/public-state";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
+import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 import { BeliefError } from "../../opponent-model/src/error.ts";
 import { belief, hiddenSpecies } from "../../opponent-model/src/belief.ts";
+import { digest } from "../../opponent-model/src/canonical.ts";
 import { slotEvidence } from "../../opponent-model/src/evidence.ts";
+import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
 import type { Ratio } from "../../opponent-model/src/ratio.ts";
 import type { DisguiseAssignment, Marginal, SlotBelief } from "../../opponent-model/src/types.ts";
 
@@ -26,7 +29,7 @@ const FORMAT = active.format_id;
 const vocabularyFile = JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.json"), "utf8")) as TeamVocabulary;
 const vocabularyHash = (JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.summary.json"), "utf8")) as { vocabulary_hash: string }).vocabulary_hash;
 const vocabulary = { ...vocabularyFile, vocabulary_hash: vocabularyHash, shown_species: shownSpecies(FORMAT) };
-const PRIOR_NAME = "generator-matched.uniform-v1.a2eddd7d.json";
+const PRIOR_NAME = basename(closedSheetFiles(root, FORMAT).generator_prior_file);
 export const PRIOR = PRIOR_NAME;
 const prior = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, PRIOR_NAME), "utf8")) as UsagePrior;
 
@@ -44,6 +47,8 @@ const list = <T extends string | null>(m: readonly Marginal<T>[]): [T, string][]
 const roster = new Map(vocabulary.roster.map((r) => [r.id, r]));
 const usable = prior.species.filter((s) => roster.has(s.id) && s.formes.every((f) => roster.has(f.id)));
 const HIDING = ["illusion"];
+/** The block's `source.hash` in these cases: any fixed hash (the real one comes from the run's configuration). */
+const BLOCK_HASH = "c".repeat(64);
 
 interface Evidence {
   base_species: string;
@@ -125,8 +130,10 @@ function caseOf(mons: Evidence[], floor: number, hiding: string[]): unknown {
   const hides = mons.map((m) => (hiding.length > 0 ? hidesOf(prior.species.find((s) => s.id === m.base_species) as (typeof usable)[number]) : false));
   const mixed = hides.some((h, i) => h && !(evidence[i] as { settled: boolean }).settled) && evidence.some((e) => e.settled);
   const head = { floor, hiding, species: mons.map((m) => ({ base_species: m.base_species, species: m.species })), evidence };
+  const opponent = { roster: publicMons } as unknown as PublicSide;
   try {
-    const result = belief({ prior, vocabulary, config: config as never, opponent: { roster: publicMons } as unknown as PublicSide, flags: [] });
+    const result = belief({ prior, vocabulary, config: config as never, opponent, flags: [] });
+    const block = digest(opponentSheet(result, opponent, BLOCK_HASH, SHEET_K));
     const slotOf = (s: SlotBelief): unknown => {
       // The whole slot as one array (a fixed order), digested: the marginals' exact ratios are long.
       const whole = [s.species, s.settled, show(s.p_brought), s.formes.map((f) => [f.id, f.mega, show(f.p)]), list(s.abilities), list(s.items), list(s.moves), list(s.spreads)];
@@ -135,12 +142,13 @@ function caseOf(mons: Evidence[], floor: number, hiding: string[]): unknown {
     const only = result.assignments[0] as DisguiseAssignment;
     // A disguise mixture is the belief with more than the identity assignment (or a moved one): the native result lists the assignments.
     if (mixed) {
-      return { ...head, assignments: result.assignments.map((a) => ({ moved: a.moved.map((m) => [m.position, m.slot]), weight: a.weight.toString(), p: show(a.p), normaliser: a.normaliser.toString(), required: [...a.required], slots: a.slots.map(slotOf) })) };
+      return { ...head, block, assignments: result.assignments.map((a) => ({ moved: a.moved.map((m) => [m.position, m.slot]), weight: a.weight.toString(), p: show(a.p), normaliser: a.normaliser.toString(), required: [...a.required], slots: a.slots.map(slotOf) })) };
     }
-    return { ...head, slots: only.slots.map(slotOf) };
+    return { ...head, block, slots: only.slots.map(slotOf) };
   } catch (e) {
     if (!(e instanceof BeliefError)) throw e;
-    return { ...head, error: e.code };
+    const refused = sheetRefusalOf(e) === null ? null : digest(refusedSheet(opponent, sheetRefusalOf(e) as never, BLOCK_HASH));
+    return { ...head, block: refused, error: e.code };
   }
 }
 

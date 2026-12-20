@@ -286,6 +286,14 @@ def _add_run(commands: Any) -> None:
         "pass; recorded in metrics/g*.json)",
     )
     run.add_argument(
+        "--learner-cuda-graphs",
+        action="store_true",
+        help="replay the learner's micro-batch steps and no-gradient scoring passes as CUDA "
+        "graphs, as the run config's learner.cuda_graphs does (operational: the weights, "
+        "checkpoints and reports are the same bytes as the eager path's, so it may be turned on "
+        "for a run in progress; needs learner.device cuda and --learner-micro-batch)",
+    )
+    run.add_argument(
         "--learner-resident-mb",
         type=_positive,
         default=None,
@@ -920,6 +928,18 @@ def _check_native_wave(args: argparse.Namespace, raw: Any) -> None:
         raise LoopError("; ".join(refused))
 
 
+def _cuda_graphs_flag(flag: bool, config: RunConfig) -> bool:
+    """``--learner-cuda-graphs``, refused where the learner has no CUDA device."""
+    if flag and config.population:
+        raise LoopError(
+            "population: --learner-cuda-graphs does not apply to a population run "
+            "(its learner runs on the host)"
+        )
+    if flag and config.device != "cuda":
+        raise LoopError("--learner-cuda-graphs needs learner.device cuda in the run config")
+    return flag
+
+
 def _run(args: argparse.Namespace) -> dict[str, object]:
     config = read_run_config(json.loads(args.config.read_text(encoding="utf-8")))
     if config.run_key.startswith("CHANGE-ME"):
@@ -985,6 +1005,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     )
     auto = args.load_processes == "auto"
     load_processes = 1 if auto else args.load_processes
+    cuda_graphs = _cuda_graphs_flag(args.learner_cuda_graphs, config)
     if config.population:
         if args.profile:
             raise LoopError("population: --profile does not apply to a population run")
@@ -1005,6 +1026,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     loop.prefetch_teacher = not args.no_teacher_prefetch
     loop.learner_micro_batch = args.learner_micro_batch
     loop.learner_resident_mb = args.learner_resident_mb
+    loop.learner_cuda_graphs = cuda_graphs
     loop.profile = args.profile
     loop.native = native
     result = loop.run(args.generations)

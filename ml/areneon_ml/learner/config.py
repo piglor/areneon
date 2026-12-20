@@ -294,6 +294,9 @@ class RunConfig:
     #: ``sheet_regimes`` (ADR-027 5a): the run trains on open-sheet and closed-sheet games; ``None``
     #: is a single-format run, whose every value and byte is as it was.
     sheet_regimes: SheetRegimes | None = None
+    #: ``learner.cuda_graphs``: the learner replays its steps and scoring passes as CUDA graphs
+    #: (bit-identical to the eager path); absent is ``False``, the eager path.
+    cuda_graphs: bool = False
 
 
 def _schedule(ppo: dict[str, Any]) -> LinearSchedule | None:
@@ -639,6 +642,23 @@ def _check_inference(raw: dict[str, Any]) -> None:
         )
 
 
+def _check_learner(raw: dict[str, Any]) -> None:
+    """``learner.cuda_graphs`` needs a CUDA learner, which a population (its learner runs on the
+    host) does not have."""
+    if "cuda_graphs" not in raw["learner"]:
+        return
+    if raw["learner"]["device"] != "cuda":
+        raise RunConfigError(
+            "training-run-config: learner.cuda_graphs needs learner.device cuda "
+            "(CUDA graphs exist only on a CUDA device)"
+        )
+    if "population" in raw:
+        raise RunConfigError(
+            "training-run-config: learner.cuda_graphs cannot be combined with a population "
+            "(the population learner runs on the host)"
+        )
+
+
 def read_run_config(raw: object) -> RunConfig:
     """Validate ``raw`` against the contract and the reader rules; copy nothing mutable out."""
     try:
@@ -692,6 +712,7 @@ def read_run_config(raw: object) -> RunConfig:
             "the search labels read the value head as a score"
         )
     _check_inference(raw)
+    _check_learner(raw)
     sheet_regimes = _sheet_regimes(raw)
     _check_backends(raw)
     gen, ppo, seeds = raw["generation"], raw["ppo"], raw["seeds"]
@@ -763,4 +784,5 @@ def read_run_config(raw: object) -> RunConfig:
         raw=raw,
         hash=sha256_hex(jcs(raw)),
         sheet_regimes=sheet_regimes,
+        cuda_graphs="cuda_graphs" in raw["learner"],
     )

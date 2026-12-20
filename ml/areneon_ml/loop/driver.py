@@ -259,6 +259,10 @@ class Loop:
         #: ``--learner-resident-mb`` (operational): the megabytes of device memory the learner may
         #: use to hold a role's decisions; the weights are the same bytes with or without it.
         self.learner_resident_mb: int | None = None
+        #: ``--learner-cuda-graphs`` (operational): replay the learner's steps and scoring passes
+        #: as CUDA graphs, as the run config's ``learner.cuda_graphs`` does; bit-identical to the
+        #: eager path, so it leaves every hash as it is.
+        self.learner_cuda_graphs = False
         self._on_stage = on_stage or (lambda _generation, _stage: None)
         #: Wall-clock source for the run-metrics record; a test replaces it.
         self.clock: Clock = time.monotonic
@@ -306,7 +310,19 @@ class Loop:
             assert self.config.warm_start is not None  # the reader requires warm_start
             anchors = self._warm_pair(self.config.warm_start).networks
         resident = None if self.learner_resident_mb is None else self.learner_resident_mb << 20
-        return Learner(self.config, built, self.device, anchors, self.learner_micro_batch, resident)
+        return Learner(
+            self.config,
+            built,
+            self.device,
+            anchors,
+            self.learner_micro_batch,
+            resident,
+            cuda_graphs=self._cuda_graphs,
+        )
+
+    @property
+    def _cuda_graphs(self) -> bool:
+        return self.config.cuda_graphs or self.learner_cuda_graphs
 
     # -- run -----------------------------------------------------------------
 
@@ -314,6 +330,10 @@ class Loop:
         """Continue the run until ``generations`` are committed; returns what this call did."""
         if generations < 0:
             raise LoopError("the number of generations cannot be negative")
+        if self._cuda_graphs and self.learner_micro_batch is None:
+            raise LoopError(
+                "cuda_graphs needs --learner-micro-batch: the graphs capture micro-batch steps"
+            )
         with layout.run_lock(self.run_dir):
             try:
                 return self._run_locked(generations)
