@@ -18,7 +18,7 @@ from __future__ import annotations
 import dataclasses
 import os
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import torch
@@ -706,6 +706,9 @@ class Learner:
         self.last_uniform_kl_coef_micro = self.uniform_kl_coef_micro(self.generation)
         self._opp_tally = {head: [0.0, 0.0, 0.0] for head in HEADS}
         self.last_entropy_coef_micro = self.entropy_coef_micro(self.generation)
+        # One device scalar per coefficient value of this update (``cuda_graphs``): a schedule
+        # moves the values every update, and last update's are not needed again.
+        self._coefficients = {}
         self.last_imitation_coef_micro = self.imitation_coef_micro(self.generation)
         # Under ``ppo.preview_bootstrap_micro`` (> 0) both roles' targets are fixed from the
         # frozen (pre-update) weights BEFORE either role is updated: the Battle network is trained
@@ -1213,14 +1216,17 @@ class Learner:
         assert self._graphs is not None
         flat, rebuild = inputs.flatten()
         anchored, imitating = inputs.dense is not None, inputs.teacher is not None
-        coefficients = [self._coefficient(beta)] if anchored else []
+        # The entropy coefficient follows ``ppo.entropy_schedule`` (a new value every update) and
+        # the anchor and imitation coefficients their schedules: all three are graph inputs.
+        coefficients = [self._coefficient(weights.entropy_coef)]
+        coefficients += [self._coefficient(beta)] if anchored else []
         coefficients += [self._coefficient(imitation_coef)] if imitating else []
         network = self.networks[role]
         params = [p for p in network.parameters() if p.requires_grad]
         signature = (
             role,
             warm,
-            weights,
+            (weights.clip, weights.value_coef),
             shares,
             self.config.generation.temperature_ppm,
             tuple(p.requires_grad for p in network.parameters()),
@@ -1232,10 +1238,11 @@ class Learner:
             parts = len(flat)
             rebuilt = rebuild(tensors[:parts])
             coefs = list(tensors[parts:])
+            scaled = replace(weights, entropy_coef=coefs.pop(0))
             beta_t = coefs.pop(0) if anchored else 0.0
             imitation_t = coefs.pop(0) if imitating else 0.0
             backward, loss, kl = self._terms(
-                role, table, warm, index, None, weights, shares, rebuilt, beta_t, imitation_t, None
+                role, table, warm, index, None, scaled, shares, rebuilt, beta_t, imitation_t, None
             )
             terms = (
                 loss.total,
@@ -1251,9 +1258,10 @@ class Learner:
         kl = out[7] if anchored else None
         return out[0], LossParts(*out[1:7]), kl
 
-    def _coefficient(self, value: float) -> torch.Tensor:
-        """``value`` as a float32 scalar on the device (one copy per distinct value): multiplying
-        by it rounds as multiplying by the Python float does."""
+    def _coefficient(self, value: float | torch.Tensor) -> torch.Tensor:
+        """``value`` as a float32 scalar on the device (one copy per distinct value in an update):
+        multiplying by it rounds as multiplying by the Python float does."""
+        assert isinstance(value, float)  # the configured weights are floats
         found = self._coefficients.get(value)
         if found is None:
             found = torch.tensor(value, dtype=torch.float32, device=self.device)

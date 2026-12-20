@@ -19,7 +19,7 @@ import pytest
 import torch
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.learner import graphs
-from areneon_ml.learner.config import RunConfig
+from areneon_ml.learner.config import RunConfig, read_run_config
 from areneon_ml.learner.data import trajectories
 from areneon_ml.learner.imitation import TeacherSet, open_teacher
 from areneon_ml.learner.trainer import Learner, LearnerError, configure_learner
@@ -317,6 +317,45 @@ def test_the_resident_store_is_replayed_to_the_bit(emulated: EagerBackend, tmp_p
     replayed, replayed_reports = run(
         config, tmp_path, cuda_graphs=True, anchors=battle_anchor(), generation=3, resident=1 << 26
     )
+    assert replayed_reports == eager_reports
+    same_state(eager, replayed)
+
+
+def scheduled_entropy(config: RunConfig) -> RunConfig:
+    """``config`` with a linear entropy schedule: a new coefficient every policy update."""
+
+    def edit(raw: dict[str, Any]) -> None:
+        raw["ppo"]["entropy_schedule"] = {"kind": "linear", "final_micro": 0, "generations": 8}
+
+    edited = dict(config.raw)
+    edited["ppo"] = dict(config.raw["ppo"])
+    edit(edited)
+    return read_run_config(edited)
+
+
+def test_a_scheduled_entropy_coefficient_needs_no_new_capture(
+    emulated: EagerBackend, tmp_path: Path
+) -> None:
+    constant = production_like(2)
+    config = scheduled_entropy(constant)
+    eager, eager_reports = run(
+        config, tmp_path, cuda_graphs=False, anchors=battle_anchor(), generation=3, updates=5
+    )
+    replayed, replayed_reports = run(
+        config, tmp_path, cuda_graphs=True, anchors=battle_anchor(), generation=3, updates=5
+    )
+    # the control: the same updates with one entropy coefficient (the batches' own shapes still
+    # vary between updates, as the teacher draw does)
+    control, _ = run(
+        constant, tmp_path, cuda_graphs=True, anchors=battle_anchor(), generation=3, updates=5
+    )
+    coefficients = {r["battle"]["entropy_coef_micro"] for r in replayed_reports}
+    assert len(coefficients) == 5  # the coefficient moved every update
+    stats, control_stats = replayed.graph_stats, control.graph_stats
+    assert stats is not None
+    assert control_stats is not None
+    assert stats.captures == control_stats.captures
+    assert stats.eager == 0
     assert replayed_reports == eager_reports
     same_state(eager, replayed)
 
