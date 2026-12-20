@@ -1,30 +1,73 @@
-// The closed-sheet opponent belief prior of the active regulation (ADR-025 section 10, the owner's choice for #1715): the
-// generator-matched prior of the 70/30 role-set / uniform mixture that the training opponents are drawn from. Its three
-// file names live here and nowhere else; a record that names a prior by hash (the damage-aware v2 record) resolves it with
-// `readPriorNamedByHash`, so no consumer of that record holds a prior name of its own.
+// The closed-sheet opponent belief the learner trains against, as a reviewed record (`config/opponent-model/<format>/
+// closed-sheet-belief.v1.<engine>.json`): it names, by hash, the generator-matched prior (the 70/30 role-set and uniform mix
+// the training opponents are drawn from), the role-sets prior filled from it and the generator config the prior was derived
+// from. The scripted `damage-aware` baseline names its own prior in its own record and is not touched by this one.
+// Consumers resolve every file from the record by hash (`closedSheetFiles`), and a hash no committed file has is refused.
 
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type TeamVocabulary } from "./team-vocabulary.ts";
-import { type UsagePrior, readUsagePrior, usagePriorHash } from "./usage-prior.ts";
+import { type Json, jcs } from "./canonical-json.ts";
 
 export class ClosedSheetPriorError extends Error {
   override name = "ClosedSheetPriorError";
 }
 
-/** The closed-sheet prior, in `config/opponent-model/<format>/`. */
-export const CLOSED_SHEET_PRIOR_FILE = "generator-matched.mixture-r-v1.a2eddd7d.json";
-/** The role-sets prior whose fill is the closed-sheet prior, in `config/opponent-model/<format>/`. */
-export const CLOSED_SHEET_FILL_FILE = "role-sets.fill-mixture-r-v1.a2eddd7d.json";
-/** The generator config the closed-sheet prior was derived from, in `config/teams/<format>/`. */
-export const CLOSED_SHEET_GENERATOR_FILE = "generator.mixture-r.a2eddd7d.json";
+export interface ClosedSheetBelief {
+  readonly schema_version: 1;
+  readonly format_id: string;
+  readonly prior_hash: string;
+  readonly role_sets_prior_hash: string;
+  readonly generator_config_hash: string;
+}
 
-/** The committed generator-matched prior of `modelDir` whose hash is `hash`: the one a record names. Fails closed when there is none. */
-export function readPriorNamedByHash(modelDir: string, vocabulary: TeamVocabulary, hash: string): { file: string; prior: UsagePrior } {
-  const files = readdirSync(modelDir).filter((name) => name.startsWith("generator-matched.") && name.endsWith(".json")).sort();
-  for (const file of files) {
-    const prior = readUsagePrior(JSON.parse(readFileSync(join(modelDir, file), "utf8")) as unknown, vocabulary);
-    if (usagePriorHash(prior) === hash) return { file, prior };
+const HEX64 = /^[0-9a-f]{64}$/;
+const KEYS = ["format_id", "generator_config_hash", "prior_hash", "role_sets_prior_hash", "schema_version"];
+
+/** Read the record against the format it is read for: closed fields, hashes in lower-case hexadecimal. */
+export function readClosedSheetBelief(value: unknown, formatId: string): ClosedSheetBelief {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new ClosedSheetPriorError("the closed-sheet belief record is an object");
+  const o = value as Record<string, unknown>;
+  if (Object.keys(o).sort().join() !== KEYS.join()) throw new ClosedSheetPriorError("the closed-sheet belief record has exactly its own fields");
+  if (o.schema_version !== 1) throw new ClosedSheetPriorError("the closed-sheet belief record is schema version 1");
+  if (o.format_id !== formatId) throw new ClosedSheetPriorError("the closed-sheet belief record is for another format");
+  for (const key of ["prior_hash", "role_sets_prior_hash", "generator_config_hash"]) {
+    if (typeof o[key] !== "string" || !HEX64.test(o[key])) throw new ClosedSheetPriorError(`${key} is a SHA-256 in lower-case hexadecimal`);
   }
-  throw new ClosedSheetPriorError("no committed generator-matched prior has the hash the record names");
+  return o as unknown as ClosedSheetBelief;
+}
+
+const hashOf = (value: unknown): string => createHash("sha256").update(jcs(value as Json), "utf8").digest("hex");
+
+/** The `.json` file of `dir` that starts with `prefix` and whose JCS SHA-256 is `hash`. Fails closed when there is none. */
+export function fileNamedByHash(dir: string, prefix: string, hash: string): string {
+  for (const name of readdirSync(dir).filter((n) => n.startsWith(prefix) && n.endsWith(".json")).sort()) {
+    if (hashOf(JSON.parse(readFileSync(join(dir, name), "utf8"))) === hash) return join(dir, name);
+  }
+  throw new ClosedSheetPriorError("no committed file has the hash the closed-sheet belief record names");
+}
+
+export interface ClosedSheetFiles {
+  readonly generator_prior_file: string;
+  readonly role_sets_prior_file: string;
+  readonly generator_file: string;
+}
+
+const modelDirOf = (repoRoot: string, formatId: string): string => join(repoRoot, "config", "opponent-model", formatId);
+
+/** The record `config/opponent-model/<format>/closed-sheet-belief.v1.*.json` of `repoRoot` (`modelDir` overrides the directory). */
+export function loadClosedSheetBelief(repoRoot: string, formatId: string, modelDir: string = modelDirOf(repoRoot, formatId)): ClosedSheetBelief {
+  const records = readdirSync(modelDir).filter((n) => n.startsWith("closed-sheet-belief.v1.") && n.endsWith(".json"));
+  if (records.length !== 1) throw new ClosedSheetPriorError("exactly one closed-sheet belief record is committed per format");
+  return readClosedSheetBelief(JSON.parse(readFileSync(join(modelDir, records[0] as string), "utf8")), formatId);
+}
+
+/** The three files the record names. */
+export function closedSheetFiles(repoRoot: string, formatId: string, modelDir: string = modelDirOf(repoRoot, formatId)): ClosedSheetFiles {
+  const record = loadClosedSheetBelief(repoRoot, formatId, modelDir);
+  return {
+    generator_prior_file: fileNamedByHash(modelDir, "generator-matched.", record.prior_hash),
+    role_sets_prior_file: fileNamedByHash(modelDir, "role-sets.", record.role_sets_prior_hash),
+    generator_file: fileNamedByHash(join(repoRoot, "config", "teams", formatId), "generator.", record.generator_config_hash),
+  };
 }

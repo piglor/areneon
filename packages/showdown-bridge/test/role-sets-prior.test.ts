@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { CLOSED_SHEET_FILL_FILE, CLOSED_SHEET_PRIOR_FILE } from "../src/closed-sheet-prior.ts";
+import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 import { type Json, jcs } from "../src/canonical-json.ts";
 import { exportEngineData } from "../src/engine-data.ts";
 import { loadEngine } from "../src/engine.ts";
@@ -45,9 +45,9 @@ describe("the role-sets prior of the committed table (ADR-025 section 2)", () =>
   });
 
   it("the closed-sheet role-sets prior is rebuilt byte for byte from the table and the closed-sheet prior as its fill", () => {
-    const closedFill = readUsagePrior(JSON.parse(readFileSync(join(OPPONENT, CLOSED_SHEET_PRIOR_FILE), "utf8")), vocabulary);
+    const closedFill = readUsagePrior(JSON.parse(readFileSync(closedSheetFiles(ROOT, GOLDEN_FORMAT).generator_prior_file, "utf8")), vocabulary);
     const closed = derive({ fill: closedFill });
-    expect(readFileSync(join(OPPONENT, CLOSED_SHEET_FILL_FILE), "utf8")).toBe(`${jcs(closed as unknown as Json)}\n`);
+    expect(readFileSync(closedSheetFiles(ROOT, GOLDEN_FORMAT).role_sets_prior_file, "utf8")).toBe(`${jcs(closed as unknown as Json)}\n`);
     expect(closed.source).toEqual({ kind: "role-sets", role_set_table_hash: roleSetTableHash(roleSets), fill_prior_hash: usagePriorHash(closedFill) });
   });
 

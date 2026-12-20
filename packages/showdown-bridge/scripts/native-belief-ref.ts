@@ -8,12 +8,12 @@
 //   writes fixtures/native-loop/belief-cases.json, or with --check fails when the committed file is not what this run gives.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { PublicMon, PublicSide } from "@areneon/public-state";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
-import { CLOSED_SHEET_PRIOR_FILE } from "../src/closed-sheet-prior.ts";
+import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 import { BeliefError } from "../../opponent-model/src/error.ts";
 import { belief } from "../../opponent-model/src/belief.ts";
 import { slotEvidence } from "../../opponent-model/src/evidence.ts";
@@ -27,7 +27,7 @@ const FORMAT = active.format_id;
 const vocabularyFile = JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.json"), "utf8")) as TeamVocabulary;
 const vocabularyHash = (JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.summary.json"), "utf8")) as { vocabulary_hash: string }).vocabulary_hash;
 const vocabulary = { ...vocabularyFile, vocabulary_hash: vocabularyHash };
-const PRIOR_NAME = CLOSED_SHEET_PRIOR_FILE;
+const PRIOR_NAME = basename(closedSheetFiles(root, FORMAT).generator_prior_file);
 export const PRIOR = PRIOR_NAME;
 const prior = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, PRIOR_NAME), "utf8")) as UsagePrior;
 

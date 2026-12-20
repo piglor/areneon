@@ -6,9 +6,9 @@
 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { CLOSED_SHEET_FILL_FILE, CLOSED_SHEET_PRIOR_FILE, loadRulesSnapshot, readTrainingRunConfig, resolveFormat } from "@areneon/showdown-bridge";
+import { loadRulesSnapshot, readTrainingRunConfig, resolveFormat } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it } from "vitest";
 import { type Game, type Set6, points } from "../../opponent-model/test/corpus.ts";
 import { readerSha256 } from "../../public-state/src/index.ts";
@@ -121,7 +121,7 @@ describe("the teams port and the worlds port share one identity", () => {
     const model = join(scratch, name);
     cpSync(files.model_dir, model, { recursive: true });
     writeFileSync(join(model, "belief.v1.json"), readFileSync(join(files.model_dir, name)));
-    const f = { ...files, model_dir: model, generator_prior_file: join(model, CLOSED_SHEET_PRIOR_FILE), role_sets_prior_file: join(model, CLOSED_SHEET_FILL_FILE) };
+    const f = { ...files, model_dir: model, generator_prior_file: join(model, basename(files.generator_prior_file)), role_sets_prior_file: join(model, basename(files.role_sets_prior_file)) };
     const teams = createOpponentTeams(context, { files: f });
     const worlds = createSearchWorlds(context, f);
     expect(teams.identity_hash).toBe(worlds.identity_hash);

@@ -5,13 +5,21 @@ import { describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import { createBeliefWorlds } from "../src/damage-aware-worlds.ts";
+import { createSearchWorlds } from "../src/search-worlds.ts";
 import { engine, FORMAT } from "./support.ts";
 
-describe("config/search/rerank-1.v1.a2eddd7d.json", () => {
-  it("names the belief identity hash of the committed belief (a new record when the reader or the pin moves it)", () => {
-    const vocabulary = goldenTeamVocabulary();
-    const manifest = resolveFormat(engine, FORMAT, loadRulesSnapshot(engine.commit)).manifest;
-    const port = createBeliefWorlds({ engine, vocabulary, config: loadDamageAwareConfigV2(vocabulary), reader_sha256: readerSha256(), manifest });
+describe("the search configs and the belief they name", () => {
+  const vocabulary = goldenTeamVocabulary();
+  const manifest = resolveFormat(engine, FORMAT, loadRulesSnapshot(engine.commit)).manifest;
+
+  it("rerank-1.v2 names the belief identity of the closed-sheet belief the search samples worlds from", () => {
+    const port = createSearchWorlds({ engine, vocabulary, reader_sha256: readerSha256(), manifest, arm: "generator-matched" });
     expect(loadSearchConfig(FORMAT).belief_identity_hash).toBe(port.identity_hash);
+    expect(loadSearchConfig(FORMAT, "rerank-1-label.v2.a2eddd7d").belief_identity_hash).toBe(port.identity_hash);
+  });
+
+  it("rerank-1.v1 stays as it was: it names the belief of the scripted baseline's own prior", () => {
+    const port = createBeliefWorlds({ engine, vocabulary, config: loadDamageAwareConfigV2(vocabulary), reader_sha256: readerSha256(), manifest });
+    expect(loadSearchConfig(FORMAT, "rerank-1.v1.a2eddd7d").belief_identity_hash).toBe(port.identity_hash);
   });
 });

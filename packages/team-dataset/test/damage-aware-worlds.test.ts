@@ -1,7 +1,7 @@
 // The composition root of damage-aware@v2 (ADR-025 section 6) with the real opponent model, the pinned
 // validator and the committed prior: the port, its refusals, the baseline on real belief worlds
 // (hidden-information invariance with a negative control, determinism) and v2 as a training opponent.
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -9,7 +9,6 @@ import { beliefIdentityHash } from "@areneon/opponent-model";
 import {
   actorRule,
   type BeliefWorldsContext,
-  CLOSED_SHEET_PRIOR_FILE,
   damageAwareActor,
   type DamageAwareOptions,
   loadDamageAwareConfigV2,
@@ -112,7 +111,7 @@ describe("what it refuses to build", () => {
   };
 
   it("a usage prior other than the one the record names, and a belief config other than the one it names", () => {
-    const prior = copy("prior", (dir) => edit(dir, CLOSED_SHEET_PRIOR_FILE, (v) => ((v.derivation as Record<string, unknown>).script_version = "generator-prior.v0")));
+    const prior = copy("prior", (dir) => edit(dir, "generator-matched.uniform-v1.a2eddd7d.json", (v) => ((v.derivation as Record<string, unknown>).script_version = "generator-prior.v0")));
     expect(() => createBeliefWorlds(context, prior)).toThrow("not the one the record names");
     const belief = copy("belief", (dir) => edit(dir, "belief.v1.json", (v) => (v.max_legality_redraws = 33)));
     expect(() => createBeliefWorlds(context, belief)).toThrow("belief config is not the one the record names");
@@ -131,16 +130,8 @@ describe("what it refuses to build", () => {
   });
 
   it("the prior file's hash is the record's (the committed pair agree)", () => {
-    const prior = JSON.parse(readFileSync(join(files.model_dir, CLOSED_SHEET_PRIOR_FILE), "utf8"));
+    const prior = JSON.parse(readFileSync(join(files.model_dir, "generator-matched.uniform-v1.a2eddd7d.json"), "utf8"));
     expect(usagePriorHash(prior)).toBe(config.assumed_set.prior_hash);
-  });
-
-  it("the belief uses the prior whose hash the record names, found by that hash and not by a file name", () => {
-    expect(createBeliefWorlds(context).prior_hash).toBe(config.assumed_set.prior_hash);
-    const renamed = copy("renamed", (dir) => renameSync(join(dir, CLOSED_SHEET_PRIOR_FILE), join(dir, "generator-matched.elsewhere.json")));
-    expect(createBeliefWorlds(context, renamed).prior_hash).toBe(config.assumed_set.prior_hash);
-    const missing = copy("missing", (dir) => rmSync(join(dir, CLOSED_SHEET_PRIOR_FILE)));
-    expect(() => createBeliefWorlds(context, missing)).toThrow("not the one the record names");
   });
 });
 

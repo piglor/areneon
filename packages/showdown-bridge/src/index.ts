@@ -295,7 +295,7 @@ export {
   readPrivateSnapshotManifest,
 } from "./private-snapshot.ts";
 export { type UsagePrior, UsagePriorError, readUsagePrior, usagePriorHash } from "./usage-prior.ts";
-export { CLOSED_SHEET_FILL_FILE, CLOSED_SHEET_GENERATOR_FILE, CLOSED_SHEET_PRIOR_FILE, ClosedSheetPriorError, readPriorNamedByHash } from "./closed-sheet-prior.ts";
+export { type ClosedSheetBelief, ClosedSheetPriorError, type ClosedSheetFiles, closedSheetFiles, fileNamedByHash, loadClosedSheetBelief, readClosedSheetBelief } from "./closed-sheet-prior.ts";
 export { type UsageWeightTable, UsageWeightTableError, readUsageWeightTable, rootedWeight, usageTableHash } from "./usage-weight-table.ts";
 export {
   ADMITTED_KINDS,

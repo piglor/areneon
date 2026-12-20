@@ -17,9 +17,7 @@ import { fileURLToPath } from "node:url";
 import { belief, beliefIdentityHash, createSampler, type SetLegality, worldStream } from "@areneon/opponent-model";
 import {
   beliefConfigHash,
-  CLOSED_SHEET_FILL_FILE,
-  CLOSED_SHEET_GENERATOR_FILE,
-  CLOSED_SHEET_PRIOR_FILE,
+  closedSheetFiles,
   evidenceCheckFormats,
   createSetLegality,
   type Engine,
@@ -54,7 +52,7 @@ export interface SearchWorldsFiles {
   readonly model_dir: string;
   readonly generator_prior_file: string;
   readonly role_sets_prior_file: string;
-  /** `config/teams/<format>/` generator config the primary prior was derived from. */
+  /** The generator config the primary prior was derived from (all three files are the ones the closed-sheet belief record names by hash). */
   readonly generator_file: string;
   /** The golden engine-data table the generator config is read against. */
   readonly engine_data_file: string;
@@ -66,9 +64,7 @@ export const searchWorldsFiles = (formatId: string): SearchWorldsFiles => {
   const model_dir = join(REPO_ROOT, "config", "opponent-model", formatId);
   return {
     model_dir,
-    generator_prior_file: join(model_dir, CLOSED_SHEET_PRIOR_FILE),
-    role_sets_prior_file: join(model_dir, CLOSED_SHEET_FILL_FILE),
-    generator_file: join(REPO_ROOT, "config", "teams", formatId, CLOSED_SHEET_GENERATOR_FILE),
+    ...closedSheetFiles(REPO_ROOT, formatId),
     engine_data_file: join(REPO_ROOT, "fixtures", "showdown", formatId, "engine-data.json"),
     role_sets_file: join(REPO_ROOT, "fixtures", "showdown", formatId, "role-sets.json"),
   };

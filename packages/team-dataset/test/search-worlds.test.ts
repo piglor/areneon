@@ -4,7 +4,7 @@
 // valid worlds: that is counted, and the counts are what these tests read.
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import type { PublicSide } from "../../public-state/src/index.ts";
 import { belief, createSampler, worldStream } from "@areneon/opponent-model";
 import {
@@ -25,8 +25,6 @@ import {
   teamVocabularyHash,
   type WorldRequest,
   type WorldSampler,
-  CLOSED_SHEET_FILL_FILE,
-  CLOSED_SHEET_PRIOR_FILE,
 } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
@@ -90,20 +88,20 @@ describe("the two prior arms", () => {
       writeFileSync(target, JSON.stringify(v));
       return target;
     };
-    const f = { ...files, model_dir: model, generator_prior_file: join(model, CLOSED_SHEET_PRIOR_FILE), role_sets_prior_file: join(model, CLOSED_SHEET_FILL_FILE) };
+    const f = { ...files, model_dir: model, generator_prior_file: join(model, basename(files.generator_prior_file)), role_sets_prior_file: join(model, basename(files.role_sets_prior_file)) };
     // another generator config than the committed one
-    edit(CLOSED_SHEET_PRIOR_FILE, (v) => ((v.source as { generator_config_hash: string }).generator_config_hash = "0".repeat(64)));
+    edit(basename(files.generator_prior_file), (v) => ((v.source as { generator_config_hash: string }).generator_config_hash = "0".repeat(64)));
     expect(() => portOf("generator-matched", f)).toThrow(SearchWorldsError);
     cpSync(files.model_dir, model, { recursive: true });
     // a role-sets record filled from another prior, and over another table
-    edit(CLOSED_SHEET_FILL_FILE, (v) => ((v.source as { fill_prior_hash: string }).fill_prior_hash = "0".repeat(64)));
+    edit(basename(files.role_sets_prior_file), (v) => ((v.source as { fill_prior_hash: string }).fill_prior_hash = "0".repeat(64)));
     expect(() => portOf("role-sets", f)).toThrow(/filled from another prior/);
     cpSync(files.model_dir, model, { recursive: true });
-    edit(CLOSED_SHEET_FILL_FILE, (v) => ((v.source as { role_set_table_hash: string }).role_set_table_hash = "0".repeat(64)));
+    edit(basename(files.role_sets_prior_file), (v) => ((v.source as { role_set_table_hash: string }).role_set_table_hash = "0".repeat(64)));
     expect(() => portOf("role-sets", f)).toThrow(/role-set table/);
     // a role-sets file that holds the generator-matched record
     cpSync(files.model_dir, model, { recursive: true });
-    cpSync(join(model, CLOSED_SHEET_PRIOR_FILE), join(model, CLOSED_SHEET_FILL_FILE));
+    cpSync(join(model, basename(files.generator_prior_file)), join(model, basename(files.role_sets_prior_file)));
     expect(() => portOf("role-sets", f)).toThrow(/not of kind role-sets/);
     // the generator arm does not read the role-sets record at all
     expect(portOf("generator-matched", f).prior_kind).toBe("generator-matched");
