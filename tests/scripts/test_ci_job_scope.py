@@ -54,13 +54,16 @@ EVENT_CONDITION = {"dco", "dynamic-ci"}
 # Jobs that read the whole tree and skip only when the scope calls the push run superseded.
 SUPERSEDED_SKIP = {"team-guard", "gitleaks", "osv"}
 SWEEPS = {"native-sweep-light": "light", "native-sweep-heavy": "heavy"}
+# The shards of a gated job: gated by the same flag; `ci` reads them through their merging job.
+SHARDS = {"rust-test": "rust"}
 
 
 def test_every_job_is_always_on_or_gated_by_a_declared_flag() -> None:
     declared = set(JOBS["scope"]["outputs"])
     assert set(ci_scope.JOBS) <= declared
-    assert set(JOBS) == set(GATED) | ALWAYS_ON | set(SWEEPS), "a new job must be classified here"
-    for job, flag in GATED.items():
+    classified = set(GATED) | ALWAYS_ON | set(SWEEPS) | set(SHARDS)
+    assert set(JOBS) == classified, "a new job must be classified here"
+    for job, flag in {**GATED, **SHARDS}.items():
         assert flag in declared, job
         assert JOBS[job]["if"] == f"needs.scope.outputs.{flag} == 'true'", job
         assert "scope" in _needs(JOBS[job]), job
