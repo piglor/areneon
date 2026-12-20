@@ -19,7 +19,8 @@ import { featureSetIdentity, type BeliefFeatureCounts, type BeliefFeatureSetup, 
 import { configuredSetHash, featureSetOf } from "./feature-build.ts";
 import { approvedFeatureSetRebind, FeatureSetRebindError, REBIND_DIR } from "./feature-set-rebind.ts";
 import { BELIEF_EVIDENCE_MODES, type BeliefEvidenceMode, type BeliefFeaturesFactory, type BeliefFeaturesPort, createSheetBuilder, type SheetSetup, sheetStatement } from "./belief-features.ts";
-import { type SheetByOpponent, type SheetCounts, sheetCountsByOpponent, sumSheetCounts, teamIsPrivate } from "./sheet-counts.ts";
+import { type SheetCounts, sumSheetCounts } from "./sheet-counts.ts";
+import { type SheetByOpponent, sheetCountsByOpponent, teamIsPrivate } from "./sheet-by-opponent.ts";
 import { checkScenario } from "./mechanics-scenario.ts";
 import { loadDamageAwareConfig, loadDamageAwareConfigV2 } from "./damage-aware-config.ts";
 import type { BeliefWorldsFactory } from "./damage-aware-worlds.ts";

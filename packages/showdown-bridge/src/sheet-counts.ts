@@ -40,23 +40,3 @@ export const sheetCountsValid = (counts: Pick<SheetCounts, "requests" | "refused
 
 /** The refused share of the requests in parts per million, rounded down; 0 for no request. */
 export const refusedSharePpm = (counts: Pick<SheetCounts, "requests" | "refused">): number => (counts.requests === 0 ? 0 : Math.floor((counts.refused * 1_000_000) / counts.requests));
-
-/**
- * A closed-format game's sheet counts split by the class of the team the counting seat faced: the seats facing a private team
- * summed under `private`, the others under `synthetic`. A class no seat faced is left out, so `private` present means "this game
- * had a seat facing a private team". Counts only: nothing here names a team, an index or a species.
- */
-export interface SheetByOpponent {
-  readonly private?: SheetCounts;
-  readonly synthetic?: SheetCounts;
-}
-
-export function sheetCountsByOpponent(seats: readonly { readonly opponent_private: boolean; readonly counts: SheetCounts }[]): SheetByOpponent {
-  const priv = seats.filter((s) => s.opponent_private).map((s) => s.counts);
-  const synth = seats.filter((s) => !s.opponent_private).map((s) => s.counts);
-  return { ...(priv.length === 0 ? {} : { private: sumSheetCounts(priv) }), ...(synth.length === 0 ? {} : { synthetic: sumSheetCounts(synth) }) };
-}
-
-/** Whether the pool team at `index` is a private one: the private component is the tail of the pool (`withPrivatePool`). */
-export const teamIsPrivate = (shape: { readonly size: number; readonly private?: { readonly count: number; readonly share_permille?: number } }, index: number): boolean =>
-  shape.private !== undefined && index >= shape.size - shape.private.count;
