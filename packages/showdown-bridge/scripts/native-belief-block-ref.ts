@@ -7,7 +7,7 @@
 // Usage: node packages/showdown-bridge/scripts/native-belief-block-ref.ts [--check]
 //   writes fixtures/native-loop/belief-blocks.json, or with --check fails when the committed file is not what this run gives.
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { interpretChannel, shownSpecies } from "@areneon/public-state";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
@@ -16,6 +16,7 @@ import type { BeliefConfig } from "@areneon/schema/types/v1/belief-config.ts";
 import { digest } from "../../opponent-model/src/canonical.ts";
 import { belief } from "../../opponent-model/src/belief.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
+import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 import { loadRandomCorpus, type RandomBattleFile } from "../src/random-corpus.ts";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -26,7 +27,7 @@ const FORMAT = active.format_id;
 const vocabularyFile = JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.json"), "utf8")) as TeamVocabulary;
 const vocabularyHash = (JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.summary.json"), "utf8")) as { vocabulary_hash: string }).vocabulary_hash;
 const vocabulary = { ...vocabularyFile, vocabulary_hash: vocabularyHash, shown_species: shownSpecies(FORMAT) };
-const PRIOR_NAME = "generator-matched.uniform-v1.a2eddd7d.json";
+const PRIOR_NAME = basename(closedSheetFiles(root, FORMAT).generator_prior_file);
 const prior = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, PRIOR_NAME), "utf8")) as UsagePrior;
 const CONFIG_NAME = "belief.v1.json";
 const config = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, CONFIG_NAME), "utf8")) as BeliefConfig;

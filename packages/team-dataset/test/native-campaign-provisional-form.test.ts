@@ -18,7 +18,7 @@ describe("the committed routing form of the provisional native-battle ledger of 
     expect(report.tier).toBe("provisional");
     expect(report.fresh.differences).toBe(0);
     expect(report.revoked).toBe(0);
-    expect(report.fresh.battles).toBe(30_000);
+    expect(report.fresh.battles).toBe(200_000);
     expect(form.corpora.find((c) => c.kind === "fresh")?.actor_mix ?? []).not.toEqual(expect.arrayContaining([expect.stringMatching(/^policy:/)]));
   });
   it("routes in an experiment arm only, and a full-tier run refuses it", () => {

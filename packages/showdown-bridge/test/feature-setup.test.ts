@@ -10,6 +10,7 @@ import { loadEngine } from "../src/engine.ts";
 import { BELIEF_THREATS_PER_FOE, FEATURE_SET_3, FEATURE_SET_BELIEF, FEATURE_SET_OUTCOME, featureSetHash, featureSetIdentity } from "../src/candidate-features.ts";
 import type { BeliefWorldsFactory } from "../src/damage-aware-worlds.ts";
 import { configV2, fakePort } from "./damage-aware-world-support.ts";
+import { activeClosedSheetBelief } from "../src/closed-sheet-prior.ts";
 import { beliefRowCounts, featureSetup, GenerationError, sheetSetup, playGeneration, trainingTeamPool } from "../src/league-generation.ts";
 import type { PolicyClient } from "../src/policy-worker.ts";
 import type { PolicyQueryInput } from "../src/policy-protocol.ts";
@@ -61,8 +62,10 @@ describe("featureSetup", () => {
 
   it("builds probe-damage-belief/1 from the committed v2 record through the composition root's factory, and fails closed without one", () => {
     const calls: unknown[] = [];
+    const priors: string[] = [];
     const factory: BeliefWorldsFactory = (context) => {
       calls.push(context.config.schema_version);
+      priors.push(context.config.assumed_set.prior_hash);
       return fakePort();
     };
     const attempt = (): string => {
@@ -76,6 +79,9 @@ describe("featureSetup", () => {
     const hash = attempt();
     expect(hash).toMatch(/^[0-9a-f]{64}$/);
     expect(calls).toEqual([2]);
+    // The learner's belief samples from the closed-sheet belief record's prior, not the scripted baseline's own.
+    expect(priors).toEqual([activeClosedSheetBelief(configV2.format_id).prior_hash]);
+    expect(priors[0]).not.toBe(configV2.assumed_set.prior_hash);
     const setup = featureSetup(engine, withFeatures(hash, FEATURE_SET_BELIEF), factory) as NonNullable<ReturnType<typeof featureSetup>>;
     expect(setup.statement).toEqual({ feature_set: FEATURE_SET_BELIEF, feature_set_hash: hash });
     expect(setup.configs.belief?.worlds).toBe(configV2.assumed_set.worlds);

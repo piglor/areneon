@@ -19,8 +19,8 @@ import {
   type BeliefWorldsPort,
   beliefConfigHash,
   evidenceCheckFormats,
+  fileNamedByHash,
   createSetLegality,
-  generatorConfigHash,
   readBeliefConfig,
   readEngineData,
   readTeamGeneratorConfig,
@@ -38,37 +38,43 @@ export class BeliefWorldsError extends Error {
 
 /** The committed files a v2 record's belief is built from. Tests pass other directories. */
 export interface BeliefWorldsFiles {
-  /** `config/opponent-model/<format>`: `generator-matched.uniform-v1.a2eddd7d.json` and `belief.v1.json`. */
+  /** `config/opponent-model/<format>`: the generator-matched prior the record names by hash, and `belief.v1.json`. */
   readonly model_dir: string;
-  /** `config/teams/<format>/generator.json`. */
-  readonly generator_file: string;
+  /** `config/teams/<format>`: the generator config the prior was derived from, found by its hash. */
+  readonly generators_dir: string;
   /** The golden engine-data table the generator config is read against. */
   readonly engine_data_file: string;
 }
 
 export const beliefWorldsFiles = (formatId: string): BeliefWorldsFiles => ({
   model_dir: join(REPO_ROOT, "config", "opponent-model", formatId),
-  generator_file: join(REPO_ROOT, "config", "teams", formatId, "generator.json"),
+  generators_dir: join(REPO_ROOT, "config", "teams", formatId),
   engine_data_file: join(REPO_ROOT, "fixtures", "showdown", formatId, "engine-data.json"),
 });
 
 const json = (file: string): unknown => JSON.parse(readFileSync(file, "utf8")) as unknown;
 
+/** The file of `dir` with the hash a record names (a refusal as a `BeliefWorldsError` that states the rule). */
+function namedFile(dir: string, prefix: string, hash: string, rule: string): string {
+  try {
+    return fileNamedByHash(dir, prefix, hash);
+  } catch {
+    throw new BeliefWorldsError(rule);
+  }
+}
+
 /** The port of one v2 record: belief over the committed prior, N worlds on the caller's stream, legality by the pinned validator. */
 export function createBeliefWorlds(context: BeliefWorldsContext, files: BeliefWorldsFiles = beliefWorldsFiles(context.config.format_id)): BeliefWorldsPort {
   const { engine, vocabulary, config, reader_sha256, manifest } = context;
   const record = config.assumed_set;
-  const prior = readUsagePrior(json(join(files.model_dir, "generator-matched.uniform-v1.a2eddd7d.json")), vocabulary);
+  const prior = readUsagePrior(json(namedFile(files.model_dir, "generator-matched.", record.prior_hash, "the committed usage prior is not the one the record names")), vocabulary);
   if (prior.format_id !== config.format_id) throw new BeliefWorldsError("the usage prior is for another format than the record's: it is never used silently");
   const prior_hash = usagePriorHash(prior);
-  if (prior_hash !== record.prior_hash) throw new BeliefWorldsError("the committed usage prior is not the one the record names");
   const beliefConfig = readBeliefConfig(json(join(files.model_dir, "belief.v1.json")), vocabulary);
   const belief_config_hash = beliefConfigHash(beliefConfig);
   if (belief_config_hash !== record.belief_config_hash) throw new BeliefWorldsError("the committed belief config is not the one the record names");
-  const generator = readTeamGeneratorConfig(json(files.generator_file), readEngineData(json(files.engine_data_file)));
-  if (prior.source.kind !== "generator-matched" || prior.source.generator_config_hash !== generatorConfigHash(generator)) {
-    throw new BeliefWorldsError("the usage prior was not derived from the committed generator config");
-  }
+  const derivedFrom = prior.source.kind === "generator-matched" ? prior.source.generator_config_hash : "";
+  const generator = readTeamGeneratorConfig(json(namedFile(files.generators_dir, "generator.", derivedFrom, "the usage prior was not derived from the committed generator config")), readEngineData(json(files.engine_data_file)));
   const view = beliefView(vocabulary);
   const { vocabulary_hash } = view;
   const sampler = createSampler({ legality: createSetLegality({ engine, vocabulary }), spreads: generatorSpreadSampler(vocabulary, generator) });
