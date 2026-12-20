@@ -50,7 +50,7 @@ impl BeliefError {
 }
 
 /// What the belief reads of one opponent Pokemon (`SlotEvidence`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct SlotEvidence {
     /// The forme the Pokemon is shown as, `None` while the preview hides it.
     pub shown: Option<String>,
