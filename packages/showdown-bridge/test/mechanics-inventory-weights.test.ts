@@ -1,5 +1,5 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
@@ -9,7 +9,7 @@ import { loadEngine } from "../src/index.ts";
 import { INVENTORY_FILE, type MechanicsInventory, readMechanicsInventory } from "../src/mechanics-inventory.ts";
 import { INVENTORY_DOC, percent, renderInventoryDoc } from "../src/mechanics-inventory-doc.ts";
 import { lineEvents, readRunEpisodes, runReport, RunReadError } from "../src/mechanics-inventory-run.ts";
-import { FIXTURES_V1_DIR, InventoryTeamsError, latestUsage, readDatasetTeams } from "../src/mechanics-inventory-teams.ts";
+import { FIXTURES_V1_DIR, InventoryTeamsError, latestUsage, readDatasetTeams, USAGE_DIR } from "../src/mechanics-inventory-teams.ts";
 import {
   buildIndex,
   curve,
@@ -43,8 +43,19 @@ const scratch = (): string => {
   dirs.push(dir);
   return dir;
 };
-const latest = latestUsage();
-const usage = readUsageWeightTable(latest.value, vocabulary);
+// The active format may have no usage weight table yet (no usage statistics published): its report then holds no usage field.
+const latest = existsSync(USAGE_DIR) ? latestUsage() : undefined;
+const usage = latest === undefined ? undefined : { file: latest.file, table: readUsageWeightTable(latest.value, vocabulary) };
+const withUsage = usage === undefined ? {} : { usage };
+// A small table of the shape the report reads, for the paths a format with usage statistics takes.
+const smallUsage = {
+  file: "2026-09-1630.json",
+  table: {
+    month: "2026-09",
+    cutoff: 1630,
+    species: [{ usage_ppm: 600_000, items: { entries: [{ id: "leftovers", ppm: 400_000 }] }, abilities: { entries: [{ id: "intimidate", ppm: 1_000_000 }] }, moves: { entries: [{ id: "tailwind", ppm: 250_000 }] } }],
+  } as any,
+};
 
 describe("curve", () => {
   it("orders by count then key and covers a unit once its last entity is implemented", () => {
@@ -117,7 +128,7 @@ describe("the committed weights report", () => {
   it("equals a fresh computation from fixtures-v1 (dev split only) and the latest usage table", () => {
     const { teams, sha256, files } = readDatasetTeams(engine, FIXTURES_V1_DIR);
     expect(files).toEqual(["teams-dev.jsonl"]); // the validation split is never opened
-    const report = weightsReport(inv, { teams, dataset: { id: "fixtures-v1", file_sha256: sha256 }, usage: { file: latest.file, table: usage }, team_size: vocabulary.rules.max_team_size });
+    const report = weightsReport(inv, { teams, dataset: { id: "fixtures-v1", file_sha256: sha256 }, ...withUsage, team_size: vocabulary.rules.max_team_size });
     expect(readFileSync(join(GOLDEN_DIR, WEIGHTS_FILE), "utf8")).toBe(weightsBytes(report));
     expect(report.dataset.unknown_ids).toBe(0);
     expect(report.dataset.moves_per_set).toBe(4);
@@ -136,7 +147,7 @@ describe("the committed weights report", () => {
     const report = structuredClone(JSON.parse(readFileSync(join(GOLDEN_DIR, WEIGHTS_FILE), "utf8"))) as WeightsReport;
     report.coverage.teams.covered_ppm = report.coverage.teams.covered_ppm.map(() => 0);
     report.coverage.handler_names.covered_ppm = report.coverage.handler_names.covered_ppm.map(() => 0);
-    report.coverage.usage_independence.covered_ppm = report.coverage.usage_independence.covered_ppm.map(() => 0);
+    if (report.coverage.usage_independence !== undefined) report.coverage.usage_independence.covered_ppm = report.coverage.usage_independence.covered_ppm.map(() => 0);
     report.weights = [];
     const none = renderInventoryDoc({ ...inv, unresolved_starts: [] }, report);
     expect(none).toContain("never");
@@ -144,6 +155,30 @@ describe("the committed weights report", () => {
     const one = renderInventoryDoc({ ...inv, unresolved_starts: ["move:x a:b"] }, report);
     expect(one).toContain("- 1 start name a condition the engine has no condition for: `move:x a:b`.");
     expect(renderInventoryDoc(inv, report)).toContain("start");
+  });
+
+  it("leaves every usage-derived field out without a usage table, and keeps them with one", () => {
+    const { teams } = readDatasetTeams(engine, FIXTURES_V1_DIR);
+    const base = { teams: teams.slice(0, 10), dataset: { id: "x", file_sha256: "0" }, team_size: 6 };
+    const plain = weightsReport(inv, base);
+    expect(Object.keys(plain)).not.toContain("usage");
+    expect(Object.keys(plain.coverage)).toEqual(["teams", "handler_names"]);
+    expect(Object.keys(plain.pairs)).toEqual(["entities", "teams", "pairs_seen", "top"]);
+    expect(Object.keys(plain.weights[0] as object)).toEqual(["key", "teams"]);
+    const doc = renderInventoryDoc(inv, plain);
+    expect(doc).not.toContain("Usage estimate");
+    expect(doc).not.toContain("Smogon usage weight table");
+    expect(doc).toContain("there is no usage estimate");
+    expect(doc).toContain("held together by at least one of the 10 dataset teams. The most frequent");
+    const full = weightsReport(inv, { ...base, usage: smallUsage });
+    expect(Object.keys(full)).toContain("usage");
+    expect(Object.keys(full.coverage)).toEqual(["teams", "handler_names", "usage_independence"]);
+    expect(Object.keys(full.pairs)).toContain("independent_pairs");
+    expect(Object.keys(full.weights[0] as object)).toEqual(["key", "teams", "usage_slot_ppm", "usage_team_ppm"]);
+    const withDoc = renderInventoryDoc(inv, full);
+    expect(withDoc).toContain("Usage estimate (teams)");
+    expect(withDoc).toContain("Smogon usage weight table");
+    expect(withDoc).toContain("independence-based");
   });
 
   it("formats parts per million as percentages in integers", () => {
@@ -154,7 +189,7 @@ describe("the committed weights report", () => {
 
   it("weightsReport is deterministic for the same input", () => {
     const { teams } = readDatasetTeams(engine, FIXTURES_V1_DIR);
-    const input = { teams: teams.slice(0, 10), dataset: { id: "x", file_sha256: "0" }, usage: { file: latest.file, table: usage }, team_size: 6 };
+    const input = { teams: teams.slice(0, 10), dataset: { id: "x", file_sha256: "0" }, ...withUsage, team_size: 6 };
     expect(weightsBytes(weightsReport(inv, input))).toBe(weightsBytes(weightsReport(inv, input)));
   });
 });
@@ -179,8 +214,11 @@ describe("the team reader", () => {
   });
 
   it("latestUsage names the last month and refuses an empty directory", () => {
-    expect(latest.file).toMatch(/^\d{4}-\d{2}-\d+(\.[0-9a-f]{8})?\.json$/);
-    expect(() => latestUsage(scratch())).toThrow(/no usage weight table/);
+    const dir = scratch();
+    expect(() => latestUsage(dir)).toThrow(/no usage weight table/);
+    writeFileSync(join(dir, "2026-09-1630.json"), "{}");
+    writeFileSync(join(dir, "2026-10-1630.a2eddd7d.json"), "{}");
+    expect(latestUsage(dir).file).toBe("2026-10-1630.a2eddd7d.json");
   });
 });
 

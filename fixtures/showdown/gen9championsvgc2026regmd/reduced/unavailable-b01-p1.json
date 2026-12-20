@@ -1,0 +1,863 @@
+{
+  "data_class": "synthetic",
+  "provenance": "synthetic: reduced state of unavailable/b01.json p1, battles of fixtures-v1 teams, pending-first play",
+  "schema_version": 1,
+  "state": {
+    "elapsed": {
+      "field_conditions": {},
+      "terrain": null,
+      "weather": null
+    },
+    "field_conditions": [],
+    "format_name": "[Gen 9 Champions] VGC 2026 Reg M-D",
+    "gametype": "doubles",
+    "history": {
+      "field_last_move": "sleeptalk",
+      "history_facts_format": "history-facts/3",
+      "opponent": {
+        "active": {
+          "a": null,
+          "b": null
+        },
+        "pending_slot": {},
+        "roster": {
+          "Arcanine": {
+            "ate_berry": false,
+            "last_item": null
+          },
+          "Gengar": {
+            "ate_berry": false,
+            "last_item": null
+          },
+          "Polteageist": {
+            "ate_berry": false,
+            "last_item": null
+          },
+          "Rotom": {
+            "ate_berry": false,
+            "last_item": null
+          }
+        },
+        "total_fainted": 4
+      },
+      "own": {
+        "active": {
+          "a": {
+            "attackers_this_turn": [],
+            "hurt_this_turn": false,
+            "last_move_failed": true,
+            "move_actions": 2,
+            "moves_used": [
+              "dragonclaw",
+              "weatherball"
+            ],
+            "name": "Altaria",
+            "stall_counter": null,
+            "stats_lowered_this_turn": false,
+            "stats_raised_this_turn": false,
+            "times_attacked": 0,
+            "unknown": false,
+            "volatile_started": {}
+          },
+          "b": {
+            "attackers_this_turn": [
+              "own:a"
+            ],
+            "hurt_this_turn": true,
+            "last_move_failed": false,
+            "move_actions": 4,
+            "moves_used": [
+              "firepunch",
+              "megakick",
+              "overheat"
+            ],
+            "name": "Blaziken",
+            "stall_counter": null,
+            "stats_lowered_this_turn": false,
+            "stats_raised_this_turn": false,
+            "times_attacked": 1,
+            "unknown": false,
+            "volatile_started": {}
+          }
+        },
+        "pending_slot": {},
+        "roster": {
+          "Altaria": {
+            "ate_berry": false,
+            "last_item": null
+          },
+          "Blaziken": {
+            "ate_berry": false,
+            "last_item": null
+          },
+          "Emboar": {
+            "ate_berry": false,
+            "last_item": null
+          },
+          "Indeedee": {
+            "ate_berry": false,
+            "last_item": null
+          }
+        },
+        "total_fainted": 2
+      },
+      "turn": 11
+    },
+    "opponent": {
+      "condition_turns": {},
+      "conditions": {},
+      "player": "p2",
+      "roster": [
+        {
+          "ability": null,
+          "ability_suppressed": false,
+          "active_slot": null,
+          "base_species": "arcanine",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": true,
+          "can_mega_evo": false,
+          "fainted": true,
+          "gender": "M",
+          "hp_den": 100,
+          "hp_fraction": 0.0,
+          "hp_num": 0,
+          "item": null,
+          "item_known": false,
+          "item_lost": false,
+          "level": 50,
+          "mega": false,
+          "mega_stone": null,
+          "moves_own": null,
+          "moves_revealed": [
+            "bodyslam",
+            "snore",
+            "burnup"
+          ],
+          "name": "Arcanine",
+          "pp": {},
+          "recent": {
+            "active_turns": 0,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": null,
+            "last_action_turn": null,
+            "last_move": null,
+            "last_move_turn": null,
+            "last_target": null,
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "arcanine",
+          "stats": null,
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        },
+        {
+          "ability": null,
+          "ability_suppressed": false,
+          "active_slot": null,
+          "base_species": "flapple",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": null,
+          "can_mega_evo": false,
+          "fainted": false,
+          "gender": "M",
+          "hp_den": null,
+          "hp_fraction": null,
+          "hp_num": null,
+          "item": null,
+          "item_known": false,
+          "item_lost": false,
+          "level": 50,
+          "mega": false,
+          "mega_stone": null,
+          "moves_own": null,
+          "moves_revealed": [],
+          "name": null,
+          "pp": {},
+          "recent": {
+            "active_turns": 0,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": null,
+            "last_action_turn": null,
+            "last_move": null,
+            "last_move_turn": null,
+            "last_target": null,
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "flapple",
+          "stats": null,
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        },
+        {
+          "ability": null,
+          "ability_suppressed": false,
+          "active_slot": null,
+          "base_species": "gengar",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": true,
+          "can_mega_evo": false,
+          "fainted": true,
+          "gender": "F",
+          "hp_den": 100,
+          "hp_fraction": 0.0,
+          "hp_num": 0,
+          "item": null,
+          "item_known": false,
+          "item_lost": false,
+          "level": 50,
+          "mega": true,
+          "mega_stone": "gengarite",
+          "moves_own": null,
+          "moves_revealed": [
+            "clearsmog",
+            "brickbreak",
+            "focusblast"
+          ],
+          "name": "Gengar",
+          "pp": {},
+          "recent": {
+            "active_turns": 0,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": null,
+            "last_action_turn": null,
+            "last_move": null,
+            "last_move_turn": null,
+            "last_target": null,
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "gengarmega",
+          "stats": null,
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        },
+        {
+          "ability": null,
+          "ability_suppressed": false,
+          "active_slot": null,
+          "base_species": "polteageist",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": true,
+          "can_mega_evo": false,
+          "fainted": true,
+          "gender": null,
+          "hp_den": 100,
+          "hp_fraction": 0.0,
+          "hp_num": 0,
+          "item": null,
+          "item_known": false,
+          "item_lost": false,
+          "level": 50,
+          "mega": false,
+          "mega_stone": null,
+          "moves_own": null,
+          "moves_revealed": [
+            "sleeptalk"
+          ],
+          "name": "Polteageist",
+          "pp": {},
+          "recent": {
+            "active_turns": 0,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": null,
+            "last_action_turn": null,
+            "last_move": null,
+            "last_move_turn": null,
+            "last_target": null,
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "polteageist",
+          "stats": null,
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        },
+        {
+          "ability": null,
+          "ability_suppressed": false,
+          "active_slot": null,
+          "base_species": "pyroar",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": null,
+          "can_mega_evo": false,
+          "fainted": false,
+          "gender": "M",
+          "hp_den": null,
+          "hp_fraction": null,
+          "hp_num": null,
+          "item": null,
+          "item_known": false,
+          "item_lost": false,
+          "level": 50,
+          "mega": false,
+          "mega_stone": null,
+          "moves_own": null,
+          "moves_revealed": [],
+          "name": null,
+          "pp": {},
+          "recent": {
+            "active_turns": 0,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": null,
+            "last_action_turn": null,
+            "last_move": null,
+            "last_move_turn": null,
+            "last_target": null,
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "pyroar",
+          "stats": null,
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        },
+        {
+          "ability": null,
+          "ability_suppressed": false,
+          "active_slot": null,
+          "base_species": "rotom",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": true,
+          "can_mega_evo": false,
+          "fainted": true,
+          "gender": null,
+          "hp_den": 100,
+          "hp_fraction": 0.0,
+          "hp_num": 0,
+          "item": null,
+          "item_known": false,
+          "item_lost": false,
+          "level": 50,
+          "mega": false,
+          "mega_stone": null,
+          "moves_own": null,
+          "moves_revealed": [
+            "poltergeist"
+          ],
+          "name": "Rotom",
+          "pp": {},
+          "recent": {
+            "active_turns": 0,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": null,
+            "last_action_turn": null,
+            "last_move": null,
+            "last_move_turn": null,
+            "last_target": null,
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "rotomfan",
+          "stats": null,
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        }
+      ],
+      "slots": {
+        "a": null,
+        "b": null
+      },
+      "teamsize": 4,
+      "username": "p2"
+    },
+    "own": {
+      "condition_turns": {},
+      "conditions": {},
+      "player": "p1",
+      "roster": [
+        {
+          "ability": "cloudnine",
+          "ability_suppressed": false,
+          "active_slot": "a",
+          "base_species": "altaria",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": true,
+          "can_mega_evo": false,
+          "fainted": false,
+          "gender": "F",
+          "hp_den": 150,
+          "hp_fraction": 0.7,
+          "hp_num": 105,
+          "item": "mistyseed",
+          "item_known": true,
+          "item_lost": false,
+          "level": 50,
+          "mega": false,
+          "mega_stone": null,
+          "moves_own": [
+            "willowisp",
+            "dragonclaw",
+            "weatherball",
+            "icebeam"
+          ],
+          "moves_revealed": [
+            "weatherball",
+            "willowisp",
+            "dragonclaw"
+          ],
+          "name": "Altaria",
+          "pp": {
+            "dragonclaw": 16,
+            "icebeam": 12,
+            "weatherball": 10,
+            "willowisp": 14
+          },
+          "recent": {
+            "active_turns": 2,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 52,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": 1,
+            "last_action_turn": 11,
+            "last_move": "dragonclaw",
+            "last_move_turn": 11,
+            "last_target": "own:b",
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "altaria",
+          "stats": {
+            "atk": 117,
+            "def": 110,
+            "spa": 99,
+            "spd": 139,
+            "spe": 116
+          },
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        },
+        {
+          "ability": "blaze",
+          "ability_suppressed": false,
+          "active_slot": "b",
+          "base_species": "blaziken",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": -2,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": true,
+          "can_mega_evo": false,
+          "fainted": false,
+          "gender": "M",
+          "hp_den": 156,
+          "hp_fraction": 0.666667,
+          "hp_num": 104,
+          "item": "terrainextender",
+          "item_known": true,
+          "item_lost": false,
+          "level": 50,
+          "mega": false,
+          "mega_stone": null,
+          "moves_own": [
+            "megakick",
+            "firepunch",
+            "overheat",
+            "earthquake"
+          ],
+          "moves_revealed": [
+            "firepunch",
+            "overheat",
+            "megakick"
+          ],
+          "name": "Blaziken",
+          "pp": {
+            "earthquake": 12,
+            "firepunch": 14,
+            "megakick": 8,
+            "overheat": 7
+          },
+          "recent": {
+            "active_turns": 4,
+            "hp_dealt_last_turn": 22,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 52,
+            "last_action_order": 2,
+            "last_action_turn": 11,
+            "last_move": "megakick",
+            "last_move_turn": 11,
+            "last_target": "opponent:a",
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "blaziken",
+          "stats": {
+            "atk": 140,
+            "def": 117,
+            "spa": 145,
+            "spd": 107,
+            "spe": 106
+          },
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        },
+        {
+          "ability": "moldbreaker",
+          "ability_suppressed": false,
+          "active_slot": null,
+          "base_species": "emboar",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": true,
+          "can_mega_evo": false,
+          "fainted": true,
+          "gender": "M",
+          "hp_den": 186,
+          "hp_fraction": 0.0,
+          "hp_num": 0,
+          "item": "emboarite",
+          "item_known": true,
+          "item_lost": false,
+          "level": 50,
+          "mega": true,
+          "mega_stone": "emboarite",
+          "moves_own": [
+            "highhorsepower",
+            "curse",
+            "solarbeam",
+            "round"
+          ],
+          "moves_revealed": [
+            "highhorsepower"
+          ],
+          "name": "Emboar",
+          "pp": {
+            "curse": 12,
+            "highhorsepower": 10,
+            "round": 16,
+            "solarbeam": 12
+          },
+          "recent": {
+            "active_turns": 0,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": null,
+            "last_action_turn": null,
+            "last_move": null,
+            "last_move_turn": null,
+            "last_target": null,
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "emboarmega",
+          "stats": {
+            "atk": 200,
+            "def": 95,
+            "spa": 131,
+            "spd": 130,
+            "spe": 127
+          },
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        },
+        {
+          "ability": "keeneye",
+          "ability_suppressed": false,
+          "active_slot": null,
+          "base_species": "farfetchd",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": false,
+          "can_mega_evo": false,
+          "fainted": false,
+          "gender": "M",
+          "hp_den": 127,
+          "hp_fraction": 1.0,
+          "hp_num": 127,
+          "item": "sitrusberry",
+          "item_known": true,
+          "item_lost": false,
+          "level": 50,
+          "mega": false,
+          "mega_stone": null,
+          "moves_own": [
+            "bodyslam",
+            "finalgambit",
+            "rest",
+            "substitute"
+          ],
+          "moves_revealed": [],
+          "name": "Farfetch’d",
+          "pp": {},
+          "recent": {
+            "active_turns": 0,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": null,
+            "last_action_turn": null,
+            "last_move": null,
+            "last_move_turn": null,
+            "last_target": null,
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "farfetchd",
+          "stats": {
+            "atk": 110,
+            "def": 103,
+            "spa": 78,
+            "spd": 104,
+            "spe": 94
+          },
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        },
+        {
+          "ability": "synchronize",
+          "ability_suppressed": false,
+          "active_slot": null,
+          "base_species": "indeedee",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": true,
+          "can_mega_evo": false,
+          "fainted": true,
+          "gender": "F",
+          "hp_den": 153,
+          "hp_fraction": 0.0,
+          "hp_num": 0,
+          "item": "choicespecs",
+          "item_known": true,
+          "item_lost": false,
+          "level": 50,
+          "mega": false,
+          "mega_stone": null,
+          "moves_own": [
+            "hypervoice",
+            "calmmind",
+            "psychup",
+            "alluringvoice"
+          ],
+          "moves_revealed": [
+            "alluringvoice"
+          ],
+          "name": "Indeedee",
+          "pp": {
+            "alluringvoice": 4,
+            "calmmind": 20,
+            "hypervoice": 12,
+            "psychup": 12
+          },
+          "recent": {
+            "active_turns": 0,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": null,
+            "last_action_turn": null,
+            "last_move": null,
+            "last_move_turn": null,
+            "last_target": null,
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "indeedeef",
+          "stats": {
+            "atk": 98,
+            "def": 99,
+            "spa": 125,
+            "spd": 136,
+            "spe": 105
+          },
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        },
+        {
+          "ability": "innerfocus",
+          "ability_suppressed": false,
+          "active_slot": null,
+          "base_species": "mudsdale",
+          "boosts": {
+            "accuracy": 0,
+            "atk": 0,
+            "def": 0,
+            "evasion": 0,
+            "spa": 0,
+            "spd": 0,
+            "spe": 0
+          },
+          "brought": false,
+          "can_mega_evo": false,
+          "fainted": false,
+          "gender": "M",
+          "hp_den": 200,
+          "hp_fraction": 1.0,
+          "hp_num": 200,
+          "item": "dragonfang",
+          "item_known": true,
+          "item_lost": false,
+          "level": 50,
+          "mega": false,
+          "mega_stone": null,
+          "moves_own": [
+            "protect",
+            "mudslap",
+            "earthpower",
+            "megakick"
+          ],
+          "moves_revealed": [],
+          "name": "Mudsdale",
+          "pp": {},
+          "recent": {
+            "active_turns": 0,
+            "hp_dealt_last_turn": 0,
+            "hp_dealt_this_turn": 0,
+            "hp_taken_last_turn": 0,
+            "hp_taken_this_turn": 0,
+            "last_action_order": null,
+            "last_action_turn": null,
+            "last_move": null,
+            "last_move_turn": null,
+            "last_target": null,
+            "protect_streak": 0
+          },
+          "shiny": false,
+          "species": "mudsdale",
+          "stats": {
+            "atk": 145,
+            "def": 141,
+            "spa": 80,
+            "spd": 105,
+            "spe": 73
+          },
+          "status": null,
+          "temp_species": null,
+          "volatiles": []
+        }
+      ],
+      "slots": {
+        "a": 0,
+        "b": 1
+      },
+      "teamsize": 4,
+      "username": "p1"
+    },
+    "player": "p1",
+    "request_kind": "move",
+    "schema_version": 3,
+    "started": true,
+    "terrain": null,
+    "turn": 11,
+    "weather": null,
+    "winner": "own"
+  }
+}

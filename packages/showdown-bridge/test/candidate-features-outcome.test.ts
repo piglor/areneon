@@ -152,7 +152,7 @@ describe("outcomes", () => {
     const log: ParsedMechanicsQuery[] = [];
     const revealed = { "*": ["thunderbolt", "protect", "fakeout"] };
     const outcome = (asked: string): Outcome => (asked === "protect" ? { kind: "computed", answer: { kind: "move_outcome", precondition: "chance", precondition_ppm: 333_333, hit_ppm: 999_999 } } : { kind: "computed", answer: { kind: "move_outcome", precondition: "passes", precondition_ppm: 1_000_000, hit_ppm: 950_000 } });
-    const features = build(c, { probe: probe(log, outcome), assume: assuming(revealed) });
+    const features = build(c, { probe: probe(log, outcome), assume: assuming(revealed), outcome: { config: record, skip: false } }); // skip off: every row is the stub's answer, none proven without a query
     const state = stateOf(c);
     const foes = Object.keys(state.opponent.slots).sort().map((letter, position) => ({ letter, loc: position + 1, mon: state.opponent.roster[state.opponent.slots[letter] as number] })).filter((f) => f.mon !== undefined && !f.mon.fainted);
     const body = c.request.request as unknown as { active: { moves: { id: string }[] }[]; side: { pokemon: { condition: string }[] } };
@@ -230,7 +230,7 @@ describe("outcomes", () => {
     const order = new Map<string, number>();
     const answers: (Outcome | "refuse")[] = [{ kind: "unsupported", reason: "history_unknown", position: null }, { kind: "unsupported", reason: "random_effect", position: 0 }, "refuse"];
     const memo = createFeatureMemo();
-    const features = build(c, { probe: probe([], (asked) => answers[((order.get(asked) ?? order.set(asked, order.size).get(asked)) as number) % 3] as Outcome | "refuse") }, memo);
+    const features = build(c, { probe: probe([], (asked) => answers[((order.get(asked) ?? order.set(asked, order.size).get(asked)) as number) % 3] as Outcome | "refuse"), outcome: { config: record, skip: false } }, memo);
     const kinds = new Set(features.outcomes.map((r) => (r.kind === "unsupported" ? r.reason : "computed")));
     expect(kinds).toEqual(new Set(["history_unknown", "random_effect", "query_kind"]));
     expect(memo.counts.probe_refusals).toBeGreaterThan(0);
@@ -547,24 +547,34 @@ describe("the foe a part is about", () => {
 
 describe("what fails means (hand-checked against the engine)", () => {
   it("is precondition fails, 0 ppm precondition, 0 ppm hit and 0 success for a type immunity, which the engine decides before its accuracy step", () => {
-    const c = twoFoes();
-    const features = build(c, { probe: undefined as never, mechanics: withOutcome });
-    const state = stateOf(c);
-    const body = c.request.request as unknown as { active: { moves: { id: string; target: string }[] }[] };
-    const typeOf = (id: string) => (engine.sim.Dex.mod("champions") as unknown as { moves: { get(id: string): { type: string; category: string } }; species: { get(id: string): { types: string[] } }; getImmunity(t: string, types: string[]): boolean }).moves.get(id);
-    const dexx = engine.sim.Dex.mod("champions") as unknown as { species: { get(id: string): { types: string[] } }; getImmunity(t: string, types: string[]): boolean };
-    const letters = Object.keys(state.opponent.slots).sort();
+    // the first request with two foes in which an own damaging move meets a type-immune foe (not every request has one)
+    const types = engine.sim.Dex.mod("champions") as unknown as { moves: { get(id: string): { type: string; category: string } }; species: { get(id: string): { types: string[] } }; getImmunity(t: string, types: string[]): boolean };
+    const meetsImmunity = (r: Captured): boolean => {
+      const st = stateOf(r);
+      const acts = (r.request.request as unknown as { active: { moves: { id: string }[] }[] }).active;
+      const foeTypes = Object.values(st.opponent.slots).flatMap((i) => (i === null ? [] : [st.opponent.roster[i]?.species ?? null])).filter((x): x is string => x !== null).map((sp) => types.species.get(sp).types);
+      return acts.some((a) => a.moves.some((m) => types.moves.get(m.id).category !== "Status" && foeTypes.some((t) => !types.getImmunity(types.moves.get(m.id).type, t))));
+    };
     let immune = 0;
-    for (const row of features.outcomes) {
-      if (row.action !== "move" || row.target <= 0 || row.kind !== "computed") continue;
-      const move = body.active[row.slot]?.moves[row.move - 1];
-      const data = typeOf(move?.id as string);
-      if (data.category === "Status") continue;
-      const foe = state.opponent.roster[state.opponent.slots[letters[row.target - 1] as string] as number];
-      if (foe?.species === undefined || foe.species === null) continue;
-      if (dexx.getImmunity(data.type, dexx.species.get(foe.species).types)) continue;
-      immune += 1;
-      expect([row.precondition, row.precondition_ppm, row.hit_ppm, row.success_ppm], `${move?.id} into ${foe.species}`).toEqual(["fails", 0, 0, 0]);
+    // some requests carry a random effect (every row unsupported): the first requests with rows that meet an immunity count
+    for (const c of moveRequests().filter((r) => Object.values(stateOf(r).opponent.slots).filter((i) => i !== null).length === 2 && meetsImmunity(r))) {
+      const features = build(c, { probe: undefined as never, mechanics: withOutcome });
+      const state = stateOf(c);
+      const body = c.request.request as unknown as { active: { moves: { id: string; target: string }[] }[] };
+      const typeOf = (id: string) => (engine.sim.Dex.mod("champions") as unknown as { moves: { get(id: string): { type: string; category: string } }; species: { get(id: string): { types: string[] } }; getImmunity(t: string, types: string[]): boolean }).moves.get(id);
+      const dexx = engine.sim.Dex.mod("champions") as unknown as { species: { get(id: string): { types: string[] } }; getImmunity(t: string, types: string[]): boolean };
+      const letters = Object.keys(state.opponent.slots).sort();
+      for (const row of features.outcomes) {
+        if (row.action !== "move" || row.target <= 0 || row.kind !== "computed") continue;
+        const move = body.active[row.slot]?.moves[row.move - 1];
+        const data = typeOf(move?.id as string);
+        if (data.category === "Status") continue;
+        const foe = state.opponent.roster[state.opponent.slots[letters[row.target - 1] as string] as number];
+        if (foe?.species === undefined || foe.species === null) continue;
+        if (dexx.getImmunity(data.type, dexx.species.get(foe.species).types)) continue;
+        immune += 1;
+        expect([row.precondition, row.precondition_ppm, row.hit_ppm, row.success_ppm], `${move?.id} into ${foe.species}`).toEqual(["fails", 0, 0, 0]);
+      }
     }
     expect(immune).toBeGreaterThan(0);
   }, 120_000);

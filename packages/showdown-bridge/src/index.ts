@@ -329,7 +329,9 @@ export {
   type MoveClassTable,
 } from "./move-classes.ts";
 export {
+  type DroppedSet,
   exportRoleSets,
+  exportRoleSetsReport,
   ROLE_SETS_FILE,
   ROLE_SETS_SUMMARY,
   readRoleSetTable,
@@ -892,6 +894,7 @@ export { recordBattleTrace, TRACE_FORMAT, TraceRecordError, type TraceSpec } fro
 export { REPLAY_FORMAT, showdownBattleBackend, type ShowdownBattleBackend } from "./battle-replay.ts";
 export { type CommittedBattle, committedBattles, SINGLE_BATTLES } from "./battle-trace-corpus.ts";
 export { PINNED_NINJASK_COMMIT } from "./ninjask-pin.ts";
+export { KERNEL_LEDGER_SUFFIX, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, type NativeLedgerFile } from "./native-ledger-names.ts";
 export { nativeAbstained, nativeCase, nativeOutcomeCases, NativeAbstain, type NativeCounts, nativeProbeBackend, type NativeProbeBackend, NativeProbeBackendError, type NativeProbeBackendOptions, NATIVE_PROBE_FORMAT } from "./native-probe-backend.ts";
 export { nativeBatchRunnerOf, type NativeRowCounts } from "./native-probe-rows.ts";
 export { CHILD_ENV_ALLOWLIST, minimalEnv, type NativeProbeCommand, NativeProbeError, NativeProbeProcess } from "./native-probe-process.ts";
@@ -903,6 +906,9 @@ export { failureReply, type ProbeServiceOptions, type Reply as ProbeReply, reply
 export { type GameDecision, type GameSpec, type GamesRecord, newRecordedInto, playRecorded, type RecordedGame, type RecordedInto, type RecorderContext, recordedTables } from "./damage-aware-games.ts";
 export { supersededRecords } from "./superseded-records.ts";
 export { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, ACTIVE_REGULATION, ActiveRegulationError, parseActiveRegulation, readActiveRegulation, type ActiveRegulation } from "./active-regulation.ts";
+export { ActiveSampleError, activeFormatSample, FORMAT_BOUND_KEYS } from "./active-sample.ts";
+export { loadSampleEngine } from "./sample-engine.ts";
+export { sampleFormat } from "./sample-format.ts";
 export { loadUnsupportedSet, readUnsupportedSet, restrictVocabulary, UNSUPPORTED_SET_FILE, UnsupportedSetError, type UnsupportedSet } from "./unsupported-set.ts";
 // Start-up phase marks of a process, read back by the M-C window's launcher (`team-dataset/src/throughput/startup.ts`).
 export { PHASE_LOG_ENV, phased, recordPhase, recordStarted } from "./phase-log.ts";

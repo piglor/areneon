@@ -39,7 +39,7 @@ from areneon_ml.progress.eval_dataset import EvalDataset
 from areneon_ml.progress.looks import LookError, read_looks, verify_looks
 from areneon_ml.progress.run import ProgressError
 from areneon_ml.progress.stats import PPM, bootstrap_stream_key, pair_interval
-from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, active_format_sample
 
 REPO = Path(__file__).resolve().parents[3]
 SAMPLES = REPO / "fixtures/contracts/v1/best-response-record"
@@ -223,7 +223,7 @@ def patched_request(req: BestResponseRequest, **change: Any) -> BestResponseRequ
 
 
 def run_config(tmp_path: Path) -> Any:
-    raw = json.loads(TINY.read_text("utf-8"))
+    raw = active_format_sample(json.loads(TINY.read_text("utf-8")))
     raw["team_dataset"] = {"path": str(tmp_path / "dataset"), "dataset_hash": "9" * 64}
     return read_run_config(raw)
 
@@ -427,7 +427,7 @@ def test_a_run_config_without_a_team_dataset_is_refused(
     monkeypatch.setattr(
         best_response,
         "_read_config",
-        lambda run_dir: read_run_config(json.loads(TINY.read_text("utf-8"))),
+        lambda run_dir: read_run_config(active_format_sample(json.loads(TINY.read_text("utf-8")))),
     )
     with pytest.raises(ProgressError, match="no team dataset"):
         run_best_response(req, repo=REPO)

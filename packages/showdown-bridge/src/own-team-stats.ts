@@ -63,12 +63,13 @@ export function pinnedEngine(): Engine {
   return pinned;
 }
 
-/** What a request shows of one Pokémon's numbers: maximum HP, level and the five stats. */
+/** What a request shows of one Pokémon: the species it shows as (the engine's name for it), maximum HP, level and the five stats. */
 function numbers(mon: RequestMon): string {
+  const species = mon.details.split(",")[0] as string;
   const level = /, L(\d+)/.exec(mon.details)?.[1] ?? "100";
   const maxhp = (mon.condition.split(" ")[0] as string).split("/")[1];
   const stats = Object.keys(mon.stats).sort().map((stat) => `${stat}=${mon.stats[stat]}`);
-  return [`L${level}`, `hp=${maxhp}`, ...stats].join(",");
+  return [species, `L${level}`, `hp=${maxhp}`, ...stats].join(",");
 }
 
 /**

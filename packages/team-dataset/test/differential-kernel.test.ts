@@ -10,7 +10,7 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, admissionLines, type Backend, freshSeed, MIN_FRESH_ITEMS, readAdmissionLines, readBackendAdmission } from "@areneon/differential";
-import { ACTIVE_FORMAT, abstained, goldenTeamVocabulary, KernelAbstain, loadEngine, loadKernelEffects, type MechanicsResult, type ParsedMechanicsQuery, type Settled, teamFixtures } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, abstained, goldenTeamVocabulary, KERNEL_LEDGER_SUFFIX, KernelAbstain, loadEngine, loadKernelEffects, type MechanicsResult, type ParsedMechanicsQuery, type Settled, teamFixtures } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { COMMITTED_CORPORA } from "../src/differential-mechanics.ts";
 import { freshBattle, importsKernel, interactionSweep, kernelSpecs, targetedSpecs, KERNEL_ADMISSION_HASH, KERNEL_INPUTS, KERNEL_KIND, KERNEL_LEDGER, kernelExportNames, type KernelHarness, kernelFresh, kernelHarness, kernelLedger, kernelRegression, poolHash } from "../src/differential-kernel.ts";
@@ -45,6 +45,28 @@ describe("1. regression: the kernel equals the probe on every query it covers", 
 });
 
 describe("1b. the targeted corpus and the interaction sweep: fully equal or abstained", () => {
+  it("every committed targeted case names a species, ability, moves and item the active format's engine data holds, and an ability of that species", () => {
+    const data = JSON.parse(readFileSync(fileURLToPath(new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/engine-data.json`, import.meta.url)), "utf8")) as { species: { id: string; abilities: string[] }[]; moves: { id: string }[]; abilities: { id: string }[]; items: { id: string }[] };
+    const species = new Map(data.species.map((x) => [x.id, x]));
+    const moves = new Set(data.moves.map((x) => x.id));
+    const abilities = new Set(data.abilities.map((x) => x.id));
+    const items = new Set(data.items.map((x) => x.id));
+    const problems: string[] = [];
+    for (const spec of targetedSpecs()) {
+      const entry = spec as unknown as { id: string; move: string; attacker: { species: string; ability: string; moves: string[]; item?: string }; defender: { species: string; ability: string; moves: string[]; item?: string } };
+      if (!moves.has(entry.move)) problems.push(`${entry.id}: move ${entry.move}`);
+      for (const side of [entry.attacker, entry.defender]) {
+        const known = species.get(side.species);
+        if (known === undefined) problems.push(`${entry.id}: species ${side.species}`);
+        else if (!known.abilities.includes(side.ability)) problems.push(`${entry.id}: ${side.species} has no ability ${side.ability}`);
+        if (!abilities.has(side.ability)) problems.push(`${entry.id}: ability ${side.ability}`);
+        for (const m of side.moves) if (!moves.has(m)) problems.push(`${entry.id}: move ${m}`);
+        if (side.item !== undefined && !items.has(side.item)) problems.push(`${entry.id}: item ${side.item}`);
+      }
+    }
+    expect(problems).toEqual([]);
+  });
+
   it("every committed targeted case (each with its reason) is equal to the probe or abstained", () => {
     const specs = targetedSpecs();
     expect(specs.length).toBeGreaterThan(10);
@@ -147,9 +169,9 @@ describe("3. the ledger", () => {
   it("the committed admission ledger is this kernel version's, built at the live Showdown pin; the one of the pin before #1636 is history and refused", () => {
     // The committed lines form; no silent pass when it is missing (readFileSync throws).
     const text = readFileSync(fileURLToPath(new URL(`../../../${KERNEL_LEDGER}`, import.meta.url)), "utf8");
-    // Showdown moved to the fork 27c735b6 (#1636), the effects record and the inventory fixture moved with it, and the ledger was rebuilt there
-    // (200,000 distinct covered queries, `gen9championsvgc2026regmc.damage-kernel.admission.27c735b6.jsonl`). The ledger built at 7244fe8e stays
-    // beside it unchanged as history: the live pin refuses it and nothing is admitted from it.
+    // The ledger of the live Showdown pin (200,000 distinct covered queries, `<format>.damage-kernel.admission.<showdown8>.jsonl`). The
+    // ledger built at 7244fe8e (Regulation M-C, before the fork pin) stays beside it unchanged as history: the live pin refuses it and
+    // nothing is admitted from it.
     const history = readFileSync(fileURLToPath(new URL("../../../config/backends/gen9championsvgc2026regmc.damage-kernel.admission.jsonl", import.meta.url)), "utf8");
     expect(() => readAdmissionLines(history, { showdown_commit: engine.commit })).toThrow("another pinned engine");
     expect(history).not.toBe(text);
@@ -173,9 +195,9 @@ describe("3. the ledger", () => {
       "packages/showdown-bridge/src/mechanics-query.ts",
       "packages/showdown-bridge/src/mechanics-result.ts",
       "packages/showdown-bridge/src/canonical-json.ts",
-      "config/mechanics/gen9championsvgc2026regmc.json",
+      `config/mechanics/${ACTIVE_FORMAT}.json`,
       `fixtures/showdown/${ACTIVE_FORMAT}/mechanics-inventory.json`,
-      "config/backends/gen9championsvgc2026regmc.damage-kernel.effects.27c735b6.json",
+      `config/backends/${ACTIVE_FORMAT}.damage-kernel.effects.${KERNEL_LEDGER_SUFFIX}.json`,
     ]) {
       expect(KERNEL_INPUTS).toContain(path);
     }

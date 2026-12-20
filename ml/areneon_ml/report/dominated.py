@@ -18,7 +18,7 @@ move, the types of each shown species and the type chart's cells come from the h
 table. Every other constant (the value of each ``damage_taken`` code, the same-type and spread
 factors, the threshold and which move targets are single, spread or random) is in the reviewed,
 versioned config record
-``config/diagnostics/<format>/dominated-move.v1.27c735b6.json``, which names the
+``config/diagnostics/<format>/dominated-move.v1.<pin>.json``, which names the
 engine-data table by hash; its own JCS hash is on the page.
 
 Score of a slot action, in exact rationals: base power, times the product over the target's shown
@@ -96,7 +96,14 @@ class DominatedError(MoveUseError):
 
 def config_file(format_id: str) -> Path:
     """The committed config record of a format."""
-    return REPO / "config" / "diagnostics" / format_id / "dominated-move.v1.27c735b6.json"
+    # The record is bound to the engine pin of the format's committed engine-data table (its first
+    # 8 characters), so a frozen regulation keeps the record of its own pin beside the active one.
+    engine = REPO / "fixtures" / "showdown" / format_id / "engine-data.json"
+    try:
+        pin = str(json.loads(engine.read_text())["showdown_commit"])[:8]
+    except (OSError, KeyError, ValueError):
+        pin = "unknown"
+    return REPO / "config" / "diagnostics" / format_id / f"dominated-move.v1.{pin}.json"
 
 
 @dataclass(frozen=True)

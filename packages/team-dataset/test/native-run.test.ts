@@ -16,10 +16,11 @@ import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
 import type { DigestPort } from "../src/native-audit-port.ts";
 import { forgetRoot, readRootOnce, DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
-const raw = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown> };
+const raw = activeFormatSample(JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown> };
 const backends = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/native-backend-full.json"), "utf8")).generation.backends;
 const withBackend = readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends } });
 const without = readTrainingRunConfig(raw);

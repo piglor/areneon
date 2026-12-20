@@ -14,6 +14,7 @@ import { DATASETS_DIR } from "../src/fixtures.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASET_DIR, fileKey, manifestKey, RUN_CONFIG_FILE, runInputLayout } from "../src/run-inputs.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 export const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
@@ -24,7 +25,7 @@ export const scratchDir = (): string => mkdtempSync(join(tmpdir(), "run-inputs-"
 export const removeDir = (dir: string): void => rmSync(dir, { recursive: true, force: true });
 
 export const DATASET_HASH = verifiedDatasetHash(engine, SOURCE, FORMAT);
-const tiny = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, any>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, any>;
 
 /** A run config (raw JSON) that names `path` as its dataset. */
 export function configFor(path: string, change: (raw: Record<string, any>) => void = () => undefined): Record<string, any> {

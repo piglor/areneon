@@ -43,6 +43,10 @@ export function readBeliefConfig(value: unknown, vocabulary: TeamVocabulary): Be
     check("non_isolating.targets", damage.non_isolating.targets, null, "target");
     check("unmodelled.abilities", damage.unmodelled.abilities, abilities, "ability");
     check("unmodelled.items", damage.unmodelled.items, items, "item");
+    if (damage.unmodelled.own_declined !== undefined) {
+      check("unmodelled.own_declined.abilities", damage.unmodelled.own_declined.abilities, abilities, "ability");
+      check("unmodelled.own_declined.items", damage.unmodelled.own_declined.items, items, "item");
+    }
   }
   const speed = config.speed_evidence;
   if (speed !== undefined) {

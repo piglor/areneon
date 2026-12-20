@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe } from "vitest";
 import { verifiedDatasetHash } from "../../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../../src/fixtures.ts";
 import { engine, FORMAT } from "../support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 export const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 export const PYTHON = join(ROOT, ".venv/bin/python");
@@ -48,7 +49,7 @@ export function describeProgress(title: string, define: (run: ProgressRun, progr
     beforeAll(() => {
       run.dir = mkdtempSync(join(tmpdir(), "areneon-progress-"));
       run.runDir = join(run.dir, "run");
-      const tiny = json<Record<string, unknown>>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json");
+      const tiny = activeFormatSample(json<Record<string, unknown>>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"));
       run.configFile = join(run.dir, "config.json");
       writeFileSync(run.configFile, JSON.stringify({ ...tiny, team_dataset: { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) } }));
       loop("run", "--config", run.configFile, "--run-dir", run.runDir, "--engine-data", DATA, "--generations", "1", "--node", process.execPath, "--worker-python", PYTHON);

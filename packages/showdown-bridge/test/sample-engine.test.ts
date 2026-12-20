@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { engineDataHash, exportEngineData } from "../src/engine-data.ts";
-import { GOLDEN_FORMAT } from "../src/golden.ts";
+import { SAMPLE_FORMAT } from "../src/sample-inputs.ts";
 import {
   loadSampleEngine,
   parseSampleEngine,
   SAMPLE_ENGINE_FILE,
-  SAMPLE_SHOWDOWN_COMMIT,
+  sampleShowdownCommit,
   SampleEngineError,
 } from "../src/sample-engine.ts";
 import { exportTeamVocabulary, teamVocabularyHash } from "../src/team-vocabulary.ts";
@@ -24,7 +24,7 @@ const doctor = (change: (r: Record<string, unknown>) => void): string => {
 describe("the sample engine record", () => {
   it("names the commit the samples are captured at", () => {
     const record = parseSampleEngine(text);
-    expect(SAMPLE_SHOWDOWN_COMMIT).toBe(record.showdown_commit);
+    expect(sampleShowdownCommit()).toBe(record.showdown_commit);
     expect(record.showdown_commit).toMatch(/^[0-9a-f]{40}$/);
   });
 
@@ -59,12 +59,12 @@ describe("the frozen engine build", () => {
   it("is at the sample commit and exports the recorded data", () => {
     const record = parseSampleEngine(text);
     expect(engine.commit).toBe(record.showdown_commit);
-    expect(engineDataHash(exportEngineData(engine, GOLDEN_FORMAT))).toBe(record.engine_data_hash);
+    expect(engineDataHash(exportEngineData(engine, SAMPLE_FORMAT))).toBe(record.engine_data_hash);
   });
 
   it("derives the recorded team vocabulary", () => {
     const record = parseSampleEngine(text);
-    expect(teamVocabularyHash(exportTeamVocabulary(engine, GOLDEN_FORMAT))).toBe(record.vocabulary_hash);
+    expect(teamVocabularyHash(exportTeamVocabulary(engine, SAMPLE_FORMAT))).toBe(record.vocabulary_hash);
   }, 120_000);
 });
 

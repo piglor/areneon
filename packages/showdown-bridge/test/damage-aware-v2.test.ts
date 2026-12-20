@@ -52,7 +52,7 @@ describe("construction (ADR-025 section 6, review finding N10)", () => {
   });
 
   it("refuses a prior of another format, whatever else matches: it is never used silently", () => {
-    expect(() => newActorV2({ worlds: fakePort(undefined, { prior_format_id: "gen9championsvgc2026regmd" }) })).toThrow("another format");
+    expect(() => newActorV2({ worlds: fakePort(undefined, { prior_format_id: "gen9championsvgc2026regmc" }) })).toThrow("another format");
   });
 
   it("refuses a port that holds another usage prior or another belief config than the record names", () => {
@@ -112,14 +112,15 @@ describe("scoring over sampled worlds", () => {
       const actor = newActorV2({ worlds: port, probe: (_context, query) => value(query) });
       const choice = actor(c.request, c.context) as string;
       const state = stateOf(c);
-      const foes = Object.keys(state.opponent.slots).sort().map((letter, position, all) => ({ loc: all.length - position, mon: state.opponent.roster[state.opponent.slots[letter] as number] as PublicMon })).filter((f) => !f.mon.fainted);
+      const foes = Object.keys(state.opponent.slots).sort().flatMap((letter, position, all) => (state.opponent.slots[letter] === null ? [] : [{ loc: all.length - position, mon: state.opponent.roster[state.opponent.slots[letter] as number] as PublicMon }])).filter((f) => !f.mon.fainted);
       const score = (candidate: string, world: number): number =>
         parseJointChoice(candidate).reduce((sum, part, slot) => {
           if (part.kind !== "move") return sum;
           const move = (active[slot]?.moves[part.index - 1] ?? { id: "" }) as { id: string; target?: string };
           if (move.target === undefined || category(move.id) === "Status") return sum;
           const targets = ["allAdjacentFoes", "allAdjacent", "randomNormal"].includes(move.target) ? foes : foes.filter((f) => f.loc === part.target);
-          return sum + targets.length * rollsValue(Array(16).fill(rollFor(markerOf(world), move.id, hot)), 100, 1_000_000);
+          // a move that hits one random foe is worth one hit (the rolls do not differ between the foes), not one per foe
+          return sum + (move.target === "randomNormal" ? Math.min(1, targets.length) : targets.length) * rollsValue(Array(16).fill(rollFor(markerOf(world), move.id, hot)), 100, 1_000_000);
         }, 0);
       const choices = legalOf(c).choices;
       const mean = choices.map((candidate) => Array.from({ length: 8 }, (_, w) => score(candidate, w)).reduce((a, b) => a + b, 0));

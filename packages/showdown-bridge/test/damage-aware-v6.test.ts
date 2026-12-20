@@ -405,7 +405,7 @@ describe("hidden-information invariance and determinism (the real probe)", () =>
   it("negative control: an actor handed the opponent's real sets makes different choices at such a request, so the comparison has teeth", async () => {
     let differing = 0;
     let compared = 0;
-    for (const battle of corpus.slice(0, 3)) {
+    for (const battle of corpus.slice(0, 6)) {
       const other = mutated(battle.teams.p2);
       const cheating = (real: PokemonSet[]) => (mon: PublicMon): AssumedSet => {
         const set = structuredClone(real.find((candidate) => [mon.species, mon.base_species].includes(toId(candidate.species)))) as PokemonSet;

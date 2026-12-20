@@ -25,6 +25,7 @@ import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleB
 import { type Engine, committedBattles, engineDataHash, frozenPairClient, loadEngine, pairFeatureSetup, readEngineDataAny, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
+import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
 import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
@@ -201,6 +202,11 @@ export type ClosableBackend = BattleBackend & { close(): void; judge?: Judge };
 export interface CampaignSeams {
   native?: (engine: Engine, mode: "natural" | "forced", judge: Judge) => ClosableBackend;
   regression_limit?: number;
+  /**
+   * The engine's verdict on each team (a stand-in for asking the native engine). Absent: the native engine is asked; with `native` given and no
+   * `refusals`, a stand-in backend is taken to refuse nothing and is not asked.
+   */
+  refusals?: (teams: readonly (readonly unknown[])[]) => (NativeRefusal | null)[];
 }
 
 type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
@@ -254,6 +260,26 @@ function parse(argv: readonly string[]): { mode: string; values: Values } {
   }
 }
 
+/** The engine's refusals of a pool's teams: the pool without them, and what was left out (`undefined` when nothing was). Typed, derived from the engine, never from a list here. */
+function refusedFrom(engine: Engine, pool: ReturnType<typeof armPoolDetail>["pool"], values: Values, repoRoot: string, seams: CampaignSeams): { pool: ReturnType<typeof armPoolDetail>["pool"]; refused?: RefusedSummary } {
+  const ask = verdictsOf(engine, values, repoRoot, seams);
+  return ask === undefined ? { pool } : filterRefused(pool, ask(pool.teams));
+}
+
+/** Who answers "does the engine refuse this team": the seam, the native engine, or nobody (a stand-in backend with no seam refuses nothing). */
+function verdictsOf(engine: Engine, values: Values, repoRoot: string, seams: CampaignSeams): ((teams: readonly (readonly unknown[])[]) => (NativeRefusal | null)[]) | undefined {
+  if (seams.refusals !== undefined) return seams.refusals;
+  if (seams.native !== undefined) return undefined;
+  return (teams) => {
+    const backend = nativeOf(engine, values, repoRoot, seams, "natural");
+    try {
+      return refusalsOf(backend, teams as never);
+    } finally {
+      backend.close();
+    }
+  };
+}
+
 export async function runCampaign(argv: readonly string[], repoRoot: string, log: (line: string) => void = () => undefined, seams: CampaignSeams = {}): Promise<unknown> {
   const { mode, values } = parse(argv);
   if (mode !== "shard" && mode !== "ledger") throw new CampaignUsageError("campaign: shard | ledger");
@@ -271,7 +297,15 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     if (error instanceof PoolSpecError) throw new CampaignUsageError(error.message);
     throw error;
   }
-  const { pool, dataset_hash, excluded_teams, excluded_abilities } = armPoolDetail(engine, poolSpec.kind === "dataset" ? poolSpec.dir : undefined);
+  // The mode's own arguments are checked before the engine is asked anything (the refused teams are drawn from the native engine).
+  if (mode === "shard") {
+    const [k, s] = (values.shard ?? "").split("/").map(Number) as [number, number];
+    if ((values.shard ?? "").split("/").length !== 2 || !Number.isSafeInteger(k) || !Number.isSafeInteger(s) || s < 1 || k < 0 || k >= s) throw new CampaignUsageError("--shard is K/S with 0 <= K < S");
+  } else if (values.shards === undefined || values.report === undefined) throw new CampaignUsageError("ledger needs --shards and --report");
+  const detail = armPoolDetail(engine, poolSpec.kind === "dataset" ? poolSpec.dir : undefined);
+  const { dataset_hash, excluded_teams, excluded_abilities } = detail;
+  // The teams the native engine refuses are left out of the corpus (counted, with their entities): they play on Showdown in training, and the ledger re-derives this set.
+  const { pool, refused } = refusedFrom(engine, detail.pool, values, repoRoot, seams);
   const classes = loadInteractionClasses();
   // The pair's identity is read (never written) from the run directory in both modes: the shards record it, the ledger checks it.
   const pairDir = values["pair-run-dir"];
@@ -282,11 +316,10 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
   const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] as string, values["pair-python"] as string, values["pair-engine-data"] ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json"), values["encoder-rebind-dir"]);
   const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
-  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair } }) };
+  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair } }) };
   if (mode === "shard") {
     const parts = (values.shard ?? "").split("/").map(Number);
     const [k, s] = parts as [number, number];
-    if (parts.length !== 2 || !Number.isSafeInteger(k) || !Number.isSafeInteger(s) || s < 1 || k < 0 || k >= s) throw new CampaignUsageError("--shard is K/S with 0 <= K < S");
     // No worker, so no pair battle: battle i takes mix i mod 4, and a shard K/S with S a multiple of 4 holds the mix K mod 4 alone.
     if (identityFile !== undefined && (s % PAIR_MIXES.length !== 0 || k % PAIR_MIXES.length === PAIR_MIXES.length - 1)) throw new CampaignUsageError(`--pair-identity (no worker) takes only shards of scripted battles: --shard K/S with S a multiple of ${PAIR_MIXES.length} and K mod ${PAIR_MIXES.length} not ${PAIR_MIXES.length - 1}`);
     const seed = campaignSeed({ backend_commit: fork });
@@ -305,10 +338,9 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
       await worker?.close();
     }
   }
-  if (values.shards === undefined || values.report === undefined) throw new CampaignUsageError("ledger needs --shards and --report");
   const forkDir = values["fork-dir"] ?? join(repoRoot, "vendor/ninjask");
   assertForkCheckout(forkDir, fork);
-  const fresh = values.shards.split(",").flatMap((file) => readShard(file));
+  const fresh = (values.shards as string).split(",").flatMap((file) => readShard(file));
   // An unplayable claim is never trusted: each is recorded again here, and must crash with the same engine error (#1539).
   let reRecorded = new Set<number>();
   if (fresh.some((b) => isUnplayable(b) && b.index < battles)) {
@@ -321,7 +353,12 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     }
   }
   const regression: BattleCorpus[] = [];
-  if (values.regression === true) regression.push(await regressionCorpus(engine, values, repoRoot, seams, classes));
+  let regressionRefused = 0;
+  if (values.regression === true) {
+    const made = await regressionCorpus(engine, values, repoRoot, seams, classes);
+    regression.push(made.corpus);
+    regressionRefused = made.refused;
+  }
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
   const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), audits: auditHashes(forkDir), regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
   writeFileSync(values.out, admissionLines(ledger));
@@ -334,14 +371,14 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     // The battles the referee could not play (re-recorded above): they hold their slot, and are no compared, equal or exercising battle.
     unplayable_battles: unplayableBattles(fresh, battles),
     // The pool the ledger's fresh corpus was drawn from: the ledger's corpus names it by `pool_hash`; a router or a doc says which pool it covers from here. `dataset_hash` is report metadata (what was read); `pool_hash` is what the admission binds.
-    pool: { kind: poolSpec.kind, pool_hash: source.pool_hash, dataset_hash, teams: pool.hashes.length, excluded_teams, excluded_abilities },
+    pool: { kind: poolSpec.kind, pool_hash: source.pool_hash, dataset_hash, teams: pool.hashes.length, excluded_teams, excluded_abilities, ...(refused === undefined ? {} : { refused }) },
     native_share_ppm,
     native_share_basis: "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
     cost_ms: { record: sum((b) => b.ms.record), natural: sum((b) => b.ms.natural), forced: sum((b) => b.ms.forced) },
-    regression: regression.map((c) => ({ id: c.tally.spec.id, battles: c.battles, steps: c.steps, differences: c.differences.length })),
+    regression: regression.map((c) => ({ id: c.tally.spec.id, battles: c.battles, steps: c.steps, differences: c.differences.length, ...(c.differences.length === 0 ? {} : { first_differences: c.differences.slice(0, 3) }), ...(regressionRefused === 0 ? {} : { refused_battles: regressionRefused }) })),
     ...ledgerCounts(ledger),
   };
-  writeFileSync(values.report, `${JSON.stringify(report, null, 2)}\n`);
+  writeFileSync(values.report as string, `${JSON.stringify(report, null, 2)}\n`);
   return report;
 }
 
@@ -374,18 +411,22 @@ export async function pairWorker(engine: Engine, runDir: string, python: string,
   };
 }
 
-/** The committed battles (random, unavailable, singles, search-fidelity) recorded on the pin and compared natural-seed: debugging evidence, never admission. */
-async function regressionCorpus(engine: Engine, values: Values, repoRoot: string, seams: CampaignSeams, classes: ReturnType<typeof loadInteractionClasses>): Promise<BattleCorpus> {
+/**
+ * The committed battles (random, unavailable, singles, search-fidelity) recorded on the pin and compared natural-seed: debugging evidence, never admission.
+ * A battle with a team the native engine refuses is left out and counted (`refused`), as the fresh corpus's pool leaves such teams out.
+ */
+async function regressionCorpus(engine: Engine, values: Values, repoRoot: string, seams: CampaignSeams, classes: ReturnType<typeof loadInteractionClasses>): Promise<{ corpus: BattleCorpus; refused: number }> {
   const specs = committedBattles(["random", "unavailable", "singles", "search-fidelity"]).slice(0, seams.regression_limit);
   const backend = nativeOf(engine, values, repoRoot, seams, "natural");
   try {
-    const corpus = newBattleCorpus({ id: "regression-committed-battles", kind: "regression", seed: campaignSeed({ backend_commit: values["fork-commit"] as string }), pool: sha256Jcs(specs.map((s) => s.spec.battle_id)), battles: specs.length }, classes);
-    for (let first = 0; first < specs.length; first += 16) {
-      const traces: BattleTrace[] = [];
-      for (const { spec } of specs.slice(first, first + 16)) traces.push(await traceOf(engine, spec));
-      addBattles(corpus, classes, backend, traces, 16);
-    }
-    return corpus;
+    const all: BattleTrace[] = [];
+    for (const { spec } of specs) all.push(await traceOf(engine, spec));
+    const ask = verdictsOf(engine, values, repoRoot, seams);
+    const verdicts = ask === undefined ? undefined : ask(all.flatMap((t) => [t.teams.p1, t.teams.p2]));
+    const kept = all.filter((_, i) => verdicts === undefined || (verdicts[2 * i] === null && verdicts[2 * i + 1] === null));
+    const corpus = newBattleCorpus({ id: "regression-committed-battles", kind: "regression", seed: campaignSeed({ backend_commit: values["fork-commit"] as string }), pool: sha256Jcs(kept.map((t) => t.battle_id)), battles: kept.length }, classes);
+    for (let first = 0; first < kept.length; first += 16) addBattles(corpus, classes, backend, kept.slice(first, first + 16), 16);
+    return { corpus, refused: all.length - kept.length };
   } finally {
     backend.close();
   }

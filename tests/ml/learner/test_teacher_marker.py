@@ -154,9 +154,9 @@ def test_a_full_pass_writes_a_marker_and_the_next_open_honours_it(
     second = open_teacher(stream, manifest, digest, encoders())
     # nothing but the digest check ran: no line check, no encode of any example
     assert (spies.checked, spies.encoded, spies.digests) == (0, 0, 1)
-    assert len(second) == len(first) == 55
+    assert len(second) == len(first) == 46
     assert second._offsets == first._offsets
-    assert [s.chosen for s in second.fetch(range(55))] == [s.chosen for s in first.fetch(range(55))]
+    assert [s.chosen for s in second.fetch(range(46))] == [s.chosen for s in first.fetch(range(46))]
 
 
 def test_the_offsets_equal_the_full_passes_and_an_independent_scan(
@@ -563,7 +563,7 @@ def test_a_sigkill_in_the_full_pass_leaves_no_marker(tmp_path: Path) -> None:
     out, err = first.communicate(timeout=300)
     assert first.returncode == 0, err
     assert len(markers(directory)) == 1
-    assert out.strip() == "55"
+    assert out.strip() == "46"
 
 
 def test_a_marker_that_cannot_be_written_does_not_fail_the_open(
@@ -576,7 +576,7 @@ def test_a_marker_that_cannot_be_written_does_not_fail_the_open(
 
     monkeypatch.setattr(tempfile, "mkstemp", refuse)
     opened = open_teacher(directory / "stream.jsonl", manifest, digest, encoders())
-    assert len(opened) == 55
+    assert len(opened) == 46
     assert not markers(directory)
     assert teacher_marker.write_marker(directory, build(), OFFSETS) is False
 
@@ -595,7 +595,7 @@ def test_a_stream_that_changed_during_the_pass_leaves_no_marker(
         return found
 
     monkeypatch.setattr(imitation, "_full_pass", grown)
-    assert len(open_teacher(stream, manifest, digest, encoders())) == 55
+    assert len(open_teacher(stream, manifest, digest, encoders())) == 46
     assert not markers(directory)
 
 
@@ -607,7 +607,7 @@ def test_two_processes_opening_at_once_leave_one_whole_marker(tmp_path: Path, sp
     first, second = child("open", directory), child("open", directory)
     results = [(*p.communicate(timeout=300), p.returncode) for p in (first, second)]
     assert [r[2] for r in results] == [0, 0], results
-    assert [r[0].strip() for r in results] == ["55", "55"]
+    assert [r[0].strip() for r in results] == ["46", "46"]
     assert len(markers(directory)) == 1
     assert not list(directory.glob(".*"))
     open_teacher(directory / "stream.jsonl", manifest, digest, encoders())
@@ -889,7 +889,7 @@ def test_a_stream_that_vanishes_after_the_pass_is_no_error_and_leaves_no_marker(
         return found
 
     monkeypatch.setattr(imitation, "_full_pass", vanishing)
-    assert len(open_teacher(stream, manifest, digest, encoders())) == 55
+    assert len(open_teacher(stream, manifest, digest, encoders())) == 46
     assert not markers(directory)
 
 

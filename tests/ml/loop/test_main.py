@@ -391,6 +391,9 @@ def backend_config(tmp_path: Path) -> tuple[Path, Path]:
     ledger = json.loads(
         (samples / "backend-admission/valid/battle-step-provisional.json").read_text()
     )
+    # the contract sample names the frozen sample engine; the run checks the live pin
+    engine_data = json.loads((FORMAT_DIR / "engine-data.json").read_text())
+    ledger["showdown_commit"] = engine_data["showdown_commit"]
     raw = tiny_config().raw
     raw["generation"]["backends"] = [
         {

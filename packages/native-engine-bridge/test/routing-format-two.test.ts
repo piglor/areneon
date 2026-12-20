@@ -2,7 +2,7 @@
 // it to Showdown, an experiment arm at the provisional tier stops native play at its first difference, and the run counts what the
 // pairs left exposed.
 import { readFileSync } from "node:fs";
-import { ACTIVE_FORMAT, GOLDEN_FORMAT, PINNED_SHOWDOWN_COMMIT, readFormTable } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, GOLDEN_FORMAT, nativeLedgerPath, PINNED_SHOWDOWN_COMMIT, readFormTable } from "@areneon/showdown-bridge";
 import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendEvents, readRoutingForm, type RoutingPolicy, routingForm, routingView } from "@areneon/differential";
 import { routingEntities, teamEntities } from "@areneon/differential/battle";
@@ -165,17 +165,16 @@ describe("an experiment arm at the provisional tier", () => {
 });
 
 describe("a Mega forme's entities are routed on (the Shadow Tag gap), against the committed data", () => {
-  // The engine's own form table and the full-tier ledger's routing form, both committed. The 400,000-battle ledger c50d7fe3 admits
-  // Shadow Tag (the 200,000-battle one left it out at 16 exercising steps, under the threshold of 20, with no difference); Shadow Tag is
+  // The engine's own form table and the routing form of the live pins' native-battle ledger, both committed. A ledger may leave Shadow
+  // Tag out (the provisional one has 2 exercising steps, under the threshold of 20, with no difference) or admit it; Shadow Tag is
   // taken out by hand so the gap holds whichever ledger is committed: Mega Gengar's species admitted and only its ability not,
   // so the refusal below is for the ability alone.
   const root = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
   const forms = readFormTable(JSON.parse(readFileSync(root(`fixtures/showdown/${ACTIVE_FORMAT}/form-table.json`), "utf8")), { showdown_commit: PINNED_SHOWDOWN_COMMIT, format_id: GOLDEN_FORMAT });
-  const committed = routingView(readRoutingForm(readFileSync(root("config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl"), "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT }));
+  const committed = routingView(readRoutingForm(readFileSync(root(nativeLedgerPath(ACTIVE_FORMAT, "battle-form")), "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT }));
   const view = { ...committed, admitted: new Set([...committed.admitted].filter((id) => id !== "ability:shadowtag")) };
   const team = (item: string) => ({ teams: { p1: [{ name: "", species: "Gengar", item, ability: "Cursed Body", moves: ["Protect", "Shadow Ball"] }], p2: [{ name: "", species: "Pikachu", item: "", ability: "Static", moves: ["Protect"] }] } }) as never;
-  it("has Mega Gengar admitted and Shadow Tag not (taken out by hand); the committed full ledger admits both", () => {
-    expect(committed.admitted.has("ability:shadowtag")).toBe(true);
+  it("has Mega Gengar admitted and Shadow Tag not (the committed ledger leaves it out, and it is taken out by hand if a later one admits it)", () => {
     expect(committed.admitted.has("species:gengarmega")).toBe(true);
     expect(view.admitted.has("species:gengarmega")).toBe(true);
     expect(view.admitted.has("ability:shadowtag")).toBe(false);

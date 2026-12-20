@@ -42,8 +42,9 @@ describe("the committed config", () => {
 
   it("passes the check against the pinned engine and the gap ledger, for every config in config/mechanics", () => {
     const files = readdirSync(MECHANICS_CONFIG_DIR).filter((file) => file.endsWith(".json"));
-    expect(files).toEqual([`${GOLDEN_FORMAT}.json`]);
-    for (const file of files) expect(checkMechanicsConfig(engine, loadMechanicsConfig(file.replace(/\.json$/, "")))).toEqual([]);
+    // the previous regulation's config stays as history: it is bound to the engine pin it was reviewed at, not this one
+    expect(files).toEqual(["gen9championsvgc2026regmc.json", `${GOLDEN_FORMAT}.json`]);
+    expect(checkMechanicsConfig(engine, loadMechanicsConfig(GOLDEN_FORMAT))).toEqual([]);
   });
 
   it("lists twelve removed keys at this pin (ADR-016)", () => {

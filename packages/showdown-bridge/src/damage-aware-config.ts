@@ -53,9 +53,9 @@ export function readDamageAwareConfig(value: unknown, vocabulary: TeamVocabulary
 /** The hash an identity names its config by: SHA-256 of the config's JCS bytes (`baseline_config_hash`). */
 export const damageAwareConfigHash = (config: AnyDamageAwareConfig): string => sha256Hex(jcs(config as unknown as Json));
 
-/** Read `<dir>/damage-aware.<version>.json` against `vocabulary`. */
+/** Read `<dir>/damage-aware.<version>.a2eddd7d.json` against `vocabulary`. */
 export function loadDamageAwareConfig(version: string, vocabulary: TeamVocabulary, dir: string = DAMAGE_AWARE_CONFIG_DIR): DamageAwareConfig {
-  return readDamageAwareConfig(JSON.parse(readFileSync(join(dir, `damage-aware.${version}.json`), "utf8")) as unknown, vocabulary);
+  return readDamageAwareConfig(JSON.parse(readFileSync(join(dir, `damage-aware.${version}.a2eddd7d.json`), "utf8")) as unknown, vocabulary);
 }
 
 /**
@@ -69,7 +69,7 @@ export function readDamageAwareConfigV2(value: unknown, vocabulary: TeamVocabula
   return config;
 }
 
-/** Read `<dir>/damage-aware.v2.27c735b6.json` (the belief record) against `vocabulary`. */
+/** Read `<dir>/damage-aware.v2.a2eddd7d.json` (the belief record) against `vocabulary`. */
 export function loadDamageAwareConfigV2(vocabulary: TeamVocabulary, dir: string = DAMAGE_AWARE_CONFIG_DIR): DamageAwareConfigV2 {
-  return readDamageAwareConfigV2(JSON.parse(readFileSync(join(dir, "damage-aware.v2.27c735b6.json"), "utf8")) as unknown, vocabulary);
+  return readDamageAwareConfigV2(JSON.parse(readFileSync(join(dir, "damage-aware.v2.a2eddd7d.json"), "utf8")) as unknown, vocabulary);
 }

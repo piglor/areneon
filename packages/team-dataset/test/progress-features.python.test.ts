@@ -14,6 +14,7 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetValidationPool } from "../src/progress-pool.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
@@ -33,7 +34,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
 
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "areneon-progress-features-"));
-    const tiny = json<{ seeds: Record<string, unknown>; model: { encoder: { options?: unknown } } }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json");
+    const tiny = activeFormatSample(json<{ seeds: Record<string, unknown>; model: { encoder: { options?: unknown } } }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"));
     const dataset = { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) };
     // The hash this checkout computes for the feature set is read from the refusal of a config that names a wrong one.
     const named = (feature_set_hash: string): unknown => ({ ...tiny, team_dataset: dataset, model: { ...tiny.model, encoder: { ...tiny.model.encoder, options: { candidate_features: { feature_set: "probe-damage/1", feature_set_hash } } } } });

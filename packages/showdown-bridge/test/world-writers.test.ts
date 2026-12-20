@@ -25,7 +25,7 @@ describe("the closed lists", () => {
   });
 });
 
-describe("the committed record (config/search/world-writers.v1.json)", () => {
+describe("the committed record (config/search/world-writers.v1.a2eddd7d.json)", () => {
   it("reads against the pinned engine, with every item classified once and the ids the fidelity oracle admits (slice F)", () => {
     const record = loadWorldWriters(engine, GOLDEN_FORMAT);
     expect(record.items.map((item) => item.id)).toEqual([...STATE_ITEM_IDS]);
@@ -47,7 +47,7 @@ describe("the committed record (config/search/world-writers.v1.json)", () => {
   });
 
   it("has a hash pinned from outside the code (Python's hashlib over the sorted-key bytes)", () => {
-    expect(worldWritersHash(loadWorldWriters(engine, GOLDEN_FORMAT))).toBe("2fcd175dbb42e059a1bcc1d79086e6e1be32aaf59d0eb464c0a0841cf6aee22c");
+    expect(worldWritersHash(loadWorldWriters(engine, GOLDEN_FORMAT))).toBe("46315432f104016cf6e76d6ef75e1083b4c473d5634e2e88a316766d78823a66");
   });
 
   it("is refused for another format", () => {

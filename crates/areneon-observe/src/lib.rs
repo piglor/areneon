@@ -18,6 +18,7 @@
     )
 )]
 
+pub mod active;
 pub mod assumed_driver;
 pub mod cache;
 pub mod cache_cli;

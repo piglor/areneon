@@ -6,9 +6,10 @@ import { enumerateCandidates, type RequestRecord } from "@areneon/showdown-bridg
 import { caseSpec, loadCorpus, replayCase } from "../../showdown-bridge/src/choice-corpus.ts";
 import { parseSweepArgs, playSweepBattle, restrictPool, restrictPoolToMoves, SWEEP_MIXES, SweepUsageError, uniformAllActor } from "../src/reducer-sweep.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const tiny = readTrainingRunConfig(JSON.parse(readFileSync(`${ROOT}fixtures/contracts/v1/training-run-config/valid/tiny.json`, "utf8")));
+const tiny = readTrainingRunConfig(activeFormatSample(JSON.parse(readFileSync(`${ROOT}fixtures/contracts/v1/training-run-config/valid/tiny.json`, "utf8"))));
 const pool = interimPoolSource(engine, tiny);
 const pendingCase = () => {
   const found = Object.values(loadCorpus()).find((c) => c.candidates.some((candidate) => candidate.pending));

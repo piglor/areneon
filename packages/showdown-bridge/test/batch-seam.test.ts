@@ -26,6 +26,7 @@ import { SAMPLES_DIR } from "../src/samples.ts";
 import { readTrainingRunConfig, type TrainingRunConfig } from "../src/training-run-config.ts";
 import { capture, type Captured, config, corpus, engine, mechanics, snapshot, stubProbe, vocabulary } from "./damage-aware-support.ts";
 import type { PokemonSet } from "../src/engine.ts";
+import { activeFormatSample } from "../src/active-sample.ts";
 
 // ---------------------------------------------------------------- primitives
 
@@ -382,7 +383,7 @@ describe("the feature builders through the wave", () => {
 
 // ---------------------------------------------------------------- a generation with and without the seam
 
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 const withFeatures = (hash: string, set = "probe-damage/1"): TrainingRunConfig => {
   const raw = structuredClone(tiny) as { model: { encoder: { options?: unknown } } };
   raw.model.encoder.options = { candidate_features: { feature_set: set, feature_set_hash: hash } };

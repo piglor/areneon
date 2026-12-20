@@ -19,12 +19,9 @@
   "max": 729
  },
  "action_sources": [
-  "ability: Dancer",
   "move: Round"
  ],
- "external_action_sources": [
-  "ability: Dancer"
- ],
+ "external_action_sources": [],
  "item_use_sources": [
   "move: Fling"
  ],

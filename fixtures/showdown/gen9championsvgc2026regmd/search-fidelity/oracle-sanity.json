@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "description": "Turns of the committed corpora on which the fork oracle's world reproduces the real turn line for line: a world built by the committed record with no X item and only the bookkeeping items written (turn number, active turns, last move, faint totals), the recorded joint choices (F1) and a fixed sample of own candidates against opponent replies (F2) all equal. Picked by test/fidelity/oracle-sanity-cli.ts: the first qualifying turns of each corpus.",
+  "picks": [
+    {
+      "corpus": "random",
+      "battle": "b01",
+      "player": "p1",
+      "turn": 4
+    },
+    {
+      "corpus": "random",
+      "battle": "b01",
+      "player": "p2",
+      "turn": 4
+    },
+    {
+      "corpus": "random",
+      "battle": "b01",
+      "player": "p2",
+      "turn": 5
+    },
+    {
+      "corpus": "random",
+      "battle": "b01",
+      "player": "p1",
+      "turn": 6
+    },
+    {
+      "corpus": "random",
+      "battle": "b01",
+      "player": "p2",
+      "turn": 6
+    },
+    {
+      "corpus": "unavailable",
+      "battle": "b00",
+      "player": "p1",
+      "turn": 3
+    },
+    {
+      "corpus": "unavailable",
+      "battle": "b00",
+      "player": "p2",
+      "turn": 3
+    },
+    {
+      "corpus": "unavailable",
+      "battle": "b00",
+      "player": "p1",
+      "turn": 4
+    },
+    {
+      "corpus": "unavailable",
+      "battle": "b00",
+      "player": "p2",
+      "turn": 4
+    },
+    {
+      "corpus": "unavailable",
+      "battle": "b00",
+      "player": "p1",
+      "turn": 5
+    },
+    {
+      "corpus": "search-fidelity",
+      "battle": "b00",
+      "player": "p1",
+      "turn": 2
+    },
+    {
+      "corpus": "search-fidelity",
+      "battle": "b00",
+      "player": "p1",
+      "turn": 7
+    },
+    {
+      "corpus": "search-fidelity",
+      "battle": "b00",
+      "player": "p2",
+      "turn": 7
+    },
+    {
+      "corpus": "search-fidelity",
+      "battle": "b00",
+      "player": "p1",
+      "turn": 8
+    },
+    {
+      "corpus": "search-fidelity",
+      "battle": "b00",
+      "player": "p2",
+      "turn": 8
+    }
+  ]
+}
