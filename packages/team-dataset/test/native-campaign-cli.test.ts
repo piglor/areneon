@@ -10,7 +10,8 @@ import { readAdmissionLines } from "@areneon/differential";
 import { ACTIVE_FORMAT, loadEngine, recordHash, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
-import { AUDIT_FILES, type CampaignBattle, CampaignError, campaignSeed, type CampaignSource } from "../src/native-campaign.ts";
+import { AUDIT_FILES, type CampaignBattle, CampaignError, campaignSeed, type CampaignSource, shownSpeciesHash } from "../src/native-campaign.ts";
+import { shownSpecies } from "../../public-state/src/index.ts";
 import { assertBuildRecord, assertForkCheckout, assertJudged, CampaignUsageError, NATIVE_THREADS_DEFAULT, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "../src/fixtures.ts";
@@ -358,9 +359,15 @@ describe("the teams the native engine refuses", () => {
     const none = { native: stand as never, refusals: (teams: readonly unknown[]) => teams.map(() => null), regression_limit: 1 };
     await runCampaign(["shard", ...base, "--shard", "0/1", "--battles", "1", "--out", join(d, "s.jsonl")], ROOT, undefined, none);
     const [line] = readShard(join(d, "s.jsonl")) as CampaignBattle[];
-    expect(line?.source).toEqual({ fork_commit: COMMIT, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: 30 });
+    // The source names the engine's shown-species table the exercised species were read with (a hidden forme exercises the set's species).
+    expect(line?.source).toEqual({ fork_commit: COMMIT, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: 30, shown_species: shownSpeciesHash({ shown_as: shownSpecies(FORMAT) }) });
     // The ledger re-derives the verdicts: shards drawn with no refusal do not stand under a verdict that refuses some.
     await expect(runCampaign(["ledger", ...base, "--shards", join(d, "s.jsonl"), "--battles", "1", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", FORK.dir], ROOT, undefined, seams)).rejects.toThrow("another corpus");
+    // A line read without the table (an older shard: the species as shown) is another corpus: the two readings never mix in a ledger.
+    const older = { ...(line as CampaignBattle), source: { ...(line as CampaignBattle).source } };
+    delete older.source.shown_species;
+    writeFileSync(join(d, "old.jsonl"), `${JSON.stringify(older)}\n`);
+    await expect(runCampaign(["ledger", ...base, "--shards", join(d, "old.jsonl"), "--battles", "1", "--out", join(d, "l2.jsonl"), "--report", join(d, "r2.json"), "--fork-dir", FORK.dir], ROOT, undefined, none)).rejects.toThrow("another corpus");
   }, 300_000);
 
   it("fails closed: a refused team that reaches native play is a refusal difference, never a played battle", async () => {
