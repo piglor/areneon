@@ -1,5 +1,5 @@
 //! One slot's evidence and the forme-and-item weights it leaves (`slotEvidence` of `evidence.ts` and `slotWork` of
-//! `belief.ts`), for a channel with no engine-sent sheet, no trapping flags and no damage or speed evidence: the closed
+//! `belief.ts`), for a channel with no engine-sent sheet and no damage or speed evidence (the own request's trapping flags are an optional input): the closed
 //! regime the native path serves.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,7 +8,7 @@ use num_bigint::BigInt;
 use num_traits::Zero;
 
 use super::fields::{
-    Dist, Floor, ability_dist, item_dist, only, spread_dist, uniform_dist, weight_of,
+    Dist, Floor, ability_dist, item_dist, only, restrict, spread_dist, uniform_dist, weight_of,
 };
 use super::moves::{MoveModel, move_model};
 use super::prior::{Forme, Species};
@@ -28,6 +28,8 @@ pub enum BeliefError {
     EvidenceHasNoSupport,
     EmptyDistribution,
     DisguiseAssignmentsExceeded,
+    /// The trapping check answered with another shape than its observation: a defect of the run, never a refused block.
+    TrapCheckShape,
 }
 
 impl BeliefError {
@@ -45,6 +47,7 @@ impl BeliefError {
             Self::EvidenceHasNoSupport => "evidence_has_no_support",
             Self::EmptyDistribution => "empty_distribution",
             Self::DisguiseAssignmentsExceeded => "disguise_assignments_exceeded",
+            Self::TrapCheckShape => "trap_check_shape",
         }
     }
 }
@@ -190,12 +193,15 @@ struct Listed<'f> {
     mega: bool,
     dist: Dist<String>,
     verdict: Verdict,
+    /// The share of the listed abilities' mass the own request's trapping flags leave.
+    share: Ratio,
 }
 
 /// The forme-and-item weights of one slot, after the ability, item and move evidence.
 ///
 /// `known` is the set of moves the vocabulary knows when an identity-hiding member may sit in the slot (the mixture), else
-/// `None`.
+/// `None`. `trap` is the abilities the own request's trapping flags exclude for the slot (`None` when none): they get weight 0
+/// and a forme's weight is scaled by the share left.
 ///
 /// # Errors
 /// The evidence leaves no forme with a positive weight, or the prior or vocabulary lacks a forme of the slot.
@@ -205,6 +211,7 @@ pub fn slot_work(
     ev: &SlotEvidence,
     ctx: &Context<'_>,
     known: Option<&BTreeSet<String>>,
+    trap: Option<&BTreeSet<String>>,
 ) -> Result<Vec<FormeWork>, BeliefError> {
     let mega_of =
         |f: &Forme| -> Result<bool, BeliefError> { Ok(is_mega(species, f, ctx.entry(&f.id)?)) };
@@ -258,13 +265,20 @@ pub fn slot_work(
         return Err(BeliefError::EvidenceHasNoSupport);
     }
 
+    // An ability the Pokemon showed itself that the own request's flags rule out: the flags and the reveal cannot both hold.
+    if let (Some(trap), Some(shown)) = (trap, &ev.ability)
+        && trap.contains(shown)
+    {
+        return Err(BeliefError::EvidenceHasNoSupport);
+    }
+
     // The ability list in force per forme, and what the revealed ability says about each.
     let mut abilities_of = Vec::with_capacity(formes.len());
     for f in &formes {
         let entry = ctx.entry(&f.id)?;
         let mega = is_mega(species, f, entry);
         let evolved = mega && (ev.mega || ev.shown.as_deref() == Some(f.id.as_str()));
-        let dist = if mega && !evolved {
+        let listed = if mega && !evolved {
             match &f.holder_abilities {
                 None => base_abilities.clone(),
                 Some(h) => ability_dist(
@@ -282,6 +296,19 @@ pub fn slot_work(
                 ctx.floor_of(f.abilities.denominator),
             )
         };
+        // The own request's trapping flags: abilities the engine says the shown foe cannot hold get weight 0.
+        let (dist, share) = match trap {
+            None => (listed, Ratio::one()),
+            Some(excluded) => {
+                let kept = restrict(&listed, excluded);
+                let share = if kept.total == listed.total {
+                    Ratio::one()
+                } else {
+                    ratio(&kept.total, &listed.total)?
+                };
+                (kept, share)
+            }
+        };
         let verdict = match &ev.ability {
             None => Verdict::Free,
             Some(a) if evolved && pre_abilities.contains(a.as_str()) => Verdict::Ambiguous,
@@ -293,6 +320,7 @@ pub fn slot_work(
             mega,
             dist,
             verdict,
+            share,
         });
     }
     let usable =
@@ -308,6 +336,7 @@ pub fn slot_work(
         mega,
         dist,
         verdict,
+        share: trapped_share,
     } in abilities_of
     {
         let entry = ctx.entry(&f.id)?;
@@ -372,7 +401,10 @@ pub fn slot_work(
         );
         let share = Ratio::new(BigInt::from(f.weight), BigInt::from(species.denominator))
             .ok_or(BeliefError::EmptyDistribution)?;
-        let weight = share.mul(&ability_likelihood).mul(&found.likelihood);
+        let weight = share
+            .mul(&ability_likelihood)
+            .mul(&trapped_share)
+            .mul(&found.likelihood);
         work.push(FormeWork {
             id: f.id.clone(),
             mega,
@@ -483,7 +515,7 @@ mod tests {
 
     fn work(ev: &SlotEvidence) -> Result<Vec<FormeWork>, BeliefError> {
         let vocabulary = vocabulary();
-        slot_work(&species(), ev, &Context::new(&vocabulary, 0), None)
+        slot_work(&species(), ev, &Context::new(&vocabulary, 0), None, None)
     }
 
     fn seen(shown: &str) -> SlotEvidence {
@@ -536,6 +568,7 @@ mod tests {
             &SlotEvidence::default(),
             &Context::new(&vocabulary, 0),
             None,
+            None,
         );
         assert_eq!(result.unwrap_err(), BeliefError::FormeNotInPrior);
     }
@@ -549,14 +582,14 @@ mod tests {
             ..seen("alpha")
         };
         // Without a possible disguise the move adds nothing (Struggle, a copied move).
-        assert!(slot_work(&species(), &ev, &ctx, None).is_ok());
+        assert!(slot_work(&species(), &ev, &ctx, None, None).is_ok());
         let known: BTreeSet<String> = ["m1", "elsewhere"].map(str::to_owned).into();
         assert_eq!(
-            slot_work(&species(), &ev, &ctx, Some(&known)).unwrap_err(),
+            slot_work(&species(), &ev, &ctx, Some(&known), None).unwrap_err(),
             BeliefError::EvidenceHasNoSupport
         );
         let known: BTreeSet<String> = ["m1"].map(str::to_owned).into();
-        assert!(slot_work(&species(), &ev, &ctx, Some(&known)).is_ok());
+        assert!(slot_work(&species(), &ev, &ctx, Some(&known), None).is_ok());
     }
 
     #[test]
@@ -574,6 +607,7 @@ mod tests {
             &lone,
             &SlotEvidence::default(),
             &Context::new(&vocabulary, 0),
+            None,
             None,
         );
         assert_eq!(result.unwrap_err(), BeliefError::EmptyDistribution);
@@ -631,7 +665,7 @@ mod tests {
         use BeliefError::{
             BroughtExceedsPicked, DisguiseAssignmentsExceeded, EmptyDistribution,
             EvidenceHasNoSupport, FormatMismatch, FormeNotInPrior, ItemClauseUnsupported,
-            ReaderFlagged, SpeciesNotInPrior, TeamSize,
+            ReaderFlagged, SpeciesNotInPrior, TeamSize, TrapCheckShape,
         };
         let codes: Vec<&str> = [
             ReaderFlagged,
@@ -644,11 +678,73 @@ mod tests {
             EvidenceHasNoSupport,
             EmptyDistribution,
             DisguiseAssignmentsExceeded,
+            TrapCheckShape,
         ]
         .iter()
         .map(|e| e.code())
         .collect();
-        assert_eq!(codes.len(), 10);
+        assert_eq!(codes.len(), 11);
         assert!(!codes.contains(&"mixture"));
+    }
+
+    fn trapped(ev: &SlotEvidence, excluded: &[&str]) -> Result<Vec<FormeWork>, BeliefError> {
+        let vocabulary = vocabulary();
+        let excluded: BTreeSet<String> = excluded.iter().map(|a| (*a).to_owned()).collect();
+        slot_work(
+            &species(),
+            ev,
+            &Context::new(&vocabulary, 0),
+            None,
+            Some(&excluded),
+        )
+    }
+
+    #[test]
+    fn a_trapping_exclusion_zeroes_the_ability_and_scales_the_forme_by_the_share_left() {
+        let plain = work(&seen("alpha")).unwrap();
+        let cut = trapped(&seen("alpha"), &["a2"]).unwrap();
+        assert_eq!(plain.len(), cut.len());
+        for (before, after) in plain.iter().zip(&cut) {
+            assert_eq!(after.id, before.id);
+            let left = weight_of(&after.abilities, &"a1".to_owned());
+            assert!(after.abilities.options.iter().all(|o| o.id != "a2"));
+            let share = Ratio::new(left, before.abilities.total.clone()).unwrap();
+            assert_eq!(after.weight, before.weight.mul(&share));
+        }
+        // An exclusion that names no listed ability changes nothing.
+        let same = trapped(&seen("alpha"), &["elsewhere"]).unwrap();
+        assert_eq!(
+            same.iter().map(|w| &w.weight).collect::<Vec<_>>(),
+            plain.iter().map(|w| &w.weight).collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn every_ability_of_every_forme_excluded_leaves_no_support() {
+        assert_eq!(
+            trapped(&seen("alpha"), &["a1", "a2"]).unwrap_err(),
+            BeliefError::EvidenceHasNoSupport
+        );
+        // An evolved Mega lists its own ability: the species' exclusion does not reach it.
+        let mega = SlotEvidence {
+            mega: true,
+            mega_stone: Some("alphite".to_owned()),
+            ..seen("alphamega")
+        };
+        assert_eq!(trapped(&mega, &["a1", "a2"]).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn a_revealed_ability_the_flags_exclude_contradicts_them_and_one_they_leave_stays_fixed() {
+        let with = |ability: &str| SlotEvidence {
+            ability: Some(ability.to_owned()),
+            ..seen("alpha")
+        };
+        assert_eq!(
+            trapped(&with("a2"), &["a2"]).unwrap_err(),
+            BeliefError::EvidenceHasNoSupport
+        );
+        let fixed = trapped(&with("a1"), &["a2"]).unwrap();
+        assert!(fixed.iter().all(|w| w.abilities.options.len() == 1));
     }
 }

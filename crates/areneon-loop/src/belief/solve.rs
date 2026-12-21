@@ -2,19 +2,19 @@
 //! distribution over its forme, ability, item, spread and move set, coupled across slots only by the Item Clause and the
 //! brought set. Exact arithmetic throughout.
 //!
-//! Served here: a channel with no engine-sent sheet, no trapping flags and no damage or speed evidence. A disguise mixture
+//! Served here: a channel with no engine-sent sheet and no damage or speed evidence; the own request's trapping flags are an
+//! optional input ([`Trapping`]). A disguise mixture
 //! (an identity-hiding member unsettled while a position is shown) is [`Outcome::Mixture`]: the assignments and their
 //! weights, which the opponent sheet block does not serve (it is left to Showdown).
 //!
 //! # What the caller refuses first
 //!
 //! [`belief`] takes only what the closed regime may give it: the preview entries and the evidence of each ([`OpponentMon`]
-//! has no field for a sheet, a reader flag or a trapping flag). The caller MUST therefore, before calling it, refuse
-//! (with the TypeScript belief's own outcome, never by calling this function)
+//! has no field for a sheet or a reader flag), and the own request's trapping check. The caller MUST therefore, before calling
+//! it, refuse (with the TypeScript belief's own outcome, never by calling this function)
 //!
-//! * a channel the reader flagged a line of (`reader_flagged`),
-//! * an opponent half that carries an engine-sent sheet (the open regime has its own builder), and
-//! * a request whose own trapping flags the belief would read (those runs stay on Showdown).
+//! * a channel the reader flagged a line of (`reader_flagged`), and
+//! * an opponent half that carries an engine-sent sheet (the open regime has its own builder).
 //!
 //! `tests/belief_cases.rs` pins the input type to exactly these fields.
 
@@ -31,6 +31,7 @@ use super::item_clause::{ClauseWeights, solve_item_clause};
 use super::prior::{BeliefConfig, Forme, Species, UsagePrior};
 use super::ratio::{Ratio, integerise, lcm};
 use super::slot::{BeliefError, Context, FormeWork, SlotEvidence, slot_work};
+use super::trapping::{TrapCheck, TrapMon, TrapSlot, trap_exclusions, trap_slot};
 use super::vocab::BeliefVocabulary;
 
 /// One opponent preview entry as the belief reads it.
@@ -43,6 +44,14 @@ pub struct OpponentMon {
     /// An Illusion twin the reader holds.
     pub phantom: bool,
     pub evidence: SlotEvidence,
+}
+
+/// The own request's trapping flags as the belief reads them: the engine's check and, per preview slot, what the reader holds of
+/// the opponent Pokemon (`trapEvidence`'s input).
+#[derive(Clone, Copy)]
+pub struct Trapping<'a> {
+    pub check: &'a dyn TrapCheck,
+    pub mons: &'a [TrapMon],
 }
 
 /// What the native belief gives.
@@ -355,18 +364,20 @@ pub fn slot_species(
     })
 }
 
-/// The belief at a request of a closed-regime channel. The caller refuses reader flags, a present sheet and trapping flags first
-/// (see the module documentation).
+/// The belief at a request of a closed-regime channel. The caller refuses reader flags and a present sheet first (see the module
+/// documentation). `trapping` is the own request's trapping check (`None`: no information), applied only when no disguise
+/// mixture is in play.
 ///
 /// # Errors
-/// A [`BeliefError`] for a prior, vocabulary or team the belief refuses, evidence that leaves no world, or a disguise mixture
-/// (not served yet).
+/// A [`BeliefError`] for a prior, vocabulary or team the belief refuses, evidence that leaves no world, a trapping check that
+/// answers with another shape than its observation, or a disguise mixture (not served yet).
 #[allow(clippy::too_many_lines)]
 pub fn belief(
     prior: &UsagePrior,
     vocabulary: &BeliefVocabulary,
     config: &BeliefConfig,
     mons: &[OpponentMon],
+    trapping: Option<Trapping<'_>>,
 ) -> Result<Outcome, BeliefError> {
     if prior.format_id != vocabulary.format_id
         || prior.engine_data_hash != vocabulary.engine_data_hash
@@ -443,9 +454,29 @@ pub fn belief(
             .collect()
     });
     let species: Vec<&Species> = chosen.iter().map(|(s, _)| s).collect();
+
+    // The own request's trapping flags. Not under a disguise mixture: the shown foe may be another member.
+    let mut traps: Vec<Option<BTreeSet<String>>> = vec![None; mons.len()];
+    if let Some(found) = trapping
+        && !found.check.observed().is_empty()
+    {
+        if found.mons.len() != mons.len() {
+            return Err(BeliefError::TrapCheckShape);
+        }
+        let slots: Vec<TrapSlot> = found
+            .mons
+            .iter()
+            .enumerate()
+            .map(|(i, mon)| trap_slot(i, mon, &ctx.roster, !mixed))
+            .collect();
+        for (i, excluded) in trap_exclusions(found.check, &slots)? {
+            traps[i] = Some(excluded);
+        }
+    }
+
     let mut memo = Memo::default();
     let work_of = |memo: &mut Memo, i: usize, ev: &SlotEvidence| {
-        memo.work(species[i], &ctx, known.as_ref(), i, ev)
+        memo.work(species[i], &ctx, known.as_ref(), i, ev, traps[i].as_ref())
     };
 
     // Which slot each shown position may belong to: itself, or an unsettled hiding member, when the evidence can sit there.
@@ -576,7 +607,8 @@ fn attribute(own: &[SlotEvidence], shown: &[usize], target: &[usize]) -> Vec<Slo
         .collect()
 }
 
-/// One slot's evidence work, or the refusal it led to, per (slot, evidence): the work is shared across assignments.
+/// One slot's evidence work, or the refusal it led to, per (slot, evidence): the work is shared across assignments (a slot's
+/// trapping exclusions are fixed for the whole belief, so they are not part of the key).
 type Shared = Result<Rc<Vec<FormeWork>>, BeliefError>;
 
 #[derive(Default)]
@@ -592,6 +624,7 @@ impl Memo {
         known: Option<&BTreeSet<String>>,
         i: usize,
         ev: &SlotEvidence,
+        trap: Option<&BTreeSet<String>>,
     ) -> Shared {
         let key = (
             i,
@@ -603,7 +636,7 @@ impl Memo {
         if let Some(hit) = self.map.get(&key) {
             return hit.clone();
         }
-        let made = slot_work(species, ev, ctx, known).map(Rc::new);
+        let made = slot_work(species, ev, ctx, known, trap).map(Rc::new);
         self.map.insert(key, made.clone());
         made
     }

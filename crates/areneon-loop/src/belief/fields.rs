@@ -182,6 +182,24 @@ pub fn weight_of<T: PartialEq>(dist: &Dist<T>, id: &T) -> BigInt {
         .map_or_else(BigInt::zero, |o| o.weight.clone())
 }
 
+/// The options of a distribution that are not in `excluded` (the whole distribution when none is).
+#[must_use]
+pub fn restrict(dist: &Dist<String>, excluded: &BTreeSet<String>) -> Dist<String> {
+    let options: Vec<Opt<String>> = dist
+        .options
+        .iter()
+        .filter(|o| !excluded.contains(&o.id))
+        .cloned()
+        .collect();
+    if options.len() == dist.options.len() {
+        return dist.clone();
+    }
+    Dist {
+        total: total_of(&options),
+        options,
+    }
+}
+
 /// The key of every spread the list does not name, taken as one entry.
 pub const OTHER_SPREAD: &str = "other";
 

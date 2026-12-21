@@ -1,0 +1,402 @@
+//! The own request's trapping check answered by Ninjask, against the TypeScript check on the pinned Showdown.
+//!
+//! `fixtures/native-loop/belief-blocks.json` (made by `packages/showdown-bridge/scripts/native-belief-block-ref.ts`) holds, per
+//! request of the first closed-regime battles, the TypeScript check's observation and every answer it gave per candidate
+//! foe, and two sweeps over the whole roster. This test builds the same scenario on the real engine
+//! (`areneon_loop_ninjask::trap::NinjaskTrap`) and holds
+//!
+//! 1. the observation of the own request equal,
+//! 2. every recorded answer equal (a candidate Ninjask cannot judge shows what was observed, as the check does), the sweeps'
+//!    whole roster included, and
+//! 3. the block of every request, built with the engine's check, bit-equal to the TypeScript block.
+//!
+//! All mismatches are collected and named in one failure. Absent inputs skip the test unless `ARENEON_REQUIRE_NINJASK=1`.
+
+mod common;
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::fmt::Write;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
+use areneon_loop::belief::trapping::{TrapCandidate, TrapInput, TrapLevel, TrapProbe};
+use areneon_loop::belief::vocab::BeliefVocabulary;
+use areneon_loop::encode::{RowEncoder, SeatRows};
+use areneon_loop_ninjask::trap::NinjaskTrap;
+use areneon_observe::jcs::canonicalize;
+use areneon_observe::player_view::Regime;
+use areneon_observe_core::encoder::Config;
+use ninjask::Dex;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+fn root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
+        .unwrap()
+}
+
+fn read(path: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(root().join(path)).unwrap()).unwrap()
+}
+
+fn levels(list: &Value) -> Vec<TrapLevel> {
+    list.as_array()
+        .unwrap()
+        .iter()
+        .map(|n| match n.as_u64().unwrap() {
+            0 => TrapLevel::No,
+            1 => TrapLevel::Maybe,
+            2 => TrapLevel::Trapped,
+            other => panic!("a trapping level {other}"),
+        })
+        .collect()
+}
+
+fn sha(block: &Value) -> String {
+    Sha256::digest(canonicalize(block).unwrap().as_bytes())
+        .iter()
+        .fold(String::new(), |mut hex, b| {
+            write!(hex, "{b:02x}").unwrap();
+            hex
+        })
+}
+
+/// The candidate a table key (`species|ability|item`) names.
+fn candidate(key: &str) -> TrapCandidate {
+    let mut parts = key.split('|');
+    let species = parts.next().unwrap().to_owned();
+    let ability = parts.next().unwrap().to_owned();
+    let item = parts.next().filter(|i| !i.is_empty()).map(str::to_owned);
+    TrapCandidate {
+        species,
+        ability,
+        item,
+    }
+}
+
+/// What the probe says of a candidate as the belief reads it: an unjudged candidate shows what was observed.
+fn shown(probe: &dyn TrapProbe, input: &TrapInput, key: &str) -> Vec<TrapLevel> {
+    probe
+        .shows(input, &candidate(key))
+        .unwrap_or_else(|| input.observed.clone())
+}
+
+/// Every answer of a recorded table against the probe's, the mismatches named.
+fn compare(
+    probe: &dyn TrapProbe,
+    input: &TrapInput,
+    table: &Value,
+    at: &str,
+    out: &mut Vec<String>,
+) -> usize {
+    let mut checked = 0;
+    for (key, want) in table.as_object().unwrap() {
+        checked += 1;
+        let got = shown(probe, input, key);
+        if got != levels(want) {
+            out.push(format!("{at} {key}: Showdown {want}, Ninjask {got:?}"));
+        }
+    }
+    checked
+}
+
+/// The engine's answers, kept per (own side, candidate): the own side repeats across a game's requests, the answer is a function
+/// of the two, and the debug build of the engine is slow.
+type Answers = HashMap<(String, TrapCandidate), Option<Vec<TrapLevel>>>;
+
+struct Kept<'a> {
+    probe: &'a NinjaskTrap<'a>,
+    answers: RefCell<Answers>,
+    engine_calls: Cell<usize>,
+}
+
+impl TrapProbe for Kept<'_> {
+    fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+        let key = (format!("{input:?}"), candidate.clone());
+        if let Some(hit) = self.answers.borrow().get(&key) {
+            return hit.clone();
+        }
+        self.engine_calls.set(self.engine_calls.get() + 1);
+        let found = self.probe.shows(input, candidate);
+        self.answers.borrow_mut().insert(key, found.clone());
+        found
+    }
+}
+
+fn on_a_worker(body: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(16 << 20)
+        .spawn(body)
+        .expect("a worker thread")
+        .join()
+        .expect("the test body passed");
+}
+
+#[test]
+fn ninjask_answers_the_trapping_check_as_showdown_does() {
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    on_a_worker(move || {
+        let reference = read("fixtures/native-loop/belief-blocks.json");
+        let active = read("config/regulation/active.json");
+        let format = active["format_id"].as_str().unwrap();
+        let vocabulary = BeliefVocabulary::read(
+            &read(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
+        .unwrap();
+        let setup = BeliefSetup {
+            prior: UsagePrior::read(&read(&format!(
+                "config/opponent-model/{format}/{}",
+                reference["prior"].as_str().unwrap()
+            )))
+            .unwrap(),
+            vocabulary: vocabulary.clone(),
+            config: BeliefConfig::read(&read(&format!(
+                "config/opponent-model/{format}/{}",
+                reference["config"].as_str().unwrap()
+            )))
+            .unwrap(),
+            features_hash: reference["block_hash"].as_str().unwrap().to_owned(),
+            k: SHEET_K,
+        };
+        let dex =
+            Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
+        let engine = NinjaskTrap::new(dex, &vocabulary);
+        let probe = Kept {
+            probe: &engine,
+            answers: RefCell::new(HashMap::new()),
+            engine_calls: Cell::new(0),
+        };
+        let encoder = RowEncoder::load(
+            &root(),
+            Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap(),
+            Vec::new(),
+            Regime::Closed,
+            0,
+        )
+        .unwrap();
+
+        let (mut mismatches, mut answers, mut requests, mut swept) = (Vec::new(), 0, 0, 0);
+        for battle in reference["battles"].as_array().unwrap() {
+            let id = battle["id"].as_str().unwrap();
+            let file = read(&format!("fixtures/showdown/{format}/random/{id}.json"));
+            for seat in battle["seats"].as_array().unwrap() {
+                let player = seat["player"].as_str().unwrap();
+                let team: Vec<Value> = file["teams"][player].as_array().unwrap().clone();
+                let lines: Vec<String> = file["channels"][player]["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| l.as_str().unwrap().to_owned())
+                    .collect();
+                let mut rows = SeatRows::open(&encoder, player, &team).unwrap();
+                for want in seat["outcomes"].as_array().unwrap() {
+                    let line = usize::try_from(want["line"].as_u64().unwrap()).unwrap();
+                    let at = format!("{id} {player} line {line}");
+                    rows.sync(&lines[..=line]).unwrap();
+                    match rows.belief_sheet(&setup, Some(&probe)) {
+                        Ok(block) if sha(&block) == want["sha256"].as_str().unwrap() => {}
+                        Ok(_) => mismatches
+                            .push(format!("{at}: the block differs from the TypeScript block")),
+                        Err(e) => mismatches.push(format!("{at}: the block is not served: {e:?}")),
+                    }
+                    requests += 1;
+                    let Some(input) = rows.trap_input() else {
+                        continue;
+                    };
+                    if input.observed != levels(&want["trap"]["observed"]) {
+                        mismatches.push(format!("{at}: the observation differs"));
+                    }
+                    answers +=
+                        compare(&probe, &input, &want["trap"]["shows"], &at, &mut mismatches);
+                    // The sweeps are at one request each: the whole roster there.
+                    for sweep in reference["sweeps"].as_array().unwrap() {
+                        if sweep["battle"] == id
+                            && sweep["player"] == player
+                            && sweep["line"] == line
+                        {
+                            let at = format!("{at} (sweep)");
+                            swept += compare(&probe, &input, &sweep["shows"], &at, &mut mismatches);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(
+            mismatches.is_empty(),
+            "{} mismatches over {requests} requests, {answers} answers, {swept} swept, {} engine calls:\n{}",
+            mismatches.len(),
+            probe.engine_calls.get(),
+            mismatches.join("\n")
+        );
+        assert!(answers >= 100 && swept >= 1000, "{answers} {swept}");
+    });
+}
+
+/// A Mega forme's ability that re-runs on arrival (Trace copies a foe's ability): the own Pokemon then holds another ability than
+/// the request shows, so the scenario is not the real state. The TypeScript check declines (shows what was observed), and the
+/// native probe must too, while a Pokemon whose ability is not changed is judged.
+#[test]
+fn an_own_ability_changed_by_the_scenarios_start_is_declined_as_the_check_declines_it() {
+    use areneon_loop::belief::trapping::OwnMon;
+
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    on_a_worker(move || {
+        let format = read("config/regulation/active.json")["format_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let vocabulary = BeliefVocabulary::read(
+            &read(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
+        .unwrap();
+        let dex =
+            Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
+        let probe = NinjaskTrap::new(dex, &vocabulary);
+        let own = |species: &str, name: &str, item: &str, ability: &str| OwnMon {
+            set: serde_json::json!({
+                "name": name, "species": name, "nature": "Serious", "level": 50,
+                "moves": ["Psychic"],
+                "evs": {"hp": 0, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0},
+            }),
+            gender: Some("F".to_owned()),
+            item: item.to_owned(),
+            ability: ability.to_owned(),
+            species: species.to_owned(),
+            fainted: false,
+        };
+        let input = |first: OwnMon| TrapInput {
+            seat: 0,
+            own: vec![first, own("meowsticf", "Meowstic-F", "", "keeneye")],
+            indices: vec![0],
+            observed: vec![TrapLevel::No],
+        };
+        let candidate = TrapCandidate {
+            species: "gengarmega".to_owned(),
+            ability: "shadowtag".to_owned(),
+            item: Some("gengarite".to_owned()),
+        };
+        let traced = input(own("meowsticfmega", "Meowstic-F", "meowsticite", "trace"));
+        assert_eq!(probe.shows(&traced, &candidate), None);
+        // The control: an ability the start leaves alone is judged.
+        let plain = input(own("meowsticf", "Meowstic-F", "", "keeneye"));
+        assert!(probe.shows(&plain, &candidate).is_some());
+    });
+}
+
+/// The probe with the own active 0 of every input marked fainted, as the request would show it.
+struct Fainted<'a>(&'a NinjaskTrap<'a>);
+
+impl Fainted<'_> {
+    fn marked(input: &TrapInput) -> TrapInput {
+        let mut marked = input.clone();
+        marked.own[0].fainted = true;
+        marked
+    }
+}
+
+impl TrapProbe for Fainted<'_> {
+    fn unmodelled(&self, input: &TrapInput) -> bool {
+        self.0.unmodelled(&Self::marked(input))
+    }
+
+    fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+        self.0.shows(&Self::marked(input), candidate)
+    }
+}
+
+/// Where the TypeScript check answers and the probe cannot, the block is not served: a fainted own active (the check faints it and
+/// judges the living partner) and an own Pokemon the probe cannot build both make the probe unmodelled, and a block under it is
+/// `Unserved` (never a block that shows less).
+#[test]
+fn a_fainted_active_or_an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is_unserved() {
+    use areneon_loop::encode::BlockError;
+
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    on_a_worker(move || {
+        let reference = read("fixtures/native-loop/belief-blocks.json");
+        let active = read("config/regulation/active.json");
+        let format = active["format_id"].as_str().unwrap();
+        let vocabulary = BeliefVocabulary::read(
+            &read(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
+        .unwrap();
+        let setup = BeliefSetup {
+            prior: UsagePrior::read(&read(&format!(
+                "config/opponent-model/{format}/{}",
+                reference["prior"].as_str().unwrap()
+            )))
+            .unwrap(),
+            vocabulary: vocabulary.clone(),
+            config: BeliefConfig::read(&read(&format!(
+                "config/opponent-model/{format}/{}",
+                reference["config"].as_str().unwrap()
+            )))
+            .unwrap(),
+            features_hash: reference["block_hash"].as_str().unwrap().to_owned(),
+            k: SHEET_K,
+        };
+        let dex =
+            Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
+        let engine = NinjaskTrap::new(dex, &vocabulary);
+        let fainted = Fainted(&engine);
+        let encoder = RowEncoder::load(
+            &root(),
+            Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap(),
+            Vec::new(),
+            Regime::Closed,
+            0,
+        )
+        .unwrap();
+        let (mut checked, mut unserved) = (0, 0);
+        for battle in reference["battles"].as_array().unwrap() {
+            let id = battle["id"].as_str().unwrap();
+            let file = read(&format!("fixtures/showdown/{format}/random/{id}.json"));
+            for seat in battle["seats"].as_array().unwrap() {
+                let player = seat["player"].as_str().unwrap();
+                let team: Vec<Value> = file["teams"][player].as_array().unwrap().clone();
+                let lines: Vec<String> = file["channels"][player]["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| l.as_str().unwrap().to_owned())
+                    .collect();
+                let mut rows = SeatRows::open(&encoder, player, &team).unwrap();
+                for want in seat["outcomes"].as_array().unwrap() {
+                    let line = usize::try_from(want["line"].as_u64().unwrap()).unwrap();
+                    rows.sync(&lines[..=line]).unwrap();
+                    let Some(input) = rows.trap_input() else {
+                        continue;
+                    };
+                    checked += 1;
+                    assert!(fainted.unmodelled(&input), "{id} {player} line {line}");
+                    // An own Pokemon whose set lacks what the scenario needs is unmodelled as well.
+                    let mut bare = input.clone();
+                    bare.own[0].set = serde_json::json!({"species": "x"});
+                    assert!(engine.unmodelled(&bare));
+                    if matches!(
+                        rows.belief_sheet(&setup, Some(&fainted)),
+                        Err(BlockError::Unserved(_))
+                    ) {
+                        unserved += 1;
+                    }
+                }
+            }
+        }
+        assert!(checked >= 20, "{checked}");
+        assert!(unserved >= 1, "{unserved} of {checked}");
+    });
+}

@@ -7,6 +7,8 @@
 //! own numbering: the number of `|request|` lines of the seat's channel (a wait request counts), which is
 //! what an Episode's decisions name.
 
+pub mod trap;
+
 use std::sync::Arc;
 
 use areneon_loop::engine::{

@@ -3424,6 +3424,33 @@ mod tests {
     }
 
     #[test]
+    fn frisk_shows_the_targets_own_item_so_it_is_no_received_item_and_names_the_frisker_s_ability()
+    {
+        big(|| {
+            let v = vocab(true, false);
+            let mut reducer = start(&v);
+            for line in [
+                "|clearpoke",
+                "|poke|p2|a, L50",
+                "|switch|p1a: P1|a, L50|100/100",
+                "|switch|p2a: X|a, L50|100/100",
+                "|-item|p2a: X|Leftovers|[from] ability: Frisk|[of] p1a: P1",
+            ] {
+                reducer.feed(line).unwrap();
+            }
+            let target = roster_of(&reducer, 1);
+            assert_eq!(target[0].item.as_ref().map(Id::as_str), Some("leftovers"));
+            assert!(!target[0].item_received);
+            let frisker = roster_of(&reducer, 0);
+            let named = frisker
+                .iter()
+                .find(|m| m.name.as_ref().map(Name::as_str) == Some("P1"))
+                .unwrap();
+            assert_eq!(named.ability.as_ref().map(Id::as_str), Some("frisk"));
+        });
+    }
+
+    #[test]
     fn a_fainted_opponent_shown_again_keeps_its_faint_on_an_entry_of_its_own() {
         big(|| {
             let v = vocab(true, false);

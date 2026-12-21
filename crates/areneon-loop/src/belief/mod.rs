@@ -10,4 +10,5 @@ pub mod ratio;
 pub mod sheet;
 pub mod slot;
 pub mod solve;
+pub mod trapping;
 pub mod vocab;
