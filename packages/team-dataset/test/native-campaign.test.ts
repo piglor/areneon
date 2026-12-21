@@ -12,7 +12,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { ACTIVE_FORMAT, loadEngine } from "@areneon/showdown-bridge";
 import { poolHash } from "../src/differential-battle.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
-import { addCampaignBattle, AUDIT_FILES, battleVerifier, expectedBattle, ledgerCounts, auditHashes, campaignBattle, campaignItems, campaignLedger, ledgerTier, CampaignError, type CampaignBattle, type CampaignSource, campaignSeed, comparedSteps } from "../src/native-campaign.ts";
+import { addCampaignBattle, AUDIT_FILES, battleVerifier, expectedBattle, ledgerCounts, auditHashes, campaignBattle, campaignItems, campaignLedger, ledgerTier, CampaignError, type CampaignBattle, type CampaignSource, campaignSeed, comparedSteps, shownSpeciesHash } from "../src/native-campaign.ts";
 
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
 const classes = readInteractionClasses(JSON.parse(readFileSync(root("config/differential/battle-interaction-classes.v1.json"), "utf8")));
@@ -48,6 +48,15 @@ describe("one battle", () => {
     expect(b.exercised).toHaveLength(2);
     expect(b.classes).toHaveLength(2);
     expect(comparedSteps(b)).toBe(2);
+  });
+  it("reads the exercised species with exactly the shown-species table its source names, or with none when it names none", () => {
+    const t = trace("minimal", "fresh/x/0");
+    const table = { shown_as: { greninjabond: "greninja" } };
+    const named = { ...SOURCE, shown_species: shownSpeciesHash(table) };
+    expect(campaignBattle(named, 0, t, classes, backendOf(t), backendOf(t), 0, table).source.shown_species).toBe(shownSpeciesHash(table));
+    expect(() => campaignBattle(named, 0, t, classes, backendOf(t), backendOf(t), 0)).toThrow(CampaignError);
+    expect(() => campaignBattle(named, 0, t, classes, backendOf(t), backendOf(t), 0, { shown_as: {} })).toThrow("not the one the corpus names");
+    expect(() => campaignBattle(SOURCE, 0, t, classes, backendOf(t), backendOf(t), 0, table)).toThrow("not the one the corpus names");
   });
   it("keeps the earlier of the two modes' first differences and says which mode it was", () => {
     const t = trace("minimal", "fresh/x/1");

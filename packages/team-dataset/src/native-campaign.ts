@@ -21,6 +21,7 @@ import {
   type InteractionClasses,
   newBattleCorpus,
   type Seat,
+  type ShownTable,
   stepFacts,
   teamEntities,
 } from "@areneon/differential/battle";
@@ -56,7 +57,16 @@ export interface CampaignSource {
    * how many, and per entity how many. Absent: it refused none, and the line is today's bytes.
    */
   refused?: { teams: number; entities: { entity: string; teams: number }[] };
+  /**
+   * The hash (`shownSpeciesHash`) of the engine's shown-species table the battles' exercised species were read with: a switch that
+   * shows the species the engine prints for the set's own (a hidden forme) exercises the set's species (`stepFacts`). Absent: the
+   * species as shown, and the line is today's bytes. A ledger takes only lines of its own source, so the two readings never mix.
+   */
+  shown_species?: string;
 }
+
+/** The identity of a shown-species table, as a campaign source names it: the JCS SHA-256 of its `shown_as`. */
+export const shownSpeciesHash = (table: ShownTable): string => sha256Jcs(table.shown_as as unknown as Json);
 
 /** What a shard records of its actors, so a ledger can carry it. */
 export interface ActorMixRecord {
@@ -157,7 +167,8 @@ export const campaignSeed = (backend: Pick<BackendIdentity, "backend_commit">): 
 const REASON: Record<BattleDifference["kind"], "value" | "settled" | "count"> = { channel: "value", request: "value", mask: "value", draws: "value", state: "value", outcome: "value", refusal: "settled", count: "count", projection: "value" };
 
 /** Compare one recorded trace on both native backends and keep the compact facts. */
-export function campaignBattle(source: CampaignSource, index: number, trace: BattleTrace, classes: InteractionClasses, natural: BattleBackend, forced: BattleBackend, record_ms: number): CampaignBattle {
+export function campaignBattle(source: CampaignSource, index: number, trace: BattleTrace, classes: InteractionClasses, natural: BattleBackend, forced: BattleBackend, record_ms: number, shown?: ShownTable): CampaignBattle {
+  if ((shown === undefined ? undefined : shownSpeciesHash(shown)) !== source.shown_species) throw new CampaignError("the shown-species table is not the one the corpus names");
   const time = (backend: BattleBackend): { difference: BattleDifference | null; ms: number } => {
     const t0 = performance.now();
     const [result] = compareBattles(backend, [trace], 1);
@@ -169,7 +180,7 @@ export function campaignBattle(source: CampaignSource, index: number, trace: Bat
   const left = first(a.difference, "natural");
   const right = first(b.difference, "forced");
   const difference = left === null ? right : right === null ? left : right.step < left.step ? right : left;
-  const facts = stepFacts(trace);
+  const facts = stepFacts(trace, shown);
   return {
     source: { ...source },
     index,
@@ -194,7 +205,7 @@ export function expectedBattle(source: CampaignSource, pool: GenerationTeamPool,
 /** The check of the ledger: a line is battle `index` of THIS corpus, with the seed and the teams the draw gives (a stale, foreign or edited shard is refused). */
 export function battleVerifier(source: CampaignSource, pool: GenerationTeamPool): (b: CampaignBattle) => void {
   return (b) => {
-    if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format or turn cap differ)`);
+    if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format, turn cap or shown-species table differ)`);
     const want = expectedBattle(source, pool, b.index);
     if (b.seed !== want.seed || b.team_hashes.p1 !== want.team_hashes.p1 || b.team_hashes.p2 !== want.team_hashes.p2) throw new CampaignError(`battle ${b.index} does not have the seed and teams its index draws`);
   };
@@ -214,7 +225,7 @@ export async function reRecordAll(lines: readonly CampaignLine[], battles: numbe
 /** The ledger's check of an unplayable line: of THIS corpus, and re-recorded (`reRecordAll`) to the engine error it claims. */
 export function unplayableVerifier(source: CampaignSource, reRecorded: ReadonlySet<number>): (b: UnplayableBattle) => void {
   return (b) => {
-    if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format or turn cap differ)`);
+    if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format, turn cap or shown-species table differ)`);
     if (!reRecorded.has(b.index)) throw new CampaignError(`battle ${b.index} is claimed unplayable, and nothing re-recorded it`);
   };
 }
