@@ -25,6 +25,7 @@ import json
 import os
 import tempfile
 import time
+from array import array
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -99,18 +100,21 @@ class EncodedCache:
 
     def __init__(self, path: Path, places: list[list[int]]) -> None:
         self.path = path
-        self._places = places
+        # Two flat arrays, not a list of [at, size] lists: the cache holds one place per teacher
+        # example (hundreds of thousands), and every small list is an object the garbage collector
+        # tracks, so a full collection during a fetch would rescan them all.
+        self._at = array("q", (at for at, _ in places))
+        self._size = array("q", (size for _, size in places))
 
     def __len__(self) -> int:
-        return len(self._places)
+        return len(self._at)
 
     def read(self, indices: Sequence[int]) -> tuple[Step, ...]:
         out = []
         with self.path.open("rb") as handle:
             for i in indices:
-                at, size = self._places[i]
-                handle.seek(at)
-                blob = handle.read(size)
+                handle.seek(self._at[i])
+                blob = handle.read(self._size[i])
                 out.append(unpack_piece(blob).collected.steps[("teacher", "battle")][0])
         return tuple(out)
 

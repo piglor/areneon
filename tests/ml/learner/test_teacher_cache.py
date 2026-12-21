@@ -7,6 +7,7 @@ changes a row's output at float rounding only."""
 
 from __future__ import annotations
 
+import gc
 import json
 import os
 import tempfile
@@ -427,3 +428,43 @@ def test_the_teacher_cross_entropy_is_the_same_to_rounding_in_any_batch_size(
     )
     assert ce_small == pytest.approx(ce_large, abs=ROUNDING)
     assert hits_small == hits_large
+
+
+def test_a_cache_keeps_no_object_per_example_for_the_garbage_collector(tmp_path: Path) -> None:
+    """A full collection rescans every tracked object, and a fetch lands one in the middle of the
+    update: the cache's places are flat arrays, so a cache of any size adds no tracked object."""
+    source = opened(tmp_path)
+    source.fetch([0])  # builds the cache
+    cache = source._cache
+    assert cache is not None
+    count = 20_000
+    places = [[8 * i, 8] for i in range(count)]  # the tracked lists the footer is read into
+    gc.collect()
+    before = len(gc.get_objects())
+    held = teacher_cache.EncodedCache(cache.path, places)
+    del places
+    gc.collect()
+    assert len(held) == count
+    assert len(gc.get_objects()) - before < count // 100
+    # the places read are the places given
+    assert (held._at[7], held._size[7]) == (56, 8)
+
+
+def test_a_fetch_after_warm_up_runs_no_full_collection(tmp_path: Path) -> None:
+    source = opened(tmp_path)
+    source.fetch([0])  # builds the cache
+    expected = blobs(uncached(source).fetch([0, 1, 2]))
+    generations: list[int] = []
+
+    def count(phase: str, info: dict[str, Any]) -> None:
+        if phase == "start":
+            generations.append(info["generation"])
+
+    gc.collect()
+    gc.callbacks.append(count)
+    try:
+        found = source.fetch([0, 1, 2])
+    finally:
+        gc.callbacks.remove(count)
+    assert 2 not in generations
+    assert blobs(found) == expected  # the bytes are the uncached path's
