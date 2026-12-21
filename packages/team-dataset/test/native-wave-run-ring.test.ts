@@ -220,6 +220,14 @@ describe("runRingHost", () => {
     await gone(died);
   });
 
+  it("carries the service's stderr tail in the error when the service writes a traceback and exits 1", async () => {
+    const m = made("traceback-die-at-1");
+    const error = await codeOf(m.host.begin({ generation: 1, ...pair(1) }));
+    expect(error.code).toBe("service_died");
+    expect(error.message).toContain("RuntimeError: CUDA out of memory");
+    await gone(m);
+  });
+
   it("fails closed when a worker dies in a wave, before it was asked and between generations", async () => {
     const m = made("worker-crash-at-2");
     await m.host.begin({ generation: 1, ...pair(1) });
