@@ -8,6 +8,15 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 const reads = vi.hoisted(() => ({ byPath: new Map<string, number>() }));
+// The writer reads the persisted bytes back through the promise API; the synchronous readers are counted as well.
+vi.mock("node:fs/promises", async (original) => {
+  const real = await original<typeof import("node:fs/promises")>();
+  const readFile = ((path: unknown, ...rest: unknown[]) => {
+    if (typeof path === "string" && /\/episodes\/[0-9a-f]{64}\.json$/.test(path)) reads.byPath.set(path, (reads.byPath.get(path) ?? 0) + 1);
+    return (real.readFile as (...args: unknown[]) => unknown)(path, ...rest);
+  }) as typeof real.readFile;
+  return { ...real, readFile, default: { ...real, readFile } };
+});
 vi.mock("node:fs", async (original) => {
   const real = await original<typeof import("node:fs")>();
   const readFileSync = ((path: unknown, ...rest: unknown[]) => {
