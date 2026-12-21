@@ -28,6 +28,7 @@ env:
   TS_SHARDS: "12"
   # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line (packages/showdown-bridge/test/native-ledger-names.test.ts holds it to the pins).
   NATIVE_LEDGER_SUFFIX: a2eddd7d-44618a3a
+  NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-44618a3a-c661b677a5db
 
 jobs:
   # Trunk Dynamic CI records a verdict per job for each pull request and Trunk merge-queue test pull request. It starts
@@ -627,7 +628,7 @@ jobs:
         run: |
           set -euo pipefail
           fmt=$(jq -r .format_id config/regulation/active.json)
-          node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch --form config/backends/${fmt}.native-battle.routing.${NATIVE_LEDGER_SUFFIX}.jsonl --out "$RUNNER_TEMP/native-ledger.jsonl"
+          node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch --form config/backends/${fmt}.native-battle.routing.${NATIVE_BATTLE_LEDGER_SUFFIX}.jsonl --out "$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_NINJASK_PYTHON=python3
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
