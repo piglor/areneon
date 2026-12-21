@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { admissionHash, admissionLines, type Json, jcs, sha256Jcs } from "@areneon/differential";
-import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles } from "@areneon/differential/battle";
+import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles, type ShownTable } from "@areneon/differential/battle";
 import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
 import { type Engine, committedBattles, engineDataHash, frozenPairClient, loadEngine, pairFeatureSetup, readEngineDataAny, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
@@ -29,7 +29,8 @@ import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } fr
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
 import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
-import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, isUnplayable, ledgerCounts, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
+import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
+import { shownSpecies } from "../../public-state/src/index.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const OPTIONS = {
@@ -140,6 +141,8 @@ export interface ShardPorts {
   classes: ReturnType<typeof loadInteractionClasses>;
   /** The corpus every battle of this run is drawn from. */
   source: CampaignSource;
+  /** The shown-species table the source names (`shown_species`); absent when it names none. */
+  shown?: ShownTable;
   log?(line: string): void;
 }
 
@@ -175,7 +178,7 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
       continue;
     }
     const { trace, ms } = recorded;
-    const battle = campaignBattle(ports.source, index, trace, ports.classes, ports.natural, ports.forced, ms);
+    const battle = campaignBattle(ports.source, index, trace, ports.classes, ports.natural, ports.forced, ms, ports.shown);
     appendFileSync(out, `${JSON.stringify(battle)}\n`);
     written += 1;
     ports.log?.(`shard ${k}/${s} battle ${index}: ${battle.difference === null ? "equal" : `${battle.difference.mode} ${battle.difference.kind} at step ${battle.difference.step}`}`);
@@ -316,7 +319,9 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
   const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] as string, values["pair-python"] as string, values["pair-engine-data"] ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json"), values["encoder-rebind-dir"]);
   const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
-  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair } }) };
+  // The engine's shown-species table: a hidden forme (Greninja-Bond, printed as Greninja) exercises the set's species, so its evidence counts.
+  const shown: ShownTable = { shown_as: shownSpecies(FORMAT) };
+  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair } }) };
   if (mode === "shard") {
     const parts = (values.shard ?? "").split("/").map(Number);
     const [k, s] = parts as [number, number];
@@ -330,7 +335,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     try {
       worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"]);
       const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker);
-      const written = await runShard({ record, progress, natural, forced, classes, source, log }, [k, s], battles, values.out, count("from", values.from, 0));
+      const written = await runShard({ record, progress, natural, forced, classes, source, shown, log }, [k, s], battles, values.out, count("from", values.from, 0));
       return { written };
     } finally {
       natural.close();

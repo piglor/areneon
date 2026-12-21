@@ -90,8 +90,17 @@ export function routingEntities(trace: Pick<BattleTrace, "teams">, forms: FormTa
   return [...out].sort();
 }
 
-/** Per step of a trace: the sorted entities present and the sorted entities its lines exercised. */
-export function stepFacts(trace: Pick<BattleTrace, "teams" | "steps">): { entities: string[]; exercised: string[] }[] {
+/** The engine's shown-species table (`fixtures/showdown/<format>/shown-species.json`): species id -> the species id its details print. */
+export interface ShownTable {
+  shown_as: Readonly<Record<string, string>>;
+}
+
+/**
+ * Per step of a trace: the sorted entities present and the sorted entities its lines exercised. With the engine's shown-species
+ * table, a switch, drag or replace that shows the species the engine prints for the set's own species (a hidden forme: the
+ * details print Greninja-Bond as Greninja) shows the set's species, which is what played; without it, the species as shown.
+ */
+export function stepFacts(trace: Pick<BattleTrace, "teams" | "steps">, table?: ShownTable): { entities: string[]; exercised: string[] }[] {
   const sets = setsOf(trace);
   const shown = new Map<string, string>();
   const present = new Set(teamEntities(trace));
@@ -125,8 +134,11 @@ export function stepFacts(trace: Pick<BattleTrace, "teams" | "steps">): { entiti
         case "replace":
         case "detailschange":
         case "-formechange": {
-          const species = arg(1).split(",")[0] as string;
           const m = IDENT.exec(arg(0));
+          const printed = arg(1).split(",")[0] as string;
+          const own = m === null ? undefined : sets.get(`${m[1]}:${m[2]}`)?.species;
+          const hidden = table !== undefined && own !== undefined && type !== "detailschange" && type !== "-formechange" && Object.hasOwn(table.shown_as, toId(own)) && table.shown_as[toId(own)] === toId(printed);
+          const species = hidden ? (own as string) : printed;
           if (m !== null) shown.set(`${m[1]}:${m[2]}`, species);
           add(`species:${toId(species)}`);
           break;

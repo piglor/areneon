@@ -77,6 +77,23 @@ describe("the entity and exercising rule", () => {
     for (const f of facts) for (const id of f.exercised) expect(f.entities).toContain(id);
     expect(facts[2]?.entities).toContain("move:splash");
   });
+
+  it("credits the set's species when a switch shows the species the engine's details print for it (a hidden forme), given the table", () => {
+    const hidden = { p1: [set("Greninja", "Greninja-Bond", "Battle Bond", "", ["Surf"])], p2: [set("", "Rotom-Wash", "Levitate", "", ["Hydro Pump"])] };
+    const steps = [
+      step(["|switch|p1a: Greninja|Greninja, L50, M|100/100", "|switch|p2a: Rotom-Wash|Rotom, L50|100/100"]),
+      step(["|move|p1a: Greninja|Surf|p2a: Rotom-Wash", "|move|p2a: Rotom-Wash|Hydro Pump|p1a: Greninja"]),
+    ];
+    const hiddenTrace = { teams: hidden, steps } as unknown as Pick<BattleTrace, "teams" | "steps">;
+    // The engine shows Greninja-Bond as Greninja: with the table, what played is the set's species (the set is named Greninja, as an import
+    // of a paste with no nickname names it). Rotom-Wash shown as Rotom is no entry of the table, so it stays as shown.
+    const table = { shown_as: { greninjabond: "greninja" } };
+    const facts = stepFacts(hiddenTrace, table);
+    expect(facts[0]?.exercised).toEqual(["species:greninjabond", "species:rotom"]);
+    expect(facts[1]?.exercised).toEqual(["ability:battlebond", "ability:levitate", "move:hydropump", "move:surf", "species:greninjabond", "species:rotom"]);
+    // Without the table the rule is unchanged: the shown species.
+    expect(stepFacts(hiddenTrace)[0]?.exercised).toEqual(["species:greninja", "species:rotom"]);
+  });
 });
 
 describe("the interaction classes", () => {
