@@ -19,7 +19,6 @@ import {
   resolveFormat,
   type SheetSetup,
   sheetForChannel,
-  SheetBuildError,
   sheetFromChannel,
   sheetSetup,
   type TrainingRunConfig,
@@ -85,27 +84,16 @@ describe("the open-regime block over open games between generator-drawn teams", 
     const pool = datasetTeamPool(engine, mixedConfig(port.features_hash));
     let checked = 0;
     let swapped = 0;
-    // The sheets of a seat whose opponent holds a Greninja-Bond are refused (see below): the games and the prefixes it covers.
-    const gapGames: number[] = [];
-    let gapPrefixes = 0;
+    // The games where a team holds a Greninja-Bond (announced as Greninja, listed as Greninja-Bond on the sheet): checked like the rest.
+    const hidden: number[] = [];
     for (let index = 0; index < 16; index++) {
       const battle = await playSweepBattle(engine, OPEN_SHEET_FORMAT, pool, { run_key: "sheet-belief", mix: "random-legal", index, max_turns: 60 });
       expect(battle.failure).toBeUndefined();
-      // Known gap, in the issue tracker: the reader flags the Battle Bond lines of a Greninja-Bond (it announces the base species), so the seat
-      // facing one has no sheet: the builder refuses with a typed error. Pinned: the same games and prefixes refuse, nothing else does, and
-      // this test fails the day the gap is fixed (then the exemption goes).
-      const holdsBond = (seat: "p1" | "p2"): boolean => (battle.teams[seat] as unknown as PokemonSet[]).some((set) => set.species === "Greninja-Bond");
-      if (holdsBond("p1") || holdsBond("p2")) gapGames.push(index);
+      if ((["p1", "p2"] as const).some((seat) => (battle.teams[seat] as unknown as PokemonSet[]).some((set) => set.species === "Greninja-Bond"))) hidden.push(index);
       for (const player of ["p1", "p2"] as const) {
         const team = battle.teams[player] as unknown as PokemonSet[];
         for (const lines of prefixes(battle, player, 4)) {
           const where = `game ${index} ${player} line ${lines.length}`;
-          if (holdsBond(player === "p1" ? "p2" : "p1")) {
-            expect(() => sheetForChannel(createSheetBuilder(setup, "open"), { player, lines, team }), where).toThrow(SheetBuildError);
-            expect(() => sheetForChannel(createSheetBuilder(setup, "open"), { player, lines, team }), where).toThrow("the reader flagged a line of the channel");
-            gapPrefixes++;
-            continue;
-          }
           const block = sheetForChannel(createSheetBuilder(setup, "open"), { player, lines, team });
           expect(block.source, where).toEqual({ kind: "engine-sheet", hash: engineSheetHashOf(port.features_hash) });
           expect(readOpponentSheet(JSON.parse(JSON.stringify(block)))).toEqual(block);
@@ -124,7 +112,7 @@ describe("the open-regime block over open games between generator-drawn teams", 
     }
     expect(checked).toBeGreaterThan(100);
     expect(swapped).toBeGreaterThan(0);
-    expect({ gapGames, gapPrefixes }).toEqual({ gapGames: [4], gapPrefixes: 5 });
+    expect(hidden).toEqual([4]);
   }, 600_000);
 
   it("a closed-regime builder refuses an open channel, and an open-regime builder a closed one", () => {

@@ -18,6 +18,7 @@ export class SheetTracker {
   readonly #player: string;
   readonly #other: string;
   readonly #species: NonNullable<PublicDex["species"]>;
+  readonly #shown: NonNullable<PublicDex["shown_species"]>;
   readonly #sheets: Partial<Record<Which, PublicSheetMon[]>> = {};
   #version = 0;
   #cache: { source: PublicState; version: number; result: PublicState } | undefined;
@@ -26,6 +27,7 @@ export class SheetTracker {
     this.#player = player;
     this.#other = player === "p1" ? "p2" : "p1";
     this.#species = dex?.species ?? {};
+    this.#shown = dex?.shown_species ?? {};
   }
 
   /**
@@ -50,7 +52,11 @@ export class SheetTracker {
     }
     const roster = before.opponent.roster;
     if (which === "opponent" && roster.length > 0) {
-      const bases = sheet.map((m) => this.#species[m.species]?.base ?? m.species);
+      // The sheet is the team as built; the preview shows each Pokemon as the engine announces it (a hidden forme as another species).
+      const bases = sheet.map((m) => {
+        const shown = Object.hasOwn(this.#shown, m.species) ? (this.#shown[m.species] as string) : m.species;
+        return this.#species[shown]?.base ?? shown;
+      });
       if (bases.length !== roster.length || bases.some((base, i) => base !== roster[i]?.base_species)) {
         return "a team sheet that is not the team preview's";
       }

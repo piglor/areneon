@@ -9,6 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isShowteam, PLACEHOLDER, SheetTracker } from "./sheet-layer.ts";
+import { SHOWN_SPECIES_ROOT, ShownSpeciesError, shownSpecies } from "./shown-species.ts";
 
 /** One Pokemon as the reader shows it (the reducer's snake_case shape). */
 export interface PublicMon {
@@ -114,6 +115,11 @@ export interface PublicDex {
   terrains?: string[];
   /** The engine's volatile-copy rule for a Baton Pass or Shed Tail switch (the committed table, #1102). */
   volatile_copy?: VolatileCopyDex;
+  /**
+   * Species id -> the species id the engine shows it as, for the species it announces as another one (the committed
+   * shown-species table). Read by the sheet layer only (a sheet lists the team as built); the interpreter never reads it.
+   */
+  shown_species?: Readonly<Record<string, string>>;
 }
 
 export interface PublicRun {
@@ -182,10 +188,29 @@ export function applyVolatileCopy(dex: PublicDex | undefined, table: VolatileCop
   return { ...dex, volatile_copy: table };
 }
 
+/** The active regulation's shown-species table, or null when none is committed (a sheet naming a hidden forme is then flagged). */
+export function activeShownSpecies(root: string = SHOWN_SPECIES_ROOT, formatId: string | null = activeFormatId()): Readonly<Record<string, string>> | null {
+  if (formatId === null) return null;
+  try {
+    return shownSpecies(formatId, root);
+  } catch (error) {
+    if (error instanceof ShownSpeciesError) return null;
+    throw error;
+  }
+}
+
+/** `dex` with the shown-species table added when it carries none (a dex that has one is returned as it is). */
+export function applyShownSpecies(dex: PublicDex | undefined, table: Readonly<Record<string, string>> | null): PublicDex | undefined {
+  if (dex?.shown_species !== undefined || table === null) return dex;
+  return { ...dex, shown_species: table };
+}
+
 let committed: VolatileCopyDex | null | undefined;
+let committedShown: Readonly<Record<string, string>> | null | undefined;
 const withCopy = (dex?: PublicDex): PublicDex | undefined => {
   committed ??= onlyVolatileCopy();
-  return applyVolatileCopy(dex, committed);
+  committedShown ??= activeShownSpecies();
+  return applyShownSpecies(applyVolatileCopy(dex, committed), committedShown);
 };
 
 function withDex<T extends { dex?: PublicDex }>(options: T): T {
@@ -246,6 +271,7 @@ export function readerSha256(): string {
 
 export * from "./world-facts.ts";
 export { parseSheet, SheetError } from "./sheet.ts";
+export { readShownSpecies, SHOWN_SPECIES_FILE, SHOWN_SPECIES_ROOT, type ShownSpecies, ShownSpeciesError, shownSpecies, shownSpeciesPath } from "./shown-species.ts";
 
 /** The world-facts module's file path: its own file, so the reader's hash and the replay pages do not move with it. */
 export const WORLD_FACTS_PATH = join(dirname(fileURLToPath(import.meta.url)), "world-facts.ts");

@@ -10,12 +10,12 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PublicMon, PublicSide } from "@areneon/public-state";
+import { type PublicMon, type PublicSide, shownSpecies } from "@areneon/public-state";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
 import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 import { BeliefError } from "../../opponent-model/src/error.ts";
-import { belief } from "../../opponent-model/src/belief.ts";
+import { belief, hiddenSpecies } from "../../opponent-model/src/belief.ts";
 import { digest } from "../../opponent-model/src/canonical.ts";
 import { slotEvidence } from "../../opponent-model/src/evidence.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
@@ -28,7 +28,7 @@ const active = JSON.parse(readFileSync(join(root, "config/regulation/active.json
 const FORMAT = active.format_id;
 const vocabularyFile = JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.json"), "utf8")) as TeamVocabulary;
 const vocabularyHash = (JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.summary.json"), "utf8")) as { vocabulary_hash: string }).vocabulary_hash;
-const vocabulary = { ...vocabularyFile, vocabulary_hash: vocabularyHash };
+const vocabulary = { ...vocabularyFile, vocabulary_hash: vocabularyHash, shown_species: shownSpecies(FORMAT) };
 const PRIOR_NAME = basename(closedSheetFiles(root, FORMAT).generator_prior_file);
 export const PRIOR = PRIOR_NAME;
 const prior = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, PRIOR_NAME), "utf8")) as UsagePrior;
@@ -123,39 +123,68 @@ function sample(): Evidence[] {
 
 const hidesOf = (species: (typeof usable)[number]): boolean => [species.id, ...species.formes.map((f) => f.id)].some((id) => roster.get(id)?.abilities.some((a) => HIDING.includes(a)));
 
+function caseOf(mons: Evidence[], floor: number, hiding: string[]): unknown {
+  const config = { schema_version: 1, identity_hiding_abilities: hiding, max_legality_redraws: 32, max_disguise_assignments: 64, ...(floor === 0 ? {} : { support_floor_ppm: floor }) };
+  const publicMons = mons.map(mon);
+  const evidence = publicMons.map((m) => slotEvidence(m));
+  const hides = mons.map((m) => (hiding.length > 0 ? hidesOf(prior.species.find((s) => s.id === m.base_species) as (typeof usable)[number]) : false));
+  const mixed = hides.some((h, i) => h && !(evidence[i] as { settled: boolean }).settled) && evidence.some((e) => e.settled);
+  const head = { floor, hiding, species: mons.map((m) => ({ base_species: m.base_species, species: m.species })), evidence };
+  const opponent = { roster: publicMons } as unknown as PublicSide;
+  try {
+    const result = belief({ prior, vocabulary, config: config as never, opponent, flags: [] });
+    const block = digest(opponentSheet(result, opponent, BLOCK_HASH, SHEET_K));
+    const slotOf = (s: SlotBelief): unknown => {
+      // The whole slot as one array (a fixed order), digested: the marginals' exact ratios are long.
+      const whole = [s.species, s.settled, show(s.p_brought), s.formes.map((f) => [f.id, f.mega, show(f.p)]), list(s.abilities), list(s.items), list(s.moves), list(s.spreads)];
+      return { species: s.species, settled: s.settled, p_brought: show(s.p_brought), sha256: createHash("sha256").update(JSON.stringify(whole)).digest("hex") };
+    };
+    const only = result.assignments[0] as DisguiseAssignment;
+    // A disguise mixture is the belief with more than the identity assignment (or a moved one): the native result lists the assignments.
+    if (mixed) {
+      return { ...head, block, assignments: result.assignments.map((a) => ({ moved: a.moved.map((m) => [m.position, m.slot]), weight: a.weight.toString(), p: show(a.p), normaliser: a.normaliser.toString(), required: [...a.required], slots: a.slots.map(slotOf) })) };
+    }
+    return { ...head, block, slots: only.slots.map(slotOf) };
+  } catch (e) {
+    if (!(e instanceof BeliefError)) throw e;
+    const refused = sheetRefusalOf(e) === null ? null : digest(refusedSheet(opponent, sheetRefusalOf(e) as never, BLOCK_HASH));
+    return { ...head, block: refused, error: e.code };
+  }
+}
+
+/**
+ * The hidden-forme cases, after the seeded ones so those keep their draws: for every prior species the engine announces as
+ * another prior species, a preview slot shown as that species unseen, in play with no reveal, and in play with the hidden forme's
+ * first ability, beside five other species of the seeded draw. No species is named: the pairs come from the engine's table.
+ */
+function hiddenCases(): unknown[] {
+  const out: unknown[] = [];
+  for (const [shownId, hidden] of hiddenSpecies(prior, vocabulary.shown_species)) {
+    const shown = usable.find((s) => s.id === shownId);
+    if (shown === undefined) continue;
+    for (const h of hidden) {
+      const ability = roster.get(h.id)?.abilities[0] ?? null;
+      let others: Evidence[] = [];
+      while (others.length < 5) others = sample().filter((m) => m.base_species !== shownId && !hidden.some((x) => x.id === m.base_species)).slice(0, 5);
+      const at = (settled: boolean, revealed: string | null): Evidence => ({
+        base_species: shownId,
+        species: shownId,
+        evidence: { name: null, shown: shownId, level: 50, gender: null, settled, item: null, ability: revealed, moves: [], transformed: false, mega: false, megaStone: null },
+      });
+      for (const slot of [at(false, null), at(true, null), at(true, ability)]) out.push(caseOf([slot, ...others], 0, []));
+    }
+  }
+  return out;
+}
+
 export function build(): unknown {
   const cases = Array.from({ length: 100 }, () => {
     const mons = sample();
     const floor = pick([0, 0, 10]);
     const hiding = chance(50) ? HIDING : [];
-    const config = { schema_version: 1, identity_hiding_abilities: hiding, max_legality_redraws: 32, max_disguise_assignments: 64, ...(floor === 0 ? {} : { support_floor_ppm: floor }) };
-    const publicMons = mons.map(mon);
-    const evidence = publicMons.map((m) => slotEvidence(m));
-    const hides = mons.map((m) => (hiding.length > 0 ? hidesOf(prior.species.find((s) => s.id === m.base_species) as (typeof usable)[number]) : false));
-    const mixed = hides.some((h, i) => h && !(evidence[i] as { settled: boolean }).settled) && evidence.some((e) => e.settled);
-    const head = { floor, hiding, species: mons.map((m) => ({ base_species: m.base_species, species: m.species })), evidence };
-    const opponent = { roster: publicMons } as unknown as PublicSide;
-    try {
-      const result = belief({ prior, vocabulary, config: config as never, opponent, flags: [] });
-      const block = digest(opponentSheet(result, opponent, BLOCK_HASH, SHEET_K));
-      const slotOf = (s: SlotBelief): unknown => {
-        // The whole slot as one array (a fixed order), digested: the marginals' exact ratios are long.
-        const whole = [s.species, s.settled, show(s.p_brought), s.formes.map((f) => [f.id, f.mega, show(f.p)]), list(s.abilities), list(s.items), list(s.moves), list(s.spreads)];
-        return { species: s.species, settled: s.settled, p_brought: show(s.p_brought), sha256: createHash("sha256").update(JSON.stringify(whole)).digest("hex") };
-      };
-      const only = result.assignments[0] as DisguiseAssignment;
-      // A disguise mixture is the belief with more than the identity assignment (or a moved one): the native result lists the assignments.
-      if (mixed) {
-        return { ...head, block, assignments: result.assignments.map((a) => ({ moved: a.moved.map((m) => [m.position, m.slot]), weight: a.weight.toString(), p: show(a.p), normaliser: a.normaliser.toString(), required: [...a.required], slots: a.slots.map(slotOf) })) };
-      }
-      return { ...head, block, slots: only.slots.map(slotOf) };
-    } catch (e) {
-      if (!(e instanceof BeliefError)) throw e;
-      const refused = sheetRefusalOf(e) === null ? null : digest(refusedSheet(opponent, sheetRefusalOf(e) as never, BLOCK_HASH));
-      return { ...head, block: refused, error: e.code };
-    }
+    return caseOf(mons, floor, hiding);
   });
-  return { prior: PRIOR_NAME, cases };
+  return { prior: PRIOR_NAME, cases: [...cases, ...hiddenCases()] };
 }
 
 const text = `${JSON.stringify(build())}\n`;

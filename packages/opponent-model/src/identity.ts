@@ -13,7 +13,9 @@
 // sampled worlds. The belief holds big integers with a per-slot scale, so its canonical encoding writes
 // each bigint as its decimal string; the golden fixture pins both digests.
 
+import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import type { VersionManifest } from "@areneon/schema/types/v1/version-manifest.ts";
+import { shownAs } from "./belief.ts";
 import { digest } from "./canonical.ts";
 import type { SampledWorlds } from "./sampler.ts";
 import { BELIEF_FORMAT, type OpponentBelief } from "./types.ts";
@@ -38,6 +40,30 @@ export interface BeliefIdentityParts {
    * today's preimage and every pinned identity.
    */
   readonly speed_check_format?: number;
+  /**
+   * `shownSpeciesHash(prior, shown_species)`: the part of the engine's shown-species table the belief reads for this prior (its
+   * hidden formes), given only when there is one (`shownSpeciesPart`). Absent keeps today's preimage and every pinned
+   * identity of a prior that holds no hidden forme.
+   */
+  readonly shown_species_hash?: string;
+}
+
+/**
+ * The entries of the shown-species table that change what the belief reads for `prior`: the prior species the engine shows as
+ * another species. Their SHA-256 (canonical JSON), or null when the prior holds none (the belief then reads no table entry).
+ */
+export function shownSpeciesHash(prior: Pick<UsagePrior, "species">, shown: Readonly<Record<string, string>>): string | null {
+  const read = Object.fromEntries(prior.species.flatMap((s) => {
+    const as = shownAs(shown, s.id);
+    return as === undefined || as === s.id ? [] : [[s.id, as]];
+  }));
+  return Object.keys(read).length === 0 ? null : digest(read);
+}
+
+/** The identity part of the shown-species table for `prior`: `{ shown_species_hash }`, or nothing when the prior holds no hidden forme. */
+export function shownSpeciesPart(prior: Pick<UsagePrior, "species">, shown: Readonly<Record<string, string>>): { shown_species_hash?: string } {
+  const hash = shownSpeciesHash(prior, shown);
+  return hash === null ? {} : { shown_species_hash: hash };
 }
 
 const HEX64 = /^[0-9a-f]{64}$/;
@@ -46,6 +72,7 @@ export function beliefIdentityHash(parts: BeliefIdentityParts): string {
   for (const key of ["prior_hash", "belief_config_hash", "vocabulary_hash", "reader_sha256"] as const) {
     if (!HEX64.test(parts[key])) throw new RangeError(`${key} is a SHA-256 in lower-case hexadecimal`);
   }
+  if (parts.shown_species_hash !== undefined && !HEX64.test(parts.shown_species_hash)) throw new RangeError("shown_species_hash is a SHA-256 in lower-case hexadecimal");
   return digest({
     prior_hash: parts.prior_hash,
     belief_config_hash: parts.belief_config_hash,
@@ -55,6 +82,7 @@ export function beliefIdentityHash(parts: BeliefIdentityParts): string {
     version_manifest: parts.version_manifest,
     ...(parts.damage_check_format === undefined ? {} : { damage_check_format: parts.damage_check_format }),
     ...(parts.speed_check_format === undefined ? {} : { speed_check_format: parts.speed_check_format }),
+    ...(parts.shown_species_hash === undefined ? {} : { shown_species_hash: parts.shown_species_hash }),
   });
 }
 

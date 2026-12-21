@@ -1,6 +1,8 @@
 //! The part of the engine's team vocabulary the belief reads (`BeliefVocabulary` of `@areneon/opponent-model`): the rule
-//! values, the items, the natures and each roster entry's abilities, moves and required item.
+//! values, the items, the natures, each roster entry's abilities, moves and required item, and the engine's shown-species
+//! table of the format (the species a hidden forme is announced as).
 
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use serde_json::Value;
@@ -54,6 +56,9 @@ pub struct BeliefVocabulary {
     /// The format's natures; absent in a record that lists none (the belief reads them only to price a sheet's nature).
     pub natures: Option<Vec<String>>,
     pub roster: Vec<RosterEntry>,
+    /// The engine's shown-species table (`fixtures/showdown/<format>/shown-species.json`): species id to the species id the
+    /// engine announces it as, for every species shown as another one until a reveal (a Greninja-Bond is shown as Greninja).
+    pub shown_species: BTreeMap<String, String>,
 }
 
 fn text(value: &Value, rule: &'static str) -> Result<String, PriorError> {
@@ -76,12 +81,46 @@ fn number(value: &Value, rule: &'static str) -> Result<i64, PriorError> {
     value.as_i64().ok_or(PriorError::Shape(rule))
 }
 
+/// The `shown_as` map of a shown-species table of `format_id`: the exact key set, schema version 1, the vocabulary's format, ids
+/// mapped to ids and no species shown as itself.
+fn shown_species_of(
+    table: &Value,
+    format_id: &str,
+) -> Result<BTreeMap<String, String>, PriorError> {
+    let rule = "a shown-species table is not one of the vocabulary's format";
+    let map = table.as_object().ok_or(PriorError::Shape(rule))?;
+    let mut keys: Vec<&str> = map.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    if keys != ["format_id", "schema_version", "showdown_commit", "shown_as"]
+        || map.get("schema_version").and_then(Value::as_i64) != Some(1)
+        || map.get("format_id").and_then(Value::as_str) != Some(format_id)
+    {
+        return Err(PriorError::Shape(rule));
+    }
+    let shown = map
+        .get("shown_as")
+        .and_then(Value::as_object)
+        .ok_or(PriorError::Shape(rule))?;
+    shown
+        .iter()
+        .map(|(id, value)| {
+            let shown_as = value.as_str().ok_or(PriorError::Shape(rule))?;
+            if shown_as == id {
+                return Err(PriorError::Shape(rule));
+            }
+            Ok((id.clone(), shown_as.to_owned()))
+        })
+        .collect()
+}
+
 impl BeliefVocabulary {
-    /// Read a team vocabulary record; its hash is the SHA-256 of the record's JCS bytes.
+    /// Read a team vocabulary record and the engine's shown-species table of its format; the vocabulary's hash is the SHA-256 of
+    /// the record's JCS bytes (the table is not part of it).
     ///
     /// # Errors
-    /// [`PriorError::Shape`] for a record that lacks a field the belief reads or holds a number that is not an integer.
-    pub fn read(value: &Value) -> Result<Self, PriorError> {
+    /// [`PriorError::Shape`] for a record that lacks a field the belief reads or holds a number that is not an integer, and for a
+    /// shown-species table that is not one of the record's format.
+    pub fn read(value: &Value, shown_species: &Value) -> Result<Self, PriorError> {
         let rule = "a vocabulary lacks a field the belief reads";
         let rules = &value["rules"];
         let roster = value["roster"]
@@ -118,8 +157,10 @@ impl BeliefVocabulary {
                     let _ = write!(out, "{b:02x}");
                     out
                 });
+        let format_id = text(&value["format_id"], rule)?;
+        let shown_species = shown_species_of(shown_species, &format_id)?;
         Ok(Self {
-            format_id: text(&value["format_id"], rule)?,
+            format_id,
             engine_data_hash: text(&value["engine_data_hash"], rule)?,
             vocabulary_hash,
             adjust_level: number(&rules["adjust_level"], rule)?,
@@ -133,6 +174,7 @@ impl BeliefVocabulary {
             items: texts(&value["items"], rule)?,
             natures,
             roster,
+            shown_species,
         })
     }
 }

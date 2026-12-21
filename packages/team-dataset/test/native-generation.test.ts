@@ -202,7 +202,8 @@ describe("a generation played with the native backend", () => {
     let asked = 0;
     const failing = client();
     const ask = failing.ask.bind(failing);
-    failing.ask = (battle, query) => (++asked === 3 ? Promise.reject(new Error("the worker died")) : ask(battle, query));
+    // The routed Showdown games play beside the native ones now, so the failing query is the third of a native (even) game, whatever the interleaving.
+    failing.ask = (battle, query) => (Number(battle.split("-")[1]) % 2 === 0 && ++asked === 3 ? Promise.reject(new Error("the worker died")) : ask(battle, query));
     const run = await playNativeGeneration(input(out, newStanding(ledger), standIn(() => false), { options: { engine, config, generation: 1, policy_id: POLICY, client: failing, pool } }));
     expect(run.summary.committed_attempt).toBe(1);
     const generation = JSON.parse(readFileSync(join(out, "generation.json"), "utf8")) as { forfeits: number; forfeit_causes: Record<string, number>; games: { outcome: string; forfeit?: { cause: string } }[] };
