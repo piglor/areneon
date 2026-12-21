@@ -31,6 +31,16 @@ describe("the form table of the pinned engine", () => {
     expect(table.battle_formes.mimikyu).toContain("mimikyubusted");
     expect(table.abilities.aegislashblade).toContain("stancechange");
   });
+  it("lists a battle forme under its base only if what the engine requires for it changes formes (Battle Bond no longer does: no Greninja-Ash)", () => {
+    // The engine's species data names what a battle forme needs (requiredAbility, requiredMove); the export lists the forme only if
+    // that ability's or move's handlers change formes in this engine. Gen 9's Battle Bond boosts and never turns Greninja-Bond into Ash.
+    expect(table.changers).not.toContain("battlebond");
+    expect(table.battle_formes.greninjabond).toBeUndefined();
+    expect(table.abilities.greninjaash).toBeUndefined();
+    expect(table.battle_formes.meloetta).toEqual(["meloettapirouette"]);
+    expect(table.battle_formes.zygarde).toEqual(["zygardecomplete"]);
+    expect(table.battle_formes.wishiwashi).toEqual(["wishiwashischool"]);
+  });
   it("keeps every list sorted and unique, and every name an id", () => {
     const sorted = (list: string[]) => expect(list).toEqual([...new Set(list)].sort());
     sorted(table.changers);
