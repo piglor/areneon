@@ -1261,7 +1261,9 @@ impl SeatRows {
         let request: Value =
             serde_json::from_str(self.last.as_deref()?.strip_prefix(REQUEST)?).ok()?;
         let (state, sides) = self.reducer.view();
-        if !state.field_conditions.is_empty() {
+        // The bridge's check reads a terrain as a field condition (its reader is not given the terrain ids), so it declines under
+        // either: the reducer keeps a terrain apart from the field conditions.
+        if !state.field_conditions.is_empty() || state.terrain.is_some() {
             return None;
         }
         let side = request.get("side")?;
