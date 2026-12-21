@@ -726,5 +726,13 @@ describe("the start-up breakdown of a run", () => {
     expect(quiet.status === "ok" && quiet.run.startup).toBe(undefined);
     const gone = await playGenerations({ ...spec, generations: spec.generations.map((g) => ({ ...g, request: { ...g.request, out: join(dir, "g1b") } })) }, ports([0, 100], 100, { roles: () => null }));
     expect(gone.status === "ok" && gone.run.startup).toEqual({ roles: [], phases: [] });
+
+    // a port that watches the tree is started with the session's pid and stopped before the run ends
+    let watched: number | undefined;
+    let stopped = 0;
+    const watching = await playGenerations({ ...spec, generations: spec.generations.map((g) => ({ ...g, request: { ...g.request, out: join(dir, "g1c") } })) }, ports([0, 100], 100, { roles: () => ({ play: 1 }), watch: (pid) => { watched = pid; return () => { stopped += 1; }; } }));
+    expect(watching).toMatchObject({ status: "ok" });
+    expect(watched).toBeGreaterThan(0);
+    expect(stopped).toBe(1);
   });
 });
