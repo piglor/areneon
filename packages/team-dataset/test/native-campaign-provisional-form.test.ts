@@ -18,7 +18,7 @@ describe("the committed routing form of the provisional native-battle ledger of 
     expect(report.tier).toBe("provisional");
     expect(report.fresh.differences).toBe(0);
     expect(report.revoked).toBe(0);
-    expect(report.fresh.battles).toBe(200_000);
+    expect(report.fresh.battles).toBe(400_000);
     expect(form.corpora.find((c) => c.kind === "fresh")?.actor_mix ?? []).not.toEqual(expect.arrayContaining([expect.stringMatching(/^policy:/)]));
   });
   it("routes in an experiment arm only, and a full-tier run refuses it", () => {
@@ -29,6 +29,14 @@ describe("the committed routing form of the provisional native-battle ledger of 
   });
   // Commander (Tatsugiri and Dondozo) plays natively: the ledger's fresh corpus exercised it with no difference, so a team that holds
   // Commander Tatsugiri is admitted at the live pins and is not sent to Showdown for it.
+  // Every entity of the train-md-v1 pool is admitted except the Illusion ones (the pool leaves Illusion teams out): Shadow Tag and the
+  // hidden forme Greninja-Bond have their evidence in the 400,000-battle corpus, and volatile:item no pool game reaches.
+  it("leaves only the Illusion entities and volatile:item unadmitted", () => {
+    const admitted = routingView(form).admitted;
+    for (const id of ["ability:shadowtag", "species:greninjabond", "volatile:fallen3"]) expect(admitted.has(id), id).toBe(true);
+    const unadmitted = readFileSync(new URL(nativeLedgerPath(ACTIVE_FORMAT, "battle-form"), ROOT), "utf8").split("\n").filter((l) => l.startsWith('{"entity"')).map((l) => (JSON.parse(l) as { entity: { id: string; admitted: boolean } }).entity).filter((e) => !e.admitted).map((e) => e.id);
+    expect(unadmitted).toEqual(["ability:illusion", "species:zoroark", "species:zoroarkhisui", "volatile:illusion", "volatile:item"]);
+  });
   it("admits Commander: the ability, Tatsugiri and Dondozo", () => {
     const admitted = routingView(form).admitted;
     for (const id of ["ability:commander", "species:tatsugiri", "species:dondozo"]) expect(admitted.has(id), id).toBe(true);
