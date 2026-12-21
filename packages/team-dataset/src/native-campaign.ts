@@ -205,7 +205,7 @@ export function expectedBattle(source: CampaignSource, pool: GenerationTeamPool,
 /** The check of the ledger: a line is battle `index` of THIS corpus, with the seed and the teams the draw gives (a stale, foreign or edited shard is refused). */
 export function battleVerifier(source: CampaignSource, pool: GenerationTeamPool): (b: CampaignBattle) => void {
   return (b) => {
-    if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format or turn cap differ)`);
+    if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format, turn cap or shown-species table differ)`);
     const want = expectedBattle(source, pool, b.index);
     if (b.seed !== want.seed || b.team_hashes.p1 !== want.team_hashes.p1 || b.team_hashes.p2 !== want.team_hashes.p2) throw new CampaignError(`battle ${b.index} does not have the seed and teams its index draws`);
   };
@@ -225,7 +225,7 @@ export async function reRecordAll(lines: readonly CampaignLine[], battles: numbe
 /** The ledger's check of an unplayable line: of THIS corpus, and re-recorded (`reRecordAll`) to the engine error it claims. */
 export function unplayableVerifier(source: CampaignSource, reRecorded: ReadonlySet<number>): (b: UnplayableBattle) => void {
   return (b) => {
-    if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format or turn cap differ)`);
+    if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format, turn cap or shown-species table differ)`);
     if (!reRecorded.has(b.index)) throw new CampaignError(`battle ${b.index} is claimed unplayable, and nothing re-recorded it`);
   };
 }

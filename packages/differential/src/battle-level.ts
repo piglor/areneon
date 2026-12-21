@@ -102,6 +102,11 @@ export interface ShownTable {
  */
 export function stepFacts(trace: Pick<BattleTrace, "teams" | "steps">, table?: ShownTable): { entities: string[]; exercised: string[] }[] {
   const sets = setsOf(trace);
+  // The engine names a Pokemon brought with no nickname (or its species as one) by its base species: with the table, such a set of a
+  // hidden forme is found by the name the engine prints for it (a nameless Greninja-Bond is "Greninja" in every ident).
+  const setOf = (seat: string, name: string): PokemonSet | undefined =>
+    sets.get(`${seat}:${name}`) ??
+    (table === undefined ? undefined : trace.teams[seat as (typeof SEATS)[number]].find((set) => (set.name === "" || set.name === set.species) && Object.hasOwn(table.shown_as, toId(set.species)) && table.shown_as[toId(set.species)] === toId(name)));
   const shown = new Map<string, string>();
   const present = new Set(teamEntities(trace));
   return trace.steps.map((step) => {
@@ -113,7 +118,7 @@ export function stepFacts(trace: Pick<BattleTrace, "teams" | "steps">, table?: S
       const m = IDENT.exec(ident);
       if (m === null) return;
       const key = `${m[1]}:${m[2]}`;
-      const set = sets.get(key);
+      const set = setOf(m[1] as string, m[2] as string);
       add(`species:${toId(shown.get(key) ?? set?.species ?? "")}`);
       if (set !== undefined && set.ability !== "") add(`ability:${toId(set.ability)}`);
       if (set !== undefined && set.item !== "") add(`item:${toId(set.item)}`);
@@ -136,7 +141,7 @@ export function stepFacts(trace: Pick<BattleTrace, "teams" | "steps">, table?: S
         case "-formechange": {
           const m = IDENT.exec(arg(0));
           const printed = arg(1).split(",")[0] as string;
-          const own = m === null ? undefined : sets.get(`${m[1]}:${m[2]}`)?.species;
+          const own = m === null ? undefined : setOf(m[1] as string, m[2] as string)?.species;
           const hidden = table !== undefined && own !== undefined && type !== "detailschange" && type !== "-formechange" && Object.hasOwn(table.shown_as, toId(own)) && table.shown_as[toId(own)] === toId(printed);
           const species = hidden ? (own as string) : printed;
           if (m !== null) shown.set(`${m[1]}:${m[2]}`, species);

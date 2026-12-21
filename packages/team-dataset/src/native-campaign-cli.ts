@@ -153,7 +153,7 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
   const mine = jcs(ports.source as unknown as Json);
   const done = new Set<number>();
   for (const b of readShard(out, true)) {
-    if (jcs(b.source as unknown as Json) !== mine) throw new CampaignError(`${out} holds a battle of another corpus (fork commit, pool, format or turn cap differ): not resumed`);
+    if (jcs(b.source as unknown as Json) !== mine) throw new CampaignError(`${out} holds a battle of another corpus (fork commit, pool, format, turn cap or shown-species table differ): not resumed`);
     if (b.index % s !== k || b.index >= battles) throw new CampaignError(`${out} holds battle ${b.index}, which is not of shard ${k}/${s} of ${battles} battles`);
     if (b.index < from) throw new CampaignError(`${out} holds battle ${b.index}, which is below the first battle ${from}`);
     done.add(b.index);

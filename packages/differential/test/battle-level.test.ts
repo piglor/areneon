@@ -85,7 +85,7 @@ describe("the entity and exercising rule", () => {
       step(["|move|p1a: Greninja|Surf|p2a: Rotom-Wash", "|move|p2a: Rotom-Wash|Hydro Pump|p1a: Greninja"]),
     ];
     const hiddenTrace = { teams: hidden, steps } as unknown as Pick<BattleTrace, "teams" | "steps">;
-    // The engine shows Greninja-Bond as Greninja: with the table, what played is the set's species (the set is named Greninja, as an import
+    // The engine shows Greninja-Bond as Greninja: with the table, what played is the set's species (the set is named Greninja, as the dataset's import
     // of a paste with no nickname names it). Rotom-Wash shown as Rotom is no entry of the table, so it stays as shown.
     const table = { shown_as: { greninjabond: "greninja" } };
     const facts = stepFacts(hiddenTrace, table);
@@ -93,6 +93,15 @@ describe("the entity and exercising rule", () => {
     expect(facts[1]?.exercised).toEqual(["ability:battlebond", "ability:levitate", "move:hydropump", "move:surf", "species:greninjabond", "species:rotom"]);
     // Without the table the rule is unchanged: the shown species.
     expect(stepFacts(hiddenTrace)[0]?.exercised).toEqual(["species:greninja", "species:rotom"]);
+    // A set with no nickname, or named as its species: the engine names it by its base species, and the table finds the set by that name.
+    for (const name of ["", "Greninja-Bond"]) {
+      const nameless = { teams: { ...hidden, p1: [set(name, "Greninja-Bond", "Battle Bond", "", ["Surf"])] }, steps } as unknown as Pick<BattleTrace, "teams" | "steps">;
+      expect(stepFacts(nameless, table)[1]?.exercised).toEqual(["ability:battlebond", "ability:levitate", "move:hydropump", "move:surf", "species:greninjabond", "species:rotom"]);
+      expect(stepFacts(nameless)[1]?.exercised).toEqual(["ability:levitate", "move:hydropump", "move:surf", "species:greninja", "species:rotom"]);
+    }
+    // A nickname is the ident: the set is found by it, and a switch showing the printed species still credits the set's species.
+    const nicked = { teams: { ...hidden, p1: [set("Ninja", "Greninja-Bond", "Battle Bond", "", ["Surf"])] }, steps: [step(["|switch|p1a: Ninja|Greninja, L50, M|100/100"])] } as unknown as Pick<BattleTrace, "teams" | "steps">;
+    expect(stepFacts(nicked, table)[0]?.exercised).toEqual(["species:greninjabond"]);
   });
 });
 
