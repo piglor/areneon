@@ -22,7 +22,6 @@ import {
   ROLE_SETS_LABEL,
   SEARCH_HP_ROUNDING,
   searchStream,
-  teamVocabularyHash,
   type WorldRequest,
   type WorldSampler,
 } from "@areneon/showdown-bridge";
@@ -31,7 +30,7 @@ import { readerSha256 } from "../../public-state/src/index.ts";
 import { checkScenario } from "../../showdown-bridge/src/mechanics-scenario.ts";
 import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import { cases } from "../../showdown-bridge/test/world-builder-support.ts";
-import { createSearchWorlds, SearchWorldsError, searchWorldsFiles } from "../src/search-worlds.ts";
+import { beliefView, createSearchWorlds, SearchWorldsError, searchWorldsFiles } from "../src/search-worlds.ts";
 import { generatorSpreadSampler } from "../src/spread-sampler.ts";
 import { config, engine, FORMAT } from "./support.ts";
 
@@ -121,7 +120,7 @@ describe("the draw by index", () => {
   it("is ADR-025's sampleWorlds: draw(stream, j) equals world j of sampleWorlds, redraws included", () => {
     const prior = readUsagePrior(JSON.parse(readFileSync(files.generator_prior_file, "utf8")), vocabulary);
     const beliefConfig = readBeliefConfig(JSON.parse(readFileSync(join(files.model_dir, "belief.v1.json"), "utf8")), vocabulary);
-    const view = { ...vocabulary, vocabulary_hash: teamVocabularyHash(vocabulary) };
+    const view = beliefView(vocabulary);
     const model = createSampler({ legality: { legal: () => true }, spreads: generatorSpreadSampler(vocabulary, config) });
     // the port uses the real legality; compare on a stream where no set is illegal, i.e. redraws are 0 in both, and equal worlds
     const c = decisions.find((d) => d.input.state.opponent.roster.length === 6 && d.input.flags.length === 0) as (typeof decisions)[number];

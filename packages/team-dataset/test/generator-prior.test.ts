@@ -6,17 +6,17 @@
 
 import { createSetLegality, deriveGeneratorPrior, megaHolderAbilities, megaPreviewSpecies, type PokemonSet } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
+import { beliefView } from "../src/search-worlds.ts";
 import { interpretChannel } from "../../public-state/src/index.ts";
 import { belief, createSampler, type OpponentBelief, type WorldSet } from "../../opponent-model/src/index.ts";
 import { Proposal } from "../src/proposal.ts";
 import { generatorSpreadSampler } from "../src/spread-sampler.ts";
 import { drawSeed, engineRng } from "../src/stream.ts";
 import { config, engine, KEY, table, vocabulary } from "./support.ts";
-import { teamVocabularyHash } from "@areneon/showdown-bridge";
 
 const COMMIT = "b7cda7af2f1744ad4934d38fb379b1d3cfc3ffc2";
 const prior = deriveGeneratorPrior({ vocabulary, config, generator_commit: COMMIT, shows_as: megaPreviewSpecies(engine, vocabulary, table), holder_abilities: megaHolderAbilities(engine, vocabulary, megaPreviewSpecies(engine, vocabulary, table)) });
-const view = { ...vocabulary, vocabulary_hash: teamVocabularyHash(vocabulary) };
+const view = beliefView(vocabulary);
 const beliefConfig = { schema_version: 1 as const, identity_hiding_abilities: [], max_legality_redraws: 32, max_disguise_assignments: 64 };
 
 // The preview: a Mega-bearing species with two abilities, one with two Megas, the smallest move pool (Ditto,

@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { exportEngineData, loadEngine, megaPreviewSpecies } from "../../showdown-bridge/src/index.ts";
+import { shownSpecies } from "@areneon/public-state";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 
@@ -16,7 +17,9 @@ export const OPEN_FORMAT: string = ACTIVE.open_format_id;
 export const DIR = join(ROOT, "fixtures", "showdown", ACTIVE.format_id);
 const summary = JSON.parse(readFileSync(join(DIR, "team-vocabulary.summary.json"), "utf8")) as { vocabulary_hash: string };
 /** The committed team vocabulary with its hash (`team-vocabulary.test.ts` holds both equal to a fresh export). */
-export const realVocabulary: TeamVocabulary & { readonly vocabulary_hash: string } = { ...(JSON.parse(readFileSync(join(DIR, "team-vocabulary.json"), "utf8")) as TeamVocabulary), vocabulary_hash: summary.vocabulary_hash };
+const vocabularyRecord = JSON.parse(readFileSync(join(DIR, "team-vocabulary.json"), "utf8")) as TeamVocabulary;
+/** The committed team vocabulary with its hash and the engine's shown-species table of the format (the belief's view). */
+export const realVocabulary: TeamVocabulary & { readonly vocabulary_hash: string; readonly shown_species: Readonly<Record<string, string>> } = { ...vocabularyRecord, vocabulary_hash: summary.vocabulary_hash, shown_species: shownSpecies(vocabularyRecord.format_id) };
 
 type Forme = UsagePrior["species"][number]["formes"][number];
 const uniformForme = (id: string, weight: number): Forme => ({

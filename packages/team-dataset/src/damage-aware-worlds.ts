@@ -12,7 +12,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { belief, beliefIdentityHash, createSampler } from "@areneon/opponent-model";
+import { belief, beliefIdentityHash, createSampler, shownSpeciesPart } from "@areneon/opponent-model";
 import {
   type BeliefWorldsContext,
   type BeliefWorldsFactory,
@@ -25,9 +25,9 @@ import {
   readEngineData,
   readTeamGeneratorConfig,
   readUsagePrior,
-  teamVocabularyHash,
   usagePriorHash,
 } from "@areneon/showdown-bridge";
+import { beliefView } from "./search-worlds.ts";
 import { generatorSpreadSampler } from "./spread-sampler.ts";
 
 const REPO_ROOT = fileURLToPath(new URL("../../..", import.meta.url));
@@ -75,11 +75,11 @@ export function createBeliefWorlds(context: BeliefWorldsContext, files: BeliefWo
   if (belief_config_hash !== record.belief_config_hash) throw new BeliefWorldsError("the committed belief config is not the one the record names");
   const derivedFrom = prior.source.kind === "generator-matched" ? prior.source.generator_config_hash : "";
   const generator = readTeamGeneratorConfig(json(namedFile(files.generators_dir, "generator.", derivedFrom, "the usage prior was not derived from the committed generator config")), readEngineData(json(files.engine_data_file)));
-  const vocabulary_hash = teamVocabularyHash(vocabulary);
-  const view = { ...vocabulary, vocabulary_hash };
+  const view = beliefView(vocabulary);
+  const { vocabulary_hash } = view;
   const sampler = createSampler({ legality: createSetLegality({ engine, vocabulary }), spreads: generatorSpreadSampler(vocabulary, generator) });
   return {
-    identity_hash: beliefIdentityHash({ prior_hash, belief_config_hash, vocabulary_hash, reader_sha256, version_manifest: manifest, ...evidenceCheckFormats(beliefConfig) }),
+    identity_hash: beliefIdentityHash({ prior_hash, belief_config_hash, vocabulary_hash, reader_sha256, version_manifest: manifest, ...evidenceCheckFormats(beliefConfig), ...shownSpeciesPart(prior, view.shown_species) }),
     prior_hash,
     belief_config_hash,
     prior_format_id: prior.format_id,
