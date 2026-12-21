@@ -19,8 +19,9 @@ use areneon_loop::belief::prior::{
 use areneon_loop::belief::sheet::{SHEET_K, closed_block, refusal_of, refused_block};
 use areneon_loop::belief::slot::{BeliefError, SlotEvidence};
 use areneon_loop::belief::solve::{
-    Marginal, OpponentMon, Outcome, SlotBelief, belief, slot_species,
+    Marginal, OpponentMon, Outcome, SlotBelief, Trapping, belief, slot_species,
 };
+use areneon_loop::belief::trapping::{TrapCandidate, TrapCheck, TrapLevel, TrapMon};
 use areneon_loop::belief::vocab::BeliefVocabulary;
 use areneon_observe::jcs::canonicalize;
 use serde_json::{Value, json};
@@ -152,7 +153,7 @@ fn the_belief_is_the_bridges_on_every_case() {
                 evidence: evidence(e),
             })
             .collect();
-        let got = belief(&prior, &vocabulary, &config, &mons);
+        let got = belief(&prior, &vocabulary, &config, &mons, None);
         // The block of the belief, or the refused block of its refusal, has the bridge's bytes.
         let hash = "c".repeat(64);
         let block = match &got {
@@ -423,18 +424,18 @@ fn a_belief_refuses_what_it_should_without_evidence_of_a_world() {
     let mut phantom = mons.clone();
     phantom[0].phantom = true;
     assert_eq!(
-        belief(&prior, &vocabulary, &config, &phantom).unwrap_err(),
+        belief(&prior, &vocabulary, &config, &phantom, None).unwrap_err(),
         BeliefError::ReaderFlagged
     );
     assert_eq!(
-        belief(&prior, &vocabulary, &config, &mons[..5]).unwrap_err(),
+        belief(&prior, &vocabulary, &config, &mons[..5], None).unwrap_err(),
         BeliefError::TeamSize
     );
     let mut unknown = mons.clone();
     unknown[0].base_species = "notaspecies".to_owned();
     unknown[0].species = None;
     assert_eq!(
-        belief(&prior, &vocabulary, &config, &unknown).unwrap_err(),
+        belief(&prior, &vocabulary, &config, &unknown, None).unwrap_err(),
         BeliefError::SpeciesNotInPrior
     );
     let mut crowd = mons.clone();
@@ -442,27 +443,27 @@ fn a_belief_refuses_what_it_should_without_evidence_of_a_world() {
         m.evidence.settled = true;
     }
     assert_eq!(
-        belief(&prior, &vocabulary, &config, &crowd).unwrap_err(),
+        belief(&prior, &vocabulary, &config, &crowd, None).unwrap_err(),
         BeliefError::BroughtExceedsPicked
     );
     vocabulary.vocabulary_hash = "0".repeat(64);
     assert_eq!(
-        belief(&prior, &vocabulary, &config, &mons).unwrap_err(),
+        belief(&prior, &vocabulary, &config, &mons, None).unwrap_err(),
         BeliefError::FormatMismatch
     );
     vocabulary.vocabulary_hash = hash;
     vocabulary.natures = None;
     vocabulary.item_clause = Some(2);
     assert_eq!(
-        belief(&prior, &vocabulary, &config, &mons).unwrap_err(),
+        belief(&prior, &vocabulary, &config, &mons, None).unwrap_err(),
         BeliefError::ItemClauseUnsupported
     );
 }
 
-/// The belief's input has no field for a sheet, a reader flag or a trapping flag: these are what the caller refuses before
-/// calling it (see the documentation of `belief`). A new field breaks this test and must be argued for.
+/// The belief's input has no field for a sheet or a reader flag: these are what the caller refuses before calling it (see the
+/// documentation of `belief`; the own request's trapping check is a separate argument). A new field breaks this test and must be argued for.
 #[test]
-fn the_belief_input_carries_no_sheet_flag_or_trapping_field() {
+fn the_belief_input_carries_no_sheet_or_flag_field() {
     let mon = OpponentMon {
         base_species: String::new(),
         species: None,
@@ -485,4 +486,149 @@ fn the_belief_input_carries_no_sheet_flag_or_trapping_field() {
         mega: _,
         mega_stone: _,
     } = evidence;
+}
+
+/// A check that shows `Maybe` for one ability while the request showed nothing.
+struct Flags {
+    observed: Vec<TrapLevel>,
+    shows_maybe: String,
+}
+
+impl TrapCheck for Flags {
+    fn observed(&self) -> &[TrapLevel] {
+        &self.observed
+    }
+    fn shows(&self, candidate: &TrapCandidate) -> Vec<TrapLevel> {
+        vec![if candidate.ability == self.shows_maybe {
+            TrapLevel::Maybe
+        } else {
+            TrapLevel::No
+        }]
+    }
+}
+
+#[test]
+fn an_ability_the_own_trapping_flags_exclude_leaves_the_slots_marginal_and_a_misshapen_input_is_refused()
+ {
+    let root = root();
+    let active = read(&root.join("config/regulation/active.json"));
+    let format = active["format_id"].as_str().unwrap();
+    let reference = read(&root.join("fixtures/native-loop/belief-cases.json"));
+    let vocabulary = BeliefVocabulary::read(
+        &read(
+            &root
+                .join("fixtures/showdown")
+                .join(format)
+                .join("team-vocabulary.json"),
+        ),
+        &read(
+            &root
+                .join("fixtures/showdown")
+                .join(format)
+                .join("shown-species.json"),
+        ),
+    )
+    .unwrap();
+    let prior = UsagePrior::read(&read(
+        &root
+            .join("config/opponent-model")
+            .join(format)
+            .join(reference["prior"].as_str().unwrap()),
+    ))
+    .unwrap();
+    let config = BeliefConfig {
+        identity_hiding_abilities: vec![],
+        max_legality_redraws: 32,
+        max_disguise_assignments: 64,
+        support_floor_ppm: None,
+    };
+    // The first served case (neither refused nor a mixture) with a previewed species that lists several abilities: the first of
+    // them is excluded.
+    let (mons, slot, ability) = reference["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| {
+            c.get("error").is_none() && c.get("assignments").is_none() && c.get("mixture").is_none()
+        })
+        .find_map(|case| {
+            let mons: Vec<OpponentMon> = case["species"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .zip(case["evidence"].as_array().unwrap())
+                .map(|(s, e)| OpponentMon {
+                    base_species: s["base_species"].as_str().unwrap().to_owned(),
+                    species: text(&s["species"]),
+                    phantom: false,
+                    evidence: SlotEvidence {
+                        ability: None,
+                        ..evidence(e)
+                    },
+                })
+                .collect();
+            let (slot, ability) = mons.iter().enumerate().find_map(|(i, m)| {
+                let entry = vocabulary
+                    .roster
+                    .iter()
+                    .find(|r| Some(&r.id) == m.species.as_ref())?;
+                (entry.abilities.len() > 1).then(|| (i, entry.abilities[0].clone()))
+            })?;
+            Some((mons, slot, ability))
+        })
+        .expect("a served case with a previewed species with several abilities");
+    let flags = Flags {
+        observed: vec![TrapLevel::No],
+        shows_maybe: ability.clone(),
+    };
+    let foes: Vec<TrapMon> = mons
+        .iter()
+        .enumerate()
+        .map(|(i, m)| TrapMon {
+            active: i == slot,
+            species: m.species.clone(),
+            own_ability: true,
+        })
+        .collect();
+    let marginal_of = |trapping: Option<Trapping<'_>>| -> Marginal<String> {
+        match belief(&prior, &vocabulary, &config, &mons, trapping).unwrap() {
+            Outcome::Slots(slots) => slots[slot].abilities.clone(),
+            Outcome::Mixture(_) => panic!("a mixture"),
+        }
+    };
+    let free = marginal_of(None);
+    assert!(free.iter().any(|(id, _)| *id == ability));
+    let cut = marginal_of(Some(Trapping {
+        check: &flags,
+        mons: &foes,
+    }));
+    assert!(cut.iter().all(|(id, _)| *id != ability));
+    assert!(!cut.is_empty());
+    // A check with nothing observed is no information.
+    let nothing = Flags {
+        observed: vec![],
+        shows_maybe: ability,
+    };
+    assert_eq!(
+        marginal_of(Some(Trapping {
+            check: &nothing,
+            mons: &foes,
+        })),
+        free
+    );
+    // One entry per previewed Pokemon.
+    assert_eq!(
+        belief(
+            &prior,
+            &vocabulary,
+            &config,
+            &mons,
+            Some(Trapping {
+                check: &flags,
+                mons: &foes[..5],
+            })
+        )
+        .unwrap_err(),
+        BeliefError::TrapCheckShape
+    );
 }

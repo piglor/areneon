@@ -58,7 +58,8 @@ use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
 use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
 use crate::belief::slot::{BeliefError, SlotEvidence};
-use crate::belief::solve::{OpponentMon, belief};
+use crate::belief::solve::{OpponentMon, Trapping, belief};
+use crate::belief::trapping::{OwnMon, ProbedCheck, TrapInput, TrapLevel, TrapMon, TrapProbe};
 
 const REQUEST: &str = "|request|";
 /// Why a configuration with `opponent_sheet` is refused when the row encoder is built.
@@ -957,6 +958,8 @@ pub struct SeatRows {
     channel: SeatChannel,
     reducer: Box<Reducer<'static>>,
     player: String,
+    /// The own team as brought (the trapping scenario's own side is built from its sets).
+    team: Vec<Value>,
     fed: usize,
     last: Option<String>,
     /// The line number of `last`.
@@ -1002,6 +1005,7 @@ impl SeatRows {
             channel: SeatChannel::open(seat, encoder.regime),
             reducer,
             player: player.to_owned(),
+            team: team.to_vec(),
             fed: 0,
             last: None,
             last_at: None,
@@ -1103,13 +1107,20 @@ impl SeatRows {
     /// The closed-regime `opponent_sheet` block at the request the seat's channel ends in, from the belief over the setup's
     /// prior, or a refused block with the fixed code of the belief's refusal.
     ///
+    /// A move request's block reads the own request's trapping flags through the engine (`probe`, see [`SeatRows::trap_input`]):
+    /// where the check declines (no information) the block needs no engine; otherwise it is served only with a probe.
+    ///
     /// A line the reader flags makes the reducer refuse the channel when it is taken in, so such a game never reaches this
     /// call: it fails closed and the game goes to Showdown (the belief's `reader_flagged` is not a block here).
     ///
     /// # Errors
     /// The channel does not end in a request; the channel is one the native belief does not serve (an engine-sent sheet, or a
-    /// move request whose own trapping flags the belief would read through the engine); a defect of the run.
-    pub fn belief_sheet(&self, setup: &BeliefSetup) -> Result<Value, BlockError> {
+    /// move request whose trapping check needs an engine and no `probe` was given); a defect of the run.
+    pub fn belief_sheet(
+        &self,
+        setup: &BeliefSetup,
+        probe: Option<&dyn TrapProbe>,
+    ) -> Result<Value, BlockError> {
         if !self.ends_in_request() {
             return Err(BlockError::NotAtRequest);
         }
@@ -1120,11 +1131,39 @@ impl SeatRows {
                 "an engine-sent sheet belongs to the open regime's builder",
             ));
         }
-        if self.is_move_request() {
-            return Err(BlockError::Unserved(
-                "the own trapping flags of a move request are read through the engine",
-            ));
-        }
+        let input = self.trap_input();
+        let check = match (&input, probe) {
+            (None, _) => None,
+            (Some(input), Some(probe)) => Some(ProbedCheck::new(input, probe)),
+            (Some(_), None) => {
+                return Err(BlockError::Unserved(
+                    "the own trapping flags of a move request are read through the engine",
+                ));
+            }
+        };
+        let foes: Vec<TrapMon> = opponent
+            .roster
+            .as_slice()
+            .iter()
+            .map(|mon| {
+                let own_ability = !mon.ability_received
+                    && !mon.ability_suppressed
+                    && !mon
+                        .volatiles
+                        .as_slice()
+                        .iter()
+                        .any(|v| v.as_str() == "transform");
+                TrapMon {
+                    active: mon.active_slot.is_some() && !mon.fainted,
+                    species: mon
+                        .temp_species
+                        .as_ref()
+                        .or(mon.species.as_ref())
+                        .map(|i| i.as_str().to_owned()),
+                    own_ability,
+                }
+            })
+            .collect();
         let mons: Vec<OpponentMon> = opponent
             .roster
             .as_slice()
@@ -1183,13 +1222,141 @@ impl SeatRows {
                 }
             })
             .collect();
-        let found = belief(&setup.prior, &setup.vocabulary, &setup.config, &mons);
+        let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
+        let found = belief(
+            &setup.prior,
+            &setup.vocabulary,
+            &setup.config,
+            &mons,
+            trapping,
+        );
+        // A candidate the engine would not judge showed what was observed: that can differ from the TypeScript block, so the
+        // block is not served (the game's routing keeps such a request out of a native game).
+        if check.as_ref().is_some_and(ProbedCheck::declined) {
+            return Err(BlockError::Unserved(
+                "the engine cannot model the own side of the trapping check",
+            ));
+        }
         Ok(match found {
             Ok(outcome) => closed_block(&outcome, &mons, &setup.features_hash, setup.k),
             Err(e) => match refusal_of(e) {
                 Ok(code) => refused_block(&mons, code, &setup.features_hash),
                 Err(defect) => return Err(BlockError::Defect(defect)),
             },
+        })
+    }
+
+    /// The own side of the move request the channel ends in, as the trapping scenario needs it: the own team's sets matched to the
+    /// request's Pokemon, and the own actives whose flags carry information, with the level each showed.
+    ///
+    /// `None` exactly where the TypeScript check declines (no information): a request that is not a move request, a field
+    /// condition in play (Gravity, Magic Room and the like change who is grounded), an own team that cannot be matched to the
+    /// request, or no informative own active. An own active is informative only when the request says no `trapped: true` (a lock
+    /// or a trap of its own raises it) and the reader shows it with no volatile and not fainted.
+    #[must_use]
+    pub fn trap_input(&self) -> Option<TrapInput> {
+        if !self.is_move_request() {
+            return None;
+        }
+        let request: Value =
+            serde_json::from_str(self.last.as_deref()?.strip_prefix(REQUEST)?).ok()?;
+        let (state, sides) = self.reducer.view();
+        // The bridge's check reads a terrain as a field condition (its reader is not given the terrain ids), so it declines under
+        // either: the reducer keeps a terrain apart from the field conditions.
+        if !state.field_conditions.is_empty() || state.terrain.is_some() {
+            return None;
+        }
+        let side = request.get("side")?;
+        if side.get("id")?.as_str()? != self.player {
+            return None;
+        }
+        let shown_name = |entry: &Value| -> Option<String> {
+            let ident = entry.get("ident")?.as_str()?;
+            Some(
+                ident
+                    .get(ident.find(": ").map_or(1, |at| at + 2)..)?
+                    .to_owned(),
+            )
+        };
+        let team_name = |set: &Value| -> String {
+            let name = set.get("name").and_then(Value::as_str).unwrap_or("");
+            let name = if name.is_empty() {
+                set.get("species").and_then(Value::as_str).unwrap_or("")
+            } else {
+                name
+            };
+            name.to_owned()
+        };
+        let pokemon = side.get("pokemon")?.as_array()?;
+        let mut used: Vec<usize> = Vec::new();
+        let mut own = Vec::with_capacity(pokemon.len());
+        for entry in pokemon {
+            let name = shown_name(entry)?;
+            let mut matches = self
+                .team
+                .iter()
+                .enumerate()
+                .filter(|(_, set)| team_name(set) == name);
+            let (at, set) = matches.next()?;
+            if matches.next().is_some() || used.contains(&at) {
+                return None;
+            }
+            used.push(at);
+            let details = entry.get("details")?.as_str()?;
+            let text = |key: &str| entry.get(key).and_then(Value::as_str);
+            own.push(OwnMon {
+                set: set.clone(),
+                gender: details
+                    .split(", ")
+                    .skip(1)
+                    .find(|part| matches!(*part, "M" | "F"))
+                    .map(str::to_owned),
+                item: text("item").unwrap_or("").to_owned(),
+                ability: text("ability")
+                    .or_else(|| text("baseAbility"))
+                    .unwrap_or("")
+                    .to_owned(),
+                species: id_of_name(details.split(',').next().unwrap_or("")),
+                fainted: text("condition") == Some("0 fnt"),
+            });
+        }
+        if own.is_empty() {
+            return None;
+        }
+        let truthy = |value: &Value, key: &str| value.get(key) == Some(&Value::Bool(true));
+        let own_side = sides.first()?;
+        let (mut indices, mut observed) = (Vec::new(), Vec::new());
+        for (index, slot) in request.get("active")?.as_array()?.iter().enumerate() {
+            let (Some(entry), Some(mon)) = (pokemon.get(index), own.get(index)) else {
+                continue;
+            };
+            if !truthy(entry, "active") || mon.fainted || truthy(slot, "trapped") {
+                continue;
+            }
+            let name = shown_name(entry)?;
+            let Some(shown) = own_side
+                .roster
+                .as_slice()
+                .iter()
+                .find(|m| m.name.as_ref().is_some_and(|n| n.as_str() == name))
+            else {
+                continue;
+            };
+            if !shown.volatiles.is_empty() || shown.fainted {
+                continue;
+            }
+            indices.push(index);
+            observed.push(if truthy(slot, "maybeTrapped") {
+                TrapLevel::Maybe
+            } else {
+                TrapLevel::No
+            });
+        }
+        (!indices.is_empty()).then_some(TrapInput {
+            seat: usize::from(self.player == "p2"),
+            own,
+            indices,
+            observed,
         })
     }
 

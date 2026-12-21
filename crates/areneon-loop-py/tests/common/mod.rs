@@ -18,6 +18,7 @@ fn format() -> String {
 
 pub struct Inputs {
     pub dex_path: String,
+    #[allow(dead_code)]
     pub teams: Vec<String>,
     /// The teams of the pool as Showdown set JSON (an array of teams, each an array of sets), the file
     /// `team-sets.json` beside the packed teams (`make native-loop-py-teams` writes both).
@@ -57,6 +58,7 @@ pub fn inputs() -> Option<Inputs> {
     found
 }
 
+#[allow(dead_code)]
 pub fn seed(index: u32) -> String {
     format!(
         "sodium,{:032x}",

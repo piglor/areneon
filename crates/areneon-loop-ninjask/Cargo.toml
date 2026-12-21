@@ -20,6 +20,7 @@ unsafe_code = "forbid"
 areneon-loop = { path = "../areneon-loop" }
 ninjask = { path = "../../vendor/ninjask" }
 rayon = "=1.12.0"
+serde_json = "=1.0.157"
 
 # The fork's own release profile, so the baseline is the rate the fork reports.
 [profile.release]

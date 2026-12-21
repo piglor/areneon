@@ -52,7 +52,9 @@ pub const SHEET_K: SheetK = SheetK {
 /// The defects.
 pub const fn refusal_of(error: BeliefError) -> Result<&'static str, BeliefError> {
     match error {
-        BeliefError::FormatMismatch | BeliefError::ItemClauseUnsupported => Err(error),
+        BeliefError::FormatMismatch
+        | BeliefError::ItemClauseUnsupported
+        | BeliefError::TrapCheckShape => Err(error),
         other => Ok(other.code()),
     }
 }
@@ -245,6 +247,10 @@ mod tests {
         assert_eq!(
             refusal_of(BeliefError::ItemClauseUnsupported),
             Err(BeliefError::ItemClauseUnsupported)
+        );
+        assert_eq!(
+            refusal_of(BeliefError::TrapCheckShape),
+            Err(BeliefError::TrapCheckShape)
         );
         assert_eq!(refusal_of(BeliefError::TeamSize), Ok("team_size"));
     }
