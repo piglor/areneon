@@ -514,12 +514,20 @@ fn an_ability_the_own_trapping_flags_exclude_leaves_the_slots_marginal_and_a_mis
     let active = read(&root.join("config/regulation/active.json"));
     let format = active["format_id"].as_str().unwrap();
     let reference = read(&root.join("fixtures/native-loop/belief-cases.json"));
-    let vocabulary = BeliefVocabulary::read(&read(
-        &root
-            .join("fixtures/showdown")
-            .join(format)
-            .join("team-vocabulary.json"),
-    ))
+    let vocabulary = BeliefVocabulary::read(
+        &read(
+            &root
+                .join("fixtures/showdown")
+                .join(format)
+                .join("team-vocabulary.json"),
+        ),
+        &read(
+            &root
+                .join("fixtures/showdown")
+                .join(format)
+                .join("shown-species.json"),
+        ),
+    )
     .unwrap();
     let prior = UsagePrior::read(&read(
         &root
