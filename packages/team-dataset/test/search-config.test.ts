@@ -18,8 +18,11 @@ describe("the search configs and the belief they name", () => {
     expect(loadSearchConfig(FORMAT, "rerank-1-label.v2.a2eddd7d").belief_identity_hash).toBe(port.identity_hash);
   });
 
-  it("rerank-1.v1 stays as it was: it names the belief of the scripted baseline's own prior", () => {
+  it("rerank-1.v1 stays as it was: it names the belief of the scripted baseline's own prior as it was made", () => {
     const port = createBeliefWorlds({ engine, vocabulary, config: loadDamageAwareConfigV2(vocabulary), reader_sha256: readerSha256(), manifest });
-    expect(loadSearchConfig(FORMAT, "rerank-1.v1.a2eddd7d").belief_identity_hash).toBe(port.identity_hash);
+    // The record is history and is never edited: it names the identity that belief had before the shown-species part. The belief
+    // of that prior now reads the hidden Greninja-Bond, so its identity carries the part and differs from the record's.
+    expect(loadSearchConfig(FORMAT, "rerank-1.v1.a2eddd7d").belief_identity_hash).toBe("0686bf1bbc95428dcb9114cac8d09d5fa045d16017b755c92a3ed057937743bf");
+    expect(port.identity_hash).not.toBe("0686bf1bbc95428dcb9114cac8d09d5fa045d16017b755c92a3ed057937743bf");
   });
 });

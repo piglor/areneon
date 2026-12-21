@@ -151,12 +151,14 @@ fn consistent_formes<'s>(
         }
         return Ok(kept);
     }
-    // Before the Evolution a stone holder is shown as the preview species.
+    // Before the Evolution a stone holder is shown as the preview species, and a hidden forme as the species the engine announces
+    // it as.
     let mut kept = Vec::new();
     for f in &species.formes {
         let shown = ev.shown.as_deref();
         if shown.is_none()
             || shown == Some(f.id.as_str())
+            || ctx.vocabulary.shown_species.get(&f.id).map(String::as_str) == shown
             || (mega(f)? && shown == Some(species.id.as_str()))
         {
             kept.push(f);
@@ -475,6 +477,7 @@ mod tests {
                 entry("alpha", &["a1", "a2"], None),
                 entry("alphamega", &["am"], Some("alphite")),
             ],
+            shown_species: BTreeMap::new(),
         }
     }
 
