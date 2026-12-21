@@ -4,7 +4,7 @@
 // stdout: `reload` (replies `reloaded` with the digest of each role, which is also what the workers stamp), `status`, `stop` (or the end of stdin).
 // ARGV_LOG: a file the start arguments go to; CONTROL_LOG: a file every control line received goes to. MODE: `ok`; `refuse-at-<g>` answers the reload of generation g with
 // `refused` and keeps serving; `gate-fails-at-<g>` answers it `refused` and exits 1 (as a failed gate); `garbage-at-<g>` answers it with a line that is not JSON;
-// `unasked-failed-at-<g>` answers it, then says `failed` unasked and exits 1; `die-at-<g>` is killed by itself right after that reload's reply; `crash` exits 5 at once;
+// `unasked-failed-at-<g>` answers it, then says `failed` unasked and exits 1; `die-at-<g>` is killed by itself right after that reload's reply; `traceback-die-at-<g>` writes a traceback to stderr and exits 1 on that reload, unanswered; `crash` exits 5 at once;
 // `hang` never answers a reload; `worker-crash-at-<g>` makes the workers exit 3 on the request of generation g.
 import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -58,6 +58,14 @@ if (!control) {
     }
     const generation = request.generation as number;
     if (mode === "hang") continue;
+    if (at("traceback-die") === generation) {
+      // The control channel ends first and the traceback comes a moment later, as a Python service's does when its interpreter shuts down.
+      process.stdout.end();
+      setTimeout(() => {
+        process.stderr.write("Traceback (most recent call last):\nRuntimeError: CUDA out of memory\n", () => process.exit(1));
+      }, 150);
+      continue;
+    }
     if (at("refuse") === generation) {
       reply({ kind: "refused", rule: "an id is refused" });
       continue;
