@@ -10,7 +10,7 @@
 // generator is not built yet, and this pool is the interim. Every team drawn
 // is reported by its hash, which becomes the team-set manifest of the run.
 
-import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, mkdirSync, openSync, readFileSync, rmSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { Engine, PokemonSet } from "./engine.ts";
 import { jcs, type Json } from "./canonical-json.ts";
@@ -937,6 +937,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   const entries: PlayedEntry[] = [];
   let mine = shardGames;
   let showdownId = policy_id;
+  let natives: GamePlan[] = [];
   if (options.native !== undefined) {
     if (options.routed_policy_id === undefined) throw new GenerationError("the native play seam needs routed_policy_id: the games it routes to Showdown are played under it");
     if (options.sheet !== undefined || options.labels !== undefined) throw new GenerationError("the native play seam does not support sheets or labels yet");
@@ -946,92 +947,33 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
     for (const game of routed) if (!known.has(game)) throw new GenerationError(`the route names a game (${game}) outside this process's share`);
     showdownId = options.routed_policy_id;
     mine = shardGames.filter((entry) => !routed.has(entry.game));
-    // First: a failed attempt discards the episodes directory whole (the writer's rule), before any Showdown game has written to it.
-    const natives = shardGames.filter((entry) => routed.has(entry.game));
-    if (natives.length > 0) entries.push(...(await playNative(options, options.native, natives)));
+    natives = shardGames.filter((entry) => routed.has(entry.game));
   }
   // The damage-aware records are read once, and only when a game of this process needs them. With the native seam the games played here are the routed ones, under the routed id.
   const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config), policy_id: showdownId };
 
-  const waveSize = config.generation.n_parallel * workers.length;
   const activity = options.activity ?? { busy: 0 };
-  const stopped = (): void => {
-    if (options.signal?.aborted === true) throw new GenerationError("the generation was stopped: this process plays no further game");
+  // One failure ends the rest at once: the routed games stop taking games and the native backend stops yielding.
+  const abort = new AbortController();
+  options.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+  if (options.signal?.aborted === true) abort.abort();
+  let failure: { error: unknown } | undefined;
+  const fail = (error: unknown): never => {
+    failure ??= { error };
+    abort.abort();
+    throw error;
   };
-  for (let start = 0; start < mine.length; start += waveSize) {
-    stopped();
-    activity.busy++;
-    let played: PlayedOne[];
-    const wave = mine.slice(start, start + waveSize);
-    try {
-      await Promise.all(workers.map((worker) => worker.beginGame?.()));
-      stopped(); // a restart that began before the stop must not start games
-      // A game stays on one worker, chosen by its place in the wave.
-      const seam = options.batch_seam === true ? waveSeam(withRecords) : undefined;
-      const inWave = seam === undefined ? withRecords : { ...withRecords, seam: seam.seam, ...(seam.features === undefined ? {} : { features: seam.features }) };
-      played = await Promise.all(wave.map((entry, place) => playOne(inWave, entry, workers[place % workers.length] as PolicyClient)));
-      if (seam !== undefined) options.on_seam_stats?.(seam.seam.stats());
-    } finally {
-      activity.busy--;
-    }
-    stopped();
-    for (const [index, game] of played.entries()) {
-      const entry = wave[index] as GamePlan;
-      const { outcome, record, baseline } = game;
-      const reported = baseline === undefined ? {} : { baseline };
-      if (outcome.kind === "incident") throw new GenerationError(`game ${entry.game} (${entry.seed}): ${outcome.incident}: ${outcome.message}`);
-      const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, showdownId), ...(options.native === undefined ? {} : { engine: "showdown" as const }), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }), ...(game.sheet === undefined ? {} : { sheet: game.sheet }), ...(game.sheet_by_opponent === undefined ? {} : { sheet_by_opponent: game.sheet_by_opponent }) };
-      if (outcome.kind === "forfeit" || record === null) {
-        // A forfeit has no Episode, but it is kept the way its generation keeps them: an empty list of references on the spilled path (#1184).
-        const kept = options.episodes_dir === undefined ? {} : { stored: [] };
-        if (outcome.kind !== "forfeit") {
-          entries.push({ game: entry.game, row: { ...row, outcome: "forfeit", winner: null, turns: 0 }, episodes: [], ...kept, ...reported });
-        } else {
-          const { loser, cause, request_seq, detail } = outcome;
-          entries.push({ game: entry.game, row: { ...row, outcome: "forfeit", winner: outcome.winner, turns: outcome.turns, forfeit: { loser, cause, request_seq, detail } }, episodes: [], ...kept, ...reported });
-        }
-        continue;
-      }
-      const sides: Record<Player, string> = {
-        p1: entry.opponent !== "self" && entry.policy_seat !== "p1" ? entry.opponent.policy_id : showdownId,
-        p2: entry.opponent !== "self" && entry.policy_seat !== "p2" ? entry.opponent.policy_id : showdownId,
-      };
-      const episodes = await seatEpisodes(record, entry.teams, pool, config.seeds.run_key, sides);
-      const base = { game: entry.game, row: { ...row, outcome: "played" as const, winner: record.winner, turns: record.turns }, ...reported };
-      if (options.episodes_dir === undefined) {
-        entries.push({ ...base, episodes });
-      } else {
-        // Written now and dropped: the next waves do not carry this game's Episodes (#1069).
-        const stored: StoredRef[] = [];
-        for (const [seat, episode] of episodes.entries()) {
-          const hash = await episodeHash(episode, nodeSha256);
-          // Not renamed into place: the directory is the generation's partial one, discarded whole on a restart, and the loader checks each file against its name.
-          writeDurable(join(options.episodes_dir, `${hash}.json`), `${jcs(episode as unknown as Json)}\n`);
-          stored.push({ hash, behaviour_policy_id: episode.provenance.behaviour_policy_id });
-          // The sheet sidecar (#1315), the same way: the blocks the seat built at play time; a gap or a failure leaves the stream writer to recompute.
-          const playedSheets = game.play_sheets?.[seat === 0 ? "p1" : "p2"];
-          if (playedSheets !== undefined && options.sheet !== undefined && options.features_dir !== undefined && ownSeat(episode.provenance.behaviour_policy_id, policy_id, options.routed_policy_id)) {
-            try {
-              await writePlaySheets(options.sheet.port.features_hash, episode, hash, playedSheets, options.features_dir);
-            } catch (error) {
-              process.stderr.write(`sheet sidecar skipped for game ${entry.game}: ${(error as Error).name}\n`);
-            }
-          }
-          // The play-time sidecar: the pair's own seat leaves the rows it attached to its queries (a gap leaves nothing: the post-game pass builds them).
-          const played = game.play_rows?.[seat === 0 ? "p1" : "p2"];
-          if (played !== undefined && options.features !== undefined && options.features_dir !== undefined && ownSeat(episode.provenance.behaviour_policy_id, policy_id, options.routed_policy_id)) {
-            // A failure here skips the sidecar (the post-game pass builds the rows) and never fails the generation; it is logged without any content.
-            try {
-              await writePlayRows({ engine: options.engine, configs: options.features }, episode, hash, played, options.features_dir);
-            } catch (error) {
-              process.stderr.write(`rows sidecar skipped for game ${entry.game}: ${(error as Error).name}\n`);
-            }
-          }
-        }
-        entries.push({ ...base, episodes: [], stored });
-      }
-    }
+  // The native wave and writer start first (the writer clears the episodes directory before any routed game writes to it), and the routed
+  // games play beside them: both end before this returns, and a failure of either discards the attempt's Episodes.
+  const nativeRun: Promise<PlayedEntry[]> = natives.length === 0 || options.native === undefined ? Promise.resolve([]) : playNative(options, options.native, natives, abort.signal).catch(fail);
+  const routedRun = playRouted({ options: withRecords, original: options, mine, workers, showdownId, activity, abort: abort.signal, stopped: () => options.signal?.aborted === true }).catch(fail);
+  const settled = await Promise.allSettled([nativeRun, routedRun]);
+  if (failure !== undefined) {
+    // The writer discards its own attempt; a failed routed game leaves the native Episodes it was written beside, discarded here too.
+    if (options.native !== undefined && options.episodes_dir !== undefined) rmSync(options.episodes_dir, { recursive: true, force: true });
+    throw failure.error;
   }
+  entries.push(...settled.flatMap((result) => (result.status === "fulfilled" ? result.value : [])));
   if (options.features_dir !== undefined && options.features !== undefined && options.episodes_dir !== undefined) {
     const dir = options.episodes_dir;
     const own = entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
@@ -1049,6 +991,161 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
     }
   }
   return entries.sort((a, b) => a.game - b.game);
+}
+
+/** One played game as its entry: its row and, on the spilled path, its Episodes written to the episodes directory (a harness incident is refused). */
+async function settleGame(options: GenerationOptions, showdownId: string, entry: GamePlan, game: PlayedOne): Promise<PlayedEntry> {
+  const { config, policy_id, pool } = options;
+  const { outcome, record, baseline } = game;
+  const reported = baseline === undefined ? {} : { baseline };
+  if (outcome.kind === "incident") throw new GenerationError(`game ${entry.game} (${entry.seed}): ${outcome.incident}: ${outcome.message}`);
+  const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, showdownId), ...(options.native === undefined ? {} : { engine: "showdown" as const }), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }), ...(game.sheet === undefined ? {} : { sheet: game.sheet }), ...(game.sheet_by_opponent === undefined ? {} : { sheet_by_opponent: game.sheet_by_opponent }) };
+  if (outcome.kind === "forfeit" || record === null) {
+    // A forfeit has no Episode, but it is kept the way its generation keeps them: an empty list of references on the spilled path (#1184).
+    const kept = options.episodes_dir === undefined ? {} : { stored: [] };
+    if (outcome.kind !== "forfeit") {
+      return { game: entry.game, row: { ...row, outcome: "forfeit", winner: null, turns: 0 }, episodes: [], ...kept, ...reported };
+    } else {
+      const { loser, cause, request_seq, detail } = outcome;
+      return { game: entry.game, row: { ...row, outcome: "forfeit", winner: outcome.winner, turns: outcome.turns, forfeit: { loser, cause, request_seq, detail } }, episodes: [], ...kept, ...reported };
+    }
+  }
+  const sides: Record<Player, string> = {
+    p1: entry.opponent !== "self" && entry.policy_seat !== "p1" ? entry.opponent.policy_id : showdownId,
+    p2: entry.opponent !== "self" && entry.policy_seat !== "p2" ? entry.opponent.policy_id : showdownId,
+  };
+  const episodes = await seatEpisodes(record, entry.teams, pool, config.seeds.run_key, sides);
+  const base = { game: entry.game, row: { ...row, outcome: "played" as const, winner: record.winner, turns: record.turns }, ...reported };
+  if (options.episodes_dir === undefined) {
+    return { ...base, episodes };
+  }
+  {
+    // Written now and dropped: the next waves do not carry this game's Episodes (#1069).
+    const stored: StoredRef[] = [];
+    for (const [seat, episode] of episodes.entries()) {
+      const hash = await episodeHash(episode, nodeSha256);
+      // Not renamed into place: the directory is the generation's partial one, discarded whole on a restart, and the loader checks each file against its name.
+      writeDurable(join(options.episodes_dir, `${hash}.json`), `${jcs(episode as unknown as Json)}\n`);
+      stored.push({ hash, behaviour_policy_id: episode.provenance.behaviour_policy_id });
+      // The sheet sidecar (#1315), the same way: the blocks the seat built at play time; a gap or a failure leaves the stream writer to recompute.
+      const playedSheets = game.play_sheets?.[seat === 0 ? "p1" : "p2"];
+      if (playedSheets !== undefined && options.sheet !== undefined && options.features_dir !== undefined && ownSeat(episode.provenance.behaviour_policy_id, policy_id, options.routed_policy_id)) {
+        try {
+          await writePlaySheets(options.sheet.port.features_hash, episode, hash, playedSheets, options.features_dir);
+        } catch (error) {
+          process.stderr.write(`sheet sidecar skipped for game ${entry.game}: ${(error as Error).name}\n`);
+        }
+      }
+      // The play-time sidecar: the pair's own seat leaves the rows it attached to its queries (a gap leaves nothing: the post-game pass builds them).
+      const played = game.play_rows?.[seat === 0 ? "p1" : "p2"];
+      if (played !== undefined && options.features !== undefined && options.features_dir !== undefined && ownSeat(episode.provenance.behaviour_policy_id, policy_id, options.routed_policy_id)) {
+        // A failure here skips the sidecar (the post-game pass builds the rows) and never fails the generation; it is logged without any content.
+        try {
+          await writePlayRows({ engine: options.engine, configs: options.features }, episode, hash, played, options.features_dir);
+        } catch (error) {
+          process.stderr.write(`rows sidecar skipped for game ${entry.game}: ${(error as Error).name}\n`);
+        }
+      }
+    }
+    return { ...base, episodes: [], stored };
+  }
+}
+
+/** What the routed games need beside the generation's options. */
+interface RoutedRun {
+  /** The options the games are played with (the baseline records read, the routed id as the pair's). */
+  options: GenerationOptions;
+  mine: readonly GamePlan[];
+  workers: readonly (PolicyClient & { beginGame?: () => Promise<void> })[];
+  showdownId: string;
+  activity: { busy: number };
+  /** Raised when the attempt fails: no further game starts. */
+  abort: AbortSignal;
+  /** Whether the caller stopped the generation (a stop is an error, a failure elsewhere is not). */
+  stopped: () => boolean;
+}
+
+const STOPPED = "the generation was stopped: this process plays no further game";
+
+/**
+ * Play `mine` as one continuous queue: each worker keeps `n_parallel` games in flight and takes the next game of the plan the moment
+ * one ends, so no worker waits for the slowest game of a wave. A game's result depends on its plan entry alone, so the entries are the
+ * ones waves give. A worker is restarted by `beginGame` only while none of its games runs; after a forfeit (the overrun rule) it takes
+ * no further game until its running ones have ended. With the batch seam the games play in waves, as that seam is built for them.
+ */
+async function playRouted(run: RoutedRun & { original: GenerationOptions }): Promise<PlayedEntry[]> {
+  const { options, original, mine, workers, showdownId, activity } = run;
+  const entries: PlayedEntry[] = [];
+  if (mine.length === 0) return entries;
+  const lanes = original.config.generation.n_parallel;
+  let broken: { error: unknown } | undefined; // the first failure of this queue: the other lanes take no further game
+  // A lane that finds the attempt ended throws the stop; the error of the failure that ended it is the one reported.
+  const check = (): void => {
+    if (broken !== undefined || run.abort.aborted || run.stopped()) throw new GenerationError(STOPPED);
+  };
+  activity.busy++;
+  try {
+    if (original.batch_seam === true) {
+      const waveSize = lanes * workers.length;
+      for (let start = 0; start < mine.length; start += waveSize) {
+        check();
+        const wave = mine.slice(start, start + waveSize);
+        await Promise.all(workers.map((worker) => worker.beginGame?.()));
+        check();
+        // A game stays on one worker, chosen by its place in the wave.
+        const seam = waveSeam(options);
+        const inWave = { ...options, seam: seam.seam, ...(seam.features === undefined ? {} : { features: seam.features }) };
+        const played = await Promise.all(wave.map((entry, place) => playOne(inWave, entry, workers[place % workers.length] as PolicyClient)));
+        original.on_seam_stats?.(seam.seam.stats());
+        check();
+        for (const [index, game] of played.entries()) entries.push(await settleGame(original, showdownId, wave[index] as GamePlan, game));
+      }
+      return entries;
+    }
+    const state = workers.map(() => ({ running: 0, dirty: false, beginning: undefined as Promise<void> | undefined, waiting: [] as (() => void)[] }));
+    let next = 0;
+    const lane = async (place: number): Promise<void> => {
+      const worker = workers[place] as (typeof workers)[number];
+      const mark = state[place] as (typeof state)[number];
+      for (;;) {
+        check();
+        // A worker that forfeited a game is restarted once its running games have ended; until then it takes no game.
+        while (mark.dirty) {
+          await new Promise<void>((resolve) => mark.waiting.push(resolve));
+          check();
+        }
+        const entry = mine[next++];
+        if (entry === undefined) return;
+        // `beginGame` is called while no game runs on this worker; the lanes that start beside it wait for it.
+        if (mark.running === 0 && mark.beginning === undefined) mark.beginning = Promise.resolve(worker.beginGame?.());
+        mark.running++;
+        try {
+          await mark.beginning;
+          check();
+          const game = await playOne(options, entry, worker);
+          entries.push(await settleGame(original, showdownId, entry, game));
+          if (game.outcome.kind === "forfeit") mark.dirty = true;
+        } catch (error) {
+          broken ??= { error };
+          throw error;
+        } finally {
+          mark.running--;
+          if (mark.running === 0) {
+            mark.beginning = undefined;
+            mark.dirty = false;
+            for (const resume of mark.waiting.splice(0)) resume();
+          }
+        }
+      }
+    };
+    const results = await Promise.allSettled(workers.flatMap((_worker, place) => Array.from({ length: lanes }, () => lane(place))));
+    if (broken !== undefined) throw broken.error;
+    const rejected = results.find((result) => result.status === "rejected");
+    if (rejected !== undefined) throw (rejected as PromiseRejectedResult).reason;
+    return entries;
+  } finally {
+    activity.busy--;
+  }
 }
 
 /** Whether this generation is labelled: the run asks for it and the generation is at or after its start. */
@@ -1169,7 +1266,7 @@ function nativeBaseline(options: GenerationOptions, native: NativePlay, entry: G
 }
 
 /** Play the routed games natively and write their Episodes; returns their entries by game. */
-async function playNative(options: GenerationOptions, native: NativePlay, plan: readonly GamePlan[]): Promise<PlayedEntry[]> {
+async function playNative(options: GenerationOptions, native: NativePlay, plan: readonly GamePlan[], signal: AbortSignal): Promise<PlayedEntry[]> {
   const { config, policy_id, pool, episodes_dir } = options;
   checkNativeEpisodesDir(episodes_dir);
   const byGame = new Map(plan.map((entry) => [entry.game, entry]));
@@ -1191,6 +1288,8 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   async function* seen(): AsyncGenerator<NativeGameRecord> {
     const tools = nativeTools(options);
     for await (const record of native.play(plan, tools)) {
+      // The attempt failed elsewhere (a routed game) or was stopped: the writer discards what it wrote.
+      if (signal.aborted) throw new GenerationError(STOPPED);
       if (!byGame.has(record.plan_index) || finished.has(record.plan_index) || forfeited.has(record.plan_index) || skipped.has(record.plan_index)) throw new GenerationError(`the native backend returned game ${record.plan_index}, which this process did not ask it to play, or returned it twice`);
       const rows = tools.finish(record.plan_index);
       // A skipped game has no Episode and no result: it is listed as skipped and counted, and never reaches the Episode writer.
