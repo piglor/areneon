@@ -78,6 +78,24 @@ describe("the run scope and one generation's play", () => {
     return [...base(out), "--native-state", state, "--native-summary", join(dir, `${name}-summary.json`), "--routed-policy-id", `policy:${"e".repeat(64)}`];
   };
 
+  it("hands a native generation every policy worker, the first as the client and the rest as peers", async () => {
+    const seen: { peers: unknown[] | undefined; client: unknown }[] = [];
+    const runner = () => async (context: { out: string; peers?: unknown[] | undefined; client: unknown }) => {
+      seen.push({ client: context.client, peers: context.peers });
+      mkdirSync(context.out, { recursive: true });
+      return { training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } };
+    };
+    const code = await runGenerationCli([...nativeFlags(join(dir, "p1"), "p1"), "--policy-workers", "3"], () => undefined, counted().poolSource, "play.ts", undefined, undefined, undefined, runner() as never);
+    expect(code).toBe(0);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.peers).toHaveLength(2);
+    expect(seen[0]?.peers).not.toContain(seen[0]?.client);
+  });
+
+  it("refuses more than six policy workers for a native generation", async () => {
+    await expect(runGenerationCli([...nativeFlags(join(dir, "p2"), "p2"), "--policy-workers", "7"], () => undefined, counted().poolSource, "play.ts", undefined, undefined, undefined, nativeRunner() as never)).rejects.toThrow(/at most 6/);
+  });
+
   it("opened, played once and closed, prints and writes what the one-call command does", async () => {
     const whole = await observed((print) => runGenerationCli(base(join(dir, "a")), print, counted().poolSource));
     const split = await observed(async (print) => {
