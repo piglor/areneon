@@ -153,7 +153,7 @@ function caseOf(mons: Evidence[], floor: number, hiding: string[]): unknown {
 }
 
 /**
- * The hidden-forme cases (#1757), after the seeded ones so those keep their draws: for every prior species the engine announces as
+ * The hidden-forme cases, after the seeded ones so those keep their draws: for every prior species the engine announces as
  * another prior species, a preview slot shown as that species unseen, in play with no reveal, and in play with the hidden forme's
  * first ability, beside five other species of the seeded draw. No species is named: the pairs come from the engine's table.
  */

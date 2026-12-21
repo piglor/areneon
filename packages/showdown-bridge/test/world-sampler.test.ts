@@ -162,7 +162,7 @@ describe("the mapping of a world onto the builder's input", () => {
     expect(base.abilities.map((a) => engine.sim.Dex.mod(engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod).abilities.get(a).name)).toContain(member?.set.ability);
   });
 
-  it("names a hidden forme by its own species and ability: a slot shown as Greninja that draws Greninja-Bond (#1757)", () => {
+  it("names a hidden forme by its own species and ability: a slot shown as Greninja that draws Greninja-Bond", () => {
     const shown = shownSpecies(GOLDEN_FORMAT);
     const [hidden, as] = Object.entries(shown).find(([id, base]) => vocabulary.roster.some((r) => r.id === id) && vocabulary.roster.some((r) => r.id === base)) as [string, string];
     const entry = vocabulary.roster.find((r) => r.id === hidden) as (typeof vocabulary.roster)[number];

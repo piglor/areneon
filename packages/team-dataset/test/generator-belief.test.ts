@@ -37,7 +37,7 @@ describe("the belief on generator teams", () => {
       const battle = await playSweepBattle(engine, FORMAT, pool, { run_key: "generator-belief", mix, index, max_turns: 100 });
       expect(battle.failure).toBeUndefined();
       // A Greninja-Bond is announced as Greninja (the engine shows it as its base species until Battle Bond activates): the belief
-      // admits it through the engine's shown-species table, so the seat facing one is sound like every other (#1757).
+      // admits it through the engine's shown-species table, so the seat facing one is sound like every other.
       if ((["p1", "p2"] as const).some((seat) => (battle.teams[seat] as unknown as Set6[]).some((set) => set.species === "Greninja-Bond"))) hidden.push(index);
       const game: Game = { id: `g${index}`, teams: battle.teams as unknown as Record<"p1" | "p2", Set6[]>, channels: battle.channels };
       for (const point of points(game)) {

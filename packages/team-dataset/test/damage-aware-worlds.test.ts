@@ -69,7 +69,7 @@ describe("the port of the committed record", () => {
     expect(port.identity_hash).toBe(
       beliefIdentityHash({ prior_hash: port.prior_hash, belief_config_hash: port.belief_config_hash, vocabulary_hash: teamVocabularyHash(vocabulary), reader_sha256: readerSha256(), version_manifest: manifest, ...shownSpeciesPart(committedPrior, shownSpecies(vocabulary.format_id)) }),
     );
-    // The committed prior holds a hidden forme (#1757), so the identity names the shown-species entries it reads.
+    // The committed prior holds a hidden forme, so the identity names the shown-species entries it reads.
     expect(shownSpeciesPart(committedPrior, shownSpecies(vocabulary.format_id)).shown_species_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(beliefWorldsFactory(context).identity_hash).toBe(port.identity_hash);
   });

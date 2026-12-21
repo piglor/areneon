@@ -10,7 +10,7 @@ import type { WorldInput, WorldOpponentMember } from "../src/world-builder.ts";
 
 export const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 
-/** The roster entry a true set is shown as: its species, or the species the engine announces it as (a hidden forme, #1757). */
+/** The roster entry a true set is shown as: its species, or the species the engine announces it as (a hidden forme). */
 const shownTable = shownSpecies(GOLDEN_FORMAT);
 const shownOf = (species: string): string => {
   const id = toId(species);

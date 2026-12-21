@@ -1,4 +1,4 @@
-// The engine's shown-species table in the readers (#1757): a hidden forme (a Greninja-Bond, announced as Greninja) on an
+// The engine's shown-species table in the readers: a hidden forme (a Greninja-Bond, announced as Greninja) on an
 // engine-sent sheet is the preview's Pokemon, through the committed table of the active format; without the table it is flagged.
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

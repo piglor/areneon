@@ -1,4 +1,4 @@
-// The species the pinned engine announces each species as (#1757): the committed tables equal a fresh export of the engine's own
+// The species the pinned engine announces each species as: the committed tables equal a fresh export of the engine's own
 // details method, and the export refuses an engine whose details name no species.
 import { readFileSync } from "node:fs";
 import { readShownSpecies, shownSpecies, shownSpeciesPath } from "@areneon/public-state";

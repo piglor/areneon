@@ -1,4 +1,4 @@
-// The species the pinned engine announces each species as (#1757), read from the engine itself: for every species of the
+// The species the pinned engine announces each species as, read from the engine itself: for every species of the
 // format's mod, the name `Pokemon.getUpdatedDetails` prints in Team Preview and in switch lines (the details a Pokemon is
 // introduced with, before any reveal). A species printed as another one is a hidden forme (a Greninja-Bond is printed as
 // Greninja). No species name is written here: the engine's own method decides. The table is written to

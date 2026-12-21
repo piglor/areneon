@@ -77,7 +77,7 @@ describe("the SetLegality port of the opponent sampler, with the pinned validato
     expect(only([]).legal(evolved)).toBe(false);
   });
 
-  it("judges a hidden forme as itself: a slot shown as Greninja that holds Greninja-Bond is validated as Greninja-Bond (#1757)", () => {
+  it("judges a hidden forme as itself: a slot shown as Greninja that holds Greninja-Bond is validated as Greninja-Bond", () => {
     const real = engine.sim.TeamValidator.get(vocabulary.format_id);
     const judged: string[] = [];
     const spy = { ...engine, sim: { ...engine.sim, TeamValidator: { get: () => ({ validateSet: (set: { species: string }, options: unknown) => (judged.push(set.species), real.validateSet(set as never, options as never)) }) } } } as unknown as Engine;

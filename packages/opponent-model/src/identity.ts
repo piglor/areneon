@@ -42,7 +42,7 @@ export interface BeliefIdentityParts {
   readonly speed_check_format?: number;
   /**
    * `shownSpeciesHash(prior, shown_species)`: the part of the engine's shown-species table the belief reads for this prior (its
-   * hidden formes, #1757), given only when there is one (`shownSpeciesPart`). Absent keeps today's preimage and every pinned
+   * hidden formes), given only when there is one (`shownSpeciesPart`). Absent keeps today's preimage and every pinned
    * identity of a prior that holds no hidden forme.
    */
   readonly shown_species_hash?: string;

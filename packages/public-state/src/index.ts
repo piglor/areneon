@@ -117,7 +117,7 @@ export interface PublicDex {
   volatile_copy?: VolatileCopyDex;
   /**
    * Species id -> the species id the engine shows it as, for the species it announces as another one (the committed
-   * shown-species table, #1757). Read by the sheet layer only (a sheet lists the team as built); the interpreter never reads it.
+   * shown-species table). Read by the sheet layer only (a sheet lists the team as built); the interpreter never reads it.
    */
   shown_species?: Readonly<Record<string, string>>;
 }

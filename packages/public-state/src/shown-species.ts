@@ -1,4 +1,4 @@
-// The species the pinned engine announces a Pokemon as (#1757). The engine prints a few formes as another species in Team
+// The species the pinned engine announces a Pokemon as. The engine prints a few formes as another species in Team
 // Preview and in every switch line until a reveal (its `Pokemon.getUpdatedDetails`): a Greninja-Bond is shown as Greninja until
 // Battle Bond activates. The table is the engine's own answer for every species of the format's mod, exported by
 // `packages/showdown-bridge/scripts/export-shown-species.ts` to `fixtures/showdown/<format>/shown-species.json` and checked

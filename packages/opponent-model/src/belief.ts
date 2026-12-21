@@ -509,7 +509,7 @@ export function hiddenSpecies(prior: UsagePrior, shown: Readonly<Record<string, 
 }
 
 /**
- * The prior entry a preview slot reads (#1757). The engine announces a hidden forme as another species until a reveal (a
+ * The prior entry a preview slot reads. The engine announces a hidden forme as another species until a reveal (a
  * Greninja-Bond is shown as Greninja), so a slot shown as `id` may hold the shown species (`own`, when the prior has it) or any
  * prior species shown as it (`hidden`). With no hidden species the slot reads `own` unchanged. Otherwise the slot reads one entry
  * named `id` whose formes are those of every candidate, each candidate species holding an equal share (the prior states the forme

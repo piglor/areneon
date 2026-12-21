@@ -150,7 +150,7 @@ describe("worlds at every move request of the committed channels", () => {
   });
 });
 
-describe("a hidden forme the engine announces as another species (#1757)", () => {
+describe("a hidden forme the engine announces as another species", () => {
   // The committed battles in which a Greninja-Bond (shown as Greninja until Battle Bond activates) was brought: the builder places the
   // set's own forme on either side, and checks the shown species through the engine's shown-species table.
   const hiddenOf = (b: { teams: Record<"p1" | "p2", PokemonSet[]> }, seat: "p1" | "p2"): boolean => b.teams[seat].some((set) => set.species === "Greninja-Bond");

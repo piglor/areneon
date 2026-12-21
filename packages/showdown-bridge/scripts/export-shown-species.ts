@@ -1,4 +1,4 @@
-// Export the species the pinned engine announces each species as (#1757: a hidden forme such as Greninja-Bond is shown as its
+// Export the species the pinned engine announces each species as (a hidden forme such as Greninja-Bond is shown as its
 // base species until a reveal) to fixtures/showdown/<format>/shown-species.json, for the active format and every other format
 // named on the command line:
 //   node packages/showdown-bridge/scripts/export-shown-species.ts [format ...]

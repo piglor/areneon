@@ -84,7 +84,7 @@ describe("the open-regime block over open games between generator-drawn teams", 
     const pool = datasetTeamPool(engine, mixedConfig(port.features_hash));
     let checked = 0;
     let swapped = 0;
-    // The games where a team holds a Greninja-Bond (announced as Greninja, listed as Greninja-Bond on the sheet): checked like the rest (#1757).
+    // The games where a team holds a Greninja-Bond (announced as Greninja, listed as Greninja-Bond on the sheet): checked like the rest.
     const hidden: number[] = [];
     for (let index = 0; index < 16; index++) {
       const battle = await playSweepBattle(engine, OPEN_SHEET_FORMAT, pool, { run_key: "sheet-belief", mix: "random-legal", index, max_turns: 60 });

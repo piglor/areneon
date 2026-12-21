@@ -1,4 +1,4 @@
-// A hidden forme (#1757): the engine announces some formes as another species until a reveal (a Greninja-Bond is shown as
+// A hidden forme: the engine announces some formes as another species until a reveal (a Greninja-Bond is shown as
 // Greninja in Team Preview and in its switch lines). The belief reads the engine's shown-species table from the vocabulary view,
 // so a slot shown as a species may hold any prior species shown as it. Here `zetabond` is shown as `zeta`.
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";

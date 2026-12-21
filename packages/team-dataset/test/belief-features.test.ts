@@ -24,7 +24,7 @@ const scratch = mkdtempSync(join(tmpdir(), "belief-features-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const portOf = (f = files) => createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest }, f);
-// Re-pinned for #1757: a slot shown as Greninja may be the hidden Greninja-Bond (the engine's shown-species table); the belief identity moved
+// Re-pinned for hidden formes: a slot shown as Greninja may be the hidden Greninja-Bond (the engine's shown-species table); the belief identity moved
 // with it, so OPPONENT_SHEET_FORMAT does not. Before that, re-pinned for the mixture-r-v1 closed-sheet prior (the values follow the prior; the builder is unchanged). Earlier for M-D: the reader now takes the active regulation's volatile-copy table, so a Baton Pass or Shed Tail switch is read, not flagged.
 /** SHA-256 of the JSON of the blocks of the sampled decisions (source hash left out) under the committed prior and belief config. */
 const GOLDEN_BLOCKS = "1d2f3f818c201ea3c42ca4eb4b7b0003fad7b89025371786ff03d7895f072cf0";

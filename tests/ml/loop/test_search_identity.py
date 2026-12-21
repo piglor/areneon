@@ -17,7 +17,7 @@ EXISTING = json.loads((ROOT / "fixtures/policy-ids/existing.json").read_text())
 H = "a" * 64
 # Vectors shared with packages/showdown-bridge/test/search-config.test.ts.
 CONFIG_HASH = "9cda2242e28bf82cba2fd347ed3cf01d9bb95c930c8f99e39982c9741dec0776"
-# #1757 moved CONFIG_HASH and SEARCH_HASH (the v2 config names the belief identity with its
+# Hidden formes moved CONFIG_HASH and SEARCH_HASH (the v2 config names the belief identity with its
 # shown-species part) and SEARCH_HASH once more with WORLD_BUILDER_FORMAT 3.
 # Moved by #248's format bumps (WORLD_BUILDER_FORMAT 2, world-facts/3), by #1282 (world-facts/4;
 # sha256 of the sorted-key compact JSON of these inputs with hashlib; /3 gave 3508d46a...), and by

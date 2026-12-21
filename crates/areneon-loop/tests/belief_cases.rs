@@ -220,7 +220,7 @@ fn the_belief_is_the_bridges_on_every_case() {
         ok >= 50 && refused >= 1 && mixed >= 1,
         "{ok} {refused} {mixed}"
     );
-    // The reference holds slots shown as a species with a hidden forme (#1757): the native belief admits that forme too.
+    // The reference holds slots shown as a species with a hidden forme: the native belief admits that forme too.
     let hidden: Vec<&str> = vocabulary
         .shown_species
         .iter()

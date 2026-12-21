@@ -295,7 +295,7 @@ fn hidden_species<'p>(
 /// The largest integer the TypeScript belief holds exactly (`Number.MAX_SAFE_INTEGER`): the merged prior entry stays within it.
 const SAFE_INTEGER: i64 = (1 << 53) - 1;
 
-/// The prior entry a preview slot reads (`slotSpecies` of the TypeScript belief, #1757). The engine announces a hidden forme as
+/// The prior entry a preview slot reads (`slotSpecies` of the TypeScript belief). The engine announces a hidden forme as
 /// another species until a reveal (a Greninja-Bond is shown as Greninja), so a slot shown as `id` may hold the shown species
 /// (`own`, when the prior has it) or any prior species shown as it (`hidden`). With no hidden species the slot reads `own`
 /// unchanged. Otherwise it reads one entry named `id` whose formes are those of every candidate, each candidate species holding

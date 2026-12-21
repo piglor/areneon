@@ -33,7 +33,7 @@ const inputs: SearchIdentityInputs = {
   reader_sha256: h("4"),
   version_manifest: { showdown_commit: "c".repeat(40), format_id: FORMAT, regulation: "M-C", ruleset_hash: h("5"), format_rules_hash: h("6") },
 };
-// Computed with Python (areneon_ml.loop.records), outside the TS code. #1757 moved the config hashes and identities (the v2 configs name the
+// Computed with Python (areneon_ml.loop.records), outside the TS code. Hidden formes moved the config hashes and identities (the v2 configs name the
 // belief identity with its shown-species part) and the identity once more with WORLD_BUILDER_FORMAT 3.
 const CONFIG_HASH = "9cda2242e28bf82cba2fd347ed3cf01d9bb95c930c8f99e39982c9741dec0776";
 // Moved by #248's format bumps (WORLD_BUILDER_FORMAT 1 -> 2, world-facts/2 -> 3) and by #1282 (world-facts/3 -> 4); recomputed with Python hashlib over the
