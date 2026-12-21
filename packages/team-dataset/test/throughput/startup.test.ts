@@ -41,7 +41,7 @@ function fakeProc(): { source: { pids(): number[]; stat(pid: number): ProcStat |
     set: (r, a) => { rows = r; argv = a; },
   };
 }
-const total = (roles: Record<string, number>): number => Object.values(roles).reduce((a, b) => a + b, 0);
+const total = (roles: Record<string, number> | null): number => Object.values(roles ?? {}).reduce((a, b) => a + b, 0);
 const PLAY = ["node", "play-generation.ts"];
 const WORKER = ["python", "-m", "areneon_ml.worker"];
 
@@ -55,7 +55,7 @@ describe("the role sampler", () => {
     proc.set([stat(10, 1, 120, 250)], { 10: PLAY });
     const roles = sampler.read(proc.source, 10);
     expect(roles).toEqual({ play: 1200 + 500, policy_worker: 2000 });
-    expect(total(roles)).toBe(total(treeCpuByRole(proc.source, 10) as Record<string, number>));
+    expect(total(roles)).toBe(total(treeCpuByRole(proc.source, 10)));
     expect(total(roles)).toBe(3700);
   });
 
@@ -71,7 +71,7 @@ describe("the role sampler", () => {
     proc.set([stat(10, 1, 10, 55)], { 10: PLAY });
     const roles = sampler.read(proc.source, 10);
     expect(roles).toEqual({ play: 150, policy_worker: 200, digest: 300 });
-    expect(total(roles)).toBe(total(treeCpuByRole(proc.source, 10) as Record<string, number>));
+    expect(total(roles)).toBe(total(treeCpuByRole(proc.source, 10)));
   });
 
   it("never credits a role more than the parent reaped, and keeps the total when a reading is smaller than the last look", () => {
