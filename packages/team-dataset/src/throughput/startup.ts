@@ -2,7 +2,8 @@
 // profiled rerun. Two views, both diagnostics (no gate reads them):
 //
 // - By role: at each generation boundary the launcher reads the session tree's CPU per process role (the inference service, the Rust game workers, the
-//   play process and so on, told by each process's command line). A process that ended within a generation counts under the process that reaped it.
+//   play process and so on, told by each process's command line). A process that ended is kept under its own role: the launcher looks at the tree every second (`RoleSampler`) and takes an ended
+//   child's last CPU out of the reaped CPU of the process that holds it, so a Python worker never counts under the play process (the total is unchanged).
 //   Each role gets its CPU in the cold generation and the median of its CPU in the warm ones; their difference is that role's share of the cold start.
 //   The standing server, outside the tree, is the role `standing` (the CPU each generation already adds for it).
 // - By phase: every process of the run appends phase lines to the file the launcher names in `ARENEON_PHASE_LOG` (`phase-log.ts` in the bridge,
@@ -56,7 +57,7 @@ export interface RoleSource extends TreeSource {
   cmdline(pid: number): string[] | null;
 }
 
-/** The CPU of the tree of `root` by role, in ms (each member's own and reaped children's CPU under its role); null when the root is gone. */
+/** The CPU of the tree of `root` by role, in ms (each member's own and reaped children's CPU under its role); null when the root is gone. A reaped child is not told apart here: see `RoleSampler`. */
 export function treeCpuByRole(source: RoleSource, root: number): Record<string, number> | null {
   const members = treeMembers(source, root);
   if (members.length === 0) return null;
@@ -69,6 +70,78 @@ export function treeCpuByRole(source: RoleSource, root: number): Record<string, 
 }
 
 const cpuOf = (m: ProcStat): number => ticksToMs(m.utime + m.stime + m.cutime + m.cstime);
+
+/** What the sampler remembers of a process the last time it was alive. */
+interface Seen {
+  key: string;
+  pid: number;
+  ppid: number;
+  role: string;
+  own: number;
+  reaped: number;
+  alive: boolean;
+}
+
+/**
+ * The tree's CPU by role with the processes that have ended and been reaped still under their own role. A parent's `cutime` and `cstime` hold what its reaped children
+ * used, so a plain reading puts a Python worker that exited under the Node process that reaped it. The sampler looks at the tree while it is alive (`observe`, called
+ * often, and `read`, at each boundary) and remembers each process's last CPU and role. Once a process is gone its last look is credited to its role and taken out of the
+ * reaped CPU of the parent that holds it (never more than the parent reaped, and what a child used after its last look stays with the parent). The total of the roles is
+ * therefore the plain reading's total, each tick counted once.
+ */
+export class RoleSampler {
+  private readonly seen = new Map<string, Seen>();
+  /** The latest key of each pid, so a parent is found by its pid (a reused pid replaces the earlier process). */
+  private readonly latest = new Map<number, string>();
+
+  /** Look at the tree of `root` and remember what is found; false when the root is gone. */
+  observe(source: RoleSource, root: number): boolean {
+    const members = treeMembers(source, root);
+    if (members.length === 0) return false;
+    for (const entry of this.seen.values()) entry.alive = false;
+    for (const member of members) {
+      const key = `${member.pid}:${member.starttime}`;
+      const role = this.seen.get(key)?.role ?? roleOf(source.cmdline(member.pid));
+      this.seen.set(key, { key, pid: member.pid, ppid: member.ppid, role, own: member.utime + member.stime, reaped: member.cutime + member.cstime, alive: true });
+      this.latest.set(member.pid, key);
+    }
+    return true;
+  }
+
+  /** The tree's CPU by role in ms, as `treeCpuByRole` but with the ended children under their own roles; null when the root is gone. */
+  read(source: RoleSource, root: number): Record<string, number> | null {
+    if (!this.observe(source, root)) return null;
+    const children = new Map<string, Seen[]>();
+    for (const entry of this.seen.values()) {
+      const parent = this.latest.get(entry.ppid);
+      if (parent !== undefined && !entry.alive) children.set(parent, [...(children.get(parent) ?? []), entry]);
+    }
+    const ticks: Record<string, number> = {};
+    const add = (role: string, value: number): void => {
+      ticks[role] = (ticks[role] ?? 0) + value;
+    };
+    // `budget` is the reaped CPU the process holds; its ended children take their share of it first, the remainder is its own role's
+    const share = (entry: Seen, budget: number): void => {
+      let rest = budget;
+      for (const child of children.get(entry.key) ?? []) {
+        const claim = Math.min(child.own + child.reaped, rest);
+        rest -= claim;
+        const own = Math.min(child.own, claim);
+        add(child.role, own);
+        share(child, claim - own);
+      }
+      add(entry.role, rest);
+    };
+    for (const entry of this.seen.values()) {
+      if (!entry.alive) continue;
+      add(entry.role, entry.own);
+      share(entry, entry.reaped);
+    }
+    const roles: Record<string, number> = {};
+    for (const [role, value] of Object.entries(ticks)) roles[role] = ticksToMs(value);
+    return roles;
+  }
+}
 
 /** Each role's CPU per generation (cold first) as cold and warm median; roles sorted by name. Empty with no warm generation. */
 export function rolesOf(generations: readonly Readonly<Record<string, number>>[]): RoleCpu[] {

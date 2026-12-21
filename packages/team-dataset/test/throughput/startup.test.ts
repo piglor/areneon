@@ -4,7 +4,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { ProcStat } from "../../src/throughput/procfs.ts";
-import { parsePhaseLine, PhaseLogReader, readStartup, renderStartup, roleDelta, roleOf, rolesOf, sumPhases, treeCpuByRole } from "../../src/throughput/startup.ts";
+import { parsePhaseLine, PhaseLogReader, readStartup, renderStartup, roleDelta, roleOf, RoleSampler, rolesOf, sumPhases, treeCpuByRole } from "../../src/throughput/startup.ts";
 import { tempDir } from "./support.ts";
 
 const stat = (pid: number, ppid: number, utime: number, cutime = 0, session = 10): ProcStat => ({ pid, comm: "x", state: "S", ppid, pgrp: pid, session, utime, stime: 0, cutime, cstime: 0, threads: 1, starttime: 1, rssPages: 0 });
@@ -29,6 +29,80 @@ describe("the tree's CPU by role", () => {
     const source = { pids: () => rows.map((r) => r.pid), stat: (pid: number) => rows.find((r) => r.pid === pid) ?? null, cmdline: (pid: number) => argv[pid] ?? null };
     expect(treeCpuByRole(source, 10)).toEqual({ play: 1400, service: 500, wave_worker: 350 });
     expect(treeCpuByRole(source, 7)).toBeNull();
+  });
+});
+
+/** A fake /proc that changes between samples: `set` replaces the rows and the command lines. */
+function fakeProc(): { source: { pids(): number[]; stat(pid: number): ProcStat | null; cmdline(pid: number): string[] | null }; set(rows: ProcStat[], argv: Record<number, string[]>): void } {
+  let rows: ProcStat[] = [];
+  let argv: Record<number, string[]> = {};
+  return {
+    source: { pids: () => rows.map((r) => r.pid), stat: (pid) => rows.find((r) => r.pid === pid) ?? null, cmdline: (pid) => argv[pid] ?? null },
+    set: (r, a) => { rows = r; argv = a; },
+  };
+}
+const total = (roles: Record<string, number> | null): number => Object.values(roles ?? {}).reduce((a, b) => a + b, 0);
+const PLAY = ["node", "play-generation.ts"];
+const WORKER = ["python", "-m", "areneon_ml.worker"];
+
+describe("the role sampler", () => {
+  it("gives a reaped python child its own role and takes its CPU out of the parent, the total unchanged", () => {
+    const proc = fakeProc();
+    const sampler = new RoleSampler();
+    proc.set([stat(10, 1, 100), stat(11, 10, 200)], { 10: PLAY, 11: WORKER });
+    expect(sampler.read(proc.source, 10)).toEqual({ play: 1000, policy_worker: 2000 });
+    // the worker exits between two samples and the play process reaps it, 50 ticks of work after the last look included
+    proc.set([stat(10, 1, 120, 250)], { 10: PLAY });
+    const roles = sampler.read(proc.source, 10);
+    expect(roles).toEqual({ play: 1200 + 500, policy_worker: 2000 });
+    expect(total(roles)).toBe(total(treeCpuByRole(proc.source, 10)));
+    expect(total(roles)).toBe(3700);
+  });
+
+  it("splits a reaped child that reaped a grandchild of its own, each under its role", () => {
+    const proc = fakeProc();
+    const sampler = new RoleSampler();
+    const digest = ["python", "-m", "areneon_ml.loop.digest_service"];
+    proc.set([stat(10, 1, 10), stat(11, 10, 20, 0), stat(12, 11, 30)], { 10: PLAY, 11: WORKER, 12: digest });
+    sampler.read(proc.source, 10);
+    // the grandchild ends, the worker reaps it (cutime 30) and then it ends too, reaped by play (cutime 20 + 30 + 5 of unseen work)
+    proc.set([stat(11, 10, 20, 30), stat(10, 1, 10)], { 10: PLAY, 11: WORKER });
+    sampler.read(proc.source, 10);
+    proc.set([stat(10, 1, 10, 55)], { 10: PLAY });
+    const roles = sampler.read(proc.source, 10);
+    expect(roles).toEqual({ play: 150, policy_worker: 200, digest: 300 });
+    expect(total(roles)).toBe(total(treeCpuByRole(proc.source, 10)));
+  });
+
+  it("never credits a role more than the parent reaped, and keeps the total when a reading is smaller than the last look", () => {
+    const proc = fakeProc();
+    const sampler = new RoleSampler();
+    proc.set([stat(10, 1, 10), stat(11, 10, 200)], { 10: PLAY, 11: WORKER });
+    sampler.read(proc.source, 10);
+    proc.set([stat(10, 1, 10, 50)], { 10: PLAY });
+    const roles = sampler.read(proc.source, 10);
+    expect(roles).toEqual({ play: 100, policy_worker: 500 });
+    expect(total(roles)).toBe(600);
+  });
+
+  it("does not mix up a process with a reused pid, and is null when the root is gone", () => {
+    const proc = fakeProc();
+    const sampler = new RoleSampler();
+    proc.set([stat(10, 1, 10), stat(11, 10, 40)], { 10: PLAY, 11: WORKER });
+    sampler.read(proc.source, 10);
+    const reuse = { ...stat(11, 10, 5), starttime: 9 };
+    proc.set([stat(10, 1, 10, 40), reuse], { 10: PLAY, 11: ["sleep"] });
+    expect(sampler.read(proc.source, 10)).toEqual({ play: 100, policy_worker: 400, other: 50 });
+    expect(sampler.read(proc.source, 7)).toBeNull();
+  });
+
+  it("observes without reading out, so a short-lived child is seen between boundaries", () => {
+    const proc = fakeProc();
+    const sampler = new RoleSampler();
+    proc.set([stat(10, 1, 10), stat(11, 10, 40)], { 10: PLAY, 11: WORKER });
+    sampler.observe(proc.source, 10);
+    proc.set([stat(10, 1, 10, 40)], { 10: PLAY });
+    expect(sampler.read(proc.source, 10)).toEqual({ play: 100, policy_worker: 400 });
   });
 });
 

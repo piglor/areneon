@@ -22,6 +22,18 @@ const plan = readWindowPlan(readFileSync(PLAN_PATH, "utf8")) as WindowPlanV4;
 const STAND = 300;
 type Ports = LaunchPorts & { stand: () => void; taken: () => number };
 
+describe("the real ports' watch", () => {
+  it("looks at the tree of a pid until stopped, and its roles read from what it saw", async () => {
+    const real = realPorts(undefined, 10_000, 5);
+    const stop = (real.watch as (pid: number) => () => void)(process.pid);
+    await new Promise((done) => setTimeout(done, 40));
+    stop();
+    const roles = (real.roles as (pid: number) => Record<string, number> | null)(process.pid);
+    expect(roles).not.toBeNull();
+    expect(Object.keys(roles ?? {}).length).toBeGreaterThan(0);
+  });
+});
+
 /**
  * Scripted ports over the real spawn: the tree's CPU at each boundary (cumulative ms, the first taken when the session starts, then one per generation), the CPU
  * the launcher has reaped (0 until a standing is built, each adding `STAND`, and `exitValue` once the session has exited) and a clock that moves 100 ms a reading.
@@ -726,5 +738,13 @@ describe("the start-up breakdown of a run", () => {
     expect(quiet.status === "ok" && quiet.run.startup).toBe(undefined);
     const gone = await playGenerations({ ...spec, generations: spec.generations.map((g) => ({ ...g, request: { ...g.request, out: join(dir, "g1b") } })) }, ports([0, 100], 100, { roles: () => null }));
     expect(gone.status === "ok" && gone.run.startup).toEqual({ roles: [], phases: [] });
+
+    // a port that watches the tree is started with the session's pid and stopped before the run ends
+    let watched: number | undefined;
+    let stopped = 0;
+    const watching = await playGenerations({ ...spec, generations: spec.generations.map((g) => ({ ...g, request: { ...g.request, out: join(dir, "g1c") } })) }, ports([0, 100], 100, { roles: () => ({ play: 1 }), watch: (pid) => { watched = pid; return () => { stopped += 1; }; } }));
+    expect(watching).toMatchObject({ status: "ok" });
+    expect(watched).toBeGreaterThan(0);
+    expect(stopped).toBe(1);
   });
 });
