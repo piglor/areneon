@@ -380,34 +380,41 @@ fn an_ability_the_own_trapping_flags_exclude_leaves_the_slots_marginal_and_a_mis
         max_disguise_assignments: 64,
         support_floor_ppm: None,
     };
-    let case = &reference["cases"][0];
-    let mons: Vec<OpponentMon> = case["species"]
+    // The first served case (neither refused nor a mixture) with a previewed species that lists several abilities: the first of
+    // them is excluded.
+    let (mons, slot, ability) = reference["cases"]
         .as_array()
         .unwrap()
         .iter()
-        .zip(case["evidence"].as_array().unwrap())
-        .map(|(s, e)| OpponentMon {
-            base_species: s["base_species"].as_str().unwrap().to_owned(),
-            species: text(&s["species"]),
-            phantom: false,
-            evidence: SlotEvidence {
-                ability: None,
-                ..evidence(e)
-            },
+        .filter(|c| {
+            c.get("error").is_none() && c.get("assignments").is_none() && c.get("mixture").is_none()
         })
-        .collect();
-    // The first slot whose shown forme lists several abilities: the first of them is excluded.
-    let (slot, ability) = mons
-        .iter()
-        .enumerate()
-        .find_map(|(i, m)| {
-            let entry = vocabulary
-                .roster
+        .find_map(|case| {
+            let mons: Vec<OpponentMon> = case["species"]
+                .as_array()
+                .unwrap()
                 .iter()
-                .find(|r| Some(&r.id) == m.species.as_ref())?;
-            (entry.abilities.len() > 1).then(|| (i, entry.abilities[0].clone()))
+                .zip(case["evidence"].as_array().unwrap())
+                .map(|(s, e)| OpponentMon {
+                    base_species: s["base_species"].as_str().unwrap().to_owned(),
+                    species: text(&s["species"]),
+                    phantom: false,
+                    evidence: SlotEvidence {
+                        ability: None,
+                        ..evidence(e)
+                    },
+                })
+                .collect();
+            let (slot, ability) = mons.iter().enumerate().find_map(|(i, m)| {
+                let entry = vocabulary
+                    .roster
+                    .iter()
+                    .find(|r| Some(&r.id) == m.species.as_ref())?;
+                (entry.abilities.len() > 1).then(|| (i, entry.abilities[0].clone()))
+            })?;
+            Some((mons, slot, ability))
         })
-        .expect("a previewed species with several abilities");
+        .expect("a served case with a previewed species with several abilities");
     let flags = Flags {
         observed: vec![TrapLevel::No],
         shows_maybe: ability.clone(),
