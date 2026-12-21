@@ -1138,7 +1138,8 @@ async function playRouted(run: RoutedRun & { original: GenerationOptions }): Pro
         }
       }
     };
-    const results = await Promise.allSettled(workers.flatMap((_worker, place) => Array.from({ length: lanes }, () => lane(place))));
+    // Lanes start round-robin over the workers, so the first games spread over all of them.
+    const results = await Promise.allSettled(Array.from({ length: lanes }, () => workers.map((_worker, place) => lane(place))).flat());
     if (broken !== undefined) throw broken.error;
     const rejected = results.find((result) => result.status === "rejected");
     if (rejected !== undefined) throw (rejected as PromiseRejectedResult).reason;
