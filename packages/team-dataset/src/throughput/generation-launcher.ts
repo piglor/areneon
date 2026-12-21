@@ -102,7 +102,7 @@ const WATCH_MS = 1000;
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /** The real ports (`killWaitMs`: how long `kill` waits for the session's output to close once its processes are gone): a spawned detached process, the real /proc and `performance.now`. */
-export function realPorts(proc: Proc = new Proc(), killWaitMs = 10_000): LaunchPorts {
+export function realPorts(proc: Proc = new Proc(), killWaitMs = 10_000, watchMs = WATCH_MS): LaunchPorts {
   let sampler = new RoleSampler();
   return {
     start: (command, args, options) => {
@@ -155,7 +155,7 @@ export function realPorts(proc: Proc = new Proc(), killWaitMs = 10_000): LaunchP
     roles: (pid) => sampler.read(proc, pid),
     watch: (pid) => {
       sampler = new RoleSampler();
-      const timer = setInterval(() => sampler.observe(proc, pid), WATCH_MS);
+      const timer = setInterval(() => sampler.observe(proc, pid), watchMs);
       timer.unref();
       return () => clearInterval(timer);
     },

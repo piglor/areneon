@@ -22,6 +22,18 @@ const plan = readWindowPlan(readFileSync(PLAN_PATH, "utf8")) as WindowPlanV4;
 const STAND = 300;
 type Ports = LaunchPorts & { stand: () => void; taken: () => number };
 
+describe("the real ports' watch", () => {
+  it("looks at the tree of a pid until stopped, and its roles read from what it saw", async () => {
+    const real = realPorts(undefined, 10_000, 5);
+    const stop = (real.watch as (pid: number) => () => void)(process.pid);
+    await new Promise((done) => setTimeout(done, 40));
+    stop();
+    const roles = (real.roles as (pid: number) => Record<string, number> | null)(process.pid);
+    expect(roles).not.toBeNull();
+    expect(Object.keys(roles ?? {}).length).toBeGreaterThan(0);
+  });
+});
+
 /**
  * Scripted ports over the real spawn: the tree's CPU at each boundary (cumulative ms, the first taken when the session starts, then one per generation), the CPU
  * the launcher has reaped (0 until a standing is built, each adding `STAND`, and `exitValue` once the session has exited) and a clock that moves 100 ms a reading.
