@@ -22,8 +22,8 @@ from scripts.native_encoder_options import HASH, PORTED_SETS, config_with, width
 from scripts.native_encoder_subset import HARNESS_CONFIG, empty_features, feature_shape_ok
 
 # The SHA-256 of expected.json for the active regulation (A3b leaves the option-less rows alone).
-# Re-pinned with the regenerated gate fixtures (Grafaiai case, 191 search-fidelity battles).
-A3A_EXPECTED_SHA256 = "f14b01c561066ed43ccfe14834f4f02420b2b30b057186cfa24676397b236ee4"
+# Re-pinned with the regenerated gate fixtures (history-facts/5, Fairy Lock, Stockpile end).
+A3A_EXPECTED_SHA256 = "d78ae927017ee0fd0518448332d69f640ed5b3a59743b9af90b01e2391ba4ee8"
 
 
 def _committed(name: str) -> Any:

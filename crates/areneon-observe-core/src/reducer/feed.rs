@@ -21,7 +21,7 @@ use super::text::{
     Class, Fail, Id, Name, Parsed, Repr, ReprList, Res, cap, error_text, hp_number, integer,
     level_of, name_of, parse_ref, prefixed, put, refuse, side_prefix, to_id, volatile_shape,
 };
-use super::vocab::{Vocab, has};
+use super::vocab::{Vocab, has, strip_derived};
 
 /// An inconsistency of the reducer's own indices (never reached by a channel).
 pub const INTERNAL: &str = "reducer: an internal index is out of range";
@@ -214,7 +214,7 @@ const fn index_error<T>() -> Res<T> {
 fn no_state(kind: &str) -> Option<(usize, Option<usize>)> {
     Some(match kind {
         "" | "upkeep" | "-center" | "-combine" | "-nothing" | "-ohko" => (0, Some(0)),
-        "gen" | "rule" | "-crit" | "-fieldactivate" | "-mustrecharge" | "-zbroken" => (1, Some(1)),
+        "gen" | "rule" | "-crit" | "-mustrecharge" | "-zbroken" => (1, Some(1)),
         "rated" => (0, Some(1)),
         "uhtml" | "uhtmlchange" | "-hint" | "-message" => (1, None),
         "cant" | "-prepare" => (2, Some(3)),
@@ -802,6 +802,7 @@ impl<'a> Reducer<'a> {
             "-weather" => self.weather(p),
             "-fieldstart" => self.fieldstart(p),
             "-fieldend" => self.fieldend(p),
+            "-fieldactivate" => self.fieldactivate(p),
             "-sidestart" => self.sidestart(p),
             "-sideend" => self.sideend(p),
             "-swapsideconditions" => self.swapsideconditions(p),
@@ -968,6 +969,7 @@ impl<'a> Reducer<'a> {
         p.arity(1, Some(1))?;
         self.require_stall_outcome()?;
         self.state.turn = integer(p.arg(0))?;
+        self.expire_activations();
         self.actions = 0;
         self.actor = None;
         self.guards.clear();
@@ -2460,6 +2462,59 @@ impl<'a> Reducer<'a> {
         Ok(())
     }
 
+    /// `_fieldactivate`: a field condition the engine announces only as `-fieldactivate` (Fairy Lock) is up from this turn;
+    /// the `turn` line ends it after its fixed duration (`field_activations` of the history data).
+    fn fieldactivate(&mut self, p: &Parsed<'_>) -> Res {
+        p.arity(1, Some(1))?;
+        let Some(name) = p.arg(0).strip_prefix("move: ") else {
+            return Ok(());
+        };
+        let found = to_id(name)?;
+        if self.activation(found.as_str()).is_none() {
+            return Ok(());
+        }
+        let turn = self.state.turn;
+        add_id(
+            &mut self.state.field_conditions,
+            Field::FieldConditions,
+            found,
+        )?;
+        if counter_get(self.state.field_started.as_slice(), found.as_str()).is_none() {
+            push(
+                &mut self.state.field_started,
+                Field::FieldConditions,
+                (found, turn),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The duration of a field condition announced only by `-fieldactivate`, from the history data.
+    fn activation(&self, id: &str) -> Option<i64> {
+        let data = self.vocab.history?;
+        data.field_activations
+            .iter()
+            .find(|(name, _)| *name == id)
+            .map(|&(_, duration)| duration)
+    }
+
+    /// The `turn` line's end of the conditions whose duration has run out.
+    fn expire_activations(&mut self) {
+        let turn = self.state.turn;
+        let Some(data) = self.vocab.history else {
+            return;
+        };
+        for &(name, duration) in data.field_activations {
+            let began = counter_get(self.state.field_started.as_slice(), name);
+            if began.is_some_and(|began| turn - began >= duration) {
+                self.state
+                    .field_conditions
+                    .remove_where(|id| id.as_str() == name);
+                remove_counter::<FIELD_CONDITIONS>(&mut self.state.field_started, name);
+            }
+        }
+    }
+
     fn fieldend(&mut self, p: &Parsed<'_>) -> Res {
         let found = self.field_effect(p)?;
         if has(self.vocab.terrains, found.as_str()) {
@@ -2598,6 +2653,10 @@ impl<'a> Reducer<'a> {
         mon.volatiles.remove_where(|id| *id == found);
         if let Some(base) = base {
             mon.derived.remove_where(|(key, _)| *key == base);
+            // The engine has one volatile (`stockpile`) that the lines print as `stockpile1`, `stockpile2` and end as
+            // `-end|Stockpile`: the numbered forms end with it.
+            mon.volatiles
+                .remove_where(|id| strip_derived(id.as_str()) == base.as_str());
         }
         if found.as_str() == "typechange" {
             mon.types = None;
@@ -2838,6 +2897,7 @@ mod tests {
         shed_tail_copies: &[],
         smart_target_moves: &[],
         multiaccuracy_moves: &[],
+        field_activations: &[("fairylock", 2)],
     };
 
     /// A vocabulary of small lists; `conditions` is `None` for a version 1 table.
@@ -2907,6 +2967,39 @@ mod tests {
             reducer.feed(line).unwrap();
         }
         reducer
+    }
+
+    #[test]
+    fn a_field_condition_announced_only_by_fieldactivate_lasts_its_duration() {
+        let up = |reducer: &Reducer<'static>| {
+            (
+                reducer
+                    .state
+                    .field_conditions
+                    .as_slice()
+                    .iter()
+                    .any(|id| id.as_str() == "fairylock"),
+                counter_get(reducer.state.field_started.as_slice(), "fairylock"),
+            )
+        };
+        let mut reducer = start(&vocab(true, true));
+        reducer.feed("|-fieldactivate|move: Fairy Lock").unwrap();
+        assert_eq!(up(&reducer), (true, Some(1)));
+        reducer.feed("|-fieldactivate|move: Fairy Lock").unwrap();
+        assert_eq!(up(&reducer), (true, Some(1)));
+        reducer.feed("|turn|2").unwrap();
+        assert_eq!(up(&reducer), (true, Some(1)));
+        reducer.feed("|turn|3").unwrap();
+        assert_eq!(up(&reducer), (false, None));
+        // other `-fieldactivate` lines change nothing, and a reducer without the history data keeps the old state
+        reducer.feed("|-fieldactivate|move: Pay Day").unwrap();
+        reducer.feed("|-fieldactivate|Delta Stream").unwrap();
+        assert_eq!(up(&reducer), (false, None));
+        assert!(reducer.feed("|-fieldactivate").is_err());
+        let mut bare = start(&vocab(true, false));
+        bare.feed("|-fieldactivate|move: Fairy Lock").unwrap();
+        bare.feed("|turn|2").unwrap();
+        assert_eq!(up(&bare), (false, None));
     }
 
     /// Feed lines until one fails; the failure and its position.

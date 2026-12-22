@@ -225,6 +225,31 @@ export function hitLoopMoves(dir: string, table: FactsTable): { smart: string[];
   return { smart: smart.sort(), multiaccuracy: multiaccuracy.sort((a, b) => (a.move < b.move ? -1 : 1)) };
 }
 
+/**
+ * The field conditions a move starts and the engine announces only as `-fieldactivate` (Fairy Lock: no `-fieldstart` or `-fieldend` line), with
+ * the turns the condition lasts (its `duration`), restricted to the format's moves. Read from the pinned moves: a `pseudoWeather` move whose
+ * condition has a fixed duration and whose `onFieldStart` adds `-fieldactivate`. A source with no such move is refused.
+ */
+export function fieldActivations(dir: string, table: FactsTable): { id: string; duration: number }[] {
+  const source = readFileSync(join(dir, "data", "moves.ts"), "utf8");
+  const ids = new Set(table.moves.map((m) => m.id));
+  const out: { id: string; duration: number }[] = [];
+  let any = false;
+  for (const block of source.split(/\n\t(?=[a-z0-9]+: \{)/)) {
+    const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
+    const condition = /\n\t\tpseudoWeather: '([a-z0-9]+)',/.exec(block)?.[1];
+    if (id === undefined || condition === undefined) continue;
+    const body = block.slice(block.indexOf("\n\t\tcondition: {"));
+    if (!body.includes("\n\t\t\tonFieldStart(") || !/this\.add\('-fieldactivate'/.test(body)) continue;
+    any = true;
+    const duration = /\n\t\t\tduration: (\d+),/.exec(body)?.[1];
+    if (duration === undefined) throw new HistoryFactsDataError(`the field condition ${condition} has no fixed duration in the engine source`);
+    if (ids.has(id)) out.push({ id: condition, duration: Number(duration) });
+  }
+  if (!any) throw new HistoryFactsDataError("no -fieldactivate field condition found in the engine source");
+  return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
 /** The history facts' data for an engine checkout, an engine-data table and a format. */
 export function readHistoryFactsData(table: FactsTable, formatId: string = GOLDEN_FORMAT, engineDir: string = process.env.SHOWDOWN_DIR || DEFAULT_SHOWDOWN_DIR): HistoryFactsData {
   const stall = stallMoves(engineDir, table);
@@ -251,6 +276,7 @@ export function readHistoryFactsData(table: FactsTable, formatId: string = GOLDE
     shed_tail_copies: copy.shed_tail_copies,
     smart_target_moves: loop.smart,
     multiaccuracy_moves: loop.multiaccuracy,
+    field_activations: fieldActivations(engineDir, table),
   };
 }
 
@@ -286,6 +312,7 @@ export interface HistoryFactsDataFile {
   /** Present only when the format has such moves (a file of a format without them keeps its bytes). */
   smart_target_moves?: string[];
   multiaccuracy_moves?: { move: string; hits: number }[];
+  field_activations?: { id: string; duration: number }[];
   /** SHA-256 of the JCS bytes of the other fields. */
   history_facts_data_hash: string;
 }
@@ -315,6 +342,7 @@ export function exportHistoryFactsData(commit: string, formatId: string, data: H
     protect_breaker_moves: [...data.protect_breaker_moves],
     ...((data.smart_target_moves ?? []).length > 0 ? { smart_target_moves: [...(data.smart_target_moves ?? [])] } : {}),
     ...((data.multiaccuracy_moves ?? []).length > 0 ? { multiaccuracy_moves: (data.multiaccuracy_moves ?? []).map((m) => ({ move: m.move, hits: m.hits })) } : {}),
+  ...((data.field_activations ?? []).length > 0 ? { field_activations: (data.field_activations ?? []).map((a) => ({ id: a.id, duration: a.duration })) } : {}),
   };
   return { ...body, history_facts_data_hash: historyFactsDataHash(body) };
 }

@@ -100,5 +100,11 @@
       "hits": 3
     }
   ],
-  "history_facts_data_hash": "0fbfda3a771f21eab232a2e9400caa1c8fd9fe37ed3e5f3953dbbbb4e56068e4"
+  "field_activations": [
+    {
+      "id": "fairylock",
+      "duration": 2
+    }
+  ],
+  "history_facts_data_hash": "90b237f0e1bb464c12131737fc4c3372e8632527616350d96a42e8d1de502b22"
 }

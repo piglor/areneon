@@ -136,7 +136,9 @@ _HISTORY_KEYS = frozenset(
 
 
 # Present only when the format has such moves (a table of a format without them keeps its bytes).
-_HISTORY_OPTIONAL_KEYS = frozenset({"smart_target_moves", "multiaccuracy_moves"})
+_HISTORY_OPTIONAL_KEYS = frozenset(
+    {"smart_target_moves", "multiaccuracy_moves", "field_activations"}
+)
 
 
 def read_history_facts(
@@ -293,6 +295,11 @@ class Vocabulary:
         resolves only against that kind's vocabulary or the conditions."""
         if self.conditions is not None:
             self.resolve_volatile(found, kind)
+
+    @staticmethod
+    def without_derived(found: str) -> str:
+        """The id without its derived number or stat suffix (`stockpile2` is `stockpile`)."""
+        return _DERIVED_SUFFIX.sub("", found)
 
     def resolve_volatile(self, found: str, kind: str | None = None) -> str:
         """The vocabulary id a volatile resolves to (see `volatile`): the id itself, or the id

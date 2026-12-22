@@ -208,6 +208,13 @@ fn leak_history(h: &HistoryData<'_>) -> &'static HistoryData<'static> {
                 .collect::<Vec<(&'static str, i64)>>()
                 .into_boxed_slice(),
         ),
+        field_activations: Box::leak(
+            h.field_activations
+                .iter()
+                .map(|(m, n)| (leak_str(m), *n))
+                .collect::<Vec<(&'static str, i64)>>()
+                .into_boxed_slice(),
+        ),
     }))
 }
 

@@ -44,6 +44,22 @@ def test_the_bare_end_clears_it_and_a_version_1_table_tracks_nothing() -> None:
     assert opp(run(f"{START}stockpile2", vocab=VOCAB), "Venusaur").derived == {}
 
 
+def test_the_end_line_ends_every_numbered_form_of_the_volatile() -> None:
+    state = run(
+        f"{START}stockpile1",
+        f"{START}stockpile2",
+        f"{START}perish3",
+        "|-end|p2a: Venusaur|Stockpile",
+    )
+    assert opp(state, "Venusaur").volatiles == {"perish3"}
+    stat = run(f"{START}protosynthesisatk", "|-end|p2a: Venusaur|Protosynthesis")
+    assert opp(stat, "Venusaur").volatiles == set()
+    # a version 1 table resolves nothing: the numbered form stays, as before
+    assert opp(
+        run(f"{START}stockpile2", "|-end|p2a: Venusaur|Stockpile", vocab=VOCAB), "Venusaur"
+    ).volatiles == {"stockpile2"}
+
+
 def test_switching_out_clears_it() -> None:
     state = run(f"{START}perish3", BLASTOISE_IN)
     assert opp(state, "Venusaur").derived == {}

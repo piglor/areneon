@@ -102,6 +102,12 @@
     "hits": 3
    }
   ],
+  "field_activations": [
+   {
+    "id": "fairylock",
+    "duration": 2
+   }
+  ],
   "stall_moves": [
    "banefulbunker",
    "detect",

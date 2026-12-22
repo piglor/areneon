@@ -2688,6 +2688,7 @@ mod tests {
             shed_tail_copies: NO_IDS,
             smart_target_moves: NO_IDS,
             multiaccuracy_moves: &[],
+            field_activations: &[],
         }
     }
 

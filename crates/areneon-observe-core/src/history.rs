@@ -102,6 +102,8 @@ pub struct HistoryData<'a> {
     pub smart_target_moves: &'a [&'a str],
     /// The moves that check their accuracy on each hit (Population Bomb) with the most hits they make.
     pub multiaccuracy_moves: &'a [(&'a str, i64)],
+    /// The field conditions the engine announces only as `-fieldactivate`, with their duration in turns: the reducer's field reads them.
+    pub field_activations: &'a [(&'a str, i64)],
 }
 
 /// The reference's refusal codes.
@@ -2331,6 +2333,7 @@ mod tests {
             shed_tail_copies: &["substitute"],
             smart_target_moves: &["dragondarts"],
             multiaccuracy_moves: &[("populationbomb", 10)],
+            field_activations: &[("fairylock", 2)],
         }
     }
 

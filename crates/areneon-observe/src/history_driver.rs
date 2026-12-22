@@ -52,23 +52,33 @@ impl OwnedData {
 
     /// The moves that check their accuracy on each hit, with the most hits each makes; the document may leave the list out.
     fn multiaccuracy(&self) -> Result<Vec<(String, i64)>, String> {
-        let Some(list) = self.value.get("multiaccuracy_moves") else {
+        self.counted("multiaccuracy_moves", "move", "hits")
+    }
+
+    /// A list of `{name_key, count_key}` entries that the document may leave out (a format without them keeps its bytes).
+    fn counted(
+        &self,
+        key: &str,
+        name_key: &str,
+        count_key: &str,
+    ) -> Result<Vec<(String, i64)>, String> {
+        let Some(list) = self.value.get(key) else {
             return Ok(Vec::new());
         };
         let list = list
             .as_array()
-            .ok_or("data: multiaccuracy_moves is not a list")?;
+            .ok_or_else(|| format!("data: {key} is not a list"))?;
         list.iter()
             .map(|entry| {
                 let name = entry
-                    .get("move")
+                    .get(name_key)
                     .and_then(Value::as_str)
-                    .ok_or("data: a multiaccuracy move has no name")?;
-                let hits = entry
-                    .get("hits")
+                    .ok_or_else(|| format!("data: an entry of {key} has no {name_key}"))?;
+                let count = entry
+                    .get(count_key)
                     .and_then(Value::as_i64)
-                    .ok_or("data: a multiaccuracy move has no hit count")?;
-                Ok((name.to_owned(), hits))
+                    .ok_or_else(|| format!("data: an entry of {key} has no {count_key}"))?;
+                Ok((name.to_owned(), count))
             })
             .collect()
     }
@@ -124,6 +134,8 @@ impl OwnedData {
         let smart = self.optional_strings("smart_target_moves")?;
         let multi = self.multiaccuracy()?;
         let multi_refs: Vec<(&str, i64)> = multi.iter().map(|(m, n)| (m.as_str(), *n)).collect();
+        let fields = self.counted("field_activations", "id", "duration")?;
+        let field_refs: Vec<(&str, i64)> = fields.iter().map(|(m, n)| (m.as_str(), *n)).collect();
         let conditions = self
             .value
             .get("slot_conditions")
@@ -189,6 +201,7 @@ impl OwnedData {
             shed_tail_copies: &refs(&shed),
             smart_target_moves: &refs(&smart),
             multiaccuracy_moves: &multi_refs,
+            field_activations: &field_refs,
         };
         Ok(f(&data))
     }
@@ -573,12 +586,19 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("multiaccuracy_moves");
+        left_out
+            .as_object_mut()
+            .unwrap()
+            .remove("field_activations");
         assert!(OwnedData::new(left_out).is_ok());
         for (key, edit) in [
             ("smart_target_moves", serde_json::json!([1])),
             ("multiaccuracy_moves", serde_json::json!(5)),
             ("multiaccuracy_moves", serde_json::json!([{"hits": 3}])),
             ("multiaccuracy_moves", serde_json::json!([{"move": "x"}])),
+            ("field_activations", serde_json::json!({})),
+            ("field_activations", serde_json::json!([{"id": "x"}])),
+            ("field_activations", serde_json::json!([{"duration": 2}])),
         ] {
             let mut broken = good.clone();
             broken[key] = edit;

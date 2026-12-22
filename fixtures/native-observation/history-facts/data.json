@@ -146,5 +146,11 @@
    "move": "tripleaxel",
    "hits": 3
   }
+ ],
+ "field_activations": [
+  {
+   "id": "fairylock",
+   "duration": 2
+  }
  ]
 }

@@ -103,6 +103,8 @@ export interface HistoryFactsData {
   readonly smart_target_moves?: readonly string[];
   /** The moves the engine gives a `multiaccuracy` check per hit (Population Bomb) with the number of hits they make at most. Absent: none. */
   readonly multiaccuracy_moves?: readonly { readonly move: string; readonly hits: number }[];
+  /** The field conditions the engine announces only as `-fieldactivate`, with their duration in turns: the reducer's field, not these facts, reads them. */
+  readonly field_activations?: readonly { readonly id: string; readonly duration: number }[];
 }
 
 declare const OWN: unique symbol;
