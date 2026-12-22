@@ -1,24 +1,25 @@
-// The reference of the belief over seeded random evidence, made with the belief as it was before it was made faster (the commit in
-// `BASE`): `belief` and `opponentSheet` of `@areneon/opponent-model` must keep giving these digests, and so must the native
+// The reference of the belief over seeded random evidence, first made with the belief as it was before it was made faster (the commit
+// in `BASE`): `belief` and `opponentSheet` of `@areneon/opponent-model` must keep giving these digests, and so must the native
 // belief (the loop crate, `tests/belief_random.rs`). To make the file again from the old code, check out `BASE`, copy this script
 // into it and run it there: it imports only what that commit has.
 //
 // A case starts from a team that could be real (formes, items under the Item Clause, abilities, moves), shows part of it the way
 // a battle does (moves, abilities and items revealed, items used up, knocked off or received, Mega Evolutions, Transform, fainted
-// and active Pokemon) and, one time in five, contradicts itself. Two groups, each named by its files so that a new regulation moves neither: a format with a generator-matched prior
-// (few kinds of item: most items weigh the same to every slot), and one with a usage prior (every item weighs
-// something else). Each case holds the evidence as `slotEvidence` gives it, what the trapping constraint reads of every foe, the
-// check's answers, and three SHA-256: `belief`, the exact ratios both languages have; `whole`, everything the TypeScript belief
-// holds (its cells, modes and constraints too, which only the sampler and the diagnostics read and the native belief has not);
-// and `block`.
+// and active Pokemon) and, one time in five, contradicts itself. Three groups: the live format with the prior its closed games read
+// (few kinds of item: most items weigh the same to every slot), the format of a usage prior (every item weighs something else), and
+// the live format with a prior of equal weights (exact ties). A new live regulation is new first and last groups: make the file again
+// then, with the belief of that day. Each case holds the evidence as `slotEvidence` gives it, what the trapping constraint reads of
+// every foe, the check's answers, and three SHA-256: `belief`, the exact ratios both languages have; `whole`, everything the
+// TypeScript belief holds (its cells, modes and constraints too, which only the sampler and the diagnostics read and the native
+// belief has not); and `block`.
 //
 // Usage: node packages/showdown-bridge/scripts/native-belief-random-ref.ts [--check | --stats]
 //   writes fixtures/native-loop/belief-random.json; --check fails when the committed file is not what this run gives.
 // More states, to compare two versions of the belief: node .../native-belief-random-ref.ts --out FILE --draw N --times T
 //   writes T times as many cases, of another draw N, to FILE; run it in both checkouts and compare the files.
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { type PublicMon, type PublicSheetMon, type PublicSide, shownSpecies } from "@areneon/public-state";
@@ -33,6 +34,7 @@ import type { Ratio } from "../../opponent-model/src/ratio.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
 import type { TrapCandidate, TrapLevel } from "../../opponent-model/src/trapping.ts";
 import type { Marginal, SlotBelief } from "../../opponent-model/src/types.ts";
+import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 
 const { belief } = model;
 /** The belief the block is built from, where the model has another function for it (`BASE` has not). */
@@ -55,12 +57,23 @@ interface Group {
   readonly seed: bigint;
   readonly ties?: boolean;
 }
-const GROUPS = [
-  { format: "gen9championsvgc2026regmd", prior: "generator-matched.mixture-r-v1.a2eddd7d.json", cases: 380, seed: 0x5eed0001n },
-  { format: "gen9championsvgc2026regmc", prior: "usage-prior.2026-09-1630.v2.27c735b6.json", cases: 80, seed: 0x5eed0002n },
-  // Exact ties: a prior of equal weights with no floor, where two formes of a slot are often equally likely.
-  { format: "gen9championsvgc2026regmd", prior: "role-sets.fill-uniform-v1.a2eddd7d.json", cases: 60, seed: 0x5eed0003n, ties: true },
-] as const satisfies readonly Group[];
+const { format_id: LIVE } = json<{ format_id: string }>("config/regulation/active.json");
+/** The format a committed prior is of: the directory that holds it. */
+const formatOf = (file: string): string => {
+  const [format, ...more] = readdirSync(join(root, "config/opponent-model")).filter((dir) => existsSync(join(root, "config/opponent-model", dir, file)));
+  if (format === undefined || more.length > 0) throw new Error(`one format has the prior ${file}`);
+  return format;
+};
+const USAGE_PRIOR = "usage-prior.2026-09-1630.v2.27c735b6.json";
+/** The live format's prior of equal weights: the role-set table filled without the training mix. */
+const equalPrior = readdirSync(join(root, "config/opponent-model", LIVE)).filter((file) => file.startsWith("role-sets.fill-uniform-v1."));
+if (equalPrior.length !== 1) throw new Error("the live format has one role-sets prior of equal weights");
+const GROUPS: readonly Group[] = [
+  { format: LIVE, prior: basename(closedSheetFiles(root, LIVE).generator_prior_file), cases: 380, seed: 0x5eed0001n },
+  { format: formatOf(USAGE_PRIOR), prior: USAGE_PRIOR, cases: 80, seed: 0x5eed0002n },
+  // Exact ties: no floor, and two formes of a slot are often equally likely.
+  { format: LIVE, prior: equalPrior[0] as string, cases: 60, seed: 0x5eed0003n, ties: true },
+];
 
 type Species = UsagePrior["species"][number];
 const show = (r: Ratio): string => `${r.num}/${r.den}`;
