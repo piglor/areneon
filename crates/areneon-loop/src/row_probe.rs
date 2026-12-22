@@ -407,10 +407,9 @@ mod tests {
         let defect = Err(NativeFailure::Failure(ProbeFailure::Defect(
             "odd".to_owned(),
         )));
-        assert_eq!(
-            probe(defect, true, Vec::new()).answer(&asked).unwrap_err(),
-            "odd"
-        );
+        // in fixed words: the layer's own can hold a part of the query
+        let words = probe(defect, true, Vec::new()).answer(&asked).unwrap_err();
+        assert!(words.contains("a form it does not have"), "{words}");
         let refused = Err(NativeFailure::Failure(ProbeFailure::Unqueueable));
         assert!(probe(refused, true, Vec::new()).answer(&asked).is_err());
         assert!(
