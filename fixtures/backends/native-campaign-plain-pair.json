@@ -1,0 +1,144 @@
+{
+ "battles": [
+  {
+   "battle_id": "fresh/uniform-all/0",
+   "steps": 13,
+   "keys": [
+    "source",
+    "index",
+    "battle_id",
+    "seed",
+    "team_hashes",
+    "steps",
+    "base",
+    "exercised",
+    "classes",
+    "difference"
+   ],
+   "sha256": "0f382120f38046bde5a9b34aff55e840575d7a934f29127989ed216329449e77"
+  },
+  {
+   "battle_id": "fresh/random-legal/1",
+   "steps": 16,
+   "keys": [
+    "source",
+    "index",
+    "battle_id",
+    "seed",
+    "team_hashes",
+    "steps",
+    "base",
+    "exercised",
+    "classes",
+    "difference"
+   ],
+   "sha256": "952184015e71ebca4cfb4504dda5b6fa01ab9e3cdcb0a21ddbc8e3515b7b0371"
+  },
+  {
+   "battle_id": "fresh/pending-first/2",
+   "steps": 17,
+   "keys": [
+    "source",
+    "index",
+    "battle_id",
+    "seed",
+    "team_hashes",
+    "steps",
+    "base",
+    "exercised",
+    "classes",
+    "difference"
+   ],
+   "sha256": "d2f4edc0d55d99036c21d5f578169b7569c9ef6cde007b2d8a2083550db7e746"
+  },
+  {
+   "battle_id": "fresh/pair/3",
+   "steps": 14,
+   "keys": [
+    "source",
+    "index",
+    "battle_id",
+    "seed",
+    "team_hashes",
+    "steps",
+    "base",
+    "exercised",
+    "classes",
+    "difference"
+   ],
+   "sha256": "a22058a92f1b89faf91fe6ad11ad47c49f8483bc0b1df0168f3aebc84fb8152b"
+  },
+  {
+   "battle_id": "fresh/uniform-all/4",
+   "steps": 15,
+   "keys": [
+    "source",
+    "index",
+    "battle_id",
+    "seed",
+    "team_hashes",
+    "steps",
+    "base",
+    "exercised",
+    "classes",
+    "difference"
+   ],
+   "sha256": "e4847044b3c93d58d4aa08efe20aba2810b321b2563b20312ed94c69a3d95672"
+  },
+  {
+   "battle_id": "fresh/random-legal/5",
+   "steps": 18,
+   "keys": [
+    "source",
+    "index",
+    "battle_id",
+    "seed",
+    "team_hashes",
+    "steps",
+    "base",
+    "exercised",
+    "classes",
+    "difference"
+   ],
+   "sha256": "bf1f25053ca712370a24d077679f539f4389b5042fa45ed534328f930092ebe6"
+  },
+  {
+   "battle_id": "fresh/pending-first/6",
+   "steps": 18,
+   "keys": [
+    "source",
+    "index",
+    "battle_id",
+    "seed",
+    "team_hashes",
+    "steps",
+    "base",
+    "exercised",
+    "classes",
+    "difference"
+   ],
+   "sha256": "54c49cd56c098e03976307ccb5006b42994ccc1ada9b0f341335ba71495df5c5"
+  },
+  {
+   "battle_id": "fresh/pair/7",
+   "steps": 17,
+   "keys": [
+    "source",
+    "index",
+    "battle_id",
+    "seed",
+    "team_hashes",
+    "steps",
+    "base",
+    "exercised",
+    "classes",
+    "difference"
+   ],
+   "sha256": "65197e9f33552f441151daa6c3fbe8c69409160d4b254e5710605915c055ab6c"
+  }
+ ],
+ "queries": {
+  "count": 51,
+  "sha256": "332e656bd5594375afd493b0cd67b5246ef1b0f485af0feb4911aa5dfd858732"
+ }
+}

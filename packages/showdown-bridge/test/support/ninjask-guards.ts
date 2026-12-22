@@ -141,6 +141,9 @@ export const ALLOWED = new Set([
   // The Colab profile helper installs and runs the CI-built module at the layout `make ninjask` makes (training play only), and the tests of it and of the release script.
   "scripts/native_profile.py",
   "tests/scripts/test_native_profile.py",
+  // The Colab speed test names the installed module's files in the seat's configuration (training play only).
+  "scripts/speed_test.py",
+  "tests/scripts/test_speed_test.py",
   "tests/scripts/test_native_module_release.py",
   // The run-host setup installs the CI-built module at the same layout (training play only) and checks that it loads; its test is on stand-ins.
   "scripts/run_host.py",

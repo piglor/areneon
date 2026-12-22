@@ -2,7 +2,7 @@
 // a run, for either arm, and the launcher measures each generation from the live process tree. Usage:
 //
 //   mc-generations.ts --arm native-wave|showdown --setting N --run-id ID --out DIR --work-dir DIR --config C --run-dir R --engine-data E --worker-python W --ids-python PY
-//     --checkpoint-a GEN --checkpoint-b GEN [--backend-ledger L (native)] [--plan P] [--full-audit-cost] [--shared-machine]
+//     --checkpoint-a GEN --checkpoint-b GEN [--backend-ledger L (native)] [--plan P] [--full-audit-cost] [--shared-machine] [--skip-generations N]
 //
 // The session is started detached (its own session and process group), so everything it starts is of its session and a void run can end all of it. The window's
 // generations are numbered after the run directory's last committed generation, so the play accepts each as the next; the checkpoints alternate, A on odd requests
@@ -434,7 +434,7 @@ export const LAUNCHER_OPTIONS = {
   plan: { type: "string", default: "config/throughput/mc-window-generations.json" }, config: { type: "string" }, "run-dir": { type: "string" }, "engine-data": { type: "string" },
   "worker-python": { type: "string" }, "ids-python": { type: "string" }, "backend-ledger": { type: "string" }, "checkpoint-a": { type: "string" }, "checkpoint-b": { type: "string" },
   "full-audit-cost": { type: "boolean" }, "shared-machine": { type: "boolean" }, "play-script": { type: "string", default: "packages/team-dataset/scripts/play-generation.ts" }, node: { type: "string", default: process.execPath },
-  "policy-workers": { type: "string", default: "1" }, "wave-host-command": { type: "string" }, "generation-timeout-minutes": { type: "string", default: "240" },
+  "policy-workers": { type: "string", default: "1" }, "skip-generations": { type: "string", default: "0" }, "wave-host-command": { type: "string" }, "generation-timeout-minutes": { type: "string", default: "240" },
 } as const;
 
 const whole = (name: string, text: string | undefined, min: number, max: number): number => {
@@ -480,6 +480,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   const python = need("worker-python");
   const idsPython = need("ids-python");
   const timeoutMs = plan.generation_timeout_minutes * 60_000;
+  const skipped = whole("skip-generations", values["skip-generations"], 0, 1_000_000);
   const policyWorkers = whole("policy-workers", values["policy-workers"], 1, 64);
   let configJson: unknown;
   try {
@@ -525,7 +526,8 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   rmSync(phaseLog, { force: true });
   const phaseReader = new PhaseLogReader(phaseLog);
   // The window's generations come after the run's last committed one, so the play takes each as the next generation of the run.
-  const firstGeneration = readLastCommitted(runDir) + 1;
+  // `--skip-generations N` starts N further on: a generation's games are drawn from its number, so runs given the same N play the same games and runs given another N play others.
+  const firstGeneration = readLastCommitted(runDir) + 1 + skipped;
   const ledger = native ? resolve(need("backend-ledger")) : "";
   const auditMode = cost ? "full" : plan.audit_mode;
   const total = cost ? plan.full_audit_cost_generations : plan.generations.cold + plan.generations.warm;

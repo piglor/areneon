@@ -119,6 +119,9 @@ interface RequestMon {
  * stat calculation, where the team and the channel meet (`readEpisode`,
  * `policyActor`).
  */
+/** How the engine's data names a Mega forme: the base species, `-Mega`, and an optional `-X`/`-Y`/`-Z`. */
+const MEGA_FORME = /-Mega(-[XYZ])?$/;
+
 function assertOwnTeam(team: PrivateTeamSpec, lines: readonly string[]): void {
   const first = lines.find((line) => line.startsWith(REQUEST));
   const preview = JSON.parse((first as string).slice(REQUEST.length)) as { teamPreview?: true; side: { pokemon: RequestMon[] } };
@@ -128,12 +131,15 @@ function assertOwnTeam(team: PrivateTeamSpec, lines: readonly string[]): void {
   // The species is not compared here: the request shows a Pokémon by the name the engine gives it (a Battle Bond
   // Greninja shows as Greninja), which only the engine knows; `assertOwnTeamStats` compares the shown species with
   // the engine's own `details` for the team.
-  const key = (item: string, ability: string, moves: readonly string[]): string => [toID(item), toID(ability), ...moves.map(toID).sort()].join("|");
-  const sets = team.team.map((set) => ({ name: set.name, key: key(set.item, set.ability, set.moves) }));
+  // A set written as a Mega forme names the Mega forme's ability, while the request shows the base forme and its base ability
+  // (the validator rewrites the set), so such a set is matched by item and moves; `assertOwnTeamStats` checks the rest with the engine.
+  const key = (item: string, ability: string | null, moves: readonly string[]): string => [toID(item), ability === null ? "" : toID(ability), ...moves.map(toID).sort()].join("|");
+  const sets = team.team.map((set) => ({ name: set.name, key: key(set.item, MEGA_FORME.test(set.species) ? null : set.ability, set.moves), anyAbility: MEGA_FORME.test(set.species) }));
   for (const mon of preview.side.pokemon) {
     const name = mon.ident.slice(mon.ident.indexOf(": ") + 2);
     const wanted = key(mon.item, mon.baseAbility, mon.moves);
-    const at = sets.findIndex((set) => set.key === wanted && (set.name === "" || set.name === name));
+    const wantedAnyAbility = key(mon.item, null, mon.moves);
+    const at = sets.findIndex((set) => (set.anyAbility ? set.key === wantedAnyAbility : set.key === wanted) && (set.name === "" || set.name === name));
     if (at < 0) throw new ObservationError(`the team is not this player's: no set matches ${name}`);
     sets.splice(at, 1);
   }

@@ -4,6 +4,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { interpretChannel, type PublicState } from "@areneon/public-state";
 import { beforeAll, describe, expect, it } from "vitest";
+import type { SheetBuilder } from "../src/belief-features.ts";
+import { createRevealedOnlyBuilder } from "../src/sheet-sources.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import {
   type BattleRecord,
@@ -184,6 +186,7 @@ describe("sheetFromChannel (engine-sheet/1)", () => {
 describe("revealedOnlySheet (revealed-only/1)", () => {
   it("is a valid block whose known fields are the opponent's true ones and everything else unknown", () => {
     let revealed = 0;
+    let megaSeen = 0;
     for (const battle of closed) {
       for (const player of ["p1", "p2"] as const) {
         const truth = battle.teams[other(player)];
@@ -201,14 +204,18 @@ describe("revealedOnlySheet (revealed-only/1)", () => {
               expect(slot.item.entries[0]?.id).toBe(toId(set.item ?? ""));
               revealed++;
             }
-            // a Pokemon that has Mega Evolved shows its Mega forme's ability (Ampharos: Mold Breaker for the set's Static), which the block states as revealed: a known gap of the builder, not checked here
-            if (slot.ability.source === "revealed" && state.opponent.roster[slotIndex]?.mega !== true) expect(slot.ability.entries[0]?.id).toBe(toId(set.ability));
+            // A Mega-Evolved Pokemon shows its Mega forme's ability, which is not its set's: the block does not state it as revealed.
+            if (state.opponent.roster[slotIndex]?.mega === true) {
+              expect(slot.ability.source).toBe("unknown");
+              megaSeen++;
+            } else if (slot.ability.source === "revealed") expect(slot.ability.entries[0]?.id).toBe(toId(set.ability));
             if (slot.moves.source === "revealed") expect(slot.moves.entries.map((e) => e.id)).toEqual(set.moves.map(toId).sort());
           }
         }
       }
     }
     expect(revealed).toBeGreaterThan(0);
+    expect(megaSeen).toBeGreaterThan(0);
   });
 
   it("is invariant to the opponent's unrevealed fields and a peeking builder differs (negative control)", async () => {
@@ -266,6 +273,14 @@ describe("revealedOnlySheet (revealed-only/1)", () => {
     expect(sheet.slots[3]?.item.entries[0]?.id).toBe("stone");
     // a fifth shown move (Struggle's) makes the list longer than four: unknown
     expect(revealedOnlySheet({ roster: [{ ...base, moves_revealed: ["a", "b", "c", "d", "struggle"] }] as never }).slots[0]?.moves.source).toBe("unknown");
+    // a Mega-Evolved Pokemon's ability is the Mega forme's: unknown unless the set's own ability was shown before the evolution
+    const evolved = { ...base, mega: true, mega_stone: "stone", ability: "megaab" };
+    expect(revealedOnlySheet({ roster: [evolved] as never }).slots[0]?.ability.source).toBe("unknown");
+    const before = revealedOnlySheet({ roster: [evolved] as never }, [], new Map([[0, "static"]])).slots[0]?.ability;
+    expect(before?.source).toBe("revealed");
+    expect(before?.entries[0]?.id).toBe("static");
+    // an ability that is not Mega-Evolved's own stays revealed as before
+    expect(revealedOnlySheet({ roster: [{ ...base, ability: "ab" }] as never }).slots[0]?.ability.entries[0]?.id).toBe("ab");
     // an empty roster is a block with no slot (the schema, not this builder, says six)
     expect(revealedOnlySheet({ roster: [] }).slots).toEqual([]);
   });
@@ -377,5 +392,29 @@ describe("engineSheetHashOf and sheetWithBrought", () => {
     expect(sheetSourceFits(base, FEATURES)).toBe(false);
     expect(sheetSourceFits({ ...base, source: { kind: "belief", hash: FEATURES } } as typeof base, FEATURES)).toBe(true);
     expect(sheetSourceFits({ ...base, source: { kind: "belief", hash: engineSheetHashOf(FEATURES) } } as typeof base, FEATURES)).toBe(false);
+  });
+});
+
+describe("createRevealedOnlyBuilder and a Mega Evolution", () => {
+  const mon = (change: object) => ({ name: null, base_species: "x", species: null, volatiles: [], item_known: false, item: null, item_received: false, mega: false, mega_stone: null, ability: null, ability_received: false, moves_revealed: [], ...change });
+  const input = (roster: object[]) => ({ request: {} as never, team: [], state: { opponent: { roster } } as never, flags: [] });
+  const ability = (b: SheetBuilder, roster: object[]) => b.build(input(roster)).slots[0]?.ability;
+
+  it("keeps the set's ability shown before the evolution and leaves a Mega forme's own ability unknown", () => {
+    const shown = createRevealedOnlyBuilder();
+    expect(ability(shown, [mon({ ability: "static" })])?.entries[0]?.id).toBe("static");
+    expect(ability(shown, [mon({ ability: "megaab", mega: true, mega_stone: "stone" })])?.entries[0]?.id).toBe("static");
+    const hidden = createRevealedOnlyBuilder();
+    expect(ability(hidden, [mon({})])?.source).toBe("unknown");
+    expect(ability(hidden, [mon({ ability: "megaab", mega: true, mega_stone: "stone" })])?.source).toBe("unknown");
+  });
+  it("takes no ability that was received or copied before the evolution as the set's", () => {
+    const b = createRevealedOnlyBuilder();
+    expect(ability(b, [mon({ ability: "mummy", ability_received: true })])?.source).toBe("unknown");
+    expect(ability(b, [mon({ ability: "megaab", mega: true, mega_stone: "stone" })])?.source).toBe("unknown");
+    const swapped = createRevealedOnlyBuilder();
+    ability(swapped, [mon({ ability: "static" })]);
+    expect(ability(swapped, [mon({ ability: null })])?.source).toBe("unknown");
+    expect(ability(swapped, [mon({ ability: "megaab", mega: true, mega_stone: "stone" })])?.source).toBe("unknown");
   });
 });

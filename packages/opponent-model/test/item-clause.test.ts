@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { MAX_CLAUSE_SLOTS, solveItemClause } from "../src/item-clause.ts";
+import { MAX_CLAUSE_SLOTS, clauseTables, solveItemClause } from "../src/item-clause.ts";
 
 describe("the Item Clause subset DP", () => {
   // Two slots, two items. Slot 0: x 1, y 2, none 3. Slot 1: x 4, y 5, none 6.
@@ -58,6 +58,33 @@ describe("the Item Clause subset DP", () => {
     expect(got.normaliser).toBe(total);
     expect(got.items).toEqual(marg);
     expect(got.none).toEqual(noneMarg);
+  });
+
+  it.each([[2, "few weights, so many equal items and zeros"], [3, "few weights"], [2 ** 30, "every item its own weights"]])("gives the sums of the tables over the items one by one (weights below %i: %s)", (span) => {
+    let state = 7n;
+    const below = (n: number): number => {
+      state = (state * 6364136223846793005n + 1442695040888963407n) & ((1n << 64n) - 1n);
+      return Number(state >> 33n) % n;
+    };
+    for (let round = 0; round < 20; round += 1) {
+      const slots = 1 + below(7);
+      const m = below(25);
+      const draw = (n: number): bigint[] => Array.from({ length: n }, () => BigInt(below(span)) * BigInt(below(span)));
+      const w = { items: Array.from({ length: slots }, () => draw(m)), none: draw(slots) };
+      const { forward, backward } = clauseTables(w);
+      const full = (1 << slots) - 1;
+      const got = solveItemClause(w, true);
+      expect(got.normaliser).toBe(backward[0]?.[full]);
+      w.items.forEach((row, i) => {
+        const joints = row.map((x, k) => {
+          let total = 0n;
+          for (let mask = 0; mask <= full; mask += 1) if ((mask & (1 << i)) === 0) total += (forward[k]?.[mask] as bigint) * x * (backward[k + 1]?.[full & ~mask & ~(1 << i)] as bigint);
+          return total;
+        });
+        expect(got.items[i]).toEqual(joints);
+        expect(got.none[i]).toBe(joints.reduce((rest, x) => rest - x, got.normaliser));
+      });
+    }
   });
 
   it("a slot that must hold the same item as another has no allowed world", () => {
