@@ -126,7 +126,7 @@ def gpu_index(run: base.Runner, *, smoke_only: bool) -> str:
         ) from None
 
 
-def host_token(path: Path) -> str:
+def machine_name(path: Path) -> str:
     """A name for this machine, made once and kept on its own disk: two runs are a pair only under the same one."""
     if not path.is_file():
         path.write_text(uuid.uuid4().hex[:12])

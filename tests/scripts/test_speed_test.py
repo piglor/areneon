@@ -138,9 +138,9 @@ def test_a_machine_with_no_gpu_can_only_run_the_smoke() -> None:
 
 
 def test_a_machine_keeps_its_name(tmp_path: Path) -> None:
-    first = st.host_token(tmp_path / "a")
-    assert st.host_token(tmp_path / "a") == first
-    assert st.host_token(tmp_path / "b") != first
+    first = st.machine_name(tmp_path / "a")
+    assert st.machine_name(tmp_path / "a") == first
+    assert st.machine_name(tmp_path / "b") != first
 
 
 def test_the_stolen_time_is_the_eighth_field() -> None:
