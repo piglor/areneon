@@ -10,6 +10,7 @@
 //   - every generation's files, and the indexes are the receipt's;
 //   - the event log, of which every archived one is the beginning, and the native
 //     records of every generation, in the run or among the pull's copies;
+//   - the results of its evaluations;
 //   - the hours used and the stop, as the newest watch record has them.
 //
 // The parts go first, then the indexes and the watchdog's records. Before the
@@ -28,7 +29,8 @@ import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
 import type { ObjectRemover } from "@areneon/object-store/remover";
 import { isGrowingRunFile, readRunWatchRecord, type RunArchiveIndex, runArchiveIndexHash, type RunWatchRecord, sameArchive } from "@areneon/showdown-bridge";
-import { type ArchivedRun, indexesPrefix, openRun, partsPrefix, RunArchiveError, runArchiveLayout, sha256Of, stopsPrefix } from "./run-archive.ts";
+import { type ArchivedRun, evaluationsPrefix, indexesPrefix, openRun, partsPrefix, RunArchiveError, runArchiveLayout, sha256Of, stopsPrefix } from "./run-archive.ts";
+import { evaluationIsHere, storedEvaluations } from "./run-archive-evaluation.ts";
 import { readGeneration } from "./run-archive-pack.ts";
 import { olderRecordsDir, type PullReceipt, receiptFile, runObjects } from "./run-archive-pull.ts";
 import { storedIndex } from "./run-archive-push.ts";
@@ -39,11 +41,13 @@ const REFUSALS = {
   receipt_missing: "there is no receipt of a pull of this run beside the run directory",
   listing_changed: "the bucket holds an object the receipt does not name; pull the run again",
   copy_read_only: "the pull was made with --read-only, so the hours used and a stop are only in the bucket; pull the run without it",
+  copy_slim: "the pull was made with --slim, so the learner states, streams and Episodes are only in the bucket; pull the run without it",
   copy_partial: "the pull was of a part of the run only; pull the whole run before deleting it",
   index_changed: "an index in the bucket is not the one the receipt names; pull the run again",
   copy_changed: "the local copy no longer has every file its index lists",
   records_changed: "the local event log or a native record is not what the archive holds",
   watch_changed: "the local hours and stop are not the ones of the newest watch record in the bucket",
+  evaluation_changed: "the results of an evaluation beside the run are not all that the bucket holds",
   parts_gone: "the bucket holds no part of the run, and no delete from here took them; nothing can be checked against it",
 } as const;
 export type RunDeleteRefusal = keyof typeof REFUSALS;
@@ -57,7 +61,7 @@ export interface Objection {
 export interface Deletion {
   /** What would go, in this order. */
   readonly keys: readonly string[];
-  readonly counts: { readonly parts: number; readonly indexes: number; readonly stops: number; readonly watch: number };
+  readonly counts: { readonly parts: number; readonly indexes: number; readonly evaluations: number; readonly stops: number; readonly watch: number };
   readonly objections: readonly Objection[];
   /** Write down that everything was found here; called before the first object goes. */
   readonly begin: () => void;
@@ -127,13 +131,23 @@ async function newestWatch(store: ObjectStore, run: ArchivedRun): Promise<RunWat
   }
 }
 
+/** Whether every evaluation of the bucket is beside the run: the newest copy of a root holds all that the older ones do. */
+async function evaluationsAreHere(store: ObjectStore, run: ArchivedRun): Promise<boolean> {
+  try {
+    return (await storedEvaluations(store, run.runKey)).every((index) => evaluationIsHere(run.dir, index));
+  } catch (error) {
+    if (error instanceof RunArchiveError) return false;
+    throw error;
+  }
+}
+
 /** What a delete would take, and everything that stands against it. */
 export async function inspectDeletion(store: ObjectStore, run: ArchivedRun): Promise<Deletion> {
   const objects = await runObjects(store, run.runKey);
   const of = (prefix: string): string[] => objects.filter((key) => key.startsWith(prefix));
-  const [parts, indexes, stops] = [of(partsPrefix(run.runKey)), of(indexesPrefix(run.runKey)), of(stopsPrefix(run.runKey))];
+  const [parts, indexes, evaluations, stops] = [partsPrefix, indexesPrefix, evaluationsPrefix, stopsPrefix].map((prefix) => of(prefix(run.runKey))) as [string[], string[], string[], string[]];
   const rest = objects.filter((key) => !parts.includes(key));
-  const counts = { parts: parts.length, indexes: indexes.length, stops: stops.length, watch: rest.length - indexes.length - stops.length };
+  const counts = { parts: parts.length, indexes: indexes.length, evaluations: evaluations.length, stops: stops.length, watch: rest.length - indexes.length - evaluations.length - stops.length };
   const objections: Objection[] = [];
   let watch: RunWatchRecord | null = null;
   const receipt = receiptOf(run);
@@ -141,6 +155,7 @@ export async function inspectDeletion(store: ObjectStore, run: ArchivedRun): Pro
   else if (objects.length > 0) {
     const named = new Set(receipt.objects);
     if (objects.some((key) => !named.has(key))) objections.push({ code: "listing_changed" });
+    if (receipt.slim !== false) objections.push({ code: "copy_slim" });
     if (receipt.read_only !== false) objections.push({ code: "copy_read_only" });
     if (receipt.objects.filter((key) => key.startsWith(indexesPrefix(run.runKey))).length !== receipt.index_hashes.length) objections.push({ code: "copy_partial" });
     if (parts.length > 0) {
@@ -148,6 +163,7 @@ export async function inspectDeletion(store: ObjectStore, run: ArchivedRun): Pro
         const code = await objectionTo(store, run, receipt, generation);
         if (code !== null) objections.push({ code, generation });
       }
+      if (!(await evaluationsAreHere(store, run))) objections.push({ code: "evaluation_changed" });
       watch = await newestWatch(store, run);
     } else {
       // The parts went first, after everything was found here. The watch records may be going already: the note has the newest.

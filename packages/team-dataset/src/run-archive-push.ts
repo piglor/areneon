@@ -49,17 +49,25 @@ export function writePushHeartbeat(runDir: string, failing: string | null): void
 }
 
 /**
- * Hold `<run-dir>.push/.lock` until the returned function is called or this process ends, however it ends: two pushes would
- * take each other's copies of the records away. The `flock` command locks the open file it is handed, and the lock stays
- * with the file, so it is this process that holds it (the same kind of lock as the loop's own on the run).
+ * Hold a lock file until the returned function is called or this process ends, however it ends; null when somebody else
+ * holds it. The `flock` command locks the open file it is handed, and the lock stays with the file, so it is this process
+ * that holds it (the same kind of lock as the loop's own on the run and an evaluation's on its results).
  */
-export function lockPush(runDir: string, command = "flock"): () => void {
-  mkdirSync(`${runDir}.push`, { recursive: true });
-  const fd = openSync(join(`${runDir}.push`, ".lock"), "a");
+export function lockFile(path: string, command = "flock"): (() => void) | null {
+  const fd = openSync(path, "a");
   const { status } = spawnSync(command, ["--exclusive", "--nonblock", "--conflict-exit-code", "9", "3"], { stdio: ["ignore", "ignore", "ignore", fd] });
   if (status === 0) return () => closeSync(fd);
   closeSync(fd);
-  throw new RunArchiveError(status === 9 ? "push_running" : "lock_unavailable");
+  if (status !== 9) throw new RunArchiveError("lock_unavailable");
+  return null;
+}
+
+/** Hold `<run-dir>.push/.lock`: two pushes would take each other's copies of the records away. */
+export function lockPush(runDir: string, command?: string): () => void {
+  mkdirSync(`${runDir}.push`, { recursive: true });
+  const unlock = lockFile(join(`${runDir}.push`, ".lock"), command);
+  if (unlock === null) throw new RunArchiveError("push_running");
+  return unlock;
 }
 
 export const pushStateFile = (runDir: string): string => join(`${runDir}.push`, "state.json");
@@ -107,7 +115,7 @@ async function checkConfirmed(store: ObjectStore, run: ArchivedRun, state: PushS
 const isExists = (error: unknown): boolean => error instanceof ObjectStoreError && error.code === "exists";
 
 /** Put a part unless it is there, then read it back: what the bucket holds must have the hash its name states. */
-async function putPart(store: ObjectStore, key: string, bytes: Uint8Array, hash: string): Promise<void> {
+export async function putPart(store: ObjectStore, key: string, bytes: Uint8Array, hash: string): Promise<void> {
   try {
     await store.putIfAbsent(key, bytes);
   } catch (error) {
