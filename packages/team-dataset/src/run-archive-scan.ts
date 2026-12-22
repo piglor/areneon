@@ -15,7 +15,7 @@ import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { userInfo } from "node:os";
 import { RunArchiveError } from "./run-archive.ts";
 
-const HOME = /[/\\](?:home|Users)[/\\]+[^/\\\s"']/;
+const HOME = /[/\\](?:home|Users)[/\\]+[^/\\\s"']/i;
 /** Accounts that name nobody: those of the images machines are rented with, and of the CI. */
 const NOBODY = new Set(["root", "ubuntu", "debian", "admin", "user", "runner"]);
 const ESCAPE = /\\(?:u([0-9a-fA-F]{4})|([\s\S]))/g;
