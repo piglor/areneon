@@ -372,6 +372,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/native-check-result/reader-invalid/differing-without-entities.json",
       "v1/native-check-result/reader-invalid/entities-unsorted.json",
       "v1/native-check-result/reader-invalid/entities-without-a-difference.json",
+      "v1/native-check-result/reader-invalid/entity-in-more-battles-than-are-left.json",
       "v1/native-check-result/reader-invalid/entity-in-more-battles-than-differ.json",
       "v1/native-check-result/reader-invalid/entity-of-a-battle-that-does-not-differ.json",
       "v1/native-check-result/reader-invalid/extra-steps-in-the-declared-range.json",

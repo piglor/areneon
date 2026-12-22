@@ -130,6 +130,10 @@ export function nativeCheckResultSamples(): { valid: Cases; invalid: Cases; read
         differing(400_001)(r);
         r.differing_entities[1].battles = 2;
       }),
+      "native-check-result/entity-in-more-battles-than-are-left": change((r) => {
+        differing(400_001, 400_009)(r);
+        r.differing_entities[0].battles = 2;
+      }),
       "native-check-result/first-difference-without-an-entity": change((r) => {
         differing(400_001, 400_009)(r);
         r.differing_entities.pop();

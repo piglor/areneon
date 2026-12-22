@@ -23,6 +23,7 @@ const READER_INVALID: Record<string, string> = {
   "differing-without-entities": "differing_entities must be sorted and unique",
   "entities-unsorted": "differing_entities must be sorted and unique",
   "entities-without-a-difference": "differing_entities must be sorted and unique",
+  "entity-in-more-battles-than-are-left": "no more than there are",
   "entity-in-more-battles-than-differ": "names differing battles of the result",
   "entity-of-a-battle-that-does-not-differ": "names differing battles of the result",
   "extra-steps-in-the-declared-range": "above declared_last_index",
@@ -76,6 +77,27 @@ describe("the result of the check with the run's own model", () => {
     const [first, second] = result.differing_entities as NativeCheckResult["differing_entities"];
     const late = { ...result, differing_entities: [{ ...first, first_index: 400_012 }, second] };
     expect(() => readNativeCheckResult(late)).toThrow("names differing battles of the result");
+  });
+  it("reads a cut list over the widest range there is, at once", () => {
+    const result = load(`${DIR}/valid/no-difference.json`) as NativeCheckResult;
+    const last = 2_147_483_647;
+    const huge = (first_index: number, battles: number): unknown => ({
+      ...result,
+      corpus: { ...result.corpus, first_index: 1, declared_last_index: last, last_index: last },
+      closed: { battles: last - 1, steps: last },
+      open: { battles: 0, steps: 0 },
+      classes: [{ id: "redirection", steps: 3 }],
+      unplayable: [{ index: last, word: "pair-actor-forfeit" }],
+      differing_battles: MAX_LISTED_DIFFERENCES + 5,
+      differing_entities: [
+        { id: "ability:intimidate", battles, first_index },
+        { id: "species:incineroar", battles: MAX_LISTED_DIFFERENCES + 5, first_index: 1 },
+      ],
+      differences: Array.from({ length: MAX_LISTED_DIFFERENCES }, (_, index) => ({ index: index + 1, step: 0, mode: "natural", kind: "state", seat: null })),
+    });
+    expect(readNativeCheckResult(huge(last - 1, 5)).differing_entities).toHaveLength(2);
+    expect(readNativeCheckResult(huge(1_000, 6)).differing_entities).toHaveLength(2);
+    for (const [first, battles] of [[last - 1, 6], [last, 1], [1_000, 7]] as const) expect(() => readNativeCheckResult(huge(first, battles))).toThrow("no more than there are");
   });
   it("reads one canonical line and nothing else", () => {
     const text = nativeCheckResultText(load(`${DIR}/valid/no-difference.json`));
