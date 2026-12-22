@@ -23,6 +23,7 @@ const FAKE = fileURLToPath(new URL("./fake-policy-worker.ts", import.meta.url));
 const SHARD = fileURLToPath(new URL("./session-shard-script.ts", import.meta.url));
 const HANGS = fileURLToPath(new URL("./close-hangs-script.ts", import.meta.url));
 const SIGNAL = fileURLToPath(new URL("./session-signal-script.ts", import.meta.url));
+const ORPHAN = fileURLToPath(new URL("./session-orphan-script.ts", import.meta.url));
 const DATA = join(GOLDEN_DIR, "engine-data.json");
 
 let dir: string;
@@ -139,6 +140,92 @@ describe("the session loop", () => {
     expect(await runSession({ input: lines('{"kind":"end"}', ...reqs(1)), print: (line) => idle.push(line), play: stub })).toBe(0);
     expect(stub).not.toHaveBeenCalled();
     expect(idle).toHaveLength(1);
+  });
+
+  it("abandons the generation in play when the input ended because its driver died, and says nothing to nobody", async () => {
+    const out: string[] = [];
+    let asked = 0;
+    // The end of the input can be seen a moment before the driver is: it is looked for until the generation ends.
+    const orphaned = (): boolean => ++asked > 2;
+    const left: number[] = [];
+    expect(await runSession({ input: lines(...reqs(1)), print: (line) => out.push(line), play: () => new Promise<number>(() => undefined), orphaned, leave: (code) => void left.push(code) })).toBe(1);
+    expect(left).toEqual([1]); // the process ends there, before anything of the run is closed
+    expect(out).toEqual([`{"format":"${GENERATION_SESSION_FORMAT}","kind":"session"}`]);
+  });
+
+  it("does not mind when an abandoned generation fails later", async () => {
+    for (const last of [[], ['{"kind":"end"}']]) {
+      let fail: (error: Error) => void = () => undefined;
+      const play = (): Promise<number> => new Promise((_resolve, reject) => (fail = reject));
+      const leave = vi.fn();
+      expect(await runSession({ input: lines(...reqs(1), ...last), print: () => undefined, play, orphaned: () => true, leave })).toBe(last.length === 0 ? 1 : 0);
+      fail(new Error("too late")); // an unhandled rejection would fail this test
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(leave).toHaveBeenCalledTimes(last.length === 0 ? 1 : 0);
+    }
+  });
+
+  it("by default asks for its parent process and leaves by ending the process", async () => {
+    const parent = process.ppid;
+    let playing = false;
+    const ppid = vi.spyOn(process, "ppid", "get").mockImplementation(() => (playing ? parent + 1 : parent));
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    try {
+      const play = (): Promise<number> => ((playing = true), new Promise(() => undefined));
+      expect(await runSession({ input: lines(...reqs(1)), print: () => undefined, play })).toBe(1);
+      expect(exit.mock.calls).toEqual([[1]]);
+      exit.mockClear();
+      playing = false; // the parent lives: the generation finishes although the input has ended
+      expect(await runSession({ input: lines(...reqs(1)), print: () => undefined, play: () => new Promise((resolve) => setTimeout(() => resolve(0), 250)) })).toBe(0);
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      ppid.mockRestore();
+      exit.mockRestore();
+    }
+  });
+
+  describe("with a driver process", () => {
+    const start = (env: Record<string, string>) => {
+      const own = mkdtempSync(join(dir, "orphan-"));
+      const driver = spawn(process.execPath, [ORPHAN, "driver"], { stdio: "ignore", env: { ...process.env, ORPHAN_DIR: own, ...env } });
+      const seen = (name: string): string | undefined => {
+        try {
+          return readFileSync(join(own, name), "utf8");
+        } catch {
+          return undefined;
+        }
+      };
+      const running = (): boolean => {
+        try {
+          process.kill(Number(seen("session.pid")), 0);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+      return { driver, seen, running };
+    };
+
+    it("stops a session whose driver alone was killed before it writes anything more", async () => {
+      const { driver, seen, running } = start({});
+      await vi.waitFor(() => expect(seen("written")).toBeDefined(), { timeout: 20_000, interval: 5 });
+      driver.kill("SIGKILL");
+      await vi.waitFor(() => expect(running()).toBe(false), { timeout: 700, interval: 5 }); // the generation would play for a second
+      const written = seen("written");
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      expect(seen("written")).toBe(written);
+      expect(seen("finished")).toBeUndefined();
+    });
+
+    it("lets the generation finish when a driver that lives on closed the input", async () => {
+      const { driver, seen, running } = start({ ORPHAN_CLOSE: "1" });
+      try {
+        await vi.waitFor(() => expect(seen("finished")).toBeDefined(), { timeout: 20_000 });
+        await vi.waitFor(() => expect(running()).toBe(false), { timeout: 5_000 });
+      } finally {
+        driver.kill("SIGKILL");
+      }
+    });
   });
 
   it("lets a generation finish when the input ends while it plays, and holds a request sent ahead until its turn", async () => {
