@@ -150,6 +150,9 @@ describe("a native generation of a pair that reads the opponent sheet, half open
     expect(summary.native).toMatchObject({ native_games: 3, routed_games: 1, divergences: 0 });
     expect(summary.tensor_audit).toMatchObject({ mode: "full", mismatched: 0 });
     expect(summary.tensor_audit.checked).toBeGreaterThan(0);
+    // Every audited decision has a block and every block is built again; the game played on Showdown is not in the count.
+    expect(summary.sheet_blocks).toEqual({ decisions: summary.tensor_audit.checked, recomputed: summary.tensor_audit.checked, ms: expect.any(Number) });
+    expect(Number.isInteger(summary.sheet_blocks?.ms)).toBe(true);
     expect(first.ran.result.run_record.regimes).toEqual({ open: 2, closed: 2 });
   });
 
@@ -250,6 +253,9 @@ describe("a native generation of a pair that reads the opponent sheet, half open
     const { audit_floor: floor, tensor_audit: audited } = whole.ran.summary;
     expect(audited).toMatchObject({ checked: floor?.eligible, mismatched: 0 });
     expect(floor?.sampled).toBeLessThan(floor?.required as number);
+    // The floor builds the added seats' blocks once more: that is time, not further blocks.
+    expect(whole.ran.summary.sheet_blocks).toEqual({ decisions: floor?.eligible, recomputed: floor?.eligible, ms: expect.any(Number) });
+    expect(Number.isInteger(whole.ran.summary.sheet_blocks?.ms)).toBe(true);
     // And there the wrong digest in game 3 is found.
     expect((await play("floor-digest", "digest", { mode: "sampled", stride: 2 })).ran.summary.attempts[0]).toMatchObject({ canary_failed: true });
   }, 1_200_000);

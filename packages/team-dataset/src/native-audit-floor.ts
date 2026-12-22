@@ -43,8 +43,8 @@ export interface AuditFloorInput {
   floor?: (eligible: number) => number;
 }
 
-/** Audits further seats until the floor holds; the counts, or a `NativeAuditError` for a digest that differs. */
-export async function auditToFloor(input: AuditFloorInput): Promise<AuditFloorSeen & { checked: number }> {
+/** Audits further seats until the floor holds; the counts and the milliseconds that building their sheet blocks a second time took, or a `NativeAuditError` for a digest that differs. */
+export async function auditToFloor(input: AuditFloorInput): Promise<AuditFloorSeen & { checked: number; sheet_ms: number }> {
   const seats = [...input.written.games]
     .sort((a, b) => a.plan_index - b.plan_index)
     .flatMap(({ plan_index, stored, seats: kept }) => (kept as WrittenSeat[]).filter((_seat, index) => input.seat((stored[index] as (typeof stored)[number]).behaviour_policy_id)).map((seat) => ({ plan_index, seat })));
@@ -52,15 +52,18 @@ export async function auditToFloor(input: AuditFloorInput): Promise<AuditFloorSe
   const required = (input.floor ?? auditFloor)(eligible);
   const sampled = input.written.audit.checked;
   let checked = sampled;
+  let sheetMs = 0;
   for (const { plan_index, seat } of seats) {
     if (checked >= required) break;
     if (plan_index % input.stride === 0) continue; // the writers audited it
     const episode = await readEpisode(JSON.parse(readFileSync(join(input.episodes_dir, `${seat.hash}.json`), "utf8")), { known_synthetic: input.known_synthetic });
     const observed = await decisionObservations(episode);
+    const began = performance.now();
     const sheets = seat.sheet === undefined || input.sheet === undefined ? undefined : episodeSheets(episode, seat.hash, input.sheet.setup, input.sheet.formats, observed);
+    if (sheets !== undefined) sheetMs += performance.now() - began;
     const result = await auditNativeTensors({ decisions: input.recorded.get(plan_index) } as unknown as NativeGameRecord, seat.player, episode, input.digest, observed, sheets?.blocks);
     checked += result.checked;
     if (result.mismatched.length > 0) throw new NativeAuditError();
   }
-  return { eligible, required, sampled, checked };
+  return { eligible, required, sampled, checked, sheet_ms: sheetMs };
 }

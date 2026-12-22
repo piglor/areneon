@@ -76,6 +76,7 @@ from areneon_ml.loop.native_run import (
     NativeRequest,
     NativeRun,
     NativeStandingError,
+    native_diagnostics,
     recover_aborted,
     standing_state,
     summary_dir,
@@ -212,8 +213,10 @@ class Timing:
         #: Where a GPU-inference run's workers answered (ADR-030 step 4) when the player read their
         #: counts.
         self.inference_device: dict[str, Any] | None = None
-        #: What the tensor audit of a native generation compared, and what it cost.
+        #: What a native run's summary says of the tensor audit and of the opponent sheet blocks
+        #: (``native_diagnostics``).
         self.tensor_audit: dict[str, Any] | None = None
+        self.sheet_blocks: dict[str, Any] | None = None
 
     @contextmanager
     def phase(self, name: str) -> Iterator[None]:
@@ -572,9 +575,7 @@ class Loop:
         timing.inference_device = (
             dict(getattr(self.player, "last_inference_device", None) or {}) or None
         )
-        audited = (native_summary or {}).get("tensor_audit")
-        if audited is not None and audited["mode"] != "off":
-            timing.tensor_audit = audited
+        timing.tensor_audit, timing.sheet_blocks = native_diagnostics(native_summary)
         self._on_stage(generation, "played")
         if self.profile:
             stopwatch.enable()
@@ -1008,6 +1009,7 @@ class Loop:
                     self.learner_micro_batch,
                     timing.inference_device,
                     timing.tensor_audit,
+                    timing.sheet_blocks,
                 ),
             ),
         )

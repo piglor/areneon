@@ -101,6 +101,13 @@ export interface NativeGenerationInput {
   rescore?: { worker: () => RescoreWorker; /** Test seams: the reviewed bound (default the record under config/native) and where the played priors come from (default the host's sidecar of the attempt). */ bound_ppm?: number; played?: RescoreInput["played"] };
 }
 
+/** The summary's `sheet_blocks` of what an attempt's writers wrote: null when they wrote nothing or its seats read no opponent sheet. */
+function sheetBlocksOf(written: NativeAttemptResult | undefined, floorMs: number): NativeSummary["sheet_blocks"] {
+  if (written?.sheets === undefined) return null;
+  const decisions = written.games.flatMap((game) => game.seats ?? []).reduce((sum, seat) => sum + (seat.sheet?.requests ?? 0), 0);
+  return { decisions, recomputed: written.sheets.recomputed, ms: written.sheets.ms + Math.round(floorMs) };
+}
+
 export interface NativeSummary {
   committed_attempt: number;
   attempts: AttemptRecord[];
@@ -112,6 +119,11 @@ export interface NativeSummary {
   tensor_audit: { mode: AuditMode; checked: number; mismatched: number; ms: number };
   /** A sampled audit's floor: what it had to compare, and how much of it the sample itself did; null for another mode. */
   audit_floor: AuditFloorSeen | null;
+  /**
+   * The opponent sheet blocks of the committed attempt's native games: the pair's decisions played with one, those whose block the writers built again to
+   * compare it with the played one, and the wall-clock milliseconds building them took, without the comparison (with the ones the floor of a sampled audit built once more, which are not counted twice). Null for a run whose encoder reads none. Outside every hash.
+   */
+  sheet_blocks: { decisions: number; recomputed: number; ms: number } | null;
   native: NonNullable<GenerationResult["run_record"]["native"]>;
   /** Why the committed attempt's Showdown games were routed there (a diagnostic outside every hash and record): games by reason and detail. Null when a test seam routed. */
   routing: RouteCounts | null;
@@ -149,7 +161,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   if (audit.mode === "sampled" && (!Number.isInteger(audit.stride) || (audit.stride as number) < 1)) throw new Error("a sampled audit needs a stride of at least 1");
   const plan = planGeneration(config, generation, poolShape(pool));
   const attemptDir = (attempt: number): string => join(out, "attempts", String(attempt));
-  const state = new Map<number, { result: GenerationResult; natives: { id: string; entities: string[] }[]; routed: number; audit: { checked: number; ms: number; floor: AuditFloorSeen | null }; rescore: RescoreSeen | null }>();
+  const state = new Map<number, { result: GenerationResult; natives: { id: string; entities: string[] }[]; routed: number; audit: { checked: number; ms: number; floor: AuditFloorSeen | null }; rescore: RescoreSeen | null; sheets: NativeSummary["sheet_blocks"] }>();
   const seen: { report: ShadowReport | null } = { report: null };
   const shadowSeen: NativeSummary["shadow"] = [];
   const rowsSeen: ProbeRowsSeen[] = [];
@@ -208,6 +220,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         }
       };
       let floor: AuditFloorSeen | null = null;
+      let floorSheetMs = 0;
       const recorded: Parameters<typeof keepingDigests>[1] = new Map();
       const native = {
         spool,
@@ -241,6 +254,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         if (audit.mode === "sampled" && kept.written !== undefined) {
           const seen = await auditToFloor({ written: kept.written, recorded, stride: audit.stride as number, seat: audit.seat ?? (() => true), digest: timedDigest, episodes_dir: join(dir, "episodes"), known_synthetic: pool.known_synthetic, ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...sheetFormats(options.config) } }), ...(audit.floor === undefined ? {} : { floor: audit.floor }) });
           checked = seen.checked;
+          floorSheetMs = seen.sheet_ms;
           floor = { eligible: seen.eligible, required: seen.required, sampled: seen.sampled };
         }
       } catch (error) {
@@ -276,7 +290,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
             rmSync(priorsDir(out, attempt), { recursive: true, force: true });
           }
         }
-        state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs), floor }, rescore: rescored });
+        state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs), floor }, rescore: rescored, sheets: sheetBlocksOf(kept.written, floorSheetMs) });
         return attemptPlay(shadowed);
       } finally {
         rmSync(spool, { recursive: true, force: true });
@@ -341,6 +355,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       history: kept.natives.length === 0 ? null : { generation, entities },
       tensor_audit: { mode: audit.mode, checked: kept.audit.checked, mismatched: 0, ms: kept.audit.ms },
       audit_floor: kept.audit.floor,
+      sheet_blocks: kept.sheets,
       native: counts,
       routing,
       ledger_delta: ledgerDelta(input.root_ledger ?? input.standing.ledger, ran.standing.ledger),
