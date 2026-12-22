@@ -11,11 +11,11 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_contracts.opponent_sheet import engine_sheet_hash
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id
 from areneon_ml.inspector import checkpoint_health as health
 from areneon_ml.inspector.checkpoint_health import HealthError, Thresholds
 from areneon_ml.loop import layout
-from areneon_ml.model import sheet as sheet_of
 from areneon_ml.model.encoder import Encoder, EncodingError
 from areneon_ml.model.network import (
     ModelConfig,
@@ -121,7 +121,7 @@ def sheet_for(decision: dict[str, Any], *, open_game: bool, variant: int = 0) ->
         slot["item"]["entries"][0]["id"] = items[(variant + k) % 20]
         slot["item"]["entries"][0]["ppm"] = 100000 * (variant % 6 + 1)
     if open_game:
-        made["source"].update(kind="engine-sheet", hash=sheet_of.engine_sheet_hash(SHEET_HASH))
+        made["source"].update(kind="engine-sheet", hash=engine_sheet_hash(SHEET_HASH))
     return made
 
 
