@@ -22,6 +22,8 @@
       }
     ]
   },
+  "stops_accepted": 0,
+  "previous_record_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   "stop": {
     "cause": "plateau",
     "generation": 50,

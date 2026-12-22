@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { readRunWatchRecord, RunWatchRecordError, runWatchRecordBytes } from "../src/index.ts";
+import { readRunWatchRecord, readRunWatchRecords, type RunWatchRecord, RunWatchRecordError, runWatchRecordBytes, runWatchRecordHash } from "../src/index.ts";
+import { runWatchRecordSets } from "../src/run-watch-record-samples.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 
 const dir = (kind: string): string => join(SAMPLES_DIR, `v1/run-watch-record/${kind}`);
@@ -13,6 +14,8 @@ const MESSAGES: Record<string, string> = {
   "results-unordered": RESULTS,
   "result-twice": RESULTS,
   "result-after-the-last-match": RESULTS,
+  "first-with-previous": "record 0 names no record before it",
+  "later-without-previous": "record 0 names no record before it",
   "stop-after-the-record": "a stop cannot have used more seconds",
 };
 
@@ -39,5 +42,22 @@ describe("the RunWatchRecord reader", () => {
       expect(() => readRunWatchRecord(load("reader-invalid", name)), name).toThrow(RunWatchRecordError);
       expect(() => readRunWatchRecord(load("reader-invalid", name)), name).toThrow(MESSAGES[name] as string);
     }
+  });
+});
+
+describe("the whole set of a run's watch records", async () => {
+  const sets = await runWatchRecordSets((record) => runWatchRecordHash(record as RunWatchRecord));
+  const read = Object.entries(sets).filter(([, set]) => set.refused === null);
+  const refused = Object.entries(sets).filter(([, set]) => set.refused !== null);
+
+  it("gives the newest record of a set that holds together", async () => {
+    expect(read.map(([name]) => name)).toEqual(["none", "goes-on-after-an-accepted-stop", "stopped"]);
+    const newest = await Promise.all(read.map(([, set]) => readRunWatchRecords(set.records, set.known)));
+    expect(newest.map((record) => [record?.sequence, record?.stop?.cause])).toEqual([[undefined, undefined], [3, undefined], [2, "plateau"]]);
+  });
+
+  it.each(refused)("refuses one with %s, so that no stop and no hours are forgotten", async (_, set) => {
+    await expect(readRunWatchRecords(set.records, set.known)).rejects.toThrow(RunWatchRecordError);
+    await expect(readRunWatchRecords(set.records, set.known)).rejects.toThrow(set.refused as string);
   });
 });

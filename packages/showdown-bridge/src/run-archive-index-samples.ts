@@ -20,6 +20,7 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
     data_class: "synthetic",
     run_key: "tiny-run",
     run_config_hash: "a".repeat(64),
+    run_records_kept: true,
     generation: 0,
     segment_size: 100,
     codec: { name: "zstd", level: 3, library: "1.5.7" },
@@ -30,6 +31,7 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
     ...first,
     generation: 1,
     previous_index_hash: "b".repeat(64),
+    newest_watch_sequence: 3,
     files: [
       file("backend-events.jsonl", 0, "1"),
       file(`checkpoints/${"c".repeat(64)}.safetensors`, 90, "c"),
@@ -46,7 +48,12 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
   };
   const change = (edit: (copy: Rec) => void): Rec => mutated(second, edit);
   const path = (value: string): Rec => change((copy) => (copy.files[2].path = value));
-  const valid: Cases = { "run-archive-index/first-generation": first, "run-archive-index/later-generation": second };
+  const late: Rec = mutated(second, (copy) => {
+    copy.run_records_kept = false;
+    copy.files = copy.files.filter((f: Rec) => !/^(backend-events|native\/[a-z])/.test(f.path) || /^native\/g0/.test(f.path));
+    copy.parts = [part(100, "8"), part(100, "9"), part(20, "d")];
+  });
+  const valid: Cases = { "run-archive-index/records-not-kept": late, "run-archive-index/first-generation": first, "run-archive-index/later-generation": second };
   const invalid: Cases = {
     "run-archive-index/extra-field": change((copy) => (copy.note = "x")),
     "run-archive-index/next-version": change((copy) => (copy.schema_version = 2)),
@@ -58,6 +65,7 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
     "run-archive-index/fractional-size": change((copy) => (copy.files[1].size = 1.5)),
     "run-archive-index/short-part-hash": change((copy) => (copy.parts[0].sha256 = "8".repeat(63))),
     "run-archive-index/negative-generation": change((copy) => (copy.generation = -1)),
+    "run-archive-index/records-unsaid": change((copy) => delete copy.run_records_kept),
     "run-archive-index/no-parts": change((copy) => (copy.parts = [])),
   };
   const readerInvalid: Cases = {
@@ -79,6 +87,7 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
     "run-archive-index/short-segment": change((copy) => ((copy.parts[0].raw_size = 50), (copy.parts[2].raw_size = 100))),
     "run-archive-index/long-last-segment": change((copy) => (copy.parts = [part(100, "8"), part(150, "9")])),
     "run-archive-index/sizes-differ": change((copy) => (copy.parts[2].raw_size = 49)),
+    "run-archive-index/records-kept-and-not": change((copy) => (copy.run_records_kept = false)),
     "run-archive-index/first-with-previous": mutated(first, (copy) => (copy.previous_index_hash = "b".repeat(64))),
     "run-archive-index/later-without-previous": change((copy) => delete copy.previous_index_hash),
   };
