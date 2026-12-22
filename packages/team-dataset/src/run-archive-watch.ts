@@ -121,6 +121,16 @@ function isNews(now: Watched, last: RunWatchRecord): boolean {
   return seconds >= used_seconds + WATCH_SECONDS || text({ ...rest, ...(stop === undefined ? {} : { stop }) }) !== text(known);
 }
 
+/** Whether the watchdog's files beside a run say just what a stored record says: the hours, the stop, everything judged. */
+export function watchAgrees(run: ArchivedRun, record: RunWatchRecord): boolean {
+  try {
+    const now = currentWatch(run);
+    return now !== null && now.used_seconds === record.used_seconds && !isNews({ ...now, stops_accepted: acceptedStops(run).length }, record);
+  } catch {
+    return false; // not a state at all, as a pull with --read-only leaves
+  }
+}
+
 /** The watch records of one run in the bucket: read once as a whole set, then only added to. */
 export class WatchLog {
   readonly #store: ObjectStore;

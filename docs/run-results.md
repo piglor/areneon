@@ -106,14 +106,26 @@ one, and nothing there is ever replaced.
 
 ## Deleting the results from the bucket
 
-Only after a pull, from the pulled directory, with the owner's own credential (never on the rented machine):
+**First end the machine** (or at least its push): what it stores after the pull is not at home. Then, from the pulled
+directory, with the owner's own credential, never on the rented machine:
 
 ```bash
 node packages/team-dataset/scripts/run-archive-delete.ts --run-dir runs/my-run --bucket <results bucket>
 ```
 
-This is a dry run: it checks everything and says how many objects would go. Add `--delete` to delete them. It refuses
-when there is no receipt, when the pull was of a part of the run only (`--to-generation`), when the bucket holds an object the receipt does not name (pull again, into a new
-directory), or when the local copy has lost or changed a file since the pull, so delete from the bucket before
-pruning the local copy. Objects a bucket lock still protects are counted as `kept`; run it again once the lock has
-ended. An interrupted delete can be run again.
+This is a dry run. It checks everything and prints how many parts, indexes, stops and watch records would go, of which
+generations, and everything that stands against it (`refusals`, exit code 1). Add `--delete` to delete.
+
+The bucket may hold the last copy, so a delete is refused unless all of it is at home:
+
+| Refusal | Meaning |
+| --- | --- |
+| `receipt_missing`, `listing_changed`, `index_changed` | The bucket is not what this pull saw. Pull again, into a new directory |
+| `copy_partial`, `copy_read_only` | The pull was made with `--to-generation` or `--read-only`. Pull again without it |
+| `copy_changed` | A file of a generation was lost or changed since the pull. Delete from the bucket before pruning the local copy |
+| `records_changed` | The event log or a native record is not what the archive holds. Older versions of the records are in `<run-dir>.pull/records/` |
+| `watch_changed` | The hours used or the stop in `<run-dir>.watch/` are not the newest ones in the bucket. Delete before accepting a stop or going on with the run |
+| `parts_gone` | The bucket holds no parts, and no delete from this directory took them |
+
+Objects a bucket lock still protects are counted as `kept`; run it again once the lock has ended. An interrupted delete
+is run again as it is; `<run-dir>.pull/deleting.json` lets it go on.
