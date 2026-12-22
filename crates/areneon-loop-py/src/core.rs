@@ -4,7 +4,7 @@
 //! Nothing here decides mechanics or legality (the engine does) and nothing returns engine state, a channel, the
 //! opponent's team or a hidden verdict: the host's own rules (`areneon_loop::host`) carry over unchanged.
 
-use std::fmt;
+use std::fmt::{self, Write as _};
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -41,6 +41,7 @@ use areneon_observe::player_view::Regime;
 use areneon_observe_core::encoder::Config as EncoderConfig;
 use ninjask::Dex;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 /// The Ninjask engine port with its construction result kept: [`Host::new`] builds the engines with an infallible
 /// closure, so a failure is held here and every call answers it as the attempt's engine error.
@@ -408,12 +409,23 @@ const CONFIG_KEYS: [&str; 9] = [
 ];
 
 /// The members of the encoder configuration's `sheet`: the files, relative to the engine-data root, that the `opponent_sheet`
-/// option's blocks are built from, and the hash the blocks name as their source.
-const SHEET_KEYS: [&str; 5] = [
+/// option's blocks are built from, the hash the blocks name as their source, and the SHA-256 of every file read.
+const SHEET_KEYS: [&str; 6] = [
     "prior",
     "vocabulary",
     "belief_config",
     "features_hash",
+    "routing_ledger",
+    "sha256",
+];
+
+/// The files `sheet.sha256` names, each by the SHA-256 of its bytes: the paths above, and the shown-species table read beside
+/// the vocabulary, which has no path of its own.
+const SHEET_FILES: [&str; 5] = [
+    "prior",
+    "vocabulary",
+    "shown_species",
+    "belief_config",
     "routing_ledger",
 ];
 
@@ -467,43 +479,67 @@ fn shape<E>(_: E) -> SetupError {
     refuse("a sheet belief file is not of its record's shape")
 }
 
-fn read_json(path: &Path) -> Result<Value, SetupError> {
-    let text =
-        std::fs::read_to_string(path).map_err(|_| refuse("a sheet belief file cannot be read"))?;
-    serde_json::from_str(&text).map_err(|_| refuse("a sheet belief file is not JSON"))
+/// The text of a file whose bytes have the SHA-256 the configuration names for it.
+fn read_pinned(path: &Path, sha256: &str) -> Result<String, SetupError> {
+    let bytes = std::fs::read(path).map_err(|_| refuse("a sheet belief file cannot be read"))?;
+    let found = Sha256::digest(&bytes)
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        });
+    if found != sha256 {
+        return Err(refuse(
+            "a sheet belief file is not the one the configuration names",
+        ));
+    }
+    String::from_utf8(bytes).map_err(|_| refuse("a sheet belief file is not text"))
 }
 
 /// The sheet belief of an encoder configuration's `sheet` member: the belief's setup, the engine probe over the format export
-/// at `dex_path` and the routing ledger, all from files under the engine-data root.
+/// at `dex_path` and the routing ledger, all from files under the engine-data root, each held to the hash the member names.
 fn sheet_serving(root: &Path, sheet: &Value, dex_path: &str) -> Result<SheetServing, SetupError> {
-    let Some(map) = sheet.as_object() else {
-        return Err(refuse("config sheet is an object"));
+    let holds = |value: &Value, keys: &[&str]| {
+        value
+            .as_object()
+            .map(|map| map.len() == keys.len() && keys.iter().all(|key| map.contains_key(*key)))
     };
-    if map.len() != SHEET_KEYS.len() || SHEET_KEYS.iter().any(|key| !map.contains_key(*key)) {
-        return Err(refuse("config sheet holds exactly its known keys"));
+    match holds(sheet, &SHEET_KEYS) {
+        None => return Err(refuse("config sheet is an object")),
+        Some(false) => return Err(refuse("config sheet holds exactly its known keys")),
+        Some(true) => {}
     }
-    let text = |key: &str| {
-        sheet
-            .get(key)
+    let hashes = &sheet["sha256"];
+    if holds(hashes, &SHEET_FILES) != Some(true) {
+        return Err(refuse("config sheet sha256 names exactly the files read"));
+    }
+    let member = |of: &'_ Value, key: &str| {
+        of.get(key)
             .and_then(Value::as_str)
+            .map(str::to_owned)
             .ok_or_else(|| refuse("config sheet members are strings"))
     };
-    let file = |key: &str| read_json(&root.join(text(key)?));
+    let text = |key: &str| read_pinned(&root.join(member(sheet, key)?), &member(hashes, key)?);
+    let json = |text: String| {
+        serde_json::from_str::<Value>(&text).map_err(|_| refuse("a sheet belief file is not JSON"))
+    };
+    let file = |key: &str| json(text(key)?);
     // The shown-species table of the vocabulary's format sits beside the vocabulary (`shown-species.json`).
-    let shown = read_json(
+    let shown = json(read_pinned(
         &root
-            .join(text("vocabulary")?)
+            .join(member(sheet, "vocabulary")?)
             .with_file_name("shown-species.json"),
-    )?;
+        &member(hashes, "shown_species")?,
+    )?)?;
     let vocabulary = BeliefVocabulary::read(&file("vocabulary")?, &shown).map_err(shape)?;
     let setup = BeliefSetup {
         prior: UsagePrior::read(&file("prior")?).map_err(shape)?,
         vocabulary: vocabulary.clone(),
         config: BeliefConfig::read(&file("belief_config")?).map_err(shape)?,
-        features_hash: text("features_hash")?.to_owned(),
+        features_hash: member(sheet, "features_hash")?,
         k: SHEET_K,
     };
-    let ledger = RoutingLedger::read_file(&root.join(text("routing_ledger")?))
+    let ledger = RoutingLedger::read(&text("routing_ledger")?)
         .map_err(|e| SetupError::Encoder(e.to_string()))?;
     let export = std::fs::read_to_string(dex_path)
         .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
@@ -1356,9 +1392,12 @@ mod tests {
         let option = format!(
             r#""options":{{"opponent_sheet":{{"feature_set":"opponent-sheet/1","feature_set_hash":"{hash}"}}}}"#
         );
+        let hashes = SHEET_FILES
+            .map(|key| format!(r#""{key}":"{hash}""#))
+            .join(",");
         let sheet = |extra: &str| {
             format!(
-                r#""sheet":{{"prior":"p","vocabulary":"v","belief_config":"c","features_hash":"{hash}","routing_ledger":"l"{extra}}}"#
+                r#""sheet":{{"prior":"p","vocabulary":"v","belief_config":"c","features_hash":"{hash}","routing_ledger":"l","sha256":{{{hashes}}}{extra}}}"#
             )
         };
         let with = |parts: &[&str]| CONFIG.replace('}', &format!(",{}}}", parts.join(",")));
@@ -1402,6 +1441,22 @@ mod tests {
         assert_eq!(
             on(&with(&[&option, &numbers]), Some("d")),
             "config sheet members are strings"
+        );
+        // a file the configuration gives no hash for, the shown-species table among them
+        let unnamed = sheet("").replace(&format!(r#""shown_species":"{hash}","#), "");
+        assert_eq!(
+            on(&with(&[&option, &unnamed]), Some("d")),
+            "config sheet sha256 names exactly the files read"
+        );
+        // a file whose bytes are not the ones named
+        assert_eq!(
+            read_pinned(&Path::new(&root()).join("Cargo.toml"), &hash)
+                .unwrap_err()
+                .to_string(),
+            SetupError::Encoder(
+                "a sheet belief file is not the one the configuration names".to_owned()
+            )
+            .to_string()
         );
     }
 
