@@ -130,7 +130,12 @@ GPU), and `out_of_memory` means that case does not fit; both are results.
 ```bash
 python -m scripts.learner_production_benchmark --matrix quick --out matrix.json
 python -m scripts.learner_production_benchmark --matrix standard --budget-seconds 3600 --out matrix.json
+python -m scripts.learner_production_benchmark --matrix production --out matrix.json
 ```
+
+`production` measures the M-D network under the training settings of `config/training/colab-speed-test.json` (two fresh
+networks, no anchor, no teacher examples). The other profiles use the older M-C lineage's settings, and every result names
+its `recipe` (`md` or `lineage`): never compare figures of the two.
 
 `--matrix-loaders` and `--matrix-placement` set the worker counts and the data placement; the other options of the
 benchmark (`--decisions`, `--iterations`, `--warmup`, `--profile-runs`, `--probe`) apply.
