@@ -2,7 +2,7 @@
 // generation code with the pinned Showdown standing in for the native engine. The blocks the writers recompute from the written Episodes are
 // the ones the seats played with: the tensor audit is held to them, the stream carries them and the batch-1 re-score is asked with them.
 import { createHash } from "node:crypto";
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { newStanding } from "@areneon/native-engine-bridge";
@@ -22,6 +22,7 @@ import { datasetTeamPool } from "../src/loop-pool.ts";
 import { type NativeAuditInput, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
 import { rescoreAttempt, type RescoreInput, type RescoreWorker } from "../src/native-rescore.ts";
+import { SheetPool } from "../src/sheet-pool.ts";
 import { engine } from "./support.ts";
 
 const POLICY = `policy:${"c".repeat(64)}`;
@@ -105,7 +106,7 @@ function backendOf(client: ReturnType<typeof worker>, tamper: Tamper | undefined
   };
 }
 
-async function play(name: string, tamper?: Tamper, mode: Pick<NativeAuditInput, "mode" | "stride"> = { mode: "full" }) {
+async function play(name: string, tamper?: Tamper, mode: Pick<NativeAuditInput, "mode" | "stride" | "floor"> = { mode: "full" }, sheets?: SheetPool) {
   const client = worker();
   const rescored: PolicyQueryInput[] = [];
   const batch1 = (): RescoreWorker => ({
@@ -128,7 +129,8 @@ async function play(name: string, tamper?: Tamper, mode: Pick<NativeAuditInput, 
     backend: backendOf(client, tamper),
     forms: { forms: [] } as never,
     classes,
-    writers: 2,
+    writers: sheets?.size ?? 2,
+    ...(sheets === undefined ? {} : { sheet_build: (task) => sheets.build(1, task) }),
     now: () => 1_800_000_000,
     // One game stays on Showdown, under the routed id: both paths of one generation.
     route: (plan, { mode }) => new Set(mode === "showdown" ? [] : plan.filter((e) => e.game !== 0).map((e) => e.game)),
@@ -150,6 +152,9 @@ describe("a native generation of a pair that reads the opponent sheet, half open
     expect(summary.native).toMatchObject({ native_games: 3, routed_games: 1, divergences: 0 });
     expect(summary.tensor_audit).toMatchObject({ mode: "full", mismatched: 0 });
     expect(summary.tensor_audit.checked).toBeGreaterThan(0);
+    // Every audited decision has a block and every block is built again; the game played on Showdown is not in the count.
+    expect(summary.sheet_blocks).toEqual({ decisions: summary.tensor_audit.checked, recomputed: summary.tensor_audit.checked, ms: expect.any(Number) });
+    expect(Number.isInteger(summary.sheet_blocks?.ms)).toBe(true);
     expect(first.ran.result.run_record.regimes).toEqual({ open: 2, closed: 2 });
   });
 
@@ -188,6 +193,27 @@ describe("a native generation of a pair that reads the opponent sheet, half open
     const second = await play("second");
     for (const name of ["stream.jsonl", "plan.json", "league-run.json", "generation.json", "training-set.json"]) expect(readFileSync(join(second.out, name), "utf8"), name).toBe(readFileSync(join(first.out, name), "utf8"));
     expect(readdirSync(join(second.out, "episodes")).sort()).toEqual(readdirSync(join(first.out, "episodes")).sort());
+  }, 1_200_000);
+
+  it.each([1, 4])("writes the same bytes with %i worker threads building the blocks, and holds them to the played ones", async (size) => {
+    const sheets = new SheetPool(size, { config });
+    try {
+      const built = await play(`workers-${size}`, undefined, undefined, sheets);
+      for (const name of ["stream.jsonl", "plan.json", "league-run.json", "generation.json", "training-set.json"]) expect(readFileSync(join(built.out, name), "utf8"), name).toBe(readFileSync(join(first.out, name), "utf8"));
+      expect(readdirSync(join(built.out, "episodes")).sort()).toEqual(readdirSync(join(first.out, "episodes")).sort());
+      expect(built.ran.summary.sheet_blocks).toEqual({ ...first.ran.summary.sheet_blocks, ms: expect.any(Number) });
+      expect(built.ran.summary.sheet_blocks?.ms).toBeGreaterThan(0);
+      if (size === 4) expect((await play("workers-tampered", "sheet", undefined, sheets)).ran.summary.attempts[0]).toMatchObject({ canary_failed: true });
+    } finally {
+      await sheets.close();
+    }
+  }, 1_200_000);
+
+  it("commits nothing when a worker thread fails", async () => {
+    const sheets = new SheetPool(2, { config }, "data:text/javascript,export const createSheetService = () => ({ answer() { process.exit(3); } });");
+    await expect(play("workers-ended", undefined, undefined, sheets)).rejects.toThrow("an opponent sheet worker ended");
+    expect(existsSync(join(dir, "workers-ended", "stream.jsonl"))).toBe(false);
+    await sheets.close();
   }, 1_200_000);
 
   it("re-scores an Episode with no spool file with the blocks recomputed from it, and refuses a spool file that holds none", async () => {
@@ -231,8 +257,8 @@ describe("a native generation of a pair that reads the opponent sheet, half open
     await expect(rescoreAttempt(input(spool))).rejects.toThrow("block a sampled decision was played with is missing");
   }, 600_000);
 
-  // The sampled audit reads the games at multiples of 2; the tampered game is 3, which it never compares.
-  const sampled = { mode: "sampled", stride: 2 } as const;
+  // The sampled audit reads the games at multiples of 2; the tampered game is 3, which it never compares: these cases leave its floor out.
+  const sampled = { mode: "sampled" as const, stride: 2, floor: () => 0 };
 
   it("holds every recomputed block to the played one in a game the sampled audit does not read", async () => {
     const clean = await play("sampled", undefined, sampled);
@@ -240,6 +266,21 @@ describe("a native generation of a pair that reads the opponent sheet, half open
     expect(readFileSync(join(clean.out, "stream.jsonl"), "utf8")).toBe(readFileSync(join(first.out, "stream.jsonl"), "utf8"));
     // The same game's tensor digest is not read there: this is what the block's own hash is for.
     expect((await play("sampled-digest", "digest", sampled)).ran.summary.native.native_games).toBe(3);
+  }, 1_200_000);
+
+  it("audits the games its floor adds over the blocks they were played with, open and closed", async () => {
+    // So few decisions fall under the floor, so every game the sample left out is audited as well.
+    const whole = await play("floor", undefined, { mode: "sampled", stride: 2 });
+    expect(whole.ran.summary.attempts).toHaveLength(1);
+    expect(whole.ran.summary.native.native_games).toBe(3);
+    const { audit_floor: floor, tensor_audit: audited } = whole.ran.summary;
+    expect(audited).toMatchObject({ checked: floor?.eligible, mismatched: 0 });
+    expect(floor?.sampled).toBeLessThan(floor?.required as number);
+    // The floor builds the added seats' blocks once more: that is time, not further blocks.
+    expect(whole.ran.summary.sheet_blocks).toEqual({ decisions: floor?.eligible, recomputed: floor?.eligible, ms: expect.any(Number) });
+    expect(Number.isInteger(whole.ran.summary.sheet_blocks?.ms)).toBe(true);
+    // And there the wrong digest in game 3 is found.
+    expect((await play("floor-digest", "digest", { mode: "sampled", stride: 2 })).ran.summary.attempts[0]).toMatchObject({ canary_failed: true });
   }, 1_200_000);
 
   it.each([["one decision's digest covers another block, full audit", "digest", undefined], ["one block is not the played one, sampled audit", "sheet", sampled], ["one decision names no block, sampled audit", "no-hash", sampled]] as const)(

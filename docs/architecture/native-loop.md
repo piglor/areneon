@@ -171,6 +171,13 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   cannot be served (a probe that cannot model the own side, or a sheet the builder does not serve) is `EncodeError::Sheet`, which fails the
   attempt: the row is never encoded over a block that shows less, and no single game falls back on its own.
 - **Damage feature rows.** An encoder with the `candidate_features` option needs the configuration's `features` member (`features_config.rs`): the probe ledger, the form table and the mechanics config, each with the SHA-256 of its bytes; the pins; the closed format's export; and the pinned probe's and the validator's services. `packages/team-dataset/scripts/native-features-config.ts` writes it and the service takes it as `--features-config FILE`. A process builds the serving once per configuration, so its services and what they answered last for the run. A request the builder refuses is the seat's forfeit, as in TypeScript. Rows that can't be built (a service, a table or the reader failed) end that game alone: the worker names it in a `skipped` line with the cause `feature_rows` and the rule, and the generation plays it on Showdown.
+- **What recomputing the sheet blocks costs.** The native summary and the run metrics say it, outside every hash: `sheet_blocks`, for
+  the committed attempt only, holds `decisions` (the pair's native decisions played with a block), `recomputed` (blocks built again) and
+  `ms` (milliseconds spent building them again, without the hash comparison, summed over the threads that build them).
+- **Where they are built.** The writers hand each Episode's channel, team and regime to a pool of worker threads (`sheet-pool.ts`, one
+  thread for each writer; `sheet-service.ts` is what a thread runs) and wait for its blocks, so the thread that plays goes on. The blocks
+  are a pure function of the Episode, so the number of threads changes no byte. A thread that fails or ends fails the generation, and
+  nothing of the attempt is committed. A session keeps its threads for the next generation; they end with their process.
 - **The binding builds it (MC-2, #1538).** `encoder=(root, config_json, team_sets_json, candidate_budget)` on `Host`:
   `root` holds the committed engine data, `config_json` is the `EncoderConfig` (`volatile_buckets`, `condition_buckets`,
   `max_moves`, `max_team`, `max_picks`, `stat_scale`, `turn_scale`, optionally `options` as `read_options`; no other key),
@@ -447,7 +454,7 @@ On the wave path it is always on; the other native paths record no digest (`tens
 - **Comparison and fail closed.** The comparison is `auditNativeTensors` (unchanged): each audited decision's recorded digest against the recomputed one. A mismatch is a
   `NativeAuditError`: the attempt's files are removed, nothing of it reaches a stream, and the generation takes the existing canary path (backend mode `showdown`, replayed on
   Showdown). A failure of the port itself (process exit, a line that is not JSON, a refused query (the child's own text is not repeated), a request the service answers with another id) is an `AuditPortError`:
-  the writer discards the attempt's files and the error ends the generation (nothing is committed, no fallback); the summary's `tensor_audit` is `{mode, checked, mismatched, ms}`, `mismatched` 0 for a committed attempt.
+  the writer discards the attempt's files and the error ends the generation (nothing is committed, no fallback); the summary's `tensor_audit` is `{mode, checked, mismatched, ms}`, `mismatched` 0 for a committed attempt. The run metrics carry it when the audit was on, with `checked` 0 when every game went to Showdown.
 - **A full audit that checks nothing fails closed.** If native games were played in `full` mode and no decision was compared (no seat accepted, no decision recorded),
   `NativeAuditEmptyError` ends the generation and the attempt's files are removed. `auditNativeTensors` also refuses a record holding a decision the Episode has no observation
   for (it would never be compared). Every Policy seat of the wave records a digest (`wave.rs`, `encode.rs`); scripted seats record none and are not audited.
@@ -456,6 +463,13 @@ On the wave path it is always on; the other native paths record no digest (`tens
   plan index is a multiple of the stride; the plan, and so the sample, is a function of the run's seed, so the same decisions are audited on every run of the plan). `off` is refused.
   **Owner decision for the M-C window:** ADR-032 says full in the first clean generations and sampled after (the run-metrics contract says the same), but no config field or
   ADR rule names the stride or the generation at which to switch. The default is full; a sampled steady state needs the owner to choose the stride.
+- **Schedule of a training run.** `loop run --native-workers` sets the mode of each generation itself (`audit` in the standing file, which wins over
+  `ARENEON_NATIVE_AUDIT`): full until five clean generations have been audited in full, then every 13th game. The count starts again when the inference environment, the worker
+  program or the checkout's code and data change (every file under `config`, `fixtures`, `ml/areneon_ml`, `packages` and `rules`, tests left out), and the first generation of every process is audited in full. It is read from the
+  committed generations, so a resume goes on with it (`ml/areneon_ml/loop/audit_schedule.py`).
+- **Floor of a sample.** A sampled audit compares at least 5% of the auditable decisions and at least 1,024 (all of them when there are fewer). What the
+  sampled games lack is audited from further games, in plan order, before the attempt can commit (`native-audit-floor.ts`); the summary's `audit_floor`
+  gives the auditable decisions, the floor and what the sample itself held.
 - **Limits.** The audit query carries no candidate feature rows, so an encoder config with `candidate_features` makes the service refuse (the audit fails closed): the wave path does not
   record rows yet (L3c, probe service). The candidates the service encodes are the TypeScript enumeration's; a difference from the Rust enumeration is a mismatch, found
   by this audit (and held by `tests/rows_gate.rs` on the Rust side).

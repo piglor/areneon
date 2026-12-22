@@ -9,6 +9,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isShowteam, PLACEHOLDER, SheetTracker } from "./sheet-layer.ts";
+import { COSMETIC_FORMS_ROOT, CosmeticFormsError, cosmeticForms } from "./cosmetic-forms.ts";
 import { SHOWN_SPECIES_ROOT, ShownSpeciesError, shownSpecies } from "./shown-species.ts";
 
 /** One Pokemon as the reader shows it (the reducer's snake_case shape). */
@@ -205,12 +206,39 @@ export function applyShownSpecies(dex: PublicDex | undefined, table: Readonly<Re
   return { ...dex, shown_species: table };
 }
 
+/** The active regulation's cosmetic-forms table (form id -> base species id), or null when none is committed. */
+export function activeCosmeticForms(root: string = COSMETIC_FORMS_ROOT, formatId: string | null = activeFormatId(), commit?: string): Readonly<Record<string, string>> | null {
+  if (formatId === null) return null;
+  try {
+    return cosmeticForms(formatId, root, commit);
+  } catch (error) {
+    if (error instanceof CosmeticFormsError) return null;
+    throw error;
+  }
+}
+
+/**
+ * `dex` with each cosmetic forme added to its species table as a row of its base species (`{ base }`: the interpreter and the sheet
+ * layer read the species table by id, only for the id a line names, so no other id's answer moves). A species the dex already holds
+ * keeps its own row, and a dex with no table gets one that lists the formes only.
+ */
+export function applyCosmeticForms(dex: PublicDex | undefined, table: Readonly<Record<string, string>> | null): PublicDex | undefined {
+  if (table === null) return dex;
+  const forms = Object.entries(table);
+  if (forms.length === 0) return dex;
+  const species: NonNullable<PublicDex["species"]> = {};
+  for (const [id, base] of forms) species[id] = { base, types: [] };
+  return { ...dex, species: { ...species, ...dex?.species } };
+}
+
 let committed: VolatileCopyDex | null | undefined;
 let committedShown: Readonly<Record<string, string>> | null | undefined;
+let committedForms: Readonly<Record<string, string>> | null | undefined;
 const withCopy = (dex?: PublicDex): PublicDex | undefined => {
   committed ??= onlyVolatileCopy();
   committedShown ??= activeShownSpecies();
-  return applyShownSpecies(applyVolatileCopy(dex, committed), committedShown);
+  committedForms ??= activeCosmeticForms();
+  return applyCosmeticForms(applyShownSpecies(applyVolatileCopy(dex, committed), committedShown), committedForms);
 };
 
 function withDex<T extends { dex?: PublicDex }>(options: T): T {
@@ -271,6 +299,7 @@ export function readerSha256(): string {
 
 export * from "./world-facts.ts";
 export { parseSheet, SheetError } from "./sheet.ts";
+export { COSMETIC_FORMS_FILE, COSMETIC_FORMS_ROOT, type CosmeticForms, CosmeticFormsError, cosmeticForms, cosmeticFormsPath, cosmeticFormsRecord, readCosmeticForms } from "./cosmetic-forms.ts";
 export { readShownSpecies, SHOWN_SPECIES_FILE, SHOWN_SPECIES_ROOT, type ShownSpecies, ShownSpeciesError, shownSpecies, shownSpeciesPath } from "./shown-species.ts";
 
 /** The world-facts module's file path: its own file, so the reader's hash and the replay pages do not move with it. */

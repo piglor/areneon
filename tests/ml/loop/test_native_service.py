@@ -4,6 +4,8 @@ window's launcher starts them, with the inference service checked before anythin
 from __future__ import annotations
 
 import json
+import os
+import re
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -18,9 +20,11 @@ from areneon_ml.loop.native_service import (
     ServiceCommandError,
     native_environment,
     native_flags,
+    profiled_flags,
     service_command,
 )
 from areneon_ml.loop.play import NodePlayer, PlayRequest
+from areneon_ml.native_play.service import parse_args
 
 FIXTURE = Path(__file__).parents[3] / "fixtures" / "native-loop" / "session-command.json"
 EXPECTED: dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -57,12 +61,20 @@ def test_the_loop_starts_the_session_the_window_measures(monkeypatch: pytest.Mon
     node, script, *arguments = player()._session_command(request)
     assert (node, script) == ("node", f"/repo/{EXPECTED['play_script']}")
     assert arguments == EXPECTED["arguments"]
-    found = player()._environment(asked) or {}
-    shown = {
-        name: json.loads(found[name]) if isinstance(value, list) else found[name]
-        for name, value in EXPECTED["environment"].items()
+    # Every variable the loop adds or changes, so one that only this side sets is found.
+    before = {SERVICE_COMMAND: json.dumps(RUN["service_command"], indent=1), "PATH": "/bin"}
+    found = native_environment(asked, FILES, before) or {}
+    changed = {name: value for name, value in found.items() if before.get(name) != value}
+    shown: dict[str, Any] = {
+        name: json.loads(value) if value.startswith("[") else value
+        for name, value in changed.items()
     }
+    assert shown[AUDIT_COMMAND][0] == RUN["worker_python"]
+    shown[AUDIT_COMMAND][0] = "<audit-python>"
     assert shown == EXPECTED["environment"]
+    assert before.keys() <= found.keys()
+    assert not EXPECTED["differs"].keys() & found.keys()
+    assert player()._environment(asked) == native_environment(asked, FILES, os.environ)
 
 
 def test_a_run_without_the_service_keeps_its_command_line_and_environment() -> None:
@@ -108,6 +120,41 @@ def test_a_service_command_that_cannot_serve_a_run_is_refused(value: str | None,
 
 def test_a_good_service_command_is_read_as_it_is() -> None:
     assert service_command({SERVICE_COMMAND: json.dumps(GOOD)}) == GOOD
+
+
+def test_the_profiles_slots_are_added_once_and_never_contradicted() -> None:
+    bare = GOOD[:3]
+    env = {SERVICE_COMMAND: json.dumps(bare)}
+    assert service_command(env, 512) == GOOD
+    for given in (["--slots", "512"], ["--slots=512"]):
+        named = {SERVICE_COMMAND: json.dumps([*bare, *given])}
+        assert service_command(named, 512) == [*bare, *given]
+        with pytest.raises(ServiceCommandError, match="512 and the native profile 64"):
+            service_command(named, 64)
+    with pytest.raises(ServiceCommandError, match="gives --slots"):
+        service_command({SERVICE_COMMAND: json.dumps([*bare, "--slots"])}, 512)
+    found = native_environment(native(workers=3, slots=512), FILES, env) or {}
+    assert json.loads(found[SERVICE_COMMAND]) == GOOD
+
+
+COMMANDS = json.loads((FIXTURE.parent / "profiled-command-cases.json").read_text())["cases"]
+
+
+@pytest.mark.parametrize("case", COMMANDS, ids=lambda case: case["case"])
+def test_beside_a_profile_the_command_gives_files_only(case: dict[str, Any]) -> None:
+    if case["rule"] == "":
+        assert profiled_flags(case["command"])["--slots"] == "512"
+        return
+    with pytest.raises(ServiceCommandError, match=re.escape(case["rule"])):
+        profiled_flags(case["command"])
+
+
+def test_the_service_reads_no_shortened_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    needed = ["--run-id", "a", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    assert parse_args([*needed, "--slots", "512"]).slots == 512
+    with pytest.raises(SystemExit):
+        parse_args([*needed, "--slot", "64"])
+    assert "--slot" in capsys.readouterr().err
 
 
 def test_the_run_command_uses_the_script_the_window_uses() -> None:
