@@ -622,7 +622,7 @@ jobs:
           pnpm exec vitest run packages/team-dataset/test/native-wave-ring-real.test.ts packages/team-dataset/test/native-wave-run-ring-real.test.ts packages/team-dataset/test/native-wave-open-sheets-real.test.ts --coverage.enabled=false
       - name: a tiny native-wave generation end to end on the real engine (launcher, wave host, tensor audit, shadow replay; MC-12)
         # `native-wave-arm.ts` over the real wave host and the audit's digest service with a seeded untrained pair on the CPU: a handful of games.
-        # The root ledger is the Release asset the committed routing form names (checked against its admission hash): the provisional, scripted-only ledger of the live fork, so the run is an experiment arm. The suite plays a closed-format run and a sheet_regimes run (open-sheet games on the service with a Rust worker). No skip (ARENEON_REQUIRE_NINJASK=1).
+        # The root ledger is the Release asset the committed routing form names (checked against its admission hash): the provisional, scripted-only ledger of the live fork, so the run is an experiment arm. The suite plays a closed-format run and two sheet_regimes runs (open-sheet games on the service with a Rust worker), one of whose encoder reads the opponent sheet. No skip (ARENEON_REQUIRE_NINJASK=1).
         env:
           ARENEON_REQUIRE_NINJASK: "1"
         run: |
