@@ -161,7 +161,7 @@ pub fn solve_columns(
             }
         }
         total *= factor[mask];
-        if mask & (mask - 1) == 0 {
+        if mask.is_power_of_two() {
             total += &none[lowest(mask)];
         }
         group.push(total);

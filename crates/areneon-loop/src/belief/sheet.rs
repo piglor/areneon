@@ -183,7 +183,7 @@ fn move_field(marginals: &[(&str, &Ratio)], k: usize, revealed: &[String]) -> Va
         .collect();
     let revealed = revealed.iter().map(String::as_str);
     let mut seen: Vec<&str> = revealed.filter(|m| placed.contains(m)).collect();
-    seen.sort();
+    seen.sort_unstable();
     seen.dedup();
     let known = seen.len().min(4);
     json!({
@@ -275,12 +275,12 @@ fn slot_block(slot: &SlotView<'_>, mon: &OpponentMon, k: SheetK) -> Value {
     })
 }
 
-fn block_of<S>(
-    outcome: &Outcome<S>,
+fn block_of<'v, S>(
+    outcome: &'v Outcome<S>,
     mons: &[OpponentMon],
     hash: &str,
     k: SheetK,
-    view: impl Fn(&S) -> SlotView<'_>,
+    view: impl Fn(&'v S) -> SlotView<'v>,
 ) -> Value {
     match outcome {
         Outcome::Mixture(_) => refused_block(mons, "disguise_unsettled", hash),

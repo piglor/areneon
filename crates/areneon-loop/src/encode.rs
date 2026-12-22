@@ -59,6 +59,7 @@ use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
 use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
+use crate::belief::recent::MemoCounts;
 use crate::belief::sheet::{BeliefSetup, SheetBelief, refusal_of, refused_block};
 use crate::belief::slot::{BeliefError, SheetEntry, SlotEvidence};
 use crate::belief::solve::{BeliefSolver, OpponentMon, Outcome, SlotShares, Trapping};
@@ -595,6 +596,13 @@ impl RowEncoder {
     #[must_use]
     pub const fn serves_sheets(&self) -> bool {
         self.sheets.is_some()
+    }
+
+    /// How often the blocks' belief asked for a Pokemon's evidence work and made it, `None` without blocks (a diagnostic, in no
+    /// record).
+    #[must_use]
+    pub fn sheet_memo(&self) -> Option<MemoCounts> {
+        self.sheets.as_ref().map(|s| s.belief.solver.memo())
     }
 
     /// Per-game routing: `Ok(None)` when every block of a game between the pool's teams `own` and `foe` is guaranteed servable

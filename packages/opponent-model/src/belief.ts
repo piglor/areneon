@@ -18,7 +18,7 @@ import { type SpeedCheck, type SpeedCounts, type SpeedEvent, type SpeedRules, ap
 import { type SlotEvidence, slotEvidence, trapEvidence } from "./evidence.ts";
 import { type Dist, type Floor, OTHER_SPREAD, abilityDist, itemDist, only, parseSpreadKey, spreadDist, uniformDist, weightOf } from "./fields.ts";
 import { moveModel } from "./moves.ts";
-import { Recent } from "./recent.ts";
+import { type MemoCounts, Recent } from "./recent.ts";
 import { type MakeRatio, type SlotJoint, type SlotPlan, cellsOf, fieldMarginal, slotPlan, solveJoint, unreduced } from "./slot-plan.ts";
 import { type TrapSlot, trapExclusions } from "./trapping.ts";
 import { type Ratio, ONE, ZERO, add, div, greater, isZero, lcm, mul, oncePer, ratio } from "./ratio.ts";
@@ -465,9 +465,11 @@ function mixSlot(i: number, list: readonly DisguiseAssignment[]): SlotMarginal {
   const slotsOf = list.map((a) => a.slots[i] as SlotBelief);
   const first = slotsOf[0] as SlotBelief;
   if (list.length === 1) {
-    // One assignment has probability 1: its own numbers.
-    const { formes, cells: _cells, ...own } = first;
-    return { ...own, formes: formes.map(({ id, mega, p }) => ({ id, mega, p })).sort((a, b) => compare(a.id, b.id)) };
+    // One assignment has probability 1: its own numbers. The slot lists its formes in the prior's order and the marginal in the order of
+    // the ids, and the first of equally likely formes is the mode: it is taken again.
+    const { formes: listed, cells: _cells, ...own } = first;
+    const formes = listed.map(({ id, mega, p }) => ({ id, mega, p })).sort((a, b) => compare(a.id, b.id));
+    return { ...own, mode: { ...own.mode, forme: mode(formes) }, formes };
   }
   const fold = <K extends string | null>(pick: (s: SlotBelief) => readonly Marginal<K>[]): Marginal<K>[] => {
     const out = new Map<K, Ratio>();
@@ -551,6 +553,8 @@ export interface BeliefSolver {
    * compares with zero and one, and sorts what it rounded); never for one that prints or hashes a fraction.
    */
   values(request: BeliefRequest): OpponentBelief;
+  /** How often a Pokemon's work was asked for and made (a diagnostic). */
+  memo(): MemoCounts;
 }
 
 /** A solver over records that do not change while it lives, keeping at most `limit` slots' works. */
@@ -571,7 +575,7 @@ export function createBeliefSolver({ prior, vocabulary, config }: Pick<BeliefInp
     moves: () => (moves ??= new Set(vocabulary.roster.flatMap((r) => r.moves))),
     kept: new Recent(limit),
   };
-  return { belief: (request) => believe(ctx, request, ratio), values: (request) => believe(ctx, request, unreduced) };
+  return { belief: (request) => believe(ctx, request, ratio), values: (request) => believe(ctx, request, unreduced), memo: () => ctx.kept.counts() };
 }
 
 /** The belief at one request (`BeliefSolver.belief`). */
@@ -706,9 +710,13 @@ function believe(ctx: Context, request: BeliefRequest, make: MakeRatio): Opponen
   }));
 
   const certain = assignments.reduce<number[]>((acc, a) => acc.filter((i) => a.required.includes(i)), assignments[0]?.required.slice() ?? []);
+  let slots: SlotMarginal[] | undefined;
   return {
     format: BELIEF_FORMAT,
-    slots: mons.map((_, i) => mixSlot(i, assignments)),
+    // Mixing the assignments is most of the work of an unsettled disguise, and its block is refused without them: mixed when read.
+    get slots() {
+      return (slots ??= mons.map((_, i) => mixSlot(i, assignments)));
+    },
     assignments,
     disguise: { hiding: hidingSlots, unsettled, positions: mixed ? shown : [], total },
     itemClause: { enforced: clause === 1 },

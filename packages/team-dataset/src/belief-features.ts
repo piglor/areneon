@@ -9,7 +9,7 @@
 // whether any line was flagged). The memo is bypassed whenever the trapping check observes something: it then depends on the
 // player's own side, which the key does not hold. Memoised and recomputed blocks are equal (a test).
 
-import { createBeliefSolver, EVIDENCE_NONE, moveInclusions, opponentSheet, refusedSheet, SHEET_K, sheetFeatureSetHash, sheetRefusalDetail, sheetRefusalOf, slotEvidence, uninformativeIdentityHash, uninformativeOpponent } from "@areneon/opponent-model";
+import { type MemoCounts, createBeliefSolver, EVIDENCE_NONE, moveInclusions, opponentSheet, refusedSheet, SHEET_K, sheetFeatureSetHash, sheetRefusalDetail, sheetRefusalOf, slotEvidence, uninformativeIdentityHash, uninformativeOpponent } from "@areneon/opponent-model";
 import type { BeliefFeaturesPort, BeliefThreatsPort, SheetKValues } from "@areneon/showdown-bridge";
 import { type SearchWorldsContext, type SearchWorldsFiles, SHEET_BELIEF_CONFIG_FILE, armParts, searchWorldsFiles } from "./search-worlds.ts";
 
@@ -63,7 +63,7 @@ function remember<V>(memo: Map<string, V>, key: string, value: V): V {
 }
 
 /** The port: belief over the committed prior, then the closed-regime block. */
-export function createBeliefFeatures(context: BeliefFeaturesContext, files: SearchWorldsFiles = searchWorldsFiles(context.vocabulary.format_id)): BeliefFeaturesPort & BeliefThreatsPort {
+export function createBeliefFeatures(context: BeliefFeaturesContext, files: SearchWorldsFiles = searchWorldsFiles(context.vocabulary.format_id)): BeliefFeaturesPort & BeliefThreatsPort & { memo(): MemoCounts } {
   const k = context.k ?? SHEET_K;
   const parts = armParts({ ...context, arm: context.arm ?? "generator-matched" }, files, undefined, SHEET_BELIEF_CONFIG_FILE);
   const { prior, view, beliefConfig, prior_hash, belief_config_hash } = parts;
@@ -74,6 +74,8 @@ export function createBeliefFeatures(context: BeliefFeaturesContext, files: Sear
   const memo = new Map<string, ReturnType<BeliefFeaturesPort["sheet"]>>();
   const inclusionMemo = new Map<string, ReturnType<BeliefThreatsPort["moveInclusions"]>>();
   return {
+    // How often a Pokemon's evidence work was asked for and made: a diagnostic, in no record.
+    memo: () => solver.memo(),
     identity_hash,
     features_hash,
     prior_hash,
