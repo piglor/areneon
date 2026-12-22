@@ -42,6 +42,7 @@ use areneon_observe::player_view::Regime;
 use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
 use areneon_observe::reducer_driver::{feed_line, make_reducer};
 use areneon_observe_core::encoder::sha256::first4;
+use areneon_observe_core::encoder::sheet::Sheet;
 use areneon_observe_core::encoder::{
     Candidate as EncCandidate, Chart, Config, Encoder, Input, Layout, MAX_ROWS, Out,
     Request as EncRequest, SLOTS,
@@ -61,12 +62,11 @@ use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
 use crate::belief::slot::{BeliefError, SheetEntry, SlotEvidence};
 use crate::belief::solve::{OpponentMon, Outcome, Trapping, belief};
+use crate::belief::trapping::TrapCandidate;
 use crate::belief::trapping::{OwnMon, ProbedCheck, TrapInput, TrapLevel, TrapMon, TrapProbe};
+use crate::routing::RoutingLedger;
 
 const REQUEST: &str = "|request|";
-/// Why a configuration with `opponent_sheet` is refused when the row encoder is built.
-const SHEET_NOT_SERVED: &str =
-    "encoder option opponent_sheet is refused for native-wave runs (ADR-032 section 7)";
 
 /// Why a seat's request could not become a row.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -102,6 +102,15 @@ pub enum EncodeError {
         want: usize,
         have: usize,
     },
+    /// The `opponent_sheet` block of a request could not be built or did not fit the option. A game of a native wave is only
+    /// started when [`RowEncoder::serves`] guarantees its blocks, so this is a loud failure of the attempt (never a silent
+    /// fallback to another block or to Showdown for the one game): the engine declined a scenario the routing ledger had
+    /// admitted, or the block is of another shape than the option names. Carries the rule that failed.
+    Sheet(String),
+    /// A game is not guaranteed servable: the routing ledger does not admit an engine entity of the game's blocks (carries
+    /// the entity's id) or the block's belief cannot name the opponent's formes. Raised only for a game that was not
+    /// screened out at its start.
+    Unrouted(String),
 }
 
 impl fmt::Display for EncodeError {
@@ -121,6 +130,8 @@ impl fmt::Display for EncodeError {
             Self::Capacity { what, want, have } => {
                 write!(f, "rows: {what}: {want} wanted, {have} held")
             }
+            Self::Sheet(why) => write!(f, "rows: opponent sheet: {why}"),
+            Self::Unrouted(why) => write!(f, "rows: opponent sheet: game is not servable: {why}"),
         }
     }
 }
@@ -388,6 +399,140 @@ pub struct RowEncoder {
     teams: Vec<Vec<Value>>,
     regime: Regime,
     candidate_budget: usize,
+    sheets: Option<SheetServing>,
+}
+
+/// What a run needs to give the encoder the `opponent_sheet` block: the belief's setup, the engine probe the own trapping check
+/// reads, and the routing ledger that decides, per game, whether every request of the game can be served natively.
+pub struct SheetServing {
+    setup: BeliefSetup,
+    probe: Box<dyn TrapProbe + Send + Sync>,
+    ledger: RoutingLedger,
+}
+
+impl SheetServing {
+    #[must_use]
+    pub fn new(
+        setup: BeliefSetup,
+        probe: Box<dyn TrapProbe + Send + Sync>,
+        ledger: RoutingLedger,
+    ) -> Self {
+        Self {
+            setup,
+            probe,
+            ledger,
+        }
+    }
+
+    /// The `source.hash` of the blocks of `regime`: the belief's feature set hash (closed), or the engine sheet's derived one
+    /// (open). The encoder option names the belief's feature set hash in both regimes; the observe encoder is given that hash
+    /// for the block once the block's own source has been checked against this one.
+    ///
+    /// # Errors
+    /// The belief's feature set hash is not a SHA-256 in lower-case hexadecimal.
+    pub fn source_hash(&self, regime: Regime) -> Result<String, EncodeError> {
+        match regime {
+            Regime::Closed => Ok(self.setup.features_hash.clone()),
+            Regime::Open => engine_sheet_hash_of(&self.setup.features_hash)
+                .map_err(|_| EncodeError::Sheet("the belief feature set hash is a SHA-256".into())),
+        }
+    }
+
+    /// The first engine entity of a game's blocks the routing ledger does not admit, or `None` when the native engine serves
+    /// them all. The game's blocks ask the engine about the own side (the seat's team, as the request shows it) and about every
+    /// forme the opponent's team can show: each of the opponent species' formes of the belief's vocabulary, its abilities, the
+    /// item it requires and the one move the scenario gives it ([`TrapCandidate::entities`]).
+    ///
+    /// # Errors
+    /// A species of the opponent's team the belief's prior or vocabulary does not know ([`EncodeError::Unrouted`]): the game
+    /// is not one the block can be guaranteed for.
+    pub fn first_unadmitted(
+        &self,
+        own: &[Value],
+        foe: &[Value],
+    ) -> Result<Option<String>, EncodeError> {
+        let mut wanted: BTreeSet<String> = BTreeSet::new();
+        for set in own {
+            wanted.extend(set_entities(set));
+        }
+        for set in foe {
+            wanted.extend(self.foe_entities(set)?);
+        }
+        Ok(self
+            .ledger
+            .first_unadmitted(wanted.iter().map(String::as_str)))
+    }
+
+    fn foe_entities(&self, set: &Value) -> Result<BTreeSet<String>, EncodeError> {
+        let unknown = || {
+            EncodeError::Unrouted(
+                "a species of the opponent's team is not in the belief's data".into(),
+            )
+        };
+        let species = species_id(set).ok_or_else(unknown)?;
+        let formes: Vec<&str> = match self.setup.prior.species_of(&species) {
+            Some(found) => found.formes.iter().map(|f| f.id.as_str()).collect(),
+            None => vec![species.as_str()],
+        };
+        let mut found = BTreeSet::new();
+        for id in formes {
+            let entry = self
+                .setup
+                .vocabulary
+                .roster
+                .iter()
+                .find(|r| r.id == id)
+                .ok_or_else(unknown)?;
+            for ability in &entry.abilities {
+                found.extend(
+                    TrapCandidate {
+                        species: entry.id.clone(),
+                        ability: ability.clone(),
+                        item: entry.required_item.clone(),
+                    }
+                    .entities(),
+                );
+            }
+            if entry.abilities.is_empty() {
+                found.insert(format!("species:{}", entry.id));
+            }
+            if let Some(first) = entry.moves.first() {
+                found.insert(format!("move:{}", crate::routing::to_id(first)));
+            }
+        }
+        Ok(found)
+    }
+}
+
+/// The id of a set's species (`toId` of its `species`, else its `name`).
+fn species_id(set: &Value) -> Option<String> {
+    let name = set
+        .get("species")
+        .or_else(|| set.get("name"))
+        .and_then(Value::as_str)?;
+    let id = crate::routing::to_id(name);
+    (!id.is_empty()).then_some(id)
+}
+
+/// The engine entities of one set as built: its species, ability, item and moves.
+fn set_entities(set: &Value) -> BTreeSet<String> {
+    let mut found = BTreeSet::new();
+    if let Some(id) = species_id(set) {
+        found.insert(format!("species:{id}"));
+    }
+    for (key, kind) in [("ability", "ability"), ("item", "item")] {
+        if let Some(name) = set.get(key).and_then(Value::as_str) {
+            let id = crate::routing::to_id(name);
+            if !id.is_empty() {
+                found.insert(format!("{kind}:{id}"));
+            }
+        }
+    }
+    let moves = set.get("moves").and_then(Value::as_array);
+    for name in moves.into_iter().flatten().filter_map(Value::as_str) {
+        found.insert(format!("move:{}", crate::routing::to_id(name)));
+    }
+    found
 }
 
 impl RowEncoder {
@@ -412,10 +557,6 @@ impl RowEncoder {
         if let Some(set) = &config.options.candidate_features {
             return Err(EncodeError::Features(set.id.name()));
         }
-        // The encoder reads an `opponent_sheet` block, but no seat of the native wave builds one yet.
-        if config.options.opponent_sheet.is_some() {
-            return Err(EncodeError::Options(SHEET_NOT_SERVED.to_owned()));
-        }
         let shared = statics(root, config)?;
         Ok(Self {
             encoder: shared.encoder,
@@ -423,7 +564,50 @@ impl RowEncoder {
             teams,
             regime,
             candidate_budget,
+            sheets: None,
         })
+    }
+
+    /// Serve the `opponent_sheet` option: each request's block is built from the belief (closed regime) or the engine's
+    /// sheet with the belief's share brought (open regime). An encoder whose option is on and that has no serving fails every
+    /// row with [`EncodeError::Sheet`].
+    ///
+    /// # Errors
+    /// The configuration has no `opponent_sheet` option, or the option names another hash than the blocks' source.
+    pub fn with_sheets(mut self, serving: SheetServing) -> Result<Self, EncodeError> {
+        let Some(named) = self.encoder.config().options.opponent_sheet else {
+            return Err(EncodeError::Options(
+                "a sheet belief needs the opponent_sheet encoder option".to_owned(),
+            ));
+        };
+        if named.as_slice() != serving.setup.features_hash.as_bytes() {
+            return Err(EncodeError::Options(
+                "the opponent_sheet hash is not the sheet belief's feature set hash".to_owned(),
+            ));
+        }
+        self.sheets = Some(serving);
+        Ok(self)
+    }
+
+    /// Whether this encoder builds a block for each request.
+    #[must_use]
+    pub const fn serves_sheets(&self) -> bool {
+        self.sheets.is_some()
+    }
+
+    /// Per-game routing: `Ok(None)` when every block of a game between the pool's teams `own` and `foe` is guaranteed servable
+    /// by the native engine (or the encoder builds no block), else the first engine entity the ledger does not admit. A game
+    /// that is not guaranteed must not start natively. See [`SheetServing::first_unadmitted`].
+    ///
+    /// # Errors
+    /// A team the pool lacks, or a species the belief does not know.
+    pub fn unadmitted(&self, own: usize, foe: usize) -> Result<Option<String>, EncodeError> {
+        // The teams first: an index the pool lacks is an error whether or not blocks are built.
+        let (own, foe) = (self.team(own)?, self.team(foe)?);
+        let Some(serving) = &self.sheets else {
+            return Ok(None);
+        };
+        serving.first_unadmitted(own, foe)
     }
 
     /// The widths of the tensors' columns.
@@ -984,6 +1168,17 @@ pub enum BlockError {
     Sheet(SheetBuildError),
 }
 
+impl fmt::Display for BlockError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::NotAtRequest => f.write_str("the channel does not end in a request"),
+            Self::Unserved(why) => write!(f, "not served: {why}"),
+            Self::Defect(_) => f.write_str("a defect of the run's belief data"),
+            Self::Sheet(_) => f.write_str("the engine's sheet is not one the builder serves"),
+        }
+    }
+}
+
 /// The source hash of an open-regime block whose share brought comes from the belief (`engineSheetHashOf`): the SHA-256 of the
 /// JCS of the belief's feature set hash, the feature set and the builders format.
 fn engine_sheet_hash_of(belief_features_hash: &str) -> Result<String, BlockError> {
@@ -1009,10 +1204,7 @@ fn engine_sheet_hash_of(belief_features_hash: &str) -> Result<String, BlockError
 
 /// The id of a forme name (`toId`): lower-case letters and digits only.
 fn id_of_name(name: &str) -> String {
-    name.chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
+    crate::routing::to_id(name)
 }
 
 impl SeatRows {
@@ -1509,6 +1701,33 @@ impl SeatRows {
             .ok_or(EncodeError::Request("the last request is a wait"))
     }
 
+    /// The `opponent_sheet` block of the request the channel ends in, when the encoder's option asks for one: `None` without
+    /// the option. With the option, a block that cannot be served is [`EncodeError::Sheet`]: a game of a native wave was
+    /// screened by [`RowEncoder::unadmitted`] at its start, so a residual refusal (the engine declined a scenario of the own
+    /// trapping check, the belief lists other slots than the sheet) fails the attempt loudly; it never turns into a block
+    /// that shows less, nor into a fallback for this one game.
+    fn sheet_block(&self, encoder: &RowEncoder) -> Result<Option<Value>, EncodeError> {
+        if encoder.encoder.config().options.opponent_sheet.is_none() {
+            return Ok(None);
+        }
+        let serving = encoder.sheets.as_ref().ok_or_else(|| {
+            EncodeError::Sheet("the encoder has the option and no sheet belief".into())
+        })?;
+        let probe: &dyn TrapProbe = serving.probe.as_ref();
+        let built = match encoder.regime {
+            Regime::Closed => self.belief_sheet(&serving.setup, Some(probe)),
+            Regime::Open => self.open_sheet(&serving.setup, Some(probe)),
+        };
+        let block = built.map_err(|e| EncodeError::Sheet(format!("{e}")))?;
+        let want = serving.source_hash(encoder.regime)?;
+        if block["source"]["hash"].as_str() != Some(want.as_str()) {
+            return Err(EncodeError::Sheet(
+                "the block's source hash is not the regime's".into(),
+            ));
+        }
+        Ok(Some(block))
+    }
+
     /// Encode the query the channel makes, with `candidates`, into `arena` at row `ordinal` and candidate `offset`.
     ///
     /// # Errors
@@ -1557,6 +1776,30 @@ impl SeatRows {
             moves: &move_slices,
             targets: &target_slices,
         };
+        let block = self.sheet_block(encoder)?;
+        let parsed = match &block {
+            Some(value) => Some(areneon_observe::sheet_block::parse(value).map_err(|_| {
+                EncodeError::Sheet("the block is not of the contract's closed shape".into())
+            })?),
+            None => None,
+        };
+        let block_slots = parsed
+            .as_ref()
+            .map(areneon_observe::sheet_block::Parsed::slots)
+            .unwrap_or_default();
+        // The block's source was checked against the regime's (`sheet_block`); the observe encoder compares it with the option's
+        // hash, which in the open regime is the belief's, not the block's derived one.
+        let named = encoder.encoder.config().options.opponent_sheet;
+        let named_text = named
+            .as_ref()
+            .and_then(|hash| std::str::from_utf8(hash).ok());
+        let sheet = parsed.as_ref().map(|found| {
+            let sheet = found.sheet(&block_slots);
+            Sheet {
+                hash: named_text.unwrap_or(sheet.hash),
+                ..sheet
+            }
+        });
         let (state, sides) = self.reducer.view();
         let input = Input {
             state,
@@ -1566,8 +1809,8 @@ impl SeatRows {
             candidates,
             features_sent: false,
             features: None,
-            sheet_sent: false,
-            sheet: None,
+            sheet_sent: sheet.is_some(),
+            sheet: sheet.as_ref(),
             value_only: false,
             history: self.reducer.history(),
         };
