@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadOpenSheetCorpus } from "../../showdown-bridge/src/open-sheet-corpus.ts";
 import { loadRandomCorpus, type RandomBattleFile } from "../../showdown-bridge/src/random-corpus.ts";
 import * as scenario from "../../showdown-bridge/src/mechanics-scenario.ts";
-import { readerSha256 } from "../../public-state/src/index.ts";
+import { interpretChannel, type PublicMon, type PublicState, readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { engine } from "./support.ts";
 
@@ -68,6 +68,58 @@ describe("a builder given another channel than the one it was reading", () => {
     expect(ask(changed)).toBe(text(fresh(), "closed", changed));
     expect(ask(changed)).not.toBe(whole);
     expect(() => ask({ ...late, lines: late.lines.slice(0, -1) })).toThrow("does not end in a request");
+  }, 300_000);
+});
+
+describe("one port shared by every committed game, open and closed in turn", () => {
+  it("gives every request of every game the block a port that has seen nothing gives it", () => {
+    const shared = fresh();
+    const [closed, open] = [loadRandomCorpus(), loadOpenSheetCorpus()];
+    let requests = 0;
+    for (let i = 0; i < Math.max(closed.length, open.length); i++) {
+      for (const [regime, battle] of [["closed", closed[i]], ["open", open[i]]] as const) {
+        if (battle === undefined) continue;
+        for (const player of ["p1", "p2"] as const) {
+          const builder = createSheetBuilder(shared, regime);
+          for (const input of inputs(battle, player)) {
+            // The reference reuses nothing: another port, and another builder for every request.
+            expect(jcs(sheetForChannel(builder, input) as unknown as Json), `${battle.id} ${player} line ${input.lines.length}`).toBe(text(fresh(), regime, input));
+            requests++;
+          }
+        }
+      }
+    }
+    expect(requests).toBeGreaterThan(1000);
+  }, 1_800_000);
+});
+
+describe("a kept block and a foe that left or entered the field", () => {
+  // The same evidence about every Pokemon, the same observation and the same answers; only which foes stand on the field differs. A foe that can trap and does
+  // not is excluded while it is in play, and nothing is learned of one on the bench: the two blocks differ, whichever is built first.
+  type Ask = Parameters<ReturnType<typeof fresh>["port"]["sheet"]>[0];
+  const battle = loadRandomCorpus()[0] as RandomBattleFile;
+  const [preview] = inputs(battle, "p1") as [Input];
+  const { opponent } = interpretChannel("p1", preview.lines).frames.at(-1)?.state as PublicState;
+  const holder = vocabulary.roster.find((entry) => entry.abilities.length > 1 && opponent.roster.some((mon) => mon.species === entry.id)) as (typeof vocabulary.roster)[number];
+  const ask = (change: Partial<PublicMon>): Ask => ({
+    flags: [],
+    opponent: { ...opponent, roster: opponent.roster.map((mon) => (mon.species === holder.id ? { ...mon, ...change } : mon)) },
+    trapping: { observed: [0], shows: ({ ability }) => [ability === holder.abilities[0] ? 2 : 0] },
+  });
+  const built = (input: Ask, port = fresh().port): string => JSON.stringify(port.sheet(input));
+
+  it.each<[string, Partial<PublicMon>, Partial<PublicMon>]>([
+    ["in play or back on the bench", { active_slot: "a", brought: true }, { active_slot: null, brought: true }],
+    ["living or fainted", { active_slot: "a" }, { active_slot: "a", fainted: true }],
+    ["with its own ability or one it received", { active_slot: "a" }, { active_slot: "a", ability_received: true }],
+    ["with its ability or with none", { active_slot: "a" }, { active_slot: "a", ability_suppressed: true }],
+  ])("%s: each order gives the blocks a fresh port gives", (_name, one, other) => {
+    const [a, b] = [ask(one), ask(other)];
+    expect(built(a)).not.toBe(built(b));
+    for (const order of [[a, b, a], [b, a, b]]) {
+      const { port } = fresh();
+      for (const input of order) expect(built(input, port)).toBe(built(input));
+    }
   }, 300_000);
 });
 
