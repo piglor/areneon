@@ -120,7 +120,7 @@ def test_the_machine_and_the_pins_are_checked_before_anything_is_installed_or_pl
         "st.smoke_config(",
         "st.checkpoint_step(full",
         "st.play_pairs(full",
-        "st.summarise(store",
+        "st.summarise(played, plan",
         "np.delete_weights(",
     ]
     positions = [text.index(call) for call in order]
