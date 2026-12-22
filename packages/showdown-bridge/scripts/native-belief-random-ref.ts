@@ -1,13 +1,13 @@
-// The reference of the belief over seeded random evidence, made with the belief as it was before it was made faster (the commit in
-// `BASE`): `belief` and `opponentSheet` of `@areneon/opponent-model` must keep giving these digests, and so must the native
+// The reference of the belief over seeded random evidence, first made with the belief as it was before it was made faster (the commit
+// in `BASE`): `belief` and `opponentSheet` of `@areneon/opponent-model` must keep giving these digests, and so must the native
 // belief (the loop crate, `tests/belief_random.rs`). To make the file again from the old code, check out `BASE`, copy this script
 // into it and run it there: it imports only what that commit has.
 //
 // A case starts from a team that could be real (formes, items under the Item Clause, abilities, moves), shows part of it the way
 // a battle does (moves, abilities and items revealed, items used up, knocked off or received, Mega Evolutions, Transform, fainted
-// and active Pokemon) and, one time in five, contradicts itself. Two groups, each named by its files so that a new regulation moves neither: a format with a generator-matched prior
-// (few kinds of item: most items weigh the same to every slot), and one with a usage prior (every item weighs
-// something else). Each case holds the evidence as `slotEvidence` gives it, what the trapping constraint reads of every foe, the
+// and active Pokemon) and, one time in five, contradicts itself. Two groups: the live format with the
+// prior its closed games read (few kinds of item: most items weigh the same to every slot), and the format of a usage prior (every
+// item weighs something else). A new live regulation is a new first group: make the file again then, with the belief of that day. Each case holds the evidence as `slotEvidence` gives it, what the trapping constraint reads of every foe, the
 // check's answers, and the SHA-256 of the whole belief (exact `num/den` texts) and of its block.
 //
 // Usage: node packages/showdown-bridge/scripts/native-belief-random-ref.ts [--check | --stats]
@@ -15,8 +15,8 @@
 // More states, to compare two versions of the belief: node .../native-belief-random-ref.ts --out FILE --draw N --times T
 //   writes T times as many cases, of another draw N, to FILE; run it in both checkouts and compare the files.
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { type PublicMon, type PublicSheetMon, type PublicSide, shownSpecies } from "@areneon/public-state";
@@ -30,6 +30,7 @@ import type { Ratio } from "../../opponent-model/src/ratio.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
 import type { TrapCandidate, TrapLevel } from "../../opponent-model/src/trapping.ts";
 import type { Marginal, SlotBelief } from "../../opponent-model/src/types.ts";
+import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 
 const BASE = "e91bceaf";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -42,10 +43,18 @@ const FEW = 8;
 const json = <T>(...path: string[]): T => JSON.parse(readFileSync(join(root, ...path), "utf8")) as T;
 const { values: args } = parseArgs({ options: { check: { type: "boolean" }, stats: { type: "boolean" }, out: { type: "string" }, draw: { type: "string" }, times: { type: "string" } } });
 const TIMES = Number(args.times ?? 1);
+const { format_id: LIVE } = json<{ format_id: string }>("config/regulation/active.json");
+/** The format a committed prior is of: the directory that holds it. */
+const formatOf = (file: string): string => {
+  const [format, ...more] = readdirSync(join(root, "config/opponent-model")).filter((dir) => existsSync(join(root, "config/opponent-model", dir, file)));
+  if (format === undefined || more.length > 0) throw new Error(`one format has the prior ${file}`);
+  return format;
+};
+const USAGE_PRIOR = "usage-prior.2026-09-1630.v2.27c735b6.json";
 const GROUPS = [
-  { format: "gen9championsvgc2026regmd", prior: "generator-matched.mixture-r-v1.a2eddd7d.json", cases: 380, seed: 0x5eed0001n },
-  { format: "gen9championsvgc2026regmc", prior: "usage-prior.2026-09-1630.v2.27c735b6.json", cases: 80, seed: 0x5eed0002n },
-] as const;
+  { format: LIVE, prior: basename(closedSheetFiles(root, LIVE).generator_prior_file), cases: 380, seed: 0x5eed0001n },
+  { format: formatOf(USAGE_PRIOR), prior: USAGE_PRIOR, cases: 80, seed: 0x5eed0002n },
+];
 
 type Species = UsagePrior["species"][number];
 const show = (r: Ratio): string => `${r.num}/${r.den}`;
