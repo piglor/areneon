@@ -109,6 +109,8 @@ describe("identity and input", () => {
       "-prepare", "-mustrecharge", "-sideend", "-fieldend", "-end", "-enditem", "pending_slot", "?", "-fail", "-notarget", "-miss",
       "-immune", "-activate", "from", "string", "number", "baton pass", "shed tail", "slot", "of", "move: ", "|request|",
       "stall", "recoil", "confusion", "damage", "-hitcount", "}",
+      // the five stat ids a volatile id can end in (`protosynthesisatk`): protocol wire tokens, as in a `-boost` line
+      "atk", "def", "spa", "spd", "spe",
     ]);
     const unexpected = literals.filter((l) => !accepted.has(l) && !l.includes("${"));
     expect(unexpected).toEqual([]);

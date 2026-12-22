@@ -978,7 +978,7 @@ export class HistoryFactsReader {
     if (id === "") throw new HistoryFactsError("malformed_line", this.#index);
     if (found === null) return;
     // One engine volatile prints under several derived names (`stockpile1`, `stockpile2`, `perish3`..`perish0`): it is one entry, kept under the name without the number.
-    const key = id.replace(DERIVED_SUFFIX, "");
+    const key = stripDerived(id);
     // What the engine does not call a volatile is kept out: the type messages and an ability's count (`protocol_starts`), and the condition a move puts on the
     // target's slot (Future Sight), which ends with its own line for the target, never for the user.
     if (this.#protocolStarts.has(key) || this.#futureMoves.has(id)) return;
@@ -1004,12 +1004,21 @@ export class HistoryFactsReader {
     // The engine has one volatile (`stockpile`) that the lines print as `stockpile1`, `stockpile2` and end as `-end|Stockpile`
     // (a stat-suffixed one such as `protosynthesisatk` likewise): the end line ends every numbered or stat-suffixed form of the name.
     const id = effectId(name ?? "");
-    for (const held of [...found.occupant.volatiles.keys()]) if (held === id || held.replace(DERIVED_SUFFIX, "") === id) found.occupant.volatiles.delete(held);
+    for (const held of [...found.occupant.volatiles.keys()]) if (held === id || stripDerived(held) === id) found.occupant.volatiles.delete(held);
   }
 }
 
 /** The number or stat suffix the engine adds to a volatile it prints under a derived name (`stockpile2`, `protosynthesisatk`). */
-const DERIVED_SUFFIX = /(?:\d+|atk|def|spa|spd|spe)$/;
+const STAT_SUFFIXES = ["atk", "def", "spa", "spd", "spe"];
+
+/** An id without its derived tail: a stat suffix, or else the trailing digits (read from the end, so the cost is linear). */
+function stripDerived(id: string): string {
+  const stat = STAT_SUFFIXES.find((suffix) => id.endsWith(suffix));
+  if (stat !== undefined) return id.slice(0, id.length - stat.length);
+  let end = id.length;
+  while (end > 0 && id.charCodeAt(end - 1) >= 48 && id.charCodeAt(end - 1) <= 57) end -= 1;
+  return id.slice(0, end);
+}
 
 function newSide(): SideState {
   return { active: new Map(), total_fainted: 0, slots: new Map(), roster: new Map() };
