@@ -61,6 +61,8 @@ export const ALLOWED_USERS = new Set([
   "ml/areneon_ml/loop/native_host.py",
   // How the driver starts the play session of a run on the inference service: it checks that the service command names the service's module and passes it on, and imports no engine.
   "ml/areneon_ml/loop/native_service.py",
+  // The schedule of the tensor audit: it reads the committed generations' records and imports no engine.
+  "ml/areneon_ml/loop/audit_schedule.py",
   "ml/areneon_ml/loop/play.py",
   // The throughput harness's pre-step (M-A, #1539): builds the same standing file the driver hands the play script, with the driver's own code.
   "ml/areneon_ml/loop/native_standing.py",
