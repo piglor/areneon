@@ -111,6 +111,8 @@ class RoleReport:
     alarms: tuple[Alarm, ...]
     #: Generation 0's checkpoint was not available, so its comparison was left out.
     start_skipped: bool = False
+    #: Preview only: sampled decisions left out of the swap measure (no faithful swap existed).
+    swap_left_out: int = 0
 
 
 @dataclass(frozen=True)
@@ -149,6 +151,7 @@ class Report:
                     "state_spread": _number(r.state_spread),
                     "start_spread": None if r.start_spread is None else _number(r.start_spread),
                     "start_skipped": r.start_skipped,
+                    "swap_left_out": r.swap_left_out,
                     "value_sd": _number(r.value_sd),
                     "opponent_swap": sens(r.opponent_swap),
                     "own_swap": sens(r.own_swap),
@@ -170,6 +173,10 @@ class Report:
             )
             if r.start_skipped:
                 lines.append("  generation 0 is not available: its comparison was skipped")
+            if r.swap_left_out:
+                lines.append(
+                    f"  swap measure: {r.swap_left_out} decisions left out (no faithful swap)"
+                )
             for name, value in (("opponent", r.opponent_swap), ("own", r.own_swap)):
                 if value is not None:
                     lines.append(
@@ -236,14 +243,23 @@ def foe_details(decision: dict[str, Any]) -> list[str]:
     return found
 
 
-def with_foes(decision: dict[str, Any], details: Sequence[str]) -> dict[str, Any]:
-    """The decision with its opponent's six lines replaced by ``details``; the rest is as it was."""
+def with_foes_of(decision: dict[str, Any], other: dict[str, Any]) -> dict[str, Any]:
+    """``decision`` with ``other``'s opponent half: its six lines and, with them, its sheet.
+
+    The ``opponent_sheet`` block names the opponent's six slot by slot, so it moves with them: the
+    row stays what a real game could have stored (open or closed regime as ``other`` had it, and
+    no sheet where ``other`` had none). Nothing else of ``decision`` changes.
+    """
     swapped = copy.deepcopy(decision)
     prefix = f"|poke|{_foe_side(decision)}|"
     log = swapped["observation"]["log"]
     at = [i for i, line in enumerate(log) if line.startswith(prefix)]
-    for i, text in zip(at, details, strict=True):
+    for i, text in zip(at, foe_details(other), strict=True):
         log[i] = prefix + text
+    if "opponent_sheet" in other:
+        swapped["opponent_sheet"] = copy.deepcopy(other["opponent_sheet"])
+    else:
+        swapped.pop("opponent_sheet", None)
     return swapped
 
 
@@ -251,19 +267,25 @@ def _own_signature(decision: dict[str, Any]) -> str:
     return json.dumps(decision["observation"]["team"]["team"], sort_keys=True)
 
 
-def pick_donors(decisions: Sequence[dict[str, Any]]) -> list[int]:
-    """For each decision, the next one (cyclically) whose own team and opposing six both differ."""
+def pick_donors(decisions: Sequence[dict[str, Any]]) -> list[int | None]:
+    """For each decision, the next one (cyclically) to swap opponent halves with, else None.
+
+    A donor differs in the own team and in the opposing six, and agrees on whether the decision
+    carries an ``opponent_sheet``, so that no swapped row has a sheet where the encoder reads none
+    or none where it needs one. A decision with no donor is left out of the swap measure.
+    """
     own = [_own_signature(d) for d in decisions]
     foes = [frozenset(foe_details(d)) for d in decisions]
-    donors = []
+    sheets = ["opponent_sheet" in d for d in decisions]
+    donors: list[int | None] = []
     for i in range(len(decisions)):
+        donor = None
         for step in range(1, len(decisions)):
             j = (i + step) % len(decisions)
-            if own[j] != own[i] and foes[j] != foes[i]:
-                donors.append(j)
+            if own[j] != own[i] and foes[j] != foes[i] and sheets[j] == sheets[i]:
+                donor = j
                 break
-        else:
-            raise HealthError("the sampled decisions have too little variety to swap the sixes")
+        donors.append(donor)
     return donors
 
 
@@ -412,6 +434,34 @@ def _warm_started(run_dir: Path) -> bool:
     return raw.get("warm_start") is not None
 
 
+def _swapped(
+    encoder: Encoder, decisions: Sequence[dict[str, Any]]
+) -> tuple[list[int], list[EncodedQuery], list[EncodedQuery]]:
+    """The decisions that have a faithful swap, with their two swapped queries each.
+
+    The opponent swap puts the donor's opponent half (six and sheet) into the decision; the own
+    swap puts the decision's opponent half into the donor. A decision with no donor, or whose
+    swapped row the encoder refuses, is left out: an inconsistent row is never scored.
+    """
+    kept: list[int] = []
+    theirs: list[EncodedQuery] = []
+    ours: list[EncodedQuery] = []
+    for i, j in enumerate(pick_donors(decisions)):
+        if j is None:
+            continue
+        try:
+            both = (
+                encoder.encode(encoder_input(with_foes_of(decisions[i], decisions[j]))),
+                encoder.encode(encoder_input(with_foes_of(decisions[j], decisions[i]))),
+            )
+        except (EncodingError, KeyError, TypeError, ValueError):
+            continue
+        kept.append(i)
+        theirs.append(both[0])
+        ours.append(both[1])
+    return kept, theirs, ours
+
+
 def check_role(  # noqa: PLR0913, PLR0917
     run_dir: Path,
     generation: int,
@@ -423,7 +473,8 @@ def check_role(  # noqa: PLR0913, PLR0917
     """Score one role's checkpoint of ``generation`` on ``decisions``."""
     net = _checkpoint(run_dir, generation, role, game)
     encoder = Encoder(game, net.config.encoder)
-    scored = score(net, _encode(encoder, decisions))
+    queries = _encode(encoder, decisions)
+    scored = score(net, queries)
     spread = state_spread(scored.state)
     start: float | None = None
     skipped = False
@@ -438,16 +489,16 @@ def check_role(  # noqa: PLR0913, PLR0917
             )
     value_sd = float(scored.value.std())
     opponent = own = None
+    left_out = 0
     if role == "preview":
-        donors = pick_donors(decisions)
-        theirs = [
-            with_foes(d, foe_details(decisions[j])) for d, j in zip(decisions, donors, strict=True)
-        ]
-        ours = [
-            with_foes(decisions[j], foe_details(d)) for d, j in zip(decisions, donors, strict=True)
-        ]
-        opponent = sensitivity(scored, score(net, _encode(encoder, theirs)))
-        own = sensitivity(scored, score(net, _encode(encoder, ours)))
+        kept, theirs, ours = _swapped(encoder, decisions)
+        left_out = len(decisions) - len(kept)
+        if kept:
+            base = Scored(
+                tuple(scored.logits[i] for i in kept), scored.value[kept], scored.state[kept]
+            )
+            opponent = sensitivity(base, score(net, theirs))
+            own = sensitivity(base, score(net, ours))
     return RoleReport(
         role,
         len(decisions),
@@ -465,6 +516,7 @@ def check_role(  # noqa: PLR0913, PLR0917
             all(bool(torch.isfinite(row).all()) for row in scored.logits),
         ),
         skipped,
+        left_out,
     )
 
 
