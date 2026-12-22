@@ -21,7 +21,7 @@ use serde_json::Value;
 use crate::damage_seat::SharedTransport;
 use crate::native_port::{Admission, NativeFailure, ProbeFailure, ProbeQuery, RouteCounts};
 use crate::native_probe::NativeProbeProcess;
-use crate::wire::{Transport, query_from_value, query_value};
+use crate::wire::{Transport, query_from_value};
 
 /// A native layer that gives its outcome as it wrote it.
 pub trait NativeOutcome {
@@ -114,7 +114,7 @@ impl RowProbe {
 
     /// The native layer's reply, `None` when the pinned probe has to answer.
     fn native(&mut self, layer: &mut PooledNative, body: &Value) -> Result<Option<Reply>, String> {
-        let Some(query) = query_from_value(body).filter(|read| query_value(read) == *body) else {
+        let Some(query) = query_from_value(body) else {
             self.unadmitted("query:shape".to_owned());
             return Ok(None);
         };
@@ -347,6 +347,17 @@ mod tests {
         let replies = found.answer(&[query(&body)]).unwrap();
         assert_eq!(result(&replies[0]), answer);
         assert_eq!(found.counts().unadmitted_by["query:shape"], 1);
+        // an ability received in battle: the layer has no such member, so it must not be asked
+        let mut changed = json!({"kind": "damage", "attacker": side("A"), "defender": side("B"), "move": "tackle", "state": body["state"]});
+        let answer = json!({"kind": "unsupported", "reason": "query_kind"});
+        let mut plain = probe(Ok(answer.clone()), true, Vec::new());
+        assert!(plain.answer(&[query(&changed)]).is_ok());
+        assert_eq!(plain.counts().native, 1);
+        changed["defender"]["ability"] = json!("levitate");
+        let mut found = probe(Ok(hp(9)), true, vec![(changed.clone(), answer.clone())]);
+        let replies = found.answer(&[query(&changed)]).unwrap();
+        assert_eq!(result(&replies[0]), answer);
+        assert_eq!((found.counts().native, found.counts().unadmitted), (0, 1));
     }
 
     #[test]
