@@ -28,7 +28,7 @@ export const CAMPAIGN = "campaign";
 export interface CampaignPorts {
   /** The hashes of the teams the run config's dataset gives a run, after the dataset was read and verified as synthetic. */
   readonly teams: () => ReadonlySet<string>;
-  /** The closed readers of the campaign command's own files, by name: each throws on anything it does not know. */
+  /** The closed readers of the campaign command's own files, by name: each throws on anything it does not know; `campaign.json`'s gives the state it read. */
   readonly readers: Readonly<Record<string, (value: unknown) => unknown>>;
 }
 
@@ -177,7 +177,8 @@ export function campaignCheck(run: ArchivedRun, config: TrainingRunConfig, at: s
     if (path.startsWith("progress/")) return isRecord(path.slice("progress/".length));
     if (/^(?:tests|shards)\/shard-[0-9]{1,6}\.jsonl$/.test(path)) return isShard(readFileSync(join(at, path), "utf8"), identity, config.format_id, (teams ??= ports.teams()));
     const reader = Object.hasOwn(ports.readers, path) ? ports.readers[path] : undefined;
-    reader?.(read(path));
+    const found = reader?.(read(path));
+    if (path === "campaign.json") return isRec(found) && found.state === list.state; // a list cannot call passed what the campaign does not
     return reader !== undefined;
   };
 }

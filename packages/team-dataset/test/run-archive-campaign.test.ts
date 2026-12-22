@@ -15,6 +15,7 @@ import { lockFile, pushCommitted } from "../src/run-archive-push.ts";
 import { CONFIG_HASH, DATASET_HASH, evaluate, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, tinyConfig, watchState } from "./run-archive-support.ts";
 
 type Rec = Record<string, unknown>;
+const changed = (value: Rec, change: Rec): Rec => ({ ...value, ...change });
 const TEAMS = ["1", "2", "3"].map((digit) => digit.repeat(64));
 const ports: CampaignPorts = {
   teams: () => new Set(TEAMS),
@@ -39,8 +40,12 @@ const PAIR_TESTS: Rec = {
 };
 
 const STATE: Rec = {
-  format: "pair-campaign/1", settings: { policy_id: IDENTITY.policy_id, fork_commit: SOURCE.fork_commit, dataset_hash: DATASET_HASH, rule_sha256: "0".repeat(64), processes: 6 }, used_ms: 9, sampled: true, test_end: 40, complete: true,
+  format: "pair-campaign/1", settings: { policy_id: IDENTITY.policy_id, fork_commit: SOURCE.fork_commit, dataset_hash: DATASET_HASH, rule_sha256: "0".repeat(64), native_sha256: "1".repeat(64), processes: 6 }, used_ms: 9, sampled: true, test_end: 40,
+  state: "passed", cause: null, battle: null, tests: { t1: PAIR_TESTS.t1 },
 };
+/** `campaign.json` as the command leaves it at each end. */
+const ended = (state: string): Rec =>
+  changed(STATE, { state, ...({ difference: { battle: 7 }, unplayable: { battle: 7 }, tests_failed: { cause: "t1" }, rule_not_met: { cause: "too_few" }, stopped: { cause: "signal" } } as Record<string, Rec>)[state] });
 const ROLE: Rec = { decisions: 9, state_spread: 0.5, start_spread: null, start_skipped: false, swap_left_out: 0, value_sd: 0.1, opponent_swap: { total_variation: 0.2, logit_share: 0.3 }, own_swap: null, alarms: [] };
 const HEALTH: Rec = { generation: 0, seed: 1, warm_started: false, status: "ok", roles: { preview: ROLE, battle: ROLE } };
 
@@ -70,7 +75,7 @@ function campaign(files: Record<string, string> = {}, change: Rec = {}): void {
   evaluate(join(root, "other"), "progress", 0);
   const record = readFileSync(join(root, "other.progress/g000000/progress.json"), "utf8");
   const whole = {
-    "campaign.json": JSON.stringify(STATE), "pair-tests.health.json": JSON.stringify(HEALTH), "pair-identity.json": JSON.stringify(IDENTITY), "pair-tests.json": JSON.stringify(PAIR_TESTS), "progress/g000000/progress.json": record,
+    "campaign.json": JSON.stringify(ended((change.state as string | undefined) ?? "passed")), "pair-tests.health.json": JSON.stringify(HEALTH), "pair-identity.json": JSON.stringify(IDENTITY), "pair-tests.json": JSON.stringify(PAIR_TESTS), "progress/g000000/progress.json": record,
     "shards/shard-0.jsonl": lines(BATTLE, UNPLAYABLE), "tests/shard-0.jsonl": lines({ ...BATTLE, team_hashes: { p1: TEAMS[2], p2: TEAMS[2] } }), "logs/play.log": "/home/ada", ".lock": "", ...files,
   };
   for (const [path, content] of Object.entries(whole)) put(at, path, content);
@@ -86,7 +91,6 @@ const code = async (use = ports): Promise<string> => {
   }
   return "none";
 };
-const changed = (value: Rec, change: Rec): Rec => ({ ...value, ...change });
 
 describe("storing the battle campaign of a run's pair", () => {
   it("stores what its list names and the list, not the logs, and a pull brings it back", async () => {
@@ -132,8 +136,30 @@ describe("storing the battle campaign of a run's pair", () => {
     const [stored] = await storedEvaluations(store, RUN_KEY);
     expect(stored?.state).toBe(state);
     put(at, "shards/shard-0.jsonl", lines(BATTLE, UNPLAYABLE, BATTLE));
+    put(at, "campaign.json", JSON.stringify(ended("passed")));
     finish({ state: "passed" });
     expect(await code()).toBe("evaluation_changed");
+  });
+
+  it("stores the health report of a pair that failed its first test, alarms and all, and a campaign that was stopped before it had one", async () => {
+    const alarmed = changed(HEALTH, { status: "alarm", roles: { preview: ROLE, battle: changed(ROLE, { alarms: ["state_spread", "non_finite"] }) } });
+    campaign({ "pair-tests.health.json": JSON.stringify(alarmed) }, { state: "tests_failed" });
+    expect(await push()).toBe(0);
+    store = newStore();
+    campaign({}, { state: "stopped" });
+    for (const path of ["pair-tests.json", "pair-tests.health.json", "progress", "shards"]) removeDir(join(at, path));
+    put(at, "campaign.json", JSON.stringify(changed(ended("stopped"), { cause: "not_agreed", test_end: 0, tests: {} })));
+    finish({ state: "stopped" });
+    expect(await push()).toBe(0);
+    expect((await storedEvaluations(store, RUN_KEY))[0]?.files.map((file) => file.path)).toEqual(["campaign.json", "files.json", "pair-identity.json", "tests/shard-0.jsonl"].map((path) => `campaign/${path}`));
+  });
+
+  it("refuses a list that says another end than the campaign itself", async () => {
+    for (const state of ["difference", "unplayable", "tests_failed", "rule_not_met", "hours_used", "stopped"]) {
+      campaign({ "campaign.json": JSON.stringify(ended(state)) }, { state: "passed" });
+      expect(await code(), state).toBe("evaluation_private");
+    }
+    expect(store.writes).toEqual([]);
   });
 
   it.each(["hours_used", "stopped"])("stores a campaign that ended with %s as far as it is, and again when it went on", async (state) => {
@@ -141,7 +167,7 @@ describe("storing the battle campaign of a run's pair", () => {
     expect(await push()).toBe(0);
     put(at, "shards/shard-0.jsonl", lines(BATTLE, UNPLAYABLE, BATTLE));
     put(at, "shards/shard-1.jsonl", lines(BATTLE));
-    put(at, "campaign.json", JSON.stringify(changed(STATE, { used_ms: 99 })));
+    put(at, "campaign.json", JSON.stringify(changed(ended("passed"), { used_ms: 99 })));
     rmSync(join(at, "files.json"));
     expect(await code()).toBe("evaluation_unfinished"); // it goes on
     for (const [path, content] of [["shards/shard-0.jsonl", lines(UNPLAYABLE, BATTLE)], ["pair-identity.json", `${JSON.stringify(IDENTITY)}\n`]] as const) {
@@ -186,7 +212,7 @@ describe("storing the battle campaign of a run's pair", () => {
     ["test results of another pair", { "pair-tests.json": JSON.stringify(changed(PAIR_TESTS, { policy_id: "x" })) }],
     ["test results with a field nobody knows", { "pair-tests.json": JSON.stringify(changed(PAIR_TESTS, { t1: { ...(PAIR_TESTS.t1 as Rec), note: "x" } })) }],
     ["a settings file its reader refuses", { "campaign.json": JSON.stringify(changed(STATE, { team: "x" })) }],
-    ["a health report with an alarm's words", { "pair-tests.health.json": JSON.stringify(changed(HEALTH, { roles: { preview: ROLE, battle: changed(ROLE, { alarms: ["x"] }) } })) }],
+    ["a health report with an alarm's words", { "pair-tests.health.json": JSON.stringify(changed(HEALTH, { roles: { preview: ROLE, battle: changed(ROLE, { alarms: ["Charizard"] }) } })) }],
     ["a file nobody has a reader for", { "notes.json": "{}" }],
     ["a file whose name is a property of every object", { "constructor": "{}" }],
     ["an evaluation file that is none", { "progress/g000000/teams.txt": "x" }],
@@ -212,7 +238,7 @@ describe("storing the battle campaign of a run's pair", () => {
   });
 
   it("stores nothing that names a home directory", async () => {
-    const open: CampaignPorts = { ...ports, readers: { ...ports.readers, "campaign.json": () => undefined } };
+    const open: CampaignPorts = { ...ports, readers: { ...ports.readers, "campaign.json": () => ({ state: "passed" }) } };
     campaign({ "campaign.json": '{"out":"\\u002fhome/ada"}' });
     expect(await code(open)).toBe("record_personal");
     expect(store.writes).toEqual([]);

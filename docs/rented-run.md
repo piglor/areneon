@@ -269,7 +269,8 @@ They are too heavy for the PC at home, so they are played here, before the machi
 Only for the run whose pair was chosen by the matches: its generation 40 plays 50,000 battles that show whether the native
 engine may be used further (`docs/native-pair-campaign.md`). Its weights are here, so it is played here.
 
-- [ ] See what it costs. This plays a small sample, prints the hours and ends:
+- [ ] See what it costs. This plays a small sample, prints the hours and ends. It refuses to start when any variable with a name
+  like a secret is set (`TOKEN`, `SECRET` and so on), not only the bucket's: then `unset` it in this shell.
 
   ```bash
   RUN=<the chosen run>
