@@ -29,6 +29,27 @@ impl Json {
         Self::Obj(pairs.into_iter().map(|(k, v)| (k.to_owned(), v)).collect())
     }
 
+    /// The same value of a parsed document; `None` when it holds a number that is not a whole number of 63 bits.
+    #[must_use]
+    pub fn from_value(value: &serde_json::Value) -> Option<Self> {
+        use serde_json::Value;
+        Some(match value {
+            Value::Null => Self::Null,
+            Value::Bool(b) => Self::Bool(*b),
+            Value::Number(n) => Self::Int(n.as_i64()?),
+            Value::String(s) => Self::str(s),
+            Value::Array(items) => {
+                Self::Arr(items.iter().map(Self::from_value).collect::<Option<_>>()?)
+            }
+            Value::Object(pairs) => Self::Obj(
+                pairs
+                    .iter()
+                    .map(|(key, value)| Some((key.clone(), Self::from_value(value)?)))
+                    .collect::<Option<_>>()?,
+            ),
+        })
+    }
+
     /// The canonical (RFC 8785) serialisation.
     #[must_use]
     pub fn jcs(&self) -> String {

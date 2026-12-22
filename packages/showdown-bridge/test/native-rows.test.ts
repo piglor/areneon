@@ -9,7 +9,7 @@ import { decisionObservations } from "../src/episode-io.ts";
 import { readFeatureRows } from "../src/feature-recompute.ts";
 import { type Engine, loadEngine, NativeRecordError, type NativeGameRecord, nativeSeatEpisodes, teamHash, syntheticTeamHashes } from "../src/index.ts";
 import { featureSetup, type TrainingPool as GenerationTeamPool } from "../src/league-generation.ts";
-import { auditNativeTensors, nativePlayRows, writeNativeRows } from "../src/native-rows.ts";
+import { type AuditExtras, auditNativeTensors, nativePlayRows, writeNativeRows } from "../src/native-rows.ts";
 import { nodeSha256 } from "../src/player-channel.ts";
 import { loadRandomCorpus, playRandomBattle } from "../src/random-corpus.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
@@ -137,5 +137,28 @@ describe("native tensor audit", () => {
     const report = await auditNativeTensors(changed, "p1", episode, async (o) => digestOf(o.identity.request_seq));
     expect(report.checked).toBe(seqs.length);
     expect(report.mismatched).toEqual(seqs.length > 1 ? [seqs[0], seqs[1]] : [seqs[0]]);
+  });
+});
+
+describe("the tensor audit of a game played with feature rows", () => {
+  it("encodes each decision over the rows its record holds, so a row changed after play is a mismatch", async () => {
+    // a digest that reads the rows, as the encoder's does
+    const digestWith = async (observation: { identity: { request_seq: number } }, extras?: AuditExtras) =>
+      nodeSha256(new TextEncoder().encode(JSON.stringify([observation.identity.request_seq, extras?.candidate_features ?? null])));
+    const played = structuredClone(native);
+    for (const decision of played.decisions) decision.tensor_sha256 = await digestWith({ identity: decision }, { candidate_features: decision.rows as never });
+    const clean = await auditNativeTensors(played, "p1", episode, digestWith);
+    expect(clean).toEqual({ checked: seqs.length, mismatched: [] });
+
+    const at = played.decisions.findIndex((d) => ((d.rows as { rows: unknown[] }).rows ?? []).length > 0);
+    expect(at).toBeGreaterThanOrEqual(0);
+    const changed = structuredClone(played);
+    Object.assign((changed.decisions[at]?.rows as { rows: Record<string, unknown>[] }).rows[0] as Record<string, unknown>, { slot: 9 });
+    expect((await auditNativeTensors(changed, "p1", episode, digestWith)).mismatched).toEqual([played.decisions[at]?.request_seq]);
+
+    // without rows in the record the query has none: an encoder that needs them then refuses it
+    const bare = structuredClone(played);
+    for (const decision of bare.decisions) decision.rows = null;
+    expect((await auditNativeTensors(bare, "p1", episode, digestWith)).mismatched).toEqual(seqs);
   });
 });
