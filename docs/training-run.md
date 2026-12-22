@@ -1464,6 +1464,10 @@ it needs that check, but a run with a warm start has none to declare.
 
 It does not say how strong the pair is.
 
+The answer also holds `event_log_head`, the position and hash of the last line of the run's event log. Keep it with your notes:
+if somebody cut the last lines off the log and removed the state file with them, the shorter log would still be a valid chain, and
+only comparing it with an earlier head shows that lines are gone.
+
 `loop provenance` asks the same question before it exports a run with natively played games, and puts the answer into
 the export (`adoption.json`). With `--not-for-adoption` it exports the run all the same, and marks the export.
 `areneon_ml.checkpoint classify` and `independent` print the answer, and `adoption_evidence: false` for a marked export and for
