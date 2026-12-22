@@ -33,6 +33,6 @@ if (import.meta.main) {
     throw new Error("not used by a push");
   };
   process.exitCode = await runArchiveCli(["push", "--run-dir", runDir, "--bucket", name], {
-    env: process.env, openStore: () => store, deleteIsDenied: () => Promise.resolve(true), provenance: unwanted, sheetConfig: unwanted, sleep: unwanted, out: () => undefined, err: (line) => process.stderr.write(`${line}\n`),
+    env: process.env, openStore: () => store, deleteIsDenied: () => Promise.resolve(true), provenance: unwanted, sheetConfig: unwanted, alive: unwanted, sleep: unwanted, out: () => undefined, err: (line) => process.stderr.write(`${line}\n`),
   });
 }
