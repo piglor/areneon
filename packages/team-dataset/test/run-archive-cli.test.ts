@@ -1,12 +1,12 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deleteIsDenied, type InMemoryObjectStore, ObjectStoreError, R2ObjectStore } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN, FakeR2, SECRETS } from "../../object-store/test/support.ts";
-import { deleteProbeKey, indexKey, watchKey } from "../src/run-archive.ts";
+import { deleteProbeKey, evaluationKey, indexKey, watchKey } from "../src/run-archive.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
 import { lockPush, pushHeartbeatFile } from "../src/run-archive-push.ts";
-import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
+import { commit, evaluate, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
 
 let root: string;
 let store: InMemoryObjectStore;
@@ -26,6 +26,7 @@ const cli = (argv: string[], change: Partial<RunArchiveDeps> = {}): Promise<numb
     provenance: () => undefined,
     sheetConfig: () => "",
     alive: () => false,
+    syntheticDataset: () => { throw new Error("not asked"); },
     sleep: () => Promise.reject(new Error("no wait expected")),
     out: (line) => said.push(line),
     err: (line) => said.push(line),
@@ -77,6 +78,45 @@ describe("the results archive command", () => {
     expect(said[0]).toContain("run_busy");
   });
 
+  it("checks the credential for a run that has only its config, before it starts", async () => {
+    put(root, "inputs/run-config.json", JSON.stringify(tinyConfig()));
+    put(root, "inputs/dataset/teams.jsonl", "");
+    expect(await cli(args("check", join(root, "inputs")))).toBe(0);
+    expect(said).toEqual([`{"run_key":"${RUN_KEY}","generations":0,"delete_denied":true}`]);
+    expect(existsSync(join(root, "inputs.push"))).toBe(false);
+  });
+
+  it("stores the finished evaluations by a command of their own", async () => {
+    const dir = makeRun(root, 1);
+    evaluate(dir, "progress", 0);
+    evaluate(dir, "progress-open", 0);
+    expect(await cli(args("push-evaluations", dir))).toBe(0);
+    expect(said).toEqual([`{"run_key":"${RUN_KEY}","evaluations":{"progress":0,"progress-open":0}}`]);
+    put(`${dir}.progress`, ".g000005.partial/x", "");
+    expect(await cli(args("push-evaluations", dir))).toBe(1);
+    expect(said.at(-1)).toContain("evaluation_unfinished");
+    removeDir(`${dir}.progress/.g000005.partial`);
+    evaluate(dir, "progress-eval", 0, { teams: { evaluation_dataset_hash: "8".repeat(64) } });
+    expect(await cli(args("push-evaluations", dir))).toBe(1);
+    expect(said.at(-1)).toContain("evaluation_private");
+    const asked: string[] = [];
+    const syntheticDataset = (at: string, format: string): string => (asked.push(at, format), "8".repeat(64));
+    const named = args("push-evaluations", dir, "--evaluation-dataset", join(root, "eval"));
+    expect(await cli(named, { syntheticDataset: () => { throw new Error("team 7 is not synthetic"); } })).toBe(1);
+    expect(said.at(-1)).toContain("evaluation_private");
+    expect(said.join()).not.toContain("team 7");
+    expect(await cli(named, { syntheticDataset })).toBe(0);
+    expect(asked).toEqual([join(root, "eval"), tinyConfig().format_id]);
+    // Two sets of evaluation teams, each named: the results of both are stored.
+    evaluate(dir, "progress-second", 0, { teams: { evaluation_dataset_hash: "9".repeat(64) } });
+    expect(await cli(named, { syntheticDataset })).toBe(1); // the second set was not named
+    const both = [...named, "--evaluation-dataset", join(root, "second")];
+    expect(await cli(both, { syntheticDataset: (at) => (at.endsWith("second") ? "9" : "8").repeat(64) })).toBe(0);
+    expect(said.at(-1)).toContain('"progress-second":0');
+    expect(await cli(args("push", dir, "--evaluation-dataset", "x"))).toBe(2);
+    expect(await cli(args("push-evaluations", dir, "--follow", "--until-generation", "1"))).toBe(2);
+  });
+
   it("refuses a second push, and a run config that names somebody, before anything is stored", async () => {
     const dir = makeRun(root, 1);
     const unlock = lockPush(dir);
@@ -104,7 +144,7 @@ describe("the results archive command", () => {
     });
     const sleep = (): Promise<void> => (beat(), (rounds += 1), Promise.resolve());
     expect(await cli(args("push", dir, "--follow", "--until-generation", "0"), { openStore: () => flaky, sleep })).toBe(0);
-    expect(beats.slice(0, 3)).toEqual([null, "denied", "denied"]);
+    expect(beats.slice(0, 3)).toEqual(["not_checked_yet", "denied", "denied"]);
     const last = JSON.parse(readFileSync(pushHeartbeatFile(dir), "utf8")) as { heartbeat_unix: number; pid: number };
     expect(Math.abs(last.heartbeat_unix - Date.now() / 1000)).toBeLessThan(60);
     expect(last.pid).toBe(process.pid);
@@ -210,6 +250,19 @@ describe("the results archive command", () => {
       expect(said[0]).toContain("the watchdog has left no state");
     });
 
+    it("stores the evaluations beside the run, and refuses while one is not stored", async () => {
+      const dir = stopped(1);
+      evaluate(dir, "progress", 0);
+      put(`${dir}.progress`, ".g000005.partial/x", "");
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said.join("\n")).toContain("so lost with this machine: the evaluation results in progress (run archive refused: an evaluation was begun and did not finish");
+      removeDir(`${dir}.progress/.g000005.partial`);
+      put(`${dir}.matches`, "x", "");
+      expect(await cli(args("release", dir))).toBe(0);
+      expect(said.join("\n")).toContain("not stored: the directory run.matches beside the run");
+      expect(await store.head(evaluationKey(RUN_KEY, "progress", 0))).not.toBeNull();
+    });
+
     it("refuses while a push is going on, and ends with the lock given back", async () => {
       const dir = stopped(1);
       const unlock = lockPush(dir);
@@ -282,12 +335,14 @@ describe("the results archive command", () => {
     const deps = { deleteIsDenied: () => Promise.reject(new Error("not asked")), provenance: (python: string) => void checked.push(python) };
     expect(await cli(["pull", "--run-key", RUN_KEY, "--out", join(root, "back"), "--bucket", BUCKET, "--python", "py"], deps)).toBe(0);
     expect(checked).toEqual(["py"]);
-    expect(said.at(-1)).toMatch(new RegExp(`^{"run_key":"${RUN_KEY}","generations":2,"objects":[0-9]+}$`));
+    expect(said.at(-1)).toMatch(new RegExp(`^{"run_key":"${RUN_KEY}","generations":2,"objects":[0-9]+,"slim":false}$`));
     expect(await cli(["pull", "--run-key", RUN_KEY, "--out", join(root, "back"), "--bucket", BUCKET], deps)).toBe(1);
     expect(said.at(-1)).toContain("output_exists");
     const again = (...more: string[]): Promise<number> => cli(["pull", "--run-key", RUN_KEY, "--out", join(root, more.join("")), "--bucket", BUCKET, ...more], deps);
     expect(await again("--to-generation", "0", "--read-only")).toBe(0);
     expect(said.at(-1)).toContain('"generations":1');
+    expect(await again("--slim")).toBe(0);
+    expect(said.at(-1)).toContain('"slim":true');
     expect(await again("--to-generation", "x")).toBe(2);
   });
 
