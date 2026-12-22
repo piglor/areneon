@@ -3,6 +3,8 @@
 //!
 //! `cargo run --release --example damage_rows_profile -- <rows reference dir> <dex.json> <ledger.jsonl> <threads> <repeats>`
 //!
+//! It also says how much of a decision's time goes to the native layer, the pinned probe and the validator.
+//!
 //! The reference directory is `native-rows-ref.ts`'s: it gives the candidates, and the rows built here must equal its rows. Two figures:
 //! the time of one decision on one thread (the wait for the service included, so it is the CPU of both), and the decisions per second of
 //! `threads` threads that share one pinned service and one validator, as the seats of a worker do. A measurement of this machine at this
@@ -10,13 +12,17 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use areneon_loop::damage_seat::{LazyLine, LazyService, SharedSource, SharedTransport};
 use areneon_loop::features::{FeatureServing, RowServices, SeatFeatures};
+use areneon_loop::native_port::{NativeFailure, ProbeQuery};
 use areneon_loop::native_probe::{LedgerAdmission, read_ko_blockers};
-use areneon_loop::row_probe::{NativePool, PooledNative};
+use areneon_loop::row_probe::{NativeOutcome, NativePool, PooledNative};
+use areneon_loop::wire::{Transport, TransportError};
 use areneon_loop_ninjask::probe::in_process_probe;
+use areneon_observe::cache::{LegalityError, Outcome, Source};
 use ninjask::Dex;
 use rayon::prelude::*;
 use serde_json::Value;
@@ -35,7 +41,7 @@ fn read(path: &Path) -> Value {
 
 /// One seat of one battle: its channel, its team and the requests with their candidates and rows.
 struct Seat {
-    seat: String,
+    name: String,
     lines: Vec<String>,
     team: Vec<Value>,
     requests: Vec<(usize, Vec<String>)>,
@@ -60,15 +66,15 @@ fn seats(dir: &Path) -> (Vec<Seat>, String) {
         .iter()
         .map(|path| {
             let file = read(path);
-            hash = file["hashes"]["probe-damage/1"]
+            file["hashes"]["probe-damage/1"]
                 .as_str()
                 .expect("a hash")
-                .to_owned();
+                .clone_into(&mut hash);
             let battle = read(&root().join(file["file"].as_str().expect("a file")));
-            let seat = file["seat"].as_str().expect("a seat").to_owned();
+            let name = file["seat"].as_str().expect("a seat").to_owned();
             Seat {
-                lines: strings(&battle["channels"][&seat]["lines"]),
-                team: battle["teams"][&seat].as_array().expect("a team").clone(),
+                lines: strings(&battle["channels"][&name]["lines"]),
+                team: battle["teams"][&name].as_array().expect("a team").clone(),
                 requests: file["requests"]
                     .as_array()
                     .expect("requests")
@@ -87,11 +93,73 @@ fn seats(dir: &Path) -> (Vec<Seat>, String) {
                     .iter()
                     .map(|r| r.get("value").map(|value| value["probe-damage/1"].clone()))
                     .collect(),
-                seat,
+                name,
             }
         })
         .collect();
     (seats, hash)
+}
+
+/// The time a part of the path took, its calls and the queries or sets in them.
+#[derive(Default)]
+struct Clock {
+    ns: AtomicU64,
+    calls: AtomicU64,
+}
+
+impl Clock {
+    fn time<R>(&self, work: impl FnOnce() -> R) -> R {
+        let started = Instant::now();
+        let done = work();
+        let ns = u64::try_from(started.elapsed().as_nanos()).unwrap_or(u64::MAX);
+        self.ns.fetch_add(ns, Ordering::Relaxed);
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        done
+    }
+
+    /// Milliseconds and calls so far, and start again.
+    fn take(&self) -> (f64, u64) {
+        let ns = Duration::from_nanos(self.ns.swap(0, Ordering::Relaxed));
+        (
+            ns.as_secs_f64() * 1000.0,
+            self.calls.swap(0, Ordering::Relaxed),
+        )
+    }
+}
+
+/// The parts that leave the builder: the native layer, the pinned probe's service and the validator's.
+#[derive(Default)]
+struct Parts {
+    native: Clock,
+    pinned: Clock,
+    legality: Clock,
+}
+
+struct Timed<T>(T, Arc<Parts>);
+
+impl<T: NativeOutcome> NativeOutcome for Timed<T> {
+    fn outcome(&mut self, query: &ProbeQuery) -> Result<Value, NativeFailure> {
+        self.1.native.time(|| self.0.outcome(query))
+    }
+}
+
+impl<T: Transport> Transport for Timed<T> {
+    fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
+        self.1.pinned.time(|| self.0.call(query))
+    }
+}
+
+impl<T: Source> Source for Timed<T> {
+    fn resolve(
+        &mut self,
+        format_id: &str,
+        commit: &str,
+        sets: &[Value],
+    ) -> Result<Vec<Outcome>, LegalityError> {
+        self.1
+            .legality
+            .time(|| self.0.resolve(format_id, commit, sets))
+    }
 }
 
 fn service(script: &str, more: &[&str]) -> (String, Vec<String>) {
@@ -100,7 +168,7 @@ fn service(script: &str, more: &[&str]) -> (String, Vec<String>) {
     ("node".to_owned(), args)
 }
 
-fn serving(hash: &str, dex: &Arc<Dex>, ledger: &Path) -> FeatureServing {
+fn serving(hash: &str, dex: &Arc<Dex>, ledger: &Path, parts: &Arc<Parts>) -> FeatureServing {
     let root = root();
     let format = areneon_loop::active::format_id().expect("the active format");
     let header: Value = serde_json::from_str(
@@ -132,21 +200,29 @@ fn serving(hash: &str, dex: &Arc<Dex>, ledger: &Path) -> FeatureServing {
     );
     let (legality, legality_args) =
         service("packages/showdown-bridge/scripts/legality-service.ts", &[]);
+    let timed = Arc::clone(parts);
     FeatureServing::new(
         &root,
         "probe-damage/1",
         hash.to_owned(),
         RowServices {
             native: Arc::new(NativePool::new(Box::new(move || -> PooledNative {
-                Box::new(in_process_probe(Arc::clone(&dex), blockers.clone()))
+                let probe = in_process_probe(Arc::clone(&dex), blockers.clone());
+                Box::new(Timed(probe, Arc::clone(&timed)))
             }))),
             admission: Arc::new(admission),
-            pinned: SharedTransport::new(Box::new(LazyLine::new(probe, probe_args))),
-            legality: SharedSource::new(Box::new(LazyService::new(
-                legality,
-                legality_args,
-                root.clone(),
-                Duration::from_mins(2),
+            pinned: SharedTransport::new(Box::new(Timed(
+                LazyLine::new(probe, probe_args),
+                Arc::clone(parts),
+            ))),
+            legality: SharedSource::new(Box::new(Timed(
+                LazyService::new(
+                    legality,
+                    legality_args,
+                    root.clone(),
+                    Duration::from_mins(2),
+                ),
+                Arc::clone(parts),
             ))),
         },
     )
@@ -155,7 +231,7 @@ fn serving(hash: &str, dex: &Arc<Dex>, ledger: &Path) -> FeatureServing {
 
 /// Build the seat's rows and hold them to the reference; the time of each decision.
 fn play(seat: &Seat, serving: &FeatureServing) -> Vec<Duration> {
-    let mut features = SeatFeatures::open(serving, &seat.seat).expect("a seat");
+    let mut features = SeatFeatures::open(serving, &seat.name).expect("a seat");
     let mut times = Vec::new();
     for ((index, candidates), want) in seat.requests.iter().zip(&seat.rows) {
         let started = Instant::now();
@@ -193,11 +269,15 @@ fn main() {
         .num_threads(threads)
         .build()
         .expect("a pool");
+    let parts = Arc::new(Parts::default());
     for repeat in 0..repeats {
         // a serving of its own each time: the pinned service's memo must not carry the answers of the run before
-        let one = serving(&hash, &dex, Path::new(ledger));
+        let one = serving(&hash, &dex, Path::new(ledger), &parts);
         play(&seats[0], &one); // starts the services
         let before = one.counts();
+        parts.native.take();
+        parts.pinned.take();
+        parts.legality.take();
         let started = Instant::now();
         let mut times: Vec<Duration> = seats[1..].iter().flat_map(|s| play(s, &one)).collect();
         let wall = started.elapsed();
@@ -218,7 +298,18 @@ fn main() {
             ms(times[n * 99 / 100]),
             wall.as_secs_f64(),
         );
-        let all = serving(&hash, &dex, Path::new(ledger));
+        let per = |(ms, calls): (f64, u64)| {
+            let n = f64::from(u32::try_from(n).expect("a count"));
+            let calls = f64::from(u32::try_from(calls).expect("a count"));
+            format!("{:.3} ms in {:.2} calls", ms / n, calls / n)
+        };
+        println!(
+            "run {repeat}, one thread, per decision: native layer {}; pinned probe {}; validator {}; the rest is the builder's",
+            per(parts.native.take()),
+            per(parts.pinned.take()),
+            per(parts.legality.take()),
+        );
+        let all = serving(&hash, &dex, Path::new(ledger), &parts);
         play(&seats[0], &all);
         let started = Instant::now();
         let built: usize = pool.install(|| {
