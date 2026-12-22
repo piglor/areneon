@@ -77,6 +77,11 @@ MS_PER_HOUR = 3_600_000
 T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306}
 
 
+#: Rows, checks and views of the inference service on a machine with no GPU: its fixed batches of a GPU's size take a CPU
+#: more than half an hour for a handful of games.
+CPU_SERVICE = ("--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4")
+
+
 # ---- the machine ----
 
 
@@ -501,6 +506,9 @@ def smoke_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
 class Stage:
     ctx: base.Context
     plan: Mapping[str, Any]
+    #: Held to the settings file by the launcher and the loop. A smoke with no GPU is not: its service command has flags
+    #: they refuse, so it plays with the same workers and threads, unchecked, and with the play's own number of writers.
+    held: bool = True
 
 
 def make_stage(
@@ -510,6 +518,7 @@ def make_stage(
     plan: Mapping[str, Any],
     installed: Installed,
     *,
+    cpu: bool = False,
     run: Callable[..., str] = base.shell,
 ) -> Stage:
     """Writes the stage's config, plan and sheet configuration and makes the context its launcher calls run in.
@@ -532,6 +541,7 @@ def make_stage(
     open_format = config["sheet_regimes"]["open_format"]
     open_dex = root / f".tmp/ninjask/data/format/{open_format}.json"
     service += ["--open-dex", str(open_dex), "--sheet-config", str(sheet)]
+    service += CPU_SERVICE if cpu else ()
     audit = {"ARENEON_NATIVE_AUDIT": plan["audit_mode"]}
     ctx = base.Context(
         root=root,
@@ -545,17 +555,21 @@ def make_stage(
         checkpoint_a=1,
         checkpoint_b=2,
     )
-    return Stage(ctx, plan)
+    return Stage(ctx, plan, held=not cpu)
 
 
-def checkpoint_step(stage: Stage, vcpus: int, *, cpu: bool = False) -> base.Step:
+def checkpoint_step(stage: Stage, vcpus: int) -> base.Step:
     """Two generations of the stage's config, played and trained as a training run does it: one inference service and its
     workers stay for both, and the learner trains between them (a rerun goes on after the last finished one)."""
     ctx = stage.ctx
     step = base.lineage_step(ctx.root, ctx.config, ctx.run_dir, ctx.ledger, ctx.node_bin, 2)
     extra = ["--native-wave", "--native-profile", str(ctx.root / NATIVE_PROFILE)]
+    if not stage.held:
+        profile = read_json(ctx.root / NATIVE_PROFILE)
+        extra = ["--native-wave", "--native-workers", str(profile["native_workers"])]
+        extra += ["--native-threads", str(profile["native_threads"])]
     extra += ["--load-processes", str(max(1, min(4, vcpus // 2)))]
-    if not cpu:
+    if stage.held:  # there is a GPU
         extra += ["--learner-resident-mb", "4096"]
     # The profile notebook's loop plays without the wave, unaudited, and says so; this one is audited, and the loop refuses
     # both flags together.
@@ -689,6 +703,7 @@ def run_arm(
     ctx, run_id = stage.ctx, name or run_name(pair, arm)
     threads = read_json(ctx.root / profile)["native_threads"]
     setting = threads if arm == NATIVE else processes
+    held = ["--native-profile", str(ctx.root / profile)] if stage.held else []
     spec = base.RunSpec(run_id, arm, setting, "A", 1, False)
     stop_leftovers(ctx.root)
     out = ctx.out / run_id
@@ -699,8 +714,7 @@ def run_arm(
         done = subprocess.run(
             [
                 *base.launcher_argv(ctx, spec),
-                "--native-profile",
-                str(ctx.root / profile),
+                *held,
                 "--skip-generations",
                 str(skipped_generations(stage.plan, pair)),
             ],

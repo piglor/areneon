@@ -469,7 +469,7 @@ def test_the_smoke_plays_a_handful_of_games_and_only_without_a_gpu_a_tiny_networ
 STAGE_CONFIG = {"sheet_regimes": {"open_format": "openfmt"}}
 
 
-def stage(tmp: Path, *, plan: dict[str, Any] | None = None) -> st.Stage:
+def stage(tmp: Path, *, cpu: bool = False, plan: dict[str, Any] | None = None) -> st.Stage:
     installed = st.Installed(Path("/node/bin"), tmp / "ledger.jsonl", tmp / "seat.json")
     (tmp / "config/regulation").mkdir(parents=True, exist_ok=True)
     for path in (base.ACTIVE_REGULATION, *PROFILES):
@@ -481,6 +481,7 @@ def stage(tmp: Path, *, plan: dict[str, Any] | None = None) -> st.Stage:
         STAGE_CONFIG,
         plan or committed(st.PLAN),
         installed,
+        cpu=cpu,
         run=lambda argv, **_where: " ".join(argv),
     )
 
@@ -500,14 +501,16 @@ def test_a_stage_has_its_own_files_and_the_plans_audit_and_slots(tmp_path: Path)
 
 def test_the_checkpoint_step_is_sized_to_the_machine(tmp_path: Path) -> None:
     def value(vcpus: int, flag: str, *, cpu: bool = False) -> str | None:
-        argv = st.checkpoint_step(stage(tmp_path), vcpus, cpu=cpu).argv
+        argv = st.checkpoint_step(stage(tmp_path, cpu=cpu), vcpus).argv
         return argv[argv.index(flag) + 1] if flag in argv else None
 
     assert value(12, "--load-processes") == "4" and value(1, "--load-processes") == "1"
-    # held to the settings file by the loop, on a machine with no GPU too
-    for cpu in (False, True):
-        assert str(value(12, "--native-profile", cpu=cpu)).endswith(st.NATIVE_PROFILE)
-        assert value(12, "--native-workers", cpu=cpu) is None
+    # held to the settings file by the loop, except on a machine with no GPU
+    assert str(value(12, "--native-profile")).endswith(st.NATIVE_PROFILE)
+    assert value(12, "--native-workers") is None
+    assert value(4, "--native-profile", cpu=True) is None
+    assert value(4, "--native-workers", cpu=True) == "3"
+    assert value(4, "--native-threads", cpu=True) == "2"
     assert value(12, "--learner-resident-mb") == "4096"
     assert value(4, "--learner-resident-mb", cpu=True) is None
     step = st.checkpoint_step(stage(tmp_path), 12)
@@ -649,13 +652,15 @@ sys.exit(3 if mode in ("void", "silent") else 0)
 """
 
 
-def launch(tmp: Path, mode: str, *, arm: str = st.NATIVE, **extra: Any) -> dict[str, Any]:
+def launch(
+    tmp: Path, mode: str, *, held: bool = True, arm: str = st.NATIVE, **extra: Any
+) -> dict[str, Any]:
     tmp.mkdir(exist_ok=True)
     script = tmp / "launcher.py"
     script.write_text(LAUNCHER)
     made = stage(tmp)
     ctx = replace(made.ctx, launcher=(sys.executable, str(script), mode))
-    done = st.run_arm(st.Stage(ctx, made.plan), 1, arm, **extra)
+    done = st.run_arm(st.Stage(ctx, made.plan, held), 1, arm, **extra)
     assert not list((ctx.out / "work").iterdir()), "the run's games are deleted"
     return done
 
@@ -665,6 +670,16 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
     assert done["record"] == native() and "void" not in done
     assert 0 <= done["steal_permille"] <= 1000
     assert done["sheets"] == [{"open": 3, "closed": 9}, {"open": 4, "closed": 9}]
+
+
+def test_a_smoke_with_no_gpu_is_not_held_to_the_settings_file(tmp_path: Path) -> None:
+    made = stage(tmp_path, cpu=True)
+    command = json.loads(made.ctx.env["ARENEON_WAVE_SERVICE_COMMAND"])
+    assert command[command.index("--rows") + 1] == "1" and not made.held
+    with pytest.raises(ServiceCommandError, match="--device"):
+        profiled_flags(command)
+    free = launch(tmp_path / "d", "silent", held=False)
+    assert "--native-profile" not in free["tail"] and "launched native-wave 2" in free["tail"]
 
 
 def test_a_launcher_call_can_have_another_setting_and_name(tmp_path: Path) -> None:
