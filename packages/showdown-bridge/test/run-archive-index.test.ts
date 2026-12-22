@@ -24,6 +24,7 @@ const MESSAGES: Record<string, string> = {
   "duplicate-path": ORDER,
   "paths-differ-by-case": "paths must differ ignoring case",
   "file-is-directory": "a path cannot be both a file and a directory",
+  "file-is-directory-by-case": "a path cannot be both a file and a directory",
   "other-generation": FOREIGN,
   "other-run-file": FOREIGN,
   "other-generation-summary": FOREIGN,

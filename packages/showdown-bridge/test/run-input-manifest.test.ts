@@ -28,6 +28,7 @@ const MESSAGES: Record<string, string> = {
   "config-inside-dataset": "the config file cannot be inside the dataset directory",
   "dataset-dir-empty": "the dataset directory must hold at least one file",
   "file-is-directory": "a path cannot be both a file and a directory",
+  "file-is-directory-by-case": "a path cannot be both a file and a directory",
   "dataset-dir-is-file": "a path cannot be both a file and a directory",
 };
 

@@ -68,6 +68,7 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
     "run-archive-index/duplicate-path": change((copy) => (copy.files[2].path = "generations/g000001/manifest.json")),
     "run-archive-index/paths-differ-by-case": path("generations/g000001/Manifest.json"),
     "run-archive-index/file-is-directory": path("generations/g000001/manifest.json/x"),
+    "run-archive-index/file-is-directory-by-case": path("generations/g000001/MANIFEST.json/x"),
     "run-archive-index/other-generation": path("generations/g000000/e.json"),
     "run-archive-index/other-run-file": path("generations.json"),
     "run-archive-index/other-generation-summary": change((copy) => (copy.files[5].path = "native/g000002.json")),

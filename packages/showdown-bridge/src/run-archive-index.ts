@@ -2,7 +2,7 @@
 // run as its machine stored it in the results bucket. The schema checks the
 // shape; the rules the contract profile cannot say are checked here:
 //   - every path is a safe relative path (`isSafeRelativePath`), the paths are
-//     sorted and unique, also ignoring case, and none is also a directory;
+//     sorted and unique, and none is also a directory, both also ignoring case;
 //   - every file belongs to this generation: its own directory, a checkpoint,
 //     or a file of the run (`isArchivedRunFile`); its manifest and the run config are there;
 //   - the pieces are `segment_size` long but the last, and add up to the files;
@@ -63,8 +63,8 @@ export function readRunArchiveIndex(value: unknown): RunArchiveIndex {
   if (!paths.every(isSafeRelativePath)) fail("paths must be safe relative paths: no absolute path, no empty, dot or dot-dot segment and no backslash");
   if (paths.some((path, at) => at > 0 && path <= (paths[at - 1] as string))) fail("files must be sorted by path, each once");
   if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length) fail("paths must differ ignoring case: a case-insensitive disk would merge them");
-  const directories = new Set(paths.flatMap((path) => path.split("/").slice(0, -1).map((_, at, parts) => parts.slice(0, at + 1).join("/"))));
-  if (paths.some((path) => directories.has(path))) fail("a path cannot be both a file and a directory");
+  const directories = new Set(paths.flatMap((path) => path.split("/").slice(0, -1).map((_, at, parts) => parts.slice(0, at + 1).join("/").toLowerCase())));
+  if (paths.some((path) => directories.has(path.toLowerCase()))) fail("a path cannot be both a file and a directory");
   const own = `generations/${generationName(index.generation)}/`;
   if (!paths.every((path) => path.startsWith(own) || CHECKPOINT.test(path) || isArchivedRunFile(path, index.generation))) fail("a file does not belong to this generation");
   if (!paths.includes(`${own}manifest.json`) || !paths.includes(ARCHIVED_RUN_CONFIG)) fail("the generation's manifest and the run config must be among the files");
