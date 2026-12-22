@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -22,9 +23,12 @@ from areneon_ml.loop.native_service import (
     native_flags,
     profiled_flags,
     service_command,
+    sheet_flags,
 )
-from areneon_ml.loop.play import NodePlayer, PlayRequest
+from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest
 from areneon_ml.native_play.service import parse_args
+
+from tests.ml.learner.support import tiny_config
 
 FIXTURE = Path(__file__).parents[3] / "fixtures" / "native-loop" / "session-command.json"
 EXPECTED: dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -50,6 +54,14 @@ def player() -> NodePlayer:
         policy_workers=RUN["policy_workers"],
         session=True,
     )
+
+
+@pytest.fixture(autouse=True)
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The run's config, at the relative path the fixture names."""
+    monkeypatch.chdir(tmp_path)
+    Path(RUN["config"]).write_text(json.dumps(tiny_config().raw))
+    return tmp_path
 
 
 def test_the_loop_starts_the_session_the_window_measures(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -160,3 +172,73 @@ def test_the_service_reads_no_shortened_flag(capsys: pytest.CaptureFixture[str])
 def test_the_run_command_uses_the_script_the_window_uses() -> None:
     source = Path(main_module.__file__).read_text(encoding="utf-8")
     assert f'"{EXPECTED["play_script"]}"' in source
+
+
+# -- a run whose pair reads the opponent sheet -------------------------------------------------
+
+
+def sheet_config(regimes: bool) -> dict[str, Any]:
+    raw: dict[str, Any] = json.loads(json.dumps(tiny_config().raw))
+    raw["model"]["encoder"]["options"] = {
+        "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": "a" * 64}
+    }
+    if regimes:
+        raw["sheet_regimes"] = {"open_format": "opened"}
+    return raw
+
+
+def test_the_runs_config_adds_the_sheet_and_the_open_format(tmp_path: Path) -> None:
+    (tmp_path / "opened.json").write_text("{}")
+    dex, sheet = str(tmp_path / "closed.json"), Path("sheet.json")
+    opened = str(tmp_path / "opened.json")
+    assert sheet_flags(tiny_config().raw, GOOD, sheet) == {}
+    assert sheet_flags(sheet_config(False), GOOD, sheet) == {"--sheet-config": "sheet.json"}
+    both = {"--sheet-config": "sheet.json", "--open-dex": opened}
+    assert sheet_flags(sheet_config(True), [*GOOD, "--dex", dex], sheet) == both
+    assert sheet_flags(sheet_config(True), [*GOOD, f"--dex={dex}"], sheet) == both
+    # What the command names itself is left as it is.
+    own = [*GOOD, "--sheet-config=mine.json", "--open-dex", "other.json"]
+    assert sheet_flags(sheet_config(True), own, sheet) == {}
+
+
+def test_an_open_format_that_was_not_exported_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ServiceCommandError, match="names no --dex"):
+        sheet_flags(sheet_config(True), GOOD, Path("s"))
+    with pytest.raises(ServiceCommandError, match=r"opened\.json is not beside the --dex"):
+        sheet_flags(sheet_config(True), [*GOOD, "--dex", str(tmp_path / "c.json")], Path("s"))
+
+
+def test_the_play_writes_the_sheet_file_and_starts_the_service_with_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = tmp_path / "node"
+    node.write_text(
+        f"#!{sys.executable}\nimport json, sys\n"
+        "open(sys.argv[-1], 'w').write(json.dumps(sys.argv[1:]))\n"
+    )
+    node.chmod(0o755)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    made = replace(player(), node=str(node), run_dir=run_dir)
+    monkeypatch.setenv(SERVICE_COMMAND, json.dumps(GOOD))
+    out = run_dir / "native" / "sheet-config.json"
+
+    def service(asked: NativeRequest) -> Any:
+        return json.loads((made._environment(asked) or {})[SERVICE_COMMAND])
+
+    assert service(native(workers=3)) == GOOD
+    assert not out.exists()
+    Path(RUN["config"]).write_text(json.dumps(sheet_config(False)))
+    assert service(native(workers=3)) == [*GOOD, "--sheet-config", str(out)]
+    asked = json.loads(out.read_text())
+    assert asked == [
+        "/repo/packages/team-dataset/scripts/native-sheet-config.ts",
+        *("--config", RUN["config"]),
+        *("--out", str(out)),
+    ]
+    # The in-process host of a run without workers builds its blocks by itself.
+    assert SERVICE_COMMAND not in made._sheet(native())
+
+    node.write_text("#!/bin/sh\necho 'the run names another opponent sheet source' >&2\nexit 1\n")
+    with pytest.raises(PlayError, match="another opponent sheet source"):
+        service(native(workers=3))
