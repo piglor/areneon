@@ -52,6 +52,14 @@ createInterface({ input: child.stdout }).on("line", (line) => {
 child.on("close", (code) => process.exit(code ?? 1));
 `;
 
+// The learner's own check of a stream (it raises on the first line or whole-stream rule that does not hold), then the number of examples it read.
+const READ_STREAM = `
+import json, sys
+from areneon_contracts.training import read_stream
+with open(sys.argv[1], encoding="utf-8") as stream, open(sys.argv[2], encoding="utf-8") as manifest:
+    print(len(read_stream(stream.read(), json.load(manifest))))
+`;
+
 const OPEN_FORMAT = ACTIVE_OPEN_FORMAT;
 // Three runs: the closed format on the in-process host, and two with `sheet_regimes` (half the games in the open-sheet format) on the inference service with a Rust
 // worker: one whose encoder reads no opponent sheet, and one whose encoder reads it (the belief's block in a closed game, the engine's sheet in an open one).
@@ -166,6 +174,13 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
       expect(new Set(native)).toEqual(new Set([FORMAT, OPEN_FORMAT]));
     }
   }, 1_200_000);
+
+  it("the learner's reader takes the generation's stream with its training set, every line", () => {
+    const play = join(dir, "good", "work", "play");
+    const read = run(python as string, ["-I", "-c", READ_STREAM, join(play, "stream.jsonl"), join(play, "training-set.json")], {});
+    expect(Number(read)).toBe(readFileSync(join(play, "stream.jsonl"), "utf8").split("\n").filter((text) => text !== "").length);
+    expect(Number(read)).toBeGreaterThan(0);
+  });
 
   it.skipIf(!variant.regimes)("canary: a |showteam| line is in every open game's Episode and in no closed game's; with the opponent sheet, each example's block is of its game's regime", () => {
     const play = join(dir, "good", "work", "play");
