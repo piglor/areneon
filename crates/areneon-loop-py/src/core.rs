@@ -490,7 +490,11 @@ fn sheet_serving(root: &Path, sheet: &Value, dex_path: &str) -> Result<SheetServ
     };
     let file = |key: &str| read_json(&root.join(text(key)?));
     // The shown-species table of the vocabulary's format sits beside the vocabulary (`shown-species.json`).
-    let shown = read_json(&root.join(text("vocabulary")?).with_file_name("shown-species.json"))?;
+    let shown = read_json(
+        &root
+            .join(text("vocabulary")?)
+            .with_file_name("shown-species.json"),
+    )?;
     let vocabulary = BeliefVocabulary::read(&file("vocabulary")?, &shown).map_err(shape)?;
     let setup = BeliefSetup {
         prior: UsagePrior::read(&file("prior")?).map_err(shape)?,
