@@ -169,7 +169,17 @@ running, the watchdog's log says `NO PUSH IS TAKING THIS STOP OFF THE MACHINE` w
 again, and follow "Giving up the machine" in `docs/run-results.md`.
 
 To go on after reading why it stopped, rename `stop.json` to `accepted-stop-1.json` (the next one
-`accepted-stop-2.json`, and so on) and start the same command again. The push stores that the stop was accepted.
+`accepted-stop-2.json`, and so on) and start the same command again. The push stores that the stop was accepted. Never
+delete the record or move it elsewhere: the watchdog counts the stops, and refuses the start as `stop_not_accepted`.
+
+Never remove `<run-dir>.watch/` either: it holds the hours used. A run that has generations is not started without it:
+
+| Refusal | What to do |
+| --- | --- |
+| `watch_state_missing` | If the run was played without a watchdog until now, add `--never-watched` once. Otherwise restore the directory, or pull the run again (`docs/run-results.md`) |
+| `watch_state_lost` | The results push has stored more hours or stops of this run than the directory shows. Pull the run again |
+
+Nothing on the machine can prevent somebody from removing all of these files together. The records in the bucket stay.
 
 The exit code is 20 after a stop, 21 when the start was refused, 2 for a wrong command line, and the run's own code
 otherwise.

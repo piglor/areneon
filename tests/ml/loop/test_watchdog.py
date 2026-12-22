@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -521,6 +523,102 @@ def test_a_state_of_the_watchdog_that_cannot_be_read_is_refused(
     assert start(host) == watchdog.EXIT_REFUSED
     refusal = "limits_changed" if "null" in text else "watch_state_invalid"
     assert refusal in capsys.readouterr().err
+
+
+def stopped_once(host: Path) -> Path:
+    """A run its watchdog stopped after generation 2; returns the watch directory."""
+    assert start(host, "--forfeit-at", "2") == watchdog.EXIT_STOPPED
+    folder = host / "run.watch"
+    assert json.loads((folder / watchdog.WATCH).read_text())["stops"] == 1
+    return folder
+
+
+def refused_for(host: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> list[str]:
+    capsys.readouterr()
+    assert start(host, "--forfeit-at", "0", *extra) == watchdog.EXIT_REFUSED
+    found = re.findall(r"^watchdog: refused: (\w+):", capsys.readouterr().err, re.MULTILINE)
+    return [str(code) for code in found]
+
+
+def test_a_stop_counts_as_accepted_only_by_its_renamed_record(
+    host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stopped_once(host)
+    stop, accepted = folder / watchdog.STOP, folder / "accepted-stop-1.json"
+    assert refused_for(host, capsys) == ["run_stopped"]
+    record = stop.read_text()
+    stop.unlink()
+    assert refused_for(host, capsys) == ["stop_not_accepted"]
+    (host / "elsewhere.json").write_text(record)  # moved away: not accepted either
+    assert refused_for(host, capsys) == ["stop_not_accepted"]
+    for wrong in ("", "{}", "[]"):
+        accepted.write_text(wrong)
+        assert refused_for(host, capsys) == ["watch_state_invalid"]
+    accepted.unlink()
+    (folder / "accepted-stop-2.json").write_text(record)  # not the first one's name
+    assert refused_for(host, capsys) == ["watch_state_invalid"]
+    (folder / "accepted-stop-2.json").rename(accepted)
+    # The run goes on, is stopped again, and one accepted stop is no longer enough.
+    write(host / "run/generations/g000003/generation.json", {"forfeits": 9, "games": [{}] * 10})
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    assert json.loads((folder / watchdog.WATCH).read_text())["stops"] == 2
+    stop.unlink()
+    assert refused_for(host, capsys) == ["stop_not_accepted"]
+    (folder / "accepted-stop-2.json").write_text('{"accepted": true}')  # as a pull leaves it
+    assert start(host, "--forfeit-at", "0") == 0
+
+
+def test_a_stop_its_watchdog_did_not_live_to_count_is_counted_by_the_next_start(
+    host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stopped_once(host)
+    state = json.loads((folder / watchdog.WATCH).read_text())
+    write(folder / watchdog.WATCH, state | {"stops": 0})
+    record = (folder / watchdog.STOP).read_text()
+    assert refused_for(host, capsys) == ["run_stopped"]
+    (folder / watchdog.STOP).unlink()
+    assert refused_for(host, capsys) == ["stop_not_accepted"]
+    # Accepted before any start could count it: then the accepted one is the count.
+    write(folder / watchdog.WATCH, state | {"stops": 0})
+    (folder / "accepted-stop-1.json").write_text(record)
+    assert start(host, "--forfeit-at", "0") == 0
+    assert json.loads((folder / watchdog.WATCH).read_text())["stops"] == 1
+
+
+def test_a_run_that_was_watched_is_not_started_without_its_state(
+    host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stopped_once(host)
+    noted = host / "run.push" / "watched.json"
+    (folder / watchdog.WATCH).unlink()  # the stop is still there
+    assert refused_for(host, capsys, "--never-watched") == ["watch_state_lost"]
+    shutil.rmtree(folder)
+    assert refused_for(host, capsys) == ["watch_state_missing"]  # the run has generations
+    write(noted, {"format": "run-watched/1", "stops": 1, "used_seconds": 5})
+    assert refused_for(host, capsys, "--never-watched") == ["watch_state_lost"]
+    noted.unlink()
+    # Its owner says so: it starts, is judged from its first generation, and stopped for the second.
+    assert start(host, "--forfeit-at", "0", "--never-watched") == watchdog.EXIT_STOPPED
+
+
+@pytest.mark.parametrize(
+    ("known", "code"),
+    [
+        ({"stops": 1, "used_seconds": 5}, "watch_state_lost"),
+        ({"stops": 0, "used_seconds": 3600}, "watch_state_lost"),
+        ({}, "watch_state_invalid"),
+        ({"stops": 0, "used_seconds": 50}, None),
+    ],
+)
+def test_a_state_older_than_what_the_push_stored_is_refused(
+    host: Path, capsys: pytest.CaptureFixture[str], known: dict[str, int], code: str | None
+) -> None:
+    assert start(host, "--forfeit-at", "0", "--generations", "1") == 0
+    write(host / "run.push" / "watched.json", {"format": "run-watched/1"} | known)
+    if code is None:
+        assert start(host, "--forfeit-at", "0") == 0
+    else:
+        assert refused_for(host, capsys) == [code]
 
 
 def test_a_run_another_process_still_runs_is_refused(

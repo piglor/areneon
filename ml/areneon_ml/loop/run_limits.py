@@ -49,6 +49,12 @@ REFUSALS = {
     "native_changed": "an installed native file or the ledger is not the one the setup recorded",
     "ledger_other": "the run config declares another ledger than the installed one",
     "watch_state_invalid": "the watchdog's own state of this run cannot be read",
+    "watch_state_missing": "the run has generations but no state of a watchdog; if no watchdog ever"
+    " watched it, say so with --never-watched",
+    "watch_state_lost": "this run was watched before, and the watchdog's state is gone or older"
+    " than what the results push stored; pull the run from the bucket",
+    "stop_not_accepted": "the run was stopped more often than there are accepted stops; rename its"
+    " stop.json to accepted-stop-<n>.json, never delete it",
     "watchdog_running": "another watchdog is watching this run",
     "run_in_progress": "another process runs this run, and it is not one a watchdog left behind",
     "run_stopped": "the watchdog stopped this run; read its stop record before starting it again",
