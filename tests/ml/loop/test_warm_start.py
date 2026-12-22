@@ -595,8 +595,10 @@ def old_clone(tmp_path: Path) -> tuple[Path, Path]:
 def historical(monkeypatch: pytest.MonkeyPatch) -> None:
     """Check the committed record against the facts format it names (the code now runs another)."""
 
-    def named(*args: Any, **_ignored: Any) -> set[str]:
-        return rebind.old_versions(*args[:4], facts_format="history-facts/3")
+    def named(
+        game: Any, config: Any, rebinds: Any = None, root: Any = rebind.REPO, *_ignored: Any
+    ) -> set[str]:
+        return rebind.old_versions(game, config, rebinds, root, facts_format="history-facts/3")
 
     monkeypatch.setattr(warm_start, "old_versions", named)
     monkeypatch.setattr(checkpoint_files, "old_versions", named)
