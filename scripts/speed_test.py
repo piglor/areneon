@@ -693,7 +693,10 @@ def pairs_of(store: Store, plan: Mapping[str, Any]) -> list[dict[str, Any]]:
 
 
 def interval(values: Sequence[float]) -> dict[str, Any]:
-    """The geometric mean of the pairs' ratios and its 95% interval (Student's t on the logarithms; none for one pair)."""
+    """The geometric mean of the pairs' ratios and its 95% interval (Student's t on the logarithms; none for one pair).
+
+    Every pair plays the same games, so the interval covers the machine's noise and not the choice of games.
+    """
     if not values:
         return {"pairs": 0}
     logs = [math.log(v) for v in values]
