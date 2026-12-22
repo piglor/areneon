@@ -22,6 +22,7 @@ export const RUN_ARCHIVE_REFUSALS = [
   "run_invalid",
   "run_private",
   "run_unsupported",
+  "run_file_unknown",
   "generation_invalid",
   "generation_changed",
   "generation_gap",
@@ -38,6 +39,7 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   run_invalid: "the run directory holds no valid run config",
   run_private: "a private run is never archived in the results bucket",
   run_unsupported: "a population run is not supported",
+  run_file_unknown: "the run directory holds a file no archive would keep, so a rebuilt run could not go on",
   generation_invalid: "a committed generation is incomplete or holds something other than plain files",
   generation_changed: "a committed generation's files are not the ones its manifest or a checkpoint's name states",
   generation_gap: "the generations are not without a gap from 0",
@@ -121,6 +123,23 @@ export async function openRun(dir: string): Promise<ArchivedRun> {
   return { dir, runKey: config.seeds.run_key, configHash: await runConfigHash(config) };
 }
 
+/** The lock and files still being written. */
+const HIDDEN = /(^|\/)\.[^/]+$/;
+const PER_GENERATION = /^(metrics|native)\/g[0-9]{6}\.json$/;
+
+/**
+ * Refuse a run directory with a file the archive has no place for (another tool's, or a new one of the loop's): it would
+ * be missing after a rebuild without anybody noticing.
+ */
+export function checkRunFiles(dir: string): void {
+  const known = new Set(archivedRunFiles(0));
+  const paths = readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    if (!entry.isDirectory()) return [entry.name];
+    return entry.name === "generations" || entry.name === "checkpoints" ? [] : walk(dir, entry.name);
+  });
+  if (paths.some((path) => !known.has(path) && !PER_GENERATION.test(path) && !HIDDEN.test(path))) throw new RunArchiveError("run_file_unknown");
+}
+
 /** The newest committed generation, or null before there is one; the directories must run from 0 without a gap. */
 export function newestGeneration(dir: string): number | null {
   const root = join(dir, "generations");
@@ -191,6 +210,7 @@ export type PartSink = (bytes: Uint8Array) => Promise<void>;
  * with a sink, the compressed pieces handed over one at a time (at most one piece is held).
  */
 export async function packGeneration(run: ArchivedRun, generation: number, previous: string | null, sink?: PartSink, segmentBytes = SEGMENT_BYTES): Promise<RunArchiveIndex> {
+  checkRunFiles(run.dir);
   let sources: Source[];
   let manifest: GenerationManifest;
   try {
