@@ -3,10 +3,10 @@
 hands a checkpoint on as evidence asks it too (``loop provenance``).
 
 It is refused when the pair's ancestry holds a tainted generation nobody cleared, a native
-generation whose records do not name the engine, a native engine below the full tier, or, for a
-lineage from a fresh network, an engine that the run's own model has not checked; when that check
-found a difference; and while battles declared for it are not accounted for. How strong the pair
-is, is another question. The run is only read.
+generation whose records do not name the engine or that no tensor audit checked, a native engine
+below the full tier, or, for a lineage from a fresh network, an engine that the run's own model has
+not checked; when that check found a difference; and while battles declared for it are not
+accounted for. How strong the pair is, is another question. The run is only read.
 """
 
 from __future__ import annotations
@@ -26,12 +26,27 @@ from areneon_ml.loop.driver import (
     native_generations,
     provenance_graph,
 )
+from areneon_ml.loop.native_run import summary_dir
 from areneon_ml.loop.own_model_check import (
     OwnModelCheckError,
     recorded_difference,
     recorded_pass,
     unaccounted,
 )
+
+#: The modes of a tensor audit that compared something (ADR-032 section 5.4).
+AUDITED = ("full", "sampled")
+
+
+def _audited(run_dir: Path, generation: int) -> bool:
+    """Whether a generation's native games were audited: the kept summary says that decisions were
+    compared and none differed. One that is gone or cannot be read says nothing."""
+    try:
+        summary = layout.read_json(summary_dir(run_dir) / f"g{generation:06d}.json")
+        audit = summary["tensor_audit"]
+        return bool(audit["mode"] in AUDITED and audit["checked"] > 0 and audit["mismatched"] == 0)
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
 
 
 def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, Any]:
@@ -50,6 +65,7 @@ def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, A
     graph = provenance_graph(run_dir)
     played = native_generations(run_dir, asked)
     unnamed = [str(number) for number, said in played.items() if not said]
+    unaudited = [str(number) for number in played if not _audited(run_dir, number)]
     # A warm start's own records may name an engine as well.
     native = bool(played or graph.simulated_ancestry(pair))
     events = read_run_log(run_dir)
@@ -78,6 +94,7 @@ def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, A
                 open_ranges if native else [],
             ),
             ("a native generation names no simulator", unnamed),
+            ("a native generation has no tensor audit", unaudited),
             ("the lineage holds an uncleared taint", graph.tainted_ancestry(pair)[:1]),
             (
                 "the lineage holds a provisional-tier native simulator",

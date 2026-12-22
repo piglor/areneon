@@ -65,6 +65,8 @@ export const ALLOWED_USERS = new Set([
   "ml/areneon_ml/loop/switch_backend.py",
   // The check of the engine with the run's own model: its declaration, its result and its deadline. It reads the run's config and records, and imports no engine.
   "ml/areneon_ml/loop/own_model_check.py",
+  // May a pair be adopted: it reads the kept summaries for the tensor audit and imports no engine.
+  "ml/areneon_ml/loop/adoption.py",
   "ml/areneon_ml/loop/play.py",
   // The throughput harness's pre-step (M-A, #1539): builds the same standing file the driver hands the play script, with the driver's own code.
   "ml/areneon_ml/loop/native_standing.py",

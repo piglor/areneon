@@ -83,6 +83,32 @@ def test_an_uncleared_taint_refuses_the_generation_and_what_came_after_it(tmp_pa
             adoptable(run, generation)
 
 
+def test_a_native_generation_without_a_tensor_audit_refuses_it_and_what_came_after(
+    tmp_path: Path,
+) -> None:
+    run = declared(tmp_path, 3)
+    record_check(run, result(run))
+    path = run / "native" / "g000002.json"
+    kept = path.read_text()
+    audited = json.loads(kept)
+    for tensor_audit in (
+        {"mode": "off", "checked": 0, "mismatched": 0, "ms": 0},
+        {"mode": "sampled", "checked": 0, "mismatched": 0, "ms": 0},
+        {"mode": "full", "checked": 9, "mismatched": 1, "ms": 1},
+        None,
+    ):
+        path.write_text(json.dumps({**audited, "tensor_audit": tensor_audit}))
+        for generation in (2, 3):
+            with pytest.raises(LoopError, match=r"has no tensor audit: 2$"):
+                adoptable(run, generation)
+    path.unlink()
+    with pytest.raises(LoopError, match=r"has no tensor audit: 2$"):
+        adoptable(run)
+    assert adoptable(run, 1)["generation"] == 1
+    path.write_text(kept)
+    assert adoptable(run)["generation"] == 3
+
+
 def test_a_provisional_ledger_is_refused_whatever_else_holds(tmp_path: Path) -> None:
     def provisional(raw: dict[str, Any]) -> None:
         natively(raw, tier="provisional")

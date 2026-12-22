@@ -80,6 +80,9 @@ class Player(Counts, Standing):
         native = not modes or modes[-1] == "native"
         self.native_games[request.generation - 1] = 2 if native else 0
         super().play(request)
+        summary = layout.read_json(request.native.summary_path)
+        summary["tensor_audit"] = {"mode": "full", "checked": 9, "mismatched": 0, "ms": 1}
+        layout.write_json(request.native.summary_path, summary)
 
     def revocation(self, state_path: Path, result: Path, at: int) -> dict[str, Any]:
         """Like the Node side: the ledger event and a taint of what was committed."""

@@ -1456,6 +1456,8 @@ It reads the run and writes nothing. It refuses, with every reason, when
 
 - a tainted generation that nobody cleared is among the pair's ancestors;
 - they were played natively below the full tier, or their records do not name the engine;
+- a native generation up to the pair has no tensor audit, or its summary (`native/g<N>.json`) is gone: every generation played
+  without `--native-wave`, for example;
 - a run from a fresh network has no passed check with its own model, or that check found a difference;
 - battles were declared for that check and nobody recorded what became of them.
 
