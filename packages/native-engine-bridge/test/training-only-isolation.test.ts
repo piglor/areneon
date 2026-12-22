@@ -20,7 +20,7 @@ export const EVALUATION_KINDS: Record<string, RegExp> = {
   progress: /progress/i,
   "head-to-head": /head-to-head|h2h|versus/i,
   "private-test": /private[-_]test/i,
-  "never-native": /hypothetical-preview|preview-solve|preview-payoff|prediction-quality|reducer-sweep/i,
+  "never-native": /hypothetical-preview|preview-solve|preview-payoff|prediction-quality|sheet-quality|reducer-sweep/i,
   "eval-dataset": /eval[-_]dataset/i,
   "best-response": /best[-_]response/i,
   scripted: /scripted/i,
@@ -57,6 +57,8 @@ export const ALLOWED_USERS = new Set([
   "ml/areneon_ml/loop/__main__.py",
   "ml/areneon_ml/loop/driver.py",
   "ml/areneon_ml/loop/native_run.py",
+  // The record of which host plays a run's native generations: it reads the driver's own settings (NativeRun) and writes one file, and imports no engine.
+  "ml/areneon_ml/loop/native_host.py",
   "ml/areneon_ml/loop/play.py",
   // The throughput harness's pre-step (M-A, #1539): builds the same standing file the driver hands the play script, with the driver's own code.
   "ml/areneon_ml/loop/native_standing.py",

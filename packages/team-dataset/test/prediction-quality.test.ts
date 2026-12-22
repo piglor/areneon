@@ -284,7 +284,14 @@ describe("the harness stays outside every actor", () => {
   it("is imported by no source file of any package, and not exported from a package index", () => {
     const importers = readdirSync(root)
       .flatMap((pkg) => sources(join(root, pkg, "src")))
-      .filter((file) => readFileSync(file, "utf8").includes("prediction-quality") && !file.endsWith("prediction-quality.ts"));
+      .filter((file) => readFileSync(file, "utf8").includes("prediction-quality") && !file.endsWith("prediction-quality.ts") && !file.endsWith("sheet-quality.ts"));
+    expect(importers.map((f) => relative(root, f))).toEqual([]);
+  });
+
+  it("has one other evaluation-only user, the sheet quality measure, which no source file imports either", () => {
+    const importers = readdirSync(root)
+      .flatMap((pkg) => sources(join(root, pkg, "src")))
+      .filter((file) => readFileSync(file, "utf8").includes("sheet-quality") && !file.endsWith("sheet-quality.ts"));
     expect(importers.map((f) => relative(root, f))).toEqual([]);
   });
 
