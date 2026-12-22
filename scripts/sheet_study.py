@@ -146,6 +146,26 @@ def last_json(argv: Sequence[str], root: Path, node_bin: Path) -> dict[str, Any]
     return value
 
 
+def check_quality(found: Mapping[str, Any]) -> None:
+    """Refuses a quality report that measured nothing: every point of the game must have been reached."""
+    if not found["points"] or min(found["points"].values()) < 1:
+        raise base.Refused("the quality was measured on no decision at some point of the game")
+
+
+def check_cost(found: Mapping[str, Any], features_hash: str) -> None:
+    """Refuses a cost that says nothing: another belief, a regime with no decision, an empty load, or a belief that mostly refused
+    (such a guess costs little, so it would make the gate look passed)."""
+    if found["belief_features_hash"] != features_hash:
+        raise base.Refused("the cost was measured on another belief than the quality")
+    requests = found["requests"]
+    if min(requests["open"]["n"], requests["closed"]["n"], found["load"]["examples"]) < 1:
+        raise base.Refused("the cost was measured on no decision in one of the two kinds of game")
+    if 100 * found["refused"] > requests["all"]["n"]:
+        raise base.Refused(
+            "the belief refused more than 1% of the decisions the cost was measured on"
+        )
+
+
 def quality_argv(archive: Path, games: int) -> list[str]:
     return [
         "node",
@@ -254,8 +274,7 @@ def measure_cost(  # noqa: PLR0913, PLR0917
         found = ask(cost_argv(run_dir, block, plan), root, node_bin)
         stolen_after, total_after = st.cpu_ticks(stat())
         steal = 1000 * (stolen_after - stolen) // max(1, total_after - total)
-        if found["belief_features_hash"] != features_hash:
-            raise base.Refused("the cost was measured on another belief than the quality")
+        check_cost(found, features_hash)
         store.save(f"cost-{block}", {**found, "host": host, "steal_permille": steal})
         p99 = found["requests"]["all"]["p99_ms"]
         load = found["load"]

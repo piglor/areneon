@@ -77,6 +77,8 @@ export interface SheetCostReport {
   readonly belief_features_hash: string;
   readonly episodes: number;
   readonly requests: { readonly open: Percentiles; readonly closed: Percentiles; readonly all: Percentiles };
+  /** Of these requests, the ones the belief refused: such a block is quick to make, so many of them would understate the cost. */
+  readonly refused: number;
   /** `saved`: with the blocks saved at play time, as a run loads; `rebuilt`: with every block built again. */
   readonly load: { readonly repeats: number; readonly examples: number; readonly without_ms: number; readonly saved: LoadCost; readonly rebuilt: LoadCost };
   readonly caps: typeof SHEET_COST_CAPS;
@@ -101,6 +103,7 @@ export async function measureSheetCost(input: SheetCostInput): Promise<SheetCost
   try {
     // The cost of one request: the block of every decision, by the regime of the Episode's format. The blocks are saved as a game process saves them.
     const timed: Record<SheetRegime, number[]> = { open: [], closed: [] };
+    let refused = 0;
     for (const episode of own) {
       const { showdown_commit, format_id } = episode.provenance.manifest;
       const regime: SheetRegime = formats === undefined ? "closed" : sheetRegimeOf(showdown_commit, format_id);
@@ -112,6 +115,7 @@ export async function measureSheetCost(input: SheetCostInput): Promise<SheetCost
         timed[regime].push(now() - t0);
         played.set(observation.identity.request_seq, block);
       }
+      refused += builder.counts().refused;
       if (!(await writePlaySheets(source, episode, await episodeHash(episode, nodeSha256), played, saved))) throw new Error("an Episode's blocks could not be saved: they do not cover its decisions");
     }
 
@@ -140,6 +144,7 @@ export async function measureSheetCost(input: SheetCostInput): Promise<SheetCost
       belief_features_hash: source,
       episodes: own.length,
       requests: { open: percentiles(timed.open), closed: percentiles(timed.closed), all },
+      refused,
       load,
       caps: SHEET_COST_CAPS,
       within_caps: {

@@ -329,6 +329,7 @@ describe("a tiny mixed-regime generation with the belief as the closed source", 
     expect(report.requests.open.n).toBeGreaterThan(0);
     expect(report.requests.closed.n).toBeGreaterThan(0);
     expect(report.requests.all.n).toBe(report.requests.open.n + report.requests.closed.n);
+    expect(report.refused).toBe(0);
     for (const p of [report.requests.open, report.requests.closed, report.requests.all]) expect(p.median_ms).toBeLessThanOrEqual(p.p99_ms);
     expect(report.load.without_ms).toBeGreaterThan(0);
     // the loader reads the saved blocks: building them again takes longer by far

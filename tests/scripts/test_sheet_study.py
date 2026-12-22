@@ -24,8 +24,13 @@ MACHINE = {"vcpus": 2, "ram_gib": 12.7, "disk_free_gib": 60.0}
 def cost(p99: float = 60.0, saved: float = 4.0, rebuilt: float = 900.0) -> dict[str, Any]:
     return {
         "belief_features_hash": HASH,
-        "requests": {"all": {"p99_ms": p99}},
-        "load": {"saved": {"extra_pct": saved}, "rebuilt": {"extra_pct": rebuilt}},
+        "requests": {"open": {"n": 50}, "closed": {"n": 50}, "all": {"n": 100, "p99_ms": p99}},
+        "refused": 1,
+        "load": {
+            "examples": 100,
+            "saved": {"extra_pct": saved},
+            "rebuilt": {"extra_pct": rebuilt},
+        },
     }
 
 
@@ -170,16 +175,33 @@ def test_each_block_is_played_measured_and_saved_and_a_rerun_goes_on(tmp_path: P
     assert json.loads((tmp_path / "work/run.json").read_text())["lineage_id"] == "sheet-study"
 
 
-def test_a_cost_of_another_belief_is_refused_and_not_saved(tmp_path: Path) -> None:
+NOTHING = {"n": 0, "p99_ms": 0}
+
+
+@pytest.mark.parametrize(
+    ("wrong", "message"),
+    [
+        ({"belief_features_hash": "b" * 64}, "another belief"),
+        ({"requests": {**cost()["requests"], "closed": NOTHING}}, "no decision"),
+        ({"requests": {**cost()["requests"], "open": NOTHING}}, "no decision"),
+        ({"load": {**cost()["load"], "examples": 0}}, "no decision"),
+        ({"refused": 2}, "refused more than 1%"),
+    ],
+)
+def test_a_cost_that_says_nothing_is_refused_and_not_saved(
+    tmp_path: Path, wrong: dict[str, Any], message: str
+) -> None:
     store = st.Store(tmp_path / "store")
-    with pytest.raises(base.Refused, match="another belief"):
-        run(
-            tmp_path,
-            store,
-            Fake({**cost(), "belief_features_hash": "b" * 64}),
-            dict(study.SMOKE_PLAN),
-        )
+    with pytest.raises(base.Refused, match=message):
+        run(tmp_path, store, Fake({**cost(), **wrong}), dict(study.SMOKE_PLAN))
     assert store.names("cost-") == []
+
+
+def test_a_quality_report_with_an_empty_point_is_refused() -> None:
+    study.check_quality({"points": {"preview": 4, "turn-5": 1}})
+    for points in ({}, {"preview": 4, "turn-5": 0}):
+        with pytest.raises(base.Refused, match="no decision"):
+            study.check_quality({"points": points})
 
 
 @pytest.mark.parametrize(
