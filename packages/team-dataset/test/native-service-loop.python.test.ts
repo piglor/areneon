@@ -13,8 +13,9 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, w
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { admissionHash, readAdmissionLines } from "@areneon/differential";
-import { ACTIVE_FORMAT, activeFormatSample, loadEngine } from "@areneon/showdown-bridge";
+import { admissionHash, readAdmissionLines, readBackendEventLog } from "@areneon/differential";
+import { setMode } from "@areneon/native-engine-bridge";
+import { ACTIVE_FORMAT, activeFormatSample, jcs, type Json, loadEngine } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
 import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
@@ -90,11 +91,11 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   let persistent: string;
   let service: string;
 
-  const start = (runDir: string, extra: readonly string[] = [], command = service): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
+  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
     const child = spawn(
       python as string,
       [
-        "-I", "-m", "areneon_ml.loop", "run", "--config", config, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", String(GENERATIONS), "--node", process.execPath,
+        "-I", "-m", "areneon_ml.loop", "run", "--config", config, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", String(generations), "--node", process.execPath,
         "--worker-python", python as string, "--backend-ledger", ledgerPath as string, "--native-wave", "--native-workers", String(WORKERS), "--native-threads", "2", ...extra,
       ],
       // A cache of the run's own: its events say which gate each generation took.
@@ -244,6 +245,23 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect([...seen.values()].some(isService)).toBe(true);
     await goneSoon([...seen.values()]);
     expect(existsSync(join(wrong, "generations", gen(1)))).toBe(false);
+  }, 1_800_000);
+
+  it("goes on when its play is moved to Showdown: later generations play no native game on the service and still train and commit", async () => {
+    const moved = join(dir, "moved");
+    const first = await start(moved, [], service, 1).ended;
+    expect(first.code, first.stderr).toBe(0);
+    // What the operator's switch leaves in the run's event log.
+    const log = join(moved, "backend-events.jsonl");
+    const events = existsSync(log) ? readBackendEventLog(readFileSync(log, "utf8")) : [];
+    const switched = setMode({ events } as never, { at: Math.max(0, ...events.map((event) => event.at)), generation: 1, attempt: 1 }, "showdown", "operator_off").events;
+    writeFileSync(log, switched.map((event) => `${jcs(event as unknown as Json)}\n`).join(""));
+    await run(moved);
+    const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(moved, "generations", gen(g), "league-run.json").native.native_games);
+    expect(nativeGames[0]).toBeGreaterThan(0);
+    expect(nativeGames.slice(1)).toEqual([0, 0]);
+    expect(gates(moved)).toEqual(["1 full", "2 full", "3 probe"]); // the service is there, reloaded each time, and asked nothing
+    expect(json<{ training_set_hash: string | null }>(moved, "generations", gen(3), "manifest.json").training_set_hash).not.toBeNull();
   }, 1_800_000);
 
   it("fails the generation when the service dies, leaves no process behind, and plays it again on a new start", async () => {
