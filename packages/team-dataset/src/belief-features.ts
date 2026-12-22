@@ -6,11 +6,12 @@
 //
 // The block is a pure function of the reader's opponent half, its flags and the trapping check, so it is memoised by the
 // canonical evidence projection of the opponent half (what `slotEvidence` reads of each Pokemon, the phantom flag, and
-// whether any line was flagged). When the trapping check observes something the block also depends on what it answers, so a kept
-// block is used again only if the check of the new request observes the same and gives every answer the block was built from.
-// Memoised and recomputed blocks are equal (a test).
+// whether any line was flagged). When the trapping check observes something the block also depends on the foes the constraint reads and
+// on what the check answers about them: the key then holds what the constraint reads of every opponent Pokemon, from the function
+// the belief itself reads it with (`trapEvidence`), and a kept block is used again only if the check of the new request observes the
+// same and gives every answer the block was built from. Memoised and recomputed blocks are equal (a test).
 
-import { belief, EVIDENCE_NONE, moveInclusions, opponentSheet, refusedSheet, SHEET_K, sheetFeatureSetHash, sheetRefusalDetail, sheetRefusalOf, slotEvidence, uninformativeIdentityHash, uninformativeOpponent } from "@areneon/opponent-model";
+import { belief, EVIDENCE_NONE, moveInclusions, opponentSheet, refusedSheet, SHEET_K, sheetFeatureSetHash, sheetRefusalDetail, sheetRefusalOf, slotEvidence, trapEvidence, uninformativeIdentityHash, uninformativeOpponent } from "@areneon/opponent-model";
 import type { BeliefFeaturesPort, BeliefThreatsPort, SheetKValues } from "@areneon/showdown-bridge";
 import { type SearchWorldsContext, type SearchWorldsFiles, SHEET_BELIEF_CONFIG_FILE, armParts, searchWorldsFiles } from "./search-worlds.ts";
 
@@ -81,6 +82,7 @@ export function createBeliefFeatures(context: BeliefFeaturesContext, files: Sear
   const identity_hash = uninformative ? uninformativeIdentityHash(parts.identity_hash) : parts.identity_hash;
   const features_hash = sheetFeatureSetHash(identity_hash, k);
   const memo = new Map<string, Kept[]>();
+  const roster = new Map(view.roster.map((entry) => [entry.id, entry]));
   const inclusionMemo = new Map<string, ReturnType<BeliefThreatsPort["moveInclusions"]>>();
   return {
     identity_hash,
@@ -112,9 +114,10 @@ export function createBeliefFeatures(context: BeliefFeaturesContext, files: Sear
       const flags = uninformative ? [] : input.flags;
       const trapping = uninformative ? null : input.trapping;
       // The belief ignores a trapping check that observes nothing (`observed` empty), so such a call is a pure function of the
-      // evidence projection. With observed levels it is a function of those, the projection and the answers the belief asks for.
+      // evidence projection. With observed levels it is a function of those, the projection, the foes the constraint reads (which are
+      // in play, as what, with an ability of their own) and the answers the belief asks for about them.
       const check = trapping !== null && trapping !== undefined && trapping.observed.length > 0 ? trapping : null;
-      const key = `${evidenceKey(opponent, flags)}|${check === null ? "" : check.observed.join()}`;
+      const key = `${evidenceKey(opponent, flags)}|${check === null ? "" : JSON.stringify([check.observed, opponent.roster.map((mon) => trapEvidence(mon, roster, true))])}`;
       const kept = memo.get(key) ?? remember(memo, key, []);
       const hit = kept.find(({ asked }) => asked.every(([candidate, shown]) => check !== null && check.shows(candidate).join() === shown));
       if (hit !== undefined) return structuredClone(hit.block);
