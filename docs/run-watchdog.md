@@ -88,7 +88,9 @@ What happens to the run:
   the next start. That start finds it, ends it (asked first, then killed), says so, and goes on from the last committed
   generation. It does this also when the start itself is then refused. Under systemd this case does not arise: the whole
   service is ended with its main process.
-- **A run started by hand**, without a watchdog, is never ended: the start is refused as `run_in_progress`.
+- **Anything else on the run**, such as a run started by hand, is never ended: the start is refused as
+  `run_in_progress`. A left-behind run is known by the boot, the start time of its process and a mark in its
+  environment, never by a process number alone.
 
 A stop is written to disk before the run is ended, so a watchdog that dies while ending the run does not forget it: the
 next start is refused as `run_stopped`.

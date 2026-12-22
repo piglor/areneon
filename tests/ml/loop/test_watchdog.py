@@ -18,6 +18,7 @@ import pytest
 from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.checkpoint_health import Alarm, HealthError, Report, RoleReport
 from areneon_ml.loop import layout, watchdog
+from areneon_ml.loop.left_behind import Started
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Plateau
 from areneon_ml.loop.prune import Pruner
@@ -210,6 +211,7 @@ def watch(tmp: Path, child: FakeChild, **options: Any) -> tuple[watchdog.Watch, 
         judged,
         child,
         Plateau(judged.run_dir, judged.limits, folder, ["false"], [], {}, kill=child.kill),
+        Started("boot", child.pid, 1, "mark"),
         clock=lambda: now[0],
         sleep=sleep,
         kill=child.kill,
@@ -605,7 +607,7 @@ def watching(host: Path, ready: Callable[[], bool], forfeit_at: str) -> Iterator
         yield child
     finally:
         with contextlib.suppress(ProcessLookupError):
-            os.killpg(state_of(host)["run_group"], signal.SIGKILL)
+            os.killpg(state_of(host)["started"]["pid"], signal.SIGKILL)
         with contextlib.suppress(ProcessLookupError):
             os.kill(child.pid, signal.SIGKILL)
         child.wait()
@@ -638,7 +640,7 @@ def test_a_stop_is_not_forgotten_when_the_watchdog_dies_while_it_ends_the_run(
         assert alive(pids[0])
         # The tether goes as well, so nothing is left that would end the run.
         os.kill(outside.pid, signal.SIGKILL)
-        os.kill(state_of(host)["run_group"], signal.SIGKILL)
+        os.kill(state_of(host)["started"]["pid"], signal.SIGKILL)
         outside.wait()
         assert alive(pids[0])
         monkeypatch.setattr(watchdog, "GRACE_SECONDS", 0.3)
@@ -654,7 +656,7 @@ def test_a_run_that_lost_its_watchdog_and_its_tether_is_ended_by_the_next_start(
 ) -> None:
     pids = json.loads((host / "run/pids.json").read_text())
     os.kill(outside.pid, signal.SIGSTOP)  # so that it does not see the tether go
-    os.kill(state_of(host)["run_group"], signal.SIGKILL)
+    os.kill(state_of(host)["started"]["pid"], signal.SIGKILL)
     os.kill(outside.pid, signal.SIGKILL)
     outside.wait()
     time.sleep(1.5)
@@ -663,6 +665,29 @@ def test_a_run_that_lost_its_watchdog_and_its_tether_is_ended_by_the_next_start(
     assert not any(map(alive, pids))
     assert "ended a run that no watchdog was watching" in capsys.readouterr().out
     assert (host / "run/cleaned").exists()  # it was asked first
+
+
+@pytest.mark.parametrize("change", [{"boot": "another"}, {"mark": "another"}, {"ticks": 1}])
+def test_a_run_that_is_not_surely_the_last_start_is_left_alone_and_refused(
+    host: Path,
+    outside: subprocess.Popen[bytes],
+    capsys: pytest.CaptureFixture[str],
+    change: dict[str, Any],
+) -> None:
+    pids = json.loads((host / "run/pids.json").read_text())
+    path = host / "run.watch" / watchdog.WATCH
+    os.kill(outside.pid, signal.SIGSTOP)
+    before = state_of(host)
+    if "ticks" not in change:  # with the tether alive, its start time tells it from another
+        os.kill(before["started"]["pid"], signal.SIGKILL)
+    path.write_text(json.dumps(before | {"started": before["started"] | change}))
+    try:
+        (host / "run.watch" / watchdog.LOCK).unlink()  # as if the watchdog had let go of it
+        assert start(host, "--forfeit-at", "0") == watchdog.EXIT_REFUSED
+        assert "run_in_progress" in capsys.readouterr().err
+        assert alive(pids[0])
+    finally:
+        path.write_text(json.dumps(before))
 
 
 def test_a_second_watchdog_is_refused_and_touches_nothing(
