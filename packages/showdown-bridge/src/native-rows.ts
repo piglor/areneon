@@ -4,6 +4,7 @@
 // encoder tensors it fed the network. Here the rows become the Episode's `<episode hash>.rows.json` (the very file
 // `writePlayRows` writes, so the stream writer reads it unchanged), and the digests are held against the ones the
 // writers recompute from the written Episode, which holds only the player's own channel.
+import type { TrainingExample } from "@areneon/schema/types/v1/training-example.ts";
 import type { FeatureConfigs } from "./candidate-features.ts";
 import type { Engine } from "./engine.ts";
 import type { Episode } from "./episode.ts";
@@ -40,6 +41,12 @@ export async function writeNativeRows(
   return writePlayRows(context, episode, hash, nativePlayRows(record, player), dir, observed);
 }
 
+/** An opponent sheet block as the audit's query carries it. */
+export type AuditSheet = NonNullable<TrainingExample["opponent_sheet"]>;
+
+/** The writers' recomputation of a decision's tensor digest, over the seat's observation and (when the encoder reads one) its sheet block. */
+export type AuditDigest = (observation: Awaited<ReturnType<typeof decisionObservations>>[number], opponent_sheet?: AuditSheet) => Promise<string>;
+
 export interface TensorAudit {
   checked: number;
   /** Request numbers whose recorded digest is not the recomputed one, or that the record has no decision for. */
@@ -49,13 +56,15 @@ export interface TensorAudit {
 /**
  * Compare, per decision of the Episode, the digest the loop recorded with `digest(observation)`, the writers' recomputation
  * of the unpadded `EncodedQuery` digest (the Python `Encoder.encode`, behind this port). Any mismatch fails the attempt.
+ * `sheets` are the opponent sheet blocks recomputed from the same Episode, one per decision, for a run whose encoder reads them.
  */
 export async function auditNativeTensors(
   record: NativeGameRecord,
   player: Player,
   episode: Episode,
-  digest: (observation: Awaited<ReturnType<typeof decisionObservations>>[number]) => Promise<string>,
+  digest: AuditDigest,
   known?: Awaited<ReturnType<typeof decisionObservations>>,
+  sheets?: readonly AuditSheet[],
 ): Promise<TensorAudit> {
   if (episode.player !== player) throw new NativeRecordError("bad_decision");
   const recorded = new Map<number, string>();
@@ -69,9 +78,9 @@ export async function auditNativeTensors(
   const observed = new Set(observations.map((o) => o.identity.request_seq));
   for (const seq of recorded.keys()) if (!observed.has(seq)) throw new NativeRecordError("bad_decision");
   const mismatched: number[] = [];
-  for (const observation of observations) {
+  for (const [index, observation] of observations.entries()) {
     const seq = observation.identity.request_seq;
-    if (recorded.get(seq) !== (await digest(observation))) mismatched.push(seq);
+    if (recorded.get(seq) !== (await digest(observation, sheets?.[index]))) mismatched.push(seq);
   }
   return { checked: observations.length, mismatched };
 }

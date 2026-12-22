@@ -16,11 +16,13 @@ import type { Engine } from "./engine.ts";
 import type { VersionManifest } from "./formats.ts";
 import type { StoredRef, TrainingPool } from "./league-generation.ts";
 import { type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
-import { auditNativeTensors, writeNativeRows } from "./native-rows.ts";
+import { type AuditDigest, auditNativeTensors, writeNativeRows } from "./native-rows.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import type { ChunkLimits } from "./chunked-file.ts";
 import { decisionObservations, EpisodeError, readEpisodeObserved } from "./episode-io.ts";
-import { type Spooled, spoolExamples, type TrainSetup } from "./training-loader.ts";
+import type { SheetSetup } from "./belief-features.ts";
+import type { SheetCounts } from "./sheet-counts.ts";
+import { episodeSheets, type Spooled, spoolExamples, type TrainSetup } from "./training-loader.ts";
 import type { Player } from "./runner.ts";
 
 export class NativeAuditError extends Error {
@@ -82,10 +84,15 @@ export interface NativeWriterOptions {
   features?: { engine: Engine; configs: FeatureConfigs; dir: string };
   rowsSeat?: (side: string) => boolean;
   /** With `auditSeat`: the writers' recomputed tensor digest of an observation; every seat it accepts is audited. */
-  audit?: (observation: Awaited<ReturnType<typeof decisionObservations>>[number]) => Promise<string>;
+  audit?: AuditDigest;
   auditSeat?: (side: string) => boolean;
   /** Narrows the audit to some games (a sampled audit); absent: every game. */
   auditGame?: (plan_index: number) => boolean;
+  /**
+   * The opponent sheet the run's pair reads: the blocks of every seat `seat` accepts are recomputed once from its verified Episode, under the
+   * regime of that Episode's format (`formats`: the run's two, for a run with `sheet_regimes`). The audit's queries and the training examples both take them.
+   */
+  sheet?: { setup: SheetSetup; formats?: readonly string[]; seat: (side: string) => boolean };
   /**
    * With it, the training examples of every seat `seat` accepts are made here, from the Episode's one verification, and left as
    * `<spool_dir>/<hash>.jsonl` for the training pass to make its stream from (`StoredTrainingInput.spool`). `limits` bound a stream line as the pass does.
@@ -108,6 +115,8 @@ export interface WrittenSeat {
   hash: string;
   player: Player;
   decisions: { request_seq: number; refused?: string; source_policy_id: string }[];
+  /** The counts of the seat's opponent sheet blocks, for a seat that reads them. */
+  sheet?: SheetCounts;
 }
 
 export interface NativeAttemptResult {
@@ -139,20 +148,26 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     await fs.write(tmp, `${text}\n`);
     fs.rename(tmp, path);
     stored.push({ hash, behaviour_policy_id: episode.provenance.behaviour_policy_id });
-    seats.push({ hash, player, decisions: episode.decisions.map((d) => ({ request_seq: d.identity.request_seq, ...(d.refused === undefined ? {} : { refused: d.refused }), source_policy_id: d.source_policy_id })) });
+    const seat: WrittenSeat = { hash, player, decisions: episode.decisions.map((d) => ({ request_seq: d.identity.request_seq, ...(d.refused === undefined ? {} : { refused: d.refused }), source_policy_id: d.source_policy_id })) };
+    seats.push(seat);
     // The Episode is verified once, from the bytes just persisted: nothing is derived (rows, audit, spooled examples) from an Episode that has not passed.
     const verified = await verifyPersisted(path, hash, options.pool.known_synthetic);
     const observed = verified.observations ?? (await decisionObservations(verified.episode));
+    const sheets = options.sheet?.seat(sides[player]) === true ? episodeSheets(verified.episode, hash, options.sheet.setup, options.sheet.formats, observed) : undefined;
+    if (sheets !== undefined) seat.sheet = sheets.counts;
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
       await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, verified.episode, hash, options.features.dir, observed);
     }
     if (options.audit !== undefined && options.auditSeat?.(sides[player]) === true && (options.auditGame?.(record.plan_index) ?? true)) {
-      const result = await auditNativeTensors(record, player, verified.episode, options.audit, observed);
+      const result = await auditNativeTensors(record, player, verified.episode, options.audit, observed, sheets?.blocks);
       audit.checked += result.checked;
       if (result.mismatched.length > 0) throw new NativeAuditError();
     }
     if (options.train?.seat(sides[player]) === true) {
-      const spooled = await spoolExamples({ episode: verified.episode, observations: observed }, hash, options.train.setup, options.train.limits ?? {}, join(options.train.spool_dir, `${hash}.jsonl`));
+      const { setup } = options.train;
+      // The blocks above are this Episode's: the examples take them instead of asking the belief again.
+      const given = sheets === undefined || setup.sheet === undefined ? setup : { ...setup, sheet: { ...setup.sheet, precomputed: () => sheets.blocks } };
+      const spooled = await spoolExamples({ episode: verified.episode, observations: observed }, hash, given, options.train.limits ?? {}, join(options.train.spool_dir, `${hash}.jsonl`));
       const memory = options.train.memory;
       if (memory !== undefined && held.chars + spooled.text.length <= memory.max_chars) {
         held.chars += spooled.text.length;

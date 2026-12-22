@@ -26,6 +26,7 @@ import { featureRowsProblem } from "./feature-rows.ts";
 import { createSheetBuilder, sheetForChannel, type SheetSetup } from "./belief-features.ts";
 import type { SheetRegime } from "./sheet-regimes.ts";
 import { opponentSheetProblem } from "./opponent-sheet.ts";
+import type { SheetCounts } from "./sheet-counts.ts";
 import { type ChunkLimits, ChunkedFileWriter, checkStringLength } from "./chunked-file.ts";
 import { enumerateCandidates, EnumerationError } from "./choices.ts";
 import { type Episode, episodeHash } from "./episode.ts";
@@ -318,6 +319,17 @@ function sheetOf(builder: ReturnType<typeof createSheetBuilder>, observation: Tr
   const block = sheetForChannel(builder, { player: observation.player, lines: observation.log, team: episode.team.team });
   if (block.source.kind === "oracle-diagnostic") throw new TrainingLoaderError("an oracle-diagnostic opponent sheet is never training data");
   return block as NonNullable<TrainingExample["opponent_sheet"]>;
+}
+
+/**
+ * The opponent sheet block of every decision of an Episode, in decision order, with the builder's counts: what `examplesOf` puts in the
+ * stream, for a caller that needs the blocks beside it (the native writer audits the played tensors over them). `observations` are the
+ * Episode's own, one per decision.
+ */
+export function episodeSheets(episode: Episode, hash: string, sheet: SheetSetup, formats: readonly string[] | undefined, observations: readonly Observation[]): { blocks: NonNullable<TrainingExample["opponent_sheet"]>[]; counts: SheetCounts } {
+  const builder = createSheetBuilder(sheet, checkRegime(episode, hash, formats));
+  const blocks = observations.map((observation) => sheetOf(builder, observation, episode));
+  return { blocks, counts: builder.counts() };
 }
 
 /**

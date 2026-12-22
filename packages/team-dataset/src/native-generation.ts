@@ -202,10 +202,10 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           ? {}
           : {
               audit: {
-                digest: async (observation: Parameters<typeof digest>[0]) => {
+                digest: async (...asked: Parameters<typeof digest>) => {
                   const t0 = performance.now();
                   try {
-                    return await digest(observation);
+                    return await digest(...asked);
                   } finally {
                     digestMs += performance.now() - t0;
                   }
@@ -223,7 +223,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       rmSync(priorsDir(out, attempt), { recursive: true, force: true });
       let result: GenerationResult;
       try {
-        result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native });
+        result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined && options.sheet === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native });
       } catch (error) {
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         rmSync(spool, { recursive: true, force: true });
@@ -248,7 +248,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         const truncation = truncationOf(config);
         if (input.rescore !== undefined && kept.written !== undefined) {
           try {
-            rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker: input.rescore.worker });
+            rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...(config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] }) } }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker: input.rescore.worker });
           } catch (error) {
             rmSync(dir, { recursive: true, force: true });
             throw error;
