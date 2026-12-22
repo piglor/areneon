@@ -216,6 +216,7 @@ def test_the_page_states_the_limits_the_helper_enforces() -> None:
     for needed in (
         f"{limits.vcpus} vCPUs",
         f"{limits.ram_gib} GiB of memory",
+        f"{limits.ram_available_gib} GiB of it free",
         f"{limits.disk_gib} GiB of free disk",
     ):
         assert needed in page and needed in NOTEBOOK.read_text(), needed
@@ -470,7 +471,7 @@ def _refused_machine(tmp: Path, colab: Colab | None, **changed: Any) -> None:
     names = {
         "st": st,
         "np": np,
-        "machine": {"vcpus": 2, "ram_gib": 12.0, "disk_free_gib": 90.0},
+        "machine": {"vcpus": 2, "ram_gib": 12, "ram_available_gib": 9, "disk_free_gib": 90},
         "SMOKE_ONLY": False,
         "DISCONNECT_AT_END": True,
         "HERE": tmp,

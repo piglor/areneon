@@ -115,9 +115,6 @@ def test_the_service_command_is_one_the_training_loop_accepts_with_a_settings_fi
     at = command.index("--slots")
     with pytest.raises(ServiceCommandError, match="--run-dir"):
         profiled_flags([*command[:at], "--run-dir", "/r", *command[at:]])
-    cpu = json.loads(stage(tmp_path, cpu=True).ctx.env["ARENEON_WAVE_SERVICE_COMMAND"])
-    with pytest.raises(ServiceCommandError, match="--device"):
-        profiled_flags(cpu)
 
 
 def test_a_seat_configuration_shadows_as_the_settings_file_says(tmp_path: Path) -> None:
@@ -160,20 +157,26 @@ def test_the_config_is_the_public_one_for_the_live_ledger_with_the_low_learning_
 # ---- the machine ----
 
 
-GOOD = {"vcpus": 12, "ram_gib": 52.9, "disk_free_gib": 180.0, "cpu": "x"}
+GOOD = {"vcpus": 12, "ram_gib": 52.9, "ram_available_gib": 50.0, "disk_free_gib": 180.0, "cpu": "x"}
 
 
 def test_this_machine_is_read(tmp_path: Path) -> None:
     machine = st.read_machine(tmp_path)
-    assert machine["vcpus"] >= 1 and machine["ram_gib"] > 0 and machine["disk_free_gib"] >= 0
+    assert machine["vcpus"] >= 1 and machine["disk_free_gib"] >= 0
+    assert 0 < machine["ram_available_gib"] <= machine["ram_gib"]
 
 
 def test_a_machine_under_a_limit_is_refused_and_every_limit_is_named() -> None:
     assert st.check_machine(GOOD, st.FULL_LIMITS) == []
-    small = {"vcpus": 2, "ram_gib": 12.7, "disk_free_gib": 5.0}
+    small = {"vcpus": 2, "ram_gib": 12.7, "ram_available_gib": 9.0, "disk_free_gib": 5.0}
     with pytest.raises(st.Refused, match=r"vCPUs: this runtime has 2.*memory.*12\.7.*disk.*5\.0"):
         st.check_machine(small, st.FULL_LIMITS)
-    for key, value in (("vcpus", 7), ("ram_gib", 23.9), ("disk_free_gib", 39.9)):
+    for key, value in (
+        ("vcpus", 7),
+        ("ram_gib", 27.9),
+        ("ram_available_gib", 21.9),
+        ("disk_free_gib", 39.9),
+    ):
         with pytest.raises(st.Refused, match="needs at least"):
             st.check_machine({**GOOD, key: value}, st.FULL_LIMITS)
 
@@ -465,7 +468,7 @@ def test_the_smoke_plays_a_handful_of_games_and_only_without_a_gpu_a_tiny_networ
 STAGE_CONFIG = {"sheet_regimes": {"open_format": "openfmt"}}
 
 
-def stage(tmp: Path, *, cpu: bool = False, plan: dict[str, Any] | None = None) -> st.Stage:
+def stage(tmp: Path, *, plan: dict[str, Any] | None = None) -> st.Stage:
     installed = st.Installed(Path("/node/bin"), tmp / "ledger.jsonl", tmp / "seat.json")
     (tmp / "config/regulation").mkdir(parents=True, exist_ok=True)
     for path in (base.ACTIVE_REGULATION, *PROFILES):
@@ -477,7 +480,6 @@ def stage(tmp: Path, *, cpu: bool = False, plan: dict[str, Any] | None = None) -
         STAGE_CONFIG,
         plan or committed(st.PLAN),
         installed,
-        cpu=cpu,
         run=lambda argv, **_where: " ".join(argv),
     )
 
@@ -493,22 +495,18 @@ def test_a_stage_has_its_own_files_and_the_plans_audit_and_slots(tmp_path: Path)
     assert "--device" not in service
     assert service[service.index("--open-dex") + 1].endswith("/data/format/openfmt.json")
     assert service[service.index("--sheet-config") + 1].startswith(str(made.ctx.run_dir.parent))
-    cpu = json.loads(stage(tmp_path, cpu=True).ctx.env["ARENEON_WAVE_SERVICE_COMMAND"])
-    assert cpu[cpu.index("--device") + 1] == "cpu"
 
 
 def test_the_checkpoint_step_is_sized_to_the_machine(tmp_path: Path) -> None:
     def value(vcpus: int, flag: str, *, cpu: bool = False) -> str | None:
-        argv = st.checkpoint_step(stage(tmp_path, cpu=cpu), vcpus).argv
+        argv = st.checkpoint_step(stage(tmp_path), vcpus, cpu=cpu).argv
         return argv[argv.index(flag) + 1] if flag in argv else None
 
     assert value(12, "--load-processes") == "4" and value(1, "--load-processes") == "1"
-    # held to the settings file by the loop, except on a machine with no GPU
-    assert str(value(12, "--native-profile")).endswith(st.NATIVE_PROFILE)
-    assert value(12, "--native-workers") is None
-    assert value(4, "--native-profile", cpu=True) is None
-    assert value(4, "--native-workers", cpu=True) == "3"
-    assert value(4, "--native-threads", cpu=True) == "2"
+    # held to the settings file by the loop, on a machine with no GPU too
+    for cpu in (False, True):
+        assert str(value(12, "--native-profile", cpu=cpu)).endswith(st.NATIVE_PROFILE)
+        assert value(12, "--native-workers", cpu=cpu) is None
     assert value(12, "--learner-resident-mb") == "4096"
     assert value(4, "--learner-resident-mb", cpu=True) is None
     step = st.checkpoint_step(stage(tmp_path), 12)
@@ -650,15 +648,13 @@ sys.exit(3 if mode in ("void", "silent") else 0)
 """
 
 
-def launch(
-    tmp: Path, mode: str, *, held: bool = True, arm: str = st.NATIVE, **extra: Any
-) -> dict[str, Any]:
+def launch(tmp: Path, mode: str, *, arm: str = st.NATIVE, **extra: Any) -> dict[str, Any]:
     tmp.mkdir(exist_ok=True)
     script = tmp / "launcher.py"
     script.write_text(LAUNCHER)
     made = stage(tmp)
     ctx = replace(made.ctx, launcher=(sys.executable, str(script), mode))
-    done = st.run_arm(st.Stage(ctx, made.plan, held), 1, arm, **extra)
+    done = st.run_arm(st.Stage(ctx, made.plan), 1, arm, **extra)
     assert not list((ctx.out / "work").iterdir()), "the run's games are deleted"
     return done
 
@@ -685,8 +681,6 @@ def test_a_failed_launcher_call_or_a_broken_rule_is_void(tmp_path: Path) -> None
         rf"launched native-wave 2 --native-profile \S+{st.NATIVE_PROFILE} --skip-generations 2",
         void["tail"],
     )
-    free = launch(tmp_path / "d", "silent", held=False)
-    assert "--native-profile" not in free["tail"] and "launched native-wave 2" in free["tail"]
     assert launch(tmp_path / "b", "silent")["void"] == "the launcher left no record"
     broken = launch(tmp_path / "c", json.dumps(native(shadow_diffs=1)))
     assert "found a difference" in broken["void"] and "record" in broken

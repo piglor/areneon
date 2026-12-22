@@ -79,7 +79,8 @@ cost more an hour, and its figures would not describe the setup the test is made
 
 ## Which machines it accepts
 
-It refuses to start, before installing anything, on fewer than 8 vCPUs, less than 24 GiB of memory or 40 GiB of free disk,
+It refuses to start, before installing anything, on fewer than 8 vCPUs, less than 28 GiB of memory, less than
+22 GiB of it free, less than 40 GiB of free disk,
 no GPU or another one than an L4, a GPU driver older than CUDA 12.6, or a wrong pin. A
 refused runtime ends by itself after a minute, because nothing was measured on it yet; open the link again with the right one.
 
@@ -132,7 +133,7 @@ meanwhile, and check afterwards that it is disconnected.
   percent, highest memory.
 - `sheets`, in each run: games per generation with open and with closed team sheets. Their processor time cannot be told
   apart, because one process plays both.
-- `machines`: processor, vCPUs, memory, GPU, driver; `runs`: every generation's counts and the machine's stolen time
+- `machines`: processor, vCPUs, main memory in all and available at the start, GPU, driver; `runs`: every generation's counts and the machine's stolen time
   (`steal_permille`) and GPU use during the run (`gpu`: mean and highest percent, highest memory);
   `void`: runs that were played again, with the reason.
 - `encoder_options`: what the network reads besides the public model's inputs.

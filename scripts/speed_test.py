@@ -75,8 +75,6 @@ PROCESSES_RUN = "extra-showdown-processes"
 MS_PER_HOUR = 3_600_000
 #: Two-sided 95% points of Student's t by degrees of freedom.
 T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306}
-#: Rows, checks and views of the inference service's start-up gate on a machine with no GPU.
-CPU_SERVICE = ("--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4")
 
 
 # ---- the machine ----
@@ -86,21 +84,26 @@ CPU_SERVICE = ("--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-
 class Limits:
     vcpus: int
     ram_gib: float
+    ram_available_gib: float
     disk_gib: float
 
 
-#: What the whole test needs, and what the smoke alone needs.
-FULL_LIMITS = Limits(vcpus=8, ram_gib=24, disk_gib=40)
-SMOKE_LIMITS = Limits(vcpus=4, ram_gib=12, disk_gib=10)
+#: What the whole test needs, and what the smoke alone needs. The memory has room for the settings file's four writers,
+#: which took about 3 GB more than two where that was measured.
+FULL_LIMITS = Limits(vcpus=8, ram_gib=28, ram_available_gib=22, disk_gib=40)
+SMOKE_LIMITS = Limits(vcpus=4, ram_gib=14, ram_available_gib=11, disk_gib=10)
 
 
 def read_machine(where: Path) -> dict[str, Any]:
-    """The cores, processor, memory and free disk of this machine (before anything is installed)."""
+    """The cores, processor, memory (in all and available) and free disk of this machine, before anything is installed."""
+    memory = Path("/proc/meminfo").read_text()
+    available = re.search(r"^MemAvailable:\s+(\d+) kB", memory, re.MULTILINE)
     return {
         "vcpus": base.vcpu_count(),
         "cpu_count": os.cpu_count(),
         "cpu": base.cpu_model(Path("/proc/cpuinfo").read_text()),
-        "ram_gib": base.meminfo_gib(Path("/proc/meminfo").read_text()),
+        "ram_gib": base.meminfo_gib(memory),
+        "ram_available_gib": round(int(available[1]) / (1 << 20), 1) if available else 0.0,
         "disk_free_gib": round(shutil.disk_usage(where).free / (1 << 30), 1),
     }
 
@@ -111,7 +114,8 @@ def check_machine(machine: Mapping[str, Any], limits: Limits) -> list[str]:
         f"{what}: this runtime has {machine[key]}, the test needs at least {need}"
         for what, key, need in (
             ("vCPUs", "vcpus", limits.vcpus),
-            ("memory (GiB)", "ram_gib", limits.ram_gib),
+            ("main memory (GiB)", "ram_gib", limits.ram_gib),
+            ("available main memory (GiB)", "ram_available_gib", limits.ram_available_gib),
             ("free disk (GiB)", "disk_free_gib", limits.disk_gib),
         )
         if machine[key] < need
@@ -497,9 +501,6 @@ def smoke_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
 class Stage:
     ctx: base.Context
     plan: Mapping[str, Any]
-    #: Held to the settings file by the launcher and the loop. A machine with no GPU cannot be: its service command has
-    #: flags they refuse, so its smoke plays with the same counts, unchecked.
-    held: bool = True
 
 
 def make_stage(
@@ -509,7 +510,6 @@ def make_stage(
     plan: Mapping[str, Any],
     installed: Installed,
     *,
-    cpu: bool = False,
     run: Callable[..., str] = base.shell,
 ) -> Stage:
     """Writes the stage's config, plan and sheet configuration and makes the context its launcher calls run in.
@@ -532,7 +532,6 @@ def make_stage(
     open_format = config["sheet_regimes"]["open_format"]
     open_dex = root / f".tmp/ninjask/data/format/{open_format}.json"
     service += ["--open-dex", str(open_dex), "--sheet-config", str(sheet)]
-    service += CPU_SERVICE if cpu else ()
     audit = {"ARENEON_NATIVE_AUDIT": plan["audit_mode"]}
     ctx = base.Context(
         root=root,
@@ -546,21 +545,17 @@ def make_stage(
         checkpoint_a=1,
         checkpoint_b=2,
     )
-    return Stage(ctx, plan, held=not cpu)
+    return Stage(ctx, plan)
 
 
-def checkpoint_step(stage: Stage, vcpus: int) -> base.Step:
+def checkpoint_step(stage: Stage, vcpus: int, *, cpu: bool = False) -> base.Step:
     """Two generations of the stage's config, played and trained as a training run does it: one inference service and its
     workers stay for both, and the learner trains between them (a rerun goes on after the last finished one)."""
     ctx = stage.ctx
     step = base.lineage_step(ctx.root, ctx.config, ctx.run_dir, ctx.ledger, ctx.node_bin, 2)
     extra = ["--native-wave", "--native-profile", str(ctx.root / NATIVE_PROFILE)]
-    if not stage.held:
-        profile = read_json(ctx.root / NATIVE_PROFILE)
-        extra = ["--native-wave", "--native-workers", str(profile["native_workers"])]
-        extra += ["--native-threads", str(profile["native_threads"])]
     extra += ["--load-processes", str(max(1, min(4, vcpus // 2)))]
-    if stage.held:  # there is a GPU
+    if not cpu:
         extra += ["--learner-resident-mb", "4096"]
     # The profile notebook's loop plays without the wave, unaudited, and says so; this one is audited, and the loop refuses
     # both flags together.
@@ -695,7 +690,6 @@ def run_arm(
     threads = read_json(ctx.root / profile)["native_threads"]
     setting = threads if arm == NATIVE else processes
     spec = base.RunSpec(run_id, arm, setting, "A", 1, False)
-    held = ["--native-profile", str(ctx.root / profile)] if stage.held else []
     stop_leftovers(ctx.root)
     out = ctx.out / run_id
     out.mkdir(parents=True, exist_ok=True)
@@ -705,7 +699,8 @@ def run_arm(
         done = subprocess.run(
             [
                 *base.launcher_argv(ctx, spec),
-                *held,
+                "--native-profile",
+                str(ctx.root / profile),
                 "--skip-generations",
                 str(skipped_generations(stage.plan, pair)),
             ],
