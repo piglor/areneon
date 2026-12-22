@@ -33,8 +33,14 @@
     },
     {
       "id": "slot-move-called-by-another-move",
-      "pattern": "^facts \\S+ \\d+: \\S+ pending [a-z]+: fact false engine true$",
+      "pattern": "^facts \\S+ \\d+: \\S+ pending [a-z]+: fact false engine true \\[explained: slot-move-called-by-another-move\\]$",
       "reason": "A move that puts a condition on a slot (Wish, Future Sight) and is called by another move (Sleep Talk, Metronome) creates it in the engine; the reader opens a slot condition only for a move the Pokemon chose itself (`called` moves are left out, history-facts reader `#move`). Cause known (s011203: Wish by Sleep Talk); open for a follow-up to decide which called moves count.",
+      "max_battles_per_1000": 2
+    },
+    {
+      "id": "sleep-usable-move-after-cant",
+      "pattern": "^facts \\S+ \\d+: \\S+ \\S+ move_actions: fact \\d+ engine \\d+ \\[explained: sleep-usable-move-after-cant\\]$",
+      "reason": "A sleeping Pokemon that uses a move the engine lets it use asleep (Snore) prints `|cant|MON|slp` and directly after it the `|move|` line of that move: one action of the engine, two lines the reader counts as two actions, so `move_actions` is one higher for as long as the Pokemon stays in. Cause known (s011641: Aegislash, Snore); the reader is left as it is until the lines can tell the pair from a real second action.",
       "max_battles_per_1000": 2
     },
     {
@@ -45,7 +51,7 @@
     },
     {
       "id": "unknown-fling-of-a-mega-stone",
-      "pattern": "^facts \\S+ \\d+: \\S+ \\S+ last_item: fact \"[a-z0-9]+\" engine null$",
+      "pattern": "^facts \\S+ \\d+: \\S+ \\S+ last_item: fact \"[a-z0-9]+\" engine null \\[explained: unknown-fling-of-a-mega-stone\\]$",
       "reason": "UNKNOWN cause. The last item after a Fling of a Mega stone (s010630, Feraligatr holding Baxcalibrite): the engine's `lastItem` is empty where Fling's own condition sets it to the item. Seen in 1 battle in 3,000. Accepted only up to its measured rate until a cause is found. Any other last-item difference is caught by the earlier Cud Chew class only when tagged.",
       "max_battles_per_1000": 2
     }

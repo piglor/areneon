@@ -2,7 +2,7 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { HistoryFactsReader, type HistoryFacts, type HistoryFactsData, type PokemonHistory } from "@areneon/public-state";
+import { HistoryFactsError, HistoryFactsReader, type HistoryFacts, type HistoryFactsData, type PokemonHistory } from "@areneon/public-state";
 import { GOLDEN_DIR, goldenBattle } from "../src/golden.ts";
 import { goldenHistoryFactsData } from "../src/history-facts-data.ts";
 import { type Engine, loadEngine } from "../src/index.ts";
@@ -135,15 +135,56 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
  * The tag of a known class (`config/sweep/explained-classes.json`) for a difference whose cause the channel shows. A tag is only given when the lines
  * that cause it are there: a difference of the same shape without them stays untagged and fails the sweep.
  */
+const idOf = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** The lines since the Pokemon last came in (a `switch`, `drag` or `replace`): a count of its own actions lives as long as it stays. */
+const sinceEntry = (lines: readonly string[], name: string): readonly string[] => {
+  const slots = new Map<string, string>();
+  let entry = 0;
+  lines.forEach((l, i) => {
+    const m = /^\|(?:switch|drag|replace)\|(p\d[a-c]): ([^|]+)\|/.exec(l);
+    if (m === null) return;
+    // a switch line that names the Pokemon already in the slot is a reprint (a status change), not an entry
+    if (slots.get(m[1] as string) !== m[2] && m[2] === name) entry = i;
+    slots.set(m[1] as string, m[2] as string);
+  });
+  return lines.slice(entry);
+};
+/** A `|move|MON|MOVE||[still]` directly followed by that Pokemon's `-fail`: the mover of each such pair. */
+const stillFails = (lines: readonly string[]): { mover: string; at: number }[] =>
+  lines.flatMap((l, i) => {
+    const mover = /^\|move\|([^|]+)\|[^|]+\|\|\[still\]$/.exec(l)?.[1];
+    return mover !== undefined && ((lines[i + 1] ?? "") === `|-fail|${mover}` || (lines[i + 1] ?? "").startsWith(`|-fail|${mover}|`)) ? [{ mover, at: i }] : [];
+  });
+
 export function explainedBy(diff: string, lines: readonly string[]): string {
-  if (/ (?:move_actions|moves_used): fact /.test(diff) || diff.includes(": field_last_move: fact ")) {
-    // a `|move|MON|MOVE||[still]` directly followed by that Pokemon's `-fail` (the Pokemon is the one the difference names; a difference of the field's last move names none)
-    const named = /: (?:own|opponent)(?::[a-z])? ([^ ]+) /.exec(diff)?.[1];
-    const stillFail = lines.some((l, i) => {
-      const mover = /^\|move\|([^|]+)\|[^|]+\|\|\[still\]$/.exec(l)?.[1];
-      return mover !== undefined && (named === undefined || mover.endsWith(`: ${named}`)) && (lines[i + 1] ?? "").startsWith(`|-fail|${mover}`);
-    });
-    return stillFail ? " [explained: unknown-still-then-fail]" : "";
+  const named = /: (?:own|opponent)(?::[a-z])? ([^ ]+) /.exec(diff)?.[1];
+  if (/ (?:move_actions|moves_used): fact /.test(diff)) {
+    // the named Pokemon's own `[still]` move, failed, while it has been in
+    const stay = named === undefined ? [] : sinceEntry(lines, named);
+    const pair = named !== undefined && stillFails(stay).some((f) => f.mover.endsWith(`: ${named}`));
+    if (pair) return " [explained: unknown-still-then-fail]";
+    // a sleeping Pokemon's move the engine lets run (Snore, Sleep Talk) prints `|cant|MON|slp` and then (a forme change may come between) its `|move|`: two lines, one action
+    const asleep = stay.some((l, i) => /^\|cant\|[^|]+\|slp$/.test(l) && stay.slice(i + 1, i + 3).some((m) => m.startsWith(`|move|${l.split("|")[2]}|`)) && l.split("|")[2]?.endsWith(`: ${named}`) === true);
+    return asleep ? " [explained: sleep-usable-move-after-cant]" : "";
+  }
+  if (diff.includes(": field_last_move: fact ")) {
+    // the field's last move is a failed `[still]` move (the Pokemon whose move it is, is that one)
+    const last = lines.findLastIndex((l) => l.startsWith("|move|"));
+    return last >= 0 && stillFails(lines).some((f) => f.at === last) ? " [explained: unknown-still-then-fail]" : "";
+  }
+  const slot = /: \S+ pending ([a-z]+): fact false engine true$/.exec(diff)?.[1];
+  if (slot !== undefined) {
+    // a slot move called by another move: its `|move|` line carries `[from]move:`
+    const called = lines.some((l) => l.startsWith("|move|") && idOf(l.split("|")[3] ?? "") === slot && /\[from\] ?move: /.test(l));
+    return called ? " [explained: slot-move-called-by-another-move]" : "";
+  }
+  const flung = /: (?:own|opponent)(?::[a-z])? ([^ ]+) last_item: fact "([a-z0-9]+)" engine null$/.exec(diff);
+  if (flung !== null && !lines.some((l) => l.includes("ability: Cud Chew"))) {
+    // the Pokemon's own item thrown by Fling, and the item is a Mega stone
+    const [, who, item] = flung as unknown as [string, string, string];
+    const stone = (engine.sim as any).Dex.items.get(item).megaStone !== undefined;
+    const thrown = lines.some((l) => l.startsWith("|-enditem|") && l.includes(`: ${who}|`) && idOf(l.split("|")[3] ?? "") === item && l.includes("[from] move: Fling"));
+    return stone && thrown ? " [explained: unknown-fling-of-a-mega-stone]" : "";
   }
   const name = /: (?:own|opponent)(?::[a-z])? ([^ ]+) (?:last_item|ate_berry)\b/.exec(diff)?.[1];
   if (name === undefined) return "";
@@ -230,6 +271,8 @@ async function replay(spec: Spec, mutate?: (facts: HistoryFacts) => void): Promi
         } catch (error) {
           const code = (error as { code?: string }).code ?? "error";
           refusals.set(code, (refusals.get(code) ?? 0) + 1);
+          // in the sweep over fresh battles a refusal of the facts reader is a difference, unless the game holds an Illusion (its `|replace|`)
+          if (strictVolatiles && error instanceof HistoryFactsError && !lines.some((l) => l.startsWith("|replace|"))) diffs.push(`${spec.id}/${player}: facts reader refused ${code}`);
         }
       }
       return inner(request, ctx);
