@@ -47,6 +47,8 @@ export interface RunRingHostOptions {
   run_id?: () => string;
   /** How long a service gets to end after it was told to, before it is killed. Default 8000. */
   stop_grace_ms?: number;
+  /** The longest, in milliseconds, the host waits for the rest of a finished service's stderr before it words an error (default 200). A test sets it long, so that what it proves does not depend on timing. */
+  stderr_drain_ms?: number;
 }
 
 /** The digests of the weights the service reloaded, per role. */
@@ -122,6 +124,7 @@ interface Live {
 
 /** The longest the host waits, once the service has exited or its control channel has ended, for the rest of what the service wrote to stderr. */
 const STDERR_DRAIN = 200;
+const drain = (options: RunRingHostOptions): number => options.stderr_drain_ms ?? STDERR_DRAIN;
 
 export function runRingHost(options: RunRingHostOptions): RunRingHost {
   if (!Number.isSafeInteger(options.workers) || options.workers < 1) throw new WaveHostError("the ring wave host needs at least one worker");
@@ -206,7 +209,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
     const stderrRead = new Promise<void>((resolve) => {
       child.stderr?.once("close", () => resolve());
     });
-    const settled = (): Promise<unknown> => Promise.race([Promise.all([ended, stderrRead]), new Promise((resolve) => setTimeout(resolve, STDERR_DRAIN))]);
+    const settled = (): Promise<unknown> => Promise.race([Promise.all([ended, stderrRead]), new Promise((resolve) => setTimeout(resolve, drain(options)))]);
     child.once("error", () => {
       exited = true;
       fail(new RunHostError("start", "the inference service could not be started"));
