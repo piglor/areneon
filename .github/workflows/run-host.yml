@@ -1,0 +1,63 @@
+name: run-host
+
+# The run-host setup (scripts/setup-run-host.sh, docs/run-host.md) for real on a fresh machine: a runner has no GPU, so it installs the
+# host without a GPU or the native engine from the pull request's own commit, plays one small generation there, and shows that the
+# rules for a GPU host refuse this runner before anything is installed. The GPU and native parts are tested on stand-ins (pytest).
+on:
+  pull_request:
+    paths:
+      - .github/workflows/run-host.yml
+      - config/run-host/**
+      - ml/gpu-env/**
+      - scripts/check_cuda_separation.py
+      - scripts/native_module_release.py
+      - scripts/native_profile.py
+      - scripts/run_host.py
+      - scripts/setup-run-host.sh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-host-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  setup:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+      HOST: ${{ github.workspace }}/../host
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: a machine that breaks the GPU host's rules is refused before any install
+        run: |
+          set +e -uo pipefail
+          scripts/setup-run-host.sh --commit "$COMMIT" --dir "$HOST" --generations 200 --games 2304 --without-native 2> refused.txt
+          code=$?
+          cat refused.txt
+          test "$code" = 1 && grep -q '^run-host: gpu_missing: ' refused.txt && grep -q '^run-host: vcpus_low: ' refused.txt &&
+            grep -q '^run-host: disk_low: ' refused.txt && test ! -e "$HOST/.venv" && test ! -e "$HOST/node_modules"
+      - name: the host without a GPU is installed from the pins
+        run: scripts/setup-run-host.sh --commit "$COMMIT" --dir "$HOST" --generations 1 --games 64 --without-gpu --without-native
+      - name: the installed versions are the pinned ones and the checkout is unchanged
+        run: |
+          set -euo pipefail
+          cd "$HOST"
+          jq -e --arg commit "$COMMIT" --arg node "v$(jq -r .node_version config/run-host/requirements.json)" \
+            '.commit == $commit and .node == $node and .native == null and (.shipped_torch | endswith("+cpu"))' .tmp/run-host/installed.json
+          test -z "$(git status --porcelain --untracked-files=no)"
+      - name: the host plays, trains and commits a generation
+        run: |
+          set -euo pipefail
+          cd "$HOST"
+          node=$(jq -r .node_bin .tmp/run-host/installed.json)/node
+          config=fixtures/contracts/v1/training-run-config/valid/tiny.json
+          .venv/bin/python -m areneon_ml.loop run --config "$config" --run-dir .tmp/smoke-run --generations 1 \
+            --engine-data "fixtures/showdown/$(jq -r .format_id "$config")/engine-data.json" --worker-python .venv/bin/python --node "$node"
+          test -f .tmp/smoke-run/generations/g000001/manifest.json
