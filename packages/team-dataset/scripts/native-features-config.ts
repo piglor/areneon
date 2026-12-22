@@ -1,7 +1,7 @@
 // Write the features configuration of a run whose encoder reads `candidate_features`, for the inference service of its native generations:
 //   node packages/team-dataset/scripts/native-features-config.ts --config RUN_CONFIG --ninjask-data DIR --out FILE [--pinned-processes N]
-// then add `--features-config FILE` to the service command. DIR is the directory `make ninjask` writes the format exports under
-// (`.tmp/ninjask/data`); N is how many pinned probe processes each worker may start (default 1; it changes no row).
+// then add `--features-config FILE` to the service command. DIR is the data directory `make ninjask` writes the format exports
+// under; N is how many pinned probe processes each worker may start (default 1; it changes no row).
 import { readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseArgs } from "node:util";
