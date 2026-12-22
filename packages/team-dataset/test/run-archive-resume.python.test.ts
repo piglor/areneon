@@ -5,6 +5,7 @@
 // interrupted ends. It needs the project's Python environment; without it the file is skipped, unless
 // ARENEON_REQUIRE_PYTHON_WORKER=1 (the typescript CI job sets it).
 import { execFileSync, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,8 @@ import { engine } from "./support.ts";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
 const DATA = join(ROOT, "fixtures/showdown", ACTIVE_FORMAT, "engine-data.json");
+/** Names the processes of one run, wherever they went: it is in the environment of every one. */
+const MARK = "ARENEON_DRILL_MARK";
 const env = { ...(process.env.SHOWDOWN_DIR ? { SHOWDOWN_DIR: process.env.SHOWDOWN_DIR } : {}) };
 
 describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1")("a run that loses its machine", () => {
@@ -70,16 +73,41 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
         .map((path) => [path.slice(runDir().length + 1), sha256Of(readFileSync(path))]),
     );
 
-  /** Run to generation 2 and SIGKILL the driver's whole process group once `ready` holds. */
+  /** The living processes of a killed run: those of its group, and those with its mark in their environment. */
+  const alive = (group: number, mark: string): { grouped: number[]; marked: number[] } => {
+    const about = (pid: string, name: string): string => {
+      try {
+        return readFileSync(`/proc/${pid}/${name}`, "latin1");
+      } catch {
+        return ""; // ended meanwhile
+      }
+    };
+    const pids = readdirSync("/proc").filter((name) => /^[0-9]+$/.test(name));
+    const fields = (pid: string): string[] => about(pid, "stat").split(") ").at(-1)?.split(" ") ?? []; // state, parent, group
+    return {
+      grouped: pids.filter((pid) => fields(pid)[2] === String(group) && fields(pid)[0] !== "Z").map(Number),
+      marked: pids.filter((pid) => about(pid, "environ").split("\0").includes(`${MARK}=${mark}`)).map(Number),
+    };
+  };
+
+  /** Run to generation 2 and SIGKILL the driver's whole process group once `ready` holds; nothing of it may be left. */
   async function killedWhen(ready: () => boolean): Promise<void> {
-    const child = spawn(PYTHON, args(2), { env, detached: true, stdio: "ignore" });
+    const mark = randomUUID();
+    const child = spawn(PYTHON, args(2), { env: { ...env, [MARK]: mark }, detached: true, stdio: "ignore" });
+    const group = child.pid as number;
     const ended = new Promise<void>((resolve) => child.once("close", () => resolve()));
     for (const deadline = Date.now() + 240_000; !ready(); ) {
       if (child.exitCode !== null || Date.now() > deadline) throw new Error("the driver ended or stalled before the kill point");
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
-    process.kill(-(child.pid as number), "SIGKILL");
+    // The search finds the driver now, by both ways, so finding nothing afterwards means something.
+    const before = alive(group, mark);
+    expect(before.grouped).toContain(group);
+    expect(before.marked).toContain(group);
+    process.kill(-group, "SIGKILL");
     await ended;
+    // A survivor could still write to the run. The kernel takes a moment to end all of them.
+    await expect.poll(() => alive(group, mark), { timeout: 5000 }).toEqual({ grouped: [], marked: [] });
   }
 
   beforeAll(async () => {
