@@ -250,6 +250,8 @@ export interface ClassShard {
   record_hash: string;
   shard: number;
   shards: number;
+  /** The queries of the whole sweep by family, those of the other shards included. */
+  asked: Record<string, number>;
   compared: Record<string, number>;
   abstained: Record<string, number>;
   /** Differences that a known error explains, by its entity. */
@@ -262,7 +264,7 @@ const add = (counts: Record<string, number>, name: string, n = 1): void => {
   counts[name] = (counts[name] ?? 0) + n;
 };
 
-export const newClassShard = (of: Pick<ClassShard, "backend_commit" | "record_hash" | "shard" | "shards">): ClassShard => ({ format: "native-probe-classes/1", ...of, compared: {}, abstained: {}, explained: {}, unexplained: [] });
+export const newClassShard = (of: Pick<ClassShard, "backend_commit" | "record_hash" | "shard" | "shards">): ClassShard => ({ format: "native-probe-classes/1", ...of, asked: {}, compared: {}, abstained: {}, explained: {}, unexplained: [] });
 
 /** Count one query of a shard; `answers` is null when the native probe left it to the pinned one. */
 export function addToShard(into: ClassShard, asked: ClassQuery, answers: { showdown: Settled; native: Settled } | null, known: KnownErrors): void {
@@ -288,8 +290,11 @@ export function readClassShards(values: readonly unknown[], backendCommit: strin
     for (const part of ["compared", "abstained", "explained"] as const) for (const [name, n] of Object.entries(s[part])) add(sum[part], name, n);
     sum.unexplained.push(...s.unexplained);
   }
-  const missing = CLASS_FAMILIES.filter((family) => (sum.compared[family] ?? 0) === 0);
-  if (missing.length > 0) throw new Error(`the class sweep compared nothing of ${missing.join(", ")}`);
+  sum.asked = (shards[0] as ClassShard).asked;
+  if (shards.some((s) => jcs(s.asked) !== jcs(sum.asked))) throw new Error("the class shards are of different sweeps");
+  // Every query of a family was compared or left to the pinned probe, and some were compared.
+  const missing = CLASS_FAMILIES.filter((family) => (sum.compared[family] ?? 0) === 0 || (sum.compared[family] as number) + (sum.abstained[family] ?? 0) !== sum.asked[family]);
+  if (missing.length > 0) throw new Error(`the class sweep is not complete for ${missing.join(", ")}`);
   if (sum.unexplained.length > 0) throw new Error(`the class sweep found ${sum.unexplained.length} differences that no known error explains: ${JSON.stringify(sum.unexplained[0]).slice(0, 2000)}`);
   return sum;
 }
