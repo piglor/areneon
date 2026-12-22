@@ -210,6 +210,22 @@ describe("probe-damage/4 declares the ability in force", () => {
     expect(firstRow(four(back, own))).toEqual(firstRow(one(channelOf(own, foe, []), own)));
   });
 
+  it.each([
+    ["showed its ability", "|-ability|p2a: Manectric|Lightning Rod|boost"],
+    ["showed its ability by an immunity", "|-immune|p2a: Manectric|[from] ability: Lightning Rod"],
+    ["gained one", "|-ability|p2a: Manectric|Volt Absorb|[from] move: Skill Swap|[of] p2b: Venusaur"],
+  ])("an opponent that %s and then Mega Evolved has its Mega form's", (_name, before) => {
+    const raichu = plainSet("Raichu", "Static", ["Thunderbolt", "Protect"]);
+    const manectric = plainSet("Manectric", "Lightning Rod", ["Protect"], "Manectite");
+    const evolved = ["|detailschange|p2a: Manectric|Manectric-Mega, L50, M", "|-mega|p2a: Manectric|Manectric|Manectite"];
+    const real = ppm(engineRolls(raichu, manectric, "thunderbolt", {}, { mega: true }), manectric);
+    expect(real[0]).toBeGreaterThan(0);
+    expect(firstRow(four(channelOf(raichu, manectric, [before, ...evolved]), raichu))).toEqual(real);
+    // What it gains after it evolved counts again.
+    const after = channelOf(raichu, manectric, [before, ...evolved, "|-ability|p2a: Manectric|Volt Absorb|[from] ability: Trace|[of] p1a: Raichu"]);
+    expect(firstRow(four(after, raichu))).toEqual([0, 0]);
+  });
+
   it("our own, as the request states it, and not in the row in which it Mega Evolves", () => {
     const own = plainSet("Charizard", "Blaze", ["Dragon Claw", "Protect"], "Charizardite X");
     const lines = channelOf(own, foe, ["|-ability|p1a: Charizard|Huge Power|[from] move: Skill Swap|[of] p2a: Milotic"], "hugepower");
@@ -241,6 +257,27 @@ describe("what the channel shows of an opponent's ability", () => {
     expect(foeAbility([...OPEN, gained, "|switch|p2b: Gengar|Gengar, L50, M|100/100", "|switch|p1a: Milotic|Milotic, L50, F|100/100"], "p1", mon()).inForce).toBe("levitate");
     // A gained ability that announces itself is that ability still.
     expect(foeAbility([...OPEN, "|-ability|p2a: Milotic|Intimidate|[from] ability: Trace|[of] p1a: Arcanine", "|-ability|p2a: Milotic|Intimidate|boost"], "p1", mon()).inForce).toBe("intimidate");
+  });
+
+  it("one shown before it Mega Evolved is not in force after it", () => {
+    expect(foeAbility([], "p1", mon({ ability: "intimidate", ability_received: false, mega: true }))).toEqual({ inForce: null, own: "intimidate" });
+    const evolved = [...OPEN, gained, "|-mega|p2a: Milotic|Milotic|Miloticite"];
+    expect(foeAbility([...evolved, "|-ability|p2a: Milotic|Pressure"], "p1", mon({ mega: true }))).toEqual({ inForce: null, own: null });
+    expect(foeAbility([...evolved, "|-ability|p2a: Milotic|Drizzle|[from] ability: Trace|[of] p1a: Pelipper"], "p1", mon({ mega: true })).inForce).toBe("drizzle");
+  });
+
+  it("its own is learned after a gained one was lost, and from the line that replaces it", () => {
+    const back = "|switch|p2a: Milotic|Milotic, L50, F|100/100";
+    const own = { inForce: "competitive", own: "competitive" };
+    expect(foeAbility([...OPEN, gained, back, "|-ability|p2a: Milotic|Competitive|boost"], "p1", mon())).toEqual(own);
+    expect(foeAbility([...OPEN, gained, back, "|-immune|p2a: Milotic|[from] ability: Competitive"], "p1", mon())).toEqual(own);
+    // The holder of that ability is the other one.
+    expect(foeAbility([...OPEN, gained, back, "|-damage|p2a: Milotic|90/100|[from] ability: Rough Skin|[of] p1a: Garchomp"], "p1", mon())).toEqual({ inForce: null, own: null });
+    const seed = "|-ability|p2a: Milotic|Insomnia|Competitive|[from] move: Worry Seed";
+    expect(foeAbility([...OPEN, seed], "p1", mon())).toEqual({ inForce: "insomnia", own: "competitive" });
+    expect(foeAbility([...OPEN, seed, back], "p1", mon())).toEqual(own);
+    // The one replaced was a gained one, so it says nothing of its own.
+    expect(foeAbility([...OPEN, gained, "|-ability|p2a: Milotic|Insomnia|Levitate|[from] move: Worry Seed", back], "p1", mon()).own).toBeNull();
   });
 
   it("one that was not gained is its own and in force", () => {
