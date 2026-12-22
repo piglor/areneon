@@ -57,7 +57,9 @@ jobs:
           set -euo pipefail
           cd "$HOST"
           node=$(jq -r .node_bin .tmp/run-host/installed.json)/node
-          config=fixtures/contracts/v1/training-run-config/valid/tiny.json
-          .venv/bin/python -m areneon_ml.loop run --config "$config" --run-dir .tmp/smoke-run --generations 1 \
-            --engine-data "fixtures/showdown/$(jq -r .format_id "$config")/engine-data.json" --worker-python .venv/bin/python --node "$node"
+          # The contract corpus's smallest config, in the live format (its own format's fixture teams are of an earlier pin).
+          format=$(jq -r .format_id config/regulation/active.json)
+          jq --arg format "$format" '.format_id = $format' fixtures/contracts/v1/training-run-config/valid/tiny.json > .tmp/smoke.json
+          .venv/bin/python -m areneon_ml.loop run --config .tmp/smoke.json --run-dir .tmp/smoke-run --generations 1 \
+            --engine-data "fixtures/showdown/$format/engine-data.json" --worker-python .venv/bin/python --node "$node"
           test -f .tmp/smoke-run/generations/g000001/manifest.json
