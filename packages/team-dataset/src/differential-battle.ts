@@ -4,6 +4,7 @@
 // committed battles), which does not import the core. It also draws the fresh corpus: seeded battles on generator-pool teams
 // (dev and training splits, never validation) across the `uniform-all`, `random-legal` and `pending-first` mixes, seeded by
 // G1's fresh-corpus rule. Evaluation code never imports this module.
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,8 +56,20 @@ export const FRESH_MIXES: readonly SweepMix[] = ["uniform-all", "random-legal", 
 /** A fresh corpus's mix: the three scripted ones, or the learned pair's sampled play. */
 export type FreshMix = SweepMix | "pair";
 
-/** The seats of a pair battle: battle `index`, its seed and its teams give the two actors. */
-export type PairActors = (index: number, seed: string, teams: Record<Seat, PokemonSet[]>) => Record<Seat, Actor>;
+/** The seats of a pair battle: battle `index`, its seed, its teams and its format give the two actors. */
+export type PairActors = (index: number, seed: string, teams: Record<Seat, PokemonSet[]>, formatId: string) => Record<Seat, Actor>;
+
+/**
+ * Whether battle `index` of a corpus whose pair also plays open-sheet games is one: exactly one of every two pair battles in a row
+ * (`cycle` is the number of mixes, the pair's being the last), which of the two by the corpus's seed. A function of the seed and the index
+ * alone, so every split into shards agrees.
+ */
+export function isOpenPairBattle(seed: string, index: number, cycle: number): boolean {
+  if (index % cycle !== cycle - 1) return false;
+  const nth = Math.floor(index / cycle);
+  const first = (createHash("sha256").update(`${seed}/open-sheet/${Math.floor(nth / 2)}`).digest()[0] as number) & 1;
+  return nth % 2 === first;
+}
 
 const noPair = (): Record<Seat, Actor> => {
   const refuse: Actor = () => {
@@ -70,9 +83,10 @@ export const battleFreshSeed = (engine: Engine): string => freshSeed({ backend_c
 
 /**
  * Battle `index` of the fresh corpus: its mix, then seed, teams and actor seeds from `leagueGameStreams(<fresh seed>/<mix>, 1,
- * index)` (the reducer sweep's draw), on `pool` (the loop's own pool function: dev and training splits only).
+ * index)` (the reducer sweep's draw), on `pool` (the loop's own pool function: dev and training splits only). With `openFormatId` half
+ * of the pair's battles are played in that format (`isOpenPairBattle`); every other battle, and every seed and team, is the same without it.
  */
-export function freshSpec(seed: string, pool: GenerationTeamPool, index: number, formatId: string, maxTurns: number, mixes: readonly FreshMix[] = FRESH_MIXES, pair?: PairActors): TraceSpec {
+export function freshSpec(seed: string, pool: GenerationTeamPool, index: number, formatId: string, maxTurns: number, mixes: readonly FreshMix[] = FRESH_MIXES, pair?: PairActors, openFormatId?: string): TraceSpec {
   const mix = mixes[index % mixes.length] as FreshMix;
   const streams = leagueGameStreams(`${seed}/${mix}`, 1, index);
   const teams = {
@@ -81,8 +95,9 @@ export function freshSpec(seed: string, pool: GenerationTeamPool, index: number,
   };
   if (mix === "pair") {
     // The learned pair's sampled play (ADR-031 section 2): its seats come from the caller, which owns the worker; the draw (seed, teams) does not need it.
-    const seats = pair?.(index, streams.seed, teams) ?? noPair();
-    return { battle_id: `fresh/pair/${index}`, format_id: formatId, seed: streams.seed, teams, actors: seats, max_turns: maxTurns };
+    const format_id = openFormatId !== undefined && isOpenPairBattle(seed, index, mixes.length) ? openFormatId : formatId;
+    const seats = pair?.(index, streams.seed, teams, format_id) ?? noPair();
+    return { battle_id: `fresh/pair/${index}`, format_id, seed: streams.seed, teams, actors: seats, max_turns: maxTurns };
   }
   const actors = sweepActors(mix, { p1: streams.baseline_seed, p2: (streams.baseline_seed ^ 0x9e3779b9) >>> 0 });
   return { battle_id: `fresh/${mix}/${index}`, format_id: formatId, seed: streams.seed, teams, actors: { p1: actors.p1.actor, p2: actors.p2.actor }, max_turns: maxTurns };

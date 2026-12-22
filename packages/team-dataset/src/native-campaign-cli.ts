@@ -30,7 +30,7 @@ import { type BlockCounts, loadNativeCheckRule, sumBlocks } from "./native-check
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
-import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
+import { openFormatOfPair, PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
 import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
 import { shownSpecies } from "../../public-state/src/index.ts";
 
@@ -140,6 +140,8 @@ export interface ShardPorts {
   progress?(): { turn?: number; request_seq?: number };
   natural: BattleBackend;
   forced: BattleBackend;
+  /** The same two over the open-sheet format's export, for a corpus that has open-sheet battles: an engine process holds one format. */
+  open?: { natural: BattleBackend; forced: BattleBackend };
   classes: ReturnType<typeof loadInteractionClasses>;
   /** The corpus every battle of this run is drawn from. */
   source: CampaignSource;
@@ -180,7 +182,10 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
       continue;
     }
     const { trace, ms, blocks } = recorded;
-    const battle = campaignBattle(ports.source, index, trace, ports.classes, ports.natural, ports.forced, ms, ports.shown, blocks);
+    const openFormat = ports.source.actor_mix?.open_format;
+    const engines = openFormat !== undefined && trace.format_id === openFormat ? ports.open : ports;
+    if (engines === undefined) throw new CampaignError("an open-sheet battle needs the engines of the open-sheet format");
+    const battle = campaignBattle(ports.source, index, trace, ports.classes, engines.natural, engines.forced, ms, ports.shown, blocks);
     appendFileSync(out, `${JSON.stringify(battle)}\n`);
     written += 1;
     ports.log?.(`shard ${k}/${s} battle ${index}: ${battle.difference === null ? "equal" : `${battle.difference.mode} ${battle.difference.kind} at step ${battle.difference.step}`}`);
@@ -189,14 +194,14 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
 }
 
 /** The recorder of the fresh corpus's battles (a shard's, and the ledger's re-recording): the pinned engine's trace of battle `index`, and how far the last recording got. */
-function recorderOf(engine: Engine, seed: string, pool: ReturnType<typeof armPoolDetail>["pool"], maxTurns: number, mixes: readonly FreshMix[] | undefined, worker: Awaited<ReturnType<typeof pairWorker>> | undefined): { record: ShardPorts["record"]; progress: NonNullable<ShardPorts["progress"]> } {
+function recorderOf(engine: Engine, seed: string, pool: ReturnType<typeof armPoolDetail>["pool"], maxTurns: number, mixes: readonly FreshMix[] | undefined, worker: Awaited<ReturnType<typeof pairWorker>> | undefined, openFormat: string | undefined): { record: ShardPorts["record"]; progress: NonNullable<ShardPorts["progress"]> } {
   let last: { turn?: number; request_seq?: number } = {};
   const record = async (index: number): Promise<{ trace: BattleTrace; ms: number; blocks?: BlockCounts }> => {
     last = {};
     const t0 = performance.now();
     const pair = mixes?.[index % mixes.length] === "pair";
     if (pair) await worker?.beginGame();
-    const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, maxTurns, mixes, worker?.actors(pool.known_synthetic)), { onProgress: (p) => void (last = p) });
+    const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, maxTurns, mixes, worker?.actors(pool.known_synthetic), openFormat), { onProgress: (p) => void (last = p) });
     const blocks = pair ? worker?.blocks() : undefined;
     return { trace, ms: performance.now() - t0, ...(blocks === undefined ? {} : { blocks }) };
   };
@@ -207,7 +212,7 @@ export type ClosableBackend = BattleBackend & { close(): void; judge?: Judge };
 
 /** Test seams: the native backends (default: the real ones over the Python server), how many committed battles the regression corpus takes, and the fork's build record. */
 export interface CampaignSeams {
-  native?: (engine: Engine, mode: "natural" | "forced", judge: Judge) => ClosableBackend;
+  native?: (engine: Engine, mode: "natural" | "forced", judge: Judge, format: string) => ClosableBackend;
   regression_limit?: number;
   /**
    * The engine's verdict on each team (a stand-in for asking the native engine). Absent: the native engine is asked; with `native` given and no
@@ -245,16 +250,16 @@ export function assertJudged(backend: { judge?: Judge }): void {
   if (backend.judge !== undefined && backend.judge !== "all") throw new CampaignError("an admission is built from backends that judge every candidate (judge all)");
 }
 
-function nativeOf(engine: Engine, values: Values, repoRoot: string, seams: CampaignSeams, mode: "natural" | "forced"): ClosableBackend {
+function nativeOf(engine: Engine, values: Values, repoRoot: string, seams: CampaignSeams, mode: "natural" | "forced", format: string = FORMAT): ClosableBackend {
   let backend: ClosableBackend;
-  if (seams.native !== undefined) backend = seams.native(engine, mode, "all");
+  if (seams.native !== undefined) backend = seams.native(engine, mode, "all", format);
   else {
     const python = values["native-python"];
     const data = values["native-data"];
     const mod = values["native-module"];
     if (python === undefined || data === undefined || mod === undefined) throw new CampaignUsageError("--native-python, --native-data and --native-module are required");
     assertBuildRecord(mod, values["fork-commit"] as string);
-    backend = nativeBattleBackend(engine, { command: nativeServerCommand({ repoRoot, python, module: mod, data, format: FORMAT, threads: count("native-threads", values["native-threads"], 1) }), backend_commit: values["fork-commit"] as string, mode, judge: "all", start_ms: count("native-start-ms", values["native-start-ms"], 1) });
+    backend = nativeBattleBackend(engine, { command: nativeServerCommand({ repoRoot, python, module: mod, data, format, threads: count("native-threads", values["native-threads"], 1) }), backend_commit: values["fork-commit"] as string, mode, judge: "all", start_ms: count("native-start-ms", values["native-start-ms"], 1) });
   }
   assertJudged(backend);
   return backend;
@@ -326,9 +331,11 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
   const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] ?? null, values["pair-python"] as string, values["pair-engine-data"] ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json"), values["encoder-rebind-dir"]);
   const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
+  // A pair that reads the opponent sheet plays half of its battles with open sheets, as its run trains on both kinds.
+  const openFormat = pair === undefined ? undefined : openFormatOfPair(pair);
   // The engine's shown-species table: a hidden forme (Greninja-Bond, printed as Greninja) exercises the set's species, so its evidence counts.
   const shown: ShownTable = { shown_as: shownSpecies(FORMAT) };
-  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair } }) };
+  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair, ...(openFormat === undefined ? {} : { open_format: openFormat }) } }) };
   if (mode === "shard") {
     const parts = (values.shard ?? "").split("/").map(Number);
     const [k, s] = parts as [number, number];
@@ -337,12 +344,14 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     const seed = campaignSeed({ backend_commit: fork });
     const natural = nativeOf(engine, values, repoRoot, seams, "natural");
     const forced = nativeOf(engine, values, repoRoot, seams, "forced");
+    // Only a shard that plays the pair's battles needs the open format's engines.
+    const open = openFormat === undefined || pairDir === undefined ? undefined : { natural: nativeOf(engine, values, repoRoot, seams, "natural", openFormat), forced: nativeOf(engine, values, repoRoot, seams, "forced", openFormat) };
     // The pair's worker (CPU, one query at a time) lives as long as the shard; a shard without the run directory (the identity from a file) starts none.
     let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
       worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"], seams.belief);
-      const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker);
-      const written = await runShard({ record, progress, natural, forced, classes, source, shown, log }, [k, s], battles, values.out, count("from", values.from, 0));
+      const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker, openFormat);
+      const written = await runShard({ record, progress, natural, forced, ...(open === undefined ? {} : { open }), classes, source, shown, log }, [k, s], battles, values.out, count("from", values.from, 0));
       // Over every line of the shard, the ones an earlier process wrote included. A shard above the limit says so and is no evidence: the ledger refuses such battles.
       const blocks = pairBlocks(loadNativeCheckRule(), source, readShard(values.out));
       if (blocks?.valid === false) log(`shard ${k}/${s}: INVALID, the belief refused ${blocks.refused} of ${blocks.requests} opponent sheet blocks`);
@@ -350,6 +359,8 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     } finally {
       natural.close();
       forced.close();
+      open?.natural.close();
+      open?.forced.close();
       await worker?.close();
     }
   }
@@ -365,7 +376,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
       worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"], seams.belief);
-      reRecorded = await reRecordAll(fresh, battles, recorderOf(engine, campaignSeed({ backend_commit: fork }), pool, maxTurns, mixes, worker).record);
+      reRecorded = await reRecordAll(fresh, battles, recorderOf(engine, campaignSeed({ backend_commit: fork }), pool, maxTurns, mixes, worker, openFormat).record);
     } finally {
       await worker?.close();
     }
@@ -435,7 +446,7 @@ export async function pairWorker(engine: Engine, runDir: string, python: string,
       builders.length = 0;
       return client.beginGame();
     },
-    actors: (known_synthetic) => pairActorFactory({ engine, formatId: FORMAT, client, policy_id: pair.policy_id, ...(setup === undefined ? {} : { features: setup.configs }), ...(pair.play === null ? {} : { play: pair.play }), ...(sheet === undefined ? {} : { sheet: sheet.setup, on_builder: (b: SheetBuilder) => void builders.push(b) }), known_synthetic }),
+    actors: (known_synthetic) => pairActorFactory({ engine, client, policy_id: pair.policy_id, ...(setup === undefined ? {} : { features: setup.configs }), ...(pair.play === null ? {} : { play: pair.play }), ...(sheet === undefined ? {} : { sheet: sheet.setup, on_builder: (b: SheetBuilder) => void builders.push(b) }), known_synthetic }),
     close: () => client.close(),
   };
 }
