@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "run_key": "tiny-run",
+  "run_config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "sequence": 0,
+  "limits_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "used_seconds": 900,
+  "judged_generation": 0,
+  "calibrated": false,
+  "metrics_missed": 0,
+  "plateau": {
+    "done": 0,
+    "missed": 0,
+    "results": []
+  },
+  "stops_accepted": 0,
+  "previous_record_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+}
