@@ -35,7 +35,7 @@ fn read(path: &Path) -> Value {
 
 /// One seat of one battle: its channel, its team and the requests with their candidates and rows.
 struct Seat {
-    seat: String,
+    name: String,
     lines: Vec<String>,
     team: Vec<Value>,
     requests: Vec<(usize, Vec<String>)>,
@@ -60,15 +60,15 @@ fn seats(dir: &Path) -> (Vec<Seat>, String) {
         .iter()
         .map(|path| {
             let file = read(path);
-            hash = file["hashes"]["probe-damage/1"]
+            file["hashes"]["probe-damage/1"]
                 .as_str()
                 .expect("a hash")
-                .to_owned();
+                .clone_into(&mut hash);
             let battle = read(&root().join(file["file"].as_str().expect("a file")));
-            let seat = file["seat"].as_str().expect("a seat").to_owned();
+            let name = file["seat"].as_str().expect("a seat").to_owned();
             Seat {
-                lines: strings(&battle["channels"][&seat]["lines"]),
-                team: battle["teams"][&seat].as_array().expect("a team").clone(),
+                lines: strings(&battle["channels"][&name]["lines"]),
+                team: battle["teams"][&name].as_array().expect("a team").clone(),
                 requests: file["requests"]
                     .as_array()
                     .expect("requests")
@@ -87,7 +87,7 @@ fn seats(dir: &Path) -> (Vec<Seat>, String) {
                     .iter()
                     .map(|r| r.get("value").map(|value| value["probe-damage/1"].clone()))
                     .collect(),
-                seat,
+                name,
             }
         })
         .collect();
@@ -155,7 +155,7 @@ fn serving(hash: &str, dex: &Arc<Dex>, ledger: &Path) -> FeatureServing {
 
 /// Build the seat's rows and hold them to the reference; the time of each decision.
 fn play(seat: &Seat, serving: &FeatureServing) -> Vec<Duration> {
-    let mut features = SeatFeatures::open(serving, &seat.seat).expect("a seat");
+    let mut features = SeatFeatures::open(serving, &seat.name).expect("a seat");
     let mut times = Vec::new();
     for ((index, candidates), want) in seat.requests.iter().zip(&seat.rows) {
         let started = Instant::now();
