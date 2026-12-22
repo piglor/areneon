@@ -39,7 +39,7 @@ from areneon_ml.checkpoint.binding import ADOPTION_NAME, BINDING_NAME, binding_b
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_checkpoint
 from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
-from areneon_ml.learner.config import RunConfig
+from areneon_ml.learner.config import RunConfig, oldest_labels
 from areneon_ml.learner.data import LearnerDataError, trajectories
 from areneon_ml.learner.imitation import PendingFetch, TeacherSet, open_teacher
 from areneon_ml.learner.labels import LabelReader, LabelStep
@@ -911,7 +911,8 @@ class Loop:
         )
         steps: list[LabelStep] = []
         hashes: set[str] = set()
-        for g in range(max(start, generation - settings.aggregate_generations + 1), generation + 1):
+        oldest = max(start, oldest_labels(generation, settings.aggregate_generations))
+        for g in range(oldest, generation + 1):
             if g == generation:
                 where, stated, played_by = work, summary, pair
             else:

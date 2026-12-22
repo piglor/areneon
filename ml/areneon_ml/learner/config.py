@@ -132,6 +132,12 @@ class SearchDistillSettings:
     aggregate_generations: int  # label streams of the current and the previous N - 1 generations
 
 
+def oldest_labels(generation: int, aggregate_generations: int) -> int:
+    """The oldest generation whose labels ``generation`` trains on, before the start of labelling
+    is applied. The loop verifies every generation from there whole, so none may be pruned."""
+    return generation - aggregate_generations + 1
+
+
 @dataclass(frozen=True)
 class ImitationSettings:
     """``ppo.imitation`` (ADR-010 erratum A11.3, #1367): the teacher imitation mix.
