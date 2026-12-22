@@ -6,7 +6,7 @@
 
 import { ajvFor } from "@areneon/schema/ajv";
 import trainingRunConfigSchema from "@areneon/schema/contracts/v1/training-run-config.schema.json" with { type: "json" };
-import type { BattleNativeBackend, TrainingRunConfig } from "@areneon/schema/types/v1/training-run-config.ts";
+import type { BattleNativeBackend, NativeBackend, TrainingRunConfig } from "@areneon/schema/types/v1/training-run-config.ts";
 import { type Json, jcs } from "./canonical-json.ts";
 import { nodeSha256 } from "./player-channel.ts";
 
@@ -133,7 +133,8 @@ function checkBackends(config: TrainingRunConfig): void {
 
 /** The run's native battle backend, or undefined for a run that plays every game on Showdown. */
 export function battleBackendOf(config: Pick<TrainingRunConfig, "generation">): BattleNativeBackend | undefined {
-  return (config.generation.backends ?? []).find((backend): backend is BattleNativeBackend => backend.kind === "battle-native");
+  const backends: readonly NativeBackend[] = config.generation.backends ?? [];
+  return backends.find((backend) => backend.kind === "battle-native");
 }
 
 /** Feature sets whose rows carry `threats`, `speeds` and `foe_priorities`, which the Threatened flag of `ppo.anchor.threatened` reads (ADR-010 erratum A11.2). */
