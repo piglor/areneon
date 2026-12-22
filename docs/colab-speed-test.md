@@ -30,15 +30,15 @@ measured.
 ## What it plays
 
 One native setting (2 threads, 3 workers) against one Showdown setting (4 game processes, the stronger baseline), in three
-pairs of runs. A run is one cold and two warm generations of 2,304 games. The order inside a pair alternates, so a slow
-drift of the machine does not favour one arm.
+pairs of runs. A run is one cold and one warm generation of 2,304 games. Both arms play the same games, and the order inside
+a pair alternates, so a slow drift of the machine does not favour one arm.
 
 | step | expected time |
 | --- | --- |
 | fetch, checks, install | 15 to 25 minutes |
 | smoke | 5 to 10 minutes |
 | two pairs of weights | 20 to 40 minutes |
-| three pairs of runs | 30 to 50 minutes each |
+| three pairs of runs | 25 to 45 minutes each |
 
 These times are estimates; the first real run replaces them. If the machine is slow, the time limit leaves the third pair
 out and the result says so: two pairs give a ratio with a wide interval, one pair gives no interval.
@@ -75,7 +75,8 @@ are never stored in Drive, so a new machine makes them again. Without Drive, res
 
 - `ratio`: native over Showdown, decisions per core-hour, as `warm` (the warm generations), `cold` (the first one) and
   `amortised` (a run of `amortised_generations` generations with its restarts). Each has the mean of the pairs and a 95%
-  interval (`low`, `high`) over the pairs.
+  interval (`low`, `high`) over the pairs. Every pair plays the same games, so the interval covers the machine's noise
+  only: in an earlier window the ratio also moved by about 4% from one generation's games to the next.
 - `routed_share_ppm`: the largest share of native games that Showdown played, in parts per million.
 - `arms`: per arm, over the warm generations, `decisions_per_core_hour`, `cpu_ms_per_decision`, `cpu_ms_per_game`,
   `games_per_hour`, `mean_busy_cores` and `warm_role_cpu_ms` (CPU per generation by process role).
