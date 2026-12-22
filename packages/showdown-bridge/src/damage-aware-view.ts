@@ -72,6 +72,8 @@ export interface Fighter {
   status: string | null;
   boosts: Record<"atk" | "def" | "spa" | "spd" | "spe", number>;
   mega: boolean;
+  /** The ability in force when the set (or its Mega Evolution) does not give it (`probe-damage/4`, `probe-damage-sheet/1`); absent for every other set. */
+  ability?: string;
   /**
    * Where the Pokemon is, for the history declarations of the feature set `probe-outcome/1` (absent for a placeholder): its side, the
    * position letter of its active slot (null for a benched Pokemon) and the name the channel shows it under. Never part of a query.
@@ -368,7 +370,7 @@ export function damageView(options: DamageViewOptions) {
   }
 
   function combatant(fighter: Fighter): Combatant {
-    return { set: fighter.paste, boosts: { ...fighter.boosts }, status: fighter.status, hp: fighter.hp, mega: fighter.mega };
+    return { set: fighter.paste, boosts: { ...fighter.boosts }, status: fighter.status, hp: fighter.hp, mega: fighter.mega, ...(fighter.ability === undefined ? {} : { ability: fighter.ability }) };
   }
 
   /** The declared field, the attacker's side first (a query's `sides` are the attacker's, then the defender's). */

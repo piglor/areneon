@@ -32,13 +32,14 @@ import type { HistoryDeclarer } from "./candidate-history.ts";
 import type { HistoryFactsData, WorldFactsData } from "@areneon/public-state";
 import { type OutcomeConfig, outcomeConfigHash } from "./outcome-config.ts";
 import { OUTCOME_FORMAT } from "./mechanics-outcome.ts";
-import { array, DamageAwareError, type DamageView, damageView, type Foe, foesHitG, object, type OwnSlot, ProbeRefusal, type ProbeMemo, type ProbeCounts, ReaderGap, text } from "./damage-aware-view.ts";
+import { array, DamageAwareError, type DamageView, damageView, type Fighter, type Foe, foesHitG, object, type OwnSlot, ProbeRefusal, type ProbeMemo, type ProbeCounts, ReaderGap, text } from "./damage-aware-view.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
 import type { Candidate } from "./choices.ts";
 import { type VersionManifest, resolveFormat } from "./formats.ts";
 import { type MechanicsConfig, mechanicsConfigHash } from "./mechanics-config.ts";
 import { type MechanicsContext, type ProbeOutcome, probeMechanics } from "./mechanics-probe.ts";
 import { type ParsedMechanicsQuery } from "./mechanics-query.ts";
+import { NO_ABILITY } from "./mechanics-damage.ts";
 import { MECHANICS_ADAPTER_FORMAT, type MechanicsResult, type PlainReason, plainReason } from "./mechanics-result.ts";
 import type { PlayerChannel } from "./observation.ts";
 import { type BatchRunner, batchOf, driveSync, type Gen, type ProbeRunner, pure } from "./probe-batch.ts";
@@ -356,7 +357,7 @@ export function* damageRowsG(view: DamageView, state: PublicState, body: Record<
         if (rows.has(key)) continue;
         const cause = (own[slot] as OwnSlot).unpriced ?? foe.unpriced;
         if (cause !== undefined) unpricedRow(cause);
-        const mine = (own[slot] as OwnSlot).fighter;
+        const mine = part.mega ? evolving((own[slot] as OwnSlot).fighter) : (own[slot] as OwnSlot).fighter;
         const values: DamageValues = cause !== undefined ? { kind: "unsupported", reason: "query_kind" } : yield* damageValuesOfG(view, () => view.damageResultG({ ...mine, mega: mine.mega || part.mega }, foe.fighter, id, state, true));
         rows.set(key, { slot, move: part.index, target: foe.loc, mega: part.mega, ...values });
       }
@@ -364,6 +365,13 @@ export function* damageRowsG(view: DamageView, state: PublicState, body: Record<
   }
   return [...rows.values()].sort((a, b) => a.slot - b.slot || a.move - b.move || a.target - b.target || Number(a.mega) - Number(b.mega));
 }
+
+/** A Pokemon that Mega Evolves with this move: a gained ability gives way to its Mega form's own, a suppressed one stays suppressed. */
+const evolving = (fighter: Fighter): Fighter => {
+  if (fighter.mega || fighter.ability === undefined || fighter.ability === NO_ABILITY) return fighter;
+  const { ability: _gained, ...rest } = fighter;
+  return rest;
+};
 
 /** `damageRowsG` with the probe called inline. */
 export const damageRows = (view: DamageView, state: PublicState, body: Record<string, unknown>, own: readonly OwnSlot[], foesNow: () => readonly Foe[], candidates: readonly Pick<Candidate, "choice" | "pending">[]): FeatureRow[] =>

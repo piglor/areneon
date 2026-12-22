@@ -161,6 +161,15 @@ describe("probe-damage-sheet/1 in an open-sheet game", () => {
     expect(after.counts).toEqual({ [cause]: after.into.length });
   }, 60_000);
 
+  it("a status the sheet's ability blocks is no riddle once another ability is in force", () => {
+    const document = game("o00");
+    const at = when(document, "p1", "liepard");
+    const foe = `p2${at.letter}: ${at.name}`;
+    const { sheet, memo } = ask(document, "p1", at.index, "open", [`|-ability|${foe}|Keen Eye|[from] move: Skill Swap|[of] ${foe}`, `|-status|${foe}|par`]);
+    expect(sheet.rows.filter((row) => row.target === at.target).some((row) => row.kind === "computed")).toBe(true);
+    expect(memo.unpriced).toBeUndefined();
+  });
+
   it("a Pokemon the sheet cannot make a legal set for is counted, and nothing is assumed in its place", () => {
     const document = game("o07");
     const index = moveRequests(document, "p1")[0] as number;
@@ -193,9 +202,9 @@ describe("the set of a sheet entry", () => {
     expect(built({ item: null, item_known: true, item_lost: true }).item).toBe("");
   });
 
-  it("keeps the built ability when the battle gave it one its species cannot have (Skill Swap), and takes one it can", () => {
+  it("always holds the built ability: another one in force is declared beside the set, not put into it (Skill Swap)", () => {
     expect(built({ ability: "levitate", ability_received: true }).ability).toBe("Rough Skin");
-    expect(built({ ability: "sandveil", ability_received: true }).ability).toBe("Sand Veil");
+    expect(built({ ability: "sandveil", ability_received: true }).ability).toBe("Rough Skin");
   });
 
   it("takes a form that exists only in battle, in whichever field the reader shows it, and the sheet's species otherwise", () => {

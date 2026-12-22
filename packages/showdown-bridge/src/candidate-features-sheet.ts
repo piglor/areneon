@@ -19,7 +19,7 @@ import type { PlayerChannel } from "./observation.ts";
 import { driveSync, type Gen } from "./probe-batch.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
 import { sheetSetOf } from "./sheet-assumed-set.ts";
-import type { UnpricedCause } from "./shown-state.ts";
+import { abilityToDeclare, givenAbility, type ShownAbility, type UnpricedCause } from "./shown-state.ts";
 
 export type CandidateFeaturesSheet = Omit<CandidateFeatures, "feature_set"> & { feature_set: typeof FEATURE_SET_SHEET };
 
@@ -38,14 +38,17 @@ export function* candidateFeaturesSheetG(engine: Engine, configs: FeatureConfigs
     foes: (view, state) => {
       const sheet = state.opponent.sheet;
       // The sheet lists the team in the order of the preview, which is the roster's; an Illusion twin the reader added comes after it.
-      return sheet === undefined ? assumedFoesG(engine, formatId, view, state) : foesNowG(view, state, (mon, index) => sheetSetG(engine, configs, view, state, mon, sheet[index]));
+      return sheet === undefined ? assumedFoesG(engine, formatId, view, state, channel) : foesNowG(engine, formatId, view, state, channel, (mon, index, shown) => sheetSetG(engine, configs, view, state, mon, sheet[index], shown));
     },
   });
   return { feature_set: FEATURE_SET_SHEET, feature_set_hash: hash, rows };
 }
 
 /** The Pokemon's set from the sheet, or why it has none; whether its ability blocks the shown status is the engine's to say. */
-function* sheetSetG(engine: Engine, configs: FeatureConfigs, view: DamageView, state: PublicState, mon: PublicMon, entry: PublicSheetMon | undefined): Gen<AssumedSet | UnpricedCause> {
+function* sheetSetG(engine: Engine, configs: FeatureConfigs, view: DamageView, state: PublicState, mon: PublicMon, entry: PublicSheetMon | undefined, shown: ShownAbility): Gen<AssumedSet | UnpricedCause> {
   const found = sheetSetOf({ engine, vocabulary: configs.vocabulary, config: configs.config }, mon, entry, configs.assume);
-  return typeof found !== "string" && mon.status !== null && (yield* view.statusBlockedG(found, mon, state)) ? "status_blocked" : found;
+  if (typeof found === "string" || mon.status === null) return found;
+  // With another ability in force the set's own blocks nothing; the probe judges the declared one.
+  if (abilityToDeclare(givenAbility(engine, configs.config.format_id, mon, found.set.ability), shown.inForce, mon.ability_suppressed) !== undefined) return found;
+  return (yield* view.statusBlockedG(found, mon, state)) ? "status_blocked" : found;
 }

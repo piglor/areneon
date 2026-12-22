@@ -3,8 +3,8 @@
 // The only source is the opponent's sheet the shared reader read out of the player's OWN channel (`PublicSide.sheet`), so a closed-sheet
 // game has nothing to build one from: its channel holds no sheet line, and one that did is refused before a builder sees it.
 //
-// What the battle has shown since beats the sheet: the item now held (or lost), a form that exists only in battle, an ability the species can
-// have. What the sheet does not show, the Stat Points and IVs, follows the reviewed record, as in `damage-aware-assumed-set.ts`. The pinned validator judges
+// What the battle has shown since beats the sheet: the item now held (or lost), a form that exists only in battle.
+// What the sheet does not show, the Stat Points and IVs, follows the reviewed record, as in `damage-aware-assumed-set.ts`. The pinned validator judges
 // the set. A set that cannot be built is an `AssumedSetError`; the caller makes that Pokemon's rows `unsupported` and never assumes another set.
 import type { PublicMon, PublicSheetMon } from "@areneon/public-state";
 import { type AssumedSet, type AssumedSetContext, AssumedSetError } from "./damage-aware-assumed-set.ts";
@@ -35,15 +35,14 @@ export function buildSheetSet(context: AssumedSetContext, mon: PublicMon, sheet:
   const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(config.format_id).mod);
   const entry = entryOf(context, mon, sheet);
   const item = mon.mega ? (mon.mega_stone ?? "") : mon.item_known ? (mon.item ?? "") : (sheet.item ?? "");
-  // An ability the battle gave it that its species cannot have is no part of a legal set: the one it was built with stands in.
-  const ability = mon.ability !== null && entry.abilities.includes(mon.ability) ? mon.ability : sheet.ability;
   const nature = vocabulary.natures.find((one) => one.id === (sheet.nature ?? rule.nature));
   if (nature === undefined) throw new AssumedSetError("the sheet's nature is not in the team vocabulary");
   const set: PokemonSet = {
     name: "",
     species: dex.species.get(entry.id).name,
     item: item === "" ? "" : dex.items.get(item).name,
-    ability: dex.abilities.get(ability).name,
+    // The one it was built with: another one in force is declared beside the set (`shown-state.ts`).
+    ability: dex.abilities.get(sheet.ability).name,
     moves: sheet.moves.map((move) => dex.moves.get(move).name),
     nature: nature.name,
     gender: mon.gender ?? sheet.gender ?? "",

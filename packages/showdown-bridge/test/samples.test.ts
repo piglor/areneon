@@ -345,6 +345,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/league-run-record/reader-invalid/unsorted-opponents.json",
       "v1/mechanics-config/reader-invalid/unsorted-ko-non-blockers.json",
       "v1/mechanics-config/reader-invalid/unsorted-removed-rule-ids.json",
+      "v1/mechanics-query/reader-invalid/ability-on-a-speed-order.json",
       "v1/mechanics-query/reader-invalid/history-attacker-undeclared.json",
       "v1/mechanics-query/reader-invalid/history-volatile-without-turn.json",
       "v1/mechanics-query/reader-invalid/move-outcome-asked-a-switch.json",

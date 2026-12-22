@@ -48,9 +48,21 @@ const stateOf = (mon: PublicMon | undefined): "transformed" | "changed_types" | 
   return !mon.mega && [mon.temp_species, mon.species].some((id) => id !== null && (dex.species.get(id) as unknown as { battleOnly?: string }).battleOnly !== undefined) ? "form" : null;
 };
 
+const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** Whether the player sees another ability in force than the Pokemon's species, or our own team, can give; read without the module this tests. */
+const otherAbility = (mon: PublicMon | undefined, ours?: { stated: string; team: PokemonSet[] }): boolean => {
+  if (mon === undefined) return false;
+  if (mon.ability_suppressed) return true;
+  // A Mega form gives its own; a later change (Trace, as a Mega Meowstic has) is another again.
+  if (mon.mega) return ours === undefined ? mon.ability_received : toId((dex.species.get(mon.species as string) as unknown as { abilities: Record<string, string> }).abilities["0"] as string) !== ours.stated;
+  if (ours !== undefined) return !ours.team.some((set) => [set.species, dex.species.get(set.species).baseSpecies].includes(mon.name as string) && toId(set.ability) === ours.stated);
+  const listed = vocabulary.roster.filter((entry) => entry.id === mon.species || entry.id === mon.base_species).flatMap((entry) => entry.abilities);
+  return mon.ability_received || (mon.ability !== null && !listed.includes(mon.ability));
+};
+
 describe("probe-damage/4 on the committed random games", () => {
   it("differs from probe-damage/1 only in rows a rule names, and nowhere else", () => {
-    const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, already: 0 };
+    const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, ability: 0, ability_equal: 0, already: 0 };
     const counted: Record<string, number> = {};
     for (const battle of corpus) {
       for (const seat of ["p1", "p2"] as const) {
@@ -69,6 +81,7 @@ describe("probe-damage/4 on the committed random games", () => {
           }
           const { own, opponent } = stateAfter(lines.slice(0, index + 1), seat);
           const at = (side: typeof own, position: number): PublicMon | undefined => side.roster[side.slots[Object.keys(side.slots).sort()[position] as string] ?? -1];
+          const stated = (JSON.parse((lines[index] as string).slice("|request|".length)) as { side: { pokemon: { ability: string }[] } }).side.pokemon.map((one) => one.ability);
           const where = (row: FeatureRow) => [row.slot, row.move, row.target, row.mega];
           expect(after.map(where)).toEqual(before.map(where));
           for (const [k, row] of after.entries()) {
@@ -80,6 +93,8 @@ describe("probe-damage/4 on the committed random games", () => {
               expect(row, `${battle.id} ${seat} line ${index}`).toMatchObject({ kind: "unsupported", reason: "query_kind" });
               found[rule] += 1;
               if (plain.kind === "unsupported") found.already += 1;
+            } else if (otherAbility(at(own, row.slot), { stated: stated[row.slot] as string, team }) || otherAbility(at(opponent, row.target - 1))) {
+              found[JSON.stringify(row) === JSON.stringify(plain) ? "ability_equal" : "ability"] += 1;
             } else if (states.includes("form")) {
               found[JSON.stringify(row) === JSON.stringify(plain) ? "form_equal" : "form"] += 1;
             } else {
@@ -95,11 +110,13 @@ describe("probe-damage/4 on the committed random games", () => {
     // rainy Castform) change no number of these rows: the cases below hold the ones that do.
     expect(found).toMatchInlineSnapshot(`
       {
+        "ability": 32,
+        "ability_equal": 521,
         "already": 46,
         "changed_types": 186,
-        "equal": 8577,
+        "equal": 8059,
         "form": 0,
-        "form_equal": 121,
+        "form_equal": 86,
         "refused": 2,
         "rows": 8884,
         "transformed": 0,
