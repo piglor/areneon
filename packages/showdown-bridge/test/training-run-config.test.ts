@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { runConfigHash, readTrainingRunConfig, TrainingRunConfigError } from "../src/index.ts";
+import { battleBackendOf, runConfigHash, readTrainingRunConfig, TrainingRunConfigError } from "../src/index.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 
 const sample = (name: string): Record<string, unknown> =>
@@ -26,6 +26,16 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
       expect(config.generation.baseline_games.map((b) => b.actor).sort()).toEqual(["actor-rule", "random-legal"]);
       expect(config.team_dataset).toBeDefined();
     }
+  });
+
+  it("reads a probe beside the battle backend, which stays the backend a run plays on, and refuses it anywhere else", () => {
+    const config = readTrainingRunConfig(sample("native-backend-probe"));
+    expect(config.generation.backends?.map((backend) => backend.kind)).toEqual(["battle-native", "probe-native"]);
+    expect(battleBackendOf(config)).toEqual(config.generation.backends?.[0]);
+    expect(battleBackendOf(readTrainingRunConfig(sample("tiny")))).toBeUndefined();
+    const refused = (name: string): unknown => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/reader-invalid/${name}.json`), "utf8"));
+    expect(() => readTrainingRunConfig(refused("native-backend-probe-without-features"))).toThrow("needs the candidate_features encoder option");
+    for (const name of ["native-backend-probe-alone", "native-backend-probe-first", "native-backend-two-battles"]) expect(() => readTrainingRunConfig(refused(name)), name).toThrow("the battle-native entry comes first");
   });
 
   it("reads the search distillation blocks and refuses a lone block or a run that cannot carry them (ADR-026 erratum E2)", async () => {
