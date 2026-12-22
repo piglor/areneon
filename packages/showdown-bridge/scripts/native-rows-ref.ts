@@ -1,12 +1,17 @@
 // The reference of the native feature rows (ADR-033 step A5a, #1598): the TypeScript builders `probe-damage/1` and `/2` run over
-// the committed channel corpora, with the probe's answers and the own sets' exports recorded, so the Rust query-round builder
+// the committed channel corpora (the open-sheet games included), with the probe's answers and the own sets' exports recorded, so the Rust query-round builder
 // (crates/areneon-observe/src/rows_driver.rs) is held to the same rows without a Node process of its own.
 //
-// Usage: node packages/showdown-bridge/scripts/native-rows-ref.ts <out dir> [<corpus file of bit-equality.json> ...]
+// An open-sheet game is built as play and training build it: its channel is judged by the sheet regime of its own format, and every
+// table (mechanics, assumed-set rules, vocabulary, the queries' format) is the run's, that is the closed format's. The rows assume the
+// typical set of an opposing Pokemon there too: the `|showteam|` lines change none of them (test/native-rows-ref.test.ts).
+//
+// Usage: node packages/showdown-bridge/scripts/native-rows-ref.ts <out dir> [<battle file> ...]
 //
 // Writes one JSON file per (battle file, seat) into <out dir>, nothing else, and nothing that is committed: the CI job that
 // runs the Rust gate makes the directory in $RUNNER_TEMP. A file holds
 //   file, seat          where it came from (the path under the repository root);
+//   team_sheets         the sheet regime its channel was judged by, `closed` or `open`;
 //   hashes              `feature_set_hash` of each set (a run reads them once from its configuration; the Rust builder is given them);
 //   records             the reference's rows view of the channel (`rowRecords` of native-observation-ref.ts): one per move request, the
 //                       sets' features, and the refusal that ends the stream;
@@ -17,13 +22,16 @@
 //   pastes              the sets the builders exported as PokePaste (the set as exported and the engine's text);
 //   legality            the validator's outcome of each pre-validation set the assumed-set builder asked about, by legality key.
 // This file decides nothing: every value is a builder's or the probe's own.
-import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
+import type { FeatureConfigs } from "../src/candidate-features.ts";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const FORMAT_DIR = `fixtures/showdown/${ACTIVE_FORMAT}/`;
+const FORMATS_DIR = "fixtures/showdown/";
+const FORMAT_DIR = `${FORMATS_DIR}${ACTIVE_FORMAT}/`;
+const OPEN_DIR = `${FORMATS_DIR}${ACTIVE_OPEN_FORMAT}/open-regime`;
 const SETS = ["probe-damage/1", "probe-damage/2"] as const;
 const REQUEST = "|request|";
 
@@ -45,7 +53,28 @@ export function corpusFiles(release: { corpora: { files: { path: string }[] }[] 
   return out;
 }
 
-export async function rowsReference(file: string, seat: string): Promise<{ [key: string]: unknown }> {
+/** The committed open-sheet games, in id order. */
+export const openSheetFiles = (): string[] =>
+  readdirSync(join(root, OPEN_DIR))
+    .filter((name) => /^o\d+\.json$/.test(name))
+    .sort()
+    .map((name) => `${OPEN_DIR}/${name}`);
+
+/** The format a battle file was played in, which its directory names. */
+export const formatOf = (file: string): string => file.slice(FORMATS_DIR.length).split("/")[0] as string;
+
+/** A reference file's name: the battle file's path under its format's directory, and the seat. */
+export const referenceName = (file: string, seat: string): string => `${file.slice(FORMATS_DIR.length + formatOf(file).length + 1).replaceAll("/", "__")}.${seat}.json`;
+
+export interface BattleDocument {
+  channels: { [seat: string]: { lines: string[] } | undefined };
+  teams: { [seat: string]: unknown[] | undefined };
+}
+
+export const battleDocument = (file: string): BattleDocument => JSON.parse(readFileSync(join(root, file), "utf8")) as BattleDocument;
+
+/** The reference of one seat of `document`, played in `format`. `assume` replaces the assumed-set source (the tests' negative controls). */
+export async function rowsReference(file: string, seat: string, document: BattleDocument = battleDocument(file), format: string = formatOf(file), assume?: FeatureConfigs["assume"]): Promise<{ [key: string]: unknown }> {
   const [{ loadEngine }, { goldenTeamVocabulary, GOLDEN_FORMAT }, { loadDamageAwareConfig }, { loadMechanicsConfig }, { loadRulesSnapshot }, features, { playerChannel }, { enumerateCandidates }, { decodeRequest }, { sheetRegimeOf }, { createFeatureMemo, featureSetHash, featureSetIdentity }, { probeMechanics }, { mechanicsQueryHash }, { MechanicsProbeError }, { legalityKey, legalityOutcome }] = await Promise.all([
     import("../src/engine.ts"),
     import("../src/golden.ts"),
@@ -63,7 +92,6 @@ export async function rowsReference(file: string, seat: string): Promise<{ [key:
     import("../src/mechanics-error.ts"),
     import("../src/legality-service.ts"),
   ]);
-  const document = JSON.parse(readFileSync(join(root, file), "utf8")) as { channels: { [seat: string]: { lines: string[] } | undefined }; teams: { [seat: string]: unknown[] | undefined } };
   const lines = document.channels[seat]?.lines;
   const team = document.teams[seat];
   if (lines === undefined || team === undefined) throw new Error(`no channel or team for seat ${seat}`);
@@ -85,7 +113,8 @@ export async function rowsReference(file: string, seat: string): Promise<{ [key:
       throw error;
     }
   };
-  const configs = { vocabulary, config, mechanics, snapshot, data_class: "synthetic" as const, probe };
+  const configs = { vocabulary, config, mechanics, snapshot, data_class: "synthetic" as const, probe, ...(assume === undefined ? {} : { assume }) };
+  const team_sheets = sheetRegimeOf(engine.commit, format);
   const hashes: { [set: string]: string } = {};
   for (const set of SETS) hashes[set] = featureSetHash(featureSetIdentity(engine, configs, set));
   // The own sets the builders export: the engine's `exportPaste` of the one-set team, recorded as it is called.
@@ -128,7 +157,7 @@ export async function rowsReference(file: string, seat: string): Promise<{ [key:
       const decoded = decodeRequest(line.slice(REQUEST.length));
       if (decoded.phase !== "move") continue;
       const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
-      const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines: upTo }, sheetRegimeOf(engine.commit, GOLDEN_FORMAT));
+      const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines: upTo }, team_sheets);
       requests.push({ index, candidates: candidates.map((c) => c.choice) });
       const value: { [set: string]: unknown } = {};
       for (const set of SETS) value[set] = features.buildFeatures(spied, configs, channel, team as never, candidates, memo, set);
@@ -141,22 +170,23 @@ export async function rowsReference(file: string, seat: string): Promise<{ [key:
   engine.sim.Teams.export = exported;
   const legality: { [key: string]: unknown } = {};
   for (const set of validated) legality[legalityKey(GOLDEN_FORMAT, engine.commit, set as never)] ??= legalityOutcome(engine, GOLDEN_FORMAT, set as never);
-  return { file, seat, hashes, records, requests, answers: [...answers.values()], pastes: [...pastes.values()], legality };
+  return { file, seat, team_sheets, hashes, records, requests, answers: [...answers.values()], pastes: [...pastes.values()], legality };
 }
 
 async function main(): Promise<void> {
   const [out, ...only] = process.argv.slice(2);
   if (out === undefined) throw new Error("usage: native-rows-ref.ts <out dir> [<battle file> ...]");
   const release = JSON.parse(readFileSync(join(root, "config/native-observation/bit-equality.json"), "utf8")) as Parameters<typeof corpusFiles>[0];
-  const files = only.length > 0 ? only : corpusFiles(release);
+  const files = only.length > 0 ? only : [...corpusFiles(release), ...openSheetFiles()];
   mkdirSync(out, { recursive: true });
   let written = 0;
   for (const file of files) {
     if (!existsSync(join(root, file))) throw new Error(`no such corpus file ${file}`);
-    const seats = Object.keys((JSON.parse(readFileSync(join(root, file), "utf8")) as { channels?: object }).channels ?? {}).sort();
+    const document = battleDocument(file);
+    const seats = Object.keys(document.channels ?? {}).sort();
     for (const seat of seats) {
-      const result = await rowsReference(file, seat);
-      writeFileSync(join(out, `${file.slice(FORMAT_DIR.length).replaceAll("/", "__")}.${seat}.json`), `${JSON.stringify(result)}\n`);
+      const result = await rowsReference(file, seat, document);
+      writeFileSync(join(out, referenceName(file, seat)), `${JSON.stringify(result)}\n`);
       written += 1;
     }
   }
