@@ -24,9 +24,12 @@ import {
   type Level,
   MIN_FRESH_ITEMS,
   newTally,
+  type Refusal,
   sha256Jcs,
 } from "@areneon/differential";
 import {
+  ACTIVE_OPEN_FORMAT,
+  type TeamSheets,
   buildFeaturesG,
   createFeatureMemo,
   decodeRequest,
@@ -66,6 +69,16 @@ export const NATIVE_KIND = "native-probe";
 
 /** The feature set whose queries the native backend is asked: `probe-damage/2` (it holds `/1`'s by the same code). */
 export const NATIVE_FEATURE_SET = "probe-damage/2" as const;
+
+/** The set whose opposing sets come from the opponent's sheet; a campaign asks it in open-sheet games. */
+export const SHEET_FEATURE_SET = "probe-damage-sheet/1" as const;
+
+/** The feature sets a fresh corpus can hold the queries of: the self-differential's, and the two that read the state on the field. */
+export const CAMPAIGN_FEATURE_SETS = [...DIFFERENTIAL_FEATURE_SETS, "probe-damage/4", SHEET_FEATURE_SET] as const;
+export type CampaignFeatureSet = (typeof CAMPAIGN_FEATURE_SETS)[number];
+
+/** A set's configs: the two that read the state on the field ask under `probe-damage/2`'s (the same damage configs, no outcome config). */
+const configsOf = (h: Pick<NativeHarness, "configs">, set: CampaignFeatureSet) => h.configs.sets[set === "probe-damage/4" || set === SHEET_FEATURE_SET ? NATIVE_FEATURE_SET : set];
 
 /** What one corpus through the native backend gave: the tally of the answered queries and the coverage counts. */
 export interface NativeCorpusRun {
@@ -163,7 +176,7 @@ export function refusedBuild(error: unknown): void {
 }
 
 /** The queries (each once per game and seat's memo; `nativeQueries` and the accumulator keep each once) the `probe-damage/2` builder issues at every request of both seats of `battles`, the oracle answering each as it is asked (one memo per game, as in play). */
-export function builderQueries(h: NativeHarness, battles: readonly RandomBattleFile[], oracle: ProbeBackend, featureSet: (typeof DIFFERENTIAL_FEATURE_SETS)[number] = NATIVE_FEATURE_SET): ParsedMechanicsQuery[] {
+export function builderQueries(h: NativeHarness, battles: readonly RandomBattleFile[], oracle: ProbeBackend, featureSet: CampaignFeatureSet = NATIVE_FEATURE_SET, sheets: TeamSheets = "closed"): ParsedMechanicsQuery[] {
   const queries: ParsedMechanicsQuery[] = [];
   const ask = (query: ParsedMechanicsQuery): MechanicsResult => {
     queries.push(query);
@@ -181,9 +194,9 @@ export function builderQueries(h: NativeHarness, battles: readonly RandomBattleF
         const decoded = decodeRequest(line.slice("|request|".length));
         if (decoded.phase === "wait") return;
         const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
-        const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
+        const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) }, sheets);
         try {
-          driveSync(buildFeaturesG(h.engine, h.configs.sets[featureSet], channel, team, candidates, memo, featureSet), ask);
+          driveSync(buildFeaturesG(h.engine, configsOf(h, featureSet), channel, team, candidates, memo, featureSet), ask);
         } catch (error) {
           refusedBuild(error);
         }
@@ -196,7 +209,7 @@ export function builderQueries(h: NativeHarness, battles: readonly RandomBattleF
 const defaultOracle = (h: NativeHarness) => () => remembering(probeBackend(h.engine, { config: h.configs.oracle, snapshot: h.configs.snapshot }));
 
 /** One committed corpus as a regression corpus of the native backend (the first `limit` battles when given). */
-export function nativeRegression(h: NativeHarness, corpus: { id: string; dir: string }, limit?: number, featureSet: (typeof DIFFERENTIAL_FEATURE_SETS)[number] = NATIVE_FEATURE_SET): NativeCorpusRun {
+export function nativeRegression(h: NativeHarness, corpus: { id: string; dir: string }, limit?: number, featureSet: CampaignFeatureSet = NATIVE_FEATURE_SET): NativeCorpusRun {
   const source = corpusHash(corpus.dir, limit);
   const acc = accumulator({ id: featureSet === NATIVE_FEATURE_SET ? corpus.id : `${corpus.id}-${featureSet.replace(/[^a-z0-9]+/g, "-")}`, kind: "regression", seed: source, pool: source });
   for (const battle of corpusBattles(corpus.dir, limit)) {
@@ -304,8 +317,8 @@ export function rowsEquality(h: NativeHarness, corpus: { id: string; dir: string
 export const poolHash = (pool: GenerationTeamPool): string => sha256Jcs({ hashes: [...pool.hashes], purpose: "native-probe-pool/1" });
 
 /** The battle a fresh corpus plays at `index`: a function of the backend version's fresh seed and the pool alone. */
-export async function freshBattle(h: NativeHarness, pool: GenerationTeamPool, index: number, maxTurns: number = RANDOM_MAX_TURNS): Promise<RandomBattleFile> {
-  const battle = await playSweepBattle(h.engine, h.configs.oracle.format_id, pool, { run_key: `fresh-${freshSeed(h.native)}`, mix: "random-legal", index, max_turns: maxTurns });
+export async function freshBattle(h: NativeHarness, pool: GenerationTeamPool, index: number, maxTurns: number = RANDOM_MAX_TURNS, sheets: TeamSheets = "closed"): Promise<RandomBattleFile> {
+  const battle = await playSweepBattle(h.engine, sheets === "open" ? ACTIVE_OPEN_FORMAT : h.configs.oracle.format_id, pool, { run_key: `fresh-${freshSeed(h.native)}`, mix: "random-legal", index, max_turns: maxTurns });
   const channel = (player: "p1" | "p2") => ({ schema_version: 1 as const, data_class: "synthetic" as const, player, lines: battle.channels[player] });
   return { schema_version: 1, data_class: "synthetic", provenance: "fresh", id: `f${index}`, seed: battle.seed, actor_seeds: { p1: 0, p2: 0 }, teams: battle.teams, winner: battle.winner, turns: battle.turns, channels: { p1: channel("p1"), p2: channel("p2") } };
 }
@@ -493,4 +506,11 @@ export function speedSweep(engine: Engine, format: string, n: number, seed: numb
     }
   }
   return out;
+}
+
+/** A refusal as a reason word: the entity, pair or kind count the router named. */
+export function refusalReason(refusal: NonNullable<Refusal>): string {
+  if ("entity" in refusal) return `ledger:${refusal.entity}`;
+  if ("pair" in refusal) return `ledger:${refusal.pair[0]}|${refusal.pair[1]}`;
+  return `ledger:kinds=${refusal.kinds}`;
 }
