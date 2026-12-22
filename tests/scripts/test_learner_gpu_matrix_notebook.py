@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import json
 import re
 import subprocess
@@ -263,7 +264,7 @@ def _namespace(**given: Any) -> dict[str, Any]:
 
     benchmark = type("lp", (), {"run_matrix": staticmethod(run_matrix)})
     commit = type("lb", (), {"head_commit": staticmethod(lambda: "c" * 40)})
-    values = {"matrix": matrix, "lp": benchmark, "lb": commit, "store": Store()}
+    values = {"json": json, "matrix": matrix, "lp": benchmark, "lb": commit, "store": Store()}
     return {**_parameters(), **values, "device": "cuda", "kept": saved, "calls": calls, **given}
 
 
@@ -303,6 +304,18 @@ def test_finished_results_are_saved_and_given_to_the_next_session() -> None:
     assert not any("tiny" in name or "," in name for name in space["kept"])
     exec(_measuring_cell(), space)
     assert set(space["calls"][-1]["done"]) == {*names, *pairs}
+
+
+def test_the_result_names_the_engine_table_the_benchmark_really_opens() -> None:
+    [cell] = [source for _, source in _all_code() if "engine_table = {" in source]
+    pattern = re.search(r"re\.findall\(r'(.+?)', ", cell)
+    assert pattern is not None
+    opened = re.findall(pattern[1], inspect.getsource(lp.build_inputs))
+    assert len(opened) == 1, "the notebook would stop: it cannot tell which table is read"
+    assert "schema_version" in json.loads((lp.FORMAT_DIR / opened[0]).read_text())
+    assert 'summary["environment"]["engine_table"] = engine_table' in "\n".join(
+        source for _, source in _all_code()
+    )
 
 
 def test_ci_runs_the_whole_notebook_in_smoke_mode() -> None:
