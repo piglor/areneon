@@ -1388,12 +1388,13 @@ two runs, so only their names are compared). The session has its own start limit
 (`--session-start-minutes`, default `--generation-timeout-minutes`): it covers reading the config, the engine and
 the team pool before the first generation. The session's flags
 are the run's (`--policy-workers`, `--game-processes`, `--batch-seam`, `--profile`, the native wave flags, ...);
-a native run's wave flags cannot change inside one run. A run is also held to its native host: `native/host.json`
-in the run directory names the host of its generations (`engine`, or `wave-host` with `--native-wave`), and a
-resume that asks for another one is refused. To change it on purpose, add `--switch-native-host`; the file then also names
-the first generation of the new host. `--per-generation-process` turns it off and starts one
+a native run's wave flags cannot change inside one run. `--per-generation-process` turns it off and starts one
 process per generation, for comparison; a GPU-inference run (`generation.inference.device`) and a population
 run always start one process per generation.
+
+A native run is held to its native host: `native/host.json` in the run directory names the host of its
+generations (`engine`, or `wave-host` with `--native-wave`), and a resume that asks for another one is refused. To
+change it on purpose, add `--switch-native-host`; the file then also names the first generation of the new host.
 
 A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
 process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`
