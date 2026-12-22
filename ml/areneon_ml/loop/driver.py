@@ -698,6 +698,8 @@ class Loop:
             raise LoopError(str(error)) from error
         if self.native.threads is not None:
             standing["threads"] = self.native.threads
+        if self.native.profile is not None and self.native.profile.writers is not None:
+            standing["writers"] = self.native.profile.writers
         if self.native.programs is not None:
             before = self._programs
             try:

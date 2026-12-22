@@ -37,7 +37,7 @@ import {
   writeGeneration,
 } from "@areneon/showdown-bridge";
 import { playGeneration } from "@areneon/showdown-bridge";
-import { jcs, type Json } from "@areneon/showdown-bridge";
+import { jcs, type Json, type SheetBuild } from "@areneon/showdown-bridge";
 import { poolHash } from "./differential-battle.ts";
 import { type AuditFloorSeen, auditToFloor, keepingDigests } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
@@ -79,6 +79,8 @@ export interface NativeGenerationInput {
   forms: FormTable;
   classes: InteractionClasses;
   writers: number;
+  /** Builds the writers' opponent sheet blocks elsewhere (worker threads); absent, the writers build them themselves. */
+  sheet_build?: SheetBuild;
   now: () => number;
   audit?: NativeAuditInput;
   max_attempts?: number;
@@ -226,6 +228,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         spool,
         route: () => routed,
         writers: input.writers,
+        ...(input.sheet_build === undefined ? {} : { sheet_build: input.sheet_build }),
         sheet_hashes: backend.sheet_hashes === true,
         ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
         play: (entries: Parameters<NativeBackend["play"]>[0], tools: Parameters<NativeBackend["play"]>[1]) => {

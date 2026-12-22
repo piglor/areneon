@@ -98,6 +98,7 @@ def test_the_plan_is_the_windows_with_fewer_warm_generations() -> None:
 def test_the_plan_plays_what_each_settings_file_says(path: str) -> None:
     plan, profile = committed(st.PLAN), committed(path)
     assert profile["native_threads"] in plan["native_threads"]
+    assert profile["writers"] == 4
     for key in ("native_workers", "service_slots", "seat_shadow"):
         assert plan[key] == profile[key], key
     assert profile["audit"].endswith(f",{plan['audit_mode']}")
@@ -920,7 +921,7 @@ def test_the_audits_cost_is_stated_from_the_full_generations_only() -> None:
     sampled = {"audit": {"mode": "sampled", "checked": 10, "ms": 9000}}
     note = st.audit_note({"h": {"generations": [full, sampled, {"audit": None}]}, "i": None})
     assert note is not None and "3.0 ms for each decision" in note
-    assert "counts waiting more than once" in note
+    assert "added up over the writers" in note
     assert st.audit_note({"h": {"generations": [sampled]}}) is None
 
 
@@ -999,7 +1000,7 @@ def test_the_native_timers_are_seconds_per_warm_generation_and_never_called_the_
     assert timers is not None and st.native_timers([]) is None
     assert (timers["audit_digest_seconds"], timers["sheet_rebuild_seconds"]) == (1.5, 4.0)
     assert "the full sheet cost is not measured here" in timers["note"]
-    assert "count waiting more than once" in timers["note"]
+    assert "not time on the clock" in timers["note"]
 
 
 def test_the_settings_files_the_runs_were_held_to_are_named_once() -> None:

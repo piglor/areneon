@@ -54,9 +54,9 @@ SEAT_SHA256 = "a5c211570a35f64481c6f829ae55e20244b214483752fb3a73c47af010bc1674"
 NATIVE, SHOWDOWN = "native-wave", "showdown"
 ARMS = (NATIVE, SHOWDOWN)
 #: The settings of the native arm and of the training loop: one named file, which both read themselves.
-NATIVE_PROFILE = "config/native-play/colab-l4-v1.json"
+NATIVE_PROFILE = "config/native-play/colab-l4-v2.json"
 #: The settings of the extra native run: the same with more engine threads.
-MORE_THREADS_PROFILE = "config/native-play/colab-l4-4-threads-v1.json"
+MORE_THREADS_PROFILE = "config/native-play/colab-l4-4-threads-v2.json"
 #: The Showdown arm's setting in the pairs: the one that makes more decisions per core-hour.
 SHOWDOWN_PROCESSES = 4
 #: The setting of the extra Showdown run: more games per hour, for more processor time per decision.
@@ -1026,9 +1026,8 @@ def audit_note(learner: Mapping[str, Any]) -> str | None:
     each = sum(a["ms"] for a in audits) / checked
     return (
         "The native arm was measured with the sampled audit, as a long run plays. A run's first five generations audit every "
-        f"decision: the writers' digest times add up to {each:.1f} ms for each decision here. That sum counts waiting more "
-        "than once when writers share one digest process, so the audit's real cost can be lower. Building a sheet block once "
-        "more for an audited decision is timed with the other blocks."
+        f"decision: the digests took {each:.1f} ms for each decision here, added up over the writers, which work at the same "
+        "time. Building a sheet block once more for an audited decision is timed with the other blocks."
     )
 
 
@@ -1042,7 +1041,7 @@ def native_timers(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     return {
         "audit_digest_seconds": round(sum(g.get("audit_ms", 0) for g in warm) / per, 1),
         "sheet_rebuild_seconds": round(sum(g.get("audit_sheet_ms", 0) for g in warm) / per, 1),
-        "note": "The digest seconds add up over the writers and count waiting more than once when they share one process. "
+        "note": "Both add up over the writers, which work at the same time, so they are not time on the clock. "
         "The rebuild is a part of what the opponent's sheet costs. The blocks built during play and the larger "
         "network input are not in it: the full sheet cost is not measured here, a session of its own measures it.",
     }

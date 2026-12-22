@@ -207,6 +207,12 @@ describe("the native run", () => {
       }
     });
 
+    it("plays with the writers of a profile that names them, as the training loop does", async () => {
+      const s = setup("native-wave", "2");
+      expect((await launch(s, ["--native-profile", fileOf("colab-l4-v2")])).outcome.status).toBe("ok");
+      expect(s.standings.every((call) => call.writers === 4)).toBe(true);
+    });
+
     it("does not start when anything would differ from the profile", async () => {
       const refused = async (s: Setup, extra: string[], rule: RegExp, env: Record<string, string> = {}): Promise<void> => {
         await expect(launch(s, extra, env)).rejects.toThrow(rule);
