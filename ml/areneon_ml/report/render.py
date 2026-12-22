@@ -1282,10 +1282,11 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
 
 
 def showdown_banner(model: ReportModel) -> str:
-    """The warning of a run that has a native engine and plays on Showdown; empty otherwise."""
-    if model.on_showdown is None:
-        return ""
-    return f'<p class="banner"><b>Warning:</b> {esc(model.on_showdown.text())}.</p>'
+    """The warnings of a run that has a native engine and plays on Showdown, and of an event log
+    that is not whole; empty without either."""
+    halted = None if model.on_showdown is None else model.on_showdown.text()
+    said = [text for text in (halted, model.event_log_warning) if text is not None]
+    return "".join(f'<p class="banner"><b>Warning:</b> {esc(text)}.</p>' for text in said)
 
 
 def signed_pct(ppm: int, *, up: bool = False, down: bool = False) -> str:

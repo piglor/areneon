@@ -14,10 +14,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts.contracts import jcs
 from areneon_ml.checkpoint.__main__ import main as checkpoint_main
 from areneon_ml.checkpoint.provenance import ProvenanceError
 from areneon_ml.loop import layout
-from areneon_ml.loop.backend_events import EVENT_LOG, on_showdown, read_run_log
+from areneon_ml.loop.backend_events import EVENT_LOG, known_events, on_showdown, read_run_log
 from areneon_ml.loop.driver import LoopError, export_provenance, provenance_graph
 from areneon_ml.loop.play import PlayRequest
 from areneon_ml.report.model import read_report_model
@@ -125,11 +126,45 @@ def test_the_report_and_the_watchdog_say_since_when_and_why(tmp_path: Path) -> N
     made._engine()
     made._engine()
     assert [line for line in said if "WARNING" in line] == [f"watchdog: WARNING: {words}"]
-    # A log in the middle of an append is a note, never the end of the watch.
-    with (run / EVENT_LOG).open("a") as log:
-        log.write('{"torn"')
+    # A torn last line stops neither: the report says it, and the halt stays said.
+    for folder in (run, readable):
+        with (folder / EVENT_LOG).open("a") as log:
+            log.write('{"torn"')
+    made._engine()
+    assert made.halted == found
+    assert made.judge.notes == []
+    page = build_report(read_report_model(readable, None))
+    assert "plays on Showdown" in page
+    assert "event log is torn" in page
+    # A line that is whole and wrong is a note of the watchdog.
+    (run / EVENT_LOG).write_text("{}\n")
     made._engine()
     assert "backend event log" in made.judge.notes[-1]
+
+
+@pytest.mark.parametrize("left", [0, 1])
+def test_a_deleted_or_shortened_log_does_not_hide_the_mark(tmp_path: Path, left: int) -> None:
+    run = tmp_path / "run"
+    loop(run, HaltedPlayer(3)).run(3)
+    whole = known_events(run)
+    assert whole.warning is None
+    lines = (run / EVENT_LOG).read_text().splitlines(keepends=True)
+    if left:
+        (run / EVENT_LOG).write_text("".join(lines[:left]))
+    else:
+        (run / EVENT_LOG).unlink()
+    known = known_events(run)
+    assert known.events == whole.events
+    assert (whole.lost, known.lost) == (0, 2 - left)
+    assert known.warning is not None
+    assert f"lacks {2 - left} events" in known.warning
+    with pytest.raises(ProvenanceError, match="uncleared taint"):
+        provenance_graph(run).assert_adoptable(pair_of(run, 3))
+    # A log that says something else than the generation's copy is refused, not believed.
+    changed = json.loads(lines[0]) | {"generations": [1]}
+    (run / EVENT_LOG).write_bytes(jcs(changed) + b"\n")
+    with pytest.raises(ValueError, match="conflicts"):
+        known_events(run)
 
 
 def test_a_later_halt_does_not_move_the_start_of_the_stay() -> None:

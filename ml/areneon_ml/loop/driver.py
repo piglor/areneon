@@ -48,6 +48,7 @@ from areneon_ml.loop import layout, teacher_prefetch
 from areneon_ml.loop.backend_events import (
     append_committed,
     assert_run_lock_held,
+    known_events,
     read_run_log,
     reconcile_run,
     stage_events,
@@ -1080,7 +1081,9 @@ def _tainted_checkpoints(
 ) -> frozenset[str]:
     """The checkpoints trained on the games of a tainted, uncleared generation of the run: those
     whose record is in that generation's directory."""
-    folders = [layout.generation_dir(run_dir, g) for g in uncleared_taints(read_run_log(run_dir))]
+    folders = [
+        layout.generation_dir(run_dir, g) for g in uncleared_taints(known_events(run_dir).events)
+    ]
     return frozenset(
         record.checkpoint_id
         for record, path in held
