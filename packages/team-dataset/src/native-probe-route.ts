@@ -9,7 +9,7 @@
 // The entities of a query are the differential's own (`mechanicsEntities` over `queryFacts(engine).describe`, the #1614 rule), so
 // a query is routed by exactly the facts its admission was counted on. A null ledger admits nothing: every query is the pinned
 // probe's. Nothing here reads a team, a log or a seed: the router sees parsed queries.
-import { AdmissionError, admissionHash, type BackendAdmission, admissionRouter, mechanicsEntities, readAdmissionLines, type Refusal } from "@areneon/differential";
+import { AdmissionError, admissionHash, type BackendAdmission, admissionRouter, mechanicsEntities, readAdmissionLines } from "@areneon/differential";
 import {
   batchRunnerOf,
   type BatchRunner,
@@ -24,7 +24,9 @@ import {
   queryFacts,
   type Settled,
 } from "@areneon/showdown-bridge";
-import { NATIVE_KIND } from "./differential-native.ts";
+import { NATIVE_KIND, refusalReason } from "./differential-native.ts";
+
+export { refusalReason };
 
 /** Where one distinct query went. */
 export interface RouteCounts {
@@ -65,13 +67,6 @@ export interface NativeProbeRoute {
 }
 
 const sortedRecord = <T>(table: Map<string, T>): Record<string, T> => Object.fromEntries([...table.keys()].sort().map((key) => [key, table.get(key) as T]));
-
-/** A refusal as a reason word: the entity, pair or kind count the router named. */
-export function refusalReason(refusal: NonNullable<Refusal>): string {
-  if ("entity" in refusal) return `ledger:${refusal.entity}`;
-  if ("pair" in refusal) return `ledger:${refusal.pair[0]}|${refusal.pair[1]}`;
-  return `ledger:kinds=${refusal.kinds}`;
-}
 
 /**
  * The ledger a committed probe admission file holds, read through `readAdmissionLines` for the engine's pin and refused (fail

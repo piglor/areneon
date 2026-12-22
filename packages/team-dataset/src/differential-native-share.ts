@@ -23,8 +23,7 @@ import {
   type Settled,
 } from "@areneon/showdown-bridge";
 import type { HarnessConfigs } from "./differential-mechanics.ts";
-import { NATIVE_FEATURE_SET } from "./differential-native.ts";
-import { refusalReason } from "./native-probe-route.ts";
+import { NATIVE_FEATURE_SET, refusalReason } from "./differential-native.ts";
 
 /** Why the ledger refuses a query, by what it lacks. */
 export interface RefusedBy {
