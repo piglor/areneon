@@ -133,6 +133,16 @@ describe("the native run", () => {
     expect(path).toBe(join(s.out, "mc-native-wave-r1", RUN_FILE));
   });
 
+  it("--skip-generations numbers the run's generations further on, the standing's too, and leaves the checkpoints' order alone", async () => {
+    const s = setup();
+    const { outcome } = await runGenerationLauncher(s.argv(["--skip-generations", "4"]), s.io());
+    expect(outcome.status).toBe("ok");
+    const requests = s.log().slice(1);
+    expect(requests.map((r) => r.generation)).toEqual([7, 8, 9, 10, 11, 12, 13]);
+    expect(s.standings.map((call) => call.generation)).toEqual([7, 8, 9, 10, 11, 12, 13]);
+    expect(requests.slice(0, 2).map((r) => r.preview)).toEqual([PREVIEW_A, PREVIEW_B]);
+  });
+
   it("starts the session with the native flags, the plan's workers and thread setting and the plan's audit mode", async () => {
     const s = setup();
     await runGenerationLauncher(s.argv(), s.io());
@@ -428,6 +438,8 @@ describe("the launcher refuses before it starts anything", () => {
     await usage([], /--config is not a readable JSON file/, ["--config", "/missing.json"]);
     await usage([], /--run-id is required/, ["--run-id", ""]);
     await usage([], /--checkpoint-a is a whole number/, ["--checkpoint-a", "x"]);
+    await usage(["--skip-generations", "-1"], /skip-generations/);
+    await usage(["--skip-generations", "x"], /--skip-generations is a whole number/);
     await expect(runGenerationLauncher(["--arm", "showdown", "--setting", "4", "--full-audit-cost"], setup().io())).rejects.toThrow(/native arm/);
     const v3 = setup();
     await expect(runGenerationLauncher(v3.argv(["--plan", join(repo, "config/throughput/mc-window.json")]), v3.io())).rejects.toThrow(/mc-window\/4 plan/);
