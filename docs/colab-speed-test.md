@@ -123,7 +123,7 @@ meanwhile, and check afterwards that it is disconnected.
   `cold_decisions_per_core_hour` apart), `cpu_ms_per_decision`, `cpu_ms_per_game`,
   `games_per_hour`, `mean_busy_cores` and `warm_role_cpu_ms` (CPU per generation by process role).
 - `native_threads`: the native arm with 2 and with 4 engine threads on the same games, when the extra run was played.
-- `native_profile`: the settings file of the native arm and of the training loop (`config/native-play/colab-l4-v1.json`; the
+- `native_profile`: the settings file of the native arm and of the training loop (`config/native-play/colab-l4-v2.json`; the
   extra run has its own), and how this machine differs from the one it was made for. A difference is a warning.
 - `native_timers`: seconds per native generation of the audit's digests and of building the played sheet blocks again. That
   is only a part of what the opponent's sheet costs; this test does not measure the full cost.
