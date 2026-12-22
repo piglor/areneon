@@ -1,7 +1,6 @@
 // The campaign's learned-pair mix (#1607, ADR-031 section 2: "a frozen pair's sampled play"): a fourth mix whose seats are a pair's
 // sampled play behind a worker, the actor mix recorded in the shards' source, the pair read by the progress evaluation's rules (Python,
 // read only), its policy id the loop's, and the worker path of the command.
-import { execFileSync } from "node:child_process";
 import { readAdmissionLines, sha256Jcs } from "@areneon/differential";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,6 +16,7 @@ import { loadNativeCheckRule } from "../src/native-check-rule.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
 import { passed, passingTests } from "./support/pair-tests.ts";
 import { approveForTest } from "../src/feature-set-rebind-verify.ts";
+import { commitFork } from "./support/fork-repo.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -52,11 +52,7 @@ function fakeFork(): { dir: string; commit: string } {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), `artifact ${file}`);
   }
-  const git = (...args: string[]): string => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("add", ".");
-  git("commit", "-q", "-m", "x");
-  return { dir, commit: git("rev-parse", "HEAD") };
+  return { dir, commit: commitFork(dir) };
 }
 
 const walk = (dir: string): string[] => readdirSync(dir, { recursive: true }).map((p) => `${String(p)}:${statSync(join(dir, String(p))).mtimeMs}:${statSync(join(dir, String(p))).size}`).sort();

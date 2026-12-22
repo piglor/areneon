@@ -4,7 +4,7 @@
 // dataset hash. The schema checks the shape; the rules the contract profile
 // cannot say are checked here: every path is a safe relative path (no absolute
 // path, no empty, dot or dot-dot segment, no backslash), the paths are sorted
-// and unique and none is also a directory, the config file is one of the files
+// and unique and none is also a directory (both ignoring case), the config file is one of the files
 // and outside the dataset directory, and the dataset directory holds a file.
 // Reader messages are fixed words that quote no path or value.
 //
@@ -54,8 +54,8 @@ export function readRunInputManifest(value: unknown): RunInputManifest {
   }
   if (paths.some((path, index) => index > 0 && path <= (paths[index - 1] as string))) fail("files must be sorted by path, each once");
   if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length) fail("paths must differ ignoring case: a case-insensitive disk would merge them");
-  const directories = new Set(paths.flatMap(ancestors));
-  if (paths.some((path) => directories.has(path))) fail("a path cannot be both a file and a directory");
+  const directories = new Set(paths.flatMap(ancestors).map((path) => path.toLowerCase()));
+  if (paths.some((path) => directories.has(path.toLowerCase()))) fail("a path cannot be both a file and a directory");
   if (!paths.includes(manifest.config_file)) fail("the config file must be one of the files");
   const prefix = `${manifest.dataset_dir}/`;
   if (manifest.config_file.startsWith(prefix)) fail("the config file cannot be inside the dataset directory");
