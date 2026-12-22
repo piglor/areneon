@@ -1,0 +1,55 @@
+name: learner-matrix-smoke
+
+# Runs notebooks/learner-gpu-matrix.ipynb from its first cell to its last on a runner with no GPU, in its smoke mode: the pinned
+# commit is fetched, the packages are installed as on a rented machine, and a tiny network goes through every case of the default
+# profile. CUDA graphs cannot run without a GPU, so only the cases without them must succeed here. Only for pull requests that touch
+# what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/learner-matrix-smoke.yml
+      - notebooks/learner-gpu-matrix.ipynb
+      - scripts/learner_benchmark.py
+      - scripts/learner_benchmark_matrix.py
+      - scripts/learner_benchmark_requirements.py
+      - scripts/learner_production_benchmark.py
+      - scripts/speed_test.py
+      - tests/scripts/run_notebook.py
+      - tests/scripts/test_learner_gpu_matrix_notebook.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: learner-matrix-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      # A rented runtime brings its own torch; the runner gets the CPU build of the same pin.
+      - name: torch, as a rented runtime has it
+        run: |
+          set -euo pipefail
+          torch=$(python3 -c 'from scripts import native_profile as p; from pathlib import Path; print(p.torch_requirement(Path(".")))')
+          python3 -m pip install -q "$torch" --index-url https://download.pytorch.org/whl/cpu
+      - name: the notebook from its first cell to its last, in smoke mode
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/runtime"
+          cd "$RUNNER_TEMP/runtime"
+          python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
+            "$GITHUB_WORKSPACE/notebooks/learner-gpu-matrix.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee run.log
+          grep -A1 -F '=== RESULT JSON BEGIN ===' run.log | tail -1 > result.json
+          jq -e '.smoke_only and (.cases | length) == 4 and .cases[0].status == "ok"
+            and ([.equivalence[] | select(.pair | contains("graphs") | not) | .status] == ["ok", "ok"])' result.json

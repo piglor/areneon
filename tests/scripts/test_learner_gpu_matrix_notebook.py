@@ -22,7 +22,9 @@ MODULES = {
     "lb": "scripts/learner_benchmark.py",
     "lp": "scripts/learner_production_benchmark.py",
     "matrix": "scripts/learner_benchmark_matrix.py",
+    "st": "scripts/speed_test.py",
 }
+WORKFLOW = ROOT / ".github/workflows/learner-matrix-smoke.yml"
 
 
 def _cells() -> list[dict[str, object]]:
@@ -60,6 +62,7 @@ def test_the_notebook_is_a_gpu_notebook_with_no_stored_output() -> None:
     doc = json.loads(NOTEBOOK.read_text())
     assert doc["nbformat"] == 4
     assert doc["metadata"]["accelerator"] == "GPU"
+    assert doc["metadata"]["colab"]["gpuType"] == "L4"
     ids = [c["id"] for c in doc["cells"]]
     assert len(ids) == len(set(ids))
     assert all(c.get("outputs", []) == [] for c in doc["cells"] if c["cell_type"] == "code")
@@ -69,7 +72,8 @@ def test_the_first_cell_pins_a_commit_and_holds_valid_parameters() -> None:
     assert len(_pin()) == 40
     values = _parameters()
     assert values["REPO"] == "https://github.com/piglor/areneon"
-    assert values["PROFILE"] in matrix.PROFILES
+    assert values["PROFILE"] == "production", "the default measures the run we mean to train"
+    assert values["SMOKE_ONLY"] is False
     matrix.build_cases(values["PROFILE"], values["LOADERS"])
     assert values["PLACEMENT"] in lp.PLACEMENTS
     assert values["MODEL"] in ("public", "tiny")
@@ -136,6 +140,7 @@ def test_the_project_is_imported_after_the_clone_and_the_heavy_modules_after_the
     standard_library_only = (
         "scripts.learner_benchmark_requirements",
         "scripts.learner_benchmark_matrix",
+        "scripts.speed_test",
     )
     for cell, line, module in _imports():
         if not module.startswith(("areneon", "scripts", "tests", "ml")):
@@ -172,6 +177,8 @@ def _definitions(text: str) -> dict[str, set[str] | None]:
             args = node.args
             names = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)}
             out[node.name] = None if args.kwarg is not None else names
+        elif isinstance(node, ast.ClassDef):
+            out[node.name] = set()
     return out
 
 
@@ -224,3 +231,84 @@ def test_the_notebook_does_not_change_a_default() -> None:
     assert "set_float32_matmul_precision" not in source
     assert "allow_tf32" not in source
     assert "autocast" not in source
+
+
+def _namespace(**given: Any) -> dict[str, Any]:
+    """What the measuring cell reads, with stand-ins for the benchmark and the results folder."""
+    saved: dict[str, Any] = {}
+
+    class Store:
+        def save(self, name: str, value: Any) -> None:
+            saved[name] = value
+
+        def load(self, name: str) -> Any:
+            return saved[name]
+
+        def names(self, _prefix: str) -> list[str]:
+            return sorted(saved)
+
+    calls: list[dict[str, Any]] = []
+
+    def run_matrix(**arguments: Any) -> dict[str, Any]:
+        calls.append(arguments)
+        broken = given.get("broken", ())
+        results = [
+            {"case": c.name, "status": "error" if c.name in broken else "ok"}
+            for c in arguments["cases"]
+        ]
+        pairs = [{"pair": ",".join(p), "status": "ok"} for p in arguments["equivalences"]]
+        for entry in results + pairs:
+            arguments["progress"](entry)
+        return {"results": results, "equivalence": pairs}
+
+    benchmark = type("lp", (), {"run_matrix": staticmethod(run_matrix)})
+    commit = type("lb", (), {"head_commit": staticmethod(lambda: "c" * 40)})
+    values = {"matrix": matrix, "lp": benchmark, "lb": commit, "store": Store()}
+    return {**_parameters(), **values, "device": "cuda", "kept": saved, "calls": calls, **given}
+
+
+def _measuring_cell() -> str:
+    [cell] = [source for _, source in _all_code() if "lp.run_matrix(" in source]
+    return cell
+
+
+def test_a_broken_smoke_stops_before_anything_is_measured() -> None:
+    first = matrix.build_cases("production", (1,))[0]
+    tiny = first.name.replace("production-md", "tiny-sheet")
+    space = _namespace(broken=(tiny,))
+    with pytest.raises(SystemExit, match="smoke failed"):
+        exec(_measuring_cell(), space)
+    assert len(space["calls"]) == 1
+    assert space["kept"] == {}
+
+
+def test_without_a_gpu_only_the_graph_cases_may_fail_in_the_smoke() -> None:
+    cases = [
+        c.name.replace("production-md", "tiny-sheet")
+        for c in matrix.build_cases("production", (1,))
+    ]
+    graphs = tuple(name for name in cases if name.endswith("-graphs"))
+    assert 0 < len(graphs) < len(cases)
+    exec(_measuring_cell(), _namespace(device="cpu", SMOKE_ONLY=True, broken=graphs))
+    with pytest.raises(SystemExit, match="smoke failed"):
+        exec(_measuring_cell(), _namespace(device="cpu", SMOKE_ONLY=True, broken=tuple(cases)))
+
+
+def test_finished_results_are_saved_and_given_to_the_next_session() -> None:
+    space = _namespace()
+    exec(_measuring_cell(), space)
+    names = [c.name for c in matrix.build_cases("production", (1, 2, 4))]
+    pairs = [",".join(p) for p in matrix.equivalence_pairs("production")]
+    assert len(space["kept"]) == len(names) + len(pairs)
+    assert not any("tiny" in name or "," in name for name in space["kept"])
+    exec(_measuring_cell(), space)
+    assert set(space["calls"][-1]["done"]) == {*names, *pairs}
+
+
+def test_ci_runs_the_whole_notebook_in_smoke_mode() -> None:
+    text = WORKFLOW.read_text()
+    assert "tests/scripts/run_notebook.py" in text
+    assert "notebooks/learner-gpu-matrix.ipynb" in text
+    assert "SMOKE_ONLY=true" in text
+    for path in MODULES.values():
+        assert f"- {path}" in text

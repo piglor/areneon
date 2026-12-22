@@ -2,11 +2,32 @@
 
 `notebooks/learner-gpu-matrix.ipynb` times the production learner step on a rented Colab GPU for a matrix of
 settings, so the gain of each setting is read per GPU type before choosing a machine. The code under test is the
-repo's own `Learner.train`. The data are synthetic: the committed random-play corpus of the Reg M-C format,
+repo's own `Learner.train`. The data are synthetic: the committed random-play corpus of the active format,
 repeated, and freshly initialised, seeded networks. No trained weight, real team, key or private file is used,
 and nothing is downloaded but the repo commit and the pinned Python packages.
 
-## What it measures
+## The default: the run we mean to train
+
+`PROFILE = "production"` measures the network of the M-D plan under the training settings of the committed run config
+`config/training/colab-speed-test.json`: two fresh networks, learning rate 30 micro, no anchor and no teacher examples.
+
+| Case | What it answers |
+| --- | --- |
+| micro-batch 256, CUDA graphs off | the baseline of this profile |
+| micro-batch 256, graphs on | the setting for a card with 24 GB or more |
+| micro-batch 128 and 64, graphs on | what a card with less memory would give |
+
+Three equivalence pairs follow: the update against itself, against its graph replay, and against micro-batch 64.
+
+**The rule, fixed before the run.** A GPU is enough for the rental when micro-batch 256 with graphs fits in its memory
+(`status` `ok`) and its pair says `bit_identical`, or, when the GPU does not repeat even the plain update to the bit, when
+the two updated policies agree as closely as the plain update agrees with itself. Between GPUs that pass, compare
+decisions per second with the price per hour.
+
+The other profiles below use the settings of the older M-C lineage: a shared network, an anchor and teacher examples.
+Never compare their figures, or those of earlier runs, with `production`.
+
+## What the other profiles measure
 
 | Setting | Values | Notes |
 | --- | --- | --- |
@@ -58,18 +79,24 @@ stays 256.
 
 ## Running it
 
-1. Open the notebook in Colab (File > Open notebook > GitHub > `piglor/areneon`, or upload the file).
-2. Runtime > Change runtime type, and pick the GPU to measure (T4, L4, A100 or H100, whichever Colab offers).
-   Repeat the whole run once per GPU type. Do not mix two GPUs in one run.
-3. In the first cell set `COMMIT` to the full hash to test (the default is pinned to `650c942e223bb3610cb3cf07d20bc58aba0f0896`), and optionally `PROFILE`,
-   `BUDGET_MINUTES` and `LOADERS`.
-4. Runtime > Run all. The cells fetch the commit, install `uv` and the learner's packages (torch stays Colab's CUDA
-   build), record the GPU and driver, run the cases, then print the result and download it.
+1. Open the notebook in Colab (File > Open notebook > GitHub > `piglor/areneon`, `notebooks/learner-gpu-matrix.ipynb`).
+2. Runtime > Change runtime type: **L4**. For a comparison, repeat the whole run on another GPU type afterwards.
+3. Runtime > View resources: note your compute unit balance.
+4. Runtime > Run all. Allow Google Drive when asked. Keep the browser tab open.
+5. When it ends, copy the block between `=== RESULT JSON BEGIN ===` and `=== RESULT JSON END ===` and send it back with the
+   unit balance before and after.
 
-The sweep stops starting new cases after `BUDGET_MINUTES` (default 60). The most informative cases run first, so
-a slow GPU finishes fewer cases rather than none; the skipped ones are listed under `not_run`. The setup takes a few
-minutes and the equivalence pairs (about eight training steps) run after the sweep, so the total is the budget
-plus those. A slower GPU takes longer per case; use `PROFILE = "quick"` for a first look.
+The first cell pins the commit under test (`96913be5ae1d6e76c9f9ee74b723e838d91bcb35`) and holds the settings. `SMOKE_ONLY = True` stops
+after the check with a tiny network. `BUDGET_MINUTES` (default 60) stops new cases from starting; skipped ones are listed
+under `not_run`.
+
+A tiny network goes through every case first. If one of them fails there, the notebook stops before it measures.
+
+**Time and cost, estimated:** about an hour on an L4 with the setup, 2 to 5 units. An A100 costs several times more an hour.
+The first real run replaces these figures.
+
+**If the session ends early,** open the notebook again on the same GPU type and choose Run all. Finished cases are read back
+from `MyDrive/areneon-learner-matrix`, in a folder of their own for each commit, GPU type and set of settings.
 
 ## Reading the JSON
 
