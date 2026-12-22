@@ -5,8 +5,9 @@ network's own choice. Synthetic data only. What it plays and how the result is j
 
 ## First: a smoke run
 
-Open the notebook in Colab (File > Open notebook > GitHub, `piglor/areneon`, `notebooks/preview-practice.ipynb`), pick an **L4**
-runtime, set `SMOKE_ONLY = True` in the first cell and choose Runtime > Run all. It installs everything and plays 52 games
+Open the notebook in Colab by the link you were given. It has the form
+`https://colab.research.google.com/github/piglor/areneon/blob/COMMIT/notebooks/preview-practice.ipynb`, with a commit in place of
+`COMMIT`. Colab may warn that the notebook comes from GitHub. Pick an **L4** runtime (Runtime > Change runtime type), set `SMOKE_ONLY = True` in the first cell and choose Runtime > Run all. It installs everything and plays 52 games
 with a tiny random network. It needs no upload and no Drive. Expect about 25 minutes and 1 unit (up to 2 at the highest rate
 we have seen). It ends with a result block that says `"smoke_only":true`; its numbers mean nothing. Then end the runtime
 yourself (Runtime > Disconnect and delete runtime).
@@ -14,6 +15,8 @@ yourself (Runtime > Disconnect and delete runtime).
 It does not test Drive, the delete question or the automatic end of the runtime: those exist only in the full run.
 
 ## Then: the file with the network
+
+If you were given a ready `preview-practice-weights.zip` with its SHA-256, upload that one and skip the command below.
 
 Make the file with the network and the evaluation teams on your own machine. It plays nothing and takes seconds:
 
@@ -29,7 +32,7 @@ Then make a folder `areneon-preview-practice` in your own Google Drive and uploa
 
 ## The full run
 
-1. Open the notebook again, with `SMOKE_ONLY = False`.
+1. Open the same link again, with `SMOKE_ONLY = False`.
 2. Runtime > Change runtime type: **L4**. The GPU is not used; that machine is picked for its 12 processor cores.
 3. Runtime > View resources: note your compute unit balance, and put the units per hour it shows in `UNITS_PER_HOUR`.
 4. Runtime > Run all. Allow Google Drive. Keep the browser tab open.
@@ -69,7 +72,7 @@ sudo env/bin/python PATH_TO_CLONE/tests/scripts/run_notebook.py PATH_TO_CLONE/no
   'FOLDER="/path/to/folder"' UNITS_PER_HOUR=0.1
 ```
 
-The results go to that folder. `UNITS_PER_HOUR=0.1` keeps the count of Colab units out of the way. The same command goes on
+`PATH_TO_CLONE` is a clone at the commit of the link. The results go to that folder. `UNITS_PER_HOUR=0.1` keeps the count of Colab units out of the way. The same command goes on
 after a stop. Delete the packed file and the machine when you have the result.
 
 ## Which machines it accepts
@@ -89,7 +92,7 @@ few minutes are lost. No score is shown before every game is played.
 | a check in the first two cells | stops there with the reason | **keeps costing units until you end it** (Runtime > Disconnect and delete runtime) |
 | the install, a game process or the result step | prints the reason, makes a last copy to Drive, skips the rest | ends by itself |
 | one copy to Drive | says so, plays on and tries again two minutes later | goes on |
-| 15 copies in a row (half an hour) | stops the games, tries the last copy for 5 more minutes, offers the lines as a download | ends by itself |
+| 15 copies in a row (half an hour), or the last copy | stops the games, tries the last copy for 5 more minutes, then offers the complete file as a download | waits 20 minutes for the download, then ends by itself |
 | you stop a cell yourself | makes a last copy; later cells do not run | **keeps costing units until you end it** |
 
 "Ends by itself" needs `DISCONNECT_AT_END = True`, the default. What was printed stays in the browser tab. Run all goes on from the

@@ -88,8 +88,9 @@ def test_everything_is_checked_before_the_install_and_the_weights_go_last() -> N
 class _Colab:
     """Stands in for Colab: a mounted folder, no answer to the question, and a note of when the runtime was ended."""
 
-    def __init__(self, mounted: Path) -> None:
+    def __init__(self, mounted: Path, unmount_fails: bool = False) -> None:
         self.ended = 0
+        self.unmount_fails = unmount_fails
         self.downloads: list[str] = []
         self.modules = {
             name: ModuleType(f"google.colab.{name}")
@@ -103,20 +104,22 @@ class _Colab:
         self.modules["runtime"].__dict__["unassign"] = self._end
 
     def _unmount(self) -> None:
-        raise OSError("Drive is gone")
+        if self.unmount_fails:
+            raise OSError("Drive is gone")
 
     def _end(self) -> None:
         self.ended += 1
 
 
-@pytest.mark.parametrize("broken", ["install", "play", "result", None])
+@pytest.mark.parametrize("broken", ["install", "play", "result", "copy", "unmount", None])
 def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
     broken: str | None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    colab = _Colab(tmp_path)
+    colab = _Colab(tmp_path, unmount_fails=broken == "unmount")
+    waited: list[float] = []
     package = ModuleType("google.colab")
     package.__dict__.update(colab.modules)
     monkeypatch.setitem(sys.modules, "google", ModuleType("google"))
@@ -132,7 +135,13 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
     monkeypatch.setattr(pp, "place_driver", lambda *_a: None)
     monkeypatch.setattr(pp, "play", fail if broken == "play" else lambda *_a: False)
     monkeypatch.setattr(pa, "missing", fail if broken == "result" else lambda *_a: ["a game"])
-    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    monkeypatch.setattr(time, "sleep", waited.append)
+    if broken == "copy":
+
+        def no_copy(*_args: Any) -> None:
+            raise OSError("Drive is full")
+
+        monkeypatch.setattr(pp.Results, "keep", no_copy)
     (tmp_path / "files").mkdir()
     lines = tmp_path / "lines.jsonl"
     lines.write_text('{"id":"a"}\n')
@@ -152,14 +161,22 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
     assert colab.ended == 1
     assert not (tmp_path / "files").exists()  # the weights on this machine
     if broken is None:
-        assert "What went wrong" not in said and colab.downloads == []
-        assert "Not every game is played yet" in said
-    else:
+        assert "What went wrong" not in said and "Not every game is played yet" in said
+    elif broken in {"install", "play", "result"}:
         assert f"broken {broken}" in said and "What went wrong" in said
-        assert colab.downloads == [str(lines)]
+    # Only when the newest games may not be in Drive does the runtime wait, for a limited time, so that they can be downloaded.
+    if broken in {"copy", "unmount"}:
+        assert colab.downloads == [str(lines)] and 20 * 60 in waited
+        assert "Files panel" in said and str(lines) in said and "waits 20 minutes" in said
+    else:
+        assert colab.downloads == [] and max(waited) <= 30
+    if broken == "copy":
+        return
+    assert pp.Results(
+        tmp_path / "drive"
+    ).sessions()  # the hours are counted, after a failed install too
     if broken != "install":
         assert (tmp_path / "drive/lines.jsonl").read_text() == lines.read_text()
-        assert pp.Results(tmp_path / "drive").sessions()  # the hours are counted too
 
 
 def _uses(source: str) -> set[tuple[str, str]]:
@@ -194,6 +211,10 @@ def test_the_pages_are_usage_only_and_say_what_the_code_enforces() -> None:
     page = DOC.read_text()
     assert pp.PACK_COMMAND in page and pp.PACK_COMMAND in NOTEBOOK.read_text()
     assert f"{pp.MOST_FAILED_COPIES} copies in a row" in page
+    assert "stop a cell by hand" in NOTEBOOK.read_text() and "you stop a cell yourself" in page
+    assert not re.search(
+        r"\bmain (branch|checkout)|blob/main|`main`", page
+    )  # opened by a link with a commit
     for fact in (
         pp.DRIVE_FOLDER,
         pp.PACK_NAME,
