@@ -1,7 +1,7 @@
 """The NativeCheckResult reader (ADR-031 erratum E31.2, Check 2) on the corpus samples.
 
 The TS reader refuses the same ones with the same words
-(``packages/differential/test/native-check-result.test.ts``).
+(``native-check-result.test.ts`` of ``@areneon/differential``).
 """
 
 from __future__ import annotations
