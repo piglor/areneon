@@ -72,6 +72,7 @@ export function readRunArchiveIndex(value: unknown): RunArchiveIndex {
   const total = (sizes: readonly number[]): number => sizes.reduce((sum, size) => sum + size, 0);
   if (total(index.files.map((file) => file.size)) !== total(index.parts.map((part) => part.raw_size))) fail("the parts must hold exactly the files' bytes");
   if ((index.generation === 0) !== (index.previous_index_hash === undefined)) fail("generation 0 names no previous index and every other generation names one");
+  if (!index.run_records_kept && paths.some(isGrowingRunFile)) fail("an archive that kept no run records cannot hold one");
   return index;
 }
 
@@ -83,10 +84,10 @@ export const runArchiveIndexHash = (index: RunArchiveIndex): Promise<string> => 
 
 /**
  * Whether two indexes describe the same generation, by its files' hashes: all but the parts and the compressor that wrote
- * them, and but the run's growing files.
+ * them, and but what depends on the moment (the run's growing files and the newest watch record).
  */
 export function sameArchive(a: RunArchiveIndex, b: RunArchiveIndex): boolean {
-  const content = ({ parts: _parts, codec: _codec, segment_size: _segment, files, ...rest }: RunArchiveIndex): string =>
+  const content = ({ parts: _parts, codec: _codec, segment_size: _segment, run_records_kept: _kept, newest_watch_sequence: _watch, files, ...rest }: RunArchiveIndex): string =>
     jcs({ ...rest, files: files.filter((file) => !isGrowingRunFile(file.path)) } as unknown as Json);
   return content(a) === content(b);
 }

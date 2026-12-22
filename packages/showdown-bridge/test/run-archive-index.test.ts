@@ -35,6 +35,7 @@ const MESSAGES: Record<string, string> = {
   "short-segment": SEGMENT,
   "long-last-segment": SEGMENT,
   "sizes-differ": "the parts must hold exactly the files' bytes",
+  "records-kept-and-not": "an archive that kept no run records cannot hold one",
   "first-with-previous": CHAIN,
   "later-without-previous": CHAIN,
 };
@@ -87,6 +88,7 @@ describe("the RunArchiveIndex reader", () => {
     const events = other.files.shift();
     expect(events?.path).toBe("backend-events.jsonl"); // a growing file: another moment holds more or less of it
     expect(sameArchive(index, other)).toBe(true);
+    expect(sameArchive(index, { ...other, run_records_kept: false, newest_watch_sequence: 9 })).toBe(true);
     (other.files[0] as { sha256: string }).sha256 = "f".repeat(64);
     expect(sameArchive(index, other)).toBe(false);
     expect(sameArchive(index, { ...index, previous_index_hash: "c".repeat(64) })).toBe(false);

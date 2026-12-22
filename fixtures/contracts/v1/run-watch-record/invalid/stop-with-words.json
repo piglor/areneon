@@ -23,6 +23,8 @@
       }
     ]
   },
+  "stops_accepted": 0,
+  "previous_record_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   "stop": {
     "cause": "it was too slow",
     "generation": 50,

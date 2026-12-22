@@ -23,5 +23,7 @@
       }
     ]
   },
+  "stops_accepted": 0,
+  "previous_record_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   "stop": null
 }

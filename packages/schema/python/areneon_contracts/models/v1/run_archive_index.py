@@ -5,7 +5,15 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import MISSING, BaseModel, ConfigDict, Field, StrictInt, StrictStr
+from pydantic import (
+    MISSING,
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    StrictInt,
+    StrictStr,
+)
 
 
 class Codec(BaseModel):
@@ -63,7 +71,7 @@ class ArchivePart(BaseModel):
 
 class RunArchiveIndex(BaseModel):
     """
-    One committed generation of a public training run as its machine stored it in the results bucket. The files, sorted by path, are joined into one byte sequence; the sequence is cut every segment_size bytes, and each piece is compressed alone and stored write-once under the SHA-256 of its stored bytes. The index is written last, so an index means its generation is complete in the bucket, and it names the index of the generation before it, so a gap or an exchanged generation shows. Two archives of one generation are the same when they agree on everything but the parts: another compressor version may give other part names. Written as JCS bytes; its own hash is the SHA-256 of those bytes. The rules on paths, order, sums and the first generation are enforced by the reader (the contract profile cannot say them).
+    One committed generation of a public training run as its machine stored it in the results bucket. The files, sorted by path, are joined into one byte sequence; the sequence is cut every segment_size bytes, and each piece is compressed alone and stored write-once under the SHA-256 of its stored bytes. The index is written last, so an index means its generation is complete in the bucket, and it names the index of the generation before it, so a gap or an exchanged generation shows. Two archives of one generation are the same when they agree on the files that do not change during the run and on the chain: another compressor version may give other part names, and the run's changing files and newest_watch_sequence depend on the moment. Written as JCS bytes; its own hash is the SHA-256 of those bytes. The rules on paths, order, sums and the first generation are enforced by the reader (the contract profile cannot say them).
     """
 
     model_config = ConfigDict(
@@ -91,6 +99,16 @@ class RunArchiveIndex(BaseModel):
     ] = MISSING
     """
     The hash of the index of the generation before; absent for generation 0 and only there (reader-checked).
+    """
+    newest_watch_sequence: Annotated[StrictInt | MISSING, Field(ge=0, le=999999)] = (
+        MISSING
+    )
+    """
+    The number of the newest RunWatchRecord in the bucket when this generation was archived; absent when there was none. A reader refuses a set of watch records that ends before it.
+    """
+    run_records_kept: StrictBool
+    """
+    Whether the run's changing files (the native event log and the records in native/) are among the files, as they were while this was the newest generation. False when the machine archived the generation only after others had followed and had kept no copy from its time: a later copy would hold events of a generation the archive may lack, so none is given, and a run cannot go on from this generation. True also for a run that has no such files.
     """
     segment_size: Annotated[StrictInt, Field(ge=1, le=268435456)]
     """

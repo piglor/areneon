@@ -3,6 +3,7 @@
   "data_class": "synthetic",
   "run_key": "tiny-run",
   "run_config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run_records_kept": true,
   "generation": 1,
   "segment_size": 100,
   "codec": {
@@ -63,5 +64,6 @@
     }
   ],
   "parts": [],
-  "previous_index_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  "previous_index_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "newest_watch_sequence": 3
 }
