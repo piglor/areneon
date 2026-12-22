@@ -9,9 +9,9 @@
 //   run-archive.ts release --run-dir DIR --bucket NAME [--anyway]
 //       the machine, after the run: push what is left and say whether the machine may be given up; refused, with what
 //       would be lost, until everything is stored and read back, or until --anyway
-//   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only] [--to-generation N]
+//   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only | --slim] [--to-generation N]
 //       the owner, or a new machine: rebuild the whole run in a fresh directory, verify it and leave a receipt; with
-//       --read-only only to look at it (the watchdog refuses to start it); with --to-generation to go back to an older generation
+//       --read-only only to look at it (the watchdog refuses to start it), with --slim also without the bulk files; with --to-generation to go back to an older generation
 //
 // `push` makes the same check first; `pull` needs a credential that may only read. The credentials come from this command's
 // environment only (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL,
@@ -62,7 +62,7 @@ const OPTIONS = {
   "until-generation": { type: "string" },
   anyway: { type: "boolean" },
 } as const;
-const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" }, "read-only": { type: "boolean" }, "to-generation": { type: "string" } } as const;
+const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" }, "read-only": { type: "boolean" }, slim: { type: "boolean" }, "to-generation": { type: "string" } } as const;
 
 function parsed<T>(parse: () => T): T {
   try {
@@ -72,11 +72,11 @@ function parsed<T>(parse: () => T): T {
   }
 }
 
-function pullOptions(argv: readonly string[]): { runKey: string; out: string; python: string; readOnly: boolean; toGeneration?: number } {
-  const { "run-key": runKey, out, bucket, python, "read-only": readOnly, "to-generation": to } = parsed(() => parseArgs({ args: [...argv], options: PULL_OPTIONS, strict: true, allowPositionals: false }).values);
+function pullOptions(argv: readonly string[]): { runKey: string; out: string; python: string; readOnly: boolean; slim: boolean; toGeneration?: number } {
+  const { "run-key": runKey, out, bucket, python, "read-only": readOnly, slim, "to-generation": to } = parsed(() => parseArgs({ args: [...argv], options: PULL_OPTIONS, strict: true, allowPositionals: false }).values);
   if (runKey === undefined || out === undefined || bucket === undefined) throw new UsageError("--run-key, --out and --bucket are required");
   if (to !== undefined && !GENERATION.test(to)) throw new UsageError("--to-generation is a generation number");
-  return { runKey, out, python, readOnly: readOnly === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
+  return { runKey, out, python, readOnly: readOnly === true, slim: slim === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
 }
 
 function options(argv: readonly string[], releasing: boolean): { dir: string; bucket: string; until: number | null; anyway: boolean } {
@@ -183,7 +183,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       const { runKey } = asked;
       const store = deps.openStore(settings, runArchiveLayout(runKey));
       const receipt = await pullRun({ store, ...asked, provenance: (runDir, outDir) => deps.provenance(python, runDir, outDir), sheetConfig: deps.sheetConfig, say });
-      deps.out(JSON.stringify({ run_key: runKey, generations: receipt.index_hashes.length, objects: receipt.objects.length }));
+      deps.out(JSON.stringify({ run_key: runKey, generations: receipt.index_hashes.length, objects: receipt.objects.length, slim: receipt.slim }));
       return 0;
     }
     const { dir, until, anyway } = options(rest, command === "release");

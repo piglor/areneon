@@ -132,6 +132,33 @@ describe("pulling a run", () => {
     expect(readFileSync(join(`${out}.watch`, "watch.json"), "utf8")).toBe('{"read_only":true}');
   });
 
+  it("leaves the bulk files out of a slim pull, reads no part that holds nothing else, and says so", async () => {
+    const { dir, store } = await pushed(3);
+    const read: string[] = [];
+    const counting = Object.assign(Object.create(store) as InMemoryObjectStore, { list: (prefix: string) => store.list(prefix), get: (key: string) => (read.push(key), store.get(key)) });
+    const receipt = await pull(counting, { slim: true, provenance: () => { throw new Error("a slim copy has none"); } });
+    const files = (at: string): string[] => (readdirSync(at, { recursive: true, withFileTypes: true })).filter((entry) => entry.isFile()).map((entry) => join(entry.parentPath, entry.name).slice(at.length + 1)).sort();
+    const { checkpoints } = JSON.parse(readFileSync(join(dir, "generations/g000002/manifest.json"), "utf8")) as { checkpoints: Record<string, string> };
+    const pair = Object.values(checkpoints).map((id) => `checkpoints/${id}.safetensors`);
+    const kept = files(dir).filter((path) => path !== ".lock" && !/stream\.jsonl|episodes\//.test(path) && (!path.startsWith("checkpoints/") || pair.includes(path)));
+    expect(files(out)).toEqual(kept);
+    for (const path of kept) expect(readFileSync(join(out, path)).equals(readFileSync(join(dir, path))), path).toBe(true);
+    const parts = store.keys().filter((key) => key.includes("/parts/"));
+    expect(read.filter((key) => key.includes("/parts/")).length).toBeLessThan(parts.length);
+    const missing = files(dir).filter((path) => path !== ".lock" && !kept.includes(path));
+    expect(receipt).toMatchObject({ slim: true, read_only: true, left_out: { files: missing.length, bytes: missing.reduce((sum, path) => sum + readFileSync(join(dir, path)).byteLength, 0) } });
+    expect(readFileSync(join(`${out}.pull`, "watch/000000.json")).equals(Buffer.from((await store.get(watchKey(RUN_KEY, 0))) as Uint8Array))).toBe(true);
+    expect(readFileSync(join(`${out}.watch`, "watch.json"), "utf8")).toBe('{"read_only":true}');
+    expect(existsSync(join(`${out}.push`, "state.json"))).toBe(false);
+    await expect(push(newStore(), out)).rejects.toThrow(RunArchiveError); // and it is no source of an archive either
+  });
+
+  it("still finds a changed byte in what a slim pull keeps", async () => {
+    const { store } = await pushed(1);
+    const forged = await doctored(store, 0, (copy) => void Object.assign(copy.files.find((file) => file.path.endsWith("manifest.json")) as object, { sha256: "0".repeat(64) }));
+    expect(await refusal(forged, { slim: true })).toBe("file_mismatch");
+  });
+
   it("refuses to go on from a generation without the run's records, and goes back only to one that is named", async () => {
     const dir = makeRun(root, 1);
     put(`${dir}.watch`, "watch.json", watchState());

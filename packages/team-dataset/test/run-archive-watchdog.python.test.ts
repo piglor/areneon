@@ -10,6 +10,7 @@ import { generationName, jcs, type Json } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN } from "../../object-store/test/support.ts";
 import { indexKey } from "../src/run-archive.ts";
+import { isBulkFile } from "../src/run-archive-pull.ts";
 import { runArchiveCli, type RunArchiveDeps } from "../src/run-archive-cli.ts";
 import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, tinyConfig } from "./run-archive-support.ts";
 
@@ -37,6 +38,16 @@ if sys.argv[3] == "stop":
     watch._save()
 `;
 const SILENCE = "import sys, time; from pathlib import Path; from areneon_ml.loop.watchdog import push_silence; print(push_silence(Path(sys.argv[1]), time.time()))";
+const NEWEST = `
+import sys
+from pathlib import Path
+from areneon_ml.loop import layout
+try:
+    print(layout.latest_complete(Path(sys.argv[1])))
+except layout.RunDirError as exc:
+    print(exc)
+`;
+const PRUNABLE = "import json, sys; from areneon_ml.loop.layout import prunable; print(json.dumps([p for p in sys.argv[1:] if prunable(p)], separators=(',', ':')))";
 /** Prune all but the newest generation, as the watchdog does; prints the bytes freed, or why not. */
 const PRUNE = `
 import sys
@@ -143,5 +154,20 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const home = join(root, "home");
     expect(await cli(["pull", "--run-key", RUN_KEY, "--out", home])).toBe(0);
     expect(bulk(home)).toHaveLength(3);
+  }, 60_000);
+
+  it("a slim copy is a run neither the watchdog nor the loop goes on with, and nothing is adopted from it", async () => {
+    for (const path of ["run-config.json", "generations/g000001/manifest.json"]) put(dir, path, `${jcs(JSON.parse(readFileSync(join(dir, path), "utf8")) as Json)}\n`); // as the driver writes them
+    watchdog("run");
+    expect(await cli(["push", "--run-dir", dir])).toBe(0);
+    const [home, slim] = [join(root, "home"), join(root, "slim")];
+    expect(await cli(["pull", "--run-key", RUN_KEY, "--out", home])).toBe(0);
+    expect(python(NEWEST, home)).toMatch(/^Committed\(generation=1,/); // the control: a whole pull is a run
+    expect(await cli(["pull", "--run-key", RUN_KEY, "--out", slim, "--slim"])).toBe(0);
+    expect(refusals(slim)).toEqual(["watch_state_invalid"]);
+    // The resume and the provenance (which an adoption reads) both begin with the newest generation, whole.
+    expect(python(NEWEST, slim)).toBe("g000001: its files differ from its manifest");
+    const paths = ["stream.jsonl", "learner-3.safetensors", "episodes/a.json", "members/m0/stream.jsonl", "learner-3.json", "generation.json", "x/stream.jsonl", "records/battle.json"];
+    expect(python(PRUNABLE, ...paths)).toBe(JSON.stringify(paths.filter((path) => isBulkFile(`generations/g000001/${path}`))));
   }, 60_000);
 });

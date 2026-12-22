@@ -38,6 +38,10 @@ export interface PullReceipt {
   readonly run_config_hash: string;
   /** Pulled only to look at: what the watchdog knew is not beside the run. */
   readonly read_only: boolean;
+  /** Pulled with --slim: the bulk files were left out, so this is not a run to go on with, to adopt from or to delete by. */
+  readonly slim: boolean;
+  /** The files a slim pull left out, over all its generations. */
+  readonly left_out?: { readonly files: number; readonly bytes: number };
   /** The hash of every generation's index, from 0. */
   readonly index_hashes: readonly string[];
   /** Every object of the run the bucket held when the pull began, sorted. */
@@ -48,6 +52,10 @@ export const receiptFile = (runDir: string): string => join(`${runDir}.pull`, "r
 
 /** Where a pull leaves the native records as an older generation had them: the run itself has only the newest ones. */
 export const olderRecordsDir = (runDir: string, generation: number): string => join(`${runDir}.pull`, "records", generationName(generation));
+
+/** What a slim pull leaves out of every generation: the files the loop's own storage rule calls bulk (`layout.prunable`). */
+const BULK = /^generations\/g[0-9]{6}\/(?:members\/[^/]+\/)?(?:stream\.jsonl|learner-[0-9]+\.safetensors|episodes\/.+)$/;
+export const isBulkFile = (path: string): boolean => BULK.test(path);
 
 /** Every object of a run, sorted. */
 export async function runObjects(store: ObjectStore, runKey: string): Promise<string[]> {
@@ -67,6 +75,8 @@ export interface PullInput {
   readonly sheetConfig: (config: TrainingRunConfig) => string;
   /** To look at the run, not to go on with it: neither a watch record nor the run's records are needed, and the watchdog refuses to start it. */
   readonly readOnly?: boolean;
+  /** Only what is worth keeping at home: no bulk files, and the checkpoints of the last generation alone. Also only to look at. */
+  readonly slim?: boolean;
   /** Rebuild only up to this generation: how a run goes on from an older one, named by hand. */
   readonly toGeneration?: number;
   readonly say?: (line: string) => void;
@@ -105,14 +115,18 @@ async function unpack(store: ObjectStore, runKey: string, part: RunArchiveIndex[
   return raw;
 }
 
-/** Write one generation's files under `dir`, one part in memory at a time. */
-async function unpackGeneration(store: ObjectStore, index: RunArchiveIndex, dir: string): Promise<void> {
+/** Write one generation's files under `dir`, one part in memory at a time; a part that holds only unwanted files is not read. */
+async function unpackGeneration(store: ObjectStore, index: RunArchiveIndex, dir: string, isWanted: (path: string) => boolean): Promise<void> {
   // The run's changing files are as the newest generation has them.
   if (occupied(dir)) for (const path of runFiles(dir).filter(isGrowingRunFile)) onDisk(() => rmSync(join(dir, path)));
   let piece: Uint8Array = new Uint8Array();
-  let at = 0;
-  let next = 0;
+  let loaded = -1;
+  let position = 0; // in the generation's files, joined: every part but the last is a whole segment of that
   for (const file of index.files) {
+    if (!isWanted(file.path)) {
+      position += file.size;
+      continue;
+    }
     const target = join(dir, file.path);
     const hash = createHash("sha256");
     onDisk(() => mkdirSync(dirname(target), { recursive: true }));
@@ -121,17 +135,18 @@ async function unpackGeneration(store: ObjectStore, index: RunArchiveIndex, dir:
     const fd = onDisk(() => openSync(partial, "wx", 0o644));
     try {
       for (let left = file.size; left > 0; ) {
-        if (at === piece.byteLength) {
-          piece = await unpack(store, index.run_key, index.parts[next] as RunArchiveIndex["parts"][number]);
-          at = 0;
-          next += 1;
+        const part = Math.floor(position / index.segment_size);
+        if (part !== loaded) {
+          piece = await unpack(store, index.run_key, index.parts[part] as RunArchiveIndex["parts"][number]);
+          loaded = part;
         }
+        const at = position - part * index.segment_size;
         const bytes = piece.subarray(at, at + left);
         hash.update(bytes);
         onDisk(() => {
           for (let done = 0; done < bytes.byteLength; ) done += writeSync(fd, bytes, done);
         });
-        at += bytes.byteLength;
+        position += bytes.byteLength;
         left -= bytes.byteLength;
       }
       onDisk(() => fsyncSync(fd));
@@ -193,8 +208,19 @@ function saveRecords(index: RunArchiveIndex, dir: string, to: string): void {
   }
 }
 
+/** Every watch record as the bucket has it (they were read as one sound set before): a slim copy has no other state of them. */
+async function saveWatchRecords(store: ObjectStore, objects: readonly string[], prefix: string, to: string): Promise<void> {
+  onDisk(() => mkdirSync(to));
+  for (const key of objects.filter((object) => object.startsWith(prefix))) {
+    const bytes = (await store.get(key)) as Uint8Array;
+    onDisk(() => writeFileSync(join(to, key.slice(prefix.length)), bytes, { flush: true }));
+  }
+}
+
 /** Rebuild a run at `out`; returns the receipt it left beside it. */
-export async function pullRun(input: PullInput): Promise<PullReceipt> {
+export async function pullRun(asked: PullInput): Promise<PullReceipt> {
+  const slim = asked.slim === true;
+  const input: PullInput = slim ? { ...asked, readOnly: true } : asked;
   const { store, runKey } = input;
   const out = resolve(input.out);
   const taken = ["", ".pull", ".push", ".watch"].filter((suffix) => occupied(out + suffix));
@@ -216,8 +242,14 @@ export async function pullRun(input: PullInput): Promise<PullReceipt> {
   const beside = join(scratch, "pull");
   try {
     onDisk(() => mkdirSync(beside));
+    const leftOut = { files: 0, bytes: 0 };
     for (const index of indexes) {
-      await unpackGeneration(store, index, partial);
+      const isWanted = (path: string): boolean => !slim || !(isBulkFile(path) || (path.startsWith("checkpoints/") && index.generation < count - 1));
+      for (const file of index.files.filter(({ path }) => !isWanted(path))) {
+        leftOut.files += 1;
+        leftOut.bytes += file.size;
+      }
+      await unpackGeneration(store, index, partial, isWanted);
       if (index.generation === 0) await checkConfig(partial, index); // every later one has the same config file
       if (index.generation < count - 1) saveRecords(index, partial, join(beside, "records", generationName(index.generation)));
       input.say?.(`generation ${index.generation} is rebuilt`);
@@ -226,12 +258,15 @@ export async function pullRun(input: PullInput): Promise<PullReceipt> {
       const made = input.sheetConfig(parse(join(partial, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig);
       if (made !== readFileSync(join(partial, SHEET_CONFIG), "utf8")) throw new RunArchiveError("sheet_config_mismatch");
     }
-    try {
-      input.provenance(partial, join(beside, "provenance"));
-    } catch {
-      throw new RunArchiveError("provenance_failed");
+    if (slim) await saveWatchRecords(store, objects, watchPrefix(runKey), join(beside, "watch"));
+    else {
+      try {
+        input.provenance(partial, join(beside, "provenance"));
+      } catch {
+        throw new RunArchiveError("provenance_failed");
+      }
     }
-    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, read_only: input.readOnly === true, index_hashes: hashes, objects };
+    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, read_only: input.readOnly === true, slim, ...(slim ? { left_out: leftOut } : {}), index_hashes: hashes, objects };
     const generations = await Promise.all(indexes.map(confirmedBy));
     onDisk(() => {
       writeFileSync(join(beside, "receipt.json"), `${JSON.stringify(receipt)}\n`, { flush: true });
@@ -239,7 +274,8 @@ export async function pullRun(input: PullInput): Promise<PullReceipt> {
       // The watchdog's state first: the run never stands there without its hours and its stop.
       renameSync(join(scratch, "watch"), `${out}.watch`);
       if (watch !== null) noteWatched(out, watch);
-      writePushState(out, { format: "run-push/1", run_key: runKey, confirmed_generation: indexes.length - 1, generations });
+      // A slim copy confirms nothing: no push or pruning goes on from it.
+      if (!slim) writePushState(out, { format: "run-push/1", run_key: runKey, confirmed_generation: indexes.length - 1, generations });
       renameSync(beside, `${out}.pull`);
       renameSync(partial, out);
     });

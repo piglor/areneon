@@ -148,9 +148,18 @@ describe("deleting a run's results", () => {
     await pullAgain({ readOnly: true });
     await refuses({ code: "copy_read_only" }, { code: "watch_changed" });
     // Also with a receipt that does not say how the pull was made.
-    const { read_only: _, ...older } = JSON.parse(readFileSync(receiptFile(home), "utf8")) as Record<string, unknown>;
+    const { read_only: _, slim: __, ...older } = JSON.parse(readFileSync(receiptFile(home), "utf8")) as Record<string, unknown>;
     writeFileSync(receiptFile(home), JSON.stringify(older));
-    await refuses({ code: "copy_read_only" }, { code: "watch_changed" });
+    await refuses({ code: "copy_slim" }, { code: "copy_read_only" }, { code: "watch_changed" });
+  });
+
+  it("refuses after a slim pull, whatever its receipt says", async () => {
+    await pullAgain({ slim: true });
+    const lost = [0, 1].map((generation) => ({ code: "copy_changed", generation }));
+    await refuses({ code: "copy_slim" }, { code: "copy_read_only" }, ...lost, { code: "watch_changed" });
+    const receipt = JSON.parse(readFileSync(receiptFile(home), "utf8")) as object;
+    writeFileSync(receiptFile(home), JSON.stringify({ ...receipt, slim: false, read_only: false }));
+    await refuses(...lost, { code: "watch_changed" });
   });
 
   it.each([

@@ -290,12 +290,14 @@ describe("the results archive command", () => {
     const deps = { deleteIsDenied: () => Promise.reject(new Error("not asked")), provenance: (python: string) => void checked.push(python) };
     expect(await cli(["pull", "--run-key", RUN_KEY, "--out", join(root, "back"), "--bucket", BUCKET, "--python", "py"], deps)).toBe(0);
     expect(checked).toEqual(["py"]);
-    expect(said.at(-1)).toMatch(new RegExp(`^{"run_key":"${RUN_KEY}","generations":2,"objects":[0-9]+}$`));
+    expect(said.at(-1)).toMatch(new RegExp(`^{"run_key":"${RUN_KEY}","generations":2,"objects":[0-9]+,"slim":false}$`));
     expect(await cli(["pull", "--run-key", RUN_KEY, "--out", join(root, "back"), "--bucket", BUCKET], deps)).toBe(1);
     expect(said.at(-1)).toContain("output_exists");
     const again = (...more: string[]): Promise<number> => cli(["pull", "--run-key", RUN_KEY, "--out", join(root, more.join("")), "--bucket", BUCKET, ...more], deps);
     expect(await again("--to-generation", "0", "--read-only")).toBe(0);
     expect(said.at(-1)).toContain('"generations":1');
+    expect(await again("--slim")).toBe(0);
+    expect(said.at(-1)).toContain('"slim":true');
     expect(await again("--to-generation", "x")).toBe(2);
   });
 

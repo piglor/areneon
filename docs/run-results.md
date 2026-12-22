@@ -119,7 +119,12 @@ pull is refused (`watch_missing`, `watch_invalid`).
 | Option | Meaning |
 | --- | --- |
 | `--read-only` | Only to look at the run: the watchdog's records are not needed, and the watchdog refuses to start the run. The loop's own command does not look at this: do not start it there |
+| `--slim` | Only what is worth keeping at home: records, reports, metrics, the event log and the last generation's two checkpoints, without learner states, streams, Episodes and older checkpoints. For 40 generations of 2,304 games about 180 MB instead of 100 GB |
 | `--to-generation N` | Go back to generation N. Needed when the newest one was archived without the run's records (`records_missing`); the message names the newest generation that has them |
+
+A slim copy is only to keep and to read. Its receipt says `"slim": true`, no resume, adoption, push or delete accepts it, and
+`provenance` was not checked; every file it has was. The watch records are in `<out>.pull/watch/`. Keep the full run in
+the bucket for as long as it may still be needed.
 
 To go on with the run on a new machine, set the machine up at the same commit (`docs/run-host.md`), fetch the inputs,
 pull, and start the run again with the same options and the same limits file. `push` then goes on from the next
@@ -143,7 +148,7 @@ The bucket may hold the last copy, so a delete is refused unless all of it is at
 | Refusal | Meaning |
 | --- | --- |
 | `receipt_missing`, `listing_changed`, `index_changed` | The bucket is not what this pull saw. Pull again, into a new directory |
-| `copy_partial`, `copy_read_only` | The pull was made with `--to-generation` or `--read-only`. Pull again without it |
+| `copy_partial`, `copy_read_only`, `copy_slim` | The pull was made with `--to-generation`, `--read-only` or `--slim`. Pull again without it |
 | `copy_changed` | A file of a generation was lost or changed since the pull. Delete from the bucket before pruning the local copy |
 | `records_changed` | The event log or a native record is not what the archive holds. Older versions of the records are in `<run-dir>.pull/records/` |
 | `watch_changed` | The hours used or the stop in `<run-dir>.watch/` are not the newest ones in the bucket. Delete before accepting a stop or going on with the run |
