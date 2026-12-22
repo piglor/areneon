@@ -27,7 +27,7 @@ use areneon_loop::plan::{PlanEntry, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullPolicy};
 use areneon_loop::row_probe::{NativeOutcome, NativePool, PooledNative};
 use areneon_loop::sampler::Player;
-use areneon_loop::wave::{Config, RecordMode, SamplingMode};
+use areneon_loop::wave::{Config, RecordMode, SamplingMode, SkipCause};
 use areneon_loop::wire::{Transport, TransportError, query_value};
 use areneon_observe::cache::{Key, LegalityError, Limits, Outcome, Source};
 use areneon_observe::encoder_driver::decision_kind;
@@ -282,7 +282,82 @@ fn play_team(
             break;
         }
     }
+    // a set of the state on the field counts its rows, and those without a number by cause; another set counts nothing
+    let made: usize = out
+        .iter()
+        .filter_map(|(_, got)| Some(got.as_ref().ok()?["rows"].as_array()?.len()))
+        .sum();
+    let (rows, unpriced) = features.state_rows();
+    let counted = serving.names().0 != "probe-damage/1";
+    assert_eq!(rows, if counted { made } else { 0 });
+    assert!(unpriced.values().sum::<usize>() <= rows);
     out
+}
+
+/// The rows of a seat's requests on `serving`, whoever else uses it at the same time.
+fn rows_beside_others(file: &Value, serving: &FeatureServing) -> Vec<Option<String>> {
+    let battle = std::fs::read_to_string(root().join(file["file"].as_str().unwrap())).unwrap();
+    let battle: Value = serde_json::from_str(&battle).unwrap();
+    let texts = |list: &Value| -> Vec<String> {
+        let list = list.as_array().unwrap().iter();
+        list.map(|v| v.as_str().unwrap().to_owned()).collect()
+    };
+    let seat = file["seat"].as_str().unwrap();
+    let lines = texts(&battle["channels"][seat]["lines"]);
+    let team = battle["teams"][seat].as_array().unwrap();
+    let mut features = SeatFeatures::open(serving, seat).unwrap();
+    let mut out = Vec::new();
+    for request in file["requests"].as_array().unwrap() {
+        let upto = usize::try_from(request["index"].as_u64().unwrap()).unwrap();
+        let candidates = texts(&request["candidates"]);
+        let got = features.next(serving, &lines[..=upto], team, candidates);
+        let ended = got.is_err();
+        out.push(got.ok().map(|value| canonicalize(&value).unwrap()));
+        if ended {
+            break;
+        }
+    }
+    out
+}
+
+#[test]
+fn seats_on_two_threads_share_a_serving_and_get_the_rows_of_the_reference() {
+    let Some(files) = reference() else { return };
+    let files: Vec<&Value> = files.iter().take(8).map(|(_, file)| file).collect();
+    // one memo, one validator and one pinned probe for all of them, and a ledger that sends queries to both probes
+    let all = merged(&files);
+    let shared = serving(&all, Ledger::Half, &answers(&all));
+    let start = std::sync::Barrier::new(2);
+    let halves: Vec<Vec<Vec<Option<String>>>> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..2)
+            .map(|half| {
+                let (files, shared, start) = (&files, &shared, &start);
+                let play = move || {
+                    start.wait();
+                    let mine = files.iter().skip(half).step_by(2);
+                    mine.map(|file| rows_beside_others(file, shared)).collect()
+                };
+                std::thread::Builder::new()
+                    .stack_size(16 << 20)
+                    .spawn_scoped(scope, play)
+                    .unwrap()
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let mut compared = 0;
+    for (at, file) in files.iter().enumerate() {
+        let want = file["records"].as_array().unwrap().iter().map(|record| {
+            let value = record.get("value")?;
+            Some(canonicalize(&value["probe-damage/1"]).unwrap())
+        });
+        let want: Vec<Option<String>> = want.collect();
+        assert_eq!(halves[at % 2][at / 2], want, "file {at}");
+        compared += want.len();
+    }
+    assert!(compared > 100, "{compared}");
+    let counts = shared.counts();
+    assert!(counts.native > 0 && counts.unadmitted > 0);
 }
 
 #[test]
@@ -674,7 +749,7 @@ fn a_wave_records_the_rows_its_tensors_were_made_of_and_a_refused_seat_forfeits_
     assert!(bare.with_features(serve(Ledger::Empty)).is_err());
     let count = found.len();
     let found = Arc::new(found);
-    let play = |encoder: RowEncoder| {
+    let play = |encoder: RowEncoder, skips: bool| {
         let cfg = Arc::new(Config {
             policy_id: "policy:test".to_owned(),
             sampling: SamplingMode::Argmax,
@@ -706,16 +781,20 @@ fn a_wave_records_the_rows_its_tensors_were_made_of_and_a_refused_seat_forfeits_
             slots: vec![None; n],
         })
         .unwrap();
+        if skips {
+            host = host.skipping();
+        }
         let records = run_with_policy(&mut host, &mut NullPolicy);
-        (records, host.forfeits())
+        (records, host.forfeits(), host.skipped())
     };
-    let (failed, _) = play(load());
+    let (failed, ..) = play(load(), false);
     assert!(failed.is_err_and(|e| e.to_string().contains("no serving")));
 
     let mut waves = Vec::new();
     for ledger in [Ledger::Half, Ledger::Empty] {
-        let (records, forfeits) = play(load().with_features(serve(ledger)).unwrap());
+        let (records, forfeits, skipped) = play(load().with_features(serve(ledger)).unwrap(), true);
         let records = records.unwrap();
+        assert!(skipped.is_empty());
         assert_eq!(records.len() + 1, count, "every other game is played");
         assert_eq!(forfeits.len(), 1);
         assert_eq!(forfeits[0].plan_index as usize, flagged);
@@ -739,6 +818,33 @@ fn a_wave_records_the_rows_its_tensors_were_made_of_and_a_refused_seat_forfeits_
     }
     // who answered changes neither a row nor a tensor
     assert_eq!(waves[0], waves[1]);
+
+    // a game the services cannot answer for is the only one that stops, and the caller is told which it is and why; without the
+    // opt-in the attempt fails
+    let broken = (0..count).find(|at| *at != flagged).unwrap();
+    let kept: Vec<&Value> = pairs
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| *at != broken)
+        .flat_map(|(_, pair)| pair)
+        .collect();
+    let part = merged(&kept);
+    let unserved = || {
+        let serving = Arc::new(serving(&part, Ledger::Empty, &answers(&part)));
+        load().with_features(serving).unwrap()
+    };
+    let (records, forfeits, skipped) = play(unserved(), true);
+    assert_eq!(forfeits.len(), 1);
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].plan_index as usize, broken);
+    assert!(matches!(&skipped[0].cause, SkipCause::FeatureRows(why) if !why.is_empty()));
+    let others: Vec<_> = waves[0]
+        .iter()
+        .filter(|r| r.plan_index as usize != broken)
+        .cloned()
+        .collect();
+    assert_eq!(records.unwrap(), others);
+    assert!(play(unserved(), false).0.is_err());
 }
 
 /// How many of a seat's requests ask for a move.

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 import random
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 import torch
-from areneon_ml.model.encoder import Encoder
-from areneon_ml.model.network import PolicyNetwork, init_network
+from areneon_ml.model.encoder import Encoder, EncodingError
+from areneon_ml.model.network import ModelConfig, PolicyNetwork, init_network
+from areneon_ml.model.options import FeatureSetOption
 from areneon_ml.native_play import gates, queries, rinv, setup
 from areneon_ml.native_play.__main__ import main
 from areneon_ml.native_play.inference import BucketedInference
@@ -108,6 +110,57 @@ def test_the_start_up_queries_of_an_encoder_that_reads_the_opponent_sheet_carry_
         pair, fill, torch.device("cpu"), candidate_widths=(16, 384), rows=1
     )
     assert rinv.run_rinv(inference, pool, checks=12, seed=5).passed
+
+
+def rows_model(feature_set: str) -> ModelConfig:
+    """The sheet pair's model whose encoder also reads a feature set."""
+    named = ("candidate_features", FeatureSetOption(feature_set, "c" * 64))
+    encoder = replace(SHEET_ENCODER, options=tuple(sorted((*SHEET_ENCODER.options, named))))
+    return replace(SHEET_MODEL, encoder=encoder)
+
+
+def test_the_start_up_queries_of_an_encoder_that_reads_damage_rows_carry_some() -> None:
+    model = rows_model("probe-damage/4")
+    pair = {role: init_network(role, game(), model, seed=3 + n) for n, role in enumerate(ROLES)}
+    fill = setup.fillers(pair, game())
+    encoder = Encoder(game(), model.encoder)
+    views = [v for v in queries.corpus_views(40) if v["observation"]["kind"] == "battle"][:4]
+    rows = [queries.rows_probe(encoder, view)["rows"] for view in views]
+    assert all(rows)
+    # Every move at an opposing slot has a row, in the contract's order, some without a number.
+    for view, found in zip(views, rows, strict=True):
+        keys = [(r["slot"], r["move"], r["target"], r["mega"]) for r in found]
+        assert keys == sorted(set(keys))
+        parts = [c["choice"].split(", ") for c in view["candidates"]]
+        moves = {
+            (slot, p.split()[1]) for pair in parts for slot, p in enumerate(pair) if "move" in p
+        }
+        assert {(slot, str(move)) for slot, move, _, _ in keys} == moves
+    assert {r["kind"] for found in rows for r in found} == {"computed", "unsupported"}
+    # Team Preview has none, and is encoded all the same.
+    preview = next(v for v in queries.corpus_views(40) if v["observation"]["kind"] == "preview")
+    assert queries.rows_probe(encoder, preview)["rows"] == []
+    pool = [*fill.values(), *queries.encode_pool(encoder, [*views, preview], seed=4)]
+    # The rows reach the tensors: other numbers are another query, and no rows are refused.
+    read, state = queries._reduced(encoder, views[0])
+    sent = read["candidate_features"]
+    changed = [row | {"ohko_rolls": 16} if "ohko_rolls" in row else row for row in sent["rows"]]
+    other = {**read, "candidate_features": {**sent, "rows": changed}}
+    tensors = [encoder.encode_reduced(q, state).tensors() for q in (read, other)]
+    with pytest.raises(EncodingError, match="no candidate_features row"):
+        encoder.encode_reduced({**read, "candidate_features": {**sent, "rows": []}}, state)
+    assert any(not torch.equal(tensors[0][name], tensors[1][name]) for name in tensors[0])
+    inference = BucketedInference(
+        pair, fill, torch.device("cpu"), candidate_widths=(16, 384), rows=1
+    )
+    assert rinv.run_rinv(inference, pool, checks=12, seed=5).passed
+
+
+@pytest.mark.parametrize("feature_set", ["probe-damage/2", None])
+def test_rows_are_made_only_for_a_set_of_damage_rows_alone(feature_set: str | None) -> None:
+    config = SHEET_ENCODER if feature_set is None else rows_model(feature_set).encoder
+    with pytest.raises(ValueError, match="no set of damage rows alone"):
+        queries.rows_probe(Encoder(game(), config), queries.corpus_views(1)[0])
 
 
 def test_a_probe_block_is_refused_for_an_encoder_that_reads_none() -> None:

@@ -24,6 +24,19 @@ export class WaveHostError extends Error {
   override name = "WaveHostError";
 }
 
+/** The cause of a game the host gave up because its feature rows could not be built. */
+export const SKIP_FEATURE_ROWS = "feature_rows";
+
+/** An attempt whose host could not build the feature rows of these games (with the rule that failed for each): they are Showdown's to play. */
+export class RerouteError extends WaveHostError {
+  override name = "RerouteError";
+  readonly games: ReadonlyMap<number, string>;
+  constructor(games: ReadonlyMap<number, string>) {
+    super(`the wave host could not build the feature rows of ${games.size} games: ${[...games.values()][0]}`);
+    this.games = games;
+  }
+}
+
 export type { WaveRequest } from "./native-wave-request.ts";
 
 /**
@@ -34,6 +47,8 @@ export type WaveEvent =
   | { kind: "record"; record: NativeGameRecord; steps?: BattleStepOutput[] }
   | { kind: "forfeit"; forfeit: NativeForfeit }
   | { kind: "skipped"; skipped: { plan_index: number; cause: typeof SKIP_READER_CAPACITY } }
+  /** A game whose feature rows the host could not build (`detail` is the rule that failed): it is Showdown's to play. */
+  | { kind: "skipped"; skipped: { plan_index: number; cause: typeof SKIP_FEATURE_ROWS; detail: string } }
   | ({ kind: "sample" } & WaveSample)
   /** `games` counts every game of the plan the host accounted for: its records, forfeits and skips. */
   | { kind: "done"; games: number; stats?: WaveHostStats; stages?: WaveStages; seat_reports?: WaveSeatReport[] };
@@ -71,11 +86,14 @@ const isText = (value: unknown): value is string => typeof value === "string";
 const isSeat = (value: unknown): boolean => value === "p1" || value === "p2";
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
-const recordShapeOk = (r: Record<string, unknown>): boolean =>
-  isCount(r.plan_index) && isCount(r.attempt) && isText(r.ledger_hash) && isText(r.seed) && isObject(r.team_indices) && isCount(r.team_indices.p1) && isCount(r.team_indices.p2) && Array.isArray(r.choices) && Array.isArray(r.decisions) && isObject(r.channels);
-const forfeitShapeOk = (f: Record<string, unknown>): boolean => isCount(f.plan_index) && isSeat(f.loser) && isSeat(f.winner) && isText(f.cause) && isCount(f.request_seq) && isCount(f.turns);
-
 const countMap = (value: unknown): boolean => isObject(value) && Object.values(value).every(isCount);
+/** A game's `feature_state`, when the host sends one. */
+const stateOk = (value: unknown): boolean => value === undefined || (isObject(value) && Object.keys(value).sort().join() === "rows,unpriced" && isCount(value.rows) && countMap(value.unpriced));
+
+const recordShapeOk = (r: Record<string, unknown>): boolean =>
+  stateOk(r.feature_state) && isCount(r.plan_index) && isCount(r.attempt) && isText(r.ledger_hash) && isText(r.seed) && isObject(r.team_indices) && isCount(r.team_indices.p1) && isCount(r.team_indices.p2) && Array.isArray(r.choices) && Array.isArray(r.decisions) && isObject(r.channels);
+const forfeitShapeOk = (f: Record<string, unknown>): boolean => stateOk(f.feature_state) && isCount(f.plan_index) && isSeat(f.loser) && isSeat(f.winner) && isText(f.cause) && isCount(f.request_seq) && isCount(f.turns);
+
 const seatReportOk = (r: unknown): boolean =>
   isObject(r) && isCount(r.plan_index) && isSeat(r.seat) && countMap(r.counts) && countMap(r.shadow) && isObject(r.routing) && isCount(r.routing.native) && isCount(r.routing.unadmitted) && countMap(r.routing.abstained);
 
@@ -92,6 +110,7 @@ export function parseWaveEvent(value: unknown): WaveEvent {
       if (!forfeitShapeOk(value.forfeit)) throw new WaveHostError("a wave host forfeit is malformed");
       return value as unknown as WaveEvent;
     case "skipped":
+      if (isObject(value.skipped) && value.skipped.cause === SKIP_FEATURE_ROWS && Object.keys(value.skipped).sort().join() === "cause,detail,plan_index" && isCount(value.skipped.plan_index) && isText(value.skipped.detail)) return value as unknown as WaveEvent;
       if (!isObject(value.skipped) || Object.keys(value.skipped).sort().join() !== "cause,plan_index" || !isCount(value.skipped.plan_index) || value.skipped.cause !== SKIP_READER_CAPACITY) throw new WaveHostError("a wave host skipped line needs a plan index and the cause reader_capacity, and nothing else");
       return value as unknown as WaveEvent;
     case "sample":
@@ -243,6 +262,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
       const order = entries.map((entry) => entry.game);
       const ready = new Map<number, { record: NativeGameRecord; steps?: BattleStepOutput[] } | { forfeit: NativeForfeit } | { skip: NativeSkip }>();
       let skips = 0;
+      const rerouted = new Map<number, string>();
       const seen = new Set<number>();
       let next = 0;
       let done = false;
@@ -271,11 +291,16 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
           ready.set(event.forfeit.plan_index, { forfeit: event.forfeit });
         } else if (event.kind === "skipped") {
           take(event.skipped.plan_index, "skip");
-          // The host holds its own share to the cap; the generation's cap is held here, over all the hosts' shares.
-          if (++skips > skipCap(entries.length)) throw new WaveHostError("the wave host skipped more games than the attempt's cap allows");
           // A skipped game's damage-aware seat has no report to wait for.
           const seats = (request.entries.find((e) => e.game === event.skipped.plan_index) as WaveRequest["entries"][number]).seats;
           options.counters?.skipSeats((seats.p1 === SEAT_DAMAGE_AWARE ? 1 : 0) + (seats.p2 === SEAT_DAMAGE_AWARE ? 1 : 0));
+          // The attempt ends when the host has named every such game: its games are routed again without them.
+          if (event.skipped.cause === SKIP_FEATURE_ROWS) {
+            rerouted.set(event.skipped.plan_index, event.skipped.detail);
+            continue;
+          }
+          // The host holds its own share to the cap; the generation's cap is held here, over all the hosts' shares.
+          if (++skips > skipCap(entries.length)) throw new WaveHostError("the wave host skipped more games than the attempt's cap allows");
           ready.set(event.skipped.plan_index, { skip: { plan_index: event.skipped.plan_index, skipped: SKIP_READER_CAPACITY } });
         } else {
           const { record } = event;
@@ -303,6 +328,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         }
       }
       if (!done) throw new WaveHostError("the wave host's answer ended without its done line");
+      if (rerouted.size > 0) throw new RerouteError(rerouted);
       if (next !== order.length) throw new WaveHostError("the wave host finished without all of the attempt's games");
     },
     has: (name) => kept.has(name),

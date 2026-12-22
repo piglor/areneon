@@ -33,6 +33,7 @@ use std::io::{BufRead, Write};
 
 use areneon_loop::json::Json;
 use areneon_loop::policy_id::Bucket;
+use areneon_loop::wave::{Skip, SkipCause};
 use serde_json::Value;
 
 use crate::core::{EncoderSetup, PlanRow, Setup};
@@ -655,7 +656,8 @@ fn play_group(
         policy.replays().saturating_sub(replays_before),
         played.policy_ns,
     )?;
-    let stats = with_skips(stats, played.skipped.len())?;
+    let refused = |skip: &&Skip| skip.cause == SkipCause::ReaderCapacity;
+    let stats = with_skips(stats, played.skipped.iter().filter(refused).count())?;
     let per_seat = host
         .seat_reports()
         .iter()
@@ -811,9 +813,18 @@ pub fn run(
     }
 }
 
+/// All that stderr says of a panic: the engine's own message can hold a set. The caller of the job says what failed.
+pub const PANICKED: &str = "areneon-wave-worker: a job panicked";
+
+/// From now on a panic of this process prints [`PANICKED`] and nothing of its message.
+pub fn quiet_panics() {
+    std::panic::set_hook(Box::new(|_| eprintln!("{PANICKED}")));
+}
+
 /// The process: arguments, stdin, stdout and stderr of the operating system.
 #[must_use]
 pub fn run_process() -> i32 {
+    quiet_panics();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let stdin = std::io::stdin();
     run(

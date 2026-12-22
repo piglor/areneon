@@ -17,7 +17,8 @@ from pathlib import Path
 from typing import Any
 
 from areneon_ml.model.encoder import EncodedQuery, Encoder
-from areneon_ml.model.options import sheet_set
+from areneon_ml.model.features import reads_arrays
+from areneon_ml.model.options import feature_set, sheet_set
 from areneon_ml.model.sheet import K_ABILITY, K_ITEM, K_MOVES, K_NATURE, PPM
 from areneon_ml.reducer.reducer import reduce_channel
 from areneon_ml.reducer.state import BattleState
@@ -142,9 +143,49 @@ def sheet_probe(encoder: Encoder, state: BattleState) -> dict[str, Any]:
     return {"source": {"kind": "belief", "hash": named.feature_set_hash}, "slots": slots}
 
 
+def rows_probe(encoder: Encoder, view: dict[str, Any]) -> dict[str, Any]:
+    """The ``candidate_features`` of a committed query, for an encoder that reads damage rows.
+
+    As ``sheet_probe``: the start-up checks ask whether a row's answer depends on its neighbours, so
+    any rows of the encoder's shape serve. Each move of the view's candidates has one for either
+    opposing slot, with numbers that differ from row to row, every fifth without a number. They say
+    nothing of a real move and never reach a game's row.
+    """
+    wanted = feature_set(encoder.config.options)
+    if wanted is None or reads_arrays(wanted.feature_set):
+        raise ValueError("the encoder reads no set of damage rows alone")
+    keys = set()
+    for candidate in view["candidates"]:
+        for slot, part in enumerate(candidate["choice"].split(", ")):
+            words = part.split()
+            if words[0] == "move":
+                keys |= {(slot, int(words[1]), foe, "mega" in words) for foe in (1, 2)}
+    rows = []
+    for at, (slot, move, target, mega) in enumerate(sorted(keys)):
+        key = {"slot": slot, "move": move, "target": target, "mega": mega}
+        if at % 5 == 4:  # noqa: PLR2004 (every fifth)
+            rows.append({"kind": "unsupported", **key, "reason": "random_effect"})
+            continue
+        mean = PPM * (at + 1) // (len(keys) + 1)
+        spread = {"mean_ppm": mean, "max_ppm": mean + mean // 10, "min_ppm": mean - mean // 10}
+        rows.append({"kind": "computed", **key, **spread, "ohko_rolls": at % 17})
+    return {
+        "feature_set": wanted.feature_set,
+        "feature_set_hash": wanted.feature_set_hash,
+        "rows": rows,
+    }
+
+
+def _probed(encoder: Encoder) -> bool:
+    """Whether the encoder reads something the committed queries do not carry."""
+    options = encoder.config.options
+    return sheet_set(options) is not None or feature_set(options) is not None
+
+
 def _reduced(encoder: Encoder, view: dict[str, Any]) -> tuple[dict[str, Any], BattleState]:
     """A committed view as ``encoder`` reads it (with ``sheet_probe`` when it reads an opponent
-    sheet, else the very view) and the reduced state of its log."""
+    sheet and ``rows_probe`` when it reads damage rows, else the very view) and the reduced state of
+    its log."""
     observation = view["observation"]
     state = reduce_channel(
         observation["player"],
@@ -152,14 +193,17 @@ def _reduced(encoder: Encoder, view: dict[str, Any]) -> tuple[dict[str, Any], Ba
         observation["team"]["team"],
         encoder.game.vocabulary,
     )
-    if sheet_set(encoder.config.options) is None:
-        return view, state
-    return {**view, "opponent_sheet": sheet_probe(encoder, state)}, state
+    read = view
+    if sheet_set(encoder.config.options) is not None:
+        read = {**read, "opponent_sheet": sheet_probe(encoder, state)}
+    if feature_set(encoder.config.options) is not None:
+        read = {**read, "candidate_features": rows_probe(encoder, view)}
+    return read, state
 
 
 def encode_view(encoder: Encoder, view: dict[str, Any]) -> EncodedQuery:
-    """One committed view encoded, with a probe block for an encoder that reads one."""
-    if sheet_set(encoder.config.options) is None:
+    """One committed view encoded, with the probe blocks of an encoder that reads any."""
+    if not _probed(encoder):
         return encoder.encode(view)
     return encoder.encode_reduced(*_reduced(encoder, view))
 

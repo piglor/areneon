@@ -946,6 +946,20 @@ class LinearSchedule(BaseModel):
     """
 
 
+class ProbeNativeBackend(BaseModel):
+    """
+    The native mechanics probe that may answer the candidate features' questions in natively played games, for the queries its ledger admits; every other query goes to the pinned Showdown engine. Names the backend version and its ledger (admission_hash, the SHA-256 of the ledger's JCS bytes). A probe ledger has no tier and no routing.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    kind: Literal["probe-native"]
+    backend_format: Annotated[StrictInt, Field(ge=1, le=2147483647)]
+    backend_commit: Annotated[StrictStr, Field(pattern="^[0-9a-f]{40}$")]
+    admission_hash: Annotated[StrictStr, Field(pattern="^[0-9a-f]{64}$")]
+
+
 class BattleNativeBackend(BaseModel):
     """
     The native battle backend a run plays training games on (ADR-031 section 4, erratum E31.1): the backend version, its root ledger (admission_hash, the SHA-256 of the ledger's JCS bytes), the ledger's tier and how games are routed to it. routing_format 1 routes on entities and listed pairs (the rule before E31.1), 2 on entities only; absent means 1.
@@ -991,6 +1005,28 @@ class Model(BaseModel):
     """
     Optional network options (ADR-010 erratum A4 item 2). Absent keeps today's bytes, hashes and checkpoints. A named option is added by the ticket of the experiment arm that needs it.
     """
+
+
+class LearningRateSchedule(RootModel[ConstantSchedule | LinearSchedule]):
+    root: Annotated[ConstantSchedule | LinearSchedule, Field(discriminator="kind")]
+
+
+class EntropySchedule(RootModel[ConstantSchedule | EntropyLinearSchedule]):
+    root: Annotated[
+        ConstantSchedule | EntropyLinearSchedule, Field(discriminator="kind")
+    ]
+
+
+class AnchorSchedule(RootModel[ConstantSchedule | AnchorLinearSchedule]):
+    root: Annotated[
+        ConstantSchedule | AnchorLinearSchedule, Field(discriminator="kind")
+    ]
+
+
+class NativeBackend(RootModel[BattleNativeBackend | ProbeNativeBackend]):
+    root: Annotated[
+        BattleNativeBackend | ProbeNativeBackend, Field(discriminator="kind")
+    ]
 
 
 class Generation(BaseModel):
@@ -1043,27 +1079,11 @@ class Generation(BaseModel):
     Optional (a minor change within v1, ADR-026 erratum E2 decisions 3 and 5, #1291): the frozen pair's own Battle move decisions are also LABELLED by the decision-time search after the game, from the stored Episode, into a separate label stream (labels.jsonl with its manifest label-set.json); nothing the search does is played or enters an Episode or the PPO stream. search_config_hash is the SHA-256 of the JCS bytes of the label search config (config/search/rerank-1-label.v1.json). An eligible decision (a Battle move request of the pair's own seat with two or more non-pending candidates) is selected when the first 8 bytes of SHA-256 over the JCS of {run_key, generation, game, player, request_seq, purpose: "search-label/1"}, read big-endian as n, satisfy n * 10^6 < label_share_ppm * 2^64. Labels start at start_generation. Comes with ppo.search_distill (both or neither) and needs warm_start, ppo.value_warmup (start_generation at least value_warmup.generations + 1), a team_dataset, and no opponent_sheet and no candidate feature set whose value reads candidate rows (probe-damage/1 and probe-damage-belief/1 are allowed). Absent keeps every byte and run_config_hash; a config that carries it is a new run from generation 0.
     """
     backends: Annotated[
-        list[BattleNativeBackend] | MISSING, Field(max_length=1, min_length=1)
+        list[NativeBackend] | MISSING, Field(max_length=2, min_length=1)
     ] = MISSING
     """
-    Optional (a minor change within v1; ADR-031 section 4, erratum E31.1): the native backends this run plays training games on. At most one battle-native entry. Absent means every game is played on the pinned Showdown engine. Reader rule: routing_format 2 with tier provisional needs experiment_arm.
+    Optional (a minor change within v1; ADR-031 section 4, erratum E31.1): the native backends this run plays training games on. At most one entry of each kind. Absent means every game is played on the pinned Showdown engine. Reader rules: the first entry is battle-native; a probe-native entry may follow it and needs the candidate_features encoder option; routing_format 2 with tier provisional needs experiment_arm.
     """
-
-
-class LearningRateSchedule(RootModel[ConstantSchedule | LinearSchedule]):
-    root: Annotated[ConstantSchedule | LinearSchedule, Field(discriminator="kind")]
-
-
-class EntropySchedule(RootModel[ConstantSchedule | EntropyLinearSchedule]):
-    root: Annotated[
-        ConstantSchedule | EntropyLinearSchedule, Field(discriminator="kind")
-    ]
-
-
-class AnchorSchedule(RootModel[ConstantSchedule | AnchorLinearSchedule]):
-    root: Annotated[
-        ConstantSchedule | AnchorLinearSchedule, Field(discriminator="kind")
-    ]
 
 
 class Threatened(BaseModel):

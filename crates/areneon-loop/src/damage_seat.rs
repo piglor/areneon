@@ -24,7 +24,7 @@ use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -443,19 +443,22 @@ impl SeatAdmission {
 // The services the seats share
 // ---------------------------------------------------------------------------------------------------------------------------
 
-/// A [`Transport`] that starts its line service on the first call.
+/// A [`Transport`] that starts its line service on the first call, and a new one on the first call after a failure: a process that
+/// hung, ended or answered nonsense is killed and its pipe is never read again. The call that failed stays failed.
 pub struct LazyLine {
     program: String,
     args: Vec<String>,
+    timeout: Duration,
     live: Option<LineTransport>,
 }
 
 impl LazyLine {
     #[must_use]
-    pub const fn new(program: String, args: Vec<String>) -> Self {
+    pub const fn new(program: String, args: Vec<String>, timeout: Duration) -> Self {
         Self {
             program,
             args,
+            timeout,
             live: None,
         }
     }
@@ -464,12 +467,20 @@ impl LazyLine {
 impl Transport for LazyLine {
     fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
         if self.live.is_none() {
-            self.live = Some(LineTransport::spawn(&self.program, &self.args)?);
+            self.live = Some(LineTransport::spawn(
+                &self.program,
+                &self.args,
+                self.timeout,
+            )?);
         }
-        match self.live.as_mut() {
+        let answer = match self.live.as_mut() {
             Some(live) => live.call(query),
             None => Err(TransportError("the service is not running".to_owned())),
+        };
+        if answer.is_err() {
+            self.live = None;
         }
+        answer
     }
 }
 
@@ -503,7 +514,9 @@ struct SharedMemo {
 /// a failed call is never remembered, nothing is approximated, and the memo is charged at most [`SHARED_MEMO_BUDGET`] bytes. The key omits the format and the pin on purpose: a `SharedTransport` is bound to one pinned service for its whole life, so every key is a query of that service.
 #[derive(Clone)]
 pub struct SharedTransport {
-    inner: Arc<Mutex<Box<dyn Transport + Send>>>,
+    inner: Arc<[Mutex<Box<dyn Transport + Send>>]>,
+    /// The transport a call waits for when all of them are busy, in turn.
+    turn: Arc<AtomicUsize>,
     memo: Arc<SharedMemo>,
     budget: usize,
 }
@@ -517,8 +530,20 @@ impl SharedTransport {
     /// A shared transport whose memo holds at most `budget` bytes.
     #[must_use]
     pub fn with_budget(transport: Box<dyn Transport + Send>, budget: usize) -> Self {
+        Self::pool(vec![transport], budget)
+    }
+
+    /// One memo in front of several transports to equal services: a call takes a free one, so as many calls run at once. Which one
+    /// answers changes nothing, as the answer is a function of the query. With none given, every call fails.
+    #[must_use]
+    pub fn over(transports: Vec<Box<dyn Transport + Send>>) -> Self {
+        Self::pool(transports, SHARED_MEMO_BUDGET)
+    }
+
+    fn pool(transports: Vec<Box<dyn Transport + Send>>, budget: usize) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(transport)),
+            inner: transports.into_iter().map(Mutex::new).collect(),
+            turn: Arc::new(AtomicUsize::new(0)),
             memo: Arc::new(SharedMemo::default()),
             budget,
         }
@@ -550,7 +575,18 @@ impl Transport for SharedTransport {
         }
         self.memo.misses.fetch_add(1, Ordering::Relaxed);
         let answer = {
-            let mut guard = self.inner.lock().map_err(|_| poisoned())?;
+            let free = self.inner.iter().find_map(|one| one.try_lock().ok());
+            let mut guard = match free {
+                Some(guard) => guard,
+                None => {
+                    let turn = self.turn.fetch_add(1, Ordering::Relaxed);
+                    let one = self
+                        .inner
+                        .get(turn % self.inner.len().max(1))
+                        .ok_or_else(|| TransportError("no service is configured".to_owned()))?;
+                    one.lock().map_err(|_| poisoned())?
+                }
+            };
             guard.call(query)?
         };
         // charge the entry before it is inserted, so concurrent inserts cannot overshoot the cap together; give the charge back when
@@ -1184,13 +1220,18 @@ mod tests {
 
     #[test]
     fn a_lazy_line_starts_its_service_on_the_first_call_and_reports_one_that_cannot_start() {
-        let mut lazy = LazyLine::new("/nonexistent/areneon-probe-service".to_owned(), Vec::new());
+        let mut lazy = LazyLine::new(
+            "/nonexistent/areneon-probe-service".to_owned(),
+            Vec::new(),
+            WAIT,
+        );
         let error = lazy.call(&serde_json::json!({})).unwrap_err();
         assert!(error.to_string().contains("could not start"), "{error}");
         let mut shared = SharedTransport::new(Box::new(lazy));
         assert!(shared.call(&serde_json::json!({})).is_err());
         // `cat` answers each line with itself
-        let mut echo = SharedTransport::new(Box::new(LazyLine::new("cat".to_owned(), Vec::new())));
+        let mut echo =
+            SharedTransport::new(Box::new(LazyLine::new("cat".to_owned(), Vec::new(), WAIT)));
         let query = serde_json::json!({"kind": "stats"});
         assert_eq!(echo.call(&query).unwrap(), query);
     }
@@ -1361,5 +1402,105 @@ mod tests {
         assert_eq!(check_plan(true, &seated), Ok(()));
         assert_eq!(check_plan(false, &plain), Ok(()));
         assert_eq!(check_plan(false, &[]), Ok(()));
+    }
+
+    const WAIT: Duration = Duration::from_mins(1);
+
+    /// A service whose first process runs `first` (with its input and output) and every later one answers each line with itself.
+    fn flawed(name: &str, first: &str, timeout: Duration) -> SharedTransport {
+        let mark = std::env::temp_dir().join(format!("areneon-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&mark);
+        let script = format!(r#"if [ -e "$0" ]; then rm "$0"; exec cat; fi; : > "$0"; {first}"#);
+        let args = vec!["-c".to_owned(), script, mark.to_string_lossy().into_owned()];
+        SharedTransport::new(Box::new(LazyLine::new("sh".to_owned(), args, timeout)))
+    }
+
+    #[test]
+    fn a_service_that_hangs_costs_the_query_that_waited_and_the_next_one_gets_a_new_process() {
+        let shared = flawed("hangs", "exec sleep 600", Duration::from_millis(500));
+        let started = std::time::Instant::now();
+        // another seat waits for the same process: it is served by the new one
+        let answers: Vec<_> = (0..2)
+            .map(|n| {
+                let mut mine = shared.clone();
+                std::thread::spawn(move || (n, mine.call(&serde_json::json!(n))))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert!(started.elapsed() < Duration::from_secs(60));
+        let failed: Vec<_> = answers
+            .iter()
+            .filter_map(|(_, a)| a.as_ref().err())
+            .collect();
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].0.contains("in time"), "{}", failed[0].0);
+        for (n, answer) in &answers {
+            assert!(answer.as_ref().map_or(true, |a| a == &serde_json::json!(n)));
+        }
+        // the failed query was not remembered
+        for n in 0..2 {
+            let mut mine = shared.clone();
+            assert_eq!(
+                mine.call(&serde_json::json!(n)).unwrap(),
+                serde_json::json!(n)
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_that_comes_late_is_never_another_querys() {
+        let late = r#"read x; sleep 1; echo "$x"; exec cat"#;
+        let mut shared = flawed("late", late, Duration::from_millis(300));
+        assert!(shared.call(&serde_json::json!("first")).is_err());
+        assert_eq!(shared.call(&serde_json::json!("second")).unwrap(), "second");
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(shared.call(&serde_json::json!("third")).unwrap(), "third");
+        assert_eq!(shared.call(&serde_json::json!("first")).unwrap(), "first");
+    }
+
+    /// A service that answers once another call is being answered too.
+    struct Together(Arc<std::sync::Barrier>);
+
+    impl Transport for Together {
+        fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
+            self.0.wait();
+            Ok(query.clone())
+        }
+    }
+
+    #[test]
+    fn several_services_behind_one_memo_answer_at_once_and_none_is_an_error() {
+        let both = Arc::new(std::sync::Barrier::new(2));
+        let shared = SharedTransport::over(
+            (0..2)
+                .map(|_| Box::new(Together(Arc::clone(&both))) as Box<dyn Transport + Send>)
+                .collect(),
+        );
+        // four different queries from two threads: with one service the first call would wait for ever
+        let threads: Vec<_> = (0..2)
+            .map(|n| {
+                let mut mine = shared.clone();
+                std::thread::spawn(move || {
+                    [n, n + 2].map(|q| mine.call(&serde_json::json!(q)).unwrap())
+                })
+            })
+            .collect();
+        for (n, thread) in threads.into_iter().enumerate() {
+            assert_eq!(
+                thread.join().unwrap(),
+                [n, n + 2].map(|q| serde_json::json!(q))
+            );
+        }
+        assert_eq!(shared.stats().misses, 4);
+        // the memo is one for all of them
+        assert!(shared.clone().call(&serde_json::json!(3)).is_ok());
+        assert_eq!(shared.stats().hits, 1);
+        let mut none = SharedTransport::over(Vec::new());
+        assert_eq!(
+            none.call(&serde_json::json!(1)).unwrap_err().0,
+            "no service is configured"
+        );
     }
 }

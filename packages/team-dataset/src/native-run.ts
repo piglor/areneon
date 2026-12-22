@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, battleBackendOf, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
@@ -23,6 +23,7 @@ import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
 import { sheetRouteData } from "./native-sheet-route.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
+import { checkFeaturesServed, probeBackendOf } from "./native-features-config.ts";
 import { type NativeBackend, nativeHost } from "./native-host.ts";
 import { DAMAGE_AWARE_POLICY_ID } from "./native-wave-request.ts";
 import { DEFAULT_ROUTED, threadBudget, type ThreadBudget } from "./native-wave-budget.ts";
@@ -274,8 +275,11 @@ const commandsOf = (config: TrainingRunConfig, command: (format: string) => Retu
 
 async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void, wave_host?: (budget: ThreadBudget) => WaveHost, audit_port?: () => DigestPort): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
-  const backend = (config.generation.backends ?? [])[0];
+  const backend = battleBackendOf(config);
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
+  // A run's record names the probe its config names, so a host that would not ask that probe plays nothing.
+  if (context.native_wave === undefined && probeBackendOf(config) !== undefined) throw new NativeRunError("the run config names a native probe, which only a native wave serves");
+  if (context.native_wave !== undefined && wave_host === undefined && config.model.encoder.options?.candidate_features !== undefined) checkFeaturesServed(engine, config, context.native_wave.workers === undefined ? undefined : commandList("ARENEON_WAVE_SERVICE_COMMAND", "inference service program"));
   const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number };
   const root = readRootOnce(state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).

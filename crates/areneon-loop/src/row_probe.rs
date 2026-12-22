@@ -131,7 +131,10 @@ impl RowProbe {
                 *self.counts.abstained.entry(entity).or_default() += 1;
                 Ok(None)
             }
-            Err(NativeFailure::Failure(ProbeFailure::Defect(why))) => Err(why),
+            // the layer's own words can hold a part of the query: they are not passed on
+            Err(NativeFailure::Failure(ProbeFailure::Defect(_))) => {
+                Err("the native probe answered in a form it does not have".to_owned())
+            }
             Err(NativeFailure::Failure(_)) => {
                 Err("the native probe refused a query it was given".to_owned())
             }
@@ -404,10 +407,9 @@ mod tests {
         let defect = Err(NativeFailure::Failure(ProbeFailure::Defect(
             "odd".to_owned(),
         )));
-        assert_eq!(
-            probe(defect, true, Vec::new()).answer(&asked).unwrap_err(),
-            "odd"
-        );
+        // in fixed words: the layer's own can hold a part of the query
+        let words = probe(defect, true, Vec::new()).answer(&asked).unwrap_err();
+        assert!(words.contains("a form it does not have"), "{words}");
         let refused = Err(NativeFailure::Failure(ProbeFailure::Unqueueable));
         assert!(probe(refused, true, Vec::new()).answer(&asked).is_err());
         assert!(

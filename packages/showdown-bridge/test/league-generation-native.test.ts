@@ -189,6 +189,22 @@ describe("the native play seam", () => {
   }, 300_000);
 });
 
+describe("the state counts of a native game's feature rows", () => {
+  it("are in the game's row, played or forfeited, and in no row of a game that has none", async () => {
+    const plan = planGeneration(config, 1, poolShape(pool));
+    const [counted, lost] = plan.map((e) => e.game) as [number, number];
+    const feature_state = { rows: 5, unpriced: { transformed: 2 } };
+    async function* play(entries: readonly GamePlan[]): AsyncGenerator<NativeGameRecord | import("../src/index.ts").NativeForfeit> {
+      for (const entry of entries) {
+        if (entry.game === lost) yield { plan_index: lost, loser: "p1", winner: "p2", cause: "crash", request_seq: 1, detail: "x", turns: 1, feature_state };
+        else for await (const record of nativePlay([entry])) yield entry.game === counted ? { ...record, feature_state } : record;
+      }
+    }
+    const played = await playEntries(opts("state-counts", { routed_policy_id: ROUTED, native: { route: () => new Set(plan.map((e) => e.game)), play, writers: 2 } }));
+    for (const { game, row } of played) expect((row as { feature_state?: unknown }).feature_state).toEqual(game === counted || game === lost ? feature_state : undefined);
+  }, 300_000);
+});
+
 describe("a native game the backend skipped for a reader capacity refusal", () => {
   /** The backend plays every routed game but the ones named, which it says it skipped. */
   const skipping = (skip: ReadonlySet<number>) =>

@@ -53,6 +53,10 @@ const context = (config: typeof withBackend, out: string) => { const pool = trai
 describe("the native generation runner", () => {
   it("refuses a config with no native backend and a missing module", async () => {
     await expect(nativeGenerationRunner(context(without as never, "x"))).rejects.toThrow(NativeRunError);
+    const battle = { kind: "battle-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: "a".repeat(64), routing_format: 2, tier: "full" };
+    const probe = { kind: "probe-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: "b".repeat(64) };
+    const named = { ...(without as object), generation: { ...(without as { generation: object }).generation, backends: [battle, probe] } };
+    await expect(nativeGenerationRunner(context(named as never, "x"))).rejects.toThrow("names a native probe, which only a native wave serves");
     vi.stubEnv("ARENEON_NINJASK_PYTHON", "");
     await expect(nativeGenerationRunner(context(withBackend, "x"))).rejects.toThrow("ARENEON_NINJASK_PYTHON");
   });

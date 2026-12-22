@@ -1617,6 +1617,8 @@ The native backend plays training generations only (ADR-031); evaluation, progre
   "admission_hash": "<admissionHash(ledger)>", "routing_format": 2, "tier": "full" } ] }
 ```
 
+A second entry may name the native mechanics probe and its ledger: `{ "kind": "probe-native", "backend_format": …, "backend_commit": …, "admission_hash": … }`, after the battle entry and only for a config with the `candidate_features` encoder option. The probe answers the queries its ledger admits; every other query goes to Showdown. Native play does not serve it yet, so a run that names one is refused at the start.
+
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
@@ -1886,6 +1888,7 @@ export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/package
 ```
 
    A run with `sheet_regimes` also needs `"--open-dex","<repo>/.tmp/ninjask/data/format/<open format>.json"` in the command. A run whose encoder reads `opponent_sheet` also needs `"--sheet-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-sheet-config.ts --config <config> --out <file>`. The workers refuse to start without it.
+   A run whose encoder reads `candidate_features` needs two things. Its config names the probe's ledger: a `probe-native` entry after the battle entry in `generation.backends`, with the admission hash of a ledger committed under `config/backends`. And its service command needs `"--features-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-features-config.ts --config <config> --ninjask-data <repo>/.tmp/ninjask/data --out <file>`. The run is refused before its first game when the file is missing or was written for another config or checkout. `--pinned-processes N` (default 1) sets how many Showdown probe processes each worker may start; it changes the speed, never a row. A game whose rows a worker cannot build is played on Showdown instead: the attempt starts again without it, and the generation's native summary lists it under `rerouted`, with the number of games by cause. More than one game in a hundred is treated as a defect and fails the attempt.
 
    The service keeps its start-up checks in `.tmp/rinv-cache` and a later service with the same code, weights, device and pool adopts them (about half the start-up time). `ARENEON_RINV_CACHE=<dir>` or `--rinv-cache <dir>` in the command picks another directory; `ARENEON_RINV_CACHE=` (empty) turns it off.
 

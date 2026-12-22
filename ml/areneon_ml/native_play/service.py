@@ -1046,6 +1046,16 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
             "native-sheet-config.ts; needed exactly when the encoder has the opponent_sheet option"
         ),
     )
+    parser.add_argument(
+        "--features-config",
+        help=(
+            "a JSON file naming what the workers build the damage feature rows with (the probe "
+            "ledger, the form table and the mechanics config with their SHA-256, the format "
+            "export and the two services); written by packages/team-dataset/scripts/"
+            "native-features-config.ts; needed exactly when the encoder has the "
+            "candidate_features option"
+        ),
+    )
     parser.add_argument("--rinv-cache", default=os.environ.get("ARENEON_RINV_CACHE"))
     parser.add_argument(
         "--control",
@@ -1056,13 +1066,16 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     return parser.parse_args(list(argv))
 
 
-def encoder_config_text(encoder: dict[str, Any], sheet_config: str | None) -> str:
-    """The encoder configuration file the workers read: the network's encoder, and under ``sheet``
-    the sheet belief of ``--sheet-config`` when there is one (a worker refuses the option without
-    it)."""
+def encoder_config_text(
+    encoder: dict[str, Any], sheet_config: str | None, features_config: str | None = None
+) -> str:
+    """The encoder configuration file the workers read: the network's encoder, under ``sheet`` the
+    sheet belief of ``--sheet-config`` and under ``features`` what ``--features-config`` names, each
+    when there is one (a worker refuses the encoder option without its member)."""
     config = dict(encoder)
-    if sheet_config is not None:
-        config["sheet"] = json.loads(Path(sheet_config).read_text(encoding="utf-8"))
+    for member, path in (("sheet", sheet_config), ("features", features_config)):
+        if path is not None:
+            config[member] = json.loads(Path(path).read_text(encoding="utf-8"))
     return json.dumps(config, sort_keys=True)
 
 
@@ -1153,7 +1166,9 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
         config = directory / ENCODER_CONFIG_FILE
         config.write_text(
             encoder_config_text(
-                service.networks["battle"].config.encoder.as_dict(), args.sheet_config
+                service.networks["battle"].config.encoder.as_dict(),
+                args.sheet_config,
+                args.features_config,
             ),
             encoding="utf-8",
         )

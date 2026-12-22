@@ -36,7 +36,7 @@ use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for};
 use crate::policy_id::Bucket;
 use crate::priors::{PriorsError, rescore_key};
-use crate::record::{ChoiceRecord, DecisionRecord, Forfeit, NativeGameRecord};
+use crate::record::{ChoiceRecord, DecisionRecord, Forfeit, NativeGameRecord, StateRows};
 use crate::sampler::{Player, SamplerError, Sampling, sample_u, select};
 use crate::seat_log::{self, SeatLogError};
 
@@ -68,6 +68,23 @@ pub struct Config {
     pub buckets: Vec<Bucket>,
     pub record: RecordMode,
     pub observer: Arc<dyn Observer>,
+}
+
+/// Why a wave plays a game no further. The game has no record; every other game goes on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SkipCause {
+    /// The reader refuses a line of the game for capacity ([`EncodeError::ReaderCapacity`]).
+    ReaderCapacity,
+    /// The feature rows of a request could not be built ([`EncodeError::FeatureRows`], which gives the rule): the game is the
+    /// caller's to play on Showdown.
+    FeatureRows(String),
+}
+
+/// A game a wave skipped.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Skip {
+    pub plan_index: u32,
+    pub cause: SkipCause,
 }
 
 /// An attempt fails as a whole: nothing is committed, the driver plays it again on the Showdown path.
@@ -110,7 +127,7 @@ pub enum AttemptError {
     Forfeited(Forfeit),
     /// The played-priors file could not be written: the re-score would find none (fail closed).
     Priors(PriorsError),
-    /// More games were skipped for a reader capacity refusal than the attempt's cap allows (fail closed: a defect that
+    /// More games were skipped ([`SkipCause`]) than the attempt's cap allows (fail closed: a defect that
     /// refuses many games is not a rare game).
     SkipCap {
         skipped: usize,
@@ -118,7 +135,7 @@ pub enum AttemptError {
     },
 }
 
-/// The most games an attempt of `planned` games may skip for a reader capacity refusal: one in a hundred, rounded up,
+/// The most games an attempt of `planned` games may skip, whatever the cause: one in a hundred, rounded up,
 /// and at least one. A reader that refuses more than that has a defect, not an unusual game, and the attempt fails.
 #[must_use]
 pub const fn skip_cap(planned: usize) -> usize {
@@ -147,10 +164,9 @@ impl fmt::Display for AttemptError {
                 write!(f, "a seat forfeits: no candidate features: {}", lost.code)
             }
             Self::Priors(e) => e.fmt(f),
-            Self::SkipCap { skipped, cap } => write!(
-                f,
-                "{skipped} games were skipped for a reader capacity refusal, over the cap of {cap}"
-            ),
+            Self::SkipCap { skipped, cap } => {
+                write!(f, "{skipped} games were skipped, over the cap of {cap}")
+            }
         }
     }
 }
@@ -443,6 +459,7 @@ fn encode_seat(
                 request_seq: request.request_seq,
                 code,
                 turns: reader.turn(),
+                feature_state: None,
             }));
         }
         found => found?,
@@ -488,6 +505,19 @@ struct RowMeta {
     row: Option<RowRef>,
 }
 
+/// The state counts of the feature rows a game's policy seats were given; `None` without a feature set that counts them.
+fn state_rows(cfg: &Config, game: &Game) -> Option<StateRows> {
+    let encoder = cfg.observer.rows()?;
+    let mut total = None;
+    for seat in game.seats.iter().flatten() {
+        seat.add_state_rows(encoder, &mut total);
+    }
+    total
+}
+
+/// A slot whose game stops, with the cause of the skip; without one when a seat forfeited it.
+type Refused = (Slot, Option<SkipCause>);
+
 /// One half-wave: its engine, its games and the policy rows waiting for answers.
 pub struct Half<E: Engine> {
     engine: E,
@@ -497,10 +527,10 @@ pub struct Half<E: Engine> {
     /// The pinned rows of the half-wave, allocated once (step L3c); `None` when the observer encodes none.
     arena: Option<RowArena>,
     finished: Vec<NativeGameRecord>,
-    /// Whether a game the reader refuses for capacity is skipped (see [`Half::allow_reader_skips`]).
+    /// Whether a game that cannot be played on is skipped (see [`Half::allow_skips`]).
     skips: bool,
-    /// The plan indices of the games skipped, in the order they were.
-    skipped: Vec<u32>,
+    /// The games skipped, in the order they were.
+    skipped: Vec<Skip>,
     /// The games a seat forfeited to a refusal of the feature builder.
     forfeits: Vec<Forfeit>,
     stats: Stats,
@@ -535,16 +565,16 @@ impl<E: Engine> Half<E> {
         }
     }
 
-    /// From now on a game whose reader refuses a line for capacity ([`EncodeError::ReaderCapacity`]) is dropped from its
-    /// slot, with no record and no rows, and its plan index is kept ([`Half::take_skipped`]); the slot is free for the next
-    /// game. Any other refusal still fails the attempt. Off by default, so a half fails closed on every refusal; the
+    /// From now on a game whose reader refuses a line for capacity, or whose feature rows cannot be built ([`SkipCause`]), is
+    /// dropped from its slot, with no record and no rows, and is kept as skipped ([`Half::take_skipped`]); the slot is free for
+    /// the next game. Any other refusal still fails the attempt. Off by default, so a half fails closed on every refusal; the
     /// caller holds the number of skips to a cap ([`skip_cap`]).
-    pub const fn allow_reader_skips(&mut self) {
+    pub const fn allow_skips(&mut self) {
         self.skips = true;
     }
 
-    /// The plan indices of the games skipped since the last call, emptying the list.
-    pub fn take_skipped(&mut self) -> Vec<u32> {
+    /// The games skipped since the last call, emptying the list.
+    pub fn take_skipped(&mut self) -> Vec<Skip> {
         std::mem::take(&mut self.skipped)
     }
 
@@ -887,7 +917,7 @@ impl<E: Engine> Half<E> {
     /// rows one after the other in slot order, whatever the number of workers; the first error in that order is
     /// the attempt's (an arena too small for the rows is found before any row is encoded).
     ///
-    /// A game whose reader refuses a line for capacity is dropped (when the half skips such games), and so is a game a seat
+    /// A game of a [`SkipCause`] is dropped (when the half skips such games), and so is a game a seat
     /// forfeits ([`Half::take_forfeits`]); the rows are built again without it, so the places and offsets are those of a wave that never held the game.
     fn build_rows(&mut self) -> Result<(), AttemptError> {
         loop {
@@ -895,22 +925,20 @@ impl<E: Engine> Half<E> {
             if refused.is_empty() {
                 return Ok(());
             }
-            for slot in refused {
-                if let Some(game) = self.games[slot].take()
-                    && !self
-                        .forfeits
-                        .iter()
-                        .any(|f| f.plan_index == game.entry.index)
-                {
-                    self.skipped.push(game.entry.index);
+            for (slot, cause) in refused {
+                if let (Some(game), Some(cause)) = (self.games[slot].take(), cause) {
+                    self.skipped.push(Skip {
+                        plan_index: game.entry.index,
+                        cause,
+                    });
                 }
             }
         }
     }
 
-    /// One pass of [`Half::build_rows`]: the slots of the games the reader refused for capacity or a seat forfeited, none when
+    /// One pass of [`Half::build_rows`]: the slots of the games to skip, with the cause, and of those a seat forfeited, without one; none when
     /// every row is built.
-    fn build_rows_once(&mut self) -> Result<Vec<Slot>, AttemptError> {
+    fn build_rows_once(&mut self) -> Result<Vec<Refused>, AttemptError> {
         self.rows.clear();
         let cfg = self.cfg.clone();
         let encoder = cfg.observer.rows();
@@ -1005,7 +1033,7 @@ impl<E: Engine> Half<E> {
         &mut self,
         slots: Vec<Slot>,
         done: Vec<Result<Vec<RowRef>, AttemptError>>,
-    ) -> Result<Vec<Slot>, AttemptError> {
+    ) -> Result<Vec<Refused>, AttemptError> {
         let mut places = self.rows.iter_mut();
         let mut refused = Vec::new();
         for (slot, game) in slots.into_iter().zip(done) {
@@ -1016,15 +1044,19 @@ impl<E: Engine> Half<E> {
                     }
                 }
                 Err(AttemptError::Rows(EncodeError::ReaderCapacity(_))) if self.skips => {
-                    refused.push(slot);
+                    refused.push((slot, Some(SkipCause::ReaderCapacity)));
+                }
+                Err(AttemptError::Rows(EncodeError::FeatureRows(why))) if self.skips => {
+                    refused.push((slot, Some(SkipCause::FeatureRows(why))));
                 }
                 Err(AttemptError::Forfeited(lost)) => {
                     let game = self.games[slot].as_ref().expect("a game per job");
                     self.forfeits.push(Forfeit {
                         plan_index: game.entry.index,
+                        feature_state: state_rows(&self.cfg, game),
                         ..lost
                     });
-                    refused.push(slot);
+                    refused.push((slot, None));
                 }
                 Err(error) => return Err(error),
             }
@@ -1198,6 +1230,7 @@ impl<E: Engine> Half<E> {
                 RecordMode::Null => ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]),
             };
             let entry = &game.entry;
+            let feature_state = state_rows(&self.cfg, &game);
             self.finished.push(NativeGameRecord {
                 plan_index: entry.index,
                 seed: entry.seed.clone(),
@@ -1211,6 +1244,7 @@ impl<E: Engine> Half<E> {
                 decisions: game.decisions,
                 winner: outcome.winner,
                 turns: outcome.turns,
+                feature_state,
             });
             self.stats.games_finished += 1;
         }
