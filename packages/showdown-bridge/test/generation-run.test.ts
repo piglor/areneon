@@ -21,11 +21,12 @@ vi.mock("../src/policy-worker.ts", async (original) => ({
     peakRssBytes = (): number => 1234;
   },
 }));
-const hooks = { fail: false };
+const hooks: { fail: boolean; sheet?: { setup: unknown; statement: unknown } } = { fail: false };
 vi.mock("../src/league-generation.ts", async (original) => {
   const real = await original<typeof import("../src/league-generation.ts")>();
   return {
     ...real,
+    sheetSetup: (...given: Parameters<typeof real.sheetSetup>) => hooks.sheet ?? real.sheetSetup(...given),
     playGeneration: () => (hooks.fail ? Promise.reject(new Error("the generation failed")) : Promise.resolve({ training_set_hash: "t".repeat(64), set: { examples: 7 } })),
     writeGeneration: () => undefined,
   };
@@ -90,6 +91,29 @@ describe("the run scope and one generation's play", () => {
     expect(seen).toHaveLength(1);
     expect(seen[0]?.peers).toHaveLength(2);
     expect(seen[0]?.peers).not.toContain(seen[0]?.client);
+  });
+
+  it("hands a native generation the opponent sheet its pair reads, and reports the counts the runner gives back", async () => {
+    const setup = { port: "the run's belief" };
+    hooks.sheet = { setup, statement: { feature_set: "opponent-sheet/1", feature_set_hash: "f".repeat(64) } };
+    made.length = 0;
+    try {
+      const seen: unknown[] = [];
+      const runner = async (context: { out: string; sheet?: unknown; on_sheet_counts?: (game: number, counts: unknown[]) => void }) => {
+        seen.push(context.sheet);
+        context.on_sheet_counts?.(0, [{ requests: 5, refused: 1, refusals: [{ code: "reader_flagged", count: 1 }] }]);
+        mkdirSync(context.out, { recursive: true });
+        return { training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } };
+      };
+      const ran = await observed((print) => runGenerationCli(nativeFlags(join(dir, "ps"), "ps"), print, counted().poolSource, "play.ts", undefined, undefined, undefined, runner as never));
+      expect(ran.code).toBe(0);
+      expect(seen).toEqual([setup]);
+      // the workers of the routed games and the batch-1 re-score state the same source
+      expect(made).toEqual([expect.objectContaining({ sheet: hooks.sheet.statement })]);
+      expect(ran.stderr).toContain("reader_flagged");
+    } finally {
+      delete hooks.sheet;
+    }
   });
 
   it("refuses more than six policy workers for a native generation", async () => {
