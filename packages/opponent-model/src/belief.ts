@@ -19,7 +19,7 @@ import { type SlotEvidence, slotEvidence, trapEvidence } from "./evidence.ts";
 import { type Dist, type Floor, OTHER_SPREAD, abilityDist, itemDist, only, parseSpreadKey, spreadDist, uniformDist, weightOf } from "./fields.ts";
 import { moveModel } from "./moves.ts";
 import { Recent } from "./recent.ts";
-import { type MakeRatio, type SlotJoint, type SlotPlan, fieldMarginal, slotPlan, solveJoint, unreduced } from "./slot-plan.ts";
+import { type MakeRatio, type SlotJoint, type SlotPlan, cellsOf, fieldMarginal, slotPlan, solveJoint, unreduced } from "./slot-plan.ts";
 import { type TrapSlot, trapExclusions } from "./trapping.ts";
 import { type Ratio, ONE, ZERO, add, div, greater, isZero, lcm, mul, ratio } from "./ratio.ts";
 import { BELIEF_FORMAT, type SlotSheet, type BeliefInput, type BeliefVocabulary, type DisguiseAssignment, type FormeBelief, type Marginal, type OpponentBelief, type SlotBelief, type SlotMarginal } from "./types.ts";
@@ -82,10 +82,10 @@ interface WorkInput {
 }
 
 /** A slot's work with its plan and notes, or the refusal it led to (its slot is the asker's). */
-type Kept = { readonly work: readonly FormeWork[]; readonly plan: SlotPlan; readonly notes: readonly string[] } | { readonly refused: Pick<BeliefError, "code" | "message" | "detail"> };
+type Kept = { readonly work: readonly Omit<FormeWork, "weight" | "items">[]; readonly plan: SlotPlan; readonly notes: readonly string[] } | { readonly refused: Pick<BeliefError, "code" | "message" | "detail"> };
 
 /** At most this many slots' works are kept by one solver. */
-export const KEPT_LIMIT = 4096;
+export const KEPT_LIMIT = 1024;
 
 /** The floor of a prior list whose mass is `denominator`, undefined without one. */
 const floorOf = (ctx: Context, denominator: number): Floor | undefined => (ctx.floor === 0 ? undefined : { denominator, ppm: ctx.floor });
@@ -420,7 +420,7 @@ function solve(ctx: Context, chosen: readonly Chosen[], memo: Map<string, Kept>,
       moves,
       spreads,
       mode: { forme: mode(formes.map((f) => ({ id: f.id, p: f.p }))), ability: mode(abilities), item: mode(items) },
-      cells: plan.cells,
+      cells: cellsOf(plan),
       ...sheetOf((chosen[i] as Chosen).sheet),
       constraints: [`species:${species.id}`, ...(ev.shown === null ? [] : [`forme:${ev.shown}`]), ...(ev.level === null ? [] : [`level:${ev.level}`]), ...(ev.gender === null ? [] : [`gender:${ev.gender}`]), ...(ev.mega ? [`mega:${ev.megaStone ?? "unknown"}`] : []), ...(isSettled ? ["settled"] : []), ...(extra[i] as readonly string[]), ...(chosen[i] as Chosen).trapNotes, ...notes],
     };
@@ -437,7 +437,7 @@ function workOf(ctx: Context, chosen: readonly Chosen[], memo: Map<string, Kept>
     const notes: string[] = [];
     try {
       const work = slotWork(ctx, input, i, notes, damage, speed);
-      return { work, plan: slotPlan(work), notes };
+      return { work: work.map(({ id, mega, abilities, spreads, moves }) => ({ id, mega, abilities, spreads, moves })), plan: slotPlan(work), notes };
     } catch (e) {
       if (!(e instanceof BeliefError)) throw e;
       return { refused: { code: e.code, message: e.message, detail: e.detail } };

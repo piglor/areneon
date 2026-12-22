@@ -32,8 +32,9 @@ type Weights = readonly bigint[];
 
 /** One field (abilities, spreads or moves) of a slot over its formes. */
 interface FieldPlan {
-  /** The options, sorted by id, each with its class. */
-  readonly options: readonly { readonly id: string; readonly at: number }[];
+  /** The options, sorted by id, and the class of each. */
+  readonly ids: readonly string[];
+  readonly at: Uint16Array;
   readonly classes: readonly Weights[];
   /** The denominator of every weight. */
   readonly scale: bigint;
@@ -42,12 +43,13 @@ interface FieldPlan {
 }
 
 export interface SlotPlan {
-  /** The (forme, item) cells with their integer weights, and the scale that made them integers. */
-  readonly cells: readonly Cell[];
+  /** The formes' ids, in the order of the work. */
+  readonly formes: readonly string[];
+  /** The scale that made the (forme, item) weights integers. */
   readonly scale: bigint;
   /** The items with a positive weight ("no item" first, then by id) and the class of each; class 0 is of the items it cannot hold. */
   readonly items: readonly (string | null)[];
-  readonly classOf: ReadonlyMap<string | null, number>;
+  readonly at: Uint16Array;
   readonly classes: readonly { readonly total: bigint; readonly formes: Weights }[];
   readonly abilities: FieldPlan;
   readonly spreads: FieldPlan;
@@ -58,15 +60,15 @@ export interface SlotPlan {
 const compare = (a: string | null, b: string | null): number => (a === null || (b !== null && a < b) ? -1 : 1);
 
 /** Numbers equal lists of integers by first appearance. */
-function classifier(): { of(weights: Weights): number; readonly classes: Weights[] } {
+function classifier<T extends bigint | number>(): { of(key: readonly T[]): number; readonly classes: (readonly T[])[] } {
   const seen = new Map<string, number>();
-  const classes: Weights[] = [];
+  const classes: (readonly T[])[] = [];
   return {
     classes,
-    of(weights) {
-      const key = weights.join();
+    of(list) {
+      const key = list.join();
       let at = seen.get(key);
-      if (at === undefined) seen.set(key, (at = classes.push(weights) - 1));
+      if (at === undefined) seen.set(key, (at = classes.push(list) - 1));
       return at;
     },
   };
@@ -83,14 +85,14 @@ function fieldPlan(lists: readonly (readonly Marginal<string>[])[]): FieldPlan {
   });
   const ids = [...rows.keys()].sort(compare);
   const { scale, weights } = integerise(ids.flatMap((id) => rows.get(id) as Ratio[]));
-  const { of, classes } = classifier();
+  const { of, classes } = classifier<bigint>();
   const shares: Ratio[][] = [];
-  const options = ids.map((id, n) => {
-    const at = of(weights.slice(n * lists.length, (n + 1) * lists.length));
-    shares[at] ??= rows.get(id) as Ratio[];
-    return { id, at };
+  const at = Uint16Array.from(ids, (id, n) => {
+    const found = of(weights.slice(n * lists.length, (n + 1) * lists.length));
+    shares[found] ??= rows.get(id) as Ratio[];
+    return found;
   });
-  return { options, classes, scale, shares };
+  return { ids, at, classes, scale, shares };
 }
 
 const sharesOf = (dist: Dist<string>): Marginal<string>[] => dist.options.map((o) => ({ id: o.id, p: ratio(o.weight, dist.total) }));
@@ -99,28 +101,36 @@ const sharesOf = (dist: Dist<string>): Marginal<string>[] => dist.options.map((o
 export function slotPlan(work: readonly PlannedForme[]): SlotPlan {
   const raw = work.flatMap((w, forme) => [...w.items].map(([item, p]) => ({ forme, item, p: mul(w.weight, p) }))).filter((c) => !isZero(c.p));
   const { scale, weights } = integerise(raw.map((c) => c.p));
-  const cells = raw.map((c, k): Cell => ({ forme: (work[c.forme] as PlannedForme).id, item: c.item, weight: weights[k] as bigint }));
   const parts = new Map<string | null, bigint[]>();
   raw.forEach((c, k) => {
     let part = parts.get(c.item);
     if (part === undefined) parts.set(c.item, (part = work.map(() => 0n)));
     part[c.forme] = weights[k] as bigint;
   });
-  const { of, classes } = classifier();
+  const { of, classes } = classifier<bigint>();
   of(work.map(() => 0n));
   const items = [...parts.keys()].sort(compare);
-  const classOf = new Map(items.map((item) => [item, of(parts.get(item) as bigint[])]));
+  const at = Uint16Array.from(items, (item) => of(parts.get(item) as bigint[]));
   return {
-    cells,
+    formes: work.map((w) => w.id),
     scale,
     items,
-    classOf,
+    at,
     classes: classes.map((formes) => ({ total: formes.reduce((a, b) => a + b, 0n), formes })),
     abilities: fieldPlan(work.map((w) => sharesOf(w.abilities))),
     spreads: fieldPlan(work.map((w) => sharesOf(w.spreads))),
     moves: fieldPlan(work.map((w) => w.moves.inclusion)),
   };
 }
+
+/** The slot's (forme, item) cells with their integer weights, forme by forme. */
+export const cellsOf = (plan: SlotPlan): Cell[] =>
+  plan.formes.flatMap((forme, k) =>
+    plan.items.flatMap((item, n) => {
+      const weight = (plan.classes[plan.at[n] as number] as SlotPlan["classes"][number]).formes[k] as bigint;
+      return weight === 0n ? [] : [{ forme, item, weight }];
+    }),
+  );
 
 /** What the Item Clause joint of all slots says of one slot. */
 export interface SlotJoint {
@@ -132,19 +142,28 @@ export interface SlotJoint {
 /** The joint of the slots under the Item Clause (`enforce`) or without it, or null when no world has weight. */
 export function solveJoint(plans: readonly SlotPlan[], enforce: boolean, make: MakeRatio): { normaliser: bigint; slots: SlotJoint[] } | null {
   // The items every slot weighs alike are one column.
-  const { of, classes: keys } = classifier();
-  const columnOf = new Map<string, number>();
+  const { of, classes: keys } = classifier<number>();
+  const held = new Map<string | null, number[]>([[null, plans.map(() => 0)]]);
+  plans.forEach((plan, i) => {
+    plan.items.forEach((item, n) => {
+      let row = held.get(item);
+      if (row === undefined) held.set(item, (row = plans.map(() => 0)));
+      row[i] = plan.at[n] as number;
+    });
+  });
+  const bareAt = held.get(null) as number[];
+  held.delete(null);
+  const columnOf = new Map<string | null, number>();
   const counts: number[] = [];
-  for (const item of new Set(plans.flatMap((plan) => plan.items))) {
-    if (item === null) continue;
-    const column = of(plans.map((plan) => BigInt(plan.classOf.get(item) ?? 0)));
+  for (const [item, row] of held) {
+    const column = of(row);
     counts[column] = (counts[column] ?? 0) + 1;
     columnOf.set(item, column);
   }
   type ItemClass = SlotPlan["classes"][number];
   // Per column, and for "no item": each slot's class.
-  const columns = keys.map((classes) => plans.map((plan, i) => plan.classes[Number(classes[i])] as ItemClass));
-  const none = plans.map((plan) => plan.classes[plan.classOf.get(null) ?? 0] as ItemClass);
+  const columns = keys.map((classes) => plans.map((plan, i) => plan.classes[classes[i] as number] as ItemClass));
+  const none = plans.map((plan, i) => plan.classes[bareAt[i] as number] as ItemClass);
   const solved = solveColumns(columns.map((column, g) => ({ weights: column.map((c) => c.total), count: counts[g] as number })), none.map((c) => c.total), enforce);
   const { normaliser } = solved;
   if (normaliser === 0n) return null;
@@ -170,5 +189,5 @@ export function fieldMarginal(field: FieldPlan, formes: readonly bigint[], norma
   const sure = formes.indexOf(normaliser);
   const den = normaliser * field.scale;
   const found = field.classes.map((weights, at) => (sure >= 0 ? ((field.shares[at] as readonly Ratio[])[sure] as Ratio) : make(weights.reduce((sum, w, k) => sum + w * (formes[k] as bigint), 0n), den)));
-  return field.options.map(({ id, at }) => ({ id, p: found[at] as Ratio })).filter((m) => !isZero(m.p));
+  return field.ids.map((id, n) => ({ id, p: found[field.at[n] as number] as Ratio })).filter((m) => !isZero(m.p));
 }
