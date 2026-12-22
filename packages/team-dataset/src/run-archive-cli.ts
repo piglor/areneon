@@ -8,7 +8,7 @@
 //       the machine: the credential can list this run's results and may not delete
 //   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only] [--to-generation N]
 //       the owner, or a new machine: rebuild the whole run in a fresh directory, verify it and leave a receipt; with
-//       --read-only only to look at it; with --to-generation to go back to an older generation
+//       --read-only only to look at it (the watchdog refuses to start it); with --to-generation to go back to an older generation
 //
 // `push` makes the same check first; `pull` needs a credential that may only read. The credentials come from this command's
 // environment only (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL,
@@ -23,10 +23,11 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
-import type { TrainingRunConfig } from "@areneon/showdown-bridge";
+import { ARCHIVED_RUN_CONFIG, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
 import { pullRun } from "./run-archive-pull.ts";
-import { pushCommitted } from "./run-archive-push.ts";
+import { lockPush, pushCommitted } from "./run-archive-push.ts";
+import { checkFile } from "./run-archive-scan.ts";
 import { WatchLog } from "./run-archive-watch.ts";
 
 export interface RunArchiveDeps {
@@ -137,6 +138,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
     }
     const { dir, until } = options(rest);
     const run = await openRun(dir);
+    checkFile(join(dir, ARCHIVED_RUN_CONFIG)); // the run key is in every object's name, and goes there first
     const store = deps.openStore(settings, runArchiveLayout(run.runKey));
     // The listing proves the credential works, so a refused delete is about the delete.
     const generations = (await store.list(indexesPrefix(run.runKey))).length;
@@ -145,8 +147,13 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       deps.out(JSON.stringify({ run_key: run.runKey, generations, delete_denied: true }));
       return 0;
     }
-    const confirmed = until === null ? await pushOnce(store, run, say) : await follow(store, run, until, deps);
-    deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
+    const unlock = lockPush(dir);
+    try {
+      const confirmed = until === null ? await pushOnce(store, run, say) : await follow(store, run, until, deps);
+      deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
+    } finally {
+      unlock();
+    }
     return 0;
   } catch (error) {
     report(error, deps);

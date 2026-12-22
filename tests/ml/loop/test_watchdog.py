@@ -420,7 +420,8 @@ def test_what_the_run_leaves_behind_is_ended_with_it(host: Path) -> None:
     assert "the run's output goes to" in (host / "run.watch/watchdog.log").read_text()
 
 
-@pytest.mark.parametrize("text", ["{", "[]", '{"limits_hash": null}'])
+# The last is what a pull with --read-only leaves.
+@pytest.mark.parametrize("text", ["{", "[]", '{"limits_hash": null}', '{"read_only":true}'])
 def test_a_state_of_the_watchdog_that_cannot_be_read_is_refused(
     host: Path, capsys: pytest.CaptureFixture[str], text: str
 ) -> None:
