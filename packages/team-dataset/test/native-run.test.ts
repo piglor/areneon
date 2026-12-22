@@ -348,6 +348,18 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     await expect(nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost() })(both)).rejects.toThrow(/native probe router/);
   });
 
+  it("plays a run that names a native probe or reads damage rows only where a service of Rust workers was given its features file", async () => {
+    stub();
+    const probe = { kind: "probe-native", backend_format: 1, backend_commit: "0".repeat(40), admission_hash: "0".repeat(64) };
+    const encoder = { ...withBackend.model.encoder, options: { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: "0".repeat(64) } } };
+    const rows = { ...withBackend, generation: { ...withBackend.generation, backends: [...(withBackend.generation.backends ?? []), probe] }, model: { ...withBackend.model, encoder } } as never;
+    const play = (native_wave?: { workers?: number }) => nativeRunnerWith({ audit: auditPort() })({ ...wave(rows, "x", native_wave), ...(native_wave === undefined ? { native_wave: undefined } : {}) } as never);
+    await expect(play()).rejects.toThrow("which only a native wave serves");
+    await expect(play({})).rejects.toThrow("only a native wave of Rust workers");
+    vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify(["serve"]));
+    await expect(play({ workers: 2 })).rejects.toThrow("its service command needs --features-config");
+  });
+
   it("names the host command it needs, and refuses one that is not a JSON list of strings", async () => {
     stub();
     vi.stubEnv("ARENEON_AUDIT_COMMAND", JSON.stringify(["audit-digest"]));
