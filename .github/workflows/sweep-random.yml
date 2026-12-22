@@ -177,9 +177,11 @@ jobs:
           if-no-files-found: error
       - name: no difference, and every shard ran
         shell: bash
+        env:
+          BATTLES: ${{ inputs.battles || '100' }}
         run: |
           set -euo pipefail
           test "$(ls "$RUNNER_TEMP"/parts/status-*.txt | wc -l)" -eq 30
           ! grep -qv '^0$' out/status.txt
           # every difference must be one of the explained classes, each with its reason in the file: an unlisted one fails the run
-          python3 scripts/sweep_explained.py out/differences.txt | tee -a out/summary.txt
+          python3 scripts/sweep_explained.py --battles "$((30 * ${BATTLES}))" out/differences.txt | tee -a out/summary.txt

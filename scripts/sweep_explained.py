@@ -3,9 +3,11 @@
 Every line of the differences file must match the pattern of one class of
 ``config/sweep/explained-classes.json`` (each class carries the reason it is explained). A line
 that matches none is unexplained and fails the run (exit status 1); the counts per class and the
-unexplained lines are printed.
+unexplained lines are printed. A class also has a ceiling per 1,000 battles (set from a sweep,
+with room): a class that occurs more often fails the run, so a new bug of an explained shape
+cannot hide behind its class.
 
-    uv run python scripts/sweep_explained.py DIFFERENCES.txt [CLASSES.json]
+    uv run python scripts/sweep_explained.py --battles N DIFFERENCES.txt [CLASSES.json]
 """
 
 from __future__ import annotations
@@ -25,13 +27,32 @@ DEFAULT_CLASSES = (
 
 def load_classes(path: Path) -> list[tuple[str, re.Pattern[str]]]:
     """The (id, compiled pattern) of every class; a class without a reason is refused."""
+    return [(name, pattern) for name, pattern, _ in load_entries(path)]
+
+
+def load_entries(path: Path) -> list[tuple[str, re.Pattern[str], int]]:
+    """The (id, pattern, ceiling per 1,000 battles) of every class (a reason and a ceiling each)."""
     document: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    classes: list[tuple[str, re.Pattern[str]]] = []
+    entries: list[tuple[str, re.Pattern[str], int]] = []
     for entry in document["classes"]:
         if not str(entry.get("reason", "")).strip():
             raise ValueError(f"class {entry.get('id')!r} has no reason")
-        classes.append((str(entry["id"]), re.compile(str(entry["pattern"]))))
-    return classes
+        ceiling = entry.get("max_per_1000_battles")
+        if not isinstance(ceiling, int) or isinstance(ceiling, bool) or ceiling < 0:
+            raise ValueError(f"class {entry.get('id')!r} has no ceiling")
+        entries.append((str(entry["id"]), re.compile(str(entry["pattern"])), ceiling))
+    return entries
+
+
+def over_ceiling(
+    counts: Counter[str], entries: list[tuple[str, re.Pattern[str], int]], battles: int
+) -> list[str]:
+    """The classes that occur more often over ``battles`` battles than their ceiling allows."""
+    return [
+        f"{name}: {counts[name]} (ceiling {ceiling} per 1,000 = {ceiling * battles / 1000:g})"
+        for name, _, ceiling in entries
+        if counts[name] > ceiling * battles / 1000
+    ]
 
 
 def classify(
@@ -54,17 +75,23 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0] if __doc__ else None)
     parser.add_argument("differences", type=Path)
     parser.add_argument("classes", type=Path, nargs="?", default=DEFAULT_CLASSES)
+    parser.add_argument("--battles", type=int, required=True, help="battles the sweep played")
     args = parser.parse_args(argv)
     lines = [
         line for line in args.differences.read_text(encoding="utf-8").splitlines() if line.strip()
     ]
-    counts, unexplained = classify(lines, load_classes(args.classes))
-    for name, count in sorted(counts.items()):
-        print(f"explained {name}: {count}")
+    entries = load_entries(args.classes)
+    counts, unexplained = classify(lines, [(name, pattern) for name, pattern, _ in entries])
+    for name, _, ceiling in entries:
+        rate = 1000 * counts[name] / args.battles
+        print(f"explained {name}: {counts[name]} ({rate:.2f} per 1,000 battles, ceiling {ceiling})")
     print(f"unexplained: {len(unexplained)}")
     for line in unexplained[:50]:
         print(line[:400])
-    return 1 if unexplained else 0
+    exceeded = over_ceiling(counts, entries, args.battles)
+    for line in exceeded:
+        print(f"over its ceiling: {line}")
+    return 1 if unexplained or exceeded else 0
 
 
 if __name__ == "__main__":

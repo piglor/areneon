@@ -33,6 +33,20 @@ def test_a_class_without_a_reason_is_refused(tmp_path: Path) -> None:
     path.write_text(json.dumps({"classes": [{"id": "x", "pattern": "x", "reason": " "}]}))
     with pytest.raises(ValueError, match="no reason"):
         sx.load_classes(path)
+    path.write_text(json.dumps({"classes": [{"id": "x", "pattern": "x", "reason": "r"}]}))
+    with pytest.raises(ValueError, match="no ceiling"):
+        sx.load_classes(path)
+
+
+def test_a_class_over_its_ceiling_fails_even_when_every_line_is_explained(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    many = tmp_path / "many.txt"
+    many.write_text((EXPLAINED + "\n") * 7)
+    # 7 lines over 3,000 battles against a ceiling of 2 per 1,000 (6)
+    assert sx.main(["--battles", "3000", str(many)]) == 1
+    assert "over its ceiling: endure-at-one-hp" in capsys.readouterr().out
+    assert sx.main(["--battles", "4000", str(many)]) == 0
 
 
 def test_main_fails_on_an_unexplained_line_and_passes_on_an_explained_one(
@@ -40,11 +54,11 @@ def test_main_fails_on_an_unexplained_line_and_passes_on_an_explained_one(
 ) -> None:
     good = tmp_path / "good.txt"
     good.write_text(EXPLAINED + "\n\n")
-    assert sx.main([str(good)]) == 0
+    assert sx.main(["--battles", "3000", str(good)]) == 0
     assert "explained endure-at-one-hp: 1" in capsys.readouterr().out
     bad = tmp_path / "bad.txt"
     bad.write_text(EXPLAINED + "\n" + UNEXPLAINED + "\n")
-    assert sx.main([str(bad)]) == 1
+    assert sx.main(["--battles", "3000", str(bad)]) == 1
     out = capsys.readouterr().out
     assert "unexplained: 1" in out
     assert UNEXPLAINED in out
