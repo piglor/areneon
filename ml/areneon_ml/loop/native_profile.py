@@ -28,7 +28,9 @@ from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.loop import layout
 from areneon_ml.loop.native_service import profiled_flags
 
-PROFILE_FORMAT = "native-play-profile/1"
+#: ``/2`` adds ``writers``: how many finished games are written at once, each with a thread that
+#: rebuilds its opponent sheet blocks. A file of ``/1`` leaves it to the play script (2).
+PROFILE_FORMATS = ("native-play-profile/1", "native-play-profile/2")
 #: The one audit rule there is (``loop.audit_schedule``): a profile states it and cannot weaken it.
 AUDIT = "full:5,sampled:13"
 STATUSES = ("provisional", "measured")
@@ -82,6 +84,12 @@ class NativeProfile:
     #: How often the damage-aware seat replays its own decisions, and with which seed.
     shadow_rate_ppm: int
     shadow_seed: int
+    #: The writers of finished games, or None: the file is older than the setting.
+    writers: int | None = None
+
+
+#: At most as many as the play script takes.
+_WRITERS = 64
 
 
 def _count(value: object, most: int) -> bool:
@@ -103,9 +111,13 @@ def parse_profile(raw: object) -> NativeProfile:
         if not held:
             raise ProfileError(f"a native play profile's {name} {text}")
 
-    if not isinstance(raw, dict) or set(raw) != _FIELDS:
-        raise ProfileError(f"a native play profile's fields are exactly {sorted(_FIELDS)}")
-    rule(raw["format"] == PROFILE_FORMAT, "format", f"is {PROFILE_FORMAT}")
+    first, second = PROFILE_FORMATS
+    fields = _FIELDS | (
+        {"writers"} if isinstance(raw, dict) and raw.get("format") == second else set()
+    )
+    if not isinstance(raw, dict) or set(raw) != fields:
+        raise ProfileError(f"a native play profile's fields are exactly {sorted(fields)}")
+    rule(raw["format"] in PROFILE_FORMATS, "format", f"is {first} or {second}")
     named = isinstance(raw["name"], str) and _NAME.fullmatch(raw["name"]) is not None
     rule(named, "name", "is lowercase letters, digits, dots and dashes")
     rule(raw["status"] in STATUSES, "status", f"is one of {list(STATUSES)}")
@@ -113,6 +125,8 @@ def parse_profile(raw: object) -> NativeProfile:
     rule(said, "basis", "says where its settings come from")
     for name, most in _COUNTS.items():
         rule(_count(raw[name], most), name, f"is a whole number from 1 to {most}")
+    if "writers" in raw:
+        rule(_count(raw["writers"], _WRITERS), "writers", f"is a whole number from 1 to {_WRITERS}")
     rule(raw["audit"] == AUDIT, "audit", f"is {AUDIT}: a profile cannot weaken the audit")
     machine: dict[str, Any] = raw["machine"] if isinstance(raw["machine"], dict) else {}
     rule(
@@ -140,6 +154,7 @@ def parse_profile(raw: object) -> NativeProfile:
         **{name: machine[name] for name in _MACHINE},
         shadow_rate_ppm=shadow["rate_ppm"],
         shadow_seed=shadow["seed"],
+        writers=raw.get("writers"),
     )
 
 

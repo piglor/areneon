@@ -71,10 +71,24 @@ def test_the_speed_tests_plan_measures_its_profile() -> None:
     assert AUDIT.endswith(f",{plan['audit_mode']}")
 
 
-def test_the_two_colab_profiles_differ_in_their_threads_only() -> None:
-    same = {"name": "", "sha256": "", "native_threads": 1}
-    assert replace(ONE, **same) == replace(FOUR, **same)  # type: ignore[arg-type]
+def test_the_colab_profiles_differ_in_their_threads_and_the_newer_ones_name_the_writers() -> None:
+    same: dict[str, Any] = {"name": "", "sha256": "", "native_threads": 1}
+    assert replace(ONE, **same) == replace(FOUR, **same)
     assert (ONE.native_threads, FOUR.native_threads) == (2, 4)
+    for old in (ONE, FOUR):
+        new = read_profile(ROOT / f"config/native-play/{old.name.removesuffix('-v1')}-v2.json")
+        assert (old.writers, new.writers) == (None, 4)
+        kept: dict[str, Any] = {"name": old.name, "sha256": old.sha256, "writers": None}
+        assert replace(new, **kept) == old
+
+
+@pytest.mark.parametrize("writers", [None, 4])
+def test_the_play_is_told_the_profiles_writers(tmp_path: Path, writers: int | None) -> None:
+    player = NativePlayer()
+    made = make_loop(tmp_path, player=player)
+    made.native = NativeRun({}, {}, wave=True, workers=3, profile=replace(ONE, writers=writers))
+    made.run(1)
+    assert player.states[0].get("writers") == writers
 
 
 def test_a_whole_number_is_read_as_the_launcher_reads_it() -> None:

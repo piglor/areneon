@@ -172,7 +172,11 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   attempt: the row is never encoded over a block that shows less, and no single game falls back on its own.
 - **What recomputing the sheet blocks costs.** The native summary and the run metrics say it, outside every hash: `sheet_blocks`, for
   the committed attempt only, holds `decisions` (the pair's native decisions played with a block), `recomputed` (blocks built again) and
-  `ms` (wall-clock milliseconds spent building them again, without the hash comparison).
+  `ms` (milliseconds spent building them again, without the hash comparison, summed over the threads that build them).
+- **Where they are built.** The writers hand each Episode's channel, team and regime to a pool of worker threads (`sheet-pool.ts`, one
+  thread for each writer; `sheet-service.ts` is what a thread runs) and wait for its blocks, so the thread that plays goes on. The blocks
+  are a pure function of the Episode, so the number of threads changes no byte. A thread that fails or ends fails the generation, and
+  nothing of the attempt is committed. A session keeps its threads for the next generation; they end with their process.
 - **The binding builds it (MC-2, #1538).** `encoder=(root, config_json, team_sets_json, candidate_budget)` on `Host`:
   `root` holds the committed engine data, `config_json` is the `EncoderConfig` (`volatile_buckets`, `condition_buckets`,
   `max_moves`, `max_team`, `max_picks`, `stat_scale`, `turn_scale`, optionally `options` as `read_options`; no other key),
