@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -40,6 +41,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REQUIREMENTS = "config/run-host/requirements.json"
 GPU_ENV = "ml/gpu-env"
 STATE = ".tmp/run-host"
+INSTALLED = "installed.json"
 MODULE = ".tmp/ninjask"
 LEDGER = ".tmp/native-ledger.jsonl"
 MIB = 1 << 20
@@ -321,10 +323,13 @@ def install_node(needs: Mapping[str, Any], dest: Path, base: str) -> Path:
         if hashlib.sha256(data).hexdigest() != needs["node_sha256"]:
             raise refuse("hash_mismatch", "the Node download does not match its pinned SHA-256")
         dest.mkdir(parents=True, exist_ok=True)
-        archive = dest / f"{name}.tar.xz"
-        archive.write_bytes(data)
-        native_profile.shell(["tar", "-xJf", str(archive), "-C", str(dest)])
-        archive.unlink()
+        # Unpacked beside its place and moved there whole: an interrupted unpack is never taken for an install.
+        with tempfile.TemporaryDirectory(prefix=".node-", dir=dest) as scratch:
+            archive = Path(scratch) / f"{name}.tar.xz"
+            archive.write_bytes(data)
+            native_profile.shell(["tar", "-xJf", str(archive), "-C", scratch])
+            shutil.rmtree(dest / name, ignore_errors=True)
+            os.replace(Path(scratch) / name, dest / name)
     return dest / name / "bin"
 
 
@@ -388,7 +393,7 @@ def native_facts(root: Path, header: Mapping[str, Any], run: Run) -> dict[str, A
         "showdown_commit": built_for,
         "ledger_hash": header["admission_hash"],
         "ledger_tier": header["tier"],
-        "sha256": {name: _sha256(path) for name, path in files.items()},
+        "files": {os.path.relpath(path, root): _sha256(path) for path in files.values()},
     }
 
 
@@ -407,6 +412,9 @@ def set_up(
     root: Path, plan: Plan, ledger: str | None, seams: Seams, *, check_only: bool = False
 ) -> dict[str, Any]:
     """Checks, installs and checks again; returns what was installed."""
+    # The record of an earlier setup says nothing about this one: without it, no run starts.
+    if not check_only:
+        (root / STATE / INSTALLED).unlink(missing_ok=True)
     needs = json.loads((root / REQUIREMENTS).read_text(encoding="utf-8"))
     locked, cuda = locked_cuda(root)
     machine = seams.machine(root, needs["tools"])
@@ -450,7 +458,7 @@ def set_up(
         "shipped_torch": shipped["torch"],
         "native": None if header is None else native_facts(root, header, seams.run),
     }
-    (root / STATE / "installed.json").write_text(json.dumps(facts, indent=1, sort_keys=True) + "\n")
+    (root / STATE / INSTALLED).write_text(json.dumps(facts, indent=1, sort_keys=True) + "\n")
     return facts
 
 
