@@ -1,0 +1,42 @@
+name: spike-open-replay
+
+# Throwaway: runs one test on this branch only. Never merged.
+on:
+  push:
+    branches: [spike-1539-open-battle-replay]
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
+        with:
+          toolchain: 1.97.1
+      - run: make showdown
+      - run: make ninjask
+      - name: replay recorded open-sheet battles
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          export ARENEON_NINJASK_PYTHON=$(command -v python3)
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
+          ls "$ARENEON_NINJASK_DATA/format"
+          pnpm exec vitest run packages/native-engine-bridge/test/open-battle-replay.test.ts --coverage.enabled=false
