@@ -281,7 +281,7 @@ def _add_run(commands: Any) -> None:
         f"(1 to {MAX_THREADS}; operational; default: the play script's budget)",
     )
     run.add_argument(
-        "--switch-native-host",
+        "--switch-play-host",
         action="store_true",
         help="continue a run with another native host than the one that played its generations "
         "(--native-wave, --native-workers and --per-generation-process choose it): refused "
@@ -945,8 +945,8 @@ def _check_native_wave(args: argparse.Namespace, raw: Any) -> None:
     """The rules of ``--native-wave`` and ``--native-routed`` (ADR-032 sections 1 and 7)."""
     if args.native_wave and args.backend_ledger is None:
         raise LoopError("--native-wave needs the native battle backend: give --backend-ledger")
-    if args.switch_native_host and args.backend_ledger is None:
-        raise LoopError("--switch-native-host is for a run with a native battle backend")
+    if args.switch_play_host and args.backend_ledger is None:
+        raise LoopError("--switch-play-host is for a run with a native battle backend")
     if args.backend_ledger is not None and args.game_processes != 1:
         raise LoopError(
             "--game-processes: a run with a native battle backend plays each generation "
@@ -1021,7 +1021,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             args.journaled_heads,
             args.native_wave,
             args.native_routed,
-            args.switch_native_host,
+            args.switch_play_host,
             args.native_workers,
             args.native_threads,
             args.per_generation_process,

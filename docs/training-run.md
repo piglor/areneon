@@ -1396,7 +1396,7 @@ run always start one process per generation.
 A native run is held to its native host: `native/host.json` in the run directory names the host of its
 generations (`engine`; `wave-host` with `--native-wave`; `service` with `--native-workers`, or
 `service-per-generation` when `--per-generation-process` is given too), and a resume that asks for another one is refused. To
-change it on purpose, add `--switch-native-host`; the file then also names the first generation of the new host.
+change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
 
 ### Native games on one inference service (`--native-workers N`)
 

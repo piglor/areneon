@@ -53,7 +53,7 @@ class NativeRun:
     wave: bool = False
     routed: int | None = None
     #: Continue the run with another native host than the one it is held to
-    #: (``--switch-native-host``, ``loop.native_host``).
+    #: (``--switch-play-host``, ``loop.native_host``).
     switch_host: bool = False
     #: The Rust game workers of the run's inference service (``--native-workers``; None: the
     #: in-process wave host) and the native engine's threads (``--native-threads``; None: the play
