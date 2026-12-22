@@ -60,8 +60,10 @@ bucket until you decide.
 - [ ] One limits file per run (`docs/run-watchdog.md`), with `max_hours` and `max_generations` 40.
 - [ ] The start options of the runs are written down (`docs/training-run.md`), and are the same for every run of an arm.
 - [ ] The config hashes, the decision rule and the evaluation teams are recorded before the first game.
-- [ ] The two sets of evaluation teams, one for each pair of runs, need nothing from you: the machine makes them itself in step 8, from
-  `config/evaluation/sheet-policy-teams.json`. That file is at `COMMIT`, and the runs train on the dataset it names.
+- [ ] The two sets of evaluation teams, one for each pair of runs, need nothing from you: the machine makes them itself in
+  step 8, from `config/evaluation/sheet-policy-teams.json`. That file is at `COMMIT`, and the runs train on the dataset it
+  names.
+- [ ] **[owner]** For each run, with a credential that may write the inputs bucket, from a checkout at `COMMIT`:
 
   ```bash
   node packages/team-dataset/scripts/run-inputs.ts publish --run-config <run_key>.json --dataset-dir <dataset> \
@@ -217,6 +219,8 @@ They are too heavy for the PC at home, so they are played here, before the machi
   ```bash
   node packages/team-dataset/scripts/evaluation-teams.ts --training ".tmp/inputs/$RUN/dataset" --out .tmp/evaluation-teams
   ```
+
+  If it failed halfway, remove `.tmp/evaluation-teams` before you try again: the command refuses a directory that is there.
 
   | Set | For | Directory | Hash |
   | --- | --- | --- | --- |
