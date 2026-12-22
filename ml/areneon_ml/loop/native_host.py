@@ -5,7 +5,7 @@ its hash or a policy id. It does change two files of a generation's hashed tree
 (``inference-env.json`` and ``served-weights.json``), and a run that quietly moved from one host
 to another would hold generations that cannot be compared with each other. So the driver writes the
 host down before the first generation and refuses to continue with another one, unless the operator
-asks for the switch (``--switch-native-host``), which is recorded with the generation it starts at.
+asks for the switch (``--switch-play-host``), which is recorded with the generation it starts at.
 
 ``<run>/native/host.json`` is ``{"format": "native-host/1", "hosts": [{"from_generation": G,
 "host": H}, ...]}``, in ascending generations, outside every hash like the rest of the directory.
@@ -16,6 +16,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
+
+from areneon_contracts.contracts import jcs
 
 from areneon_ml.loop import layout
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError, summary_dir
@@ -72,7 +74,7 @@ def _before_the_record(run_dir: Path, last_committed: int) -> str:
     except (OSError, ValueError) as error:
         raise NativeStandingError(
             "the run does not say which native host played its generations: "
-            "give --switch-native-host to continue it with the one asked for"
+            "give --switch-play-host to continue it with the one asked for"
         ) from error
     return WAVE_HOST if "wave" in summary else ENGINE
 
@@ -99,11 +101,12 @@ def bind_host(run_dir: Path, native: NativeRun, last_committed: int) -> None:
     if kept and kept[-1]["host"] != host and not native.switch_host:
         raise NativeStandingError(
             f"the run's generations are played by the native host '{kept[-1]['host']}' and this "
-            f"start asks for '{host}': give the run's own flags, or --switch-native-host to change "
+            f"start asks for '{host}': give the run's own flags, or --switch-play-host to change "
             f"the host from generation {last_committed + 1}"
         )
     if not kept or kept[-1]["host"] != host:
         kept.append({"from_generation": last_committed + 1, "host": host})
     directory = summary_dir(run_dir)
     directory.mkdir(exist_ok=True)
-    layout.write_json(directory / HOST_RECORD, {"format": HOST_FORMAT, "hosts": kept})
+    record = {"format": HOST_FORMAT, "hosts": kept}
+    layout.write_atomic(directory / HOST_RECORD, jcs(record) + b"\n")  # a kill leaves it whole

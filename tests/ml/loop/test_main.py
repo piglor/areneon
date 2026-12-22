@@ -505,8 +505,8 @@ def test_a_native_wave_needs_the_backend_and_a_routed_count_in_range(
     with_ledger = ("--backend-ledger", str(ledger))
     assert main(run(config, tmp_path / "r", 1, "--native-wave")) != 0
     assert "--native-wave" in capsys.readouterr().err
-    assert main(run(config, tmp_path / "r", 1, "--switch-native-host")) != 0
-    assert "--switch-native-host" in capsys.readouterr().err
+    assert main(run(config, tmp_path / "r", 1, "--switch-play-host")) != 0
+    assert "--switch-play-host" in capsys.readouterr().err
     assert main(run(config, tmp_path / "r", 1, *with_ledger, "--native-routed", "2")) != 0
     assert "--native-routed" in capsys.readouterr().err
     for bad in ("9", "-1"):
@@ -547,7 +547,7 @@ def test_a_native_wave_run_starts_with_its_choice_of_routed_processes(
     assert [(a[3], a[4]) for a in made] == [(True, 2)]
     main(run(config, tmp_path / "r2", 1, "--backend-ledger", str(ledger), "--native-wave"))
     assert [(a[3], a[4], a[5]) for a in made][1:] == [(True, None, False)]
-    main(run(config, tmp_path / "r3", 1, *wave, "--switch-native-host"))
+    main(run(config, tmp_path / "r3", 1, *wave, "--switch-play-host"))
     assert made[-1][5] is True
 
 
