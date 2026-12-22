@@ -31,6 +31,7 @@ import {
   validateTeam,
 } from "@areneon/showdown-bridge";
 import { datasetHash, drawTrainingTeam, readDataset, takeJudgedTeam, trainingPool } from "./dataset-reader.ts";
+import { evaluationDatasetHashes } from "./evaluation-teams.ts";
 import { loadFixtureInputs } from "./fixtures.ts";
 
 /** The loop's dataset pool with what the inspector lists beside it (read-only facts; the pool is the same value). */
@@ -64,6 +65,7 @@ export function readPoolDetail(engine: Engine, config: PoolRequest, path: string
 
 function poolOf(engine: Engine, config: PoolRequest, dataset: ReturnType<typeof readDataset>, hash: string): DatasetPoolDetail {
   if (dataset.manifest.evaluation_only !== undefined) throw new GenerationError("the dataset is evaluation-only (ADR-020 section 7) and cannot supply a training pool");
+  if (evaluationDatasetHashes().has(hash)) throw new GenerationError("the dataset is one of the recorded evaluation sets (config/evaluation) and cannot supply a training pool");
   const pool = trainingPool([dataset], engine);
   const format = resolveFormat(engine, config.format_id);
   const excluded = new Set(config.generation.excluded_abilities);

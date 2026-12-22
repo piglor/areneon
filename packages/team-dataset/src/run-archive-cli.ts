@@ -6,6 +6,9 @@
 //       run commits more, until generation N is there or the watchdog has stopped the run
 //   run-archive.ts check --run-dir DIR --bucket NAME
 //       the machine: the credential can list this run's results and may not delete
+//   run-archive.ts release --run-dir DIR --bucket NAME [--anyway]
+//       the machine, after the run: push what is left and say whether the machine may be given up; refused, with what
+//       would be lost, until everything is stored and read back, or until --anyway
 //   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only] [--to-generation N]
 //       the owner, or a new machine: rebuild the whole run in a fresh directory, verify it and leave a receipt; with
 //       --read-only only to look at it (the watchdog refuses to start it); with --to-generation to go back to an older generation
@@ -26,7 +29,8 @@ import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError,
 import { ARCHIVED_RUN_CONFIG, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
 import { pullRun } from "./run-archive-pull.ts";
-import { lockPush, pushCommitted } from "./run-archive-push.ts";
+import { lockPush, pushCommitted, writePushHeartbeat } from "./run-archive-push.ts";
+import { releaseLosses } from "./run-archive-release.ts";
 import { checkFile } from "./run-archive-scan.ts";
 import { WatchLog } from "./run-archive-watch.ts";
 
@@ -37,6 +41,8 @@ export interface RunArchiveDeps {
   readonly deleteIsDenied: (settings: R2Settings, key: string) => Promise<boolean>;
   /** The loop's `provenance` export of a run directory, by this Python; it throws when the run does not verify. */
   readonly provenance: (python: string, runDir: string, outDir: string) => void;
+  /** Whether a process of this number lives on this machine. */
+  readonly alive: (pid: number) => boolean;
   readonly sheetConfig: (config: TrainingRunConfig) => string;
   readonly sleep: (ms: number) => Promise<void>;
   readonly out: (line: string) => void;
@@ -54,6 +60,7 @@ const OPTIONS = {
   bucket: { type: "string" },
   follow: { type: "boolean" },
   "until-generation": { type: "string" },
+  anyway: { type: "boolean" },
 } as const;
 const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" }, "read-only": { type: "boolean" }, "to-generation": { type: "string" } } as const;
 
@@ -72,13 +79,14 @@ function pullOptions(argv: readonly string[]): { runKey: string; out: string; py
   return { runKey, out, python, readOnly: readOnly === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
 }
 
-function options(argv: readonly string[]): { dir: string; bucket: string; until: number | null } {
+function options(argv: readonly string[], releasing: boolean): { dir: string; bucket: string; until: number | null; anyway: boolean } {
   const values = parsed(() => parseArgs({ args: [...argv], options: OPTIONS, strict: true, allowPositionals: false }).values);
-  const { "run-dir": dir, bucket, follow, "until-generation": until } = values;
+  const { "run-dir": dir, bucket, follow, "until-generation": until, anyway } = values;
+  if (releasing ? follow === true || until !== undefined : anyway === true) throw new UsageError("--anyway is for release, --follow and --until-generation are for push");
   if (dir === undefined || bucket === undefined) throw new UsageError("--run-dir and --bucket are required");
   if ((follow === true) !== (until !== undefined)) throw new UsageError("--follow and --until-generation go together");
   if (until !== undefined && !GENERATION.test(until)) throw new UsageError("--until-generation is a generation number");
-  return { dir: resolve(dir), bucket, until: until === undefined ? null : Number(until) };
+  return { dir: resolve(dir), bucket, until: until === undefined ? null : Number(until), anyway: anyway === true };
 }
 
 const report = (error: unknown, deps: RunArchiveDeps): void => {
@@ -99,14 +107,18 @@ async function pushOnce(store: ObjectStore, run: ArchivedRun, say: (line: string
 async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps: RunArchiveDeps): Promise<number | null> {
   const say = (line: string): void => deps.err(`run-archive: ${line}`);
   let watch: WatchLog | null = null;
+  let failing: string | null = null;
+  const beat = (): void => writePushHeartbeat(run.dir, failing);
   for (let recheck = true; ; ) {
     // Read before the push: a run that stops meanwhile gets one more round.
     const stopped = existsSync(join(`${run.dir}.watch`, "stop.json"));
+    beat();
     try {
       watch ??= await WatchLog.open(store, run);
       await watch.push(); // small, and a stop or the hours used must not wait for a generation
-      const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null });
+      const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null, beat });
       recheck = false;
+      failing = null;
       if ((confirmed ?? -1) >= until || (stopped && confirmed === newestGeneration(run.dir))) {
         await watch.push();
         return confirmed;
@@ -114,8 +126,46 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
     } catch (error) {
       if (!(error instanceof ObjectStoreError || (error instanceof RunArchiveError && error.code === "run_busy"))) throw error;
       report(error, deps);
+      failing = error.code;
     }
+    beat();
     await deps.sleep(POLL_MS);
+  }
+}
+
+/**
+ * Whether the machine may be given up; with `anyway`, what goes with it. An expired credential is a likely reason to ask, so
+ * a store failure is no refusal: it is tried once more, and then nothing is stored with a credential that was not checked.
+ */
+async function release(store: ObjectStore, run: ArchivedRun, anyway: boolean, check: () => Promise<number>, deps: RunArchiveDeps): Promise<number> {
+  const say = (line: string): void => deps.err(`run-archive: ${line}`);
+  const failed = async (): Promise<ObjectStoreError | null> => {
+    try {
+      await check();
+      return null;
+    } catch (error) {
+      if (!(error instanceof ObjectStoreError)) throw error;
+      report(error, deps);
+      return error;
+    }
+  };
+  const unlock = lockPush(run.dir);
+  try {
+    let unusable = await failed();
+    if (unusable !== null) {
+      await deps.sleep(POLL_MS);
+      unusable = await failed();
+    }
+    const losses = await releaseLosses({ store, run, unusable, alive: deps.alive, say });
+    for (const loss of losses) say(`not known to be in the bucket, so lost with this machine: ${loss}`);
+    if (losses.length > 0 && !anyway) {
+      say("release_refused: keep the machine, start the push again and ask once more; --anyway gives it up with these losses");
+      return 1;
+    }
+    deps.out(JSON.stringify({ run_key: run.runKey, release: true, losses }));
+    return 0;
+  } finally {
+    unlock();
   }
 }
 
@@ -123,7 +173,7 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
 export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDeps): Promise<number> {
   try {
     const [command, ...rest] = argv;
-    if (command !== "push" && command !== "check" && command !== "pull") throw new UsageError("usage: run-archive push|check|pull ...");
+    if (command !== "push" && command !== "check" && command !== "pull" && command !== "release") throw new UsageError("usage: run-archive push|check|release|pull ...");
     const bucketAt = rest.indexOf("--bucket");
     // The credential rule comes first: an option that names one is reported as that, not as an unknown option.
     const settings = R2Settings.fromEnvironment(deps.env, argv, rest[bucketAt + 1] ?? "");
@@ -136,13 +186,18 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       deps.out(JSON.stringify({ run_key: runKey, generations: receipt.index_hashes.length, objects: receipt.objects.length }));
       return 0;
     }
-    const { dir, until } = options(rest);
+    const { dir, until, anyway } = options(rest, command === "release");
     const run = await openRun(dir);
     checkFile(join(dir, ARCHIVED_RUN_CONFIG)); // the run key is in every object's name, and goes there first
     const store = deps.openStore(settings, runArchiveLayout(run.runKey));
-    // The listing proves the credential works, so a refused delete is about the delete.
-    const generations = (await store.list(indexesPrefix(run.runKey))).length;
-    if (!(await deps.deleteIsDenied(settings, deleteProbeKey(run.runKey)))) throw new RunArchiveError("delete_allowed");
+    const check = async (): Promise<number> => {
+      // The listing proves the credential works, so a refused delete is about the delete.
+      const generations = (await store.list(indexesPrefix(run.runKey))).length;
+      if (!(await deps.deleteIsDenied(settings, deleteProbeKey(run.runKey)))) throw new RunArchiveError("delete_allowed");
+      return generations;
+    };
+    if (command === "release") return await release(store, run, anyway, check, deps);
+    const generations = await check();
     if (command === "check") {
       deps.out(JSON.stringify({ run_key: run.runKey, generations, delete_denied: true }));
       return 0;
