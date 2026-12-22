@@ -10,10 +10,12 @@ before the real ones.
 **Only synthetic teams may ever be on a rented machine**: in the runs, in the evaluations, in rehearsals. Your own or any
 other real teams never go there. The tools refuse what is not proven synthetic, but they see only what they are given.
 
-**Not decided yet**, marked `<...>` below: the games of a generation (2,304 is a working figure: 1,536 self-play and
-2 x 384 baseline games), the encoder inputs, and the exact start
-options.
-Every arm shares every input except the one the experiment is about.
+**The games of a generation:** 2,304 (1,536 self-play and 2 x 384 baseline games), the same for every run. The networks start
+from nothing, and more games in each generation give them more to learn from by generation 40. This is decided, but you have
+not confirmed it yet: look at it together with the prices.
+
+**Not decided yet**, marked `<...>` below: the encoder inputs and the exact start options. Every arm shares every input except
+the one the experiment is about.
 
 **Not built yet**, and needed before these runs can start: the damage numbers among the encoder inputs on the native
 engine. Do not rent before that is done.
