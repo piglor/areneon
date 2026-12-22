@@ -16,6 +16,11 @@ use serde_json::Value;
 /// The form a ledger's header names.
 pub const ROUTING_FORM: &str = "routing/1";
 
+/// The suffix of the live native-battle routing ledger: the pins' suffix, then the ledger's own hash prefix. The files of earlier
+/// pins and ledgers stay beside it as history, so a reader names this one and never picks a file by its name's order. A new
+/// ledger moves this one line (a TypeScript test holds it to the live one).
+pub const BATTLE_LEDGER_SUFFIX: &str = "a2eddd7d-44618a3a-c661b677a5db";
+
 /// Why a ledger could not be read. A message names a rule, never a value of the file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RoutingError(pub &'static str);
