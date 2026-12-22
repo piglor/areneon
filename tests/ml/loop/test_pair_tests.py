@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -99,6 +100,7 @@ def record(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 def test_the_bound_is_one_sided_and_below_the_score(record: Any) -> None:
     found = strength(record(), IDENTITY)
     assert found["games"] == 100
+    assert found["record_sha256"] == hashlib.sha256(record().read_bytes()).hexdigest()
     # the score is 95%; the 5% point lies above the 2.5% point of the two-sided interval
     assert 900_000 < found["score_lower_bound_ppm"] < 950_000
     key = bootstrap_stream_key("run", 40, f"match:{module.START_MATCH}")
@@ -181,6 +183,7 @@ def test_moves_alone_count_and_each_group_gives_as_many_steps(tmp_path: Path) ->
         "steps_per_group": 6,
         "distance_ppm": 500_000,
         "scripted_distance_ppm": 0,
+        "shards_sha256": sorted(hashlib.sha256(s.read_bytes()).hexdigest() for s in shards),
     }
     assert move_use(shards, IDENTITY, 9, RANGE)["steps_per_group"] == 8, (
         "all there is, and it says so"
@@ -240,7 +243,8 @@ def test_a_shard_that_cannot_be_read_measures_nothing(tmp_path: Path) -> None:
 
 def _health(preview: bool = False) -> Any:
     alarms = {"preview": ("alarm",) if preview else (), "battle": ()}
-    return SimpleNamespace(roles=[SimpleNamespace(role=r, alarms=a) for r, a in alarms.items()])
+    roles = [SimpleNamespace(role=r, alarms=a) for r, a in alarms.items()]
+    return SimpleNamespace(roles=roles, as_dict=lambda: {"b": [1.5], "a": preview})
 
 
 @pytest.fixture
@@ -265,12 +269,15 @@ def command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: Any) -> Any
 
 
 def test_the_command_writes_the_figures_and_passes(
-    command: Any, capsys: pytest.CaptureFixture[str]
+    command: Any, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     code, written = command()
     assert code == 0
     assert set(written) == {"format", "policy_id", "t1", "t2", "t3"}
     assert (written["format"], written["policy_id"]) == ("pair-tests/1", POLICY)
+    health = (tmp_path / "tests.health.json").read_bytes()
+    assert health == b'{"a": false, "b": [1.5]}\n', "what the health command prints as JSON"
+    assert written["t1"]["report_sha256"] == hashlib.sha256(health).hexdigest()
     said = json.loads(capsys.readouterr().out)
     assert said == {**written, "missed": [], "passed": True}
 
@@ -278,7 +285,8 @@ def test_the_command_writes_the_figures_and_passes(
 def test_an_alarm_fails_the_command(command: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(module, "check_run", lambda *_, **__: _health(preview=True))
     code, written = command()
-    assert (code, written["t1"]) == (1, {"preview_alarm": True, "battle_alarm": False})
+    alarms = (written["t1"]["preview_alarm"], written["t1"]["battle_alarm"])
+    assert (code, alarms) == (1, (True, False))
 
 
 @pytest.mark.parametrize("error", [HealthError("no stream"), ReducerError("|showteam|secret")])
