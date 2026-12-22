@@ -67,7 +67,7 @@ jobs:
           git worktree add -q "$RUNNER_TEMP/old" FETCH_HEAD
           rmdir "$RUNNER_TEMP/old/vendor/ninjask"; ln -s "$PWD/vendor/ninjask" "$RUNNER_TEMP/old/vendor/ninjask"
           e=crates/areneon-loop-py/examples/sheet_block_profile.rs
-          cp $e "$RUNNER_TEMP/old/$e"
+          cp .spike/sheet_block_profile.rs "$RUNNER_TEMP/old/$e"
           export CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
           cargo build --release --manifest-path crates/areneon-loop-py/Cargo.toml --example sheet_block_profile
           cp "$CARGO_TARGET_DIR/release/examples/sheet_block_profile" "$RUNNER_TEMP/new-bin"
@@ -76,6 +76,7 @@ jobs:
           c="$PWD/.tmp/ninjask/data/format/$(node -p "require('./config/regulation/active.json').format_id").json"
           o="$PWD/.tmp/ninjask/data/format/$(node -p "require('./config/regulation/active.json').open_format_id").json"
           for turn in 1 2; do for w in old new; do echo "## $w"; "$RUNNER_TEMP/$w-bin" "$c" "$o" 2; done; done | tee "$RUNNER_TEMP/bench.txt"
+          "$RUNNER_TEMP/new-bin" memory | tee -a "$RUNNER_TEMP/bench.txt"
           cat "$RUNNER_TEMP/bench.txt" >> "$GITHUB_STEP_SUMMARY"
   crate:
     runs-on: ubuntu-24.04
@@ -92,5 +93,5 @@ jobs:
         if: always()
       - run: cargo clippy --locked --all-targets -p areneon-loop -- -D warnings
         if: always()
-      - run: cargo test --locked -p areneon-loop --lib --test belief_random --test belief_cases --test belief_blocks --test belief_data --test belief_fields --test open_blocks --test sheet_open --test sheet_rows
+      - run: cargo test --locked -p areneon-loop --lib --test belief_random --test belief_cases --test belief_blocks --test belief_data --test belief_fields --test open_blocks --test sheet_open --test sheet_rows --test rows_wave
         if: always()

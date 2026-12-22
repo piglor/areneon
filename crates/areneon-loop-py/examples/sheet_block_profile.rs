@@ -127,7 +127,59 @@ fn bench(name: &str, reference: &str, folder: &str, regime: Regime, dex: &str, r
     }
 }
 
+fn rss_kib() -> u64 {
+    let text = std::fs::read_to_string("/proc/self/status").expect("a status");
+    let line = text.lines().find(|l| l.starts_with("VmRSS")).expect("a line");
+    line.split_whitespace().nth(1).expect("a number").parse().expect("a number")
+}
+
+/// 512 games at once, both seats: every seat's six Pokemon asked in turn while the battle reveals more of them.
+fn memory() {
+    use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+    use areneon_loop::belief::solve::{BeliefSolver, KEPT_LIMIT, OpponentMon};
+    use areneon_loop::belief::slot::SlotEvidence;
+    use areneon_loop::belief::vocab::BeliefVocabulary;
+    let format = "gen9championsvgc2026regmd";
+    let prior = UsagePrior::read(&read(&format!("config/opponent-model/{format}/generator-matched.mixture-r-v1.a2eddd7d.json"))).expect("a prior");
+    let vocabulary = BeliefVocabulary::read(&read(&format!("fixtures/showdown/{format}/team-vocabulary.json")), &read(&format!("fixtures/showdown/{format}/shown-species.json"))).expect("a vocabulary");
+    let config = BeliefConfig::read(&read(&format!("config/opponent-model/{format}/belief.v2.json"))).expect("a config");
+    for limit in [KEPT_LIMIT, 1 << 20] {
+        let solver = BeliefSolver::new(&prior, &vocabulary, &config, limit);
+        let mut state = 7u64;
+        let mut below = |n: usize| { state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); (state >> 33) as usize % n };
+        let mut seats: Vec<Vec<OpponentMon>> = (0..1024).map(|_| {
+            let mut at: Vec<usize> = Vec::new();
+            while at.len() < 6 { let k = below(prior.species.len()); if !at.contains(&k) { at.push(k); } }
+            at.into_iter().map(|k| { let id = prior.species[k].id.clone(); OpponentMon { base_species: id.clone(), species: Some(id.clone()), phantom: false, sheet: None, evidence: SlotEvidence { shown: Some(id), level: Some(50), ..SlotEvidence::default() } } }).collect()
+        }).collect();
+        let before = rss_kib();
+        let (mut asked, mut ok) = (0u32, 0u32);
+        let since = Instant::now();
+        for turn in 0..12 {
+            for mons in &mut seats {
+                let who = below(4);
+                let ev = &mut mons[who].evidence;
+                ev.settled = true;
+                if turn % 2 == 0 && ev.moves.len() < 4 {
+                    let shown = ev.shown.clone().expect("a species");
+                    let entry = vocabulary.roster.iter().find(|r| r.id == shown).expect("an entry");
+                    let m = entry.moves[below(entry.moves.len())].clone();
+                    if !ev.moves.contains(&m) { ev.moves.push(m); }
+                }
+                asked += 1;
+                ok += u32::from(solver.values(mons, None).is_ok());
+            }
+        }
+        let us = since.elapsed().as_micros() / u128::from(asked);
+        println!("memory: limit {limit}: {} works held after {asked} requests ({ok} beliefs) of 1024 seats, {us} us each, resident +{} KiB", solver.kept(), rss_kib().saturating_sub(before));
+    }
+}
+
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("memory") {
+        memory();
+        return;
+    }
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [closed, open, repeats] = args.as_slice() else {
         eprintln!("usage: sheet_block_profile <dex.json> <open-dex.json> <repeats>");
