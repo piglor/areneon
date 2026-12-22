@@ -1334,7 +1334,7 @@ mod tests {
 
     #[test]
     fn an_environment_change_between_requests_is_picked_up() {
-        let dir = std::env::temp_dir().join(format!("areneon-env-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("areneon-env-change-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("env.json");
         std::fs::write(&path, "{\"gpu\":1}").unwrap();
