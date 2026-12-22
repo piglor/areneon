@@ -46,7 +46,11 @@ fn root() -> PathBuf {
 }
 
 fn reference() -> Option<Vec<(String, Value)>> {
-    let Some(dir) = std::env::var_os("ARENEON_ROWS_REF") else {
+    reference_in("ARENEON_ROWS_REF")
+}
+
+fn reference_in(name: &str) -> Option<Vec<(String, Value)>> {
+    let Some(dir) = std::env::var_os(name) else {
         assert!(
             std::env::var("ARENEON_REQUIRE_ROWS_REF").as_deref() != Ok("1"),
             "the rows reference is required"
@@ -202,14 +206,15 @@ fn legality(file: &Value) -> Legality {
 }
 
 fn serving(file: &Value, ledger: Ledger, answers: &Answers) -> FeatureServing {
+    serving_of("probe-damage/1", file, ledger, answers)
+}
+
+fn serving_of(set: &str, file: &Value, ledger: Ledger, answers: &Answers) -> FeatureServing {
     let native = Arc::clone(answers);
     FeatureServing::new(
         &root(),
-        "probe-damage/1",
-        file["hashes"]["probe-damage/1"]
-            .as_str()
-            .unwrap()
-            .to_owned(),
+        set,
+        file["hashes"][set].as_str().unwrap().to_owned(),
         RowServices {
             native: Arc::new(NativePool::new(Box::new(move || -> PooledNative {
                 Box::new(Native(Arc::clone(&native)))
@@ -328,6 +333,46 @@ fn a_row_never_depends_on_who_answered() {
     }
     println!("feature rows in play: {compared} requests; {pinned} queries pinned, {native} native");
     assert!(compared > 0 && native > 0 && pinned > 0 && mixed > 0);
+}
+
+/// The sets of the state on the field, in closed and open games: the reference's rows. The pinned probe answers a query that declares an
+/// ability even where the ledger admits everything, because the native one does not read that field.
+#[test]
+fn the_sets_of_the_state_on_the_field_are_served_and_a_declared_ability_goes_to_the_pinned_probe() {
+    let Some(files) = reference_in("ARENEON_FIELD_STATE_REF") else {
+        return;
+    };
+    let (mut compared, mut native, mut declared) = (0, 0, 0);
+    for (name, file) in &files {
+        let answers = answers(file);
+        for set in ["probe-damage/4", "probe-damage-sheet/1"] {
+            let serving = serving_of(set, file, Ledger::Full, &answers);
+            assert_eq!(serving.names().0, set);
+            for ((index, features), record) in play(file, &serving)
+                .iter()
+                .zip(file["records"].as_array().unwrap())
+            {
+                if record.get("refusal").is_some() {
+                    assert!(features.is_err(), "{name} {set}: line {index}");
+                    continue;
+                }
+                assert_eq!(
+                    canonicalize(features.as_ref().unwrap()).unwrap(),
+                    canonicalize(&record["value"][set]).unwrap(),
+                    "{name} {set}: line {index}"
+                );
+                compared += 1;
+            }
+            let counts = serving.counts();
+            native += counts.native;
+            declared += counts.unadmitted;
+        }
+    }
+    println!(
+        "the state on the field in play: {compared} requests; {native} queries native, {declared} pinned"
+    );
+    assert!(compared > 0 && native > 0 && declared > 0);
+    assert!(declared < native);
 }
 
 #[test]

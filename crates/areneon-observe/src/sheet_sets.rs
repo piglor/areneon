@@ -208,7 +208,7 @@ impl SheetSets<'_> {
         let form = battle_form(self.env, mon).map_err(|e| AssumedError::Data(e.to_string()))?;
         let shown = form.as_deref().unwrap_or(&entry.species);
         let species = [
-            Some(shown).filter(|_| !facts.mega),
+            (!facts.mega).then_some(shown),
             Some(facts.base_species.as_str()),
         ]
         .into_iter()

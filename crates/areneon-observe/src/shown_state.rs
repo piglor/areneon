@@ -180,11 +180,15 @@ pub struct ShownAbility {
     pub own: Option<String>,
 }
 
+/// The ability a Pokemon gained; `None` is one no line named.
+#[derive(Clone, Debug)]
+struct Gained(Option<String>);
+
 /// What the lines said of one name so far.
 #[derive(Clone, Debug, Default)]
 struct Track {
-    /// The gained ability in force; the inner `None` is one no line named.
-    gained: Option<Option<String>>,
+    /// The gained ability in force.
+    gained: Option<Gained>,
     own: Option<String>,
     evolved: bool,
     ever_gained: bool,
@@ -246,7 +250,7 @@ impl FoeAbilities {
                     let track = self.track(name);
                     // While a gained ability is in force, one that shows itself is a gained one too.
                     if track.gained.is_some() {
-                        track.gained = Some(Some(ability));
+                        track.gained = Some(Gained(Some(ability)));
                     } else if !track.evolved {
                         track.own = Some(ability);
                     }
@@ -265,7 +269,7 @@ impl FoeAbilities {
                             track.own = reader(name)?;
                         }
                     }
-                    track.gained = Some(got.ability);
+                    track.gained = Some(Gained(got.ability));
                     track.ever_gained = true;
                 }
             }
@@ -287,7 +291,7 @@ impl FoeAbilities {
             own = mon["ability"].as_str().map(str::to_owned);
         }
         let in_force = match track.gained {
-            Some(gained) => gained,
+            Some(Gained(ability)) => ability,
             None if mon["mega"] == Value::Bool(true) => None,
             None => own.clone(),
         };
@@ -359,6 +363,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::unnecessary_wraps)]
     fn some(id: &str) -> Option<String> {
         Some(id.to_owned())
     }
