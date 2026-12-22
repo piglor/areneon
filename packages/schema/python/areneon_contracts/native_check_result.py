@@ -99,6 +99,11 @@ def _check_lists(value: dict[str, Any], battles: int) -> None:
         count <= battles and len(differing) == min(count, MAX_LISTED_DIFFERENCES),
         "differences must list the differing battles, at most 1000 of them",
     )
+    entities = value["differing_entities"]
+    _rule(
+        _ascending(entities) and (entities == []) == (count == 0),
+        "differing_entities must be sorted and unique, and empty exactly when no battle differs",
+    )
 
 
 def native_check_result_text(result: dict[str, Any]) -> str:

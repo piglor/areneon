@@ -66,6 +66,7 @@
     }
   ],
   "differing_battles": 0,
+  "differing_entities": [],
   "differences": [],
   "passed": true
 }

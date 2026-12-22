@@ -68,6 +68,12 @@ class UnplayableItem(BaseModel):
     word: Literal["choices-done-after-request", "pair-actor-forfeit"]
 
 
+class DifferingEntity(RootModel[StrictStr]):
+    root: Annotated[
+        StrictStr, Field(max_length=96, min_length=3, pattern="^[a-z]+:[a-z0-9_]+$")
+    ]
+
+
 class Difference(BaseModel):
     model_config = ConfigDict(
         extra="forbid",
@@ -189,7 +195,7 @@ class Corpus(BaseModel):
 
 class NativeCheckResult(BaseModel):
     """
-    What the check of a run's native engine with the run's own model found (ADR-031 erratum E31.2, Check 2): the campaign writes the file, the training loop reads it. The file is the record's JCS bytes and a newline. It holds figures, not a verdict: whether the run passed is worked out from the reviewed rule record that rule_hash names. Synthetic teams only; no path, team, choice, wall clock or free text. A step is counted where both engines were compared: a difference's own step counts, a battle's later steps do not. Integers only. Reader rules (both readers): the battles and the unplayable ones fill the index range exactly; first_index <= declared_last_index <= last_index, and extra_steps is 0 when the last two are equal; lists are sorted by their id or index and unique; a difference names a compared battle in the range; differences holds min(differing_battles, 1000) entries, the lowest indices; open battles name open_format_id, and only a model with a sheet_hash reads sheet blocks. A field that is missing or unknown refuses the file, which then counts as no result.
+    What the check of a run's native engine with the run's own model found (ADR-031 erratum E31.2, Check 2): the campaign writes the file, the training loop reads it. The file is the record's JCS bytes and a newline. It holds figures, not a verdict: whether the run passed is worked out from the reviewed rule record that rule_hash names. Synthetic teams only; no path, team, choice, wall clock or free text. A step is counted where both engines were compared: a difference's own step counts, a battle's later steps do not. Integers only. Reader rules (both readers): the battles and the unplayable ones fill the index range exactly; first_index <= declared_last_index <= last_index, and extra_steps is 0 when the last two are equal; lists are sorted by their id or index and unique; a difference names a compared battle in the range; differences holds min(differing_battles, 1000) entries, the lowest indices, and differing_entities is empty exactly when no battle differs; open battles name open_format_id, and only a model with a sheet_hash reads sheet blocks. A field that is missing or unknown refuses the file, which then counts as no result.
     """
 
     model_config = ConfigDict(
@@ -240,6 +246,10 @@ class NativeCheckResult(BaseModel):
     differing_battles: Annotated[StrictInt, Field(ge=0, le=2147483647)]
     """
     All battles with a difference, listed below or not.
+    """
+    differing_entities: Annotated[list[DifferingEntity], Field(max_length=65536)]
+    """
+    Every entity that was active in the differing step of a differing battle, listed below or not: both teams and what the battle had shown by then. Sorted and unique; the training loop revokes them and marks the generations that played them. Empty only when no battle differs.
     """
     differences: Annotated[list[Difference], Field(max_length=1000)]
     """

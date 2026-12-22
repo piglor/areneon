@@ -41,6 +41,7 @@ const result = (): Draft => ({
   ],
   unplayable: [{ index: 400_003, word: "pair-actor-forfeit" }],
   differing_battles: 0,
+  differing_entities: [],
   differences: [],
 });
 
@@ -54,6 +55,7 @@ const difference = (index: number): Draft => ({ index, step: 4, mode: "forced", 
 const differing = (...indices: number[]): ((r: Draft) => void) => (r) => {
   r.differences = indices.map(difference);
   r.differing_battles = indices.length;
+  r.differing_entities = ["ability:intimidate", "species:incineroar"];
 };
 
 export function nativeCheckResultSamples(): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
@@ -103,7 +105,19 @@ export function nativeCheckResultSamples(): { valid: Cases; invalid: Cases; read
       "native-check-result/two-differences-of-one-battle": change(differing(400_009, 400_009)),
       "native-check-result/difference-outside-the-range": change(differing(400_017)),
       "native-check-result/difference-of-an-unplayable-battle": change(differing(400_003)),
-      "native-check-result/differences-not-listed": change((r) => (r.differing_battles = 1)),
+      "native-check-result/differences-not-listed": change((r) => {
+        r.differing_battles = 1;
+        r.differing_entities = ["species:incineroar"];
+      }),
+      "native-check-result/differing-without-entities": change((r) => {
+        differing(400_001)(r);
+        r.differing_entities = [];
+      }),
+      "native-check-result/entities-without-a-difference": change((r) => (r.differing_entities = ["species:incineroar"])),
+      "native-check-result/entities-unsorted": change((r) => {
+        differing(400_001)(r);
+        r.differing_entities.reverse();
+      }),
     },
   };
 }

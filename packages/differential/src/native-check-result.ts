@@ -22,7 +22,7 @@ const ascending = <T>(values: readonly T[]): boolean => values.every((value, i) 
 export function readNativeCheckResult(value: unknown): NativeCheckResult {
   if (!validate(value)) throw new NativeCheckResultError(`invalid NativeCheckResult: ${JSON.stringify(validate.errors)}`);
   const result = value as unknown as NativeCheckResult;
-  const { checkpoint, corpus, closed, open, sheet_blocks: blocks, classes, unplayable, differences, differing_battles: differing } = result;
+  const { checkpoint, corpus, closed, open, sheet_blocks: blocks, classes, unplayable, differences, differing_battles: differing, differing_entities: entities } = result;
   const rule = (holds: boolean, message: string): void => {
     if (!holds) throw new NativeCheckResultError(`native-check-result: ${message}`);
   };
@@ -41,6 +41,7 @@ export function readNativeCheckResult(value: unknown): NativeCheckResult {
   const without = new Set(unplayable.map((u) => u.index));
   rule(differences.every((d) => !without.has(d.index)), "an unplayable battle has no difference");
   rule(differing <= battles && differences.length === Math.min(differing, MAX_LISTED_DIFFERENCES), "differences must list the differing battles, at most 1000 of them");
+  rule(ascending(entities) && (entities.length === 0) === (differing === 0), "differing_entities must be sorted and unique, and empty exactly when no battle differs");
   return result;
 }
 

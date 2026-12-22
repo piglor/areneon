@@ -20,6 +20,9 @@ const READER_INVALID: Record<string, string> = {
   "difference-outside-the-range": "in the index range",
   "differences-not-listed": "must list the differing battles",
   "differences-unsorted": "sorted by index",
+  "differing-without-entities": "differing_entities must be sorted and unique",
+  "entities-unsorted": "differing_entities must be sorted and unique",
+  "entities-without-a-difference": "differing_entities must be sorted and unique",
   "extra-steps-in-the-declared-range": "above declared_last_index",
   "more-blocks-refused-than-read": "refuses no more than it read",
   "open-battles-without-a-format": "open battles name open_format_id",
@@ -56,6 +59,7 @@ describe("the result of the check with the run's own model", () => {
       classes: [{ id: "redirection", steps: 3 }],
       unplayable: [],
       differing_battles: battles,
+      differing_entities: ["species:incineroar"],
       differences: Array.from({ length: listed }, (_, index) => ({ index, step: 0, mode: "natural", kind: "state", seat: null })),
     });
     expect(readNativeCheckResult(many(MAX_LISTED_DIFFERENCES)).differing_battles).toBe(battles);

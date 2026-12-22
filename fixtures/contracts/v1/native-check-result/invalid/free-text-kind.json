@@ -66,6 +66,10 @@
     }
   ],
   "differing_battles": 1,
+  "differing_entities": [
+    "ability:intimidate",
+    "species:incineroar"
+  ],
   "differences": [
     {
       "index": 400001,

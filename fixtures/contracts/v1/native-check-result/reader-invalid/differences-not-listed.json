@@ -66,5 +66,8 @@
     }
   ],
   "differing_battles": 1,
+  "differing_entities": [
+    "species:incineroar"
+  ],
   "differences": []
 }
