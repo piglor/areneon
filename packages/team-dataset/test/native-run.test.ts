@@ -377,6 +377,10 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", "");
     expect(() => defaultRunHost(2, { run_dir: "/r" })).toThrow("ARENEON_WAVE_SERVICE_COMMAND names the inference service program");
     expect(nativeRunnerWith({ wave_host: () => scriptedHost([]) as never }).run_host).toBeUndefined();
+    for (const fixed of [["--preview", "a"], ["--battle=b"], ["--seeded-config", "c.json"]]) {
+      vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script, ...fixed]));
+      expect(() => defaultRunHost(2, { run_dir: "/r" })).toThrow(new RegExp(`gives ${(fixed[0] as string).split("=")[0]}: the run's service`));
+    }
     vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script]));
     vi.stubEnv("MODE", "ok");
     const made: string[] = [];

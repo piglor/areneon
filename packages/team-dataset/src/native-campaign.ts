@@ -73,6 +73,8 @@ export const shownSpeciesHash = (table: ShownTable): string => sha256Jcs(table.s
 export interface ActorMixRecord {
   mixes: string[];
   pair?: PairIdentity;
+  /** The format half of the pair's battles are played in with open team sheets. Absent: every battle is a closed one, and the line is today's bytes. */
+  open_format?: string;
 }
 
 /** One compared fresh battle in the compact form a shard writes (one JSON line). */
@@ -80,6 +82,8 @@ export interface CampaignBattle {
   source: CampaignSource;
   index: number;
   battle_id: string;
+  /** The battle's own format; only in a corpus that has open-sheet battles. */
+  format_id?: string;
   seed: string;
   team_hashes: Record<Seat, string>;
   /** Steps the trace has. */
@@ -169,9 +173,24 @@ export const campaignSeed = (backend: Pick<BackendIdentity, "backend_commit">): 
 
 const REASON: Record<BattleDifference["kind"], "value" | "settled" | "count"> = { channel: "value", request: "value", mask: "value", draws: "value", state: "value", outcome: "value", refusal: "settled", count: "count", projection: "value" };
 
+/**
+ * An open-sheet battle shows both teams' sheets to both players, and a closed one shows none to anybody: a trace that says otherwise is of
+ * another regime than its format, and no evidence.
+ */
+export function assertSheets(source: CampaignSource, trace: BattleTrace): void {
+  const openFormat = source.actor_mix?.open_format;
+  const open = openFormat !== undefined && trace.format_id === openFormat;
+  if (openFormat !== undefined && !open && trace.format_id !== source.format_id) throw new CampaignError("the battle is of neither format of its corpus");
+  for (const seat of ["p1", "p2"] as const) {
+    const shown = trace.steps.flatMap((step) => step.channels[seat]).filter((line) => line.startsWith("|showteam|")).length;
+    if (shown !== (open ? 2 : 0)) throw new CampaignError(open ? "an open-sheet battle does not show both team sheets to each player" : "a closed battle shows a team sheet");
+  }
+}
+
 /** Compare one recorded trace on both native backends and keep the compact facts. */
 export function campaignBattle(source: CampaignSource, index: number, trace: BattleTrace, classes: InteractionClasses, natural: BattleBackend, forced: BattleBackend, record_ms: number, shown?: ShownTable, blocks?: BlockCounts): CampaignBattle {
   if ((shown === undefined ? undefined : shownSpeciesHash(shown)) !== source.shown_species) throw new CampaignError("the shown-species table is not the one the corpus names");
+  assertSheets(source, trace);
   const time = (backend: BattleBackend): { difference: BattleDifference | null; ms: number } => {
     const t0 = performance.now();
     const [result] = compareBattles(backend, [trace], 1);
@@ -188,6 +207,7 @@ export function campaignBattle(source: CampaignSource, index: number, trace: Bat
     source: { ...source },
     index,
     battle_id: trace.battle_id,
+    ...(source.actor_mix?.open_format === undefined ? {} : { format_id: trace.format_id }),
     seed: trace.seed,
     team_hashes: { p1: trace.team_hashes.p1, p2: trace.team_hashes.p2 },
     steps: trace.steps.length,
@@ -201,9 +221,9 @@ export function campaignBattle(source: CampaignSource, index: number, trace: Bat
 }
 
 /** The seed and the teams battle `index` of a corpus must have, recomputed from the corpus's identity (`freshSpec` is the one draw). */
-export function expectedBattle(source: CampaignSource, pool: GenerationTeamPool, index: number): { seed: string; team_hashes: Record<Seat, string> } {
-  const spec = freshSpec(campaignSeed({ backend_commit: source.fork_commit }), pool, index, source.format_id, source.max_turns, source.actor_mix === undefined ? undefined : (source.actor_mix.mixes as FreshMix[]));
-  return { seed: spec.seed, team_hashes: { p1: teamHash(spec.teams.p1), p2: teamHash(spec.teams.p2) } };
+export function expectedBattle(source: CampaignSource, pool: GenerationTeamPool, index: number): { seed: string; format_id: string; team_hashes: Record<Seat, string> } {
+  const spec = freshSpec(campaignSeed({ backend_commit: source.fork_commit }), pool, index, source.format_id, source.max_turns, source.actor_mix === undefined ? undefined : (source.actor_mix.mixes as FreshMix[]), undefined, source.actor_mix?.open_format);
+  return { seed: spec.seed, format_id: spec.format_id, team_hashes: { p1: teamHash(spec.teams.p1), p2: teamHash(spec.teams.p2) } };
 }
 
 /** The check of the ledger: a line is battle `index` of THIS corpus, with the seed and the teams the draw gives (a stale, foreign or edited shard is refused). */
@@ -211,6 +231,7 @@ export function battleVerifier(source: CampaignSource, pool: GenerationTeamPool)
   return (b) => {
     if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format, turn cap or shown-species table differ)`);
     const want = expectedBattle(source, pool, b.index);
+    if (b.format_id !== (source.actor_mix?.open_format === undefined ? undefined : want.format_id)) throw new CampaignError(`battle ${b.index} is not of the format its index draws`);
     if (b.seed !== want.seed || b.team_hashes.p1 !== want.team_hashes.p1 || b.team_hashes.p2 !== want.team_hashes.p2) throw new CampaignError(`battle ${b.index} does not have the seed and teams its index draws`);
   };
 }
