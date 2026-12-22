@@ -61,6 +61,8 @@ export const ALLOWED_USERS = new Set([
   "ml/areneon_ml/loop/native_host.py",
   // The operator's switch between native and Showdown play: it reads the run's config and appends one event to its log, and imports no engine.
   "ml/areneon_ml/loop/switch_backend.py",
+  // The check of the engine with the run's own model: its declaration, its result and its deadline. It reads the run's config and records, and imports no engine.
+  "ml/areneon_ml/loop/own_model_check.py",
   "ml/areneon_ml/loop/play.py",
   // The throughput harness's pre-step (M-A, #1539): builds the same standing file the driver hands the play script, with the driver's own code.
   "ml/areneon_ml/loop/native_standing.py",

@@ -47,6 +47,7 @@ from typing import Any
 
 from areneon_contracts.backend_event import BackendEventError
 from areneon_contracts.contracts import ContractError, jcs
+from areneon_contracts.native_check_result import NativeCheckResultError
 
 from areneon_ml.checkpoint.files import CheckpointFileError
 from areneon_ml.checkpoint.provenance import ProvenanceError
@@ -66,8 +67,10 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
+from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_eligible import native_wave_refusals
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError
+from areneon_ml.loop.own_model_check import OwnModelCheckError, declare_check, record_check
 from areneon_ml.loop.play import NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
@@ -542,6 +545,18 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         help="the number of the journal note that holds the owner's decision (required with --to "
         "native). It is stored in the run's event log and does not prove who gave the command",
     )
+    declare = commands.add_parser(
+        "declare-check", help="say which model plays the check of the run's native engine, and when"
+    )
+    declare.add_argument("--run-dir", type=Path, required=True)
+    declare.add_argument("--generation", type=_positive, required=True)
+    declare.add_argument("--first-index", type=_positive, required=True)
+    declare.add_argument("--last-index", type=_positive, required=True)
+    checked = commands.add_parser(
+        "record-check", help="record the result of the check that was declared"
+    )
+    checked.add_argument("--run-dir", type=Path, required=True)
+    checked.add_argument("--result", type=Path, required=True)
     progress = commands.add_parser("progress", help="progress evaluation of a committed generation")
     progress.add_argument("--run-dir", type=Path, required=True)
     progress.add_argument(
@@ -1181,6 +1196,10 @@ def _loop_share(args: argparse.Namespace) -> dict[str, object]:
 
 
 _SIMPLE = {
+    "declare-check": lambda args: declare_check(
+        args.run_dir, args.generation, args.first_index, args.last_index
+    ),
+    "record-check": lambda args: record_check(args.run_dir, args.result),
     "switch-backend": lambda args: switch_backend(args.run_dir, args.to, args.journal),
     "loop-share": _loop_share,
     "progress": _progress,
@@ -1275,6 +1294,9 @@ def main(argv: list[str] | None = None) -> int:
         RunConfigError,
         LoopError,
         SwitchError,
+        OwnModelCheckError,
+        NativeCheckResultError,
+        NativeCheckRuleError,
         BackendEventError,
         NativeStandingError,
         WarmStartError,

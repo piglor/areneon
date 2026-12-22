@@ -16,7 +16,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
-from areneon_contracts.backend_event import GENESIS, line_hash
+from areneon_contracts.backend_event import line_hash
 
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
@@ -27,6 +27,7 @@ from areneon_ml.loop.backend_events import (
     reconcile_run,
 )
 from areneon_ml.loop.native_run import recover_aborted
+from areneon_ml.loop.own_model_check import mode_event, open_causes, recorded_pass
 
 
 class SwitchError(ValueError):
@@ -37,7 +38,7 @@ def _mode_event(events: list[dict[str, Any]]) -> dict[str, Any] | None:
     return next((event for event in reversed(events) if event["kind"] == "mode"), None)
 
 
-def _check_native(events: list[dict[str, Any]], journal: int | None) -> None:
+def _check_native(events: list[dict[str, Any]], journal: int | None, passed: bool) -> None:
     causes = {event["cause"] for event in events}
     if journal is None:
         raise SwitchError(
@@ -50,15 +51,10 @@ def _check_native(events: list[dict[str, Any]], journal: int | None) -> None:
             "the check with this run's own model found a difference: the run stays on Showdown"
         )
     # Whatever came after it (a canary halt, the operator's own switch) does not lift it.
-    since: set[str] = set()
-    for event in reversed(events):
-        if event["kind"] == "mode" and event["backend_mode"] == "native":
-            break
-        since.add(event["cause"])
-    if "check_overdue" in since:
+    if "check_overdue" in open_causes(events) and not passed:
         raise SwitchError(
             "the check with this run's own model is overdue and no pass is recorded: the run "
-            "stays on Showdown until it passes"
+            "stays on Showdown until it passes (record-check)"
         )
 
 
@@ -87,23 +83,10 @@ def switch_backend(
         if mode == to:
             raise SwitchError(f"the run already plays in mode {to}")
         if to == "native":
-            _check_native(events, journal)
-        # The switch belongs to what is finished: the next generation still starts at attempt 1.
-        last = events[-1] if events else None
-        place = (committed, 1)
-        if last is not None:
-            place = max(place, (last["generation"], last["attempt"]))
-        event = {
-            "schema_version": 1,
-            "seq": len(events),
-            "prev": GENESIS if last is None else line_hash(last),
-            "at": max(int(now()), 0 if last is None else last["at"]),
-            "generation": place[0],
-            "attempt": place[1],
-            "kind": "mode",
-            "cause": "operator_off" if journal is None else "owner_decision",
-            "backend_mode": to,
-            **({} if journal is None else {"journal": journal}),
-        }
+            _check_native(events, journal, recorded_pass(run_dir) is not None)
+        cause = "operator_off" if journal is None else "owner_decision"
+        event = mode_event(events, committed, to, cause, now())
+        if journal is not None:
+            event["journal"] = journal
         append_aborted(run_dir, [event])
         return {"backend_mode": to, "from_generation": committed + 1, "head": line_hash(event)}

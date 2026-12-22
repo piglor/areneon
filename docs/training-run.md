@@ -1409,7 +1409,34 @@ refuses while a driver is running, and when the run already plays that way. Anyb
 **Back to native is the owner's decision:** `--journal` is the number of the journal note that holds it. The number is
 kept in `backend-events.jsonl` so that the note can be found. It does not prove who ran the command, and an automated agent
 runs it only on the owner's own words. It is refused after the check with the run's own model found a difference, and
-while that check is overdue.
+while that check is overdue and has not passed.
+
+**The check with the run's own model.** A run that starts from a fresh network on the native engine has to show, by a
+deadline, that both engines still agree when its own model plays. Experiment arms and runs with a warm start need no such check.
+
+1. When the generation that plays is committed, say which battles it plays, before it plays them:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop declare-check --run-dir RUN --generation 30 --first-index 400000 --last-index 423999
+   ```
+
+2. Run the campaign with exactly that checkpoint and those battles, on synthetic teams.
+3. Stop the driver, record the campaign's result file, and start the driver again:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop record-check --run-dir RUN --result RESULT.json
+   ```
+
+The earliest generation, the deadline, the number of steps and the battles that may be used are in
+`config/differential/native-check-rule.v1.json`.
+
+- **A pass** is written into the records of the native generations that follow. A result counts only for this run's own
+  engine, Showdown commit, starting ledger and model. A broken, short or missing result counts as none.
+- **No pass by the deadline:** the run goes on, but on Showdown, and says so. After a late pass, the owner switches back with
+  `switch-backend --to native --journal NUMBER`.
+- **A difference,** even in an unfinished campaign or after a pass: the run stays on Showdown for good.
+- **Too few steps:** the campaign may add battles above its declared last index, up to the rule's limit. A new try
+  after that needs a new declaration with battles nobody has seen.
 
 A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
 process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`

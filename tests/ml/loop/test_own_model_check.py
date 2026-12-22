@@ -1,0 +1,449 @@
+"""The check of a run's native engine with the run's own model: declared, recorded, and enforced by
+the driver at its deadline. The play is a stand-in, and so are the rule's numbers (a check from
+generation 1 on, due by the end of generation 2)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_contracts.native_check_result import (
+    NativeCheckResultError,
+    native_check_result_text,
+)
+from areneon_ml.learner.config import RunConfig
+from areneon_ml.loop import layout, own_model_check
+from areneon_ml.loop.__main__ import main
+from areneon_ml.loop.backend_events import append_aborted, read_run_log
+from areneon_ml.loop.driver import LoopError
+from areneon_ml.loop.native_run import NativeRun
+from areneon_ml.loop.own_model_check import (
+    OwnModelCheckError,
+    declare_check,
+    mode_event,
+    record_check,
+)
+from areneon_ml.loop.pair_identity import pair_identity
+from areneon_ml.loop.play import PlayRequest
+from areneon_ml.loop.switch_backend import SwitchError, switch_backend
+
+from tests.ml.learner.support import edited_config
+from tests.ml.loop.support import make_loop
+from tests.ml.loop.test_native_records import BACKEND, Counts, natively
+from tests.ml.loop.test_native_run import NativePlayer as Standing
+
+RULE: dict[str, Any] = {
+    "schema_version": 1,
+    "max_refused_block_ppm": 10_000,
+    "check_2": {
+        "min_generation": 1,
+        "deadline_generation": 2,
+        "min_steps": 100,
+        "min_class_steps": 5,
+        "max_extra_steps": 50,
+        "max_differences": 0,
+    },
+    "battle_ranges": {"check_2": {"first": 100, "last": 199}},
+}
+SAMPLE = (
+    Path(__file__).resolve().parents[3]
+    / "fixtures/contracts/v1/native-check-result/valid/closed-only.json"
+)
+
+
+@pytest.fixture(autouse=True)
+def rule(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(own_model_check, "load_native_check_rule", lambda: RULE)
+
+
+class Player(Counts, Standing):
+    """Answers like the play script and plays every game where the run's standing says."""
+
+    def __init__(self, config: RunConfig) -> None:
+        super().__init__([0] * 9)
+        self.config = config
+
+    def play(self, request: PlayRequest) -> None:
+        assert request.native is not None
+        events = json.loads(request.native.state_path.read_text())["events"]
+        modes = [event["backend_mode"] for event in events if event["kind"] == "mode"]
+        native = not modes or modes[-1] == "native"
+        self.native_games[request.generation - 1] = 2 if native else 0
+        super().play(request)
+
+
+CONFIG = edited_config(natively)
+
+
+def play(run: Path, generations: int, config: RunConfig = CONFIG) -> list[str]:
+    """Play on to a generation; per generation played, where its games were."""
+    player = Player(config)
+    loop = make_loop(run, config, player)
+    loop.native = NativeRun(ledger={"marker": "ledger"}, routing={"routing_format": 2})
+    before = layout.latest_complete(run) if run.exists() else None
+    loop.run(generations)
+    first = 0 if before is None else before.generation
+    return ["native" if n else "showdown" for n in player.native_games[first:generations]]
+
+
+def causes(run: Path) -> list[str]:
+    return [e["cause"] for e in read_run_log(run) if e["kind"] == "mode"]
+
+
+def result(run: Path, edit: Callable[[dict[str, Any]], None] | None = None) -> Path:
+    """The campaign's file for the run's generation 1 on battles 100 to 119."""
+    identity = pair_identity(run, 1, None)
+    record = layout.read_json(layout.generation_dir(run, 1) / "records" / "battle.json")
+    found: dict[str, Any] = json.loads(SAMPLE.read_text())
+    found["engine"] = {
+        **{key: BACKEND[key] for key in ("backend_commit", "backend_format", "admission_hash")},
+        "showdown_commit": record["manifest"]["showdown_commit"],
+    }
+    found["checkpoint"] = {
+        "generation": 1,
+        **identity["checkpoints"],
+        **{key: identity[key] for key in ("policy_id", "run_config_hash", "encoder_version")},
+    }
+    found["corpus"] |= {
+        "first_index": 100,
+        "declared_last_index": 119,
+        "last_index": 119,
+        "rule_hash": sha256_hex(jcs(RULE)),
+    }
+    found["closed"] = {"battles": 20, "steps": 200}
+    found["classes"] = [{"id": "redirection", "steps": 9}]
+    found["unplayable"] = []
+    if edit is not None:
+        edit(found)
+    path = run.parent / "result.json"
+    path.write_text(native_check_result_text(found), encoding="utf-8")
+    return path
+
+
+def differs(found: dict[str, Any]) -> None:
+    found["differing_battles"] = 1
+    found["differences"] = [
+        {"index": 104, "step": 3, "mode": "natural", "kind": "state", "seat": None}
+    ]
+    found["differing_entities"] = [{"id": "species:x", "battles": 1, "first_index": 104}]
+
+
+def declared(tmp_path: Path, generations: int = 1) -> Path:
+    run = tmp_path / "run"
+    play(run, generations)
+    declare_check(run, 1, 100, 119)
+    return run
+
+
+# -- the deadline --------------------------------------------------------------------------------
+
+
+def test_a_pass_in_time_keeps_the_run_native_and_goes_into_its_records(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    out = record_check(run, result(run))
+    assert (out["found"], out["overdue"]) == ("pass", False)
+    assert play(run, 4) == ["native"] * 3
+    assert causes(run) == []
+    first, last = (
+        layout.read_json(layout.generation_dir(run, g) / "records" / "battle.json") for g in (1, 4)
+    )
+    assert "own_model_check" not in first["simulators"][0]
+    check = last["simulators"][0]["own_model_check"]
+    assert (check["result_hash"], check["generation"]) == (out["result_hash"], 1)
+    assert (check["battles"], check["steps"]) == (20, 200)
+
+
+def test_without_a_result_the_run_goes_to_showdown_after_the_deadline(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = tmp_path / "run"
+    assert play(run, 4) == ["native", "native", "showdown", "showdown"]
+    assert causes(run) == ["check_overdue"]
+    assert capsys.readouterr().err.count("is overdue") == 1
+
+
+def test_a_resume_across_the_deadline_does_the_same(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    assert play(run, 2) == ["native", "native"]
+    assert causes(run) == []
+    assert play(run, 3) == ["showdown"]
+    assert play(run, 4) == ["showdown"]
+    assert causes(run) == ["check_overdue"]
+
+
+def test_a_late_pass_lets_the_owner_switch_back_and_nobody_else(tmp_path: Path) -> None:
+    run = declared(tmp_path, 3)
+    with pytest.raises(SwitchError, match="no pass is recorded"):
+        switch_backend(run, "native", 25152)
+    assert record_check(run, result(run))["overdue"] is True
+    assert play(run, 4) == ["showdown"]  # a pass alone changes nothing
+    with pytest.raises(SwitchError, match="give --journal"):
+        switch_backend(run, "native", None)
+    switch_backend(run, "native", 25152)
+    assert play(run, 6) == ["native", "native"]
+    assert causes(run) == ["check_overdue", "owner_decision"]
+
+
+def test_a_run_that_was_on_showdown_at_the_deadline_needs_a_pass_too(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    play(run, 1)
+    switch_backend(run, "showdown", None)
+    assert play(run, 3) == ["showdown", "showdown"]
+    assert causes(run) == ["operator_off", "check_overdue"]
+    with pytest.raises(SwitchError, match="no pass is recorded"):
+        switch_backend(run, "native", 25152)
+
+
+def test_a_revocation_during_the_run_does_not_void_a_pass(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    # The stand-in's generation 1 revised the ledger: the result names the one the run began with.
+    assert any(event["kind"] == "ledger" for event in read_run_log(run))
+    assert record_check(run, result(run))["found"] == "pass"
+
+
+# -- a difference --------------------------------------------------------------------------------
+
+
+def test_a_difference_moves_the_run_to_showdown_for_good(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    assert record_check(run, result(run, differs))["found"] == "difference"
+    assert causes(run) == ["check_difference"]
+    assert play(run, 4) == ["showdown"] * 3
+    assert causes(run) == ["check_difference"]  # not overdue on top of it
+    with pytest.raises(SwitchError, match="stays on Showdown"):
+        switch_backend(run, "native", 25152)
+    with pytest.raises(OwnModelCheckError, match="no later result lifts it"):
+        record_check(run, result(run))
+
+
+def test_a_difference_counts_in_a_campaign_that_was_cut_short(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+
+    def short(found: dict[str, Any]) -> None:
+        differs(found)
+        found["closed"]["steps"] = 20
+        found["classes"] = [{"id": "redirection", "steps": 0}]
+
+    assert record_check(run, result(run, short))["found"] == "difference"
+
+
+def test_a_later_difference_beats_a_recorded_pass(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    record_check(run, result(run))
+    assert record_check(run, result(run, differs))["found"] == "difference"
+    assert play(run, 2) == ["showdown"]
+
+
+def test_a_crash_between_the_result_and_its_event_is_completed_by_the_driver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = declared(tmp_path)
+    with monkeypatch.context() as patch:
+        patch.setattr(own_model_check, "append_aborted", lambda *_: 1 / 0)
+        with pytest.raises(ZeroDivisionError):
+            record_check(run, result(run, differs))
+    assert causes(run) == []
+    assert play(run, 2) == ["showdown"]
+    assert causes(run) == ["check_difference"]
+
+
+# -- what counts as no result --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("part", "key", "value"),
+    [
+        ("engine", "backend_commit", "4" * 40),
+        ("engine", "showdown_commit", "4" * 40),
+        ("engine", "admission_hash", "4" * 64),
+        ("engine", "backend_format", 2),
+        ("checkpoint", "battle", "4" * 64),
+        ("checkpoint", "run_config_hash", "4" * 64),
+        ("checkpoint", "encoder_version", "enc1:" + "4" * 64),
+        ("checkpoint", "sheet_hash", "4" * 64),
+    ],
+)
+def test_a_result_for_something_else_is_refused(
+    tmp_path: Path, part: str, key: str, value: Any
+) -> None:
+    run = declared(tmp_path)
+    # Even one that found a difference: it says nothing about this run.
+    for also in (None, differs):
+
+        def edit(found: dict[str, Any], also: Any = also) -> None:
+            found[part][key] = value
+            if also is not None:
+                also(found)
+
+        with pytest.raises(OwnModelCheckError, match=rf"not of this run: {part}\.{key}"):
+            record_check(run, result(run, edit))
+    assert causes(run) == []
+
+
+def edits(**corpus: Any) -> Callable[[dict[str, Any]], None]:
+    return lambda found: found["corpus"].update(corpus)
+
+
+@pytest.mark.parametrize(
+    ("edit", "refusal"),
+    [
+        (edits(rule_hash="4" * 64), "no declaration"),
+        (edits(first_index=101, declared_last_index=120, last_index=120), "no declaration"),
+        (lambda f: f["closed"].update(steps=99), "99 compared steps, fewer than 100"),
+        (lambda f: f["classes"][0].update(steps=4), "4 steps of class redirection"),
+    ],
+)
+def test_a_result_that_is_no_pass_is_refused_and_changes_nothing(
+    tmp_path: Path, edit: Callable[[dict[str, Any]], None], refusal: str
+) -> None:
+    run = declared(tmp_path)
+    with pytest.raises(OwnModelCheckError, match=refusal):
+        record_check(run, result(run, edit))
+    assert play(run, 3)[-1] == "showdown"  # it counted as none
+
+
+def test_added_battles_stay_within_the_steps_and_the_range_of_the_rule(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+
+    def added(battles: int, steps: int) -> Callable[[dict[str, Any]], None]:
+        def edit(found: dict[str, Any]) -> None:
+            found["corpus"] |= {"last_index": 119 + battles, "extra_steps": steps}
+            found["closed"] = {"battles": 20 + battles, "steps": 200 + steps}
+
+        return edit
+
+    with pytest.raises(OwnModelCheckError, match="51 steps were added, more than 50"):
+        record_check(run, result(run, added(5, 51)))
+    with pytest.raises(OwnModelCheckError, match="leave the range"):
+        record_check(run, result(run, added(81, 50)))
+    assert record_check(run, result(run, added(5, 50)))["found"] == "pass"
+
+
+@pytest.mark.parametrize(
+    ("blocks", "missed"),
+    [
+        ((0, 0), "the model reads the opponent sheet and read none"),
+        ((1_000, 11), "11 of 1000 sheet blocks were refused"),
+        ((1_000, 10), None),
+    ],
+)
+def test_a_model_that_reads_the_sheet_is_held_to_its_blocks(
+    blocks: tuple[int, int], missed: str | None
+) -> None:
+    found = json.loads(SAMPLE.read_text())
+    found["closed"]["steps"], found["classes"] = 200, []
+    found["checkpoint"]["sheet_hash"] = "8" * 64
+    found["sheet_blocks"] = {"read": blocks[0], "refused": blocks[1]}
+    assert own_model_check.shortfalls(found, RULE) == ([] if missed is None else [missed])
+
+
+def test_a_broken_file_is_refused(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    path = result(run)
+    path.write_text(path.read_text()[:-20], encoding="utf-8")
+    with pytest.raises(NativeCheckResultError):
+        record_check(run, path)
+
+
+def test_the_same_result_twice_is_one_and_another_pass_is_refused(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    assert record_check(run, result(run)) == record_check(run, result(run))
+    with pytest.raises(OwnModelCheckError, match="another pass"):
+        record_check(run, result(run, lambda f: f["closed"].update(steps=201)))
+
+
+# -- the declaration -----------------------------------------------------------------------------
+
+
+def test_a_declaration_names_a_committed_model_and_battles_of_its_own(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    play(run, 1)
+    for generation, first, last, message in (
+        (0, 100, 119, "generation 1 or later"),
+        (2, 100, 119, "is not committed"),
+        (1, 99, 119, "lie in 100 to 199"),
+        (1, 100, 200, "lie in 100 to 199"),
+        (1, 119, 100, "lie in 100 to 199"),
+    ):
+        with pytest.raises(OwnModelCheckError, match=message):
+            declare_check(run, generation, first, last)
+    declare_check(run, 1, 100, 119)
+    with pytest.raises(OwnModelCheckError, match="battles up to 119 were declared before"):
+        declare_check(run, 1, 110, 130)
+    declare_check(run, 1, 120, 139)  # a second try on fresh battles
+    record_check(run, result(run))
+    with pytest.raises(OwnModelCheckError, match="a pass is recorded already"):
+        declare_check(run, 1, 140, 159)
+
+
+def full_tier_arm(raw: dict[str, Any]) -> None:
+    natively(raw)
+    raw["experiment_arm"] = True
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda _raw: None,
+        lambda raw: natively(raw, tier="provisional"),
+        full_tier_arm,
+    ],
+)
+def test_runs_that_need_no_check_are_left_alone(
+    tmp_path: Path, edit: Callable[[dict[str, Any]], None]
+) -> None:
+    config = edited_config(edit)
+    run = tmp_path / "run"
+    if config.raw["generation"].get("backends"):
+        assert play(run, 4, config) == ["native"] * 4
+        assert causes(run) == []
+    else:
+        make_loop(run, config).run(1)
+    with pytest.raises(OwnModelCheckError, match="needs no check"):
+        declare_check(run, 1, 100, 119)
+    with pytest.raises(OwnModelCheckError, match="holds no run"):
+        declare_check(tmp_path / "absent", 1, 100, 119)
+
+
+def test_an_unreadable_state_stops_the_run_and_is_never_read_as_no_result(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    (run / "native" / own_model_check.STATE).write_text('{"format":"other"}\n')
+    with pytest.raises(LoopError, match="own-model-check/1 record"):
+        play(run, 2)
+
+
+def test_a_missing_generation_cannot_be_named_by_a_result(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    path = result(run, lambda found: found["checkpoint"].update(generation=7))
+    with pytest.raises(OwnModelCheckError, match="generation 7 cannot be read"):
+        record_check(run, path)
+
+
+def test_the_events_continue_whatever_the_log_holds(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    with layout.run_lock(run):
+        events = read_run_log(run)
+        halt = mode_event(events, 1, "showdown", "canary_failure", 9_000.0)
+        append_aborted(run, [halt])
+    record_check(run, result(run, differs), now=lambda: 1.0)  # the clock went back
+    assert [event["at"] for event in read_run_log(run)][-2:] == [9_000, 9_000]
+
+
+def test_the_commands_print_what_they_recorded(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = tmp_path / "run"
+    play(run, 1)
+    capsys.readouterr()
+    where = ["--run-dir", str(run)]
+    declare = ["declare-check", *where, "--generation", "1", "--first-index", "100"]
+    assert main([*declare, "--last-index", "119"]) == 0
+    assert json.loads(capsys.readouterr().out)["last_index"] == 119
+    assert main(["record-check", *where, "--result", str(result(run))]) == 0
+    assert json.loads(capsys.readouterr().out)["found"] == "pass"
+    assert main([*declare, "--last-index", "119"]) != 0
+    assert "recorded already" in capsys.readouterr().err

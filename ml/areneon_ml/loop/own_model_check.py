@@ -1,0 +1,334 @@
+"""The check of a run's native engine with the run's own model (ADR-031 erratum E31.2, Check 2):
+its declaration, its recorded result and its deadline.
+
+A lineage that starts from a fresh network may start on the native engine before a model of its own
+has played the comparison. So one of its own checkpoints has to play it later, by a deadline:
+
+* ``declare-check`` writes which generation plays and which battles, before the campaign starts;
+* ``record-check`` reads the campaign's ``NativeCheckResult`` and records a pass or a difference.
+  A result counts only for the run's own engine commit, Showdown pin, starting ledger, model and
+  declared battles; a missing, broken or short one counts as none;
+* the driver, before each generation after the deadline, moves play to Showdown when no pass is
+  recorded (``check_overdue`` in the run's event log). Training goes on.
+
+The numbers are the reviewed rule record's (``native_check_rule``). The state is
+``<run>/native/own-model-check.json``, outside every hash; the event log holds what it led to.
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+from areneon_contracts.backend_event import GENESIS, line_hash
+from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_contracts.native_check_result import read_native_check_result_text
+
+from areneon_ml.checkpoint.record import read_record
+from areneon_ml.learner.config import RunConfig, read_run_config
+from areneon_ml.loop import layout
+from areneon_ml.loop.backend_events import append_aborted, cut_torn_line, read_run_log
+from areneon_ml.loop.native_check_rule import load_native_check_rule
+from areneon_ml.loop.native_run import SUMMARY_DIR
+
+STATE = "own-model-check.json"
+FORMAT = "own-model-check/1"
+_PPM = 1_000_000
+
+
+class OwnModelCheckError(ValueError):
+    """A declaration or a result is refused; nothing of it was recorded."""
+
+
+# -- which runs, and what they recorded ----------------------------------------------------------
+
+
+def needs_check(config: RunConfig) -> bool:
+    """A lineage from a fresh network that plays natively, and no experiment arm: an arm has its
+    own rule (one difference ends native play)."""
+    return (
+        bool(config.raw["generation"].get("backends"))
+        and config.raw.get("experiment_arm") is not True
+        and config.warm_start is None
+    )
+
+
+def _read(run_dir: Path) -> dict[str, Any]:
+    path = run_dir / SUMMARY_DIR / STATE
+    if not path.exists():
+        return {"format": FORMAT, "declared": [], "result": None}
+    state: Any = layout.read_json(path)
+    if (
+        not isinstance(state, dict)
+        or set(state) != {"format", "declared", "result"}
+        or state["format"] != FORMAT
+    ):
+        raise OwnModelCheckError(f"native/{STATE} is not an {FORMAT} record")
+    return state
+
+
+def _write(run_dir: Path, state: dict[str, Any]) -> None:
+    directory = run_dir / SUMMARY_DIR
+    directory.mkdir(exist_ok=True)
+    layout.write_atomic(directory / STATE, jcs(state) + b"\n")
+
+
+def recorded_pass(run_dir: Path) -> dict[str, Any] | None:
+    """What a checkpoint's simulator record says of the run's pass (``own_model_check``)."""
+    result = _read(run_dir)["result"]
+    return None if result is None or result["found"] != "pass" else result["pass"]
+
+
+# -- the event log -------------------------------------------------------------------------------
+
+
+def open_causes(events: list[dict[str, Any]]) -> set[str]:
+    """The causes logged since the run last went back to native: what still holds."""
+    since: set[str] = set()
+    for event in reversed(events):
+        if event["kind"] == "mode" and event["backend_mode"] == "native":
+            break
+        since.add(event["cause"])
+    return since
+
+
+def mode_event(
+    events: list[dict[str, Any]], committed: int, to: str, cause: str, now: float
+) -> dict[str, Any]:
+    """The next line of the log: a switch that belongs to what is finished, so the next
+    generation still starts at attempt 1."""
+    last = events[-1] if events else None
+    place = (committed, 1)
+    if last is not None:
+        place = max(place, (last["generation"], last["attempt"]))
+    return {
+        "schema_version": 1,
+        "seq": len(events),
+        "prev": GENESIS if last is None else line_hash(last),
+        "at": max(int(now), 0 if last is None else last["at"]),
+        "generation": place[0],
+        "attempt": place[1],
+        "kind": "mode",
+        "cause": cause,
+        "backend_mode": to,
+    }
+
+
+def hold_to_check(
+    run_dir: Path, config: RunConfig, committed: int, *, now: Callable[[], float] = time.time
+) -> str | None:
+    """Before the generation after ``committed``: log what the check demands and the log does not
+    say yet, and return its cause. Needs the run lock.
+
+    ``check_difference``: a difference was recorded and a crash kept its event out of the log.
+    ``check_overdue``: the deadline has passed without a pass. It is logged for a run that is on
+    Showdown for another reason as well: the way back then needs a pass."""
+    if not needs_check(config):
+        return None
+    result = _read(run_dir)["result"]
+    events = read_run_log(run_dir)
+    if any(event["cause"] == "check_difference" for event in events):
+        return None
+    if result is not None and result["found"] == "difference":
+        cause = "check_difference"
+    elif (
+        result is None
+        and committed >= load_native_check_rule()["check_2"]["deadline_generation"]
+        and "check_overdue" not in open_causes(events)
+    ):
+        cause = "check_overdue"
+    else:
+        return None
+    append_aborted(run_dir, [mode_event(events, committed, "showdown", cause, now())])
+    return cause
+
+
+# -- the declaration -----------------------------------------------------------------------------
+
+
+def _run_config(run_dir: Path) -> RunConfig:
+    path = run_dir / layout.CONFIG
+    if not path.is_file():  # before the lock, which would make the directory
+        raise OwnModelCheckError("--run-dir holds no run")
+    config = read_run_config(layout.read_json(path))
+    if not needs_check(config):
+        raise OwnModelCheckError(
+            "this run needs no check with its own model: only a lineage from a fresh network that "
+            "plays natively, and is no experiment arm, does"
+        )
+    return config
+
+
+def declare_check(run_dir: Path, generation: int, first: int, last: int) -> dict[str, Any]:
+    """Write which model plays which battles, before it plays them; what the command prints."""
+    _run_config(run_dir)
+    rule = load_native_check_rule()
+    with layout.run_lock(run_dir):
+        state = _read(run_dir)
+        if state["result"] is not None:
+            raise OwnModelCheckError(f"a {state['result']['found']} is recorded already")
+        if generation < rule["check_2"]["min_generation"]:
+            raise OwnModelCheckError(
+                f"the model is of generation {rule['check_2']['min_generation']} or later"
+            )
+        if not layout.generation_dir(run_dir, generation).is_dir():
+            raise OwnModelCheckError(f"generation {generation} is not committed")
+        allowed = rule["battle_ranges"]["check_2"]
+        if not allowed["first"] <= first <= last <= allowed["last"]:
+            raise OwnModelCheckError(
+                f"the battles lie in {allowed['first']} to {allowed['last']}, which no other "
+                "campaign plays"
+            )
+        # A range that was declared may have been looked at: another try plays other battles.
+        used = max((entry["last_index"] for entry in state["declared"]), default=first - 1)
+        if first <= used:
+            raise OwnModelCheckError(f"battles up to {used} were declared before: start above them")
+        entry = {
+            "generation": generation,
+            "first_index": first,
+            "last_index": last,
+            "rule_hash": sha256_hex(jcs(rule)),
+        }
+        state["declared"].append(entry)
+        _write(run_dir, state)
+        return entry
+
+
+# -- the result ----------------------------------------------------------------------------------
+
+
+def _mismatches(run_dir: Path, config: RunConfig, result: dict[str, Any]) -> list[str]:
+    """What of the result is not this run's (its engine, pin, ledger and model)."""
+    # Here: the progress evaluation it reads the pair with imports the driver.
+    from areneon_ml.loop.pair_identity import (  # noqa: PLC0415
+        PairIdentityError,
+        pair_identity,
+    )
+
+    backend = config.raw["generation"]["backends"][0]
+    generation = result["checkpoint"]["generation"]
+    try:
+        identity = pair_identity(run_dir, generation, None)
+    except (PairIdentityError, OSError) as error:
+        raise OwnModelCheckError(f"generation {generation} cannot be read: {error}") from error
+    record = read_record(
+        layout.read_json(layout.generation_dir(run_dir, generation) / "records" / "battle.json")
+    )
+    own = {
+        "engine": {
+            **{key: backend[key] for key in ("backend_commit", "backend_format")},
+            "admission_hash": backend["admission_hash"],
+            "showdown_commit": record.manifest["showdown_commit"],
+        },
+        "checkpoint": {
+            **identity["checkpoints"],
+            **{
+                key: identity.get(key)
+                for key in ("policy_id", "run_config_hash", "encoder_version", "sheet_hash")
+            },
+        },
+    }
+    return [
+        f"{part}.{key}"
+        for part, facts in own.items()
+        for key, value in facts.items()
+        if result[part].get(key) != value
+    ]
+
+
+def shortfalls(result: dict[str, Any], rule: dict[str, Any]) -> list[str]:
+    """Why a result without a difference is no pass: each floor and limit of the rule it misses."""
+    check = rule["check_2"]
+    steps = result["closed"]["steps"] + result["open"]["steps"]
+    added = result["corpus"]["extra_steps"]
+    out = []
+    if steps < check["min_steps"]:
+        out.append(f"{steps} compared steps, fewer than {check['min_steps']}")
+    out += [
+        f"{entry['steps']} steps of class {entry['id']}, fewer than {check['min_class_steps']}"
+        for entry in result["classes"]
+        if entry["steps"] < check["min_class_steps"]
+    ]
+    if added > check["max_extra_steps"]:
+        out.append(f"{added} steps were added, more than {check['max_extra_steps']}")
+    blocks = result["sheet_blocks"]
+    if "sheet_hash" in result["checkpoint"]:
+        if blocks["read"] == 0:
+            out.append("the model reads the opponent sheet and read none")
+        elif blocks["refused"] * _PPM > rule["max_refused_block_ppm"] * blocks["read"]:
+            out.append(f"{blocks['refused']} of {blocks['read']} sheet blocks were refused")
+    return out
+
+
+def _check_declared(state: dict[str, Any], result: dict[str, Any], rule: dict[str, Any]) -> None:
+    corpus = result["corpus"]
+    asked = {
+        "generation": result["checkpoint"]["generation"],
+        "first_index": corpus["first_index"],
+        "last_index": corpus["declared_last_index"],
+        "rule_hash": corpus["rule_hash"],
+    }
+    if asked not in state["declared"]:
+        raise OwnModelCheckError(
+            "no declaration of this run names this model, these battles and this rule"
+        )
+    if corpus["last_index"] > rule["battle_ranges"]["check_2"]["last"]:
+        raise OwnModelCheckError("the added battles leave the range of this check")
+
+
+def _pass_of(result: dict[str, Any], result_hash: str) -> dict[str, Any]:
+    engine, checkpoint = result["engine"], result["checkpoint"]
+    return {
+        "result_hash": result_hash,
+        **{key: engine[key] for key in ("backend_commit", "showdown_commit", "admission_hash")},
+        **{key: checkpoint[key] for key in ("generation", "preview", "battle")},
+        **{key: result["closed"][key] + result["open"][key] for key in ("battles", "steps")},
+    }
+
+
+def record_check(
+    run_dir: Path, path: Path, *, now: Callable[[], float] = time.time
+) -> dict[str, Any]:
+    """Record a result file; what the command prints. A refusal is an ``OwnModelCheckError`` or
+    the contract's ``NativeCheckResultError``, and counts as no result."""
+    config = _run_config(run_dir)
+    rule = load_native_check_rule()
+    result = read_native_check_result_text(path.read_text(encoding="utf-8"))
+    result_hash = sha256_hex(jcs(result))
+    with layout.run_lock(run_dir):
+        cut_torn_line(run_dir)
+        state = _read(run_dir)
+        wrong = _mismatches(run_dir, config, result)
+        if wrong:
+            raise OwnModelCheckError(f"the result is not of this run: {', '.join(wrong)}")
+        _check_declared(state, result, rule)
+        # A difference counts however short the campaign was.
+        differs = result["differing_battles"] > rule["check_2"]["max_differences"]
+        missed = [] if differs else shortfalls(result, rule)
+        if missed:
+            raise OwnModelCheckError(f"no pass: {'; '.join(missed)}")
+        before = state["result"]
+        if before is not None and before["result_hash"] != result_hash:
+            if before["found"] == "difference":
+                raise OwnModelCheckError("a difference is recorded, and no later result lifts it")
+            if not differs:
+                raise OwnModelCheckError("another pass is recorded already")
+        found = "difference" if differs else "pass"
+        state["result"] = {
+            "found": found,
+            "result_hash": result_hash,
+            **({} if differs else {"pass": _pass_of(result, result_hash)}),
+        }
+        # The state first: after a crash in between, this command or the driver logs the event.
+        _write(run_dir, state)
+        newest = layout.latest_complete(run_dir)
+        assert newest is not None  # the model's generation is committed
+        hold_to_check(run_dir, config, newest.generation, now=now)
+        return {
+            "found": found,
+            "result_hash": result_hash,
+            # An overdue run needs the owner's switch as well (``switch-backend``).
+            "overdue": "check_overdue" in open_causes(read_run_log(run_dir)),
+        }

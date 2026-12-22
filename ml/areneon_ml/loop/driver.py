@@ -21,6 +21,7 @@ across machines or torch builds, and a CUDA learner is not bit-reproducible.
 from __future__ import annotations
 
 import shutil
+import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -67,6 +68,7 @@ from areneon_ml.loop.metrics import (
     profile_record,
     write_metrics,
 )
+from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_host import bind_host
 from areneon_ml.loop.native_run import (
     HISTORY,
@@ -78,6 +80,7 @@ from areneon_ml.loop.native_run import (
     standing_state,
     summary_dir,
 )
+from areneon_ml.loop.own_model_check import OwnModelCheckError, hold_to_check, recorded_pass
 from areneon_ml.loop.play import GenerationPlayer, PlayRequest
 from areneon_ml.loop.population_provenance import (
     PopulationProvenanceError,
@@ -105,6 +108,13 @@ from areneon_ml.model.network import ROLES, PolicyNetwork, init_network
 
 StageHook = Callable[[int, str], None]
 Clock = Callable[[], float]
+#: What the run says when the check with its own model moves its play to Showdown.
+_CHECK_WORDS = {
+    "check_overdue": "WARNING: the check with this run's own model is overdue. The next "
+    "generations are played on Showdown until it has passed and the owner switches back.",
+    "check_difference": "WARNING: the check with this run's own model found a difference. This run "
+    "is played on Showdown from here on.",
+}
 
 
 class LoopError(ValueError):
@@ -625,11 +635,19 @@ class Loop:
             summary["manifest"],
             label_set_hashes=label_sets,
             game_manifests=game_manifests,
-            simulators=native_simulators(self.config, league.native),
+            simulators=self._simulators(league),
         )
         return self._finish_native(
             generation, native_summary, self._seal(generation, work, sealing, timing)
         )
+
+    def _simulators(self, league: LeagueRunRecord) -> tuple[dict[str, Any], ...] | None:
+        """The generation's native simulator, with the run's passed check of it once recorded."""
+        found = native_simulators(self.config, league.native)
+        passed = None if found is None else recorded_pass(self.run_dir)
+        if found is None or passed is None:
+            return found
+        return tuple({**simulator, "own_model_check": passed} for simulator in found)
 
     # -- native generations (N7 S7f) -----------------------------------------
 
@@ -666,6 +684,12 @@ class Loop:
         """The standing file for the play script, or None for a run with no native backend."""
         if self.native is None:
             return None
+        try:
+            cause = hold_to_check(self.run_dir, self.config, last_committed)
+        except (OwnModelCheckError, NativeCheckRuleError) as error:
+            raise LoopError(str(error)) from error
+        if cause is not None:
+            sys.stderr.write(f"areneon loop: {_CHECK_WORDS[cause]}\n")
         directory = summary_dir(self.run_dir)
         directory.mkdir(exist_ok=True)
         state_path = directory / f".state-g{generation:06d}.json"
