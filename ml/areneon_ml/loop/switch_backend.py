@@ -20,7 +20,12 @@ from areneon_contracts.backend_event import GENESIS, line_hash
 
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
-from areneon_ml.loop.backend_events import append_aborted, read_run_log, reconcile_run
+from areneon_ml.loop.backend_events import (
+    append_aborted,
+    cut_torn_line,
+    read_run_log,
+    reconcile_run,
+)
 from areneon_ml.loop.native_run import recover_aborted
 
 
@@ -37,14 +42,20 @@ def _check_native(events: list[dict[str, Any]], journal: int | None) -> None:
     if journal is None:
         raise SwitchError(
             "the way back to native is the owner's decision: give --journal, the number of the "
-            "journal note that holds it"
+            "journal note that holds it. The number says where to look; it does not prove who gave "
+            "the command"
         )
     if "check_difference" in causes:
         raise SwitchError(
             "the check with this run's own model found a difference: the run stays on Showdown"
         )
-    last = _mode_event(events)
-    if last is not None and last["cause"] == "check_overdue":
+    # Whatever came after it (a canary halt, the operator's own switch) does not lift it.
+    since: set[str] = set()
+    for event in reversed(events):
+        if event["kind"] == "mode" and event["backend_mode"] == "native":
+            break
+        since.add(event["cause"])
+    if "check_overdue" in since:
         raise SwitchError(
             "the check with this run's own model is overdue and no pass is recorded: the run "
             "stays on Showdown until it passes"
@@ -66,6 +77,7 @@ def switch_backend(
         newest = layout.latest_complete(run_dir)
         committed = 0 if newest is None else newest.generation
         # What a crash kept out of the log comes first, as at a resume.
+        cut_torn_line(run_dir)
         recover_aborted(run_dir)
         directories = [layout.generation_dir(run_dir, g) for g in range(1, committed + 1)]
         reconcile_run(run_dir, [path for path in directories if path.is_dir()])

@@ -118,6 +118,8 @@ def test_what_a_failed_generation_logged_stays_before_the_switch(tmp_path: Path)
         (["operator_off"], "native", None, "give --journal"),
         (["consecutive_differences"], "native", None, "give --journal"),
         (["check_overdue"], "native", 25152, "no pass is recorded"),
+        (["check_overdue", "canary_failure"], "native", 25152, "no pass is recorded"),
+        (["check_overdue", "operator_off"], "native", 25152, "no pass is recorded"),
         (["check_difference"], "native", 25152, "stays on Showdown"),
         (["check_difference", "operator_off"], "native", 25152, "stays on Showdown"),
     ],
@@ -141,6 +143,42 @@ def test_a_directory_without_a_native_run_is_refused_and_left_alone(tmp_path: Pa
     played(tmp_path / "s", 1)
     with pytest.raises(SwitchError, match="declares no native backend"):
         switch_backend(tmp_path / "s", "showdown", None)
+
+
+@pytest.mark.parametrize("go_on", ["the command", "the driver"])
+def test_a_torn_first_line_is_cut_before_anything_reads_the_log(tmp_path: Path, go_on: str) -> None:
+    run = native_run(tmp_path / "r", 0)  # no event yet, so nothing to append
+    (run / EVENT_LOG).write_text('{"admission_hash":"aaaa')
+    if go_on == "the command":
+        assert switch_backend(run, "showdown", None)["from_generation"] == 1
+        assert [event["cause"] for event in read_run_log(run)] == ["operator_off"]
+    else:
+        assert play_on(run, 1).states[0]["events"] == []
+
+
+def test_the_missing_journal_is_asked_for_with_what_it_is_worth(tmp_path: Path) -> None:
+    run = native_run(tmp_path / "r")
+    switch_backend(run, "showdown", None)
+    with pytest.raises(SwitchError, match="does not prove who gave the command"):
+        switch_backend(run, "native", None)
+
+
+def test_a_way_back_after_an_overdue_check_closes_it(tmp_path: Path) -> None:
+    run = native_run(tmp_path / "r")
+    logged_mode(run, "check_overdue")
+    with layout.run_lock(run):  # as the owner's switch after a recorded pass
+        events = read_run_log(run)
+        back = next_event(
+            events,
+            1,
+            kind="mode",
+            cause="owner_decision",
+            backend_mode="native",
+            journal=25152,
+        )
+        append_aborted(run, [back])
+    switch_backend(run, "showdown", None)
+    assert switch_backend(run, "native", 25153)["backend_mode"] == "native"
 
 
 def test_the_command_prints_the_switch_and_waits_for_no_driver(

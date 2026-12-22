@@ -47,6 +47,7 @@ from areneon_ml.loop import layout, teacher_prefetch
 from areneon_ml.loop.backend_events import (
     append_committed,
     assert_run_lock_held,
+    cut_torn_line,
     read_run_log,
     reconcile_run,
     stage_events,
@@ -353,6 +354,7 @@ class Loop:
         newest = layout.latest_complete(self.run_dir)
         result = RunResult(None if newest is None else newest.generation, discarded)
         if self.native is not None:
+            cut_torn_line(self.run_dir)
             try:
                 bind_host(self.run_dir, self.native, newest.generation if newest else 0)
             except NativeStandingError as error:
