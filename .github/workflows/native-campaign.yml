@@ -60,6 +60,11 @@ on:
         required: false
         default: ""
         type: string
+      pair_tests:
+        description: Battle with a pair - the pair's passed tests (what areneon_ml.loop.pair_tests writes; figures and the policy id only); the campaign does not start without them
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -92,6 +97,7 @@ jobs:
           COMMIT: ${{ inputs.commit }}
           SHA: ${{ github.sha }}
           PAIR: ${{ inputs.pair_identity }}
+          PAIR_TESTS: ${{ inputs.pair_tests }}
         shell: bash
         run: |
           set -euo pipefail
@@ -109,6 +115,8 @@ jobs:
                 for ((k = 0; k < SHARDS; k++)); do ids+=("$k"); done
               else
                 (( SHARDS % 4 == 0 )) || { echo "battle shards must be a multiple of 4 (the mixes)" >&2; exit 1; }
+                # The shard command judges them by the versioned rule; here only that they are there, of the document's kind and of this pair.
+                [[ -n "$PAIR_TESTS" ]] && echo "$PAIR_TESTS" | jq -e --argjson pair "$PAIR" '(type == "object") and (.format == "pair-tests/1") and (.policy_id == $pair.policy_id) and ((keys - ["format","policy_id","t1","t2","t3"]) == [])' > /dev/null || { echo "a campaign with a pair needs pair_tests: the passed tests of this pair" >&2; exit 1; }
                 # Hashes and names only: exactly the keys areneon_ml.loop.pair_identity prints, no more, and no string that is an absolute, home, parent-relative, drive or backslash path.
                 echo "$PAIR" | jq -e '(type == "object") and (.mode == "sample") and ((keys - ["lineage_id","run_config_hash","generation","member","checkpoints","encoder_version","features_hash","play","policy_id","mode","sheet_hash"]) == []) and ([.. | strings | select(test("^[/~.]|[\\\\]|^[A-Za-z]:|[.][.]"))] == []) and (.checkpoints | type == "object" and ((keys - ["preview","battle"]) == [])) and (.play == null or (.play | type == "object" and ((keys - ["temperature_ppm"]) == []))) and (.policy_id | test("^policy:[0-9a-f]{64}$")) and (.checkpoints.battle | test("^[0-9a-f]{64}$")) and (.checkpoints.preview | test("^[0-9a-f]{64}$")) and ((has("sheet_hash") | not) or (.sheet_hash | type == "string" and test("^[0-9a-f]{64}$")))' > /dev/null || { echo "pair_identity is not a pair identity" >&2; exit 1; }
                 # The pair's mix is battle i mod 4 = 3: those shards are the owner's, run locally.
@@ -312,6 +320,7 @@ jobs:
           COUNT: ${{ inputs.count }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           PAIR: ${{ inputs.pair_identity }}
+          PAIR_TESTS: ${{ inputs.pair_tests }}
           DATASET_DIR: ${{ steps.data.outputs.dir }}
         shell: bash
         run: |
@@ -323,7 +332,8 @@ jobs:
           pair_args=()
           if [[ "$CAMPAIGN" == battle && -n "$PAIR" ]]; then
             printf '%s\n' "$PAIR" > "$RUNNER_TEMP/pair-identity.json"
-            pair_args=(--pair-identity "$RUNNER_TEMP/pair-identity.json")
+            printf '%s\n' "$PAIR_TESTS" > "$RUNNER_TEMP/pair-tests.json"
+            pair_args=(--pair-identity "$RUNNER_TEMP/pair-identity.json" --pair-tests "$RUNNER_TEMP/pair-tests.json")
           fi
           free -g | head -2
           run_one() {

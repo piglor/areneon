@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import type { CampaignBattle, CampaignLine, CampaignSource } from "../src/native-campaign.ts";
 import { checkOne, type CheckOneReport, type PairTests, PairTestsError, readPairTests } from "../src/native-check-report.ts";
-import { loadNativeCheckRule, type NativeCheckRule } from "../src/native-check-rule.ts";
+import { inRange, loadNativeCheckRule, type NativeCheckRule, readNativeCheckRule } from "../src/native-check-rule.ts";
 
 const POLICY = `policy:${"e".repeat(64)}`;
 const HASH = "a".repeat(64);
@@ -18,8 +18,9 @@ const RULE: NativeCheckRule = {
   schema_version: 1,
   max_refused_block_ppm: 10_000,
   check_1: { min_battles: 16, min_pair_battles: 4, min_pair_steps: 20, min_scripted_steps: 60, min_class_steps: 80, min_pair_class_steps: 20, audits: 3, max_differences: 0 },
-  check_2: { min_steps: 1, min_class_steps: 1, max_extra_steps: 1, max_differences: 0 },
+  check_2: { min_steps: 1, min_class_steps: 1, max_extra_steps: 1, max_differences: 0, min_generation: 1, deadline_generation: 2 },
   pair_tests: { t2_games: 400, t2_score_lower_bound_above_ppm: 600_000, t3_steps_per_group: 30_000, t3_min_distance_ppm: 200_000, t3_scripted_distance_below_ppm: 100_000 },
+  battle_ranges: { check_1: { first: 0, last: 15 }, check_2: { first: 16, last: 31 }, pair_tests: { first: 32, last: 47 } },
 };
 const TESTS: PairTests = { format: "pair-tests/1", policy_id: POLICY, t1: { preview_alarm: false, battle_alarm: false }, t2: { games: 400, score_lower_bound_ppm: 600_001 }, t3: { steps_per_group: 30_000, distance_ppm: 200_000, scripted_distance_ppm: 99_999 } };
 const battle = (index: number, over: Partial<CampaignBattle> = {}, sheet = true): CampaignBattle => {
@@ -132,9 +133,27 @@ describe("the committed rule", () => {
       schema_version: 1,
       max_refused_block_ppm: 10_000,
       check_1: { min_battles: 200_000, min_pair_battles: 50_000, min_pair_steps: 500_000, min_scripted_steps: 2_600_000, min_class_steps: 200, min_pair_class_steps: 200, audits: 3, max_differences: 0 },
-      check_2: { min_steps: 250_000, min_class_steps: 200, max_extra_steps: 100_000, max_differences: 0 },
+      check_2: { min_steps: 250_000, min_class_steps: 200, max_extra_steps: 100_000, max_differences: 0, min_generation: 30, deadline_generation: 50 },
       pair_tests: { t2_games: 400, t2_score_lower_bound_above_ppm: 600_000, t3_steps_per_group: 30_000, t3_min_distance_ppm: 200_000, t3_scripted_distance_below_ppm: 100_000 },
+      battle_ranges: { check_1: { first: 0, last: 399_999 }, check_2: { first: 400_000, last: 899_999 }, pair_tests: { first: 900_000, last: 999_999 } },
     });
+  });
+
+  it("sets the second check's generation before its deadline", () => {
+    const rule = loadNativeCheckRule();
+    for (const min_generation of [50, 51]) expect(() => readNativeCheckRule({ ...rule, check_2: { ...rule.check_2, min_generation } })).toThrow("not before its deadline_generation");
+    expect(readNativeCheckRule({ ...rule, check_2: { ...rule.check_2, min_generation: 49 } })).toBeTruthy();
+  });
+
+  it("keeps the three purposes' battles apart", () => {
+    const rule = loadNativeCheckRule();
+    const ranges = (over: object) => () => readNativeCheckRule({ ...rule, battle_ranges: { ...rule.battle_ranges, ...over } });
+    expect(ranges({ pair_tests: { first: 1_000_000, last: 1_000_000 } })()).toBeTruthy();
+    for (const over of [{ pair_tests: { first: 899_999, last: 999_999 } }, { check_2: { first: 399_999, last: 500_000 } }, { check_2: { first: 500_000, last: 499_999 } }]) expect(ranges(over)).toThrow("not disjoint ranges");
+    expect(ranges({ more: { first: 1, last: 2 } })).toThrow("battle_ranges does not have exactly its known keys");
+    expect(ranges({ check_1: { first: 0 } })).toThrow("battle_ranges.check_1 does not have exactly its known keys");
+    const range = { first: 10, last: 19 };
+    expect([[10, 20], [19, 20], [9, 12], [15, 21], [12, 12]].map(([from, end]) => inRange(range, from as number, end as number))).toEqual([true, true, false, false, false]);
   });
 });
 

@@ -76,6 +76,19 @@ function floor(id: string, rule: Floor["rule"], need: number, found: number | nu
   return { id, rule, need, found: n, met: n !== null && HOLDS[rule](n, need) };
 }
 
+/** The pair's own tests against the rule's marks; a figure that is missing is a mark not met. */
+export function pairTestFloors(rule: NativeCheckRule, tests: PairTests | undefined): Floor[] {
+  const t = rule.pair_tests;
+  return [
+    floor("t1_health_alarms", "at_most", 0, tests?.t1 === undefined ? null : Number(tests.t1.preview_alarm) + Number(tests.t1.battle_alarm)),
+    floor("t2_games", "at_least", t.t2_games, tests?.t2?.games),
+    floor("t2_score_lower_bound_ppm", "above", t.t2_score_lower_bound_above_ppm, tests?.t2?.score_lower_bound_ppm),
+    floor("t3_steps_per_group", "at_least", t.t3_steps_per_group, tests?.t3?.steps_per_group),
+    floor("t3_distance_ppm", "at_least", t.t3_min_distance_ppm, tests?.t3?.distance_ppm),
+    floor("t3_scripted_distance_ppm", "below", t.t3_scripted_distance_below_ppm, tests?.t3?.scripted_distance_ppm),
+  ];
+}
+
 /** The combinations of two entities that acted in one compared step of a pair battle and in none of a scripted one. */
 function newCombinations(pair: readonly CampaignBattle[], scripted: readonly CampaignBattle[]): CheckOneReport["new_combinations"] {
   const ids = new Map<string, number>();
@@ -109,7 +122,7 @@ function newCombinations(pair: readonly CampaignBattle[], scripted: readonly Cam
 export function checkOne(rule: NativeCheckRule, source: CampaignSource, lines: readonly CampaignLine[], classes: InteractionClasses, audits: readonly string[], tests: PairTests | undefined): CheckOneReport | undefined {
   const mix = source.actor_mix;
   if (mix?.pair === undefined) return undefined;
-  const { check_1: need, pair_tests: t } = rule;
+  const { check_1: need } = rule;
   const mixOf = (index: number): string => mix.mixes[index % mix.mixes.length] as string;
   const compared = lines.filter((b): b is CampaignBattle => !isUnplayable(b));
   const [pair, scripted] = [compared.filter((b) => mixOf(b.index) === "pair"), compared.filter((b) => mixOf(b.index) !== "pair")];
@@ -148,13 +161,6 @@ export function checkOne(rule: NativeCheckRule, source: CampaignSource, lines: r
     const share = floor("refused_block_ppm", "at_most", rule.max_refused_block_ppm, blocks?.refused_ppm);
     floors.push({ ...share, met: blocks?.valid === true }); // decided on the integers; the share shown is rounded down
   }
-  floors.push(
-    floor("t1_health_alarms", "at_most", 0, tests?.t1 === undefined ? null : Number(tests.t1.preview_alarm) + Number(tests.t1.battle_alarm)),
-    floor("t2_games", "at_least", t.t2_games, tests?.t2?.games),
-    floor("t2_score_lower_bound_ppm", "above", t.t2_score_lower_bound_above_ppm, tests?.t2?.score_lower_bound_ppm),
-    floor("t3_steps_per_group", "at_least", t.t3_steps_per_group, tests?.t3?.steps_per_group),
-    floor("t3_distance_ppm", "at_least", t.t3_min_distance_ppm, tests?.t3?.distance_ppm),
-    floor("t3_scripted_distance_ppm", "below", t.t3_scripted_distance_below_ppm, tests?.t3?.scripted_distance_ppm),
-  );
+  floors.push(...pairTestFloors(rule, tests));
   return { met: floors.every((f) => f.met), floors, groups, pair_classes, new_combinations: newCombinations(pair, scripted) };
 }

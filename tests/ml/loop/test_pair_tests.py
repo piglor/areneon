@@ -137,6 +137,7 @@ def test_a_record_that_cannot_be_read_measures_nothing(tmp_path: Path) -> None:
 
 # ---- T3 ----
 
+RANGE = {"first": 0, "last": 15}
 MIXES = ("uniform-all", "random-legal", "pending-first", "pair")
 MOVES = {
     "uniform-all": ["move:a", "move:b"],
@@ -176,20 +177,22 @@ def test_the_distance_is_exact_and_rounds_against_the_pair() -> None:
 
 def test_moves_alone_count_and_each_group_gives_as_many_steps(tmp_path: Path) -> None:
     shards = _shards(tmp_path, [_line(i, MOVES) for i in range(16)])
-    assert move_use(shards, IDENTITY, 6) == {
+    assert move_use(shards, IDENTITY, 6, RANGE) == {
         "steps_per_group": 6,
         "distance_ppm": 500_000,
         "scripted_distance_ppm": 0,
     }
-    assert move_use(shards, IDENTITY, 9)["steps_per_group"] == 8, "all there is, and it says so"
+    assert move_use(shards, IDENTITY, 9, RANGE)["steps_per_group"] == 8, (
+        "all there is, and it says so"
+    )
 
 
 def test_the_battles_with_the_lowest_indices_are_taken_whatever_the_shards(tmp_path: Path) -> None:
     later = {**MOVES, "pair": ["move:z", "move:z"], "pending-first": ["move:z", "move:z"]}
     lines = [_line(i, MOVES if i < 8 else later) for i in range(16)]
-    found = move_use(_shards(tmp_path, lines[::-1]), IDENTITY, 4)
+    found = move_use(_shards(tmp_path, lines[::-1]), IDENTITY, 4, RANGE)
     assert (found["distance_ppm"], found["scripted_distance_ppm"]) == (500_000, 0)
-    whole = move_use(_shards(tmp_path, lines), IDENTITY, 8)
+    whole = move_use(_shards(tmp_path, lines), IDENTITY, 8, RANGE)
     assert (whole["distance_ppm"], whole["scripted_distance_ppm"]) == (750_000 - 250_000, 500_000)
 
 
@@ -199,7 +202,7 @@ def test_nothing_after_a_difference_counts_and_an_unplayable_battle_is_passed_ov
     lines = [_line(i, MOVES) for i in range(8)]
     lines[3]["difference"] = {"step": 0}
     lines[7] = {"source": lines[7]["source"], "index": 7, "unplayable": {}}
-    assert move_use(_shards(tmp_path, lines), IDENTITY, 4)["steps_per_group"] == 1
+    assert move_use(_shards(tmp_path, lines), IDENTITY, 4, RANGE)["steps_per_group"] == 1
 
 
 @pytest.mark.parametrize(
@@ -213,6 +216,7 @@ def test_nothing_after_a_difference_counts_and_an_unplayable_battle_is_passed_ov
             "not of one campaign with this pair",
         ),
         (lambda ls: ls[4].update(index=0), "in the shards twice"),
+        (lambda ls: ls[4].update(index=16), "not of the range the rule keeps"),
         (lambda ls: [ls.pop(i) for i in (7, 3)], "lack the pair's battles"),
         (lambda ls: [ls.pop(i) for i in (5, 1)], "lack the pair's battles"),
     ],
@@ -221,14 +225,14 @@ def test_shards_of_anything_else_are_not_taken(tmp_path: Path, change: Any, mess
     lines = [_line(i, MOVES) for i in range(8)]
     change(lines)
     with pytest.raises(PairTestsError, match=message):
-        move_use(_shards(tmp_path, lines), IDENTITY, 4)
+        move_use(_shards(tmp_path, lines), IDENTITY, 4, RANGE)
 
 
 def test_a_shard_that_cannot_be_read_measures_nothing(tmp_path: Path) -> None:
     with pytest.raises(PairTestsError, match="cannot be read"):
-        move_use([tmp_path / "none.jsonl"], IDENTITY, 4)
+        move_use([tmp_path / "none.jsonl"], IDENTITY, 4, RANGE)
     with pytest.raises(PairTestsError, match="lack the pair's battles"):
-        move_use([], IDENTITY, 4)
+        move_use([], IDENTITY, 4, RANGE)
 
 
 # ---- the command ----
@@ -243,6 +247,7 @@ def _health(preview: bool = False) -> Any:
 def command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, record: Any) -> Any:
     rule = load_native_check_rule()
     rule["pair_tests"] |= {"t2_games": 100, "t3_steps_per_group": 4}
+    rule["battle_ranges"]["pair_tests"] = RANGE
     monkeypatch.setattr(module, "load_native_check_rule", lambda: rule)
     monkeypatch.setattr(module, "pair_identity", lambda *_: IDENTITY)
     monkeypatch.setattr(module, "check_run", lambda *_, **__: _health())

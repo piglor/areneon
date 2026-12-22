@@ -18,6 +18,9 @@ def test_the_committed_rule_is_read_as_it_is() -> None:
     assert rule["max_refused_block_ppm"] == 10_000
     assert rule["check_1"]["min_battles"] == 200_000
     assert rule["check_2"]["max_extra_steps"] == 100_000
+    assert rule["check_2"]["min_generation"] == 30
+    assert rule["check_2"]["deadline_generation"] == 50
+    assert rule["battle_ranges"]["pair_tests"] == {"first": 900_000, "last": 999_999}
     assert rule["pair_tests"]["t2_score_lower_bound_above_ppm"] == 600_000
 
 
@@ -43,6 +46,12 @@ def _with(path: str, value: Any) -> dict[str, Any]:
         (_with("check_1.min_battles", 1.5), "check_1.min_battles is not a whole number"),
         (_with("check_1.audits", True), "check_1.audits is not a whole number"),
         (_with("pair_tests.t2_games", -1), "pair_tests.t2_games is not a whole number"),
+        (_with("check_2.min_generation", 50), "not before its deadline_generation"),
+        (_with("battle_ranges", None), "battle_ranges does not have exactly"),
+        (_with("battle_ranges.more", {"first": 1, "last": 2}), "battle_ranges does not have"),
+        (_with("battle_ranges.check_1.more", 1), "battle_ranges.check_1 does not have exactly"),
+        (_with("battle_ranges.pair_tests.first", 899_999), "not disjoint ranges"),
+        (_with("battle_ranges.check_2.last", 399_999), "not disjoint ranges"),
     ],
 )
 def test_a_rule_of_another_shape_is_refused(raw: Any, message: str) -> None:
