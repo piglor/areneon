@@ -276,6 +276,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const { engine, config, generation, out } = context;
   const backend = battleBackendOf(config);
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
+  // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
+  if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
   const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number };
   const root = readRootOnce(state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
