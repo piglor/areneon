@@ -9,7 +9,7 @@
 // whether any line was flagged). The memo is bypassed whenever the trapping check observes something: it then depends on the
 // player's own side, which the key does not hold. Memoised and recomputed blocks are equal (a test).
 
-import { beliefValues, EVIDENCE_NONE, moveInclusions, opponentSheet, refusedSheet, SHEET_K, sheetFeatureSetHash, sheetRefusalDetail, sheetRefusalOf, slotEvidence, uninformativeIdentityHash, uninformativeOpponent } from "@areneon/opponent-model";
+import { createBeliefSolver, EVIDENCE_NONE, moveInclusions, opponentSheet, refusedSheet, SHEET_K, sheetFeatureSetHash, sheetRefusalDetail, sheetRefusalOf, slotEvidence, uninformativeIdentityHash, uninformativeOpponent } from "@areneon/opponent-model";
 import type { BeliefFeaturesPort, BeliefThreatsPort, SheetKValues } from "@areneon/showdown-bridge";
 import { type SearchWorldsContext, type SearchWorldsFiles, SHEET_BELIEF_CONFIG_FILE, armParts, searchWorldsFiles } from "./search-worlds.ts";
 
@@ -67,6 +67,7 @@ export function createBeliefFeatures(context: BeliefFeaturesContext, files: Sear
   const k = context.k ?? SHEET_K;
   const parts = armParts({ ...context, arm: context.arm ?? "generator-matched" }, files, undefined, SHEET_BELIEF_CONFIG_FILE);
   const { prior, view, beliefConfig, prior_hash, belief_config_hash } = parts;
+  const solver = createBeliefSolver({ prior, vocabulary: view, config: beliefConfig });
   const uninformative = context.evidence === EVIDENCE_NONE;
   const identity_hash = uninformative ? uninformativeIdentityHash(parts.identity_hash) : parts.identity_hash;
   const features_hash = sheetFeatureSetHash(identity_hash, k);
@@ -91,7 +92,7 @@ export function createBeliefFeatures(context: BeliefFeaturesContext, files: Sear
       const hit = inclusionMemo.get(key);
       if (hit !== undefined) return hit;
       const found = refusing(
-        () => moveInclusions(beliefValues({ prior, vocabulary: view, config: beliefConfig, opponent, flags }), opponent),
+        () => moveInclusions(solver.values({ opponent, flags }), opponent),
         (refused) => ({ refused }),
       );
       return remember(inclusionMemo, key, found);
@@ -108,7 +109,7 @@ export function createBeliefFeatures(context: BeliefFeaturesContext, files: Sear
       const hit = key === null ? undefined : memo.get(key);
       if (hit !== undefined) return structuredClone(hit);
       const block = refusing(
-        () => opponentSheet(beliefValues({ prior, vocabulary: view, config: beliefConfig, opponent, flags, trapping }), opponent, features_hash, k),
+        () => opponentSheet(solver.values({ opponent, flags, trapping }), opponent, features_hash, k),
         (code, detail) => (detail === null ? refusedSheet(opponent, code, features_hash) : { ...refusedSheet(opponent, code, features_hash), refusal_detail: detail }),
       );
       if (key !== null) remember(memo, key, structuredClone(block));
