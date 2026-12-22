@@ -60,9 +60,13 @@ const otherAbility = (mon: PublicMon | undefined, ours?: { stated: string; team:
   return mon.ability_received || (mon.ability !== null && !listed.includes(mon.ability));
 };
 
+/** Whether a line names an ability with this opponent in it, but the shared reader shows none (a weather, a terrain, contact damage, a Skill Swap). */
+const namedOnly = (lines: readonly string[], mon: PublicMon | undefined): boolean =>
+  mon !== undefined && !mon.mega && mon.ability === null && lines.some((line) => !line.startsWith("|request|") && line.includes(`: ${mon.name}`) && /ability: |\|Skill Swap\|/.test(line));
+
 describe("probe-damage/4 on the committed random games", () => {
   it("differs from probe-damage/1 only in rows a rule names, and nowhere else", () => {
-    const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, ability: 0, ability_equal: 0, already: 0 };
+    const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, ability: 0, ability_equal: 0, named: 0, named_equal: 0, already: 0 };
     const counted: Record<string, number> = {};
     for (const battle of corpus) {
       for (const seat of ["p1", "p2"] as const) {
@@ -95,6 +99,8 @@ describe("probe-damage/4 on the committed random games", () => {
               if (plain.kind === "unsupported") found.already += 1;
             } else if (otherAbility(at(own, row.slot), { stated: stated[row.slot] as string, team }) || otherAbility(at(opponent, row.target - 1))) {
               found[JSON.stringify(row) === JSON.stringify(plain) ? "ability_equal" : "ability"] += 1;
+            } else if (namedOnly(lines.slice(0, index), at(opponent, row.target - 1))) {
+              found[JSON.stringify(row) === JSON.stringify(plain) ? "named_equal" : "named"] += 1;
             } else if (states.includes("form")) {
               found[JSON.stringify(row) === JSON.stringify(plain) ? "form_equal" : "form"] += 1;
             } else {
@@ -110,13 +116,15 @@ describe("probe-damage/4 on the committed random games", () => {
     // rainy Castform) change no number of these rows: the cases below hold the ones that do.
     expect(found).toMatchInlineSnapshot(`
       {
-        "ability": 32,
-        "ability_equal": 521,
+        "ability": 59,
+        "ability_equal": 494,
         "already": 46,
         "changed_types": 186,
-        "equal": 8059,
+        "equal": 7196,
         "form": 0,
-        "form_equal": 86,
+        "form_equal": 61,
+        "named": 32,
+        "named_equal": 856,
         "refused": 2,
         "rows": 8884,
         "transformed": 0,

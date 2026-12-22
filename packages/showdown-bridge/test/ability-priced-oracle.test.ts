@@ -33,8 +33,8 @@ type Difference = { where: string; side: "own" | "opponent"; name: string; price
 const configs: FeatureConfigs = { vocabulary, config, mechanics, snapshot, data_class: "synthetic" };
 const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod) as any;
 
-/** What the documentation names as limits: the channel does not say it, or the shared reader does not keep it. */
-const LIMITS = ["never_shown", "not_kept", "illusion", "mummy", "wanderingspirit", "lingeringaroma", "skillswap"];
+/** What the documentation names as limits: the channel does not say it, or names an ability without saying whose. */
+const LIMITS = ["never_shown", "holder_unclear", "illusion", "unnamed_swap"];
 
 /** The ability a query prices: the declared one, or what the set and its Mega Evolution give. */
 function priced({ set, mega, ability }: Combatant): string {
@@ -49,22 +49,18 @@ const inForce = (pokemon: any): string => (pokemon.ignoringAbility() ? "noabilit
 const named = (line: string, foe: Seat, name: string): boolean => ["", "a", "b"].some((letter) => line.includes(`${foe}${letter}: ${name}`));
 
 /** Why the price differs from the engine: from the engine's own record and the raw lines, without the module this tests. */
-function causeOf(pokemon: any, battle: any, lines: readonly string[], foe: Seat, mon: PublicMon): string {
+function causeOf(pokemon: any, battle: any, lines: readonly string[], foe: Seat, name: string): string {
   if (pokemon.illusion) return "illusion";
   if (battle.getAllActive().some((one: any) => one.ability === "neutralizinggas")) return "neutralizinggas";
-  const about = lines.filter((line) => named(line, foe, mon.name as string));
-  const given = pokemon.species.isMega ? toId(pokemon.species.abilities["0"]) : toId(pokemon.set.ability);
-  if (pokemon.ability !== given) {
-    const last = about.filter((line) => /^\|-activate\|.*(Mummy|Wandering Spirit|Lingering Aroma|Skill Swap)/.test(line)).at(-1);
-    return last === undefined ? "changed" : toId(/Mummy|Wandering Spirit|Lingering Aroma|Skill Swap/.exec(last)?.[0] as string);
-  }
-  // Swapped, and swapped back: the reader took the announcement after the first swap for its own.
-  if (about.some((line) => line.startsWith("|-activate|") && line.includes("|Skill Swap|"))) return "skillswap";
+  const about = lines.filter((line) => named(line, foe, name));
+  // Between allies the swap's line names no ability; what they have since cannot be told, until they enter again.
+  if (about.some((line) => /^\|-activate\|[^|]*\|(move: )?Skill Swap\|\|\|/.test(line))) return "unnamed_swap";
   // Whoever sees a Mega form knows its ability.
   if (pokemon.species.isMega) return "mega";
-  if (about.some((line) => /ability/i.test(line) && toId(line).includes(pokemon.ability))) return mon.ability === null ? "not_kept" : "shown";
-  // The reader may still hold a gained ability that was lost since.
-  return mon.ability === null || mon.ability_received ? "never_shown" : "wrong";
+  const naming = about.filter((line) => /ability|Skill Swap/i.test(line) && toId(line).includes(pokemon.ability));
+  if (naming.length === 0) return pokemon.ability === toId(pokemon.set.ability) ? "never_shown" : "changed";
+  // The other Pokemon of an item's or a healing's line may be the holder, or not.
+  return naming.every((line) => /^\|-(item|heal)\|.*\[of\]/.test(line)) ? "holder_unclear" : "shown";
 }
 
 const totals = { requests: 0, refused: 0, compared: 0, declared: 0, mega: 0, causes: {} as Record<string, number> };
@@ -134,7 +130,7 @@ async function replay(spec: Spec, format: string, sheet: boolean, change: (abili
         if (one.mega) totals.mega += 1;
         const real = inForce(pokemon);
         if (now === real) continue;
-        const cause = side === "own" ? "own" : causeOf(pokemon, battle, lines, seat === "p1" ? "p2" : "p1", mon);
+        const cause = side === "own" ? "own" : causeOf(pokemon, battle, lines, seat === "p1" ? "p2" : "p1", mon.name as string);
         out.push({ where: `${spec.id} ${seat} turn ${battle.turn}`, side, name: mon.name as string, priced: now, real, cause });
       }
     }
@@ -151,7 +147,7 @@ async function sweep(specs: readonly Spec[], format = GOLDEN_FORMAT, sheet = fal
   const found: Difference[] = [];
   for (const spec of specs) found.push(...(await replay(spec, format, sheet)));
   for (const { cause } of found) totals.causes[cause] = (totals.causes[cause] ?? 0) + 1;
-  const allowed = sheet ? LIMITS.filter((cause) => cause !== "never_shown" && cause !== "not_kept") : LIMITS;
+  const allowed = sheet ? LIMITS.filter((cause) => cause !== "never_shown" && cause !== "holder_unclear") : LIMITS;
   expect(found.filter(({ cause }) => !allowed.includes(cause))).toEqual([]);
 }
 
