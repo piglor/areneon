@@ -893,6 +893,7 @@ export * from "./s0-measures.ts";
 export { type CostComponent, type CostSink, COST_COMPONENTS } from "./search-cost.ts";
 // The differential harness's engine side and what its composition root reads (ADR-030 groundwork G1, #1461).
 export { type ProbeBackend, type ProbeBackendOptions, probeBackend, type QueryFacts, type QueryMon, queryFacts } from "./differential-probe.ts";
+export { NO_ABILITY } from "./mechanics-damage.ts";
 export { batchOf, type BatchRunner, driveSync, type Gen, type ProbeCall, type Settled } from "./probe-batch.ts";
 export { buildFeaturesG } from "./feature-build.ts";
 export { compareSidecarRows, readFeatureRows, type RowsEpisode, type SidecarRowsDifference, type SidecarRowsReport } from "./feature-recompute.ts";
