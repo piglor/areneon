@@ -325,6 +325,52 @@ impl AssumedTables {
     }
 }
 
+impl AssumedTables {
+    /// The borrowed form for the life of the process: building it walks every move list of the roster, which a decision in play should
+    /// not pay for. Made once per run.
+    #[must_use]
+    pub fn leaked(&self) -> &'static Data<'static> {
+        fn list(of: &'static [String]) -> &'static [&'static str] {
+            Box::leak(
+                of.iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            )
+        }
+        fn names(of: &'static Table) -> &'static [Named<'static>] {
+            Box::leak(named(of).into_boxed_slice())
+        }
+        let own: &'static Self = Box::leak(Box::new(self.clone()));
+        let roster: Vec<Entry<'static>> = own
+            .roster
+            .iter()
+            .map(|e| Entry {
+                id: &e.id,
+                abilities: list(&e.abilities),
+                moves: list(&e.moves),
+            })
+            .collect();
+        Box::leak(Box::new(Data {
+            roster: Box::leak(roster.into_boxed_slice()),
+            species: names(&own.species),
+            abilities: names(&own.abilities),
+            moves: names(&own.moves),
+            items: names(&own.items),
+            natures: names(&own.natures),
+            ivs: own.ivs,
+            adjust_level: own.adjust_level,
+            rule: Rule {
+                nature: &own.nature,
+                ability_last: own.ability_last,
+                filler_last: own.filler_last,
+                item: own.item.as_deref(),
+                stat_points: own.stat_points,
+            },
+        }))
+    }
+}
+
 /// One declared-status question as the oracle sees it: where it is asked and the question's JCS bytes.
 #[derive(Debug, Clone, Copy)]
 pub struct Declared<'a> {
