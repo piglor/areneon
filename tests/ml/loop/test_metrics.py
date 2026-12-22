@@ -278,6 +278,23 @@ def test_the_tensor_audit_cost_is_recorded_apart_and_absent_keeps_the_bytes() ->
     assert read_run_metrics(audited, tiny_config(), 1) == audited
 
 
+BLOCKS = {"decisions": 480, "recomputed": 480, "ms": 6_100}
+
+
+def test_the_sheet_blocks_are_recorded_apart_and_absent_keeps_the_bytes() -> None:
+    plain = build_metrics(tiny_config(), 1, {}, Counts(), Peaks())
+    assert "sheet_blocks" not in plain
+    found = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(sheet_blocks=BLOCKS))
+    assert found["sheet_blocks"] == BLOCKS
+    assert {k: v for k, v in found.items() if k != "sheet_blocks"} == plain
+    assert read_run_metrics(found, tiny_config(), 1) == found
+    more = build_metrics(
+        tiny_config(), 1, {}, Counts(), Peaks(sheet_blocks=BLOCKS | {"recomputed": 481})
+    )
+    with pytest.raises(MetricsError, match="recomputed"):
+        read_run_metrics(more, tiny_config(), 1)
+
+
 @pytest.mark.parametrize(
     ("change", "message"),
     [
