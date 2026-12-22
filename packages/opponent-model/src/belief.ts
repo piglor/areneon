@@ -631,6 +631,7 @@ function believe(ctx: Context, request: BeliefRequest, make: MakeRatio): Opponen
   const mixed = unsettled.length > 0 && shown.length > 0;
 
   // The own request's trapping flags (ticket #1127). Not under a disguise mixture: the shown foe may be another member.
+  // Asked of the check at every request, never kept: a caller that keeps blocks learns from these calls which answers a block was built from.
   let trapConstraints: readonly string[] = [];
   if (trapping != null && trapping.observed.length > 0) {
     const found = trapExclusions(trapping, mons.map((mon, index): TrapSlot => ({ index, ...trapEvidence(mon, ctx.roster, !mixed) })));

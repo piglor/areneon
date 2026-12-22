@@ -27,10 +27,17 @@ export function sheetSourceOf(regime: "open" | "closed", closed: ClosedSheetSour
 /** The `revealed-only/1` builder of one game: what the reader shows of the opponent, no belief. Fails closed on a flagged channel. */
 export function createRevealedOnlyBuilder(): SheetBuilder {
   let requests = 0;
+  // The ability each opponent Pokemon showed as its own, last seen before it Mega Evolved (a builder is made per game and sees its requests in order).
+  const before_mega = new Map<number, string>();
   return {
     build({ state, flags }: SheetInput): OpponentSheet {
       requests += 1;
-      return revealedOnlySheet(state.opponent, flags);
+      state.opponent.roster.forEach((mon, index) => {
+        if (mon.mega) return;
+        if (mon.ability !== null && !mon.ability_received) before_mega.set(index, mon.ability);
+        else before_mega.delete(index);
+      });
+      return revealedOnlySheet(state.opponent, flags, before_mega);
     },
     counts: () => ({ requests, refused: 0, refusals: [] }),
   };
