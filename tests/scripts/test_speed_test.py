@@ -91,7 +91,7 @@ def test_the_plan_is_the_windows_with_fewer_warm_generations() -> None:
     floors = {"min_games", "min_decisions", "min_native_games_per_generation", "shadow_min_games"}
     assert changed == {"generations", "generation_timeout_minutes", *floors}
     assert plan.keys() == window.keys()
-    assert st.SHOWDOWN_PROCESSES in plan["game_processes"]
+    assert {st.SHOWDOWN_PROCESSES, st.MORE_PROCESSES} == set(plan["game_processes"])
 
 
 @pytest.mark.parametrize("path", PROFILES)
@@ -197,9 +197,23 @@ def test_a_machine_with_no_gpu_can_only_run_the_smoke() -> None:
 def test_a_machine_other_than_the_settings_files_is_named_and_not_refused() -> None:
     profile = committed(st.NATIVE_PROFILE)
     assert st.machine_notes(profile, 12, "NVIDIA L4, 23034\n") == []
-    notes = st.machine_notes(profile, 8, "NVIDIA A100-SXM4-40GB, 40960")
-    assert len(notes) == 3 and all(profile["name"] in note for note in notes)
-    assert "8 vCPUs, not 12" in notes[0] and "A100" in notes[1] and "40960 MiB" in notes[2]
+    notes = st.machine_notes(profile, 8, "NVIDIA L4, 40960")
+    assert len(notes) == 2 and all(profile["name"] in note for note in notes)
+    assert "8 vCPUs, not 12" in notes[0] and "40960 MiB" in notes[1]
+
+
+def test_another_gpu_than_the_settings_files_is_refused() -> None:
+    profile = committed(st.NATIVE_PROFILE)
+    st.require_gpu(profile, "NVIDIA L4, 23034\n")
+    for other in ("NVIDIA A100-SXM4-40GB, 40960", "Tesla T4, 15360", "NVIDIA L40S, 46068"):
+        with pytest.raises(st.Refused, match="made for an L4: pick an L4"):
+            st.require_gpu(profile, other)
+
+
+def test_nothing_starts_that_would_pass_the_time_limit() -> None:
+    st.require_time(100, 40, "it", lambda: 60)
+    with pytest.raises(st.Refused, match="it would pass the time limit"):
+        st.require_time(100, 41, "it", lambda: 60)
 
 
 def test_a_machine_keeps_its_name(tmp_path: Path) -> None:
@@ -636,13 +650,15 @@ sys.exit(3 if mode in ("void", "silent") else 0)
 """
 
 
-def launch(tmp: Path, mode: str, *, held: bool = True, **extra: Any) -> dict[str, Any]:
+def launch(
+    tmp: Path, mode: str, *, held: bool = True, arm: str = st.NATIVE, **extra: Any
+) -> dict[str, Any]:
     tmp.mkdir(exist_ok=True)
     script = tmp / "launcher.py"
     script.write_text(LAUNCHER)
     made = stage(tmp)
     ctx = replace(made.ctx, launcher=(sys.executable, str(script), mode))
-    done = st.run_arm(st.Stage(ctx, made.plan, held), 1, st.NATIVE, **extra)
+    done = st.run_arm(st.Stage(ctx, made.plan, held), 1, arm, **extra)
     assert not list((ctx.out / "work").iterdir()), "the run's games are deleted"
     return done
 
@@ -655,6 +671,8 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
 
 
 def test_a_launcher_call_can_have_another_setting_and_name(tmp_path: Path) -> None:
+    six = launch(tmp_path / "six", "silent", arm=st.SHOWDOWN, processes=6)
+    assert "launched showdown 6" in six["tail"]
     done = launch(tmp_path, "silent", profile=st.MORE_THREADS_PROFILE, name="extra")
     assert "launched native-wave 4 --native-profile" in done["tail"]
     assert st.MORE_THREADS_PROFILE in done["tail"]
@@ -680,23 +698,29 @@ def test_a_failed_launcher_call_or_a_broken_rule_is_void(tmp_path: Path) -> None
 class Player:
     """Stands in for `run_arm`: hands out the given results per run, else a good record, and moves a clock."""
 
-    def __init__(self, scripted: dict[str, list[dict[str, Any]]] | None = None) -> None:
+    def __init__(
+        self, scripted: dict[str, list[dict[str, Any]]] | None = None, *, seconds: float = 100
+    ) -> None:
         self.scripted = scripted or {}
+        self.seconds = seconds
         self.played: list[str] = []
         self.now = 0.0
 
     def __call__(self, _stage: st.Stage, pair: int, arm: str) -> dict[str, Any]:
         run_id = st.run_name(pair, arm)
         self.played.append(run_id)
-        self.now += 100
+        self.now += self.seconds
         waiting = self.scripted.get(run_id)
         if waiting:
             return {"arm": arm, "steal_permille": 0, "sheets": [], **waiting.pop(0)}
         body = native() if arm == st.NATIVE else showdown()
         return {"arm": arm, "steal_permille": 2, "sheets": [], "record": body}
 
-    def play(self, made: st.Stage, store: st.Store, host: str, deadline: float = math.inf) -> None:
-        st.play_pairs(made, store, host, deadline=deadline, clock=lambda: self.now, run=self)
+    def play(
+        self, made: st.Stage, store: st.Store, host: str, deadline: float = math.inf, **only: Any
+    ) -> None:
+        only |= {"deadline": deadline, "clock": lambda: self.now}
+        st.play_pairs(made, store, host, run=self, **only)
 
 
 ALL_RUNS = [
@@ -766,13 +790,31 @@ def test_two_runs_of_two_machines_are_never_a_pair(tmp_path: Path) -> None:
 def test_a_pair_that_would_pass_the_time_limit_is_left_out(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    # each run takes 100 seconds; the first pair is let in on the reserve, the later ones on the first one's time
     store, player = st.Store(tmp_path / "s"), Player()
-    player.play(stage(tmp_path), store, "h", deadline=450)
-    assert player.played == ALL_RUNS[:4]
+    player.now = st.PAIR_SECONDS
+    player.play(stage(tmp_path), store, "h", deadline=2 * st.PAIR_SECONDS)
+    assert player.played == ALL_RUNS
+    slow = Player(seconds=st.PAIR_SECONDS / 2)
+    slow.play(stage(tmp_path), st.Store(tmp_path / "slow"), "h", deadline=2.5 * st.PAIR_SECONDS)
+    assert slow.played == ALL_RUNS[:4]
     assert "pair 3 is left out" in capsys.readouterr().out
     late = Player()
-    late.play(stage(tmp_path), st.Store(tmp_path / "late"), "h", deadline=0)
-    assert late.played == ALL_RUNS[:2], "the first pair always runs"
+    late.play(stage(tmp_path), st.Store(tmp_path / "late"), "h", deadline=st.PAIR_SECONDS - 1)
+    assert late.played == [], "not even the first pair starts when it may not finish"
+
+
+def test_one_pair_can_be_played_on_its_own(tmp_path: Path) -> None:
+    store, player = st.Store(tmp_path / "s"), Player()
+    player.play(stage(tmp_path), store, "h", pairs=[1])
+    assert player.played == ALL_RUNS[:2]
+
+
+def test_a_second_attempt_starts_only_when_it_can_finish(tmp_path: Path) -> None:
+    player = Player({"pair1-native": [{"void": "x"}]}, seconds=st.PAIR_SECONDS)
+    with pytest.raises(st.Refused, match="a second attempt at pair1-native would pass"):
+        player.play(stage(tmp_path), st.Store(tmp_path), "h", deadline=1.4 * st.PAIR_SECONDS)
+    assert player.played == ["pair1-native"]
 
 
 def test_a_void_run_is_played_once_more_and_kept_as_void(tmp_path: Path) -> None:
@@ -796,37 +838,68 @@ def test_more_than_one_percent_of_routed_games_stops_the_test_at_once(tmp_path: 
     assert player.played == ["pair1-native"]
 
 
-class MoreThreads:
-    """Stands in for `run_arm` in the extra run."""
+class Extra:
+    """Stands in for `run_arm` in an extra run."""
 
     def __init__(self, **done: Any) -> None:
         self.done = {"arm": st.NATIVE, "steal_permille": 0, "sheets": [], **done}
         self.calls: list[tuple[Any, ...]] = []
 
     def __call__(self, _stage: st.Stage, pair: int, arm: str, **extra: Any) -> dict[str, Any]:
-        self.calls.append((pair, arm, extra["profile"], extra["name"]))
+        self.calls.append((pair, arm, extra))
         return self.done
 
 
-def test_the_extra_run_plays_the_first_pairs_games_with_more_threads_once(tmp_path: Path) -> None:
+def test_an_extra_run_plays_the_first_pairs_games_with_another_setting_once(tmp_path: Path) -> None:
     store, made = st.Store(tmp_path / "s"), stage(tmp_path)
-    extra = MoreThreads(record={**native(cpu_ms=50000), "setting": 4})
-    st.play_more_threads(made, store, "h", run=extra)
+    extra = Extra(record={**native(cpu_ms=50000), "setting": 4})
+    st.play_extra(made, store, "h", st.THREADS_RUN, run=extra)
     assert extra.calls == [], "there is no pair to compare it with"
     assert st.thread_figures(store) is None
     Player().play(made, store, "h")
     # the first pair's native run took 400 seconds
-    st.play_more_threads(made, store, "h", deadline=399, clock=lambda: 0, run=extra)
-    st.play_more_threads(made, store, "other", run=extra)
+    late: dict[str, Any] = {"deadline": 399, "clock": lambda: 0}
+    st.play_extra(made, store, "h", st.THREADS_RUN, run=extra, **late)
+    st.play_extra(made, store, "other", st.THREADS_RUN, run=extra)
     assert extra.calls == []
-    void = MoreThreads(void="noise")
-    st.play_more_threads(made, store, "h", run=void)
+    void = Extra(void="noise")
+    st.play_extra(made, store, "h", st.THREADS_RUN, run=void)
     assert len(void.calls) == 1 and store.load(st.THREADS_RUN) is None
     for _ in range(2):
-        st.play_more_threads(made, store, "h", deadline=400, clock=lambda: 0, run=extra)
-    assert extra.calls == [(1, st.NATIVE, st.MORE_THREADS_PROFILE, st.THREADS_RUN)]
+        st.play_extra(made, store, "h", st.THREADS_RUN, run=extra)
+    asked = {"profile": st.MORE_THREADS_PROFILE, "name": st.THREADS_RUN}
+    assert extra.calls == [(1, st.NATIVE, asked)]
     figures = st.summarise(store, made.plan, "c")["native_threads"]
     assert figures["4"]["decisions_per_core_hour"] == 2 * figures["2"]["decisions_per_core_hour"]
+
+
+def faster_showdown(wall_ms: int) -> dict[str, Any]:
+    body = showdown(1200000)
+    rows = [{**g, "wall_ms": wall_ms} for g in body["generations"]]
+    return {**body, "setting": 6, "generations": rows}
+
+
+def test_the_clock_compares_the_native_arm_with_the_faster_showdown_setting(tmp_path: Path) -> None:
+    store, made = st.Store(tmp_path / "s"), stage(tmp_path)
+    assert st.clock_figures(store, made.plan) is None
+    Player().play(made, store, "h")
+    four = st.summarise(store, made.plan, "c")
+    assert four["clock"]["native_over_best_showdown"] == 1.0
+    text = st.headline(four)
+    assert "is as fast on the clock as Showdown with 4 processes" in text
+    assert "was not timed with 6 processes" in text
+    more = Extra(record=faster_showdown(100000))
+    st.play_extra(made, store, "h", st.PROCESSES_RUN, run=more)
+    assert more.calls == [(1, st.SHOWDOWN, {"processes": 6, "name": st.PROCESSES_RUN})]
+    clock = st.summarise(store, made.plan, "c")["clock"]
+    assert (clock["best_showdown_setting"], clock["native_over_best_showdown"]) == (6, 0.5)
+    lines = st.clock_lines(clock)
+    assert "native, 2 threads: 41,472 games per hour, 0.5 cores busy" in lines[1]
+    assert "Showdown, 6 processes: 82,944 games per hour, 12.0 cores busy" in lines[3]
+    assert "SLOWER on the clock: 0.5 times Showdown with 6 processes" in lines[4]
+    assert len(lines) == 5
+    fast = st.clock_lines({**clock, "native_over_best_showdown": 1.4})
+    assert "FASTER on the clock: 1.4 times" in fast[4]
 
 
 def test_the_audits_cost_is_stated_from_the_full_generations_only() -> None:
@@ -834,12 +907,13 @@ def test_the_audits_cost_is_stated_from_the_full_generations_only() -> None:
     sampled = {"audit": {"mode": "sampled", "checked": 10, "ms": 9000}}
     note = st.audit_note({"h": {"generations": [full, sampled, {"audit": None}]}, "i": None})
     assert note is not None and "3.0 ms for each decision" in note
-    assert "costs slightly more" in note
+    assert "counts waiting more than once" in note
     assert st.audit_note({"h": {"generations": [sampled]}}) is None
 
 
 def test_the_result_says_how_large_its_generations_were() -> None:
-    assert "768 games" in st.size_note(committed(st.CONFIG))
+    note = st.size_note(committed(st.CONFIG))
+    assert "768 games" in note and "higher or lower" in note
 
 
 def test_the_result_says_what_the_network_reads_and_what_is_left_out() -> None:
@@ -891,10 +965,15 @@ def test_the_summary_holds_the_ratio_the_arms_and_the_machines(tmp_path: Path) -
     assert figures["decisions_per_core_hour"] == 2016000 and figures["mean_busy_cores"] == 0.5
     assert result["runs"][0]["generations"][0] == [2304, 2304, 56000, 100000, 200000, 3000, 8000]
     assert result["runs"][-1]["generations"][0][-2:] == [None, None]
-    assert len(base.compact(result)) < 6000, "it is short enough to paste"
+    assert len(base.compact(result)) < 7000, "it is short enough to paste"
     text = st.headline(result)
-    assert text.startswith("The native arm makes 10.0 times")
-    assert "in warm generations" in text and "10.0 times in the cold first generation" in text
+    lines = text.splitlines()
+    assert lines[0].startswith("1. PROCESSOR TIME, decisions per CPU core-hour")
+    assert "native 2,016,000, Showdown 201,600. The native arm makes 10.0 times as many" in lines[1]
+    assert "does not cover another machine" in lines[2] and lines[3].startswith(
+        "2. TIME ON THE CLOCK"
+    )
+    assert "10.0 times in the cold first generation" in text
     assert "3 of 3 pairs, 95% interval" in text
     assert "not a window verdict" in text
 
@@ -907,6 +986,7 @@ def test_the_native_timers_are_seconds_per_warm_generation_and_never_called_the_
     assert timers is not None and st.native_timers([]) is None
     assert (timers["audit_digest_seconds"], timers["sheet_rebuild_seconds"]) == (1.5, 4.0)
     assert "the full sheet cost is not measured here" in timers["note"]
+    assert "count waiting more than once" in timers["note"]
 
 
 def test_the_settings_files_the_runs_were_held_to_are_named_once() -> None:
@@ -923,6 +1003,7 @@ def test_the_roles_are_averaged_over_an_arms_runs() -> None:
 def test_the_headline_of_one_pair_and_of_none_claims_no_interval(tmp_path: Path) -> None:
     store, made = st.Store(tmp_path / "s"), stage(tmp_path)
     empty = st.summarise(store, made.plan, "c")
-    assert empty["routed_share_ppm"] is None and "no ratio yet" in st.headline(empty)
-    Player().play(made, store, "h", deadline=1)
-    assert "1 of 3 pairs, no interval" in st.headline(st.summarise(store, made.plan, "c"))
+    assert empty["routed_share_ppm"] is None and "no result yet" in st.headline(empty)
+    Player().play(made, store, "h", pairs=[1])
+    text = st.headline(st.summarise(store, made.plan, "c"))
+    assert "1 of 3 pairs, no interval" in text and "does not cover" not in text

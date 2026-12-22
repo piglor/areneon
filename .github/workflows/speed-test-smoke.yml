@@ -55,8 +55,8 @@ jobs:
           jq -e '.smoke_only and .ratio.warm.pairs == 1 and .routed_share_ppm == 0 and (.void | length) == 0' first.json
           # both arms played open and closed games, and the same number of each
           jq -e '[.runs[].sheets] | length == 2 and .[0] == .[1] and all(.[0][]; .open > 0 and .closed > 0)' first.json
-          # the training loop ran two generations on the service, and the extra run with more threads was played
-          jq -e '([.learner[].generations[]] | length) == 2 and (.native_threads | length) == 2' first.json
+          # the training loop ran two generations on the service, and both extra runs were played
+          jq -e '([.learner[].generations[]] | length) == 2 and (.native_threads | length) == 2 and .clock.both_settings_played' first.json
       - name: a rerun plays nothing again and gives the same runs
         run: |
           set -euo pipefail
