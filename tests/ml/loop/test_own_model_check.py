@@ -5,6 +5,7 @@ generation 1 on, due by the end of generation 2)."""
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -16,11 +17,12 @@ from areneon_contracts.native_check_result import (
     native_check_result_text,
 )
 from areneon_ml.learner.config import RunConfig
-from areneon_ml.loop import driver, layout, own_model_check
+from areneon_ml.loop import layout, own_model_check
 from areneon_ml.loop.__main__ import main
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
 from areneon_ml.loop.driver import LoopError
-from areneon_ml.loop.native_run import NativeRun
+from areneon_ml.loop.native_check_rule import load_native_check_rule
+from areneon_ml.loop.native_run import NativeRun, recover_aborted
 from areneon_ml.loop.own_model_check import (
     OwnModelCheckError,
     declare_check,
@@ -28,7 +30,7 @@ from areneon_ml.loop.own_model_check import (
     record_check,
 )
 from areneon_ml.loop.pair_identity import pair_identity
-from areneon_ml.loop.play import PlayRequest
+from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest
 from areneon_ml.loop.switch_backend import SwitchError, switch_backend
 
 from tests.ml.learner.support import edited_config
@@ -254,15 +256,17 @@ def test_a_crash_after_the_revocation_was_worked_out_is_repaired(
 ) -> None:
     run = declared(tmp_path)
     record_check(run, result(run, differs))
-    real = driver.recover_aborted
+    from_driver = "areneon_ml.loop.driver.recover_aborted"
     calls: list[int] = []
 
     def crash(run_dir: Path) -> int:
         calls.append(1)
-        return real(run_dir) if len(calls) == 1 else 1 // 0  # the second is the revocation's
+        return (
+            recover_aborted(run_dir) if len(calls) == 1 else 1 // 0
+        )  # the second is the revocation's
 
     with monkeypatch.context() as patch:
-        patch.setattr(driver, "recover_aborted", crash)
+        patch.setattr(from_driver, crash)
         with pytest.raises(ZeroDivisionError):
             play(run, 2)
     play(run, 2)
@@ -519,3 +523,32 @@ def test_the_commands_print_what_they_recorded(
     assert json.loads(capsys.readouterr().out)["found"] == "pass"
     assert main([*declare, "--last-index", "119"]) != 0
     assert "recorded already" in capsys.readouterr().err
+
+
+def test_the_play_side_asks_the_bridge_and_refuses_another_answer(tmp_path: Path) -> None:
+    node = tmp_path / "node"
+    node.write_text(f"#!{sys.executable}\nimport sys\nprint(open(sys.argv[3]).read())\n")
+    node.chmod(0o755)
+    player = NodePlayer(
+        repo=tmp_path,
+        node=str(node),
+        worker_python="",
+        run_dir=tmp_path,
+        config_path=tmp_path,
+        engine_data=tmp_path,
+        encoder_version="",
+    )
+    state = tmp_path / "state.json"
+    state.write_text('{"aborted": true, "events": []}')
+    assert player.revocation(state, tmp_path, 5)["events"] == []
+    for other in ("[]", '{"aborted": false}'):
+        state.write_text(other)
+        with pytest.raises(PlayError, match="did not print a revocation"):
+            player.revocation(state, tmp_path, 5)
+
+
+def test_the_committed_rule_asks_for_generation_30_and_ends_at_50() -> None:
+    rule = load_native_check_rule()
+    assert (rule["check_2"]["min_generation"], rule["check_2"]["deadline_generation"]) == (30, 50)
+    assert set(RULE["check_2"]) == set(rule["check_2"])
+    assert set(RULE["battle_ranges"]["check_2"]) == set(rule["battle_ranges"]["check_2"])
