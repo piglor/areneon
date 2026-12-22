@@ -191,6 +191,7 @@ fn serving(file: &Value, ledger: Ledger, answers: &Answers) -> FeatureServing {
     let native = Arc::clone(answers);
     FeatureServing::new(
         &root(),
+        "probe-damage/1",
         file["hashes"]["probe-damage/1"]
             .as_str()
             .unwrap()
@@ -352,4 +353,19 @@ fn a_game_that_cannot_have_its_rows_says_so_and_ends_nothing_else() {
     assert!(play(file, &whole).iter().any(|(_, got)| got.is_ok()));
     let refused = FeatureError::Refused("x".to_owned());
     assert!(refused.to_string().contains("refused"));
+    // a set without a builder is refused when the run starts, never at a decision
+    let other = FeatureServing::new(
+        &root(),
+        "probe-damage/9",
+        "0".repeat(64),
+        RowServices {
+            native: Arc::new(NativePool::new(Box::new(|| -> PooledNative {
+                Box::new(Native(Arc::new(HashMap::new())))
+            }))),
+            admission: Arc::new(Ledger::Empty),
+            pinned: SharedTransport::new(Box::new(Pinned(Arc::new(HashMap::new())))),
+            legality: SharedSource::new(Box::new(legality(file))),
+        },
+    );
+    assert!(other.is_err_and(|e| e.to_string().contains("no native builder")));
 }
