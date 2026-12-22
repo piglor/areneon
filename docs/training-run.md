@@ -1417,7 +1417,8 @@ deadline, that both engines still agree when its own model plays. Experiment arm
 1. When the generation that plays is committed, say which battles it plays, before it plays them:
 
    ```bash
-   .venv/bin/python -m areneon_ml.loop declare-check --run-dir RUN --generation 30 --first-index 400000 --last-index 423999
+   .venv/bin/python -m areneon_ml.loop declare-check --run-dir RUN --generation 30 --first-index 400000 --last-index 423999 \
+     --campaign-commit COMMIT --team-dataset-hash HASH
    ```
 
 2. Run the campaign with exactly that checkpoint and those battles, on synthetic teams.
@@ -1437,6 +1438,9 @@ The earliest generation, the deadline, the number of steps and the battles that 
 - **A difference,** even in an unfinished campaign or after a pass: the run stays on Showdown for good.
 - **Too few steps:** the campaign may add battles above its declared last index, up to the rule's limit. A new try
   after that needs a new declaration with battles nobody has seen.
+- **A campaign that gave no result file** (it crashed, was stopped or never started) has to be explained, or no pair of the
+  run can be adopted: `drop-check --run-dir RUN --first-index 400000 --why crashed --journal NUMBER`, with the
+  journal note that says what happened.
 
 **Before you adopt a pair,** ask whether the engine that played its games allows it:
 
@@ -1444,9 +1448,22 @@ The earliest generation, the deadline, the number of steps and the battles that 
 .venv/bin/python -m areneon_ml.loop adoptable --run-dir RUN --generation 60
 ```
 
-It reads the run and writes nothing. It refuses, with the reason, when a tainted generation that nobody cleared is among the
-pair's ancestors, when they were played natively below the full tier, when a run from a fresh network has no passed check
-with its own model, and when that check found a difference. It does not say how strong the pair is.
+It reads the run and writes nothing. It refuses, with every reason, when
+
+- a tainted generation that nobody cleared is among the pair's ancestors;
+- they were played natively below the full tier, or their records do not name the engine;
+- a run from a fresh network has no passed check with its own model, or that check found a difference;
+- battles were declared for that check and nobody recorded what became of them.
+
+It does not say how strong the pair is.
+
+`loop provenance` asks the same question before it exports a run with natively played games, and puts the answer into
+the export (`adoption.json`). With `--not-for-adoption` it exports the run all the same, and marks the export.
+`areneon_ml.checkpoint classify` and `independent` print the answer, and `adoption_evidence: false` for a marked export.
+
+**Whatever you add that adopts, exports or publishes a checkpoint calls `adoptable()`** (`ml/areneon_ml/loop/adoption.py`) and
+stops when it refuses. A backup of a run's results never asks: it must not fail. But whatever restores a checkpoint from
+such a backup to use or publish it has to ask.
 
 A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
 process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`

@@ -4,7 +4,9 @@ its declaration, its recorded result and its deadline.
 A lineage that starts from a fresh network may start on the native engine before a model of its own
 has played the comparison. So one of its own checkpoints has to play it later, by a deadline:
 
-* ``declare-check`` writes which generation plays and which battles, before the campaign starts;
+* ``declare-check`` writes which generation plays which battles, on which checkout and dataset,
+  before the campaign starts. Every declared range has to be accounted for: by its result, or by
+  ``drop-check`` with a word and the journal note that says what happened (adoption asks);
 * ``record-check`` reads the campaign's ``NativeCheckResult`` and records a pass or a difference.
   A result counts only for the run's own engine commit, Showdown pin, starting ledger, model and
   declared battles; a missing, broken or short one counts as none;
@@ -24,6 +26,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from areneon_contracts.backend_admission import fresh_seed
 from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.native_check_result import (
@@ -88,9 +91,10 @@ def recorded_pass(run_dir: Path) -> dict[str, Any] | None:
     return None if result is None or result["found"] != "pass" else result["pass"]
 
 
-def recorded_difference(run_dir: Path) -> bool:
+def recorded_difference(run_dir: Path) -> str | None:
+    """The hash of the recorded result that found a difference."""
     result = _read(run_dir)["result"]
-    return result is not None and result["found"] == "difference"
+    return None if result is None or result["found"] != "difference" else result["result_hash"]
 
 
 def unrevoked_difference(run_dir: Path) -> Path | None:
@@ -191,10 +195,36 @@ def _run_config(run_dir: Path) -> RunConfig:
     return config
 
 
-def declare_check(run_dir: Path, generation: int, first: int, last: int) -> dict[str, Any]:
-    """Write which model plays which battles, before it plays them; what the command prints."""
-    _run_config(run_dir)
+#: Why a declared range has no result.
+DROPPED = ("crashed", "stopped", "never-started")
+
+
+def _last_played(entry: dict[str, Any]) -> int:
+    """The highest battle anybody may have looked at: a campaign may have added some."""
+    outcome = entry["outcome"] or {}
+    return max(int(entry["last_index"]), int(outcome.get("last_index", 0)))
+
+
+def declare_check(
+    run_dir: Path,
+    generation: int,
+    battles: tuple[int, int],
+    *,
+    campaign_commit: str,
+    team_dataset_hash: str,
+) -> dict[str, Any]:
+    """Write which model plays which battles (first and last, both included), before it plays
+    them; what the command prints."""
+    config = _run_config(run_dir)
+    first, last = battles
+    for value, digits, what in (
+        (campaign_commit, 40, "--campaign-commit is a full commit"),
+        (team_dataset_hash, 64, "--team-dataset-hash is a SHA-256"),
+    ):
+        if len(value) != digits or value.strip("0123456789abcdef"):
+            raise OwnModelCheckError(f"{what}: {digits} lowercase hex digits")
     rule = load_native_check_rule()
+    backend = config.raw["generation"]["backends"][0]
     with layout.run_lock(run_dir):
         state = _read(run_dir)
         if state["result"] is not None:
@@ -212,7 +242,7 @@ def declare_check(run_dir: Path, generation: int, first: int, last: int) -> dict
                 "campaign plays"
             )
         # A range that was declared may have been looked at: another try plays other battles.
-        used = max((entry["last_index"] for entry in state["declared"]), default=first - 1)
+        used = max((_last_played(entry) for entry in state["declared"]), default=first - 1)
         if first <= used:
             raise OwnModelCheckError(f"battles up to {used} were declared before: start above them")
         entry = {
@@ -220,10 +250,38 @@ def declare_check(run_dir: Path, generation: int, first: int, last: int) -> dict
             "first_index": first,
             "last_index": last,
             "rule_hash": sha256_hex(jcs(rule)),
+            "campaign_commit": campaign_commit,
+            "campaign_seed": fresh_seed(backend["backend_commit"], backend["backend_format"]),
+            "team_dataset_hash": team_dataset_hash,
+            "outcome": None,
         }
         state["declared"].append(entry)
         _write(run_dir, state)
         return entry
+
+
+def drop_check(run_dir: Path, first: int, why: str, journal: int) -> dict[str, Any]:
+    """Say why a declared range has no result; what the command prints."""
+    _run_config(run_dir)
+    with layout.run_lock(run_dir):
+        state = _read(run_dir)
+        entry = next((e for e in state["declared"] if e["first_index"] == first), None)
+        if entry is None:
+            raise OwnModelCheckError(f"no declared range starts at battle {first}")
+        if entry["outcome"] is not None:
+            raise OwnModelCheckError(f"the range from battle {first} is accounted for already")
+        entry["outcome"] = {"found": "dropped", "why": why, "journal": journal}
+        _write(run_dir, state)
+        return dict(entry)
+
+
+def unaccounted(run_dir: Path) -> list[str]:
+    """The declared ranges of which nobody has said what became of them."""
+    return [
+        f"{entry['first_index']} to {entry['last_index']}"
+        for entry in _read(run_dir)["declared"]
+        if entry["outcome"] is None
+    ]
 
 
 # -- the result ----------------------------------------------------------------------------------
@@ -292,20 +350,35 @@ def shortfalls(result: dict[str, Any], rule: dict[str, Any]) -> list[str]:
     return out
 
 
-def _check_declared(state: dict[str, Any], result: dict[str, Any], rule: dict[str, Any]) -> None:
+def _declaration_of(
+    state: dict[str, Any], result: dict[str, Any], rule: dict[str, Any]
+) -> dict[str, Any]:
     corpus = result["corpus"]
     asked = {
         "generation": result["checkpoint"]["generation"],
         "first_index": corpus["first_index"],
         "last_index": corpus["declared_last_index"],
-        "rule_hash": corpus["rule_hash"],
+        **{
+            key: corpus[key]
+            for key in ("rule_hash", "campaign_commit", "campaign_seed", "team_dataset_hash")
+        },
     }
-    if asked not in state["declared"]:
+    entry: dict[str, Any] | None = next(
+        (
+            entry
+            for entry in state["declared"]
+            if all(entry[key] == value for key, value in asked.items())
+        ),
+        None,
+    )
+    if entry is None:
         raise OwnModelCheckError(
-            "no declaration of this run names this model, these battles and this rule"
+            "no declaration of this run names this model, these battles, this rule and this "
+            "campaign's commit, seed and dataset"
         )
     if corpus["last_index"] > rule["battle_ranges"]["check_2"]["last"]:
         raise OwnModelCheckError("the added battles leave the range of this check")
+    return entry
 
 
 def _pass_of(result: dict[str, Any], result_hash: str) -> dict[str, Any]:
@@ -333,11 +406,16 @@ def record_check(
         wrong = _mismatches(run_dir, config, result)
         if wrong:
             raise OwnModelCheckError(f"the result is not of this run: {', '.join(wrong)}")
-        _check_declared(state, result, rule)
+        entry = _declaration_of(state, result, rule)
         # A difference counts however short the campaign was.
         differs = result["differing_battles"] > rule["check_2"]["max_differences"]
         missed = [] if differs else shortfalls(result, rule)
+        outcome = {"result_hash": result_hash, "last_index": result["corpus"]["last_index"]}
         if missed:
+            # Not a result, but what became of the range: it ran, and it found no difference.
+            if entry["outcome"] is None or entry["outcome"]["found"] in {"dropped", "short"}:
+                entry["outcome"] = {"found": "short", **outcome}
+                _write(run_dir, state)
             raise OwnModelCheckError(f"no pass: {'; '.join(missed)}")
         before = state["result"]
         if before is not None and before["result_hash"] != result_hash:
@@ -346,6 +424,9 @@ def record_check(
             if not differs:
                 raise OwnModelCheckError("another pass is recorded already")
         found = "difference" if differs else "pass"
+        if found == "pass" and (entry["outcome"] or {}).get("found") == "dropped":
+            raise OwnModelCheckError("this range was dropped: another try plays other battles")
+        entry["outcome"] = {"found": found, **outcome}
         state["result"] = {
             "found": found,
             "result_hash": result_hash,

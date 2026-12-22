@@ -243,6 +243,11 @@ class ProvenanceGraph:
         """The uncleared tainted checkpoints in the ancestry of a checkpoint or pair, sorted."""
         return tuple(sorted(self.ancestry(checkpoints).checkpoints & self._tainted))
 
+    def simulated_ancestry(self, checkpoints: str | Sequence[str]) -> tuple[str, ...]:
+        """The checkpoints in the ancestry whose records name a native simulator, sorted."""
+        found = self.ancestry(checkpoints).checkpoints
+        return tuple(sorted(c for c in found if self._records[c].simulators))
+
     def provisional_ancestry(self, checkpoints: str | Sequence[str]) -> tuple[str, ...]:
         """The checkpoints in the ancestry whose games ran on a native simulator that is not at
         the full tier (ADR-031 erratum E31.1 item 4), sorted. Only the records are read; a

@@ -13,7 +13,7 @@ from areneon_ml.learner.config import RunConfig, read_run_config
 from areneon_ml.loop import layout
 from areneon_ml.loop.driver import provenance_graph, provenance_inputs
 from areneon_ml.loop.play import PlayRequest
-from areneon_ml.loop.warm_start import import_clone
+from areneon_ml.loop.warm_start import WarmStartError, import_clone
 
 from tests.ml.learner.support import edited_config, tiny_config
 from tests.ml.loop.support import FakePlayer, make_loop, manifests, reseal
@@ -124,7 +124,7 @@ def test_a_run_with_the_opponent_sheet_names_both_its_formats_and_the_engine(
 
 
 def test_a_warm_start_keeps_the_simulator_its_records_name(tmp_path: Path) -> None:
-    other = {**BACKEND, "backend_commit": "4" * 40, "tier": "provisional"}
+    other = {**BACKEND, "backend_commit": "4" * 40}
     clone = clone_output(
         tmp_path / "clone", record_edit=lambda _role, raw: raw.update(simulators=[other])
     )
@@ -138,11 +138,24 @@ def test_a_warm_start_keeps_the_simulator_its_records_name(tmp_path: Path) -> No
     make_loop(directory, config, FakePlayer(config=config)).run(1)
     assert simulators(directory, 0) == [[other]]
     assert simulators(directory, 1) == [None]  # this run plays on Showdown
-    graph = provenance_graph(directory)
     newest = layout.latest_complete(directory)
     assert newest is not None
-    with pytest.raises(ProvenanceError, match="provisional-tier native simulator"):
-        graph.assert_adoptable(newest.manifest["checkpoints"]["battle"])
+    # It started from a clone, not from a fresh network: no check with its own model is asked for.
+    provenance_graph(directory).assert_adoptable(newest.manifest["checkpoints"]["battle"])
+
+
+@pytest.mark.parametrize("tier", ["provisional", None])
+def test_no_lineage_starts_from_a_native_engine_below_the_full_tier(
+    tmp_path: Path, tier: str | None
+) -> None:
+    simulator = {key: value for key, value in BACKEND.items() if key != "tier"}
+    if tier is not None:
+        simulator["tier"] = tier
+    clone = clone_output(
+        tmp_path / "clone", record_edit=lambda _role, raw: raw.update(simulators=[simulator])
+    )
+    with pytest.raises(WarmStartError, match="below the full tier"):
+        import_clone(clone, tmp_path / "run")
 
 
 @pytest.mark.parametrize("tier", ["full", "provisional"])

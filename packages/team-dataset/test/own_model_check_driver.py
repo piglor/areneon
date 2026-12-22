@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from areneon_contracts.backend_admission import fresh_seed
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.native_check_result import native_check_result_text
 from areneon_ml.loop import layout, own_model_check
@@ -150,7 +151,14 @@ def find_a_difference(setup: Setup, sample: dict[str, Any]) -> None:
     sample["sheet_blocks"] = {"read": 0, "refused": 0}
     sample["corpus"]["rule_hash"] = sha256_hex(jcs(RULE))
     corpus = sample["corpus"]
-    declare_check(setup.run, 2, corpus["first_index"], corpus["declared_last_index"])
+    corpus["campaign_seed"] = fresh_seed(simulator["backend_commit"], simulator["backend_format"])
+    declare_check(
+        setup.run,
+        2,
+        (corpus["first_index"], corpus["declared_last_index"]),
+        campaign_commit=corpus["campaign_commit"],
+        team_dataset_hash=corpus["team_dataset_hash"],
+    )
     path = setup.directory / "result.json"
     path.write_text(native_check_result_text(sample), encoding="utf-8")
     record_check(setup.run, path)

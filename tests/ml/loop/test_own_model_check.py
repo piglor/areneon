@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts.backend_admission import fresh_seed
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.native_check_result import (
     NativeCheckResultError,
@@ -26,8 +27,10 @@ from areneon_ml.loop.native_run import NativeRun, recover_aborted
 from areneon_ml.loop.own_model_check import (
     OwnModelCheckError,
     declare_check,
+    drop_check,
     mode_event,
     record_check,
+    unaccounted,
 )
 from areneon_ml.loop.pair_identity import pair_identity
 from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest
@@ -130,6 +133,7 @@ def result(run: Path, edit: Callable[[dict[str, Any]], None] | None = None) -> P
         "declared_last_index": 119,
         "last_index": 119,
         "rule_hash": sha256_hex(jcs(RULE)),
+        "campaign_seed": fresh_seed(str(BACKEND["backend_commit"]), 1),
     }
     found["closed"] = {"battles": 20, "steps": 200}
     found["classes"] = [{"id": "redirection", "steps": 9}]
@@ -149,10 +153,17 @@ def differs(found: dict[str, Any]) -> None:
     found["differing_entities"] = [{"id": "species:x", "battles": 1, "first_index": 104}]
 
 
+def declare(run: Path, generation: int, first: int, last: int) -> dict[str, Any]:
+    """With the campaign the sample result names."""
+    return declare_check(
+        run, generation, (first, last), campaign_commit="9" * 40, team_dataset_hash="c" * 64
+    )
+
+
 def declared(tmp_path: Path, generations: int = 1) -> Path:
     run = tmp_path / "run"
     play(run, generations)
-    declare_check(run, 1, 100, 119)
+    declare(run, 1, 100, 119)
     return run
 
 
@@ -368,6 +379,9 @@ def edits(**corpus: Any) -> Callable[[dict[str, Any]], None]:
     ("edit", "refusal"),
     [
         (edits(rule_hash="4" * 64), "no declaration"),
+        (edits(campaign_commit="4" * 40), "no declaration"),
+        (edits(campaign_seed="4" * 64), "no declaration"),
+        (edits(team_dataset_hash="4" * 64), "no declaration"),
         (edits(first_index=101, declared_last_index=120, last_index=120), "no declaration"),
         (lambda f: f["closed"].update(steps=99), "99 compared steps, fewer than 100"),
         (lambda f: f["classes"][0].update(steps=4), "4 steps of class redirection"),
@@ -446,14 +460,14 @@ def test_a_declaration_names_a_committed_model_and_battles_of_its_own(tmp_path: 
         (1, 119, 100, "lie in 100 to 199"),
     ):
         with pytest.raises(OwnModelCheckError, match=message):
-            declare_check(run, generation, first, last)
-    declare_check(run, 1, 100, 119)
+            declare(run, generation, first, last)
+    declare(run, 1, 100, 119)
     with pytest.raises(OwnModelCheckError, match="battles up to 119 were declared before"):
-        declare_check(run, 1, 110, 130)
-    declare_check(run, 1, 120, 139)  # a second try on fresh battles
+        declare(run, 1, 110, 130)
+    declare(run, 1, 120, 139)  # a second try on fresh battles
     record_check(run, result(run))
     with pytest.raises(OwnModelCheckError, match="a pass is recorded already"):
-        declare_check(run, 1, 140, 159)
+        declare(run, 1, 140, 159)
 
 
 def full_tier_arm(raw: dict[str, Any]) -> None:
@@ -480,9 +494,9 @@ def test_runs_that_need_no_check_are_left_alone(
     else:
         make_loop(run, config).run(1)
     with pytest.raises(OwnModelCheckError, match="needs no check"):
-        declare_check(run, 1, 100, 119)
+        declare(run, 1, 100, 119)
     with pytest.raises(OwnModelCheckError, match="holds no run"):
-        declare_check(tmp_path / "absent", 1, 100, 119)
+        declare(tmp_path / "absent", 1, 100, 119)
 
 
 def test_an_unreadable_state_stops_the_run_and_is_never_read_as_no_result(tmp_path: Path) -> None:
@@ -490,6 +504,67 @@ def test_an_unreadable_state_stops_the_run_and_is_never_read_as_no_result(tmp_pa
     (run / "native" / own_model_check.STATE).write_text('{"format":"other"}\n')
     with pytest.raises(LoopError, match="own-model-check/1 record"):
         play(run, 2)
+
+
+def outcomes(run: Path) -> list[Any]:
+    state = json.loads((run / "native" / own_model_check.STATE).read_text())
+    return [entry["outcome"] and entry["outcome"]["found"] for entry in state["declared"]]
+
+
+def test_every_declared_range_is_accounted_for(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    assert (outcomes(run), unaccounted(run)) == ([None], ["100 to 119"])
+    # A campaign that ran and was too short says so itself.
+    with pytest.raises(OwnModelCheckError, match="fewer than 100"):
+        record_check(run, result(run, lambda f: f["closed"].update(steps=99)))
+    assert (outcomes(run), unaccounted(run)) == (["short"], [])
+    declare(run, 1, 120, 139)
+    for first, message in ((130, "no declared range starts"), (100, "accounted for already")):
+        with pytest.raises(OwnModelCheckError, match=message):
+            drop_check(run, first, "crashed", 25300)
+    entry = drop_check(run, 120, "crashed", 25300)
+    assert entry["outcome"] == {"found": "dropped", "why": "crashed", "journal": 25300}
+    declare(run, 1, 140, 159)
+    assert unaccounted(run) == ["140 to 159"]
+    # The first campaign was finished after all.
+    record_check(run, result(run))
+    assert outcomes(run) == ["pass", "dropped", None]
+
+
+def test_a_dropped_range_can_still_find_a_difference_but_never_pass(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    drop_check(run, 100, "stopped", 25300)
+    with pytest.raises(OwnModelCheckError, match="this range was dropped"):
+        record_check(run, result(run))
+    record_check(run, result(run, differs))
+    assert outcomes(run) == ["difference"]
+
+
+def test_another_try_starts_above_the_battles_that_were_added(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+
+    def added(found: dict[str, Any]) -> None:
+        found["corpus"] |= {"last_index": 129, "extra_steps": 20}
+        found["closed"] = {"battles": 30, "steps": 99}
+
+    with pytest.raises(OwnModelCheckError, match="fewer than 100"):
+        record_check(run, result(run, added))
+    with pytest.raises(OwnModelCheckError, match="battles up to 129 were declared before"):
+        declare(run, 1, 120, 139)
+    declare(run, 1, 130, 149)
+
+
+@pytest.mark.parametrize(
+    ("commit", "dataset", "message"),
+    [("9" * 39, "c" * 64, "40 lowercase"), ("9" * 40, "C" * 64, "64 lowercase")],
+)
+def test_a_declaration_names_its_campaign_in_full(
+    tmp_path: Path, commit: str, dataset: str, message: str
+) -> None:
+    run = tmp_path / "run"
+    play(run, 1)
+    with pytest.raises(OwnModelCheckError, match=message):
+        declare_check(run, 1, (100, 119), campaign_commit=commit, team_dataset_hash=dataset)
 
 
 def test_a_missing_generation_cannot_be_named_by_a_result(tmp_path: Path) -> None:
@@ -516,7 +591,8 @@ def test_the_commands_print_what_they_recorded(
     play(run, 1)
     capsys.readouterr()
     where = ["--run-dir", str(run)]
-    declare = ["declare-check", *where, "--generation", "1", "--first-index", "100"]
+    campaign = ["--campaign-commit", "9" * 40, "--team-dataset-hash", "c" * 64]
+    declare = ["declare-check", *where, *campaign, "--generation", "1", "--first-index", "100"]
     assert main([*declare, "--last-index", "119"]) == 0
     assert json.loads(capsys.readouterr().out)["last_index"] == 119
     assert main(["record-check", *where, "--result", str(result(run))]) == 0

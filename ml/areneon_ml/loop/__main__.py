@@ -64,14 +64,20 @@ from areneon_ml.learner.data import LearnerDataError
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import layout
-from areneon_ml.loop.adoption import adoptable
+from areneon_ml.loop.adoption import adoptable, export_run
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
-from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
+from areneon_ml.loop.driver import Loop, LoopError, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_eligible import native_wave_refusals
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError
-from areneon_ml.loop.own_model_check import OwnModelCheckError, declare_check, record_check
+from areneon_ml.loop.own_model_check import (
+    DROPPED,
+    OwnModelCheckError,
+    declare_check,
+    drop_check,
+    record_check,
+)
 from areneon_ml.loop.play import NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
@@ -476,6 +482,12 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     provenance = commands.add_parser("provenance", help="export the records and sources registry")
     provenance.add_argument("--run-dir", type=Path, required=True)
     provenance.add_argument("--out", type=Path, required=True)
+    provenance.add_argument(
+        "--not-for-adoption",
+        action="store_true",
+        help="export a run with natively played games although its newest pair may not be adopted: "
+        "the export says so, and is no evidence for adoption",
+    )
     imported = commands.add_parser(
         "import-clone", help="copy a cloning run's checkpoints and records into a run directory"
     )
@@ -558,6 +570,19 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     declare.add_argument("--generation", type=_positive, required=True)
     declare.add_argument("--first-index", type=_positive, required=True)
     declare.add_argument("--last-index", type=_positive, required=True)
+    declare.add_argument(
+        "--campaign-commit", required=True, help="the checkout the campaign runs on"
+    )
+    declare.add_argument("--team-dataset-hash", required=True)
+    drop = commands.add_parser(
+        "drop-check", help="say why battles that were declared have no result"
+    )
+    drop.add_argument("--run-dir", type=Path, required=True)
+    drop.add_argument("--first-index", type=_positive, required=True)
+    drop.add_argument("--why", choices=DROPPED, required=True)
+    drop.add_argument(
+        "--journal", type=_positive, required=True, help="the journal note that says what happened"
+    )
     checked = commands.add_parser(
         "record-check", help="record the result of the check that was declared"
     )
@@ -1148,7 +1173,9 @@ def _records(args: argparse.Namespace) -> dict[str, object]:
                 args.clone_dir, args.run_dir, ("battle",) if args.roles == "battle" else ROLES
             )
         }
-    out: dict[str, object] = {"sources_hash": export_provenance(args.run_dir, args.out)}
+    out: dict[str, object] = {
+        "sources_hash": export_run(args.run_dir, args.out, not_for_adoption=args.not_for_adoption)
+    }
     steps = population_learner_steps(args.run_dir)
     if steps:  # a population run only: a single lineage's output keeps its bytes
         out["learner_steps"] = steps
@@ -1204,8 +1231,13 @@ def _loop_share(args: argparse.Namespace) -> dict[str, object]:
 _SIMPLE = {
     "adoptable": lambda args: adoptable(args.run_dir, args.generation),
     "declare-check": lambda args: declare_check(
-        args.run_dir, args.generation, args.first_index, args.last_index
+        args.run_dir,
+        args.generation,
+        (args.first_index, args.last_index),
+        campaign_commit=args.campaign_commit,
+        team_dataset_hash=args.team_dataset_hash,
     ),
+    "drop-check": lambda args: drop_check(args.run_dir, args.first_index, args.why, args.journal),
     "record-check": lambda args: record_check(args.run_dir, args.result),
     "switch-backend": lambda args: switch_backend(args.run_dir, args.to, args.journal),
     "loop-share": _loop_share,

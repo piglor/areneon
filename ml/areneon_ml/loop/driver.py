@@ -30,11 +30,12 @@ from pathlib import Path
 from typing import Any
 
 import torch
+from areneon_contracts.backend_event import uncleared_taints
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.native_check_result import NativeCheckResultError
 
 from areneon_ml import stopwatch
-from areneon_ml.checkpoint.binding import BINDING_NAME, binding_bytes
+from areneon_ml.checkpoint.binding import ADOPTION_NAME, BINDING_NAME, binding_bytes
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_checkpoint
 from areneon_ml.checkpoint.provenance import ProvenanceGraph
 from areneon_ml.checkpoint.record import CheckpointRecord, read_record
@@ -1116,11 +1117,34 @@ def provenance_graph(run_dir: Path) -> ProvenanceGraph:
         found, registry = _population_inputs(run_dir, newest)
         return ProvenanceGraph([record for record, _ in found], registry)
     records = _lineage_records(run_dir, newest.generation)
-    return ProvenanceGraph(records, sources_registry(run_dir))
+    tainted = {
+        checkpoint
+        for generation in uncleared_taints(read_run_log(run_dir))
+        for checkpoint in layout.read_json(
+            layout.generation_dir(run_dir, generation) / layout.MANIFEST
+        )["checkpoints"].values()
+    }
+    return ProvenanceGraph(records, sources_registry(run_dir), tainted)
 
 
-def export_provenance(run_dir: Path, out_dir: Path) -> str:
+def native_generations(run_dir: Path, newest: int) -> dict[int, bool]:
+    """The committed generations of a single lineage with natively played games, and whether both
+    records say so: a run from before the loop wrote ``simulators`` has records that do not."""
+    found = {}
+    for generation in range(1, newest + 1):
+        directory = layout.generation_dir(run_dir, generation)
+        counts = layout.read_json(directory / "league-run.json").get("native")
+        if counts is not None and counts["native_games"] > 0:
+            records = (directory / "records" / f"{role}.json" for role in ROLES)
+            found[generation] = all("simulators" in layout.read_json(path) for path in records)
+    return found
+
+
+def export_provenance(run_dir: Path, out_dir: Path, adoption: bytes | None = None) -> str:
     """Write ``records/`` and ``sources.json`` into ``out_dir`` for the checkpoint CLI.
+
+    ``adoption``: the answer that goes with a run with natively played games
+    (``loop.adoption.export_run`` is the way to export one).
 
     Returns the registry's hash. The registry is derived from the run's own manifests here, so
     it is no longer a hand-supplied input.
@@ -1141,6 +1165,8 @@ def export_provenance(run_dir: Path, out_dir: Path) -> str:
         _write_binding(out_dir, registry)
         return str(sha256_hex(registry))
     provenance_graph(run_dir)  # refuse a run whose records do not form a graph
+    if adoption is None and native_generations(run_dir, newest.generation):
+        raise LoopError("a run with natively played games is exported with its adoption answer")
     shutil.rmtree(out_dir, ignore_errors=True)
     (out_dir / "records").mkdir(parents=True)
     for generation in range(newest.generation + 1):
@@ -1150,15 +1176,17 @@ def export_provenance(run_dir: Path, out_dir: Path) -> str:
             (out_dir / "records" / f"{record.checkpoint_id}.json").write_bytes(source.read_bytes())
     registry = jcs(sources_registry(run_dir))
     (out_dir / "sources.json").write_bytes(registry)
-    _write_binding(out_dir, registry)
+    if adoption is not None:
+        (out_dir / ADOPTION_NAME).write_bytes(adoption)
+    _write_binding(out_dir, registry, adoption)
     digest: str = sha256_hex(registry)
     return digest
 
 
-def _write_binding(out_dir: Path, registry: bytes) -> None:
+def _write_binding(out_dir: Path, registry: bytes, adoption: bytes | None = None) -> None:
     """``provenance.json``: the registry's hash and each exported record's (#853)."""
     files = {path.stem: path.read_bytes() for path in sorted((out_dir / "records").glob("*.json"))}
-    (out_dir / BINDING_NAME).write_bytes(binding_bytes(files, registry))
+    (out_dir / BINDING_NAME).write_bytes(binding_bytes(files, registry, adoption))
 
 
 def population_learner_steps(run_dir: Path) -> dict[str, int]:

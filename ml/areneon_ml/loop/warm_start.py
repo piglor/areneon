@@ -83,6 +83,11 @@ def check_clone_record(record: CheckpointRecord, role: str) -> None:
         raise WarmStartError(f"the {role} record descends from another checkpoint: not a clone")
     if record.data_class != "synthetic":
         raise WarmStartError(f"the {role} record is not synthetic: only track 1 is admitted")
+    if any(simulator.get("tier") != "full" for simulator in record.simulators or ()):
+        raise WarmStartError(
+            f"the {role} record names a native simulator below the full tier: no lineage starts "
+            "from it (ADR-031 erratum E31.1)"
+        )
 
 
 def load_warm_start(

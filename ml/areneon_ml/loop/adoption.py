@@ -1,10 +1,12 @@
-"""``python -m areneon_ml.loop adoptable --run-dir R [--generation G]``: may this pair be adopted,
-as far as the engine that played its games is concerned (ADR-031 section 4, errata E31.1, E31.2)?
+"""May a pair be adopted, as far as the engine that played its games is concerned (ADR-031 section
+4, errata E31.1 and E31.2)? ``python -m areneon_ml.loop adoptable`` asks it, and every step that
+hands a checkpoint on as evidence asks it too (``loop provenance``).
 
-It refuses a pair whose ancestry holds a tainted generation nobody cleared, a native engine below
-the full tier, or, for a lineage from a fresh network, an engine that the run's own model has not
-checked. A recorded difference refuses every natively played pair of the run. How strong the pair
-is, is another question. Nothing is written.
+It is refused when the pair's ancestry holds a tainted generation nobody cleared, a native
+generation whose records do not name the engine, a native engine below the full tier, or, for a
+lineage from a fresh network, an engine that the run's own model has not checked; when that check
+found a difference; and while battles declared for it are not accounted for. How strong the pair
+is, is another question. The run is only read.
 """
 
 from __future__ import annotations
@@ -12,42 +14,114 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from areneon_contracts.backend_event import uncleared_taints
+from areneon_contracts.backend_event import log_head
+from areneon_contracts.contracts import jcs
 
-from areneon_ml.checkpoint.provenance import ProvenanceGraph
+from areneon_ml.checkpoint.binding import ADOPTION_FORMAT
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import read_run_log
-from areneon_ml.loop.driver import LoopError, provenance_inputs
-from areneon_ml.loop.own_model_check import recorded_difference, recorded_pass
+from areneon_ml.loop.driver import (
+    LoopError,
+    export_provenance,
+    native_generations,
+    provenance_graph,
+)
+from areneon_ml.loop.own_model_check import recorded_difference, recorded_pass, unaccounted
 
 
-def _pair(run_dir: Path, generation: int) -> list[str]:
-    manifest = layout.read_json(layout.generation_dir(run_dir, generation) / layout.MANIFEST)
-    if "checkpoints" not in manifest:
-        raise LoopError("a population has no single pair: this command reads a single lineage")
-    return sorted(manifest["checkpoints"].values())
-
-
-def adoptable(run_dir: Path, generation: int | None = None) -> dict[str, Any]:
-    """The answer the command prints; a refusal is a ``ProvenanceError`` or a ``LoopError``."""
+def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, Any]:
+    """The answer for a pair of a run (default: the newest), with every reason against it and what
+    it was read from."""
     newest = layout.latest_complete(run_dir)
     if newest is None:
         raise LoopError("the run directory holds no committed generation")
+    if "checkpoints" not in newest.manifest:
+        raise LoopError("a population has no single pair: this reads a single lineage")
     asked = newest.generation if generation is None else generation
     if not 0 <= asked <= newest.generation:
         raise LoopError(f"generation {asked} is not committed")
-    pair = _pair(run_dir, asked)
-    records, sources = provenance_inputs(run_dir)
-    tainted = {
-        checkpoint
-        for tainted_generation in uncleared_taints(read_run_log(run_dir))
-        for checkpoint in _pair(run_dir, tainted_generation)
+    manifest = layout.read_json(layout.generation_dir(run_dir, asked) / layout.MANIFEST)
+    pair = sorted(manifest["checkpoints"].values())
+    graph = provenance_graph(run_dir)
+    played = native_generations(run_dir, asked)
+    unnamed = [str(number) for number, said in played.items() if not said]
+    # A warm start's own records may name an engine as well.
+    native = bool(played or graph.simulated_ancestry(pair))
+    passed, difference = recorded_pass(run_dir), recorded_difference(run_dir)
+    reasons = [
+        f"{what}: {', '.join(found)}"
+        for what, found in (
+            # The taints of a difference wait for the driver's next start: the result decides.
+            (
+                "the check with this run's own model found a difference",
+                [difference] if native and difference is not None else [],
+            ),
+            (
+                "battles declared for that check are not accounted for (record-check, or "
+                "drop-check with the reason)",
+                unaccounted(run_dir) if native else [],
+            ),
+            ("a native generation names no simulator", unnamed),
+            ("the lineage holds an uncleared taint", graph.tainted_ancestry(pair)[:1]),
+            (
+                "the lineage holds a provisional-tier native simulator",
+                graph.provisional_ancestry(pair)[:1],
+            ),
+            (
+                "the lineage started from a fresh network and played natively without a passed "
+                "check of the engine with its own model",
+                graph.unchecked_ancestry(pair, passed)[:1],
+            ),
+        )
+        if found
+    ]
+    return {
+        "format": ADOPTION_FORMAT,
+        "generation": asked,
+        "checkpoints": pair,
+        "run_config_hash": manifest["run_config_hash"],
+        "native": native,
+        "adoptable": reasons == [],
+        "reasons": reasons,
+        "own_model_check": passed,
+        "event_log_head": log_head(read_run_log(run_dir)),
     }
-    graph = ProvenanceGraph(records, sources, tainted)
-    ancestry = graph.ancestry(pair).checkpoints
-    native = any(r.simulators for r in records if r.checkpoint_id in ancestry)
-    # The taints of a difference wait for the driver's next start: the result itself decides.
-    if native and recorded_difference(run_dir):
-        raise LoopError("the check with this run's own model found a difference: not adoptable")
-    graph.assert_adoptable(pair, recorded_pass(run_dir))
-    return {"generation": asked, "checkpoints": pair, "native": native, "adoptable": True}
+
+
+def native_answer(run_dir: Path) -> dict[str, Any] | None:
+    """The newest pair's answer for a single lineage with natively played games; None for every
+    other run, which has nothing to say of its engine."""
+    newest = layout.latest_complete(run_dir)
+    if newest is None or "checkpoints" not in newest.manifest:
+        return None
+    answer = adoption_answer(run_dir)
+    return answer if answer["native"] else None
+
+
+def adoptable(run_dir: Path, generation: int | None = None) -> dict[str, Any]:
+    """The answer when it is yes; else a ``LoopError`` with every reason. Whatever adopts, exports
+    or publishes a checkpoint, or restores one for that, calls this."""
+    answer = adoption_answer(run_dir, generation)
+    if not answer["adoptable"]:
+        raise LoopError(f"not adoptable: {'; '.join(answer['reasons'])}")
+    return answer
+
+
+def export_run(run_dir: Path, out_dir: Path, *, not_for_adoption: bool = False) -> str:
+    """``loop provenance``: the export of a run's records and sources, as evidence for adoption.
+
+    A run with native games is exported with the answer for its newest pair beside it, and refused
+    when that is no, unless the export is marked ``not_for_adoption``. Every other run's export is
+    the bytes it always was. Returns the registry's hash."""
+    answer = native_answer(run_dir)
+    if answer is None:
+        if not_for_adoption:
+            raise LoopError("--not-for-adoption is for a run with natively played games")
+        return export_provenance(run_dir, out_dir)
+    if not answer["adoptable"] and not not_for_adoption:
+        raise LoopError(
+            f"not adoptable: {'; '.join(answer['reasons'])}. Give --not-for-adoption for an "
+            "export that is marked as no evidence for adoption"
+        )
+    marked = {**answer, "not_for_adoption": not_for_adoption}
+    return export_provenance(run_dir, out_dir, jcs(marked))

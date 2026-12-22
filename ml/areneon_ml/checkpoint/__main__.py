@@ -18,12 +18,19 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from areneon_contracts.contracts import ContractError, jcs, sha256_hex
 
-from areneon_ml.checkpoint.binding import BINDING_NAME, BindingError, record_files, verify_binding
+from areneon_ml.checkpoint.binding import (
+    BINDING_NAME,
+    BindingError,
+    read_adoption,
+    record_files,
+    verify_binding,
+)
 from areneon_ml.checkpoint.files import (
     CheckpointFileError,
     checkpoint_bytes,
@@ -51,11 +58,38 @@ SOURCES_HELP = (
 )
 
 
-def _graph(args: argparse.Namespace) -> tuple[ProvenanceGraph, str, str]:
+@dataclass(frozen=True)
+class _Evidence:
+    graph: ProvenanceGraph
+    sources_hash: str
+    basis: str
+    #: The records are of natively played games; then ``adoption`` is the answer they came with
+    #: (None: an export from before there was one). Other records say nothing of it.
+    native: bool
+    adoption: dict[str, Any] | None
+
+    def stated(self) -> dict[str, Any]:
+        out: dict[str, Any] = {"sources_hash": self.sources_hash, "basis": self.basis}
+        if self.native:
+            answer = self.adoption
+            out["adoption"] = answer
+            # Never for a marked export, whatever it says of the pair.
+            out["adoption_evidence"] = (
+                answer is not None
+                and answer["adoptable"] is True
+                and answer.get("not_for_adoption", False) is False
+            )
+        return out
+
+
+def _graph(args: argparse.Namespace) -> _Evidence:
     if args.run_dir is not None:
         if args.records is not None or args.sources is not None:
             raise ProvenanceError("--run-dir replaces --records and --sources")
-        from areneon_ml.loop.driver import (  # noqa: PLC0415 (the loop imports this package)
+        from areneon_ml.loop.adoption import (  # noqa: PLC0415 (the loop imports this package)
+            native_answer,
+        )
+        from areneon_ml.loop.driver import (  # noqa: PLC0415
             LoopError,
             provenance_graph,
             sources_registry,
@@ -63,7 +97,9 @@ def _graph(args: argparse.Namespace) -> tuple[ProvenanceGraph, str, str]:
 
         try:
             graph = provenance_graph(args.run_dir)
-            return graph, sha256_hex(jcs(sources_registry(args.run_dir))), "run-dir"
+            answer = native_answer(args.run_dir)
+            found = sha256_hex(jcs(sources_registry(args.run_dir)))
+            return _Evidence(graph, found, "run-dir", answer is not None, answer)
         except LoopError as exc:
             raise ProvenanceError(str(exc)) from exc
     if args.records is None or args.sources is None:
@@ -79,9 +115,13 @@ def _graph(args: argparse.Namespace) -> tuple[ProvenanceGraph, str, str]:
     if raw not in (canonical, canonical + b"\n"):
         raise ProvenanceError("the sources registry is not canonical JSON (RFC 8785)")
     records = [read_record(_load_json(f)) for f in files]
-    verify_binding(args.sources.parent / BINDING_NAME, canonical, record_files(args.records))
+    raw_answer, answer = read_adoption(args.sources.parent)
+    verify_binding(
+        args.sources.parent / BINDING_NAME, canonical, record_files(args.records), raw_answer
+    )
     graph = ProvenanceGraph(records, registry)
-    return graph, sha256_hex(canonical), "exported-binding"
+    native = answer is not None or any(record.simulators for record in records)
+    return _Evidence(graph, sha256_hex(canonical), "exported-binding", native, answer)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -136,21 +176,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "init":
             result = _init(args)
         elif args.command == "classify":
-            graph, sources_hash, basis = _graph(args)
+            evidence = _graph(args)
             opponent = args.opponent[0] if len(args.opponent) == 1 else args.opponent
-            found = graph.classify(args.candidate, opponent)
+            found = evidence.graph.classify(args.candidate, opponent)
             result = {
                 "label": found.label,
                 "reason": found.reason,
-                "sources_hash": sources_hash,
-                "basis": basis,
+                **evidence.stated(),
             }
         else:
-            graph, sources_hash, basis = _graph(args)
-            found_independence = graph.independent(args.a, args.b)
+            evidence = _graph(args)
+            found_independence = evidence.graph.independent(args.a, args.b)
             result = {
-                "sources_hash": sources_hash,
-                "basis": basis,
+                **evidence.stated(),
                 "independent": found_independence.independent,
                 "shared_checkpoints": list(found_independence.shared_checkpoints),
                 "shared_sources": list(found_independence.shared_sources),
