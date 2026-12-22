@@ -5,13 +5,15 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { activeFormatSample, type BeliefFeaturesFactory, goldenTeamVocabulary, resolveFormat, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { type Actor, activeFormatSample, type BeliefFeaturesFactory, goldenTeamVocabulary, resolveFormat, runBattle, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readerSha256 } from "../../public-state/src/index.ts";
+import { interpretChannel, readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
-import { AUDIT_FILES, type CampaignBattle } from "../src/native-campaign.ts";
+import { freshSpec } from "../src/differential-battle.ts";
+import { AUDIT_FILES, type CampaignBattle, campaignSeed } from "../src/native-campaign.ts";
 import { pairWorker, readShard, runCampaign } from "../src/native-campaign-cli.ts";
+import { armPool } from "../src/native-engine-arm-cli.ts";
 import { readPairIdentity } from "../src/native-campaign-pair.ts";
 import { commitFork } from "./support/fork-repo.ts";
 import { DATA, json, loop, PYTHON, ROOT, SOURCE } from "./support/progress-run.ts";
@@ -90,6 +92,38 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const report = (await ledger(good)) as { pair_blocks: { refused: number; valid: boolean } };
     expect(report.pair_blocks).toMatchObject({ refused: 0, valid: true });
   }, 900_000);
+
+  it("the worker refuses a foe that has shown four moves and Struggle: an encoder with four move places never hides one", async () => {
+    // Battle 1 (random-legal, so no network decides it) of this commit's corpus: a foe runs out of usable moves late in the battle.
+    const pool = armPool(engine);
+    const spec = freshSpec(campaignSeed({ backend_commit: "19b".padStart(40, "0") }), pool, 1, FORMAT, 100);
+    const worker = await pairWorker(engine, run, PYTHON, undefined, readPairIdentity(run, 1, null, PYTHON, DATA));
+    const shown: string[][] = [];
+    const answers: string[] = [];
+    try {
+      worker.beginGame();
+      const pair = worker.actors(pool.known_synthetic)(1, spec.seed, spec.teams as never).p1;
+      let most = 0;
+      const p1: Actor = async (request, context) => {
+        const { frames } = interpretChannel("p1", [...(context?.channel ?? [])]);
+        const moves = (frames[frames.length - 1]?.state.opponent.roster ?? []).map((mon) => mon.moves_revealed).sort((a, b) => b.length - a.length)[0] ?? [];
+        // Asked when the most moves any foe has shown grows to four and to five.
+        if (moves.length > most && moves.length >= 4) {
+          shown.push([...moves]);
+          answers.push(await Promise.resolve(pair(request, context)).then(() => "answered", (error: Error) => error.message));
+        }
+        most = Math.max(most, moves.length);
+        return spec.actors.p1(request, context);
+      };
+      await runBattle({ engine, formatId: spec.format_id, seed: spec.seed, teams: spec.teams, actors: { p1, p2: spec.actors.p2 }, maxTurns: spec.max_turns });
+    } finally {
+      await worker.close();
+    }
+    expect(shown.map((moves) => moves.length)).toEqual([4, 5]);
+    expect(shown[1]?.at(-1)).toBe("struggle");
+    expect(answers[0]).toBe("answered");
+    expect(answers[1]).toContain("a Pokémon shows 5 moves, more than max_moves");
+  }, 300_000);
 
   it("refuses a run config whose sheet source this checkout does not compute, before a worker starts", async () => {
     const identity = readPairIdentity(run, 1, null, PYTHON, DATA);
