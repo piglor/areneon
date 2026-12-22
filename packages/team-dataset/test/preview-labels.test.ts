@@ -46,7 +46,7 @@ describe("label games", () => {
     expect(games).toHaveLength(16);
     expect(new Set(games.map((g) => g.seed)).size).toBe(8);
     expect(progress.at(-1)).toEqual([16, 16]);
-    expect(rows.find((r) => r.id === "label-0")).toEqual({ id: "label-0", half: "uniform", kept_back: false, view: { seat: "p1", team: ["ours"], channel: ["shown"] }, choices: expect.any(Array), scores: [2, 2], lost_answers: [false, false] });
+    expect(rows.find((r) => r.id === "label-0")).toEqual({ id: "label-0", half: "uniform", kept_back: false, view: { seat: "p1", team: ["ours"], channel: ["shown"] }, choices: expect.any(Array), scores: [2, 2], failed: [false, false] });
   });
 
   it("a line holds nothing of the opponent's sets or of what it chose", async () => {
@@ -66,7 +66,9 @@ describe("label games", () => {
 
   it("mark a game lost to a failure of the policy, and refuse an order not played or an opponent that reacts", async () => {
     const { rows } = await run(runLabels, labels, [], (job) => (job.kind === "game" && job.game.order === "5612" ? { forfeit: "own", score2: 0 } : {}));
-    expect(rows[0]).toMatchObject({ scores: [2, 0], lost_answers: [false, true] });
+    expect(rows[0]).toMatchObject({ scores: [2, 0], failed: [false, true] });
+    const broken = await run(runLabels, labels, [], (job) => (job.kind === "game" && job.game.order === "1234" ? { incident: "invalid_team", own_order: "", foe_order: "", score2: 0 } : {}));
+    expect(broken.rows[0]).toMatchObject({ failed: [true, false] });
     await expect(run(runLabels, labels, [], () => ({ own_order: "6543" }))).rejects.toThrow(/not the one played/);
     await expect(run(runLabels, labels, [], (job) => (job.kind === "game" ? { foe_order: job.game.order as string } : {}))).rejects.toThrow(/changed with our choice/);
   });
@@ -86,7 +88,7 @@ describe("queries and matches", () => {
   it("play every matchup of a match twice, once with the pairs exchanged", async () => {
     const { rows, asked } = await run(runMatches, matches, [], (job) => (job.kind === "match" && job.exchanged ? { score2: 0, forfeit: "foe" } : {}));
     expect(rows).toHaveLength(8);
-    expect(rows[0]).toEqual({ id: "match-0", half: "uniform", scores: [2, 0], forfeits: 1 });
+    expect(rows[0]).toEqual({ id: "match-0", half: "uniform", scores: [2, 0], forfeits: 1, incidents: 0 });
     expect(asked.filter((job) => job.kind === "match" && job.matchup === 0)).toHaveLength(2);
   });
 });

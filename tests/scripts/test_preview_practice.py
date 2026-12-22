@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import sys
 import zipfile
 from collections.abc import Sequence
@@ -86,7 +87,7 @@ def test_a_missing_cut_changed_or_foreign_upload_is_refused_in_plain_words(
 ) -> None:
     design, run, datasets = run_files
     out, to = tmp_path / "pack.zip", tmp_path / "files"
-    with pytest.raises(pp.Refused, match="not in the Drive folder"):
+    with pytest.raises(pp.Refused, match=r"is not in the folder .* pack`"):
         pp.unpack(design, out, to)
     pp.pack(design, run, datasets, out)
     whole = out.read_bytes()
@@ -139,6 +140,12 @@ def test_the_pack_command_says_what_to_do_next(
     assert pp.main(argv) == 0
     said = capsys.readouterr().out
     assert pp.sha256_file(tmp_path / "p.zip") in said and pp.DRIVE_FOLDER in said
+    # Without options it looks where the owner's clone has them.
+    monkeypatch.setattr(pp, "ROOT", tmp_path / "clone")
+    for name, place in ((pp.RUN_DIR, run), (pp.DATASETS, datasets)):
+        shutil.copytree(place, tmp_path / "clone" / name)
+    assert pp.main(["pack"]) == 0 and (tmp_path / "clone/.tmp" / pp.PACK_NAME).is_file()
+    capsys.readouterr()
     assert pp.main([*argv[:2], str(tmp_path / "none"), *argv[3:]]) == 1
     assert "not packed" in capsys.readouterr().err
 
@@ -268,7 +275,7 @@ def test_the_driver_is_started_with_the_stage_and_its_lines_are_kept_as_it_runs(
     )
     ticks: list[int] = []
     assert pp.play(stage, 12.345, lambda: ticks.append(1), every=0.1)
-    assert len(ticks) >= 2
+    assert ticks
     argv = json.loads((tmp_path / "argv").read_text())
     options = dict(zip(argv[1::2], argv[2::2], strict=True))
     assert options["--minutes"] in {"12.35", "12.34"} and options["--processes"] == "3"
@@ -283,25 +290,97 @@ def test_a_stop_is_not_an_end_and_an_error_is_said(tmp_path: Path) -> None:
     assert not pp.play(_stage(tmp_path / "a", "raise SystemExit(75)"), 1, lambda: ticks.append(1))
     with pytest.raises(pp.Refused, match=r"error \(1\).*are kept"):
         pp.play(_stage(tmp_path / "b", "raise SystemExit(1)"), 1, lambda: ticks.append(1))
-    assert len(ticks) == 2
 
 
-def test_an_interrupted_cell_ends_the_driver_and_keeps_its_lines(tmp_path: Path) -> None:
-    stage = _stage(
-        tmp_path, "import os, time\nopen('pid', 'w').write(str(os.getpid()))\ntime.sleep(60)\n"
-    )
-    ticks: list[int] = []
+def _keeper(tmp_path: Path) -> pp.Keeper:
+    local = tmp_path / "lines.jsonl"
+    local.write_text("one\n")
+    return pp.Keeper(pp.Results(tmp_path / "drive"), local, "s", 0.0, 5.0)
 
-    def tick() -> None:
-        ticks.append(1)
-        if len(ticks) == 1:
-            raise KeyboardInterrupt
 
-    with pytest.raises(KeyboardInterrupt):
-        pp.play(stage, 1, tick, every=1)
-    assert len(ticks) == 2
+def _break_copies(monkeypatch: pytest.MonkeyPatch, times: int) -> list[int]:
+    """The next `times` copies fail as a full or disconnected Drive does."""
+    calls: list[int] = []
+    copy = shutil.copyfile
+
+    def copyfile(source: Path, to: Path) -> Any:
+        calls.append(1)
+        if len(calls) <= times:
+            raise OSError(28, "No space left on device")
+        return copy(source, to)
+
+    monkeypatch.setattr(shutil, "copyfile", copyfile)
+    return calls
+
+
+def test_a_failed_copy_is_said_and_the_games_go_on(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    stage, keeper = _stage(tmp_path, "import time\ntime.sleep(0.5)\n"), _keeper(tmp_path)
+    _break_copies(monkeypatch, 2)
+    assert pp.play_session(stage, 1, keeper, every=0.1, pause=0) is None
+    assert "No space left" in capsys.readouterr().out
+    assert keeper.results.lines.read_text() == "one\n" and keeper.results.units() > 0
+
+
+def test_many_failed_copies_in_a_row_stop_the_games_and_the_reason_is_returned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = "import os, time\nopen('pid', 'w').write(str(os.getpid()))\ntime.sleep(60)\n"
+    stage, keeper = _stage(tmp_path, script), _keeper(tmp_path)
+    calls = _break_copies(monkeypatch, 10_000)
+    # The first tick waits until the driver has written its number.
+    trouble = pp.play_session(stage, 1, keeper, every=0.1, pause=0)
+    assert trouble is not None
+    assert "15 copies to the results folder failed in a row" in trouble
+    assert "the last games could not be copied" in trouble
+    assert len(calls) == pp.MOST_FAILED_COPIES + 10
+    assert keeper.local.read_text() == "one\n"  # the local file is untouched
     with pytest.raises(ProcessLookupError):
         os.kill(int((tmp_path / "pid").read_text()), 0)
+
+
+def test_a_failed_driver_still_gets_its_last_copy(tmp_path: Path) -> None:
+    stage, keeper = _stage(tmp_path, "raise SystemExit(1)"), _keeper(tmp_path)
+    trouble = pp.play_session(stage, 1, keeper, pause=0)
+    assert trouble is not None and "error (1)" in trouble
+    assert keeper.results.lines.read_text() == "one\n" and len(keeper.results.sessions()) == 1
+
+
+def test_an_interrupted_cell_ends_the_driver_and_makes_the_last_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = "import os, time\nopen('pid', 'w').write(str(os.getpid()))\ntime.sleep(60)\n"
+    stage, keeper = _stage(tmp_path, script), _keeper(tmp_path)
+
+    def interrupted() -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(keeper, "tick_while_playing", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        pp.play_session(stage, 1, keeper, every=1)
+    assert keeper.results.lines.read_text() == "one\n"
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "pid").read_text()), 0)
+
+
+def test_the_smoke_passes_only_when_nothing_failed() -> None:
+    good = {
+        "games": 52,
+        "fallbacks": 0,
+        "forfeits": 0,
+        "incidents": {},
+        "hidden_set_check": {"same": 2},
+    }
+    pp.check_smoke({**good, "gain": {}})
+    for change in (
+        {"games": 51},
+        {"fallbacks": 1},
+        {"incidents": {"x": 1}},
+        {"hidden_set_check": {"same": 1}},
+    ):
+        with pytest.raises(pp.Refused, match="did not pass"):
+            pp.check_smoke({**good, **change})
 
 
 def test_the_smoke_makes_its_own_network_and_teams(tmp_path: Path) -> None:

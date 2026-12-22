@@ -252,8 +252,9 @@ ORDER: tuple[tuple[str, Callable[[Mapping[str, Any]], Verdict]], ...] = (
 def judge(steps: Mapping[str, Step]) -> dict[str, Any]:
     """Runs the steps in the declared order and stops at the first that decides."""
     out: dict[str, Any] = {}
+    verdict: Verdict = None
     for name, decide in ORDER:
-        out[name] = steps[name]()
-        if (verdict := decide(out[name])) is not None:
-            return out | {"verdict": verdict[0], "meaning": verdict[1]}
-    raise AssertionError("the last step always decides")
+        if verdict is None:
+            out[name] = steps[name]()
+            verdict = decide(out[name])
+    return out | dict(zip(("verdict", "meaning"), verdict or (), strict=True))

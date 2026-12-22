@@ -18,11 +18,11 @@ It does not test Drive, the delete question or the automatic end of the runtime:
 Make the file with the network and the evaluation teams on your own machine. It plays nothing and takes seconds:
 
 ```bash
-uv run --no-sync python scripts/preview_practice.py pack --run-dir RUN_DIR --datasets DATASETS_DIR
+uv run --no-sync python scripts/preview_practice.py pack
 ```
 
-`RUN_DIR` holds `run-config.json` and `checkpoints/`. `DATASETS_DIR` holds the evaluation datasets the design names. The
-command packs only the two checkpoints the design names, the run config and those datasets, each with its SHA-256, into
+Run it in your clone of the repository. It reads the training run from `.tmp/runs/l1/public-l1-lineage-001` and the evaluation
+teams from `.tmp/datasets`; `--run-dir` and `--datasets` name other places. It packs only the two checkpoints the design names, the run config and those datasets, each with its SHA-256, into
 `.tmp/preview-practice-weights.zip` (about 90 MB). It uploads nothing.
 
 Then make a folder `areneon-preview-practice` in your own Google Drive and upload the file there. Keep it private.
@@ -63,7 +63,9 @@ The same notebook runs on any Linux machine with Python 3.12, root and the limit
 to 2 hours (an estimate). Copy the packed file into a folder there, clone the repository, and run this from an empty folder:
 
 ```bash
-sudo python3 PATH_TO_CLONE/tests/scripts/run_notebook.py PATH_TO_CLONE/notebooks/preview-practice.ipynb \
+sudo apt-get install -y python3-venv git
+sudo python3 -m venv env
+sudo env/bin/python PATH_TO_CLONE/tests/scripts/run_notebook.py PATH_TO_CLONE/notebooks/preview-practice.ipynb \
   'FOLDER="/path/to/folder"' UNITS_PER_HOUR=0.1
 ```
 
@@ -80,13 +82,27 @@ missing or damaged upload, or on a file that holds another network.
 Open the notebook again and choose Run all. Finished games are read back from Drive and are not played again; at most the last
 few minutes are lost. No score is shown before every game is played.
 
-If a game process fails, the notebook says so and stops. Run all goes on from the finished games.
+## When something fails
+
+| what fails | what the notebook does | the runtime |
+| --- | --- | --- |
+| a check in the first two cells | stops there with the reason | **keeps costing units until you end it** (Runtime > Disconnect and delete runtime) |
+| the install, a game process or the result step | prints the reason, makes a last copy to Drive, skips the rest | ends by itself |
+| one copy to Drive | says so, plays on and tries again two minutes later | goes on |
+| 15 copies in a row (half an hour) | stops the games, tries the last copy for 5 more minutes, offers the lines as a download | ends by itself |
+| you stop a cell yourself | makes a last copy; later cells do not run | **keeps costing units until you end it** |
+
+"Ends by itself" needs `DISCONNECT_AT_END = True`, the default. What was printed stays in the browser tab. Run all goes on from the
+finished games.
+
+A single game that cannot be played to its end does not stop the run. It is counted, and `docs/preview-practice-plan.md` says what it
+means for the result.
 
 ## What comes back
 
 - The verdict in words: pass, stop, in between or invalid, with the gain and its interval in points of win rate.
 - One JSON block: `gain` (the main number), `gain_by_half`, `gain_by_rounds`, `gain_of_the_top_choice`, `fallbacks`,
-  `forfeits`, `opponent_draws` (how many drawn opponents were refused), `hidden_set_check`, `sessions`, and
+  `forfeits`, `incidents`, `opponent_draws` (how many drawn opponents were refused), `hidden_set_check`, `sessions`, and
   `speed_of_this_machine_only`.
 - `speed_of_this_machine_only` says how many of the timed decisions finished within 60 seconds. It measures the Colab machine
   and nothing else.

@@ -127,7 +127,7 @@ def order_index(query: Mapping[str, Any]) -> dict[str, int]:
 def read_examples(
     encoder: Encoder, labels: Path, queries: Path, variant: str
 ) -> tuple[list[Example], list[Example]]:
-    """The training matchups in playing order, and the kept-back ones. A game the policy lost by not answering is left out."""
+    """The training matchups in playing order, and the kept-back ones. A failed game is left out."""
     asked = {
         row["id"]: row["query"]
         for row in read_lines(queries)
@@ -140,10 +140,10 @@ def read_examples(
         index = order_index(query)
         played = [
             (both_backs(choice["order"], index), score / 2)
-            for choice, score, lost in zip(
-                row["choices"], row["scores"], row["lost_answers"], strict=True
+            for choice, score, failed in zip(
+                row["choices"], row["scores"], row["failed"], strict=True
             )
-            if not lost
+            if not failed
         ]
         if played:
             orders, results = zip(*played, strict=True)

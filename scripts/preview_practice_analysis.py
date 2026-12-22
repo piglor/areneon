@@ -25,7 +25,8 @@ PASS_POINTS = 2.0
 PASS_FALLBACK_SHARE = 0.01
 #: Above either share the run is invalid.
 INVALID_FALLBACK_SHARE = 0.05
-INVALID_FORFEIT_SHARE = 0.005
+#: Failed games: forfeits, and games that could not be played to an end.
+INVALID_FAILED_SHARE = 0.005
 #: The time goal: this share of the timed decisions within this time.
 GOAL_MS = 60_000
 GOAL_SHARE = 0.95
@@ -135,11 +136,19 @@ def missing(design: Mapping[str, Any], rows: Mapping[str, Row]) -> list[str]:
 
 
 def fell_back(design: Mapping[str, Any], rows: Mapping[str, Row], m: int) -> bool:
-    """An opponent could not be drawn for every round, or a practice game was lost to a failure of the policy."""
+    """An opponent could not be drawn for every round, or a practice game failed."""
     rounds = design["games"]["rounds"]
     if len(rows[f"decision-{m}"]["decision"]["opponents"]) < rounds:
         return True
-    return any(rows[f"practice-{m}-{r}"]["forfeits"] for r in range(rounds))
+    practice = [rows[f"practice-{m}-{r}"] for r in range(rounds)]
+    return any(row["forfeits"] or row["incidents"] for row in practice)
+
+
+def scoring_rounds(design: Mapping[str, Any], rows: Mapping[str, Row], m: int) -> list[Row]:
+    """The matchup's scoring lines, without any that holds a game that could not be played to an end. The whole line goes, so
+    the choices and the network's own sampling are still compared on the same seeds."""
+    lines = [rows[f"scoring-{m}-{s}"] for s in range(design["games"]["scoring"])]
+    return [line for line in lines if not line["incidents"]]
 
 
 def gains(
@@ -149,9 +158,9 @@ def gains(
     out: dict[str, list[float]] = {}
     for m, matchup in enumerate(design["matchups"]):
         gain = 0.0  # a decision that falls back plays the network's own choice
-        if not fell_back(design, rows, m):
+        scoring = scoring_rounds(design, rows, m)
+        if scoring and not fell_back(design, rows, m):
             practice = [rows[f"practice-{m}-{r}"]["scores"] for r in range(rounds)]
-            scoring = [rows[f"scoring-{m}-{s}"] for s in range(design["games"]["scoring"])]
             weights = rule(
                 [50 * statistics.fmean(column) for column in zip(*practice, strict=True)]
             )
@@ -167,8 +176,8 @@ def gains(
 # ---- the parts of the result ----
 
 
-def verdict(gain: Mapping[str, float], fallback_share: float, forfeit_share: float) -> str:
-    if forfeit_share > INVALID_FORFEIT_SHARE or fallback_share > INVALID_FALLBACK_SHARE:
+def verdict(gain: Mapping[str, float], fallback_share: float, failed_share: float) -> str:
+    if failed_share > INVALID_FAILED_SHARE or fallback_share > INVALID_FALLBACK_SHARE:
         return "invalid"
     if gain["lower_bound"] >= PASS_POINTS and fallback_share < PASS_FALLBACK_SHARE:
         return "pass"
@@ -239,6 +248,8 @@ def analyse(design: Mapping[str, Any], lines: Iterable[str]) -> dict[str, Any]:
     rounds, matchups = design["games"]["rounds"], len(design["matchups"])
     games = sum(len(r.get("scores", ())) + len(r.get("network", ())) for r in rows.values())
     forfeits = sum(len(r.get("forfeits", ())) for r in rows.values())
+    incidents = Counter(kind for r in rows.values() for kind in r.get("incidents", ()))
+    failed = forfeits + incidents.total()
     fallbacks = sum(fell_back(design, rows, m) for m in range(matchups))
     main = gains(design, rows, rounds, mix)
     gain = bounds(main)
@@ -247,13 +258,18 @@ def analyse(design: Mapping[str, Any], lines: Iterable[str]) -> dict[str, Any]:
     return {
         "format": FORMAT,
         "design_sha256": design_hash(design),
-        "verdict": verdict(gain, fallbacks / matchups, forfeits / games),
+        "verdict": verdict(gain, fallbacks / matchups, failed / games),
         "gain": gain,
         "gain_by_half": {half: bounds({half: values}) for half, values in main.items()},
         "gain_by_rounds": {str(k): bounds(gains(design, rows, k, mix)) for k in shorter},
         "gain_of_the_top_choice": bounds(gains(design, rows, rounds, top)),
         "games": games,
         "forfeits": forfeits,
+        "incidents": dict(sorted(incidents.items())),
+        "scoring_rounds_left_out": sum(
+            design["games"]["scoring"] - len(scoring_rounds(design, rows, m))
+            for m in range(matchups)
+        ),
         "decisions": matchups,
         "fallbacks": fallbacks,
         "opponent_draws": draws(rows),
@@ -278,13 +294,13 @@ def sentences(result: Mapping[str, Any]) -> str:
         "pass": "PASS: practice games beat the network's own choice by enough.",
         "stop": "STOP: no gain is shown. The network's own choice stays.",
         "in between": "IN BETWEEN: not adopted. The run is not extended; the interval is reported and the owner decides.",
-        "invalid": "INVALID: too many decisions fell back or too many games were forfeited. The numbers decide nothing.",
+        "invalid": "INVALID: too many decisions fell back or too many games failed. The numbers decide nothing.",
     }[result["verdict"]]
     lines = [
         meaning,
         f"Gain: {gain['points']:+.1f} points (one-sided 95% lower bound {gain['lower_bound']:+.1f}; a pass needs {PASS_POINTS:+.0f}).",
         f"95% interval: {gain['interval_low']:+.1f} to {gain['interval_high']:+.1f}.",
-        f"{result['games']} games, {result['forfeits']} forfeits, {result['fallbacks']} of {result['decisions']} decisions fell back.",
+        f"{result['games']} games, {result['forfeits']} forfeits, {sum(result['incidents'].values())} games that could not be finished, {result['fallbacks']} of {result['decisions']} decisions fell back.",
     ]
     for timed in result["speed_of_this_machine_only"]:
         within = timed["within_60_s_by_rounds"]
