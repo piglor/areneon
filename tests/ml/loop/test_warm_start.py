@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_ml.checkpoint import files as checkpoint_files
 from areneon_ml.checkpoint import rebind
 from areneon_ml.checkpoint.binding import BINDING_NAME, binding_bytes, record_files
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_checkpoint
@@ -591,10 +592,31 @@ def old_clone(tmp_path: Path) -> tuple[Path, Path]:
     return clone_dir, run_dir
 
 
+def historical(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Check the committed record against the facts format it names (the code now runs another)."""
+
+    def named(*args: Any, **_ignored: Any) -> set[str]:
+        return rebind.old_versions(*args[:4], facts_format="history-facts/3")
+
+    monkeypatch.setattr(warm_start, "old_versions", named)
+    monkeypatch.setattr(checkpoint_files, "old_versions", named)
+
+
+def test_a_clone_of_the_old_cut_is_refused_with_the_current_facts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    clone_dir, run_dir = old_clone(tmp_path)
+    monkeypatch.setattr(rebind, "load_rebinds", lambda: committed_rebind(1))
+    version = encoder_version(frozen_game(), tiny_config().model.encoder)
+    with pytest.raises(WarmStartError, match="historical cut"):
+        load_warm_start(tiny_config(), clone_ids(clone_dir), frozen_game(), run_dir, version)
+
+
 def test_a_clone_of_the_old_cut_warm_starts_through_the_approved_rebind(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clone_dir, run_dir = old_clone(tmp_path)
+    historical(monkeypatch)
     monkeypatch.setattr(rebind, "load_rebinds", lambda: committed_rebind(1))
     version = encoder_version(frozen_game(), tiny_config().model.encoder)
     pair = load_warm_start(tiny_config(), clone_ids(clone_dir), frozen_game(), run_dir, version)

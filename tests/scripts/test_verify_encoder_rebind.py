@@ -27,6 +27,13 @@ from scripts import verify_encoder_rebind as verify
 ROOT = Path(__file__).resolve().parents[2]
 
 
+# The audit measures the tree against the old cut: it holds while the tree runs the cut's format.
+AUDITS_THE_TREE = pytest.mark.skipif(
+    HISTORY_FACTS_FORMAT != verify.NEW_FORMAT,
+    reason="the audit needs a tree running the cut's facts format; the record is historical now",
+)
+
+
 def committed() -> dict[str, Any]:
     (path,) = sorted((ROOT / "config" / "identity").glob("encoder-rebind-*.json"))
     loaded: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
@@ -88,7 +95,7 @@ def test_the_committed_record_aggregates_its_parts_and_its_differences() -> None
     digest = hashlib.sha256(jcs([[t, n, v["corpus_digest"]] for t, n, v in parts])).hexdigest()
     assert digest == shown["corpus_digest"]
     assert shown["differences_digest"] == differences_digest(shown["differences"])
-    assert committed()["new_history_facts_format"] == HISTORY_FACTS_FORMAT
+    assert committed()["new_history_facts_format"] == verify.NEW_FORMAT
 
 
 def test_the_committed_record_and_the_history_list_are_what_the_verifier_writes(
@@ -278,6 +285,7 @@ def corpus_control(monkeypatch: pytest.MonkeyPatch) -> verify.Measure:
     return verify.measure(old, new, "engine-data-2", ["history"], limit=3)
 
 
+@AUDITS_THE_TREE
 def test_the_corpus_control_group_agrees_before_anything_is_corrupted(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -302,6 +310,7 @@ def test_a_non_history_column_corrupted_in_the_new_encoder_fails_the_real_corpus
     assert any("mon_num.hp_fraction is no history-facts column" in why for why in result.problems())
 
 
+@AUDITS_THE_TREE
 def test_a_history_difference_in_a_battle_with_no_revive_fails_the_real_corpus_path(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
