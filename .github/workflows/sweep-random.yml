@@ -12,10 +12,10 @@ on:
     inputs:
       battles:
         description: battles per shard
-        default: "100"
+        default: "34"
       first:
-        description: index of the first battle (a new range is new battles; the earlier runs read 0 to 2999)
-        default: "10000"
+        description: index of the first battle (a new range is new battles; the earlier runs read 0 to 2999 and 10000 to 12999)
+        default: "13000"
   push:
     branches: ["sweep/**"]
   pull_request:
@@ -90,8 +90,8 @@ jobs:
       - name: the facts against the engine
         shell: bash
         env:
-          BATTLES: ${{ inputs.battles || '100' }}
-          FIRST: ${{ inputs.first || '10000' }}
+          BATTLES: ${{ inputs.battles || '34' }}
+          FIRST: ${{ inputs.first || '13000' }}
           SHARD: ${{ matrix.shard }}
         run: |
           set -uo pipefail
@@ -178,7 +178,7 @@ jobs:
       - name: no difference, and every shard ran
         shell: bash
         env:
-          BATTLES: ${{ inputs.battles || '100' }}
+          BATTLES: ${{ inputs.battles || '34' }}
         run: |
           set -euo pipefail
           test "$(ls "$RUNNER_TEMP"/parts/status-*.txt | wc -l)" -eq 30

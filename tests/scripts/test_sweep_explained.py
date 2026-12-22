@@ -11,12 +11,13 @@ EXPLAINED = (
     "facts s000587/p1/turn 10: opponent:b Baxcalibur hurt_this_turn: fact true engine false "
     "[explained: endure-at-one-hp]"
 )
-UNEXPLAINED = "facts s000001/p1/turn 2: own:a Kecleon move_actions: fact 1 engine 2"
+UNEXPLAINED = "facts s000001/p1/turn 2: own:a Kecleon times_attacked: fact 1 engine 2"
 
 
 def test_the_committed_classes_each_have_a_reason_and_match_their_own_tag() -> None:
     classes = sx.load_classes(sx.DEFAULT_CLASSES)
-    assert {name for name, _ in classes} == {"endure-at-one-hp", "guard-up-mid-turn"}
+    assert {name for name, _ in classes} >= {"endure-at-one-hp", "guard-up-mid-turn"}
+    assert len(classes) == len({name for name, _ in classes})
     counts, unexplained = sx.classify([EXPLAINED, UNEXPLAINED], classes)
     assert counts == {"endure-at-one-hp": 1}
     assert unexplained == [UNEXPLAINED]
@@ -42,11 +43,18 @@ def test_a_class_over_its_ceiling_fails_even_when_every_line_is_explained(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     many = tmp_path / "many.txt"
-    many.write_text((EXPLAINED + "\n") * 7)
-    # 7 lines over 3,000 battles against a ceiling of 2 per 1,000 (6)
+    # 7 battles over 3,000 battles against a ceiling of 2 per 1,000 (6): one battle counts once
+    many.write_text(
+        "".join(EXPLAINED.replace("s000587", f"s00058{n}") + "\n" for n in range(7))
+        + (EXPLAINED + "\n") * 5
+    )
     assert sx.main(["--battles", "3000", str(many)]) == 1
     assert "over its ceiling: endure-at-one-hp" in capsys.readouterr().out
     assert sx.main(["--battles", "4000", str(many)]) == 0
+    # the same battle many times is one battle
+    once = tmp_path / "once.txt"
+    once.write_text((EXPLAINED + "\n") * 20)
+    assert sx.main(["--battles", "3000", str(once)]) == 0
 
 
 def test_main_fails_on_an_unexplained_line_and_passes_on_an_explained_one(

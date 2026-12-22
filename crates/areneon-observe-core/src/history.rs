@@ -925,6 +925,8 @@ impl<'a> HistoryReader<'a> {
             "-damage" => self.damage(line),
             "-boost" => self.stat(line, true),
             "-unboost" => self.stat(line, false),
+            // The engine prints `-setboost` only from its boost step, after a boost that went through (Belly Drum, Anger Point): the stat was raised.
+            "-setboost" => self.set_boost(line),
             "-copyboost" => self.copy_boost(line)?,
             "-enditem" => self.end_item(line)?,
             "-item" => self.item(line)?,
@@ -1668,7 +1670,15 @@ impl<'a> HistoryReader<'a> {
         if zero_amount(line) {
             return;
         }
-        let Some((side, letter)) = self.at(line.arg(0)) else {
+        self.flag_stat(line.arg(0), raise);
+    }
+
+    fn set_boost(&mut self, line: &Parsed<'_>) {
+        self.flag_stat(line.arg(0), true);
+    }
+
+    fn flag_stat(&mut self, text: Option<&str>, raise: bool) {
+        let Some((side, letter)) = self.at(text) else {
             return;
         };
         if let Some(o) = self.occupant_mut(side, letter) {
@@ -1843,6 +1853,19 @@ impl<'a> HistoryReader<'a> {
             return Ok(());
         };
         let id = effect_id(second)?;
+        // A stalling move that blocks the action's move stops what the move's `onHit` would do to the target, as a Substitute does: a thrown berry is
+        // not eaten.
+        if listed(self.data.stall_moves, id.as_str()) {
+            let blocked = self
+                .at(line.arg(0))
+                .and_then(|(side, letter)| self.occupant(side, letter).map(|o| o.uid));
+            if let Some(a) = self.action.as_mut() {
+                if blocked != Some(a.occupant) {
+                    a.absorbed = true;
+                    self.uneat();
+                }
+            }
+        }
         if !listed(self.data.protect_breaker_moves, id.as_str()) {
             return Ok(());
         }
@@ -2963,6 +2986,12 @@ mod tests {
             "|-boost|p1a: A|def|0",
         ]));
         assert_eq!(both["own"]["active"]["a"]["stats_raised_this_turn"], true);
+        // a set boost (Belly Drum, Anger Point) is a raise
+        let set = facts_json(&with_head(&[
+            "|-setboost|p1a: A|atk|6|[from] move: Belly Drum",
+        ]));
+        assert_eq!(set["own"]["active"]["a"]["stats_raised_this_turn"], true);
+        assert_eq!(set["own"]["active"]["a"]["stats_lowered_this_turn"], false);
     }
 
     #[test]
@@ -2983,6 +3012,8 @@ mod tests {
         assert!(ate(&[fling, berry]));
         assert!(!ate(&[fling, absorbed, berry]));
         assert!(!ate(&[fling, berry, absorbed]));
+        assert!(!ate(&[fling, "|-activate|p2a: B|move: Protect", berry]));
+        assert!(!ate(&[fling, berry, "|-activate|p2a: B|move: Protect"]));
         assert!(!ate(&[fling, "|-miss|p1a: A|p2a: B", berry]));
         assert!(!ate(&[fling, berry, "|-immune|p2a: B"]));
         assert!(ate(&[

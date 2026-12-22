@@ -942,6 +942,8 @@ def test_a_berry_thrown_at_a_substitute_or_a_miss_is_not_eaten_in_either_line_or
     for lines in (
         [fling, absorbed, berry],
         [fling, berry, absorbed],
+        [fling, "|-activate|p2a: Gamma|move: Protect", berry],
+        [fling, berry, "|-activate|p2a: Gamma|move: Protect"],
         [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry],
         [fling, berry, "|-immune|p2a: Gamma"],
     ):
@@ -961,6 +963,10 @@ def test_a_change_of_zero_sets_neither_stat_flag() -> None:
     assert mon(state, "own", "b")["stats_lowered_this_turn"] is False
     both = facts([*HEAD, *turn(1), "|-boost|p1a: Alpha|atk|1", "|-boost|p1a: Alpha|def|0"])
     assert mon(both, "own", "a")["stats_raised_this_turn"] is True
+    # a set boost (Belly Drum, Anger Point) is a raise
+    drum = facts([*HEAD, *turn(1), "|-setboost|p1a: Alpha|atk|6|[from] move: Belly Drum"])
+    assert mon(drum, "own", "a")["stats_raised_this_turn"] is True
+    assert mon(drum, "own", "a")["stats_lowered_this_turn"] is False
 
 
 def test_an_illusion_makes_the_position_unknown_until_it_leaves() -> None:

@@ -482,6 +482,9 @@ class HistoryTracker:
             "-damage": self._damage,
             "-boost": lambda line: self._stat(line, True),
             "-unboost": lambda line: self._stat(line, False),
+            # the engine prints `-setboost` only from its boost step, after a boost that went
+            # through (Belly Drum, Anger Point): the stat was raised
+            "-setboost": lambda line: self._stat(line, True, nonzero=True),
             "-copyboost": self._copy_boost,
             "-enditem": self._end_item,
             "-item": self._item,
@@ -813,9 +816,9 @@ class HistoryTracker:
         self._hit(action, target, False)
         action.hit = True
 
-    def _stat(self, line: _Line, raise_: bool) -> None:
+    def _stat(self, line: _Line, raise_: bool, nonzero: bool = False) -> None:
         # A stat at its limit prints a change of 0: the engine sets the flags only for a change.
-        if _number(line.args, 2) == 0:
+        if not nonzero and _number(line.args, 2) == 0:
             return
         found = self._at(_arg(line, 0))
         if found is None:
@@ -924,6 +927,14 @@ class HistoryTracker:
                 self._uneat(self._action)
             self._substitute_hit(line.args[0] if line.args else None, line)
         effect = line.args[1] if len(line.args) > 1 else ""
+        # a stalling move that blocks the action's move stops what the move's `onHit` would do to
+        # the target, as a Substitute does: a thrown berry is not eaten
+        action = self._action
+        if action is not None and effect.startswith("move: ") and _effect_id(effect) in self._stall:
+            blocked = self._at(line.args[0] if line.args else None)
+            if blocked is None or blocked[2] is not action.occupant:
+                action.absorbed = True
+                self._uneat(action)
         if not effect.startswith("move: ") or _effect_id(effect) not in self._breakers:
             return
         found = self._at(line.args[0] if line.args else None)

@@ -486,6 +486,10 @@ describe("stat changes this turn", () => {
     expect(mon(facts, "own", "b").stats_lowered_this_turn).toBe(false);
     const both = run([...HEAD, ...TURN(1), "|-boost|p1a: Alpha|atk|1", "|-boost|p1a: Alpha|def|0"]);
     expect(mon(both, "own", "a").stats_raised_this_turn).toBe(true);
+    // a set boost (Belly Drum, Anger Point) is a raise
+    const set = run([...HEAD, ...TURN(1), "|-setboost|p1a: Alpha|atk|6|[from] move: Belly Drum"]);
+    expect(mon(set, "own", "a").stats_raised_this_turn).toBe(true);
+    expect(mon(set, "own", "a").stats_lowered_this_turn).toBe(false);
   });
 });
 
@@ -516,7 +520,8 @@ describe("berries and the last item", () => {
     const fling = "|move|p1a: Alpha|Fling|p2a: Gamma";
     const berry = "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling";
     const absorbed = "|-activate|p2a: Gamma|move: Substitute|[damage]";
-    for (const lines of [[fling, absorbed, berry], [fling, berry, absorbed], [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry], [fling, berry, "|-immune|p2a: Gamma"]]) {
+    const protectedBy = "|-activate|p2a: Gamma|move: Protect";
+    for (const lines of [[fling, absorbed, berry], [fling, berry, absorbed], [fling, protectedBy, berry], [fling, berry, protectedBy], [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry], [fling, berry, "|-immune|p2a: Gamma"]]) {
       expect(roster(lines, "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
       expect(roster(lines)).toEqual({ ate_berry: false, last_item: "oranberry" });
     }

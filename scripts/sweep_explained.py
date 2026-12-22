@@ -31,13 +31,13 @@ def load_classes(path: Path) -> list[tuple[str, re.Pattern[str]]]:
 
 
 def load_entries(path: Path) -> list[tuple[str, re.Pattern[str], int]]:
-    """The (id, pattern, ceiling per 1,000 battles) of every class (a reason and a ceiling each)."""
+    """The (id, pattern, ceiling in battles per 1,000) of every class (a reason, a ceiling each)."""
     document: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     entries: list[tuple[str, re.Pattern[str], int]] = []
     for entry in document["classes"]:
         if not str(entry.get("reason", "")).strip():
             raise ValueError(f"class {entry.get('id')!r} has no reason")
-        ceiling = entry.get("max_per_1000_battles")
+        ceiling = entry.get("max_battles_per_1000")
         if not isinstance(ceiling, int) or isinstance(ceiling, bool) or ceiling < 0:
             raise ValueError(f"class {entry.get('id')!r} has no ceiling")
         entries.append((str(entry["id"]), re.compile(str(entry["pattern"])), ceiling))
@@ -55,20 +55,25 @@ def over_ceiling(
     ]
 
 
+BATTLE = re.compile(r"\bs\d{6}\b")
+
+
 def classify(
     lines: list[str], classes: list[tuple[str, re.Pattern[str]]]
 ) -> tuple[Counter[str], list[str]]:
-    """The count of lines per class and the lines no class matches."""
-    counts: Counter[str] = Counter()
+    """The number of battles per class (a battle counts once, however many lines it leaves) and
+    the lines no class matches."""
+    seen: dict[str, set[str]] = {}
     unexplained: list[str] = []
     for line in lines:
+        battle = BATTLE.search(line)
         for name, pattern in classes:
             if pattern.search(line):
-                counts[name] += 1
+                seen.setdefault(name, set()).add(battle.group(0) if battle else line)
                 break
         else:
             unexplained.append(line)
-    return counts, unexplained
+    return Counter({name: len(battles) for name, battles in seen.items()}), unexplained
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -42,6 +42,12 @@ let strictVolatiles = false;
 
 type Diff = string;
 
+/** The engine's volatile for an id the lines print under another name (reviewed pairs, each with its reason: `config/sweep/volatile-aliases.json`). */
+const VOLATILE_ALIASES = new Map<string, string[]>();
+for (const alias of (JSON.parse(readFileSync(new URL("../../../config/sweep/volatile-aliases.json", import.meta.url), "utf8")) as { aliases: unknown }).aliases as { printed: string; engine: string }[]) {
+  VOLATILE_ALIASES.set(alias.printed, [...(VOLATILE_ALIASES.get(alias.printed) ?? []), alias.engine]);
+}
+
 /** What the engine's `attackedBy` says about this turn's attackers, as positions seen from the viewer: counted hits only (a numeric damage value). */
 function engineAttackers(p: any, viewerSide: string): string[] {
   return p.attackedBy
@@ -98,7 +104,7 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
         if (v === undefined) {
           // A volatile the facts hold and the engine does not (an ended one the lines named differently): compared in the sweep only, where
           // the id is looked up as the engine names it (the id itself, without a number, without a stat suffix) and an ability's own state is left out.
-          const candidates = [id, id.replace(/\d+$/, ""), id.replace(/(atk|def|spa|spd|spe)$/, "")];
+          const candidates = [id, id.replace(/\d+$/, ""), id.replace(/(atk|def|spa|spd|spe)$/, ""), ...(VOLATILE_ALIASES.get(id.replace(/\d+$/, "")) ?? [])];
           const ownAbility = [p.ability, p.baseAbility].some((a: unknown) => String(a) === id);
           if (strictVolatiles && !ownAbility && !candidates.some((c) => p.volatiles[c] !== undefined)) diffs.push(`${where}: ${at} volatile_started ${id}: in the facts, not in the engine`);
           continue;
@@ -123,6 +129,31 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
     }
   }
   return diffs;
+}
+
+/**
+ * The tag of a known class (`config/sweep/explained-classes.json`) for a difference whose cause the channel shows. A tag is only given when the lines
+ * that cause it are there: a difference of the same shape without them stays untagged and fails the sweep.
+ */
+export function explainedBy(diff: string, lines: readonly string[]): string {
+  const name = /: (?:own|opponent)(?::[a-z])? ([^ ]+) (?:last_item|ate_berry)\b/.exec(diff)?.[1];
+  if (name === undefined) return "";
+  const at = (l: string): boolean => l.includes(`: ${name}|`);
+  if (diff.includes("last_item: fact") && diff.endsWith("engine null")) {
+    // a second eat by Cud Chew: the `-activate` of the ability comes right before the eat
+    const cud = lines.some((l, i) => at(l) && l.startsWith("|-enditem|") && l.includes("[eat]") && (lines[i - 1] ?? "").includes("ability: Cud Chew") && at(lines[i - 1] as string));
+    return cud ? " [explained: cud-chew-last-item]" : "";
+  }
+  if (diff.includes("ate_berry: fact true engine false")) {
+    // a thrown berry whose action has an ability's `-activate` on the Pokemon before the item's end
+    const blocked = lines.some((l, i) => {
+      if (!at(l) || !l.startsWith("|-activate|") || !l.includes("|ability: ")) return false;
+      const action = lines.slice(0, i).findLastIndex((m) => m.startsWith("|move|"));
+      return action >= 0 && (lines[action] as string).includes("|Fling|") && lines.slice(i, i + 3).some((m) => m.includes("[from] move: Fling"));
+    });
+    return blocked ? " [explained: thrown-berry-blocked-by-ability]" : "";
+  }
+  return "";
 }
 
 function note(facts: HistoryFacts): void {
@@ -185,7 +216,8 @@ async function replay(spec: Spec, mutate?: (facts: HistoryFacts) => void): Promi
           const facts = readers[player].facts();
           mutate?.(facts);
           note(facts);
-          diffs.push(...compare(facts, captured.battle, player, `${spec.id}/${player}/turn ${facts.turn}`));
+          const found = compare(facts, captured.battle, player, `${spec.id}/${player}/turn ${facts.turn}`);
+          diffs.push(...found.map((d) => d + explainedBy(d, lines)));
         } catch (error) {
           const code = (error as { code?: string }).code ?? "error";
           refusals.set(code, (refusals.get(code) ?? 0) + 1);

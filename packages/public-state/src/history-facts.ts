@@ -570,6 +570,8 @@ export class HistoryFactsReader {
       case "-damage": this.#damage(line); break;
       case "-boost": this.#stat(a[0], true, a[2]); break;
       case "-unboost": this.#stat(a[0], false, a[2]); break;
+      // The engine prints `-setboost` only from its boost step, after a boost that went through (Belly Drum, Anger Point): the stat was raised.
+      case "-setboost": this.#stat(a[0], true, undefined); break;
       case "-copyboost": this.#copyBoost(a[0], line); break;
       case "-enditem": this.#endItem(line); break;
       case "-item": this.#item(line); break;
@@ -582,6 +584,12 @@ export class HistoryFactsReader {
         break;
       case "-activate":
         this.#activate(line);
+        // A stalling move that blocks the action's move (`-activate|TARGET|move: Protect`) stops what the move's `onHit` would do to the target,
+        // as a Substitute does: a thrown berry is not eaten.
+        if (this.#action !== null && (a[1] ?? "").startsWith("move: ") && this.#stall.has(effectId(a[1] as string)) && this.#at(a[0])?.occupant !== this.#action.occupant) {
+          this.#action.absorbed = true;
+          this.#uneat(this.#action);
+        }
         if (line.tags.has(ABSORBED_TAG)) {
           // A Substitute took the hit: nothing the move's `onHit` does reaches the target (a thrown berry is not eaten).
           if (this.#action !== null) {
