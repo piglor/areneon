@@ -480,6 +480,7 @@ def _checks(tmp: Path, colab: Colab | None, **changed: Any) -> None:
         "threading": None if colab is None else types.SimpleNamespace(Timer=colab.timer),
         **changed,
     }
+    names["drive_is_done"] = _own("drive_is_done", **names)
     names.setdefault("refuse", _own("refuse", **names))
     [checks] = [
         n
@@ -509,6 +510,16 @@ def test_a_refused_machine_ends_itself_unless_it_holds_results(
     with pytest.raises(st.Refused):
         _checks(tmp_path, kept, machine=SMALL)
     assert kept.did == [] and "THE TEST CANNOT RUN" in capsys.readouterr().out
+
+
+def test_a_refusal_lets_drive_finish_before_the_runtime_ends(tmp_path: Path) -> None:
+    (tmp_path / "drive/MyDrive").mkdir(parents=True)
+    good, slow = Colab(), Colab(flush=TimeoutError("slow"))
+    for colab in (good, slow):
+        with pytest.raises(st.Refused):
+            _checks(tmp_path, colab, machine=SMALL, drive=colab)
+    assert good.did == ["flush 10", "timer 1"]
+    assert slow.did == ["flush 10"], "a run saved a moment ago may not be in Drive yet"
 
 
 def test_a_missing_download_stops_before_the_install(tmp_path: Path) -> None:
@@ -543,7 +554,7 @@ def test_a_missing_download_stops_before_the_install(tmp_path: Path) -> None:
     assert colab.did == ["timer 1"]
 
 
-def test_a_download_is_asked_for_and_not_taken() -> None:
+def test_a_download_is_asked_for_and_not_taken(capsys: pytest.CaptureFixture[str]) -> None:
     answers: list[Any] = []
     asked: list[tuple[str, str]] = []
     slept: list[float] = []
@@ -575,9 +586,14 @@ def test_a_download_is_asked_for_and_not_taken() -> None:
     assert problem_of("https://x/f.gz") == "f.gz is not there (HTTP 404)"
     answers[:] = [http(503), TimeoutError("slow"), None]
     assert problem_of("https://x/f.gz") is None, "a passing trouble is asked again"
-    answers[:] = [TimeoutError("slow")] * 3
-    assert problem_of("https://x/f.gz") == "f.gz cannot be reached (slow)"
-    assert answers == []
+    assert capsys.readouterr().out == ""
+    for trouble in (TimeoutError("slow"), http(403), http(429), http(500)):
+        answers[:] = [trouble] * 3
+        assert problem_of("https://x/f.gz") is None and answers == []
+        assert "WARNING: f.gz could not be checked" in capsys.readouterr().out
+    answers[:] = [http(403)]
+    wheel = "https://download.pytorch.org/whl/cu128/t.whl"
+    assert problem_of(wheel) == "t.whl is not there (HTTP 403)", "how that server says 404"
 
 
 def test_every_download_of_the_install_is_checked() -> None:
@@ -632,6 +648,7 @@ def test_a_wrong_commit_is_a_plain_sentence_and_nothing_runs_from_it(
         "re": re,
         "subprocess": types.SimpleNamespace(run=run),
     }
+    names["drive_is_done"] = _own("drive_is_done", **names)
     names["refuse"] = _own("refuse", **names)
     with pytest.raises(RuntimeError, match="the pinned commit could not be fetched"):
         exec(compile(source[start:stop], "the fetch", "exec"), names)
