@@ -53,6 +53,30 @@ describe("the probe service", () => {
     expect(wholeReplyTo(options.context, parsed)).toEqual({ kind: "refused", status: false });
   });
 
+  it("names which limit a speed order met for the feature rows, and only says that it met one to the scorer", () => {
+    const paste = (species: string, ability: string, move: string): string => `${species}\nAbility: ${ability}\nLevel: 50\nEVs: 1 HP\nHardy Nature\n- ${move}\n`;
+    const mon = (set: string) => ({ set, boosts: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }, status: null, hp: null, mega: false });
+    const side = { aurora_veil: false, light_screen: false, reflect: false, tailwind: false };
+    const order = (set: string, move: string): string =>
+      JSON.stringify({
+        kind: "speed_order",
+        sides: [[mon(set)], [mon(paste("Garchomp", "Rough Skin", "Earthquake"))]],
+        actions: [{ side: 0, position: 0, move, mega: false }, { side: 1, position: 0, move: "earthquake", mega: false }],
+        state: { weather: null, terrain: null, trick_room: false, sides: [side, side] },
+      });
+    // Focus Punch queues a second action, and Stall takes a tenth off the priority.
+    const limits = [["unqueueable", order(paste("Lucario", "Steadfast", "Focus Punch"), "focuspunch")], ["fractional_priority", order(paste("Sableye", "Stall", "Night Shade"), "nightshade")]] as const;
+    for (const [limit, line] of limits) {
+      expect(JSON.parse(serveLine({ ...options, replies: "whole" }, line)), limit).toEqual({ kind: "limit", limit });
+      expect(JSON.parse(serveLine(options, line)), limit).toEqual({ kind: "limit" });
+    }
+  });
+
+  it("stops at a set the engine does not take: the native side sends legal sets only", () => {
+    const illegal = JSON.stringify({ kind: "stats", set: "Garchomp\nAbility: Levitate\nLevel: 50\n- Earthquake\n" });
+    expect(() => serveLine({ ...options, replies: "whole" }, illegal)).toThrow("of a kind the native side does not read: refused");
+  });
+
   it("refuses a line that is not a query", () => {
     expect(() => serveLine(options, "not json")).toThrow();
     expect(() => serveLine(options, '{"kind":"nothing"}')).toThrow(/invalid MechanicsQuery/);
