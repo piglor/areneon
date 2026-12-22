@@ -105,19 +105,16 @@ impl FeatureServing {
         feature_set_hash: String,
         services: RowServices,
     ) -> Result<Self, FeatureError> {
-        let sets = match feature_set {
-            SET_1 => Sets::One,
-            _ => {
-                return Err(FeatureError::Failed(
-                    "no native builder makes this feature set".to_owned(),
-                ));
-            }
-        };
+        if feature_set != SET_1 {
+            return Err(FeatureError::Failed(
+                "no native builder makes this feature set".to_owned(),
+            ));
+        }
         Ok(Self {
             tables: tables(root)?,
             services,
             set: feature_set.to_owned(),
-            sets,
+            sets: Sets::One,
             hashes: BTreeMap::from([(feature_set.to_owned(), feature_set_hash)]),
             counts: Mutex::new(RouteCounts::default()),
         })
