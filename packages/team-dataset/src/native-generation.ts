@@ -34,12 +34,14 @@ import {
   planGeneration,
   poolShape,
   readLeagueRunRecord,
+  skipCap,
   writeGeneration,
 } from "@areneon/showdown-bridge";
 import { playGeneration } from "@areneon/showdown-bridge";
 import { jcs, type Json } from "@areneon/showdown-bridge";
 import { poolHash } from "./differential-battle.ts";
 import type { NativeBackend } from "./native-host.ts";
+import { RerouteError } from "./native-wave-host.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
 import { priorsDir, readPriors } from "./native-rescore-priors.ts";
@@ -114,6 +116,8 @@ export interface NativeSummary {
   ledger_delta: LedgerDelta | null;
   /** What each attempt's probe-rows shadow saw (M-B PD): games sampled, rows compared, the differing rows. Empty without a candidate feature set. */
   probe_rows: ProbeRowsSeen[];
+  /** The games the native host could not build feature rows for, with the rule that failed: Showdown played them. Absent when there was none. Outside every hash. */
+  rerouted?: { game: number; why: string }[];
   /** What the committed attempt's batch-1 re-score saw (decisions, sampled, differing, tolerated, mismatches, ms); null when it ran none. Outside every hash. */
   rescore: RescoreSeen | null;
   /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
@@ -151,6 +155,8 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
     return report;
   };
   const startEvents = input.standing.events.length;
+  // Games whose feature rows the native host could not build: an attempt plays them on Showdown from then on.
+  const rerouted = new Map<number, string>();
 
   const entitiesOf = input.entities ?? ((entry) => gameEntities(pool.teams[entry.teams.p1] as never, pool.teams[entry.teams.p2] as never, input.forms));
   const sideId = (entry: (typeof plan)[number], seat: "p1" | "p2"): string => (entry.opponent !== "self" && entry.policy_seat !== seat ? entry.opponent.policy_id : options.policy_id);
@@ -182,7 +188,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       const dir = attemptDir(attempt);
       mkdirSync(join(dir, "episodes"), { recursive: true });
       const ledger_hash = admissionHash(standing.ledger);
-      const routed = route(plan, standing);
+      const routed = new Set([...route(plan, standing)].filter((game) => !rerouted.has(game)));
       const natives = plan.filter((e) => routed.has(e.game)).map((e) => ({ id: backend.id(e), entities: entitiesOf(e) }));
       let digestMs = 0;
       let checked = 0;
@@ -229,6 +235,14 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         rmSync(spool, { recursive: true, force: true });
         if (error instanceof NativeAuditError) return { ...attemptPlay([]), canary_failed: true };
+        // The same attempt again without the games it could not feature: play is a function of the plan, so no other game changes. More
+        // of them than an attempt may skip is a defect, not a rare game.
+        if (error instanceof RerouteError && rerouted.size + error.games.size <= skipCap(plan.length)) {
+          for (const [game, why] of error.games) rerouted.set(game, why);
+          backend.forget();
+          rmSync(dir, { recursive: true, force: true });
+          return ports.play({ attempt, standing });
+        }
         throw error;
       }
       try {
@@ -328,6 +342,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       shadow: shadowSeen,
       probe_rows: rowsSeen,
       rescore: kept.rescore,
+      ...(rerouted.size === 0 ? {} : { rerouted: [...rerouted].map(([game, why]) => ({ game, why })) }),
     },
   };
 }

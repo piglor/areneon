@@ -36,7 +36,7 @@ use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy, PolicyError, Replay, ReplayRow, bucket_for};
 use crate::policy_id::Bucket;
 use crate::priors::{PriorsError, rescore_key};
-use crate::record::{ChoiceRecord, DecisionRecord, Forfeit, NativeGameRecord};
+use crate::record::{ChoiceRecord, DecisionRecord, Forfeit, NativeGameRecord, StateRows};
 use crate::sampler::{Player, SamplerError, Sampling, sample_u, select};
 use crate::seat_log::{self, SeatLogError};
 
@@ -459,6 +459,7 @@ fn encode_seat(
                 request_seq: request.request_seq,
                 code,
                 turns: reader.turn(),
+                feature_state: None,
             }));
         }
         found => found?,
@@ -502,6 +503,16 @@ struct RowMeta {
     n: usize,
     /// Where the row's tensors are in the half-wave's arena, when the observer encodes rows.
     row: Option<RowRef>,
+}
+
+/// The state counts of the feature rows a game's policy seats were given; `None` without a feature set that counts them.
+fn state_rows(cfg: &Config, game: &Game) -> Option<StateRows> {
+    let encoder = cfg.observer.rows()?;
+    let mut total = None;
+    for seat in game.seats.iter().flatten() {
+        seat.add_state_rows(encoder, &mut total);
+    }
+    total
 }
 
 /// A slot whose game stops, with the cause of the skip; without one when a seat forfeited it.
@@ -1042,6 +1053,7 @@ impl<E: Engine> Half<E> {
                     let game = self.games[slot].as_ref().expect("a game per job");
                     self.forfeits.push(Forfeit {
                         plan_index: game.entry.index,
+                        feature_state: state_rows(&self.cfg, game),
                         ..lost
                     });
                     refused.push((slot, None));
@@ -1218,6 +1230,7 @@ impl<E: Engine> Half<E> {
                 RecordMode::Null => ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]),
             };
             let entry = &game.entry;
+            let feature_state = state_rows(&self.cfg, &game);
             self.finished.push(NativeGameRecord {
                 plan_index: entry.index,
                 seed: entry.seed.clone(),
@@ -1231,6 +1244,7 @@ impl<E: Engine> Half<E> {
                 decisions: game.decisions,
                 winner: outcome.winner,
                 turns: outcome.turns,
+                feature_state,
             });
             self.stats.games_finished += 1;
         }

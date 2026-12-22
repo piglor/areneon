@@ -8,15 +8,16 @@
 // (`poolHash`: the team hashes in pool order).
 import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { freshCorpusId, freshSeed, type CorpusSpec, sha256Jcs } from "@areneon/differential";
-import { type Engine, type GenerationTeamPool, type MechanicsResult, noteObservation, observationOf, type ProbeBackend, type RandomBattleFile, type ParsedMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationTeamPool, type TeamSheets, type MechanicsResult, noteObservation, observationOf, type ProbeBackend, type RandomBattleFile, type ParsedMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { datasetHash, readDataset } from "./dataset-reader.ts";
-import { builderQueries, nativeRegression, type NativeCorpusRun, type NativeHarness } from "./differential-native.ts";
+import { isOpenPairBattle } from "./differential-battle.ts";
+import { builderQueries, CAMPAIGN_FEATURE_SETS, type CampaignFeatureSet, SHEET_FEATURE_SET, nativeRegression, type NativeCorpusRun, type NativeHarness } from "./differential-native.ts";
 import { COMMITTED_CORPORA, DIFFERENTIAL_FEATURE_SETS } from "./differential-mechanics.ts";
 import { loadFixtureInputs } from "./fixtures.ts";
 import { datasetPoolDetail } from "./loop-pool.ts";
 import { armPoolDetail, parsePoolSpec } from "./native-engine-arm-cli.ts";
 
-export type FeatureSetId = (typeof DIFFERENTIAL_FEATURE_SETS)[number];
+export type FeatureSetId = CampaignFeatureSet;
 
 export class FreshCorpusError extends Error {
   override name = "FreshCorpusError";
@@ -27,14 +28,14 @@ export const ORIGINAL_FEATURE_SETS: readonly FeatureSetId[] = ["probe-damage/2"]
 
 /**
  * `--feature-sets` as a list: absent means every set the self-differential runs; otherwise a comma list of them, each once. The result
- * is in the differential's own order, so the id does not depend on how the list was spelled.
+ * is in `CAMPAIGN_FEATURE_SETS`' order, so the id does not depend on how the list was spelled.
  */
 export function parseFeatureSets(text: string | undefined): FeatureSetId[] {
   if (text === undefined) return [...DIFFERENTIAL_FEATURE_SETS];
   const named = text.split(",");
-  for (const name of named) if (!(DIFFERENTIAL_FEATURE_SETS as readonly string[]).includes(name)) throw new FreshCorpusError(`--feature-sets names only ${DIFFERENTIAL_FEATURE_SETS.join(", ")} (comma separated)`);
+  for (const name of named) if (!(CAMPAIGN_FEATURE_SETS as readonly string[]).includes(name)) throw new FreshCorpusError(`--feature-sets names only ${CAMPAIGN_FEATURE_SETS.join(", ")} (comma separated)`);
   if (new Set(named).size !== named.length) throw new FreshCorpusError("--feature-sets names each feature set once");
-  return DIFFERENTIAL_FEATURE_SETS.filter((set) => named.includes(set));
+  return CAMPAIGN_FEATURE_SETS.filter((set) => named.includes(set));
 }
 
 /** The spec of the fresh corpus of a backend version over `pool` holding the queries of `featureSets` (the original corpus's, id and all, for `probe-damage/2` alone). */
@@ -46,9 +47,21 @@ export function freshCorpusSpec(backend: Parameters<typeof freshSeed>[0], pool: 
   return { id, kind: "fresh", seed, pool };
 }
 
-/** The queries the builders of `featureSets` issue at every request of both seats of `battles`, the oracle answering each as asked (one memo per game, seat and set). */
-export function freshQueries(h: Pick<NativeHarness, "engine" | "configs">, battles: readonly RandomBattleFile[], oracle: ProbeBackend, featureSets: readonly FeatureSetId[]): ParsedMechanicsQuery[] {
-  return featureSets.flatMap((set) => builderQueries(h as NativeHarness, battles, oracle, set));
+/**
+ * The regime battle `index` of a fresh corpus is played in: open for `probe-damage-sheet/1`, closed for every other set; a corpus with
+ * both kinds plays one of every two battles open, which of the two by the seed (so every split into shards agrees).
+ */
+export function freshSheets(seed: string, featureSets: readonly FeatureSetId[], index: number): TeamSheets {
+  if (!featureSets.includes(SHEET_FEATURE_SET)) return "closed";
+  return featureSets.length === 1 || isOpenPairBattle(seed, index, 1) ? "open" : "closed";
+}
+
+/**
+ * The queries the builders of `featureSets` issue at every request of both seats of `battles`, the oracle answering each as asked (one memo
+ * per game, seat and set). Open-sheet battles are asked by `probe-damage-sheet/1` alone and closed ones by the other sets.
+ */
+export function freshQueries(h: Pick<NativeHarness, "engine" | "configs">, battles: readonly RandomBattleFile[], oracle: ProbeBackend, featureSets: readonly FeatureSetId[], sheets: TeamSheets = "closed"): ParsedMechanicsQuery[] {
+  return featureSets.filter((set) => (set === SHEET_FEATURE_SET) === (sheets === "open")).flatMap((set) => builderQueries(h as NativeHarness, battles, oracle, set, sheets));
 }
 
 /** The committed corpora as regression corpora of `featureSets` (default: every set the self-differential runs), corpus by corpus. */

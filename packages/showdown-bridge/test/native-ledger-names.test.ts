@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { ACTIVE_FORMAT, battleLedgerSuffix, KERNEL_LEDGER_SUFFIX, NATIVE_BATTLE_LEDGER, NATIVE_BATTLE_LEDGER_SUFFIX, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT } from "../src/index.ts";
+import { ACTIVE_FORMAT, battleLedgerSuffix, KERNEL_LEDGER_SUFFIX, NATIVE_BATTLE_LEDGER, NATIVE_BATTLE_LEDGER_SUFFIX, NATIVE_DAMAGE_LEDGER, NATIVE_LEDGER_SUFFIX, nativeLedgerPath, PINNED_NINJASK_COMMIT, PINNED_SHOWDOWN_COMMIT } from "../src/index.ts";
 
 const root = (path: string): string => readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8");
 
@@ -25,6 +25,12 @@ describe("the names of the native ledgers of the live pins", () => {
     expect(battleLedgerSuffix("")).toBe(NATIVE_LEDGER_SUFFIX);
     const report = JSON.parse(root(nativeLedgerPath(ACTIVE_FORMAT, "battle-report"))) as { admission_hash: string };
     expect(report.admission_hash.slice(0, 12)).toBe(NATIVE_BATTLE_LEDGER);
+  });
+
+  it("name the damage features' probe ledger by its admission hash, beside the probe ledger of every kind", () => {
+    expect(nativeLedgerPath(ACTIVE_FORMAT, "damage-ledger")).toBe(`config/backends/${ACTIVE_FORMAT}.native-probe.admission.${NATIVE_LEDGER_SUFFIX}-${NATIVE_DAMAGE_LEDGER}.jsonl`);
+    const report = JSON.parse(root(nativeLedgerPath(ACTIVE_FORMAT, "damage-report"))) as { admission_hash: string };
+    expect(report.admission_hash.slice(0, 12)).toBe(NATIVE_DAMAGE_LEDGER);
   });
 
   // The Rust, Python and workflow readers cannot import the constant: each names the suffix in one place, and this holds them to it.

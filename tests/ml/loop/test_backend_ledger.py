@@ -11,8 +11,10 @@ import pytest
 from areneon_contracts.backend_admission import admission_hash, backend_admission_lines
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.backend_ledger import (
+    check_probe_ledger,
     declared_admission_hash,
     load_backend_ledger,
+    probe_ledger_file,
     routing_of,
 )
 from areneon_ml.loop.driver import LoopError
@@ -65,31 +67,82 @@ def config(
     return read_run_config(raw)
 
 
-def test_a_run_that_names_a_probe_is_refused_until_native_play_serves_it(tmp_path: Path) -> None:
-    """The battle ledger is the right one, so the probe entry is what refuses the run."""
-    led = ledger()
+def probe_ledger() -> dict[str, Any]:
+    """A small ledger of the native probe at the battle ledger's pin."""
+    out: dict[str, Any] = json.loads(
+        (SAMPLES / "backend-admission/valid/admitted.json").read_text()
+    )
+    out["backend"]["kind"] = "native-probe"
+    return out
+
+
+def with_probe(led: dict[str, Any], probe: dict[str, Any], **change: Any) -> Any:
+    """The run of ``config(led)`` that reads feature rows and names ``probe``'s ledger."""
     raw = json.loads(json.dumps(config(led).raw))
     raw["model"]["encoder"]["options"] = {
         "candidate_features": {"feature_set": "probe-damage/1", "feature_set_hash": "c" * 64}
     }
-    path = write(tmp_path, led)
-    assert load_backend_ledger(read_run_config(raw), path, PIN)
     raw["generation"]["backends"].append(
         {
             "kind": "probe-native",
-            "backend_format": 1,
-            "backend_commit": led["backend"]["backend_commit"],
-            "admission_hash": "b" * 64,
+            "backend_format": probe["backend"]["backend_format"],
+            "backend_commit": probe["backend"]["backend_commit"],
+            "admission_hash": admission_hash(probe),
         }
+        | change
     )
-    named = read_run_config(raw)
+    return read_run_config(raw)
+
+
+def test_a_run_that_names_a_probe_is_held_to_that_committed_ledger(
+    tmp_path: Path,
+) -> None:
+    led, probe = ledger(), probe_ledger()
+    named = with_probe(led, probe)
     # What the run says of its battle backend is the battle entry's, with a probe beside it too.
     assert declared_admission_hash(named) == admission_hash(led)
     routing = routing_of(named)
     assert routing is not None
     assert routing["tier"] == led["tier"]
-    with pytest.raises(LoopError, match="does not serve yet"):
+    path = write(tmp_path, led)
+    # No committed file carries the hash.
+    with pytest.raises(LoopError, match="not a committed ledger"):
         load_backend_ledger(named, path, PIN)
+
+    committed = tmp_path / "backends"
+    committed.mkdir()
+    pin = probe["showdown_commit"]
+
+    def commit(content: dict[str, Any], run: Any) -> None:
+        for old in committed.iterdir():
+            old.unlink()
+        entry = run.raw["generation"]["backends"][1]
+        name = f"{run.raw['format_id']}.native-probe.admission.x-{entry['admission_hash'][:12]}"
+        (committed / f"{name}.jsonl").write_text(backend_admission_lines(content))
+
+    commit(probe, named)
+    check_probe_ledger(named, pin, committed)
+    assert probe_ledger_file(named, committed) == next(committed.iterdir())
+    with pytest.raises(LoopError, match="another pinned engine"):
+        check_probe_ledger(named, "0" * 40, committed)
+    # Another ledger under the name, a ledger of another kind, and another version of the probe.
+    another = copy.deepcopy(probe)
+    another["corpora"][0]["pool_hash"] = "b" * 64
+    commit(another, named)
+    with pytest.raises(
+        LoopError, match="probe ledger: it is not the one the run's admission_hash names"
+    ):
+        check_probe_ledger(named, pin, committed)
+    kernel = copy.deepcopy(probe)
+    kernel["backend"]["kind"] = "damage-kernel"
+    other = with_probe(led, kernel)
+    commit(kernel, other)
+    with pytest.raises(LoopError, match="not a ledger of the native probe"):
+        check_probe_ledger(other, pin, committed)
+    version = with_probe(led, probe, backend_commit="9" * 40)
+    commit(probe, version)
+    with pytest.raises(LoopError, match="another backend version"):
+        check_probe_ledger(version, pin, committed)
 
 
 def write(tmp_path: Path, led: dict[str, Any]) -> Path:

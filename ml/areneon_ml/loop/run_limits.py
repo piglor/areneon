@@ -48,7 +48,7 @@ REFUSALS = {
     "tree_dirty": "the checkout has changed tracked files",
     "native_changed": "an installed native file or the ledger is not the one the setup recorded",
     "ledger_other": "the run config declares another ledger than the installed one",
-    "probe_not_served": "the run config names a native probe, which native play does not serve yet",
+    "probe_ledger_missing": "the run config names a native probe ledger that is not committed",
     "watch_state_invalid": "the watchdog's own state of this run cannot be read",
     "watchdog_running": "another watchdog is watching this run",
     "run_in_progress": "another process runs this run, and it is not one a watchdog left behind",
@@ -200,8 +200,11 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     probes = [b for b in backends if b.get("kind") == "probe-native"]
     if {b.get("admission_hash") for b in backends if b not in probes} - {ledger}:
         codes.append("ledger_other")
-    if probes:
-        codes.append("probe_not_served")
+    for probe in probes:
+        # The ledger's own content is checked when the run starts; here its file must be there.
+        named = f"*.native-probe.admission.*-{str(probe.get('admission_hash'))[:12]}.jsonl"
+        if not list((start.repo / "config/backends").glob(named)):
+            codes.append("probe_ledger_missing")
     for path, digest in files.items():
         file = start.repo / path
         if not file.is_file() or layout.sha256_file(file) != digest:

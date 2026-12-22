@@ -151,6 +151,12 @@ impl FeatureServing {
         (&self.set, self.hashes.get(&self.set).map(String::as_str))
     }
 
+    /// Whether the set reads the state on the field, so its seats count their rows ([`SeatFeatures::state_rows`]).
+    #[must_use]
+    pub const fn counts_state(&self) -> bool {
+        matches!(self.sets, Sets::Four | Sets::Sheet)
+    }
+
     fn cache(&self) -> Result<LegalityCache, FeatureError> {
         let tables = &self.tables.env.tables;
         LegalityCache::in_memory(&tables.format_id, &tables.commit, Limits::default())
@@ -209,6 +215,13 @@ impl SeatFeatures {
             assumed: serving.cache()?,
             own: serving.cache()?,
         })
+    }
+
+    /// The rows the seat was given so far under a set of the state on the field, and how many of them have no number, by cause: a game's
+    /// `feature_state`. Nothing is counted under another set.
+    #[must_use]
+    pub fn state_rows(&self) -> (usize, &BTreeMap<&'static str, usize>) {
+        (self.kept.state_rows, &self.kept.unpriced)
     }
 
     /// The features of the request `lines` (the seat's whole channel so far) end in. A request that does not ask for a move has

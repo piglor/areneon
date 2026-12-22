@@ -209,6 +209,7 @@ fn reference_game(entry: &PlanEntry, sampling: SamplingMode) -> NativeGameRecord
         decisions,
         winner: outcome.winner,
         turns: outcome.turns,
+        feature_state: None,
     }
 }
 

@@ -282,6 +282,15 @@ fn play_team(
             break;
         }
     }
+    // a set of the state on the field counts its rows, and those without a number by cause; another set counts nothing
+    let made: usize = out
+        .iter()
+        .filter_map(|(_, got)| Some(got.as_ref().ok()?["rows"].as_array()?.len()))
+        .sum();
+    let (rows, unpriced) = features.state_rows();
+    let counted = serving.names().0 != "probe-damage/1";
+    assert_eq!(rows, if counted { made } else { 0 });
+    assert!(unpriced.values().sum::<usize>() <= rows);
     out
 }
 

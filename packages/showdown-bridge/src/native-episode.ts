@@ -9,7 +9,7 @@ import type { Json } from "./canonical-json.ts";
 import type { PokemonSet } from "./engine.ts";
 import type { Episode } from "./episode.ts";
 import { episodeFromRecord, type EpisodeSource } from "./episode-io.ts";
-import type { TrainingPool } from "./league-generation.ts";
+import type { StateRowCounts, TrainingPool } from "./league-generation.ts";
 import type { VersionManifest } from "./formats.ts";
 import { playerChannel } from "./player-channel.ts";
 import { decodeRequestShared } from "./request-shared.ts";
@@ -44,6 +44,8 @@ export interface NativeGameRecord {
   decisions: NativeDecisionRecord[];
   winner: Player | null;
   turns: number;
+  /** The state counts of the pair's feature rows in this game (`GameRow.feature_state`), when its feature set counts them. */
+  feature_state?: StateRowCounts;
 }
 
 /** A native game whose seat forfeited (evaluation protocol D2): no record and no Episode, a scored loss with its cause, as `playOne` records it. */
@@ -55,6 +57,8 @@ export interface NativeForfeit {
   request_seq: number;
   detail: string;
   turns: number;
+  /** As in a played game's record. */
+  feature_state?: StateRowCounts;
 }
 
 /** Why a native game was skipped: the player-view reader's capacity refused a line (the reader refusal class `CapacityOverflow`). The only cause there is. */

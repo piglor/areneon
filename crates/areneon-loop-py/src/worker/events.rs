@@ -361,6 +361,7 @@ mod tests {
             decisions: Vec::new(),
             winner: None,
             turns: 1,
+            feature_state: None,
         }
     }
 
@@ -424,6 +425,7 @@ mod tests {
             request_seq: 1,
             code: "reader_flagged",
             turns: 1,
+            feature_state: None,
         };
         let one = checked_records(&request, vec![record(0, [0, 1])], &[], &[lost(1)]).unwrap();
         assert_eq!(one.len(), 1);
@@ -485,6 +487,7 @@ mod tests {
                 request_seq: 4,
                 code: "assumed_set",
                 turns: 3,
+                feature_state: None,
             }],
         };
         let lines = events_of(&records, Some(&report));

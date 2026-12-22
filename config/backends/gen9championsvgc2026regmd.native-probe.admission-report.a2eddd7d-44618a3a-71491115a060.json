@@ -1,0 +1,166 @@
+{
+  "admission_hash": "71491115a06046a774c635fcc9a25140409cedb8f9e49a41405ce51382d2fa6d",
+  "corpus": {
+    "id": "fresh-6bd567cddfb9cbce",
+    "feature_sets": [
+      "probe-damage/2"
+    ],
+    "pool_hash": "fbbb0ad55fc7138fae8158506513f97a29f56931135a55f4f46924eba42ac8d2"
+  },
+  "fresh": {
+    "battles": 1654,
+    "queries": 834871,
+    "answered": 600000,
+    "differences": 0,
+    "note_differences": {},
+    "count_mismatches": 0
+  },
+  "regression": {
+    "random": {
+      "battles": 40,
+      "queries": {
+        "stats": 993,
+        "damage": 14118,
+        "speed_order": 8592
+      },
+      "answered": {
+        "stats": 993,
+        "damage": 14118,
+        "speed_order": 8502
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:focuspunch": 52,
+        "move:counter": 20,
+        "move:mirrorcoat": 18
+      }
+    },
+    "search-fidelity": {
+      "battles": 191,
+      "queries": {
+        "stats": 4074,
+        "damage": 72508,
+        "speed_order": 43684
+      },
+      "answered": {
+        "stats": 4074,
+        "damage": 72496,
+        "speed_order": 42563
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:focuspunch": 467,
+        "move:counter": 310,
+        "move:mirrorcoat": 286,
+        "state:status:slp": 56,
+        "move:chillyreception": 10,
+        "move:shellsidearm": 4
+      }
+    },
+    "unavailable": {
+      "battles": 2,
+      "queries": {
+        "stats": 45,
+        "damage": 948,
+        "speed_order": 580
+      },
+      "answered": {
+        "stats": 45,
+        "damage": 948,
+        "speed_order": 580
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {}
+    },
+    "targeted": {
+      "battles": 0,
+      "queries": {
+        "damage": 13
+      },
+      "answered": {
+        "damage": 11
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:shellsidearm": 1,
+        "state:status:slp": 1
+      }
+    },
+    "interaction-sweep": {
+      "battles": 0,
+      "queries": {
+        "damage": 16156
+      },
+      "answered": {
+        "damage": 16156
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {}
+    },
+    "move-sweep": {
+      "battles": 0,
+      "queries": {
+        "damage": 12400
+      },
+      "answered": {
+        "damage": 12302
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:aurawheel": 40,
+        "state:status:slp": 38,
+        "move:shellsidearm": 20
+      }
+    },
+    "speed-sweep-20261125": {
+      "battles": 0,
+      "queries": {
+        "speed_order": 20000
+      },
+      "answered": {
+        "speed_order": 19288
+      },
+      "differences": 0,
+      "note_differences": {},
+      "abstained_top": {
+        "move:focuspunch": 192,
+        "move:counter": 144,
+        "state:status:slp": 127,
+        "state:fractional_priority": 90,
+        "state:status:par": 30,
+        "move:mirrorcoat": 29,
+        "state:status:frz": 28,
+        "state:status:brn": 27,
+        "state:status:tox": 23,
+        "state:status:psn": 22
+      }
+    }
+  },
+  "entities": {
+    "listed": 1339,
+    "admitted": 1280,
+    "by_kind": {
+      "ability": 209,
+      "field": 1,
+      "item": 178,
+      "kind": 3,
+      "move": 465,
+      "side": 4,
+      "species": 406,
+      "status": 6,
+      "terrain": 4,
+      "weather": 4
+    }
+  },
+  "pairs": {
+    "listed": 81714,
+    "admitted": 81490
+  },
+  "revoked": 0
+}

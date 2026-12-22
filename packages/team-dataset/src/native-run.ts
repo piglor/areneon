@@ -23,6 +23,7 @@ import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
 import { sheetRouteData } from "./native-sheet-route.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
+import { checkFeaturesServed, probeBackendOf } from "./native-features-config.ts";
 import { type NativeBackend, nativeHost } from "./native-host.ts";
 import { DAMAGE_AWARE_POLICY_ID } from "./native-wave-request.ts";
 import { DEFAULT_ROUTED, threadBudget, type ThreadBudget } from "./native-wave-budget.ts";
@@ -276,8 +277,9 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const { engine, config, generation, out } = context;
   const backend = battleBackendOf(config);
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
-  // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
-  if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
+  // A run's record names the probe its config names, so a host that would not ask that probe plays nothing.
+  if (context.native_wave === undefined && probeBackendOf(config) !== undefined) throw new NativeRunError("the run config names a native probe, which only a native wave serves");
+  if (context.native_wave !== undefined && wave_host === undefined && config.model.encoder.options?.candidate_features !== undefined) checkFeaturesServed(engine, config, context.native_wave.workers === undefined ? undefined : commandList("ARENEON_WAVE_SERVICE_COMMAND", "inference service program"));
   const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number };
   const root = readRootOnce(state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
