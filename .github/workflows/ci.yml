@@ -58,23 +58,18 @@ jobs:
           cargo fmt --manifest-path crates/areneon-loop-ninjask/Cargo.toml --check
           cargo fmt --manifest-path crates/areneon-loop-py/Cargo.toml --check
           cargo test --locked -p areneon-loop --lib native_probe
-      - run: cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example damage_rows_profile
+      - run: RUSTFLAGS="-C force-frame-pointers=yes" cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example damage_rows_profile
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 51100356447 -R piglor/areneon -n probe-ledger --dir "$RUNNER_TEMP/ledger"
       - run: |
           for _ in $(seq 1 360); do [[ -f "$RUNNER_TEMP/rows-ref.status" ]] && break; sleep 5; done
           cat "$RUNNER_TEMP/rows-ref.log"; test "$(cat "$RUNNER_TEMP/rows-ref.status")" = 0
-      - run: |
-          bin=$(find . -path "*/release/examples/damage_rows_profile" -type f | head -1)
-          f=gen9championsvgc2026regmd
-          "$bin" "$RUNNER_TEMP/rows-ref" .tmp/ninjask/data/format/$f.json "$RUNNER_TEMP/ledger/ledger.jsonl" 4 2
-      - run: sudo apt-get update -qq && (sudo apt-get install -y -qq linux-tools-common linux-tools-$(uname -r) || sudo apt-get install -y -qq linux-tools-azure)
-      - timeout-minutes: 12
+      - run: sudo apt-get update -qq && (sudo apt-get install -y -qq linux-tools-common linux-tools-$(uname -r) binutils || sudo apt-get install -y -qq linux-tools-azure)
+      - timeout-minutes: 15
         run: |
           bin=$(find . -path "*/release/examples/damage_rows_profile" -type f | head -1)
           f=gen9championsvgc2026regmd
           sudo sysctl -w kernel.perf_event_paranoid=-1 kernel.kptr_restrict=0
-          perf record -F 499 -e cpu-clock -o /tmp/perf.data "$bin" "$RUNNER_TEMP/rows-ref" .tmp/ninjask/data/format/$f.json "$RUNNER_TEMP/ledger/ledger.jsonl" 1 1 || true
-          echo "== by program"; perf report -i /tmp/perf.data --sort comm --stdio 2>/dev/null | grep -v "^#" | head
-          echo "== self"; perf report -i /tmp/perf.data --comm damage_rows_pro --no-inline --sort symbol --percent-limit 0.5 --stdio 2>/dev/null | grep -v "^#" | head -80
+          perf record -F 499 -e cpu-clock --call-graph fp -o /tmp/perf.data "$bin" "$RUNNER_TEMP/rows-ref" .tmp/ninjask/data/format/$f.json "$RUNNER_TEMP/ledger/ledger.jsonl" 1 1 || true
+          echo "== inclusive"; perf report -i /tmp/perf.data --children --comm damage_rows_pro --no-inline --sort symbol -g none --percent-limit 0.8 --stdio 2>/dev/null | grep -v "^#" | c++filt | sed 's/ *$//' | head -150
