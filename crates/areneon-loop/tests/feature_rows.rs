@@ -13,6 +13,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use areneon_loop::damage_seat::{SharedSource, SharedTransport};
 use areneon_loop::encode::RowEncoder;
@@ -113,8 +114,17 @@ fn hash(body: &Value) -> String {
 
 struct Pinned(Answers);
 
+/// The queries with a declared ability the pinned probe was asked, in this process.
+static DECLARED: AtomicU64 = AtomicU64::new(0);
+
 impl Transport for Pinned {
     fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
+        if ["attacker", "defender"]
+            .iter()
+            .any(|side| query[side].get("ability").is_some())
+        {
+            DECLARED.fetch_add(1, Ordering::Relaxed);
+        }
         self.0
             .get(&hash(query))
             .cloned()
@@ -382,6 +392,8 @@ fn the_sets_of_the_state_on_the_field_are_served_and_a_declared_ability_goes_to_
     );
     assert!(compared > 0 && native > 0 && declared > 0);
     assert!(declared < native);
+    // The ledger admits everything here, so each query it did not serve declares an ability; the native query has no such field at all.
+    assert_eq!(DECLARED.load(Ordering::Relaxed), declared);
 }
 
 #[test]

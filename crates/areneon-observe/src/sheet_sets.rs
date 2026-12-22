@@ -38,7 +38,8 @@ const MAX_POKEMON: usize = 24;
 const MAX_LEVEL: i64 = 100;
 const NATURE_LETTERS: usize = 16;
 
-/// The Pokemon of a packed team sheet (`parseSheet` of the shared reader). It holds no vocabulary: the ids come from the names.
+/// The Pokemon of a packed team sheet (`parseSheet` of the shared reader). It holds no vocabulary: the ids come from the names. That the
+/// sheet lists the preview's Pokemon is not checked here: the seat's reducer, which takes every line first in play, refuses one that does not.
 ///
 /// # Errors
 /// The rule the sheet breaks.

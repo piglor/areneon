@@ -2077,6 +2077,8 @@ pub struct SeatRows<'p> {
     /// What the corrected sets read beside the reader's state: the opponent's abilities as shown, and its sheet in an open-sheet game.
     abilities: FoeAbilities,
     sheet: Option<Vec<SheetEntry>>,
+    /// The opponent's sheet line could not be taken: `probe-damage-sheet/1` then refuses every request, and assumes no set instead.
+    unread_sheet: bool,
 }
 
 impl<'p> SeatRows<'p> {
@@ -2103,6 +2105,7 @@ impl<'p> SeatRows<'p> {
             ended: false,
             abilities: FoeAbilities::against(seat),
             sheet: None,
+            unread_sheet: false,
         })
     }
 
@@ -2178,7 +2181,7 @@ impl<'p> SeatRows<'p> {
                 .reader
                 .flags()
                 .any(|(at, _)| since.is_none_or(|s| at > s));
-            let features = if flagged {
+            let features = if flagged || (game.sets == Sets::Sheet && self.unread_sheet) {
                 Err(build_error("reader_flagged"))
             } else {
                 let state = state_of(&self.reader)?;
@@ -2205,9 +2208,10 @@ impl<'p> SeatRows<'p> {
         let packed = line
             .strip_prefix("|showteam|")
             .and_then(|rest| rest.strip_prefix(foe)?.strip_prefix('|'));
-        if let Some(packed) = packed {
-            let sheet = parse_sheet(packed).map_err(|why| RowsError::Reader(why.to_owned()))?;
-            self.sheet = Some(sheet);
+        // As the reference's reader does: the first sheet it can take stays.
+        if let Some(packed) = packed.filter(|_| self.sheet.is_none()) {
+            self.sheet = parse_sheet(packed).ok();
+            self.unread_sheet = self.sheet.is_none();
         }
         let reader = &self.reader;
         self.abilities.read(line, |name| {

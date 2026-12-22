@@ -930,3 +930,57 @@ fn the_sets_of_the_state_on_the_field_equal_the_references() {
     assert_eq!(differ["closed"], 0);
     assert!(differ["open"] > 0);
 }
+
+/// A sheet line that cannot be read refuses the first request of the sheet set, in the reference's words, and leaves `/4` as it was.
+#[test]
+fn a_sheet_that_cannot_be_read_refuses_the_request_and_no_set_is_assumed_instead() {
+    let Some(dir) = directory("ARENEON_FIELD_STATE_REF") else {
+        return;
+    };
+    let env = RowsEnv::load(&root()).unwrap();
+    let fixture = fixtures(&dir)
+        .into_iter()
+        .find(|f| f.file["team_sheets"] == "open")
+        .unwrap();
+    let build = |sets| {
+        run_with(
+            &env,
+            &fixture.file,
+            sets,
+            &mut |_, _| {},
+            |game, seat, lines, team| {
+                let foe = if seat == "p1" { "p2" } else { "p1" };
+                let sheet = format!("|showteam|{foe}|");
+                let broken: Vec<String> = lines
+                    .iter()
+                    .map(|line| {
+                        if line.starts_with(&sheet) {
+                            line.replace("|||50|", "|||500|")
+                        } else {
+                            line.clone()
+                        }
+                    })
+                    .collect();
+                assert_ne!(broken, lines);
+                step_by_step(&env, game, seat, &broken, team)
+            },
+        )
+        .unwrap()
+        .0
+    };
+    let refused = build(Sets::Sheet);
+    assert_eq!(refused.len(), 1);
+    assert_eq!(
+        refused[0].features.as_ref().unwrap_err().build_code(),
+        Some("reader_flagged")
+    );
+    let want = reference_values(&fixture.file);
+    let four = build(Sets::Four);
+    assert_eq!(four.len(), want.len());
+    for (built, (_, value)) in four.iter().zip(&want) {
+        assert_eq!(
+            built.features.as_ref().unwrap()["probe-damage/4"],
+            value["probe-damage/4"]
+        );
+    }
+}
