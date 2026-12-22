@@ -59,6 +59,20 @@ jobs:
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
           export ARENEON_LOOP_TEAMS="$PWD/.tmp/loop-py/teams.txt"
           make native-loop-py-check
+      - timeout-minutes: 40
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
+          cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example feature_worker_profile
+          bin="$CARGO_TARGET_DIR/release/examples/feature_worker_profile"
+          f=$(jq -r .format_id config/regulation/active.json)
+          l=config/backends/$f.native-probe.admission.$NATIVE_LEDGER_SUFFIX-71491115a060.jsonl
+          go() { "$bin" .tmp/ninjask/data/format/$f.json .tmp/loop-py/teams.txt .tmp/loop-py/team-sets.json "$l" "$@"; }
+          nproc
+          for round in 1 2; do
+            go none 200 32 4 1
+            for set in probe-damage/1 probe-damage/4; do for n in 1 2; do go $set 200 32 4 $n; done; done
+          done
   rust:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
