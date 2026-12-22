@@ -1,7 +1,7 @@
 // The belief with fractions that need not be in lowest terms has the values of the one in lowest terms, and the block reads nothing else:
 // its rounding is a function of the value, exact ties included.
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { belief, beliefValues, moveInclusions, opponentSheet, roundPpm } from "../src/index.ts";
 import { type Ratio, gcd, ratio } from "../src/ratio.ts";
 import { hidingConfig, input, prior } from "./support.ts";
@@ -77,5 +77,18 @@ describe("the belief with unreduced fractions", () => {
       expect(block.slots[2]?.item.entries.find((e) => e.id === "ix")?.ppm).toBe(7813);
       expect(block.slots[1]?.ability.entries.find((e) => e.id === "b2")?.ppm).toBe(7813);
     }
+  });
+});
+
+describe("an unsettled disguise", () => {
+  it("is refused without its mixed marginals being made, and they are the belief's when read", () => {
+    const i = input([SWITCH("a", "Alp", "Alpha")], { config: hidingConfig });
+    const plain = beliefValues(i);
+    const slots = vi.spyOn(plain, "slots", "get");
+    expect(opponentSheet(plain, i.opponent, HASH).source.refusal).toBe("disguise_unsettled");
+    expect(moveInclusions(plain, i.opponent)).toEqual({ refused: "disguise_unsettled" });
+    expect(slots).not.toHaveBeenCalled();
+    expect(plain.slots).toBe(plain.slots);
+    expect(plain.slots).toHaveLength(6);
   });
 });
