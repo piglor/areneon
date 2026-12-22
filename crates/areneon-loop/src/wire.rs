@@ -11,7 +11,9 @@
 
 use std::fmt;
 use std::io::{BufRead, BufReader, Write};
-use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use areneon_observe::jcs::{JcsError, canonicalize};
 use serde_json::{Value, json};
@@ -282,22 +284,33 @@ pub trait Transport {
     fn call(&mut self, query: &Value) -> Result<Value, TransportError>;
 }
 
+/// The longest query a [`LineTransport`] writes: below what a pipe holds, so writing never waits for a child that does not read.
+const LONGEST_QUERY: usize = 60_000;
+
 /// A [`Transport`] over a child process that answers each line of JSON on its standard input with one line of JSON on its standard
-/// output: the pinned TypeScript probe as a service (`packages/showdown-bridge/scripts/probe-service.ts`). A child that ends or
-/// answers something that is not JSON stops the run (`TransportError`), never a guess.
+/// output: the pinned TypeScript probe as a service (`packages/showdown-bridge/scripts/probe-service.ts`). A child that ends, stays
+/// silent longer than the timeout or answers something that is not JSON is an error (`TransportError`), never a guess. After any
+/// error the child is killed and every later call fails: an answer that comes late belongs to an earlier query and is never read.
 #[derive(Debug)]
 pub struct LineTransport {
     child: Child,
     to: ChildStdin,
-    from: BufReader<ChildStdout>,
+    /// The child's lines, read by a thread of their own, which ends with the child's output.
+    from: mpsc::Receiver<std::io::Result<String>>,
+    timeout: Duration,
+    failed: bool,
 }
 
 impl LineTransport {
-    /// Start `program` with `args`.
+    /// Start `program` with `args`; each call then waits at most `timeout`, the program's start included in the first.
     ///
     /// # Errors
     /// The program could not start.
-    pub fn spawn(program: &str, args: &[String]) -> Result<Self, TransportError> {
+    pub fn spawn(
+        program: &str,
+        args: &[String],
+        timeout: Duration,
+    ) -> Result<Self, TransportError> {
         let mut child = Command::new(program)
             .args(args)
             .stdin(Stdio::piped())
@@ -307,31 +320,63 @@ impl LineTransport {
             .map_err(|e| TransportError(format!("the service could not start: {e}")))?;
         let to = child.stdin.take();
         let from = child.stdout.take();
-        match (to, from) {
-            (Some(to), Some(from)) => Ok(Self {
-                child,
-                to,
-                from: BufReader::new(from),
-            }),
-            _ => Err(TransportError("the service has no pipes".to_string())),
+        let (Some(to), Some(from)) = (to, from) else {
+            return Err(TransportError("the service has no pipes".to_string()));
+        };
+        let (lines, read) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(from).lines() {
+                let last = line.is_err();
+                if lines.send(line).is_err() || last {
+                    break;
+                }
+            }
+        });
+        Ok(Self {
+            child,
+            to,
+            from: read,
+            timeout,
+            failed: false,
+        })
+    }
+
+    fn exchange(&mut self, query: &Value) -> Result<Value, TransportError> {
+        let broke = |e: std::io::Error| TransportError(format!("the service's pipe broke: {e}"));
+        let said = |why: &str| TransportError(why.to_string());
+        let mut line = serde_json::to_string(query).map_err(|e| TransportError(e.to_string()))?;
+        line.push('\n');
+        if line.len() > LONGEST_QUERY {
+            return Err(said("a query is longer than the service is sent"));
         }
+        if self.from.try_recv().is_ok() {
+            return Err(said("the service answered more than it was asked"));
+        }
+        self.to.write_all(line.as_bytes()).map_err(broke)?;
+        self.to.flush().map_err(broke)?;
+        let answer = match self.from.recv_timeout(self.timeout) {
+            Ok(answer) => answer.map_err(broke)?,
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                return Err(said("the service did not answer in time"));
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(said("the service ended")),
+        };
+        serde_json::from_str(&answer)
+            .map_err(|_| said("the service answered something that is not JSON"))
     }
 }
 
 impl Transport for LineTransport {
     fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
-        let broke = |e: std::io::Error| TransportError(format!("the service's pipe broke: {e}"));
-        let mut line = serde_json::to_string(query).map_err(|e| TransportError(e.to_string()))?;
-        line.push('\n');
-        self.to.write_all(line.as_bytes()).map_err(broke)?;
-        self.to.flush().map_err(broke)?;
-        let mut answer = String::new();
-        if self.from.read_line(&mut answer).map_err(broke)? == 0 {
-            return Err(TransportError("the service ended".to_string()));
+        if self.failed {
+            return Err(TransportError("the service has failed".to_string()));
         }
-        serde_json::from_str(&answer).map_err(|_| {
-            TransportError("the service answered something that is not JSON".to_string())
-        })
+        let answer = self.exchange(query);
+        if answer.is_err() {
+            self.failed = true;
+            let _ = self.child.kill();
+        }
+        answer
     }
 }
 
@@ -672,10 +717,12 @@ mod tests {
         );
     }
 
+    const LONG: Duration = Duration::from_mins(1);
+
     #[test]
     fn a_line_service_answers_line_by_line() {
         // `cat` answers each line with itself
-        let mut echo = LineTransport::spawn("cat", &[]).unwrap();
+        let mut echo = LineTransport::spawn("cat", &[], LONG).unwrap();
         let query = json!({"kind": "stats", "set": "A"});
         assert_eq!(echo.call(&query).unwrap(), query);
         assert_eq!(
@@ -683,11 +730,27 @@ mod tests {
             json!({"kind": "x"})
         );
         // one that ends, one that answers something else, one that is not there
-        let mut ended = LineTransport::spawn("sh", &["-c".into(), "exit 0".into()]).unwrap();
+        let mut ended = LineTransport::spawn("sh", &["-c".into(), "exit 0".into()], LONG).unwrap();
         assert!(ended.call(&query).is_err());
         let mut odd =
-            LineTransport::spawn("sh", &["-c".into(), "read x; echo nope".into()]).unwrap();
+            LineTransport::spawn("sh", &["-c".into(), "read x; echo nope".into()], LONG).unwrap();
         assert!(odd.call(&query).is_err());
-        assert!(LineTransport::spawn("/nonexistent/service", &[]).is_err());
+        assert!(odd.call(&query).unwrap_err().0.contains("has failed"));
+        // one that says something nobody asked for
+        let twice = "read x; echo 1; echo 2; read x; echo 3";
+        let mut twice = LineTransport::spawn("sh", &["-c".into(), twice.into()], LONG).unwrap();
+        assert_eq!(twice.call(&query).unwrap(), json!(1));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(
+            twice
+                .call(&query)
+                .unwrap_err()
+                .0
+                .contains("more than it was asked")
+        );
+        let long = json!("x".repeat(LONGEST_QUERY));
+        let mut echo = LineTransport::spawn("cat", &[], LONG).unwrap();
+        assert!(echo.call(&long).unwrap_err().0.contains("longer than"));
+        assert!(LineTransport::spawn("/nonexistent/service", &[], LONG).is_err());
     }
 }

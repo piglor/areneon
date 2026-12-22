@@ -50,6 +50,9 @@ describe("nativeFeaturesConfig", () => {
     refused({ hash: "5".repeat(64) }).toThrow("which this checkout computes as");
     refused({ probe: null }).toThrow("names no native probe ledger");
     refused({ probe: { admission_hash: "6".repeat(64) } }).toThrow("not a committed ledger of the live pins");
+    // The live ledger of every query kind is no ledger of the damage features, though it is committed for the same pins.
+    const shared = (JSON.parse(readFileSync(join(REPO_ROOT, nativeLedgerPath(ACTIVE_FORMAT, "probe-report")), "utf8")) as { admission_hash: string }).admission_hash;
+    refused({ probe: { admission_hash: shared } }).toThrow("not a committed ledger of the live pins");
     refused({ probe: { admission_hash: `${LEDGER.slice(0, 12)}${"0".repeat(52)}` } }).toThrow("its admission_hash differs");
     refused({ probe: { backend_commit: "7".repeat(40) } }).toThrow("another native probe than the live one");
     for (const count of [0, 17, 1.5]) expect(() => nativeFeaturesConfig(engine, run(), "/data", count)).toThrow("from 1 to 16");

@@ -131,7 +131,10 @@ impl RowProbe {
                 *self.counts.abstained.entry(entity).or_default() += 1;
                 Ok(None)
             }
-            Err(NativeFailure::Failure(ProbeFailure::Defect(why))) => Err(why),
+            // the layer's own words can hold a part of the query: they are not passed on
+            Err(NativeFailure::Failure(ProbeFailure::Defect(_))) => {
+                Err("the native probe answered in a form it does not have".to_owned())
+            }
             Err(NativeFailure::Failure(_)) => {
                 Err("the native probe refused a query it was given".to_owned())
             }

@@ -813,9 +813,18 @@ pub fn run(
     }
 }
 
+/// All that stderr says of a panic: the engine's own message can hold a set. The caller of the job says what failed.
+pub const PANICKED: &str = "areneon-wave-worker: a job panicked";
+
+/// From now on a panic of this process prints [`PANICKED`] and nothing of its message.
+pub fn quiet_panics() {
+    std::panic::set_hook(Box::new(|_| eprintln!("{PANICKED}")));
+}
+
 /// The process: arguments, stdin, stdout and stderr of the operating system.
 #[must_use]
 pub fn run_process() -> i32 {
+    quiet_panics();
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let stdin = std::io::stdin();
     run(

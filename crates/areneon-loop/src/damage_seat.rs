@@ -443,19 +443,22 @@ impl SeatAdmission {
 // The services the seats share
 // ---------------------------------------------------------------------------------------------------------------------------
 
-/// A [`Transport`] that starts its line service on the first call.
+/// A [`Transport`] that starts its line service on the first call, and a new one on the first call after a failure: a process that
+/// hung, ended or answered nonsense is killed and its pipe is never read again. The call that failed stays failed.
 pub struct LazyLine {
     program: String,
     args: Vec<String>,
+    timeout: Duration,
     live: Option<LineTransport>,
 }
 
 impl LazyLine {
     #[must_use]
-    pub const fn new(program: String, args: Vec<String>) -> Self {
+    pub const fn new(program: String, args: Vec<String>, timeout: Duration) -> Self {
         Self {
             program,
             args,
+            timeout,
             live: None,
         }
     }
@@ -464,12 +467,20 @@ impl LazyLine {
 impl Transport for LazyLine {
     fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
         if self.live.is_none() {
-            self.live = Some(LineTransport::spawn(&self.program, &self.args)?);
+            self.live = Some(LineTransport::spawn(
+                &self.program,
+                &self.args,
+                self.timeout,
+            )?);
         }
-        match self.live.as_mut() {
+        let answer = match self.live.as_mut() {
             Some(live) => live.call(query),
             None => Err(TransportError("the service is not running".to_owned())),
+        };
+        if answer.is_err() {
+            self.live = None;
         }
+        answer
     }
 }
 
@@ -1209,13 +1220,18 @@ mod tests {
 
     #[test]
     fn a_lazy_line_starts_its_service_on_the_first_call_and_reports_one_that_cannot_start() {
-        let mut lazy = LazyLine::new("/nonexistent/areneon-probe-service".to_owned(), Vec::new());
+        let mut lazy = LazyLine::new(
+            "/nonexistent/areneon-probe-service".to_owned(),
+            Vec::new(),
+            WAIT,
+        );
         let error = lazy.call(&serde_json::json!({})).unwrap_err();
         assert!(error.to_string().contains("could not start"), "{error}");
         let mut shared = SharedTransport::new(Box::new(lazy));
         assert!(shared.call(&serde_json::json!({})).is_err());
         // `cat` answers each line with itself
-        let mut echo = SharedTransport::new(Box::new(LazyLine::new("cat".to_owned(), Vec::new())));
+        let mut echo =
+            SharedTransport::new(Box::new(LazyLine::new("cat".to_owned(), Vec::new(), WAIT)));
         let query = serde_json::json!({"kind": "stats"});
         assert_eq!(echo.call(&query).unwrap(), query);
     }
@@ -1386,6 +1402,62 @@ mod tests {
         assert_eq!(check_plan(true, &seated), Ok(()));
         assert_eq!(check_plan(false, &plain), Ok(()));
         assert_eq!(check_plan(false, &[]), Ok(()));
+    }
+
+    const WAIT: Duration = Duration::from_mins(1);
+
+    /// A service whose first process runs `first` (with its input and output) and every later one answers each line with itself.
+    fn flawed(name: &str, first: &str, timeout: Duration) -> SharedTransport {
+        let mark = std::env::temp_dir().join(format!("areneon-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_file(&mark);
+        let script = format!(r#"if [ -e "$0" ]; then rm "$0"; exec cat; fi; : > "$0"; {first}"#);
+        let args = vec!["-c".to_owned(), script, mark.to_string_lossy().into_owned()];
+        SharedTransport::new(Box::new(LazyLine::new("sh".to_owned(), args, timeout)))
+    }
+
+    #[test]
+    fn a_service_that_hangs_costs_the_query_that_waited_and_the_next_one_gets_a_new_process() {
+        let shared = flawed("hangs", "exec sleep 600", Duration::from_millis(500));
+        let started = std::time::Instant::now();
+        // another seat waits for the same process: it is served by the new one
+        let answers: Vec<_> = (0..2)
+            .map(|n| {
+                let mut mine = shared.clone();
+                std::thread::spawn(move || (n, mine.call(&serde_json::json!(n))))
+            })
+            .collect::<Vec<_>>()
+            .into_iter()
+            .map(|t| t.join().unwrap())
+            .collect();
+        assert!(started.elapsed() < Duration::from_secs(60));
+        let failed: Vec<_> = answers
+            .iter()
+            .filter_map(|(_, a)| a.as_ref().err())
+            .collect();
+        assert_eq!(failed.len(), 1);
+        assert!(failed[0].0.contains("in time"), "{}", failed[0].0);
+        for (n, answer) in &answers {
+            assert!(answer.as_ref().map_or(true, |a| a == &serde_json::json!(n)));
+        }
+        // the failed query was not remembered
+        for n in 0..2 {
+            let mut mine = shared.clone();
+            assert_eq!(
+                mine.call(&serde_json::json!(n)).unwrap(),
+                serde_json::json!(n)
+            );
+        }
+    }
+
+    #[test]
+    fn an_answer_that_comes_late_is_never_another_querys() {
+        let late = r#"read x; sleep 1; echo "$x"; exec cat"#;
+        let mut shared = flawed("late", late, Duration::from_millis(300));
+        assert!(shared.call(&serde_json::json!("first")).is_err());
+        assert_eq!(shared.call(&serde_json::json!("second")).unwrap(), "second");
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!(shared.call(&serde_json::json!("third")).unwrap(), "third");
+        assert_eq!(shared.call(&serde_json::json!("first")).unwrap(), "first");
     }
 
     /// A service that answers once another call is being answered too.
