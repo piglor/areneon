@@ -323,6 +323,14 @@ describe("playGenerations against a session that misbehaves", () => {
     expect(await run(spec({ FAKE_CLOSE_AT: "1" }))).toEqual({ status: "void", run_id: "x", reason: "the session closed its output and did not exit before generation 1 ended" });
   });
 
+  it("voids the same way when the standing server cannot be closed while the run is being voided", async () => {
+    let closes = 0;
+    const close = async (): Promise<void> => { closes++; throw new Error("close refused"); };
+    expect(await run(spec({ FAKE_HANG_AT: "1" }, { close }))).toEqual({ status: "void", run_id: "x", reason: "generation 1 did not finish within 1 s" });
+    expect(await run(spec({ FAKE_END_CODE: "3" }, { close }))).toEqual({ status: "void", run_id: "x", reason: "the session exited with code 3 after its last generation" });
+    expect(closes).toBe(2);
+  });
+
   it("voids a session that does not exit after its end request, or exits with a code", async () => {
     expect(await run(spec({ FAKE_NO_EXIT: "1", FAKE_AUDIT_MODE: "full" }, { timeout_ms: 800 }))).toMatchObject({ status: "void", reason: "the session did not exit within 1 s of its end request" });
     expect(await run(spec({ FAKE_END_CODE: "3" }))).toEqual({ status: "void", run_id: "x", reason: "the session exited with code 3 after its last generation" });
@@ -459,6 +467,14 @@ describe("a void run ends the whole session, not only its first process", () => 
     await waitForPids(children);
     expect(pidsIn(children).map(alive)).toEqual([false, false]);
   });
+});
+
+describe("the real ports without timing", () => {
+  it("reads the monotonic clock", () => {
+    const first = realPorts().mono();
+    expect(realPorts().mono()).toBeGreaterThanOrEqual(first);
+  });
+
 });
 
 describe("kill() is bounded", () => {
