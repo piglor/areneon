@@ -51,13 +51,23 @@ jobs:
           toolchain: 1.97.1
           components: rustfmt, clippy
       - run: make ninjask
-      - run: make native-loop-py-teams
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          DATASET_TAG: dataset-train-md-v1-4424e6a854a5
+          DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
+        run: |
+          set -euo pipefail
+          dl="$RUNNER_TEMP/dl"; mkdir -p "$dl" "$RUNNER_TEMP/dataset" .tmp/loop-py
+          gh release download "$DATASET_TAG" --repo "$GITHUB_REPOSITORY" --dir "$dl" --pattern train-md-v1.tar.gz
+          echo "$DATASET_TARBALL_SHA256  $dl/train-md-v1.tar.gz" | sha256sum --check
+          tar -xzf "$dl/train-md-v1.tar.gz" -C "$RUNNER_TEMP/dataset" --no-same-owner --no-same-permissions
+          node spike/profile-teams.ts "$RUNNER_TEMP/dataset/train-md-v1" 1000 .tmp/loop-py/teams.txt .tmp/loop-py/team-sets.json
       - run: |
           set -euo pipefail
           export CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
           cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example feature_worker_profile
           f=$(jq -r .format_id config/regulation/active.json)
           l=config/backends/$f.native-probe.admission.$NATIVE_LEDGER_SUFFIX-71491115a060.jsonl
-          for set in none probe-damage/1 probe-damage/4; do
-            "$CARGO_TARGET_DIR/release/examples/feature_worker_profile" .tmp/ninjask/data/format/$f.json .tmp/loop-py/teams.txt .tmp/loop-py/team-sets.json "$l" $set 200 32 4 1
-          done
+          for round in 1 2; do for set in none probe-damage/1 probe-damage/4; do
+            "$CARGO_TARGET_DIR/release/examples/feature_worker_profile" .tmp/ninjask/data/format/$f.json .tmp/loop-py/teams.txt .tmp/loop-py/team-sets.json "$l" $set 600 32 4 1
+          done; done
