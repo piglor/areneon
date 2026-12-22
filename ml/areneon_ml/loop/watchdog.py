@@ -33,9 +33,9 @@ forgotten when the watchdog dies in the middle of it.
 
 The run directory is only read. What the watchdog writes is beside it, in ``<run-dir>.watch/``:
 
-* ``watch.json``, every few seconds: the time (``heartbeat_unix``), the watchdog's process and the
-  run's process group, the time used, the last generation judged and whether the calibration was
-  checked;
+* ``watch.json``, every few seconds: the time (``heartbeat_unix``), the watchdog's process, what
+  this start of the run is known by, the time used, the last generation judged and whether the
+  calibration was checked;
 * ``watchdog.log`` and ``run.log``: what the watchdog says, and all output of the run;
 * ``stop.json``, after a stop: counts and the cause only. A run with a stop record is not started
   again until its owner has moved the record away.
@@ -67,6 +67,7 @@ from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_run
 from areneon_ml.loop import layout, tether
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
+from areneon_ml.loop.left_behind import MARK, Started, named
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Child, Plateau, end_group
 from areneon_ml.loop.run_limits import PreflightError, RunLimits, Start, preflight, read_limits
@@ -221,6 +222,7 @@ class Watch:
     judge: Judge
     child: Child
     plateau: Plateau
+    started_as: Started
     #: Seconds earlier starts used.
     used: float = 0.0
     clock: Callable[[], float] = time.monotonic
@@ -241,7 +243,7 @@ class Watch:
             "heartbeat_unix": int(time.time()),
             "metrics_missed": self.judge.missed,
             "pid": os.getpid(),
-            "run_group": self.child.pid,
+            "started": self.started_as.as_dict(),
             "judged_generation": self.judge.done,
             "limits_hash": self.judge.limits.hash,
             "plateau": self.plateau.results,
@@ -331,10 +333,10 @@ class Saved:
     plateau: tuple[tuple[int, int], ...] = ()
 
 
-def _last_group(run_dir: Path) -> int | None:
-    """The process group of the last start's run, if the state can say so."""
+def _last_start(run_dir: Path) -> Started | None:
+    """The last start of the run, if the state can say which it was."""
     try:
-        return int(_finite_json(watch_dir(run_dir) / WATCH)["run_group"])
+        return Started.read(_finite_json(watch_dir(run_dir) / WATCH))
     except UNREADABLE:
         return None
 
@@ -373,22 +375,6 @@ def _held(lock: Path) -> bool:
     return False
 
 
-def _members(group: int, run_dir: Path) -> list[int]:
-    """The live processes of a group whose command line names the run directory."""
-    found = []
-    for entry in Path("/proc").iterdir():
-        if not entry.name.isdigit():
-            continue
-        try:
-            state, _, process_group = (entry / "stat").read_text().rpartition(")")[2].split()[:3]
-            words = (entry / "cmdline").read_bytes().split(b"\0")
-        except (OSError, ValueError):
-            continue  # it ended meanwhile
-        if int(process_group) == group and state != "Z" and os.fsencode(run_dir) in words:
-            found.append(int(entry.name))
-    return found
-
-
 def _wait(holds: Callable[[], object], seconds: float) -> bool:
     """Whether ``holds`` stops holding within ``seconds``."""
     until = time.monotonic() + seconds
@@ -399,30 +385,30 @@ def _wait(holds: Callable[[], object], seconds: float) -> bool:
     return True
 
 
-def _end_the_last(run_dir: Path, group: int | None) -> bool:
+def _end_the_last(run_dir: Path, last: Started | None) -> bool:
     """Make sure that no earlier start of the run still goes on; whether one had to be ended.
 
     A run whose tether lives is ending by itself: wait for it. One that lost its watchdog and its
-    tether is ended here. A run that is no watchdog's is left alone, and the start refused.
+    tether is ended here, with a plateau match it left. Only processes that are surely the last
+    start's are (:mod:`areneon_ml.loop.left_behind`): with anything else on the run, this start is
+    refused.
     """
 
-    def left() -> list[int]:
-        return [] if group is None else _members(group, run_dir)
+    def left() -> set[int]:
+        return set() if last is None else last.groups()
 
     ended = False
-    tethered = group in left()
-    if (
-        group is not None
-        and left()
-        and not (tethered and _wait(left, GRACE_SECONDS + POLL_SECONDS))
-    ):
+    tethered = last is not None and last.tethered
+    if left() and not (tethered and _wait(left, GRACE_SECONDS + POLL_SECONDS)):
         ended = True
         for number in (signal.SIGTERM, signal.SIGKILL):
-            with contextlib.suppress(ProcessLookupError):
-                os.killpg(group, number)
+            for group in left():
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(group, number)
             if _wait(left, GRACE_SECONDS):
                 break
-    if left() or _held(run_dir / ".lock"):
+    other = last is not None and named(last.pid, run_dir)
+    if left() or other or _held(run_dir / ".lock"):
         raise PreflightError(["run_in_progress"])
     return ended
 
@@ -476,6 +462,9 @@ def _watched(  # noqa: PLR0913, PLR0917
     torch.set_num_threads(1)  # the collapse check runs beside the play
     judge.done, judge.calibrated, judge.missed = saved.judged, saved.calibrated, saved.missed
     lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
+    mark = f"{os.getpid()}-{time.monotonic_ns()}"  # unique within a boot
+    marked = {**env, MARK: mark}
+    plateau.environ = marked
     before = {
         signal.SIGHUP: signal.signal(signal.SIGHUP, signal.SIG_IGN),
         signal.SIGTERM: signal.signal(signal.SIGTERM, _raise_exit),
@@ -487,11 +476,11 @@ def _watched(  # noqa: PLR0913, PLR0917
                 stdin=subprocess.DEVNULL,
                 stdout=output,
                 stderr=output,
-                env=dict(env),
+                env=marked,
                 start_new_session=True,
             )
         say(f"watchdog: the run's output goes to {watch_dir(run_dir) / RUN_LOG}")
-        return Watch(judge, child, plateau, saved.used, say=say).run()
+        return Watch(judge, child, plateau, Started.of(child.pid, mark), saved.used, say=say).run()
     finally:
         for number, handler in before.items():
             signal.signal(number, handler)
@@ -548,7 +537,7 @@ def main(
         with _only_watchdog(run_dir):
             say = _speaker(watch_dir(run_dir) / LOG)
             # First, and also when this start is refused: no run goes on unwatched.
-            if _end_the_last(run_dir, _last_group(run_dir)):
+            if _end_the_last(run_dir, _last_start(run_dir)):
                 say("watchdog: ended a run that no watchdog was watching")
             limits, saved = checked()
             named = ["--run-dir", str(run_dir), "--config", str(args.config)]
