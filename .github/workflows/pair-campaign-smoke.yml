@@ -1,0 +1,61 @@
+name: pair-campaign-smoke
+
+# `python -m areneon_ml.loop.pair_campaign` from start to end with the real engines (docs/native-pair-campaign.md), on a tiny pair trained
+# here and a few battles, with the rule's marks replaced by tiny ones in this checkout. The command is stopped in the middle and started again,
+# and the ledger is built from the files it lists. The native engine is a published module of the same pinned engine commit, checked by hash:
+# nothing is compiled. Synthetic data, public downloads, no secret. No battle of a real campaign's pair is played.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/pair-campaign-smoke.yml
+      - config/differential/native-check-rule.v1.json
+      - ml/areneon_ml/loop/native_check_rule.py
+      - ml/areneon_ml/loop/pair_campaign.py
+      - ml/areneon_ml/loop/pair_identity.py
+      - ml/areneon_ml/loop/pair_tests.py
+      - packages/team-dataset/src/native-campaign*.ts
+      - packages/team-dataset/src/native-check-*.ts
+      - tests/ml/loop/pair_campaign_smoke.py
+      - vendor/ninjask
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pair-campaign-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      # A commit whose native module is published and was built from the engine commit this checkout pins; another engine commit is refused.
+      MODULE: f847bba2c032473ff1a99b0f17ccce07c9fac15c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - name: pinned Showdown (cached by the submodule commit)
+        uses: ./.github/actions/showdown
+      - name: the published native module of the pinned engine
+        run: |
+          python3 -I scripts/native_module_release.py fetch --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download" \
+            --root . --sha "$MODULE" --dest .tmp/ninjask --mkparent
+      - name: a tiny pair's campaign, stopped and started again, and its ledger
+        run: .venv/bin/python tests/ml/loop/pair_campaign_smoke.py "$RUNNER_TEMP"
+      - name: the logs of the command
+        if: failure()
+        run: tail -n 40 "$RUNNER_TEMP"/run.campaign/logs/*.log

@@ -17,6 +17,8 @@ The marks, the number of games and the steps per group are in `config/differenti
 
 The command plays no game. It reads what two other commands leave.
 
+`docs/native-pair-campaign.md` has one command that does all of this, and then plays the pair's part of the campaign.
+
 ```bash
 RUN=<run directory>; G=<generation>; ED=<engine-data table the run was trained with>
 
