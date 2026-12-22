@@ -1,7 +1,6 @@
 // The campaign's shard and ledger commands: the shard loop (resumable only within its own corpus and shard, torn lines cut), the ledger
 // from shards held to the corpus, the code checks (fork HEAD, build record, judged backends), the usage errors, and the real command
 // against the built module where it is given.
-import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -16,6 +15,7 @@ import { assertBuildRecord, assertForkCheckout, assertJudged, CampaignUsageError
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "../src/fixtures.ts";
 import { armPool, parsePoolSpec, PoolSpecError } from "../src/native-engine-arm-cli.ts";
+import { commitFork } from "./support/fork-repo.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -33,11 +33,7 @@ function fakeFork(): { dir: string; commit: string } {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), `artifact ${file}`);
   }
-  const git = (...args: string[]): string => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("add", ".");
-  git("commit", "-q", "-m", "x");
-  return { dir, commit: git("rev-parse", "HEAD") };
+  return { dir, commit: commitFork(dir) };
 }
 const FORK = fakeFork();
 const COMMIT = FORK.commit;
