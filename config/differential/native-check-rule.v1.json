@@ -1,4 +1,27 @@
 {
   "schema_version": 1,
-  "max_refused_block_ppm": 10000
+  "max_refused_block_ppm": 10000,
+  "check_1": {
+    "min_battles": 200000,
+    "min_pair_battles": 50000,
+    "min_pair_steps": 500000,
+    "min_scripted_steps": 2600000,
+    "min_class_steps": 200,
+    "min_pair_class_steps": 200,
+    "audits": 3,
+    "max_differences": 0
+  },
+  "check_2": {
+    "min_steps": 250000,
+    "min_class_steps": 200,
+    "max_extra_steps": 100000,
+    "max_differences": 0
+  },
+  "pair_tests": {
+    "t2_games": 400,
+    "t2_score_lower_bound_above_ppm": 600000,
+    "t3_steps_per_group": 30000,
+    "t3_min_distance_ppm": 200000,
+    "t3_scripted_distance_below_ppm": 100000
+  }
 }

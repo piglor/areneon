@@ -26,6 +26,7 @@ import { type BeliefFeaturesFactory, type Engine, committedBattles, engineDataHa
 import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
+import { checkOne, readPairTests } from "./native-check-report.ts";
 import { type BlockCounts, loadNativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
@@ -64,6 +65,8 @@ const OPTIONS = {
   "pair-engine-data": { type: "string" },
   // The pair's identity as a file (what `areneon_ml.loop.pair_identity` prints): the source of a shard of scripted battles, with no run directory and no worker.
   "pair-identity": { type: "string" },
+  // What the pair's test command measured (`pair-tests/1`), for the ledger step: without it the pair's tests are not met and the ledger is provisional.
+  "pair-tests": { type: "string" },
   // Where the approved feature-set rebind records are read from (default config/identity): a pair named for the old pin's feature set runs at this pin only through one (#1636). A test or a smoke points it at a temporary directory.
   "feature-rebind-dir": { type: "string" },
   // Where the approved encoder rebind records are read from for the pair's identity (default config/identity; a test points it at a temporary directory).
@@ -367,8 +370,13 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const forkDir = values["fork-dir"] ?? join(repoRoot, "vendor/ninjask");
   assertForkCheckout(forkDir, fork);
   const fresh = (values.shards as string).split(",").flatMap((file) => readShard(file));
+  const testsFile = values["pair-tests"];
+  if (testsFile !== undefined && pair === undefined) throw new CampaignUsageError("--pair-tests goes with a learned pair");
+  const tests = testsFile === undefined || pair === undefined ? undefined : readPairTests(JSON.parse(readFileSync(testsFile, "utf8")), pair.policy_id);
   // Before anything slow: a pair that played too often without its sheet is no evidence of how it plays with one.
-  const blocks = pairBlocks(loadNativeCheckRule(), source, fresh.filter((b) => b.index < battles));
+  const rule = loadNativeCheckRule();
+  const taken = fresh.filter((b) => b.index < battles);
+  const blocks = pairBlocks(rule, source, taken);
   if (blocks?.valid === false) throw new CampaignError(`the belief refused ${blocks.refused} of the pair's ${blocks.requests} opponent sheet blocks, more than the native check rule allows: no ledger`);
   // An unplayable claim is never trusted: each is recorded again here, and must crash with the same engine error (#1539).
   let reRecorded = new Set<number>();
@@ -388,8 +396,10 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     regression.push(made.corpus);
     regressionRefused = made.refused;
   }
+  const audits = auditHashes(forkDir);
+  const check = checkOne(rule, source, taken, classes, audits, tests);
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
-  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), audits: auditHashes(forkDir), regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
+  const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), ...(check === undefined ? {} : { check_met: check.met }), audits, regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
   writeFileSync(values.out, admissionLines(ledger));
   const sum = (pick: (b: CampaignBattle) => number): number => fresh.filter((b): b is CampaignBattle => !isUnplayable(b) && b.index < battles).reduce((n, b) => n + pick(b), 0);
   const report = {
@@ -402,6 +412,8 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     // The pool the ledger's fresh corpus was drawn from: the ledger's corpus names it by `pool_hash`; a router or a doc says which pool it covers from here. `dataset_hash` is report metadata (what was read); `pool_hash` is what the admission binds.
     pool: { kind: poolSpec.kind, pool_hash: source.pool_hash, dataset_hash, teams: pool.hashes.length, excluded_teams, excluded_abilities, ...(refused === undefined ? {} : { refused }) },
     ...(blocks === undefined ? {} : { pair_blocks: blocks }),
+    // Who the pair is (hashes only), what it showed in its own tests, and each floor of the rule the full tier needs, met or not.
+    ...(check === undefined ? {} : { pair, pair_tests: tests ?? null, native_check_rule_sha256: sha256Jcs(rule as unknown as Json), check_1: check }),
     native_share_ppm,
     native_share_basis: "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
     cost_ms: { record: sum((b) => b.ms.record), natural: sum((b) => b.ms.natural), forced: sum((b) => b.ms.forced) },

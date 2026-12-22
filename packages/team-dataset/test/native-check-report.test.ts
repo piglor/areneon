@@ -1,0 +1,151 @@
+// The report of a campaign with a learned pair: each floor of the versioned rule at its mark, one that fails and one that passes; a figure
+// that is missing is a floor not met; and the pair's test results are read closed. The battles are made up, small, and judged by a small rule.
+import { describe, expect, it } from "vitest";
+import type { CampaignBattle, CampaignLine, CampaignSource } from "../src/native-campaign.ts";
+import { checkOne, type CheckOneReport, type PairTests, PairTestsError, readPairTests } from "../src/native-check-report.ts";
+import { loadNativeCheckRule, type NativeCheckRule } from "../src/native-check-rule.ts";
+
+const POLICY = `policy:${"e".repeat(64)}`;
+const HASH = "a".repeat(64);
+const OPEN = "open-format";
+const pair = { lineage_id: "l", run_config_hash: "c".repeat(64), generation: 40, member: null, checkpoints: { preview: "d".repeat(64), battle: "b".repeat(64) }, encoder_version: "enc", features_hash: null, play: null, policy_id: POLICY, mode: "sample" as const };
+const MIXES = ["uniform-all", "random-legal", "pending-first", "pair"];
+const source = (sheet = true): CampaignSource => ({ fork_commit: "f".repeat(40), pool_hash: HASH, format_id: "closed-format", max_turns: 100, actor_mix: { mixes: MIXES, pair: { ...pair, ...(sheet ? { sheet_hash: HASH } : {}) }, ...(sheet ? { open_format: OPEN } : {}) } });
+const classes = { classes: [{ id: "speed" }, { id: "redirection" }] } as unknown as Parameters<typeof checkOne>[3];
+const AUDITS = ["1", "2", "3"];
+/** 16 battles of 5 steps: 4 of the pair (2 open), so 20 pair steps and 60 scripted ones; every step shows both classes. */
+const RULE: NativeCheckRule = {
+  schema_version: 1,
+  max_refused_block_ppm: 10_000,
+  check_1: { min_battles: 16, min_pair_battles: 4, min_pair_steps: 20, min_scripted_steps: 60, min_class_steps: 80, min_pair_class_steps: 20, audits: 3, max_differences: 0 },
+  check_2: { min_steps: 1, min_class_steps: 1, max_extra_steps: 1, max_differences: 0 },
+  pair_tests: { t2_games: 400, t2_score_lower_bound_above_ppm: 600_000, t3_steps_per_group: 30_000, t3_min_distance_ppm: 200_000, t3_scripted_distance_below_ppm: 100_000 },
+};
+const TESTS: PairTests = { format: "pair-tests/1", policy_id: POLICY, t1: { preview_alarm: false, battle_alarm: false }, t2: { games: 400, score_lower_bound_ppm: 600_001 }, t3: { steps_per_group: 30_000, distance_ppm: 200_000, scripted_distance_ppm: 99_999 } };
+const battle = (index: number, over: Partial<CampaignBattle> = {}, sheet = true): CampaignBattle => {
+  const mine = index % 4 === 3;
+  return {
+    source: source(sheet), index, battle_id: `fresh/${MIXES[index % 4]}/${index}`, seed: "s", team_hashes: { p1: HASH, p2: HASH }, steps: 5, base: [],
+    exercised: Array.from({ length: 5 }, () => (mine ? ["move:a", "move:b", "move:only-the-pair"] : ["move:a", "move:b"])),
+    classes: Array.from({ length: 5 }, () => ["speed", "redirection"]), difference: null, ms: { record: 1, natural: 1, forced: 1 },
+    ...(sheet ? { format_id: mine && index % 8 === 7 ? OPEN : "closed-format" } : {}),
+    ...(sheet && mine ? { blocks: { requests: 100, refused: 1 } } : {}),
+    ...over,
+  };
+};
+const corpus = (edit: (b: CampaignBattle) => CampaignLine = (b) => b, sheet = true): CampaignLine[] => Array.from({ length: 16 }, (_, i) => edit(battle(i, {}, sheet)));
+const judge = (lines = corpus(), over: { rule?: Partial<NativeCheckRule["check_1"]>; audits?: string[]; tests?: PairTests | undefined; sheet?: boolean } = {}): CheckOneReport =>
+  checkOne({ ...RULE, check_1: { ...RULE.check_1, ...over.rule } }, source(over.sheet ?? true), lines, classes, over.audits ?? AUDITS, "tests" in over ? over.tests : TESTS) as CheckOneReport;
+const missed = (report: CheckOneReport): string[] => report.floors.filter((f) => !f.met).map((f) => f.id);
+
+describe("a campaign held to the rule", () => {
+  it("meets every floor exactly at its mark, and gives the steps of each group", () => {
+    const report = judge();
+    expect(missed(report)).toEqual([]);
+    expect(report.met).toBe(true);
+    expect(report.groups).toEqual({ "uniform-all": { battles: 4, steps: 20 }, "random-legal": { battles: 4, steps: 20 }, "pending-first": { battles: 4, steps: 20 }, "pair-closed": { battles: 2, steps: 10 }, "pair-open": { battles: 2, steps: 10 } });
+    expect(report.pair_classes).toEqual({ speed: 20, redirection: 20 });
+    // two of the pair's three combinations hold the move only it uses
+    expect(report.new_combinations).toEqual({ pairs: 2, share_ppm: 666_666 });
+  });
+
+  it.each([
+    ["battles", { min_battles: 17 }],
+    ["pair_battles", { min_pair_battles: 5 }],
+    ["pair_steps", { min_pair_steps: 21 }],
+    ["scripted_steps", { min_scripted_steps: 61 }],
+    ["rarest_class_steps", { min_class_steps: 81 }],
+    ["rarest_class_steps_of_the_pair", { min_pair_class_steps: 21 }],
+  ] as const)("misses %s one below its mark, and only that", (id, rule) => {
+    const report = judge(corpus(), { rule });
+    expect(missed(report)).toEqual([id]);
+    expect(report.met).toBe(false);
+  });
+
+  it("misses the audits when one is absent or one too many", () => {
+    for (const audits of [["1", "2"], ["1", "2", "3", "4"], []]) expect(missed(judge(corpus(), { audits }))).toEqual(["audits"]);
+  });
+
+  it("misses on a single difference, and counts no step after it", () => {
+    const difference = { mode: "forced", kind: "draws", step: 1, seat: null, where: "x" } as const;
+    const report = judge(corpus((b) => (b.index === 0 ? { ...b, difference } : b)));
+    expect(report.floors.find((f) => f.id === "differences")).toMatchObject({ found: 1, met: false });
+    expect(report.groups["uniform-all"]).toEqual({ battles: 4, steps: 17 });
+    expect(missed(report)).toEqual(["scripted_steps", "rarest_class_steps", "differences"]);
+  });
+
+  it("does not count a battle the referee could not play", () => {
+    const gone = (b: CampaignBattle): CampaignLine => ({ source: b.source, index: b.index, unplayable: { phase: "record", engine_error: "choices-done-after-request" } });
+    expect(missed(judge(corpus((b) => (b.index === 0 ? gone(b) : b))))).toEqual(["battles", "scripted_steps", "rarest_class_steps"]);
+    // the one open battle that is left is what the draw asks of three
+    expect(judge(corpus((b) => (b.index === 7 ? gone(b) : b))).floors.find((f) => f.id === "pair_open_battles")).toMatchObject({ need: 1, found: 1, met: true });
+  });
+
+  it("holds a sheet pair to its open half and to the blocks it read, on the integers", () => {
+    const closed = judge(corpus((b) => ({ ...b, format_id: "closed-format" })));
+    expect(missed(closed)).toEqual(["pair_open_battles"]);
+    // 5 of 400 blocks: 1.25%
+    expect(missed(judge(corpus((b) => (b.index === 3 ? { ...b, blocks: { requests: 100, refused: 2 } } : b))))).toEqual(["refused_block_ppm"]);
+    const none = judge(corpus((b) => (b.blocks === undefined ? b : { ...b, blocks: { requests: 0, refused: 0 } })));
+    expect(none.floors.find((f) => f.id === "refused_block_ppm")).toMatchObject({ found: 0, met: false });
+  });
+
+  it("asks neither of a pair without the sheet, and says nothing about a corpus no pair played", () => {
+    const report = judge(corpus((b) => b, false), { sheet: false });
+    expect(report.met).toBe(true);
+    expect(report.floors.map((f) => f.id)).not.toContain("refused_block_ppm");
+    expect(Object.keys(report.groups)).toEqual(["uniform-all", "random-legal", "pending-first", "pair-closed"]);
+    const { actor_mix: _none, ...scripted } = source();
+    expect(checkOne(RULE, scripted, corpus(), classes, AUDITS, undefined)).toBeUndefined();
+  });
+
+  it("counts a figure that is missing as not met, and says that it is missing", () => {
+    const t = ["t1_health_alarms", "t2_games", "t2_score_lower_bound_ppm", "t3_steps_per_group", "t3_distance_ppm", "t3_scripted_distance_ppm"];
+    const none = judge(corpus(), { tests: undefined });
+    expect(missed(none)).toEqual(t);
+    expect(none.floors.filter((f) => t.includes(f.id)).every((f) => f.found === null)).toBe(true);
+    const { t2: _t2, ...partial } = TESTS;
+    expect(missed(judge(corpus(), { tests: partial }))).toEqual(["t2_games", "t2_score_lower_bound_ppm"]);
+    const empty = checkOne(RULE, source(), corpus(), { classes: [] } as never, AUDITS, TESTS) as CheckOneReport;
+    // the battles name classes the file does not have: the figure is of those, never of nothing
+    expect(empty.floors.filter((f) => f.id.startsWith("rarest")).map((f) => f.found)).toEqual([80, 20]);
+    const silent = checkOne(RULE, source(), corpus((b) => ({ ...b, classes: b.classes.map(() => []) })), { classes: [] } as never, AUDITS, TESTS) as CheckOneReport;
+    expect(silent.floors.filter((f) => f.id.startsWith("rarest"))).toMatchObject([{ found: null, met: false }, { found: null, met: false }]);
+  });
+
+  it.each([
+    ["t1_health_alarms", { t1: { preview_alarm: true, battle_alarm: false } }],
+    ["t1_health_alarms", { t1: { preview_alarm: false, battle_alarm: true } }],
+    ["t2_games", { t2: { games: 399, score_lower_bound_ppm: 600_001 } }],
+    ["t2_score_lower_bound_ppm", { t2: { games: 400, score_lower_bound_ppm: 600_000 } }],
+    ["t3_steps_per_group", { t3: { steps_per_group: 29_999, distance_ppm: 200_000, scripted_distance_ppm: 0 } }],
+    ["t3_distance_ppm", { t3: { steps_per_group: 30_000, distance_ppm: 199_999, scripted_distance_ppm: 0 } }],
+    ["t3_scripted_distance_ppm", { t3: { steps_per_group: 30_000, distance_ppm: 200_000, scripted_distance_ppm: 100_000 } }],
+  ] as const)("misses %s at the pair's own mark", (id, over) => {
+    expect(missed(judge(corpus(), { tests: { ...TESTS, ...over } }))).toEqual([id]);
+  });
+});
+
+describe("the committed rule", () => {
+  it("holds the accepted marks", () => {
+    expect(loadNativeCheckRule()).toEqual({
+      schema_version: 1,
+      max_refused_block_ppm: 10_000,
+      check_1: { min_battles: 200_000, min_pair_battles: 50_000, min_pair_steps: 500_000, min_scripted_steps: 2_600_000, min_class_steps: 200, min_pair_class_steps: 200, audits: 3, max_differences: 0 },
+      check_2: { min_steps: 250_000, min_class_steps: 200, max_extra_steps: 100_000, max_differences: 0 },
+      pair_tests: { t2_games: 400, t2_score_lower_bound_above_ppm: 600_000, t3_steps_per_group: 30_000, t3_min_distance_ppm: 200_000, t3_scripted_distance_below_ppm: 100_000 },
+    });
+  });
+});
+
+describe("the pair's test results", () => {
+  it("are read closed, and are of this very pair", () => {
+    expect(readPairTests(TESTS, POLICY)).toEqual(TESTS);
+    expect(readPairTests({ format: "pair-tests/1", policy_id: POLICY }, POLICY)).toEqual({ format: "pair-tests/1", policy_id: POLICY });
+    expect(() => readPairTests(TESTS, `policy:${"0".repeat(64)}`)).toThrow("of another pair");
+    for (const raw of [null, 3, {}, { ...TESTS, format: "pair-tests/2" }, { ...TESTS, verdict: true }]) expect(() => readPairTests(raw, POLICY)).toThrow(PairTestsError);
+    for (const part of [{ t1: null }, { t1: { preview_alarm: false } }, { t1: { preview_alarm: 0, battle_alarm: false } }, { t2: { games: 1.5, score_lower_bound_ppm: 1 } }, { t2: { games: 1, score_lower_bound_ppm: 1_000_001 } }, { t3: { steps_per_group: -1, distance_ppm: 1, scripted_distance_ppm: 1 } }, { t2: { games: 1, score_lower_bound_ppm: 1, more: 1 } }]) {
+      expect(() => readPairTests({ ...TESTS, ...part }, POLICY)).toThrow("does not have exactly its figures");
+    }
+  });
+});

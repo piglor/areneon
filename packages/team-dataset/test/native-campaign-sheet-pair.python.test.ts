@@ -81,7 +81,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const native = (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never;
     const head = ["--fork-commit", git("rev-parse", "HEAD"), "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--battles", "4"];
     const said: string[] = [];
-    const ledger = (shard: string): Promise<unknown> => runCampaign(["ledger", ...head, "--shards", shard, "--out", `${shard}.ledger`, "--report", `${shard}.report`, "--fork-dir", fork], ROOT, undefined, { native, regression_limit: 1 });
+    const ledger = (shard: string, ...more: string[]): Promise<unknown> => runCampaign(["ledger", ...head, ...more, "--shards", shard, "--out", `${shard}.ledger`, "--report", `${shard}.report`, "--fork-dir", fork], ROOT, undefined, { native, regression_limit: 1 });
     const [bad, good] = [join(dir, "bad.jsonl"), join(dir, "good.jsonl")];
     const made = (await runCampaign(["shard", ...head, "--shard", "0/1", "--out", bad], ROOT, (line) => said.push(line), { native, belief: refusing })) as { written: number; blocks: { requests: number; refused: number; valid: boolean } };
     expect(made.written).toBe(4);
@@ -92,8 +92,27 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(existsSync(`${bad}.ledger`)).toBe(false);
     // The control: the same battles with the real belief give a ledger, whose report states the blocks.
     await runCampaign(["shard", ...head, "--shard", "0/1", "--out", good], ROOT, undefined, { native });
-    const report = (await ledger(good)) as { pair_blocks: { refused: number; valid: boolean } };
+    type Report = { tier: string; pair: { policy_id: string; sheet_hash: string }; pair_tests: unknown; native_check_rule_sha256: string; pair_blocks: { refused: number; valid: boolean }; check_1: { met: boolean; floors: { id: string; found: number | null; met: boolean }[]; groups: Record<string, { battles: number }> } };
+    const report = (await ledger(good)) as Report;
     expect(report.pair_blocks).toMatchObject({ refused: 0, valid: true });
+    // The report names the pair by its hashes and shows every floor; four battles without the pair's tests are far from the rule, so the tier is provisional.
+    const found = (r: Report, id: string) => r.check_1.floors.find((f) => f.id === id);
+    expect(report.pair).toEqual(readPairIdentity(run, 1, null, PYTHON, DATA));
+    expect(report.native_check_rule_sha256).toMatch(/^[0-9a-f]{64}$/);
+    expect([report.tier, report.check_1.met, report.pair_tests]).toEqual(["provisional", false, null]);
+    expect(found(report, "battles")).toMatchObject({ found: 4, met: false });
+    expect(found(report, "t2_score_lower_bound_ppm")).toMatchObject({ found: null, met: false });
+    expect(Object.values(report.check_1.groups).reduce((n, g) => n + g.battles, 0)).toBe(4);
+    // With the pair's test results the report holds them; those of another pair are refused.
+    const tests = join(dir, "tests.json");
+    const results = { format: "pair-tests/1", policy_id: report.pair.policy_id, t2: { games: 400, score_lower_bound_ppm: 700_000 } };
+    writeFileSync(tests, JSON.stringify(results));
+    const tested = (await ledger(good, "--pair-tests", tests)) as Report;
+    expect(tested.pair_tests).toEqual(results);
+    expect(found(tested, "t2_score_lower_bound_ppm")).toMatchObject({ found: 700_000, met: true });
+    expect(found(tested, "t1_health_alarms")).toMatchObject({ found: null, met: false });
+    writeFileSync(tests, JSON.stringify({ ...results, policy_id: `policy:${"0".repeat(64)}` }));
+    await expect(ledger(good, "--pair-tests", tests)).rejects.toThrow("of another pair");
   }, 900_000);
 
   it("refuses a run config whose sheet source this checkout does not compute, before a worker starts", async () => {
