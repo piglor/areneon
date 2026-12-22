@@ -500,22 +500,19 @@ mod tests {
             species: species.map(str::to_owned),
             own_ability,
         };
-        let listed = trap_slot(2, &mon(Some("mega"), true), &roster, true);
+        let listed = trap_slot(2, &mon(Some("mega"), true), roster, true);
         assert_eq!(listed.index, 2);
         assert!(listed.eligible);
         assert_eq!(listed.abilities, Some(vec!["x".to_owned()]));
         assert_eq!(listed.item.as_deref(), Some("stone"));
         // A disguise mixture, a changed ability: not eligible. An unlisted or hidden species: no list.
-        assert!(!trap_slot(0, &mon(Some("mega"), true), &roster, false).eligible);
-        assert!(!trap_slot(0, &mon(Some("mega"), false), &roster, true).eligible);
+        assert!(!trap_slot(0, &mon(Some("mega"), true), roster, false).eligible);
+        assert!(!trap_slot(0, &mon(Some("mega"), false), roster, true).eligible);
         assert_eq!(
-            trap_slot(0, &mon(Some("zzz"), true), &roster, true).abilities,
+            trap_slot(0, &mon(Some("zzz"), true), roster, true).abilities,
             None
         );
-        assert_eq!(
-            trap_slot(0, &mon(None, true), &roster, true).abilities,
-            None
-        );
+        assert_eq!(trap_slot(0, &mon(None, true), roster, true).abilities, None);
     }
 
     struct Counting {
