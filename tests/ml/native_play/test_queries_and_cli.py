@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 import torch
-from areneon_ml.model.encoder import Encoder
+from areneon_ml.model.encoder import Encoder, EncodingError
 from areneon_ml.model.network import ModelConfig, PolicyNetwork, init_network
 from areneon_ml.model.options import FeatureSetOption
 from areneon_ml.native_play import gates, queries, rinv, setup
@@ -141,10 +141,14 @@ def test_the_start_up_queries_of_an_encoder_that_reads_damage_rows_carry_some() 
     preview = next(v for v in queries.corpus_views(40) if v["observation"]["kind"] == "preview")
     assert queries.rows_probe(encoder, preview)["rows"] == []
     pool = [*fill.values(), *queries.encode_pool(encoder, [*views, preview], seed=4)]
-    # The rows reach the tensors: without them another query.
+    # The rows reach the tensors: other numbers are another query, and no rows are refused.
     read, state = queries._reduced(encoder, views[0])
-    bare = {**read, "candidate_features": {**read["candidate_features"], "rows": []}}
-    tensors = [encoder.encode_reduced(q, state).tensors() for q in (read, bare)]
+    sent = read["candidate_features"]
+    changed = [row | {"ohko_rolls": 16} if "ohko_rolls" in row else row for row in sent["rows"]]
+    other = {**read, "candidate_features": {**sent, "rows": changed}}
+    tensors = [encoder.encode_reduced(q, state).tensors() for q in (read, other)]
+    with pytest.raises(EncodingError, match="no candidate_features row"):
+        encoder.encode_reduced({**read, "candidate_features": {**sent, "rows": []}}, state)
     assert any(not torch.equal(tensors[0][name], tensors[1][name]) for name in tensors[0])
     inference = BucketedInference(
         pair, fill, torch.device("cpu"), candidate_widths=(16, 384), rows=1
