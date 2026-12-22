@@ -6,8 +6,9 @@
 //       run commits more, until generation N is there or the watchdog has stopped the run
 //   run-archive.ts check --run-dir DIR --bucket NAME
 //       the machine: the credential can list this run's results and may not delete
-//   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE]
-//       the owner, or a new machine: rebuild the whole run in a fresh directory, verify it and leave a receipt
+//   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only] [--to-generation N]
+//       the owner, or a new machine: rebuild the whole run in a fresh directory, verify it and leave a receipt; with
+//       --read-only only to look at it; with --to-generation to go back to an older generation
 //
 // `push` makes the same check first; `pull` needs a credential that may only read. The credentials come from this command's
 // environment only (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL,
@@ -22,9 +23,11 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
+import type { TrainingRunConfig } from "@areneon/showdown-bridge";
 import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
 import { pullRun } from "./run-archive-pull.ts";
 import { pushCommitted } from "./run-archive-push.ts";
+import { WatchLog } from "./run-archive-watch.ts";
 
 export interface RunArchiveDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -33,6 +36,7 @@ export interface RunArchiveDeps {
   readonly deleteIsDenied: (settings: R2Settings, key: string) => Promise<boolean>;
   /** The loop's `provenance` export of a run directory, by this Python; it throws when the run does not verify. */
   readonly provenance: (python: string, runDir: string, outDir: string) => void;
+  readonly sheetConfig: (config: TrainingRunConfig) => string;
   readonly sleep: (ms: number) => Promise<void>;
   readonly out: (line: string) => void;
   readonly err: (line: string) => void;
@@ -42,13 +46,15 @@ const POLL_MS = 15_000;
 
 class UsageError extends Error {}
 
+const GENERATION = /^(0|[1-9][0-9]{0,5})$/;
+
 const OPTIONS = {
   "run-dir": { type: "string" },
   bucket: { type: "string" },
   follow: { type: "boolean" },
   "until-generation": { type: "string" },
 } as const;
-const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" } } as const;
+const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" }, "read-only": { type: "boolean" }, "to-generation": { type: "string" } } as const;
 
 function parsed<T>(parse: () => T): T {
   try {
@@ -58,10 +64,11 @@ function parsed<T>(parse: () => T): T {
   }
 }
 
-function pullOptions(argv: readonly string[]): { runKey: string; out: string; python: string } {
-  const { "run-key": runKey, out, bucket, python } = parsed(() => parseArgs({ args: [...argv], options: PULL_OPTIONS, strict: true, allowPositionals: false }).values);
+function pullOptions(argv: readonly string[]): { runKey: string; out: string; python: string; readOnly: boolean; toGeneration?: number } {
+  const { "run-key": runKey, out, bucket, python, "read-only": readOnly, "to-generation": to } = parsed(() => parseArgs({ args: [...argv], options: PULL_OPTIONS, strict: true, allowPositionals: false }).values);
   if (runKey === undefined || out === undefined || bucket === undefined) throw new UsageError("--run-key, --out and --bucket are required");
-  return { runKey, out, python };
+  if (to !== undefined && !GENERATION.test(to)) throw new UsageError("--to-generation is a generation number");
+  return { runKey, out, python, readOnly: readOnly === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
 }
 
 function options(argv: readonly string[]): { dir: string; bucket: string; until: number | null } {
@@ -69,7 +76,7 @@ function options(argv: readonly string[]): { dir: string; bucket: string; until:
   const { "run-dir": dir, bucket, follow, "until-generation": until } = values;
   if (dir === undefined || bucket === undefined) throw new UsageError("--run-dir and --bucket are required");
   if ((follow === true) !== (until !== undefined)) throw new UsageError("--follow and --until-generation go together");
-  if (until !== undefined && !/^(0|[1-9][0-9]{0,5})$/.test(until)) throw new UsageError("--until-generation is a generation number");
+  if (until !== undefined && !GENERATION.test(until)) throw new UsageError("--until-generation is a generation number");
   return { dir: resolve(dir), bucket, until: until === undefined ? null : Number(until) };
 }
 
@@ -80,18 +87,31 @@ const report = (error: unknown, deps: RunArchiveDeps): void => {
   else deps.err("run-archive: failed");
 };
 
+/** Push what there is now. */
+async function pushOnce(store: ObjectStore, run: ArchivedRun, say: (line: string) => void): Promise<number | null> {
+  const watch = await WatchLog.open(store, run);
+  await watch.push();
+  return pushCommitted(store, run, { say, recheck: true, watch: watch.newest?.sequence ?? null });
+}
+
 /** Push as the run goes on; a store failure waits for the next round, a refusal ends the command. */
 async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps: RunArchiveDeps): Promise<number | null> {
   const say = (line: string): void => deps.err(`run-archive: ${line}`);
+  let watch: WatchLog | null = null;
   for (let recheck = true; ; ) {
     // Read before the push: a run that stops meanwhile gets one more round.
     const stopped = existsSync(join(`${run.dir}.watch`, "stop.json"));
     try {
-      const confirmed = await pushCommitted(store, run, { say, recheck });
+      watch ??= await WatchLog.open(store, run);
+      await watch.push(); // small, and a stop or the hours used must not wait for a generation
+      const confirmed = await pushCommitted(store, run, { say, recheck, watch: watch.newest?.sequence ?? null });
       recheck = false;
-      if ((confirmed ?? -1) >= until || (stopped && confirmed === newestGeneration(run.dir))) return confirmed;
+      if ((confirmed ?? -1) >= until || (stopped && confirmed === newestGeneration(run.dir))) {
+        await watch.push();
+        return confirmed;
+      }
     } catch (error) {
-      if (!(error instanceof ObjectStoreError)) throw error;
+      if (!(error instanceof ObjectStoreError || (error instanceof RunArchiveError && error.code === "run_busy"))) throw error;
       report(error, deps);
     }
     await deps.sleep(POLL_MS);
@@ -108,9 +128,10 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
     const settings = R2Settings.fromEnvironment(deps.env, argv, rest[bucketAt + 1] ?? "");
     const say = (line: string): void => deps.err(`run-archive: ${line}`);
     if (command === "pull") {
-      const { runKey, out, python } = pullOptions(rest);
+      const { python, ...asked } = pullOptions(rest);
+      const { runKey } = asked;
       const store = deps.openStore(settings, runArchiveLayout(runKey));
-      const receipt = await pullRun({ store, runKey, out, provenance: (runDir, outDir) => deps.provenance(python, runDir, outDir), say });
+      const receipt = await pullRun({ store, ...asked, provenance: (runDir, outDir) => deps.provenance(python, runDir, outDir), sheetConfig: deps.sheetConfig, say });
       deps.out(JSON.stringify({ run_key: runKey, generations: receipt.index_hashes.length, objects: receipt.objects.length }));
       return 0;
     }
@@ -124,7 +145,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       deps.out(JSON.stringify({ run_key: run.runKey, generations, delete_denied: true }));
       return 0;
     }
-    const confirmed = until === null ? await pushCommitted(store, run, { say, recheck: true }) : await follow(store, run, until, deps);
+    const confirmed = until === null ? await pushOnce(store, run, say) : await follow(store, run, until, deps);
     deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
     return 0;
   } catch (error) {

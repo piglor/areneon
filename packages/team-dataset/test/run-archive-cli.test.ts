@@ -1,11 +1,11 @@
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deleteIsDenied, type InMemoryObjectStore, ObjectStoreError, R2ObjectStore } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN, FakeR2, SECRETS } from "../../object-store/test/support.ts";
-import { deleteProbeKey, indexKey } from "../src/run-archive.ts";
+import { deleteProbeKey, indexKey, watchKey } from "../src/run-archive.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
-import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir } from "./run-archive-support.ts";
+import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, watchState } from "./run-archive-support.ts";
 
 let root: string;
 let store: InMemoryObjectStore;
@@ -23,6 +23,7 @@ const cli = (argv: string[], change: Partial<RunArchiveDeps> = {}): Promise<numb
     openStore: () => store,
     deleteIsDenied: () => Promise.resolve(true),
     provenance: () => undefined,
+    sheetConfig: () => "",
     sleep: () => Promise.reject(new Error("no wait expected")),
     out: (line) => said.push(line),
     err: (line) => said.push(line),
@@ -57,9 +58,21 @@ describe("the results archive command", () => {
 
   it("stops following when the watchdog has stopped the run and everything is in the bucket", async () => {
     const dir = makeRun(root, 2);
-    put(`${dir}.watch`, "stop.json", "{}");
+    const state = { calibrated: false, judged_generation: 1, limits_hash: "b".repeat(64), metrics_missed: 0, plateau: { done: 0, missed: 0, results: [] }, used_seconds: 60 };
+    put(`${dir}.watch`, "watch.json", JSON.stringify(state));
+    put(`${dir}.watch`, "stop.json", JSON.stringify({ cause: "forfeits", generation: 1, committed_generations: 1, used_seconds: 60 }));
     expect(await cli(args("push", dir, "--follow", "--until-generation", "50"))).toBe(0);
     expect(said.at(-1)).toContain('"confirmed_generation":1');
+    const record = JSON.parse(Buffer.from((await store.get(watchKey(RUN_KEY, 0))) as Uint8Array).toString()) as { stop: object };
+    expect(record.stop).toEqual({ cause: "forfeits", generation: 1, committed_generations: 1, used_seconds: 60 });
+  });
+
+  it("tries again while the run's records are being changed", async () => {
+    const dir = makeRun(root, 1);
+    put(dir, "native/.own-model-check-next.json", "{}");
+    const sleep = (): Promise<void> => Promise.resolve(rmSync(join(dir, "native/.own-model-check-next.json")));
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "0"), { sleep })).toBe(0);
+    expect(said[0]).toContain("run_busy");
   });
 
   it("ends following on a refusal", async () => {
@@ -99,7 +112,9 @@ describe("the results archive command", () => {
   });
 
   it("pulls a run with a credential that may only read, and checks it with the given Python", async () => {
-    expect(await cli(args("push", makeRun(root, 2)))).toBe(0);
+    const dir = makeRun(root, 2);
+    put(`${dir}.watch`, "watch.json", watchState());
+    expect(await cli(args("push", dir))).toBe(0);
     said = [];
     const checked: string[] = [];
     const deps = { deleteIsDenied: () => Promise.reject(new Error("not asked")), provenance: (python: string) => void checked.push(python) };
@@ -108,6 +123,10 @@ describe("the results archive command", () => {
     expect(said.at(-1)).toMatch(new RegExp(`^{"run_key":"${RUN_KEY}","generations":2,"objects":[0-9]+}$`));
     expect(await cli(["pull", "--run-key", RUN_KEY, "--out", join(root, "back"), "--bucket", BUCKET], deps)).toBe(1);
     expect(said.at(-1)).toContain("output_exists");
+    const again = (...more: string[]): Promise<number> => cli(["pull", "--run-key", RUN_KEY, "--out", join(root, more.join("")), "--bucket", BUCKET, ...more], deps);
+    expect(await again("--to-generation", "0", "--read-only")).toBe(0);
+    expect(said.at(-1)).toContain('"generations":1');
+    expect(await again("--to-generation", "x")).toBe(2);
   });
 
   it("reports what it does not expect in fixed words", async () => {

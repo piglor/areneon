@@ -3,6 +3,8 @@
 import { execFileSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
 import { deleteIsDenied, R2ObjectStore } from "@areneon/object-store";
+import { jcs, type Json, loadEngine } from "@areneon/showdown-bridge";
+import { nativeSheetConfig } from "../src/native-sheet-config.ts";
 import { runArchiveCli } from "../src/run-archive-cli.ts";
 
 process.exitCode = await runArchiveCli(process.argv.slice(2), {
@@ -15,6 +17,7 @@ process.exitCode = await runArchiveCli(process.argv.slice(2), {
       env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AWS_"))),
       stdio: ["ignore", "ignore", "inherit"],
     }),
+  sheetConfig: (config) => `${jcs(nativeSheetConfig(loadEngine(process.env.SHOWDOWN_DIR || undefined), config) as unknown as Json)}\n`,
   sleep: (ms) => sleep(ms),
   out: (line) => process.stdout.write(`${line}\n`),
   err: (line) => process.stderr.write(`${line}\n`),

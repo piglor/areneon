@@ -3,11 +3,12 @@ import { join } from "node:path";
 import { InMemoryObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV, SECRETS } from "../../object-store/test/support.ts";
-import { indexKey, openRun, partKey, runArchiveLayout } from "../src/run-archive.ts";
+import { indexKey, openRun, partKey, runArchiveLayout, stopKey, watchKey } from "../src/run-archive.ts";
 import { runArchiveDeleteCli, type RunDeleteDeps } from "../src/run-archive-delete.ts";
 import { pullRun, receiptFile } from "../src/run-archive-pull.ts";
 import { pushCommitted } from "../src/run-archive-push.ts";
-import { commit, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir } from "./run-archive-support.ts";
+import { WatchLog } from "../src/run-archive-watch.ts";
+import { commit, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, watchState } from "./run-archive-support.ts";
 
 let root: string;
 let home: string;
@@ -22,10 +23,17 @@ beforeEach(async () => {
   said = [];
   const dir = makeRun(root, 2);
   writeFileSync(join(dir, "backend-events.jsonl"), event(0));
-  await pushCommitted(store, await openRun(dir), { segmentBytes: 1000 });
-  await pullRun({ store, runKey: RUN_KEY, out: home, provenance: () => undefined });
+  put(`${dir}.watch`, "watch.json", watchState());
+  put(`${dir}.watch`, "stop.json", stopRecord());
+  const run = await openRun(dir);
+  const watch = await WatchLog.open(store, run);
+  await watch.push();
+  await pushCommitted(store, run, { segmentBytes: 1000, watch: 0 });
+  await pull();
 });
 afterEach(() => removeDir(root));
+
+const pull = (toGeneration?: number) => pullRun({ store, runKey: RUN_KEY, out: home, provenance: () => undefined, sheetConfig: () => "", ...(toGeneration === undefined ? {} : { toGeneration, readOnly: true }) });
 
 /** The store without what was removed. */
 const left = async (): Promise<InMemoryObjectStore> => {
@@ -55,17 +63,18 @@ describe("deleting a run's results", () => {
   it("deletes every object the receipt names, the indexes last", async () => {
     expect(await cli(["--delete"])).toBe(0);
     expect([...gone].sort()).toEqual(store.keys());
-    expect(gone.slice(-2)).toEqual([indexKey(RUN_KEY, 0), indexKey(RUN_KEY, 1)]);
+    expect(gone.slice(-4)).toEqual([indexKey(RUN_KEY, 0), indexKey(RUN_KEY, 1), stopKey(RUN_KEY, 0), watchKey(RUN_KEY, 0)]);
     expect(said).toEqual([`{"run_key":"${RUN_KEY}","deleted":${gone.length},"kept":0}`]);
     expect(await cli(["--delete"])).toBe(0); // nothing is left to do
     expect(said.at(-1)).toContain('"deleted":0');
   });
 
-  it("goes on after an interruption", async () => {
+  it.each(["among the parts", "after the parts"])("goes on after an interruption %s", async (where) => {
     let calls = 0;
-    const failing = { remove: (key: string) => (calls++ < 2 ? Promise.resolve(gone.push(key) > 0) : Promise.reject(new ObjectStoreError("unavailable"))) };
+    const until = where === "among the parts" ? 2 : store.keys().length - 2;
+    const failing = { remove: (key: string) => (calls++ < until ? Promise.resolve(gone.push(key) > 0) : Promise.reject(new ObjectStoreError("unavailable"))) };
     expect(await cli(["--delete"], { openRemover: () => failing })).toBe(1);
-    expect(gone).toHaveLength(2);
+    expect(gone).toHaveLength(until);
     expect(await cli(["--delete"])).toBe(0);
     expect([...gone].sort()).toEqual(store.keys());
   });
@@ -74,7 +83,7 @@ describe("deleting a run's results", () => {
     const asked: string[] = [];
     expect(await cli(["--delete"], { openRemover: () => ({ remove: (key) => (asked.push(key), Promise.resolve(false)) }) })).toBe(0);
     expect(said).toEqual([`{"run_key":"${RUN_KEY}","deleted":0,"kept":${store.keys().length}}`]);
-    expect(asked.some((key) => key.includes("/generations/"))).toBe(false);
+    expect(asked.every((key) => key.includes("/parts/"))).toBe(true);
   });
 
   it("refuses without the receipt of a pull of this run", async () => {
@@ -83,6 +92,14 @@ describe("deleting a run's results", () => {
     rmSync(receiptFile(home));
     expect(await cli(["--delete"])).toBe(1);
     expect(said).toEqual([expect.stringContaining("no receipt"), expect.stringContaining("no receipt")]);
+    expect(gone).toEqual([]);
+  });
+
+  it("refuses after a pull of a part of the run", async () => {
+    for (const name of ["", ".pull", ".push", ".watch"]) removeDir(home + name);
+    await pull(0);
+    expect(await cli(["--delete"])).toBe(1);
+    expect(said[0]).toContain("a part of the run only");
     expect(gone).toEqual([]);
   });
 

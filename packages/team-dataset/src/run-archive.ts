@@ -3,19 +3,22 @@
 //
 //   parts/<sha256>              one piece of a generation, compressed with zstd, named by its stored bytes
 //   generations/g000012.json    the generation's RunArchiveIndex, written last
+//   watch/000003.json           a RunWatchRecord: the hours used and the stop, if any
+//   stops/000003.json           the same record a second time, when it is the first with its stop
 //
 // This module holds what the machine that writes and the one that reads share:
 // the keys, the layout given to the object store client (these keys and nothing
-// else, no overwrite), the refusals, and the files of one generation with their
-// bytes. Every refusal is a `RunArchiveError` with a code and a fixed message:
+// else, no overwrite), the refusals and the run directory. The files of one
+// generation are packed in run-archive-pack.ts, the run's changing records are
+// kept in run-archive-records.ts and the watchdog's in run-archive-watch.ts.
+// Every refusal is a `RunArchiveError` with a code and a fixed message:
 // no path, hash, key or credential is ever in one.
 
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { constants, zstdCompressSync } from "node:zlib";
 import { MAX_OBJECT_BYTES, type ObjectLayout } from "@areneon/object-store";
-import { ARCHIVED_RUN_CONFIG, archivedRunFiles, generationName, readTrainingRunConfig, type RunArchiveIndex, runConfigHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { ARCHIVED_RUN_CONFIG, generationName, readTrainingRunConfig, runConfigHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
 
 export const RUN_ARCHIVE_REFUSALS = [
   "run_key_invalid",
@@ -26,6 +29,10 @@ export const RUN_ARCHIVE_REFUSALS = [
   "generation_invalid",
   "generation_changed",
   "generation_gap",
+  "run_busy",
+  "record_too_large",
+  "record_personal",
+  "watch_invalid",
   "part_mismatch",
   "index_invalid",
   "index_mismatch",
@@ -34,6 +41,10 @@ export const RUN_ARCHIVE_REFUSALS = [
   "output_exists",
   "nothing_stored",
   "part_missing",
+  "config_mismatch",
+  "sheet_config_mismatch",
+  "watch_missing",
+  "records_missing",
   "file_mismatch",
   "write_failed",
   "provenance_failed",
@@ -49,6 +60,10 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   generation_invalid: "a committed generation is incomplete or holds something other than plain files",
   generation_changed: "a committed generation's files are not the ones its manifest or a checkpoint's name states",
   generation_gap: "the generations are not without a gap from 0",
+  run_busy: "the run's records were changing while they were read; try again",
+  record_too_large: "a JSON record in the run's native/ directory is larger than any should be",
+  record_personal: "a JSON record in the run's native/ directory names a home directory or this machine's user",
+  watch_invalid: "the watchdog's state of this run, or a stored record of it, cannot be read or is not this run's",
   part_mismatch: "a stored part is not the bytes its name states",
   index_invalid: "a stored index is not a valid RunArchiveIndex of its generation",
   index_mismatch: "the bucket holds another archive of this generation",
@@ -57,6 +72,10 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   output_exists: "the output path already exists; a run is rebuilt in a fresh directory only",
   nothing_stored: "the bucket holds no complete generation of this run",
   part_missing: "a part an index names is not in the bucket",
+  config_mismatch: "the archived run config is not the one the indexes name",
+  sheet_config_mismatch: "the run's sheet configuration is not the one this checkout makes from its config: is this the run's commit?",
+  watch_missing: "the bucket holds no record of the watchdog, so the hours used and a stop are not known; give --read-only to look at the run",
+  records_missing: "the newest generation was archived without the run's records, so the run cannot go on from it",
   file_mismatch: "an unpacked file does not have the size and hash its index states",
   write_failed: "the run could not be written to the local disk",
   provenance_failed: "the rebuilt run does not pass the provenance check",
@@ -66,8 +85,9 @@ export class RunArchiveError extends Error {
   override name = "RunArchiveError";
   readonly code: RunArchiveRefusal;
 
-  constructor(code: RunArchiveRefusal) {
-    super(`run archive refused: ${MESSAGES[code]}`);
+  /** `detail` is for a number the reader has to act on; never a path, a hash or a value of the run. */
+  constructor(code: RunArchiveRefusal, detail = "") {
+    super(`run archive refused: ${MESSAGES[code]}${detail}`);
     this.code = code;
   }
 }
@@ -78,6 +98,7 @@ export const ZSTD_LEVEL = 3;
 
 const RUN_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH = /^[0-9a-f]{64}$/;
+const WATCH_NAME = /^[0-9]{6}\.json$/;
 const INDEX_NAME = /^g[0-9]{6}\.json$/;
 
 export const resultsPrefix = (runKey: string): string => {
@@ -86,18 +107,26 @@ export const resultsPrefix = (runKey: string): string => {
 };
 export const partsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}parts/`;
 export const indexesPrefix = (runKey: string): string => `${resultsPrefix(runKey)}generations/`;
+export const watchPrefix = (runKey: string): string => `${resultsPrefix(runKey)}watch/`;
+export const watchKey = (runKey: string, sequence: number): string => `${watchPrefix(runKey)}${String(sequence).padStart(6, "0")}.json`;
+export const stopsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}stops/`;
+export const stopKey = (runKey: string, sequence: number): string => `${stopsPrefix(runKey)}${String(sequence).padStart(6, "0")}.json`;
 export const partKey = (runKey: string, hash: string): string => `${partsPrefix(runKey)}${hash}`;
 export const indexKey = (runKey: string, generation: number): string => `${indexesPrefix(runKey)}${generationName(generation)}.json`;
 /** A key no archive ever holds: what the check of the machine's credential asks to delete. */
 export const deleteProbeKey = (runKey: string): string => `${resultsPrefix(runKey)}delete-probe`;
 
-/** What a run's archive admits through the shared client: its parts and indexes, two listing prefixes, no overwrite. */
+/** What a run's archive admits through the shared client: its parts, indexes and watch records, their listing prefixes, no overwrite. */
 export function runArchiveLayout(runKey: string): ObjectLayout {
   const parts = partsPrefix(runKey);
   const indexes = indexesPrefix(runKey);
+  const watch = watchPrefix(runKey);
+  const stops = stopsPrefix(runKey);
   return {
-    allowsKey: (key) => (key.startsWith(parts) && HASH.test(key.slice(parts.length))) || (key.startsWith(indexes) && INDEX_NAME.test(key.slice(indexes.length))),
-    allowsListPrefix: (prefix) => prefix === parts || prefix === indexes,
+    allowsKey: (key) =>
+      [watch, stops].some((prefix) => key.startsWith(prefix) && WATCH_NAME.test(key.slice(prefix.length))) ||
+      (key.startsWith(parts) && HASH.test(key.slice(parts.length))) || (key.startsWith(indexes) && INDEX_NAME.test(key.slice(indexes.length))),
+    allowsListPrefix: (prefix) => [parts, indexes, watch, stops].includes(prefix),
     overwriteKey: null,
   };
 }
@@ -113,7 +142,7 @@ export interface ArchivedRun {
   readonly configHash: string;
 }
 
-const parse = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
+export const parse = (path: string): unknown => JSON.parse(readFileSync(path, "utf8"));
 
 /** The run in a directory, held to the rules of a public single-lineage run. */
 export async function openRun(dir: string): Promise<ArchivedRun> {
@@ -135,23 +164,6 @@ export async function openRun(dir: string): Promise<ArchivedRun> {
   return { dir, runKey: config.seeds.run_key, configHash: await runConfigHash(config) };
 }
 
-/** The lock and files still being written. */
-const HIDDEN = /(^|\/)\.[^/]+$/;
-const PER_GENERATION = /^(metrics|native)\/g[0-9]{6}\.json$/;
-
-/**
- * Refuse a run directory with a file the archive has no place for (another tool's, or a new one of the loop's): it would
- * be missing after a rebuild without anybody noticing.
- */
-export function checkRunFiles(dir: string): void {
-  const known = new Set(archivedRunFiles(0));
-  const paths = readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
-    if (!entry.isDirectory()) return [entry.name];
-    return entry.name === "generations" || entry.name === "checkpoints" ? [] : walk(dir, entry.name);
-  });
-  if (paths.some((path) => !known.has(path) && !PER_GENERATION.test(path) && !HIDDEN.test(path))) throw new RunArchiveError("run_file_unknown");
-}
-
 /** The newest committed generation, or null before there is one; the directories must run from 0 without a gap. */
 export function newestGeneration(dir: string): number | null {
   const root = join(dir, "generations");
@@ -161,13 +173,8 @@ export function newestGeneration(dir: string): number | null {
   return names.length === 0 ? null : names.length - 1;
 }
 
-/** One file of an archive: its path in the run directory, and its bytes when they are not simply the file's. */
-interface Source {
-  readonly path: string;
-  readonly bytes?: Uint8Array;
-}
-
-function walk(dir: string, prefix: string): string[] {
+/** Every plain file under a directory of the run, as paths in the run; anything else (a link, a device) is refused. */
+export function walk(dir: string, prefix: string): string[] {
   return readdirSync(join(dir, prefix)).flatMap((name) => {
     const path = `${prefix}/${name}`;
     const stat = lstatSync(join(dir, path));
@@ -175,119 +182,4 @@ function walk(dir: string, prefix: string): string[] {
     if (!stat.isFile()) throw new RunArchiveError("generation_invalid");
     return [path];
   });
-}
-
-/**
- * The run's event log as it belongs to a generation: whole while that is the newest one, else up to the generation's
- * own events, so a run rebuilt up to it never holds an event of a generation it lacks. A torn last line is left out.
- */
-function eventLog(dir: string, generation: number, whole: boolean): { text: string; events: number } | null {
-  const path = join(dir, "backend-events.jsonl");
-  if (!existsSync(path)) return null;
-  const lines = readFileSync(path, "utf8").split("\n").slice(0, -1);
-  const later = whole ? -1 : lines.findIndex((line) => (JSON.parse(line) as { generation: number }).generation > generation);
-  const kept = later === -1 ? lines : lines.slice(0, later);
-  return { text: kept.map((line) => `${line}\n`).join(""), events: kept.length };
-}
-
-interface GenerationManifest {
-  readonly files: Readonly<Record<string, string>>;
-  readonly checkpoints: Readonly<Record<string, string>>;
-}
-
-function generationFiles(run: ArchivedRun, generation: number): { sources: Source[]; manifest: GenerationManifest } {
-  const own = `generations/${generationName(generation)}`;
-  const manifest = parse(join(run.dir, own, "manifest.json")) as GenerationManifest & { run_config_hash: string };
-  if (manifest.run_config_hash !== run.configHash) throw new RunArchiveError("generation_changed");
-  const sources: Source[] = walk(run.dir, own).map((path) => ({ path }));
-  for (const id of new Set(Object.values(manifest.checkpoints))) sources.push({ path: `checkpoints/${id}.safetensors` });
-  const log = eventLog(run.dir, generation, newestGeneration(run.dir) === generation);
-  for (const path of archivedRunFiles(generation)) {
-    if (path === "backend-events.jsonl") {
-      if (log !== null) sources.push({ path, bytes: Buffer.from(log.text) });
-    } else if (existsSync(join(run.dir, path))) {
-      // The ledger's delta names the event it follows: it is kept only with that event.
-      const fits = path !== "native/ledger-delta.json" || (parse(join(run.dir, path)) as { after_seq: number }).after_seq <= (log?.events ?? 0);
-      if (fits) sources.push({ path });
-    }
-  }
-  return { sources: sources.sort((a, b) => (a.path < b.path ? -1 : 1)), manifest };
-}
-
-/** Where a packed piece goes; without one the files are only hashed. */
-export type PartSink = (bytes: Uint8Array) => Promise<void>;
-
-/**
- * Read a committed generation: its files' sizes and hashes, checked against its manifest and the checkpoints' names, and,
- * with a sink, the compressed pieces handed over one at a time (at most one piece is held).
- */
-export async function packGeneration(run: ArchivedRun, generation: number, previous: string | null, sink?: PartSink, segmentBytes = SEGMENT_BYTES): Promise<RunArchiveIndex> {
-  checkRunFiles(run.dir);
-  let sources: Source[];
-  let manifest: GenerationManifest;
-  try {
-    ({ sources, manifest } = generationFiles(run, generation));
-  } catch (error) {
-    throw error instanceof RunArchiveError ? error : new RunArchiveError("generation_invalid");
-  }
-  const segment = Buffer.allocUnsafe(segmentBytes);
-  let filled = 0;
-  const files: RunArchiveIndex["files"][number][] = [];
-  const parts: RunArchiveIndex["parts"][number][] = [];
-  const flush = async (): Promise<void> => {
-    if (sink !== undefined) {
-      const stored = zstdCompressSync(segment.subarray(0, filled), { params: { [constants.ZSTD_c_compressionLevel]: ZSTD_LEVEL } });
-      parts.push({ sha256: sha256Of(stored), size: stored.byteLength, raw_size: filled });
-      await sink(stored);
-    }
-    filled = 0;
-  };
-  for (const { path, bytes } of sources) {
-    const hash = createHash("sha256");
-    let size = 0;
-    let fd: number | undefined;
-    try {
-      if (bytes === undefined) fd = openSync(join(run.dir, path), "r");
-      for (;;) {
-        const read = fd === undefined ? (bytes as Buffer).copy(segment, filled, size) : readSync(fd, segment, filled, segmentBytes - filled, size);
-        if (read === 0) break;
-        hash.update(segment.subarray(filled, filled + read));
-        size += read;
-        filled += read;
-        if (filled === segmentBytes) await flush();
-      }
-    } catch (error) {
-      if (error instanceof Error && "syscall" in error) throw new RunArchiveError("generation_invalid");
-      throw error;
-    } finally {
-      if (fd !== undefined) closeSync(fd);
-    }
-    files.push({ path, size, sha256: hash.digest("hex") });
-  }
-  if (filled > 0) await flush();
-  checkFiles(generation, files, manifest);
-  return {
-    schema_version: 1,
-    data_class: "synthetic",
-    run_key: run.runKey,
-    run_config_hash: run.configHash,
-    generation,
-    ...(previous === null ? {} : { previous_index_hash: previous }),
-    segment_size: segmentBytes,
-    codec: { name: "zstd", level: ZSTD_LEVEL, library: process.versions.zstd as string },
-    files: files as RunArchiveIndex["files"],
-    parts: parts as RunArchiveIndex["parts"],
-  };
-}
-
-/** The files are what the generation's manifest lists, each with its hash, and every checkpoint is named by its own. */
-function checkFiles(generation: number, files: readonly RunArchiveIndex["files"][number][], manifest: GenerationManifest): void {
-  const own = `generations/${generationName(generation)}/`;
-  const found = new Map(files.filter((file) => file.path.startsWith(own)).map((file) => [file.path.slice(own.length), file.sha256]));
-  found.delete("manifest.json");
-  const stated = Object.entries(manifest.files);
-  const checkpoints = files.filter((file) => file.path.startsWith("checkpoints/"));
-  if (stated.length !== found.size || stated.some(([path, hash]) => found.get(path) !== hash) || checkpoints.some((file) => file.path !== `checkpoints/${file.sha256}.safetensors`)) {
-    throw new RunArchiveError("generation_changed");
-  }
 }

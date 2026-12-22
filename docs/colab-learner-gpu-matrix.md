@@ -2,7 +2,7 @@
 
 `notebooks/learner-gpu-matrix.ipynb` times the production learner step on a rented Colab GPU for a matrix of
 settings, so the gain of each setting is read per GPU type before choosing a machine. The code under test is the
-repo's own `Learner.train`. The data are synthetic: the committed random-play corpus of the Reg M-C format,
+repo's own `Learner.train`. The data are synthetic: the committed random-play corpus of the active format,
 repeated, and freshly initialised, seeded networks. No trained weight, real team, key or private file is used,
 and nothing is downloaded but the repo commit and the pinned Python packages.
 
@@ -103,7 +103,12 @@ GPU), and `out_of_memory` means that case does not fit; both are results.
 ```bash
 python -m scripts.learner_production_benchmark --matrix quick --out matrix.json
 python -m scripts.learner_production_benchmark --matrix standard --budget-seconds 3600 --out matrix.json
+python -m scripts.learner_production_benchmark --matrix production --out matrix.json
 ```
+
+`production` measures the M-D network under the training settings of `config/training/colab-speed-test.json` (two fresh
+networks, no anchor, no teacher examples). The other profiles use the older M-C lineage's settings, and every result names
+its `recipe` (`md` or `lineage`): never compare figures of the two.
 
 `--matrix-loaders` and `--matrix-placement` set the worker counts and the data placement; the other options of the
 benchmark (`--decisions`, `--iterations`, `--warmup`, `--profile-runs`, `--probe`) apply.

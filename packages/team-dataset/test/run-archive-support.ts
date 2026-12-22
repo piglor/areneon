@@ -64,3 +64,8 @@ export function makeRun(root: string, generations: number): string {
 }
 
 export const event = (generation: number): string => `${JSON.stringify({ generation, seq: 0 })}\n`;
+
+/** The watchdog's state of a run, as `areneon_ml.loop.watchdog` writes it. */
+export const watchState = (change: object = {}): string =>
+  JSON.stringify({ calibrated: false, judged_generation: 0, limits_hash: "b".repeat(64), metrics_missed: 0, plateau: { done: 0, missed: 0, results: [] }, used_seconds: 60, ...change });
+export const stopRecord = (change: object = {}): string => JSON.stringify({ cause: "collapse", committed_generations: 1, format: "run-stop/1", generation: 1, limits_hash: "b".repeat(64), used_seconds: 60, ...change });

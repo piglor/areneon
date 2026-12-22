@@ -20,6 +20,9 @@ pub struct DecisionRecord {
     pub player: Player,
     pub request_seq: u32,
     pub tensor_sha256: String,
+    /// The SHA-256 of the canonical bytes of the `opponent_sheet` block the row was encoded over, lowercase hex; `None` for an
+    /// encoder that reads none, and the record then has no such key.
+    pub sheet_sha256: Option<String>,
 }
 
 /// A finished game.
@@ -66,12 +69,19 @@ impl NativeGameRecord {
             Json::Obj(pairs)
         });
         let decisions = self.decisions.iter().map(|d| {
-            Json::obj([
-                ("player", Json::str(d.player.wire())),
-                ("request_seq", Json::Int(i64::from(d.request_seq))),
-                ("rows", Json::Null),
-                ("tensor_sha256", Json::str(&d.tensor_sha256)),
-            ])
+            let mut pairs = vec![
+                ("player".to_owned(), Json::str(d.player.wire())),
+                (
+                    "request_seq".to_owned(),
+                    Json::Int(i64::from(d.request_seq)),
+                ),
+                ("rows".to_owned(), Json::Null),
+                ("tensor_sha256".to_owned(), Json::str(&d.tensor_sha256)),
+            ];
+            if let Some(hash) = &d.sheet_sha256 {
+                pairs.push(("sheet_sha256".to_owned(), Json::str(hash)));
+            }
+            Json::Obj(pairs)
         });
         Json::obj([
             ("plan_index", Json::Int(i64::from(self.plan_index))),
@@ -138,6 +148,7 @@ mod tests {
                 player: Player::P1,
                 request_seq: 1,
                 tensor_sha256: "t".into(),
+                sheet_sha256: None,
             }],
             winner: Some(Player::P2),
             turns: 7,
@@ -154,6 +165,12 @@ mod tests {
                 r#""team_indices":{"p1":1,"p2":2},"turns":7,"winner":"p2"}"#
             )
         );
+        // A decision played over an opponent sheet block names the block's hash.
+        let mut played = record.clone();
+        played.decisions[0].sheet_sha256 = Some("s".into());
+        assert!(played.to_json().jcs().contains(
+            r#""decisions":[{"player":"p1","request_seq":1,"rows":null,"sheet_sha256":"s","tensor_sha256":"t"}]"#
+        ));
         let tie = NativeGameRecord {
             winner: None,
             ..record

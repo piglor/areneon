@@ -46,12 +46,25 @@ Under `results/<run_key>/`, every object written once:
 
 - `generations/g000012.json`, the index of a generation, written last. It lists every file with its size and SHA-256,
   the parts, and the hash of the index before it.
+- `watch/000003.json`: what the watchdog knew, the hours used and the stop included. A new one is written when
+  something changes and at least every 15 minutes of the run. The records form a chain, so a missing or changed one
+  shows.
+- `stops/000003.json`: the first record with a stop, a second time. When both were read back, the push says so in
+  `<run-dir>.push/stop-stored.json`.
 - `parts/<sha256>`: the generation's files joined in path order, cut every 128 MiB and compressed with zstd.
 
 An archive holds the generation's directory, the checkpoints it names, the run config, the generation's metrics and
-native summary, the native event log up to it, the record of the run's native host, and the records of a warm start. A
-run directory with any other file (an imported teacher set, for example) is refused as `run_file_unknown`, because a
-rebuilt run would lack it. A generation of 2,304 games takes about 270 MB in the bucket and
+native summary, the records of a warm start, and the native event log and every JSON record in the run's `native/`
+directory as they were while the generation was the newest one. The push keeps a copy of those at the time; when it was
+not running then, the archive has none, and a run cannot go on from that generation. So keep the push running.
+
+A record in `native/` that is larger than 16 MiB, or that names a home directory or the machine's user, is refused
+before anything of its generation is stored (`record_too_large`, `record_personal`).
+
+A run directory with any other file is refused as `run_file_unknown`, because a rebuilt run would lack it. This includes
+a run with imitation (`ppo.imitation`), whose teacher set is imported into `teacher/`: such a run cannot be archived yet.
+
+A generation of 2,304 games takes about 270 MB in the bucket and
 2.4 GB on disk; nearly all of the 270 MB is weights.
 
 ## Getting a run back
@@ -63,12 +76,24 @@ node packages/team-dataset/scripts/run-archive.ts pull --run-key <run_key> --out
 ```
 
 It rebuilds every generation in a fresh directory and checks everything: the chain of indexes, every part, every file,
-and at the end the loop's own `provenance` export (`--python` names the Python that has `areneon_ml`, default
-`.venv/bin/python`). The directory appears only when all of it passed. Beside it, `<out>.pull/` holds the provenance
-export and `receipt.json`, which names every object that was checked.
+the run config against the hash the indexes name, the sheet configuration (made again from the config), and at the end
+the loop's own `provenance` export (`--python` names the Python that has `areneon_ml`, default `.venv/bin/python`). Run
+it from a checkout at the run's commit. The directory appears only when all of it passed. Beside it, `<out>.pull/` holds
+the provenance export and `receipt.json`, which names every object that was checked.
+
+`<out>.watch/` holds what the watchdog knew: the hours used so far go on, and a run that was stopped is refused here as
+well until the stop is accepted (`docs/run-watchdog.md`). When those records are missing, or do not hold together, the
+pull is refused (`watch_missing`, `watch_invalid`).
+
+| Option | Meaning |
+| --- | --- |
+| `--read-only` | Only to look at the run: the watchdog's records are not needed, and the run cannot be started |
+| `--to-generation N` | Go back to generation N. Needed when the newest one was archived without the run's records (`records_missing`); the message names the newest generation that has them |
 
 To go on with the run on a new machine, set the machine up at the same commit (`docs/run-host.md`), fetch the inputs,
-pull, and start the run again with the same options. `push` then goes on from the next generation.
+pull, and start the run again with the same options and the same limits file. `push` then goes on from the next
+generation. After `--to-generation` push to another, empty results bucket: the generations after N are already in this
+one, and nothing there is ever replaced.
 
 ## Deleting the results from the bucket
 
@@ -79,7 +104,7 @@ node packages/team-dataset/scripts/run-archive-delete.ts --run-dir runs/my-run -
 ```
 
 This is a dry run: it checks everything and says how many objects would go. Add `--delete` to delete them. It refuses
-when there is no receipt, when the bucket holds an object the receipt does not name (pull again, into a new
+when there is no receipt, when the pull was of a part of the run only (`--to-generation`), when the bucket holds an object the receipt does not name (pull again, into a new
 directory), or when the local copy has lost or changed a file since the pull, so delete from the bucket before
 pruning the local copy. Objects a bucket lock still protects are counted as `kept`; run it again once the lock has
 ended. An interrupted delete can be run again.
