@@ -98,7 +98,7 @@ def test_the_plan_is_the_windows_with_fewer_warm_generations() -> None:
 def test_the_plan_plays_what_each_settings_file_says(path: str) -> None:
     plan, profile = committed(st.PLAN), committed(path)
     assert profile["native_threads"] in plan["native_threads"]
-    assert profile["writers"] == 4
+    assert profile["writers"] == 2
     for key in ("native_workers", "service_slots", "seat_shadow"):
         assert plan[key] == profile[key], key
     assert profile["audit"].endswith(f",{plan['audit_mode']}")

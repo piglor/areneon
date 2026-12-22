@@ -54,9 +54,9 @@ SEAT_SHA256 = "a5c211570a35f64481c6f829ae55e20244b214483752fb3a73c47af010bc1674"
 NATIVE, SHOWDOWN = "native-wave", "showdown"
 ARMS = (NATIVE, SHOWDOWN)
 #: The settings of the native arm and of the training loop: one named file, which both read themselves.
-NATIVE_PROFILE = "config/native-play/colab-l4-v2.json"
+NATIVE_PROFILE = "config/native-play/colab-l4-v3.json"
 #: The settings of the extra native run: the same with more engine threads.
-MORE_THREADS_PROFILE = "config/native-play/colab-l4-4-threads-v2.json"
+MORE_THREADS_PROFILE = "config/native-play/colab-l4-4-threads-v3.json"
 #: The Showdown arm's setting in the pairs: the one that makes more decisions per core-hour.
 SHOWDOWN_PROCESSES = 4
 #: The setting of the extra Showdown run: more games per hour, for more processor time per decision.
@@ -93,7 +93,7 @@ class Limits:
     disk_gib: float
 
 
-#: What the whole test needs, and what the smoke alone needs. The memory has room for the settings file's four writers,
+#: What the whole test needs, and what the smoke alone needs. The memory has room for a settings file with four writers,
 #: which took about 3 GB more than two where that was measured.
 FULL_LIMITS = Limits(vcpus=8, ram_gib=28, ram_available_gib=22, disk_gib=40)
 SMOKE_LIMITS = Limits(vcpus=4, ram_gib=14, ram_available_gib=11, disk_gib=10)
