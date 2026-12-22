@@ -10,9 +10,9 @@
     ],
     "feature_set_hashes": {
       "probe-damage/2": "25bf37208f671d0806ecee0d3950b5a91a41015f761a006ae0238251a5d90139",
-      "probe-outcome/1": "b43185cd8255a8b13cb7fd72122b30b2bc1b8797ea04b62cb3a2935a4a36574a"
+      "probe-outcome/1": "17ca8cb8c6d542c4b4cd9dbd2b1ded74552e5e6fd8d509279377a1d0495b2c76"
     },
-    "sources_sha256": "d88469a26fe02b2aede862da0b677983ecaefa5f22589d4291eb12c7da48fac9",
+    "sources_sha256": "9eb22e8d3fc9bdbd5aacd66a7faa4de5c779ab6186f39f0a7e07179ba2704d1c",
     "mechanics_config_hash": "5675256088d87342e16f0a227adb6dce8edc562b685394faf9b59be26750e922",
     "damage_aware_config_hash": "5381b64630773f975cee7b28723bd4d1e35fdef153624a667b7239c57530f135",
     "outcome_config_hash": "fd166c96be27eb9fda9a5e4ebd73a5cdf008209fdad04394791f6af7562b7e45",
@@ -32,7 +32,7 @@
     {
       "id": "random",
       "kind": "regression",
-      "items": 78808,
+      "items": 78807,
       "differences": 0,
       "count_mismatches": 0,
       "by_reason": {},
@@ -42,7 +42,7 @@
     {
       "id": "search-fidelity",
       "kind": "regression",
-      "items": 392323,
+      "items": 392316,
       "differences": 0,
       "count_mismatches": 0,
       "by_reason": {},
@@ -106,8 +106,8 @@
     {
       "id": "ability:aromaveil",
       "present": 18948,
-      "exercised": 12120,
-      "equal": 12120,
+      "exercised": 12121,
+      "equal": 12121,
       "differing": 0
     },
     {
@@ -140,9 +140,9 @@
     },
     {
       "id": "ability:blaze",
-      "present": 41319,
-      "exercised": 25172,
-      "equal": 25172,
+      "present": 41317,
+      "exercised": 25170,
+      "equal": 25170,
       "differing": 0
     },
     {
@@ -175,9 +175,9 @@
     },
     {
       "id": "ability:cloudnine",
-      "present": 14556,
-      "exercised": 8146,
-      "equal": 8146,
+      "present": 14554,
+      "exercised": 8144,
+      "equal": 8144,
       "differing": 0
     },
     {
@@ -189,9 +189,9 @@
     },
     {
       "id": "ability:competitive",
-      "present": 26418,
-      "exercised": 10273,
-      "equal": 10273,
+      "present": 26417,
+      "exercised": 10272,
+      "equal": 10272,
       "differing": 0
     },
     {
@@ -217,9 +217,9 @@
     },
     {
       "id": "ability:costar",
-      "present": 10014,
-      "exercised": 3641,
-      "equal": 3641,
+      "present": 10012,
+      "exercised": 3639,
+      "equal": 3639,
       "differing": 0
     },
     {
@@ -308,9 +308,9 @@
     },
     {
       "id": "ability:earlybird",
-      "present": 12701,
-      "exercised": 6853,
-      "equal": 6853,
+      "present": 12700,
+      "exercised": 6852,
+      "equal": 6852,
       "differing": 0
     },
     {
@@ -351,8 +351,8 @@
     {
       "id": "ability:flashfire",
       "present": 35087,
-      "exercised": 22432,
-      "equal": 22432,
+      "exercised": 22433,
+      "equal": 22433,
       "differing": 0
     },
     {
@@ -448,9 +448,9 @@
     },
     {
       "id": "ability:guts",
-      "present": 14560,
-      "exercised": 10303,
-      "equal": 10303,
+      "present": 14559,
+      "exercised": 10302,
+      "equal": 10302,
       "differing": 0
     },
     {
@@ -525,7 +525,7 @@
     },
     {
       "id": "ability:icebody",
-      "present": 20499,
+      "present": 20498,
       "exercised": 10920,
       "equal": 10920,
       "differing": 0
@@ -581,9 +581,9 @@
     },
     {
       "id": "ability:intimidate",
-      "present": 67025,
-      "exercised": 47307,
-      "equal": 47307,
+      "present": 67024,
+      "exercised": 47306,
+      "equal": 47306,
       "differing": 0
     },
     {
@@ -623,9 +623,9 @@
     },
     {
       "id": "ability:levitate",
-      "present": 54200,
-      "exercised": 38627,
-      "equal": 38627,
+      "present": 54197,
+      "exercised": 38624,
+      "equal": 38624,
       "differing": 0
     },
     {
@@ -742,7 +742,7 @@
     },
     {
       "id": "ability:moldbreaker",
-      "present": 19905,
+      "present": 19904,
       "exercised": 12477,
       "equal": 12477,
       "differing": 0
@@ -777,9 +777,9 @@
     },
     {
       "id": "ability:mummy",
-      "present": 2197,
-      "exercised": 1643,
-      "equal": 1643,
+      "present": 2196,
+      "exercised": 1642,
+      "equal": 1642,
       "differing": 0
     },
     {
@@ -1029,9 +1029,9 @@
     },
     {
       "id": "ability:sandstream",
-      "present": 5409,
-      "exercised": 3472,
-      "equal": 3472,
+      "present": 5407,
+      "exercised": 3470,
+      "equal": 3470,
       "differing": 0
     },
     {
@@ -1085,9 +1085,9 @@
     },
     {
       "id": "ability:shellarmor",
-      "present": 4976,
-      "exercised": 3256,
-      "equal": 3256,
+      "present": 4975,
+      "exercised": 3255,
+      "equal": 3255,
       "differing": 0
     },
     {
@@ -1134,9 +1134,9 @@
     },
     {
       "id": "ability:snowwarning",
-      "present": 2625,
-      "exercised": 2327,
-      "equal": 2327,
+      "present": 2624,
+      "exercised": 2326,
+      "equal": 2326,
       "differing": 0
     },
     {
@@ -1156,8 +1156,8 @@
     {
       "id": "ability:soundproof",
       "present": 4390,
-      "exercised": 2069,
-      "equal": 2069,
+      "exercised": 2070,
+      "equal": 2070,
       "differing": 0
     },
     {
@@ -1204,9 +1204,9 @@
     },
     {
       "id": "ability:steadfast",
-      "present": 8523,
-      "exercised": 4990,
-      "equal": 4990,
+      "present": 8522,
+      "exercised": 4989,
+      "equal": 4989,
       "differing": 0
     },
     {
@@ -1366,8 +1366,8 @@
     {
       "id": "ability:toxicdebris",
       "present": 3501,
-      "exercised": 2597,
-      "equal": 2597,
+      "exercised": 2598,
+      "equal": 2598,
       "differing": 0
     },
     {
@@ -1387,8 +1387,8 @@
     {
       "id": "ability:unaware",
       "present": 1029,
-      "exercised": 802,
-      "equal": 802,
+      "exercised": 804,
+      "equal": 804,
       "differing": 0
     },
     {
@@ -1540,9 +1540,9 @@
     },
     {
       "id": "item:aspearberry",
-      "present": 4891,
-      "exercised": 3021,
-      "equal": 3021,
+      "present": 4890,
+      "exercised": 3020,
+      "equal": 3020,
       "differing": 0
     },
     {
@@ -1555,8 +1555,8 @@
     {
       "id": "item:audinite",
       "present": 7667,
-      "exercised": 3861,
-      "equal": 3861,
+      "exercised": 3863,
+      "equal": 3863,
       "differing": 0
     },
     {
@@ -1715,9 +1715,9 @@
     },
     {
       "id": "item:chimechite",
-      "present": 1074,
-      "exercised": 441,
-      "equal": 441,
+      "present": 1072,
+      "exercised": 439,
+      "equal": 439,
       "differing": 0
     },
     {
@@ -1918,9 +1918,9 @@
     },
     {
       "id": "item:galladite",
-      "present": 6547,
-      "exercised": 3130,
-      "equal": 3130,
+      "present": 6546,
+      "exercised": 3129,
+      "equal": 3129,
       "differing": 0
     },
     {
@@ -1961,8 +1961,8 @@
     {
       "id": "item:glimmoranite",
       "present": 3770,
-      "exercised": 3108,
-      "equal": 3108,
+      "exercised": 3109,
+      "equal": 3109,
       "differing": 0
     },
     {
@@ -2268,9 +2268,9 @@
     },
     {
       "id": "item:mistyseed",
-      "present": 8762,
-      "exercised": 4796,
-      "equal": 4796,
+      "present": 8760,
+      "exercised": 4794,
+      "equal": 4794,
       "differing": 0
     },
     {
@@ -2415,9 +2415,9 @@
     },
     {
       "id": "item:rindoberry",
-      "present": 8140,
-      "exercised": 4908,
-      "equal": 4908,
+      "present": 8139,
+      "exercised": 4907,
+      "equal": 4907,
       "differing": 0
     },
     {
@@ -2527,9 +2527,9 @@
     },
     {
       "id": "item:silkscarf",
-      "present": 3045,
-      "exercised": 1668,
-      "equal": 1668,
+      "present": 3044,
+      "exercised": 1667,
+      "equal": 1667,
       "differing": 0
     },
     {
@@ -2576,9 +2576,9 @@
     },
     {
       "id": "item:spelltag",
-      "present": 7544,
-      "exercised": 4685,
-      "equal": 4685,
+      "present": 7543,
+      "exercised": 4684,
+      "equal": 4684,
       "differing": 0
     },
     {
@@ -2633,15 +2633,15 @@
     {
       "id": "item:toxicorb",
       "present": 13092,
-      "exercised": 9283,
-      "equal": 9283,
+      "exercised": 9284,
+      "equal": 9284,
       "differing": 0
     },
     {
       "id": "item:twistedspoon",
-      "present": 4880,
-      "exercised": 3342,
-      "equal": 3342,
+      "present": 4879,
+      "exercised": 3341,
+      "equal": 3341,
       "differing": 0
     },
     {
@@ -2716,16 +2716,16 @@
     },
     {
       "id": "kind:damage",
-      "present": 190539,
-      "exercised": 190539,
-      "equal": 190539,
+      "present": 190537,
+      "exercised": 190537,
+      "equal": 190537,
       "differing": 0
     },
     {
       "id": "kind:move_outcome",
-      "present": 150377,
-      "exercised": 150377,
-      "equal": 150377,
+      "present": 150371,
+      "exercised": 150371,
+      "equal": 150371,
       "differing": 0
     },
     {
@@ -2765,7 +2765,7 @@
     },
     {
       "id": "move:acrobatics",
-      "present": 24040,
+      "present": 24038,
       "exercised": 1720,
       "equal": 1720,
       "differing": 0
@@ -2821,7 +2821,7 @@
     },
     {
       "id": "move:allyswitch",
-      "present": 3909,
+      "present": 3908,
       "exercised": 50,
       "equal": 50,
       "differing": 0
@@ -2884,7 +2884,7 @@
     },
     {
       "id": "move:assurance",
-      "present": 7039,
+      "present": 7037,
       "exercised": 1005,
       "equal": 1005,
       "differing": 0
@@ -3010,7 +3010,7 @@
     },
     {
       "id": "move:bodypress",
-      "present": 10338,
+      "present": 10337,
       "exercised": 1280,
       "equal": 1280,
       "differing": 0
@@ -3185,14 +3185,14 @@
     },
     {
       "id": "move:closecombat",
-      "present": 15613,
+      "present": 15612,
       "exercised": 2046,
       "equal": 2046,
       "differing": 0
     },
     {
       "id": "move:coaching",
-      "present": 3429,
+      "present": 3428,
       "exercised": 175,
       "equal": 175,
       "differing": 0
@@ -3227,7 +3227,7 @@
     },
     {
       "id": "move:copycat",
-      "present": 10106,
+      "present": 10104,
       "exercised": 405,
       "equal": 405,
       "differing": 0
@@ -3311,7 +3311,7 @@
     },
     {
       "id": "move:curse",
-      "present": 15928,
+      "present": 15926,
       "exercised": 832,
       "equal": 832,
       "differing": 0
@@ -3339,7 +3339,7 @@
     },
     {
       "id": "move:defog",
-      "present": 4454,
+      "present": 4452,
       "exercised": 230,
       "equal": 230,
       "differing": 0
@@ -3458,7 +3458,7 @@
     },
     {
       "id": "move:drainingkiss",
-      "present": 13225,
+      "present": 13224,
       "exercised": 2052,
       "equal": 2052,
       "differing": 0
@@ -3507,7 +3507,7 @@
     },
     {
       "id": "move:earthquake",
-      "present": 18750,
+      "present": 18749,
       "exercised": 2367,
       "equal": 2367,
       "differing": 0
@@ -3521,9 +3521,9 @@
     },
     {
       "id": "move:electricterrain",
-      "present": 1258,
-      "exercised": 115,
-      "equal": 115,
+      "present": 1257,
+      "exercised": 114,
+      "equal": 114,
       "differing": 0
     },
     {
@@ -3535,7 +3535,7 @@
     },
     {
       "id": "move:electroweb",
-      "present": 3946,
+      "present": 3945,
       "exercised": 624,
       "equal": 624,
       "differing": 0
@@ -3556,14 +3556,14 @@
     },
     {
       "id": "move:endure",
-      "present": 41906,
+      "present": 41905,
       "exercised": 3571,
       "equal": 3571,
       "differing": 0
     },
     {
       "id": "move:energyball",
-      "present": 26905,
+      "present": 26904,
       "exercised": 3294,
       "equal": 3294,
       "differing": 0
@@ -3612,9 +3612,9 @@
     },
     {
       "id": "move:facade",
-      "present": 50354,
-      "exercised": 7916,
-      "equal": 7916,
+      "present": 50352,
+      "exercised": 7915,
+      "equal": 7915,
       "differing": 0
     },
     {
@@ -3626,7 +3626,7 @@
     },
     {
       "id": "move:fakeout",
-      "present": 21058,
+      "present": 21056,
       "exercised": 1245,
       "equal": 1245,
       "differing": 0
@@ -3745,7 +3745,7 @@
     },
     {
       "id": "move:flashcannon",
-      "present": 6392,
+      "present": 6391,
       "exercised": 1355,
       "equal": 1355,
       "differing": 0
@@ -3787,7 +3787,7 @@
     },
     {
       "id": "move:focusblast",
-      "present": 20591,
+      "present": 20589,
       "exercised": 2393,
       "equal": 2393,
       "differing": 0
@@ -3864,7 +3864,7 @@
     },
     {
       "id": "move:gigaimpact",
-      "present": 42731,
+      "present": 42730,
       "exercised": 6570,
       "equal": 6570,
       "differing": 0
@@ -3913,9 +3913,9 @@
     },
     {
       "id": "move:gravity",
-      "present": 6145,
-      "exercised": 310,
-      "equal": 310,
+      "present": 6143,
+      "exercised": 309,
+      "equal": 309,
       "differing": 0
     },
     {
@@ -4004,7 +4004,7 @@
     },
     {
       "id": "move:heatwave",
-      "present": 7001,
+      "present": 7000,
       "exercised": 1094,
       "equal": 1094,
       "differing": 0
@@ -4018,7 +4018,7 @@
     },
     {
       "id": "move:helpinghand",
-      "present": 28333,
+      "present": 28331,
       "exercised": 1543,
       "equal": 1543,
       "differing": 0
@@ -4081,7 +4081,7 @@
     },
     {
       "id": "move:hyperbeam",
-      "present": 48038,
+      "present": 48037,
       "exercised": 6501,
       "equal": 6501,
       "differing": 0
@@ -4102,7 +4102,7 @@
     },
     {
       "id": "move:icebeam",
-      "present": 15951,
+      "present": 15950,
       "exercised": 2223,
       "equal": 2223,
       "differing": 0
@@ -4116,7 +4116,7 @@
     },
     {
       "id": "move:icehammer",
-      "present": 1237,
+      "present": 1236,
       "exercised": 259,
       "equal": 259,
       "differing": 0
@@ -4165,9 +4165,9 @@
     },
     {
       "id": "move:imprison",
-      "present": 4088,
-      "exercised": 240,
-      "equal": 240,
+      "present": 4087,
+      "exercised": 239,
+      "equal": 239,
       "differing": 0
     },
     {
@@ -4319,7 +4319,7 @@
     },
     {
       "id": "move:lowsweep",
-      "present": 12381,
+      "present": 12380,
       "exercised": 1974,
       "equal": 1974,
       "differing": 0
@@ -4389,7 +4389,7 @@
     },
     {
       "id": "move:megakick",
-      "present": 19999,
+      "present": 19998,
       "exercised": 2150,
       "equal": 2150,
       "differing": 0
@@ -4557,7 +4557,7 @@
     },
     {
       "id": "move:outrage",
-      "present": 8068,
+      "present": 8067,
       "exercised": 1154,
       "equal": 1154,
       "differing": 0
@@ -4592,9 +4592,9 @@
     },
     {
       "id": "move:payback",
-      "present": 24570,
-      "exercised": 3229,
-      "equal": 3229,
+      "present": 24568,
+      "exercised": 3228,
+      "equal": 3228,
       "differing": 0
     },
     {
@@ -4634,7 +4634,7 @@
     },
     {
       "id": "move:playrough",
-      "present": 17285,
+      "present": 17284,
       "exercised": 2145,
       "equal": 2145,
       "differing": 0
@@ -4676,14 +4676,14 @@
     },
     {
       "id": "move:poltergeist",
-      "present": 4931,
+      "present": 4930,
       "exercised": 746,
       "equal": 746,
       "differing": 0
     },
     {
       "id": "move:pounce",
-      "present": 10040,
+      "present": 10039,
       "exercised": 1474,
       "equal": 1474,
       "differing": 0
@@ -4725,7 +4725,7 @@
     },
     {
       "id": "move:psychic",
-      "present": 18802,
+      "present": 18801,
       "exercised": 2576,
       "equal": 2576,
       "differing": 0
@@ -4872,14 +4872,14 @@
     },
     {
       "id": "move:rest",
-      "present": 52601,
+      "present": 52600,
       "exercised": 2259,
       "equal": 2259,
       "differing": 0
     },
     {
       "id": "move:reversal",
-      "present": 9250,
+      "present": 9249,
       "exercised": 1347,
       "equal": 1347,
       "differing": 0
@@ -4935,14 +4935,14 @@
     },
     {
       "id": "move:roost",
-      "present": 7865,
+      "present": 7863,
       "exercised": 200,
       "equal": 200,
       "differing": 0
     },
     {
       "id": "move:round",
-      "present": 60672,
+      "present": 60671,
       "exercised": 9607,
       "equal": 9607,
       "differing": 0
@@ -4956,9 +4956,9 @@
     },
     {
       "id": "move:safeguard",
-      "present": 16704,
-      "exercised": 747,
-      "equal": 747,
+      "present": 16701,
+      "exercised": 746,
+      "equal": 746,
       "differing": 0
     },
     {
@@ -5124,7 +5124,7 @@
     },
     {
       "id": "move:slash",
-      "present": 6639,
+      "present": 6638,
       "exercised": 924,
       "equal": 924,
       "differing": 0
@@ -5194,9 +5194,9 @@
     },
     {
       "id": "move:snowscape",
-      "present": 10475,
-      "exercised": 355,
-      "equal": 355,
+      "present": 10474,
+      "exercised": 354,
+      "equal": 354,
       "differing": 0
     },
     {
@@ -5307,8 +5307,8 @@
     {
       "id": "move:stompingtantrum",
       "present": 16247,
-      "exercised": 2207,
-      "equal": 2207,
+      "exercised": 2211,
+      "equal": 2211,
       "differing": 0
     },
     {
@@ -5376,7 +5376,7 @@
     },
     {
       "id": "move:substitute",
-      "present": 49937,
+      "present": 49931,
       "exercised": 2867,
       "equal": 2867,
       "differing": 0
@@ -5418,7 +5418,7 @@
     },
     {
       "id": "move:surf",
-      "present": 9864,
+      "present": 9863,
       "exercised": 1294,
       "equal": 1294,
       "differing": 0
@@ -5551,7 +5551,7 @@
     },
     {
       "id": "move:thunder",
-      "present": 10891,
+      "present": 10890,
       "exercised": 1803,
       "equal": 1803,
       "differing": 0
@@ -5572,7 +5572,7 @@
     },
     {
       "id": "move:thunderpunch",
-      "present": 14184,
+      "present": 14183,
       "exercised": 2011,
       "equal": 2011,
       "differing": 0
@@ -5621,7 +5621,7 @@
     },
     {
       "id": "move:trailblaze",
-      "present": 15964,
+      "present": 15962,
       "exercised": 2652,
       "equal": 2652,
       "differing": 0
@@ -5684,7 +5684,7 @@
     },
     {
       "id": "move:uproar",
-      "present": 17339,
+      "present": 17338,
       "exercised": 2878,
       "equal": 2878,
       "differing": 0
@@ -5796,9 +5796,9 @@
     },
     {
       "id": "move:wish",
-      "present": 6790,
-      "exercised": 316,
-      "equal": 316,
+      "present": 6788,
+      "exercised": 315,
+      "equal": 315,
       "differing": 0
     },
     {
@@ -6028,8 +6028,8 @@
     {
       "id": "species:alcremierubycream",
       "present": 5610,
-      "exercised": 2792,
-      "equal": 2792,
+      "exercised": 2793,
+      "equal": 2793,
       "differing": 0
     },
     {
@@ -6041,9 +6041,9 @@
     },
     {
       "id": "species:altaria",
-      "present": 13643,
-      "exercised": 7289,
-      "equal": 7289,
+      "present": 13641,
+      "exercised": 7287,
+      "equal": 7287,
       "differing": 0
     },
     {
@@ -6133,8 +6133,8 @@
     {
       "id": "species:armarouge",
       "present": 6923,
-      "exercised": 4632,
-      "equal": 4632,
+      "exercised": 4633,
+      "equal": 4633,
       "differing": 0
     },
     {
@@ -6167,16 +6167,16 @@
     },
     {
       "id": "species:avalugg",
-      "present": 8156,
-      "exercised": 4260,
-      "equal": 4260,
+      "present": 8155,
+      "exercised": 4259,
+      "equal": 4259,
       "differing": 0
     },
     {
       "id": "species:avalugghisui",
       "present": 4516,
-      "exercised": 2881,
-      "equal": 2881,
+      "exercised": 2882,
+      "equal": 2882,
       "differing": 0
     },
     {
@@ -6286,9 +6286,9 @@
     },
     {
       "id": "species:blaziken",
-      "present": 6140,
-      "exercised": 4734,
-      "equal": 4734,
+      "present": 6139,
+      "exercised": 4733,
+      "equal": 4733,
       "differing": 0
     },
     {
@@ -6384,9 +6384,9 @@
     },
     {
       "id": "species:chimechomega",
-      "present": 430,
-      "exercised": 148,
-      "equal": 148,
+      "present": 428,
+      "exercised": 146,
+      "equal": 146,
       "differing": 0
     },
     {
@@ -6426,9 +6426,9 @@
     },
     {
       "id": "species:cofagrigus",
-      "present": 2206,
-      "exercised": 1652,
-      "equal": 1652,
+      "present": 2205,
+      "exercised": 1651,
+      "equal": 1651,
       "differing": 0
     },
     {
@@ -6511,8 +6511,8 @@
     {
       "id": "species:dondozo",
       "present": 964,
-      "exercised": 783,
-      "equal": 783,
+      "exercised": 785,
+      "equal": 785,
       "differing": 0
     },
     {
@@ -6580,9 +6580,9 @@
     },
     {
       "id": "species:emboar",
-      "present": 8450,
-      "exercised": 5510,
-      "equal": 5510,
+      "present": 8449,
+      "exercised": 5509,
+      "equal": 5509,
       "differing": 0
     },
     {
@@ -6678,9 +6678,9 @@
     },
     {
       "id": "species:flamigo",
-      "present": 14863,
-      "exercised": 5157,
-      "equal": 5157,
+      "present": 14861,
+      "exercised": 5155,
+      "equal": 5155,
       "differing": 0
     },
     {
@@ -6762,9 +6762,9 @@
     },
     {
       "id": "species:gallademega",
-      "present": 4986,
-      "exercised": 2322,
-      "equal": 2322,
+      "present": 4985,
+      "exercised": 2321,
+      "equal": 2321,
       "differing": 0
     },
     {
@@ -6854,8 +6854,8 @@
     {
       "id": "species:glimmoramega",
       "present": 1522,
-      "exercised": 1117,
-      "equal": 1117,
+      "exercised": 1118,
+      "equal": 1118,
       "differing": 0
     },
     {
@@ -6909,9 +6909,9 @@
     },
     {
       "id": "species:goodrahisui",
-      "present": 3082,
-      "exercised": 2916,
-      "equal": 2916,
+      "present": 3081,
+      "exercised": 2915,
+      "equal": 2915,
       "differing": 0
     },
     {
@@ -7042,9 +7042,9 @@
     },
     {
       "id": "species:heracross",
-      "present": 4927,
-      "exercised": 3395,
-      "equal": 3395,
+      "present": 4926,
+      "exercised": 3394,
+      "equal": 3394,
       "differing": 0
     },
     {
@@ -7140,9 +7140,9 @@
     },
     {
       "id": "species:kangaskhan",
-      "present": 6265,
-      "exercised": 4022,
-      "equal": 4022,
+      "present": 6264,
+      "exercised": 4021,
+      "equal": 4021,
       "differing": 0
     },
     {
@@ -7176,8 +7176,8 @@
     {
       "id": "species:kommoo",
       "present": 5552,
-      "exercised": 2675,
-      "equal": 2675,
+      "exercised": 2676,
+      "equal": 2676,
       "differing": 0
     },
     {
@@ -7294,9 +7294,9 @@
     },
     {
       "id": "species:mabosstiff",
-      "present": 3269,
-      "exercised": 2890,
-      "equal": 2890,
+      "present": 3268,
+      "exercised": 2889,
+      "equal": 2889,
       "differing": 0
     },
     {
@@ -7413,9 +7413,9 @@
     },
     {
       "id": "species:meowsticf",
-      "present": 5351,
-      "exercised": 2615,
-      "equal": 2615,
+      "present": 5350,
+      "exercised": 2614,
+      "equal": 2614,
       "differing": 0
     },
     {
@@ -7736,8 +7736,8 @@
     {
       "id": "species:rampardos",
       "present": 5345,
-      "exercised": 4589,
-      "equal": 4589,
+      "exercised": 4590,
+      "equal": 4590,
       "differing": 0
     },
     {
@@ -7812,9 +7812,9 @@
     },
     {
       "id": "species:rotom",
-      "present": 6053,
-      "exercised": 5408,
-      "equal": 5408,
+      "present": 6052,
+      "exercised": 5407,
+      "equal": 5407,
       "differing": 0
     },
     {
@@ -8330,9 +8330,9 @@
     },
     {
       "id": "species:tinkaton",
-      "present": 4662,
-      "exercised": 3124,
-      "equal": 3124,
+      "present": 4661,
+      "exercised": 3123,
+      "equal": 3123,
       "differing": 0
     },
     {
@@ -8414,9 +8414,9 @@
     },
     {
       "id": "species:tyranitar",
-      "present": 3907,
-      "exercised": 2812,
-      "equal": 2812,
+      "present": 3905,
+      "exercised": 2810,
+      "equal": 2810,
       "differing": 0
     },
     {
@@ -8442,9 +8442,9 @@
     },
     {
       "id": "species:vanilluxe",
-      "present": 2428,
-      "exercised": 1411,
-      "equal": 1411,
+      "present": 2427,
+      "exercised": 1410,
+      "equal": 1410,
       "differing": 0
     },
     {
@@ -8702,8 +8702,8 @@
     {
       "id": "status:par",
       "present": 29163,
-      "exercised": 18525,
-      "equal": 18525,
+      "exercised": 18526,
+      "equal": 18526,
       "differing": 0
     },
     {
@@ -8715,16 +8715,16 @@
     },
     {
       "id": "status:slp",
-      "present": 83014,
-      "exercised": 9054,
-      "equal": 9054,
+      "present": 83012,
+      "exercised": 9053,
+      "equal": 9053,
       "differing": 0
     },
     {
       "id": "status:tox",
       "present": 19261,
-      "exercised": 13770,
-      "equal": 13770,
+      "exercised": 13771,
+      "equal": 13771,
       "differing": 0
     },
     {
@@ -8974,16 +8974,16 @@
     },
     {
       "id": "weather:sandstorm",
-      "present": 16350,
-      "exercised": 9966,
-      "equal": 9966,
+      "present": 16348,
+      "exercised": 9964,
+      "equal": 9964,
       "differing": 0
     },
     {
       "id": "weather:snowscape",
-      "present": 10631,
-      "exercised": 6818,
-      "equal": 6818,
+      "present": 10630,
+      "exercised": 6817,
+      "equal": 6817,
       "differing": 0
     },
     {
