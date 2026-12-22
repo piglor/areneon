@@ -1,10 +1,10 @@
 // The one output file of a run: a line per finished unit. A line cut short by a kill is dropped before anything is appended.
 
 import { appendFileSync, closeSync, existsSync, openSync, readFileSync, truncateSync } from "node:fs";
-import { digest, type PracticeDesign, PracticeError } from "./design.ts";
+import { digest, type BaseDesign, PracticeError } from "./design.ts";
 
 /** The finished lines of `file`, which must be of this design; a new file starts with the design's hash. */
-export function openOutput(file: string, design: PracticeDesign): { finished: string[]; append(text: string): void } {
+export function openOutput(file: string, design: BaseDesign): { finished: string[]; append(text: string): void } {
   const head = JSON.stringify({ id: "design", design_sha256: digest(design) });
   if (!existsSync(file)) closeSync(openSync(file, "a"));
   const bytes = readFileSync(file);
