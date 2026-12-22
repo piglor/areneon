@@ -126,6 +126,13 @@ class Plateau:
             ("plateau", generation) if flat and len(last) == self.limits.plateau_results else None
         )
 
+    @property
+    def needed(self) -> int:
+        """The oldest generation that must not change: the anchor of the match being played, or the
+        next one a match evaluates. (An anchor may be pruned before its match, not during it.)"""
+        every = self.limits.plateau_every
+        return self.asked - every if self.playing else self.asked + every
+
     def _match(self, generation: int) -> str:
         return f"anchor-g{generation - self.limits.plateau_every}-sample"
 
@@ -145,7 +152,14 @@ class Plateau:
         lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
         with (self.folder / OUTPUT).open("wb") as output, (self.folder / LOG).open("ab") as log:
             return subprocess.Popen(
-                [*lead, "nice", "-n", "19", *self.command, "progress", *options, *shared],
+                [
+                    *lead,
+                    *("nice", "-n", "19"),
+                    *self.command,
+                    *("progress", "--allow-pruned"),
+                    *options,
+                    *shared,
+                ],
                 stdin=subprocess.DEVNULL,
                 stdout=output,
                 stderr=log,
