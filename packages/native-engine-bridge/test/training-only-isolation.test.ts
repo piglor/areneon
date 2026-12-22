@@ -20,7 +20,7 @@ export const EVALUATION_KINDS: Record<string, RegExp> = {
   progress: /progress/i,
   "head-to-head": /head-to-head|h2h|versus/i,
   "private-test": /private[-_]test/i,
-  "never-native": /hypothetical-preview|preview-solve|preview-payoff|prediction-quality|reducer-sweep/i,
+  "never-native": /hypothetical-preview|preview-solve|preview-payoff|prediction-quality|sheet-quality|reducer-sweep/i,
   "eval-dataset": /eval[-_]dataset/i,
   "best-response": /best[-_]response/i,
   scripted: /scripted/i,
