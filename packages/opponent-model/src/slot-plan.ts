@@ -45,7 +45,7 @@ export interface SlotPlan {
   /** The (forme, item) cells with their integer weights, and the scale that made them integers. */
   readonly cells: readonly Cell[];
   readonly scale: bigint;
-  /** The items with a positive weight ("no item" first, then by id) and the class of each. */
+  /** The items with a positive weight ("no item" first, then by id) and the class of each; class 0 is of the items it cannot hold. */
   readonly items: readonly (string | null)[];
   readonly classOf: ReadonlyMap<string | null, number>;
   readonly classes: readonly { readonly total: bigint; readonly formes: Weights }[];
@@ -54,7 +54,8 @@ export interface SlotPlan {
   readonly moves: FieldPlan;
 }
 
-const compare = (a: string | null, b: string | null): number => (a === b ? 0 : a === null ? -1 : b === null ? 1 : a < b ? -1 : 1);
+/** "No item" first, then by id (a list never holds an id twice). */
+const compare = (a: string | null, b: string | null): number => (a === null || (b !== null && a < b) ? -1 : 1);
 
 /** Numbers equal lists of integers by first appearance. */
 function classifier(): { of(weights: Weights): number; readonly classes: Weights[] } {
@@ -106,6 +107,7 @@ export function slotPlan(work: readonly PlannedForme[]): SlotPlan {
     part[c.forme] = weights[k] as bigint;
   });
   const { of, classes } = classifier();
+  of(work.map(() => 0n));
   const items = [...parts.keys()].sort(compare);
   const classOf = new Map(items.map((item) => [item, of(parts.get(item) as bigint[])]));
   return {
@@ -135,24 +137,27 @@ export function solveJoint(plans: readonly SlotPlan[], enforce: boolean, make: M
   const counts: number[] = [];
   for (const item of new Set(plans.flatMap((plan) => plan.items))) {
     if (item === null) continue;
-    const column = of(plans.map((plan) => BigInt(plan.classOf.get(item) ?? -1)));
+    const column = of(plans.map((plan) => BigInt(plan.classOf.get(item) ?? 0)));
     counts[column] = (counts[column] ?? 0) + 1;
     columnOf.set(item, column);
   }
-  const classIn = (plan: SlotPlan, at: number): SlotPlan["classes"][number] | undefined => plan.classes[at];
-  // Per column and slot: the slot's class of its items, undefined when the slot cannot hold them.
-  const columns = keys.map((classes) => plans.map((plan, i) => classIn(plan, Number(classes[i]))));
-  const none = plans.map((plan) => classIn(plan, plan.classOf.get(null) ?? -1));
-  const solved = solveColumns(columns.map((column, g) => ({ weights: column.map((c) => c?.total ?? 0n), count: counts[g] as number })), none.map((c) => c?.total ?? 0n), enforce);
+  type ItemClass = SlotPlan["classes"][number];
+  // Per column, and for "no item": each slot's class.
+  const columns = keys.map((classes) => plans.map((plan, i) => plan.classes[Number(classes[i])] as ItemClass));
+  const none = plans.map((plan) => plan.classes[plan.classOf.get(null) ?? 0] as ItemClass);
+  const solved = solveColumns(columns.map((column, g) => ({ weights: column.map((c) => c.total), count: counts[g] as number })), none.map((c) => c.total), enforce);
   const { normaliser } = solved;
   if (normaliser === 0n) return null;
   const slots = plans.map((plan, i): SlotJoint => {
     // What the other slots leave this one: with an item of each column, and with no item.
     const rest = solved.items[i] as readonly bigint[];
     const restNone = solved.none[i] as bigint;
-    const shares = columns.map((column, g) => make((column[i]?.total ?? 0n) * (rest[g] as bigint), normaliser));
-    const noneShare = make((none[i]?.total ?? 0n) * restNone, normaliser);
-    const formes = plan.classes[0]?.formes.map((_, k) => columns.reduce((sum, column, g) => sum + BigInt(counts[g] as number) * (column[i]?.formes[k] ?? 0n) * (rest[g] as bigint), (none[i]?.formes[k] ?? 0n) * restNone)) ?? [];
+    const own = columns.map((column) => column[i] as ItemClass);
+    const bare = none[i] as ItemClass;
+    const shares = own.map((c, g) => make(c.total * (rest[g] as bigint), normaliser));
+    const noneShare = make(bare.total * restNone, normaliser);
+    const times = own.map((_, g) => BigInt(counts[g] as number) * (rest[g] as bigint));
+    const formes = bare.formes.map((w, k) => own.reduce((sum, c, g) => sum + (c.formes[k] as bigint) * (times[g] as bigint), w * restNone));
     const items = plan.items.map((item) => ({ id: item, p: item === null ? noneShare : (shares[columnOf.get(item) as number] as Ratio) }));
     return { items: items.filter((m) => !isZero(m.p)), formes };
   });
