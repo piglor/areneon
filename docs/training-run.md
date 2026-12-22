@@ -1398,22 +1398,59 @@ generations (`engine`; `wave-host` with `--native-wave`; `service` with `--nativ
 `service-per-generation` when `--per-generation-process` is given too), and a resume that asks for another one is refused. To
 change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
 
-### Native games on one inference service (`--native-workers N`)
+### Native games on one inference service (`--native-profile FILE`)
 
-`loop run ... --native-wave --native-workers N` plays the native games on one inference service and N Rust game
-workers. They start with the first generation, stay for the whole run (they wait while the learner trains) and end with
+`loop run ... --native-profile config/native-play/<name>.json` plays the native games on one inference service and its Rust
+game workers, with the workers, engine threads, game slots and policy workers the file names. The throughput launcher
+takes the same file (`mc-generations.ts --native-profile FILE`) and refuses to start when anything it would play with
+differs, so the speed it measures is the speed of that file. They start with the first generation, stay for the whole run (they wait while the learner trains) and end with
 it. Before each generation the service loads that generation's weights and checks itself; the first check after a start,
-a resume included, is the full one. Add `--native-threads T` for the native engine's threads.
+a resume included, is the full one.
+
+- **Which file.** One per kind of machine; `status` says whether a measurement on that machine chose its settings
+  (`measured`) or not (`provisional`), and `basis` where they come from. On a machine with other cores or another GPU than
+  `machine` names, the run says so and goes on: the games are the same, the speed is not the measured one.
+- **What a profile does not allow.** The service command then holds only the interpreter with its `PYTHONPATH`, the service's
+  files and `--slots`, each flag once and in full: `--device`, `--rows` and the like are refused. So are a damage-aware
+  configuration with another shadow rate or seed than the profile's, other values typed beside it, and
+  `--per-generation-process`.
+- **What is recorded.** `native/profile.json` keeps, for each start that differs from the one before, the machine, how it
+  differs from the profile's, and the environment variables that change speed (`OMP_NUM_THREADS`, `ARENEON_RINV_CACHE`
+  and similar), and the service's command with the SHA-256 of the files it names. Paths are kept relative to the
+  repository or from `~`, so no user name gets into the record. The launcher leaves the same facts in `native-profile.json` beside a run's record.
+- **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
+  `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
+  `--switch-native-profile`.
+- **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
+  inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
+  (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run
+  that began with settings typed by hand needs it again each time you resume it.
 
 Export the service's command first, a JSON list with the program and its fixed arguments:
 
 ```bash
-export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","<repo>/ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/<format>.json","--root","<repo>","--engine-data","<repo>/fixtures/showdown/<format>/engine-data.json","--slots","512","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
+export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","<repo>/ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/<format>.json","--root","<repo>","--engine-data","<repo>/fixtures/showdown/<format>/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
 ```
 
-Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
+For a run whose encoder reads the opponent sheet, the run writes `native/sheet-config.json` itself and adds it to the
+command (`--sheet-config`). A run with `sheet_regimes` also needs the open format's export: the run takes `<open format>.json`
+from the directory of `--dex` (`--open-dex` names another), and refuses to start without it.
+
+The profile's `--slots` is added; a command that names another number is refused. Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
 command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's
 command (`ARENEON_AUDIT_COMMAND`) is made from the run's own files unless you export one.
+
+The run schedules its tensor audit: every decision until five clean generations have been audited in full, then a sample, and
+in full again (five generations) after a change of the inference environment, the worker program or the checkout, and in the
+first generation after a start. `native/g<N>.json` says what each generation was asked for (`audit`), and `metrics/g<N>.json` what was compared
+and what it cost (`tensor_audit`). `ARENEON_NATIVE_AUDIT` has no effect on such a run.
+A full audit costs about 3 ms of CPU per decision and a sampled one about a thirteenth of that, so each start of the
+driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions. A start on another
+commit costs five of them, unless only tests or documents changed. Restart a run when you need to, not as a routine.
+
+Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
+error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in
+full again. Stop the run first, update, then start it again.
 
 If the service or a worker dies, the generation fails with a `PlayError` that carries the end of their error output,
 every process of the session is ended and the run stops. Start the same command again: it plays that generation again
@@ -1879,11 +1916,13 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mc --out .tmp/m
 **3a. The same window with Rust game workers.** The native arm can play through one per-GPU inference service (`areneon_ml.native_play.service`) and N Rust game workers (`areneon-wave-worker`) instead of the one in-process wave host. The worker count is the plan's `native_workers` in `config/throughput/mc-window.json` (a whole number: `0` is the in-process host above, `1` to `999` is the service with that many workers per run); it is part of the plan and its hash, the same for every native run of the window, and `preconditions` and `verdict` print the plan hash. Pick the count to fit the cores the machine leaves free beside the service and the GPU process (the harness measures whatever is chosen); set it, review the edit, and run the window with the same count in the harness:
 
 1. The worker is installed by the same fetch as the extension (`scripts/fetch-native-module.sh`): `.tmp/loop-py/bin/areneon-wave-worker`, with `.tmp/loop-py/build.json` naming the fork commit it was built for. `preconditions` (with the same `--wave-extension-dir .tmp/loop-py/python`) refuses a worker that is missing, not executable, or of another fork commit than `.tmp/ninjask/build.json` and the pin.
-2. Export the service command in the shell that starts the gate and the harness: a JSON list, the program and its fixed arguments. The play adds `--run-id`, `--workers`, `--environment-dir` and `--stdio-base` itself. `--worker-bin` must be the installed worker (the gate checks it), and the interpreter is the CUDA torch's, as for the host:
+2. Export the service command in the shell that starts the gate and the harness: a JSON list, the program and its fixed arguments. The play adds `--run-id`, `--workers`, `--environment-dir` and `--stdio-base` itself. `--worker-bin` must be the installed worker (the gate checks it), and the interpreter is the CUDA torch's, as for the host. This form is for a run without `--native-profile`: with a profile, leave out `--run-dir`, `--preview` and `--battle` (the play adds them), or the launcher refuses the command:
 
 ```bash
 export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json","--root","<repo>","--run-dir",".tmp/mc/run","--preview","<P>","--battle","<B>","--engine-data","<repo>/fixtures/showdown/gen9championsvgc2026regmc/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
 ```
+
+   A run with `sheet_regimes` also needs `"--open-dex","<repo>/.tmp/ninjask/data/format/<open format>.json"` in the command. A run whose encoder reads `opponent_sheet` also needs `"--sheet-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-sheet-config.ts --config <config> --out <file>`. The workers refuse to start without it.
 
    The service keeps its start-up checks in `.tmp/rinv-cache` and a later service with the same code, weights, device and pool adopts them (about half the start-up time). `ARENEON_RINV_CACHE=<dir>` or `--rinv-cache <dir>` in the command picks another directory; `ARENEON_RINV_CACHE=` (empty) turns it off.
 

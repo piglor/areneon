@@ -18,10 +18,14 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
+
+if TYPE_CHECKING:  # audit_schedule reads this module
+    from areneon_ml.loop.audit_schedule import ProgramFiles
+    from areneon_ml.loop.native_profile import NativeProfile, Start
 
 HISTORY = "native-history.json"
 #: The ledger in force after a generation's revisions, as a delta from the root ledger: staged
@@ -63,6 +67,15 @@ class NativeRun:
     #: A play process, and so a service, is started for each generation
     #: (``--per-generation-process``) and not once for the run.
     per_generation: bool = False
+    #: The programs the tensor audit depends on (``loop.audit_schedule.ProgramFiles``). Given, the
+    #: driver schedules each generation's audit; None leaves it to ``ARENEON_NATIVE_AUDIT``.
+    programs: ProgramFiles | None = None
+    #: The named settings the run plays with (``--native-profile``; None: typed by hand), and
+    #: whether to continue a run that was played with other ones.
+    profile: NativeProfile | None = None
+    switch_profile: bool = False
+    #: The machine and the environment of this start, for the profile's record.
+    start: Start | None = None
 
 
 @dataclass(frozen=True)
@@ -77,6 +90,8 @@ class NativeRequest:
     routed: int | None = None
     workers: int | None = None
     threads: int | None = None
+    #: The game slots of each worker, from the run's profile (None: the service command's).
+    slots: int | None = None
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

@@ -152,10 +152,17 @@ describe("runRingHost", () => {
     expect(JSON.stringify(got[3])).not.toContain(digest("battle", pair(2).battle));
   });
 
-  it("refuses a plan with fewer games than workers, before anything is written to a worker, and goes on", async () => {
+  it("plays a plan with fewer games than workers on as many workers as it has games, and goes on with all of them", async () => {
     const m = made("ok");
     await m.host.begin({ generation: 1, ...pair(1) });
-    for (const count of [0, 2]) expect((await codeOf(events(m.host, request(count)))).code).toBe("plan_too_small");
+    // The records are the ones a service started for that plan alone writes, which has a worker per game.
+    for (const count of [0, 1, 2]) {
+      const got = await events(m.host, request(count));
+      const fresh = ringWaveHost({ command: process.execPath, args: [SCRIPT, "--preview", pair(1).preview, "--battle", pair(1).battle], workers: 3, env: { ...process.env, MODE: "ok" } });
+      expect(got).toEqual(await events({ wave: fresh }, request(count)));
+      expect(got.map((event) => event.kind)).toEqual([...Array.from({ length: count }, () => "record"), "done"]);
+      await fresh.close();
+    }
     expect((await events(m.host, request(3))).map((event) => event.kind)).toEqual(["record", "record", "record", "done"]);
     expect((await events(m.host, request(5))).filter((event) => event.kind === "record")).toHaveLength(5);
   });

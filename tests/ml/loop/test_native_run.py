@@ -106,6 +106,7 @@ def test_a_native_run_stages_events_and_history_and_appends_after_the_commit(
     assert player.states[0]["ledger"] == {"marker": "ledger"}
     assert player.states[0]["events"] == []
     assert "threads" not in player.states[0]
+    assert "audit" not in player.states[0]
     assert len(player.states[1]["events"]) == 1
     assert player.states[1]["committed"] == [{"generation": 1, "entities": ["species:x"]}]
     first = layout.generation_dir(tmp_path, 1)

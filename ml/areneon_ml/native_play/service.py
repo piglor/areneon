@@ -1005,7 +1005,9 @@ class _NoSource:
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="areneon_ml.native_play.service", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="areneon_ml.native_play.service", description=__doc__, allow_abbrev=False
+    )
     parser.add_argument("--run-id", required=True, help="lowercase hex, at most 32 characters")
     parser.add_argument("--workers", type=int, required=True)
     parser.add_argument("--worker-bin", required=True, help="areneon-wave-worker")
@@ -1041,8 +1043,9 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
         "--sheet-config",
         help=(
             "a JSON file naming the sheet belief the workers build the opponent_sheet block from "
-            "(prior, vocabulary, belief_config, features_hash, routing_ledger); needed exactly "
-            "when the encoder has the opponent_sheet option"
+            "(prior, vocabulary, belief_config, features_hash, routing_ledger, and sha256: the "
+            "SHA-256 of every file read); written by packages/team-dataset/scripts/"
+            "native-sheet-config.ts; needed exactly when the encoder has the opponent_sheet option"
         ),
     )
     parser.add_argument("--rinv-cache", default=os.environ.get("ARENEON_RINV_CACHE"))

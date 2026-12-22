@@ -4,6 +4,9 @@ window's launcher starts them, with the inference service checked before anythin
 from __future__ import annotations
 
 import json
+import os
+import re
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -18,9 +21,14 @@ from areneon_ml.loop.native_service import (
     ServiceCommandError,
     native_environment,
     native_flags,
+    profiled_flags,
     service_command,
+    sheet_flags,
 )
-from areneon_ml.loop.play import NodePlayer, PlayRequest
+from areneon_ml.loop.play import NodePlayer, PlayError, PlayRequest
+from areneon_ml.native_play.service import parse_args
+
+from tests.ml.learner.support import tiny_config
 
 FIXTURE = Path(__file__).parents[3] / "fixtures" / "native-loop" / "session-command.json"
 EXPECTED: dict[str, Any] = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -48,6 +56,14 @@ def player() -> NodePlayer:
     )
 
 
+@pytest.fixture(autouse=True)
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The run's config, at the relative path the fixture names."""
+    monkeypatch.chdir(tmp_path)
+    Path(RUN["config"]).write_text(json.dumps(tiny_config().raw))
+    return tmp_path
+
+
 def test_the_loop_starts_the_session_the_window_measures(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (AUDIT_COMMAND, "RAYON_NUM_THREADS", "ARENEON_NATIVE_THREADS"):
         monkeypatch.delenv(name, raising=False)
@@ -57,12 +73,20 @@ def test_the_loop_starts_the_session_the_window_measures(monkeypatch: pytest.Mon
     node, script, *arguments = player()._session_command(request)
     assert (node, script) == ("node", f"/repo/{EXPECTED['play_script']}")
     assert arguments == EXPECTED["arguments"]
-    found = player()._environment(asked) or {}
-    shown = {
-        name: json.loads(found[name]) if isinstance(value, list) else found[name]
-        for name, value in EXPECTED["environment"].items()
+    # Every variable the loop adds or changes, so one that only this side sets is found.
+    before = {SERVICE_COMMAND: json.dumps(RUN["service_command"], indent=1), "PATH": "/bin"}
+    found = native_environment(asked, FILES, before) or {}
+    changed = {name: value for name, value in found.items() if before.get(name) != value}
+    shown: dict[str, Any] = {
+        name: json.loads(value) if value.startswith("[") else value
+        for name, value in changed.items()
     }
+    assert shown[AUDIT_COMMAND][0] == RUN["worker_python"]
+    shown[AUDIT_COMMAND][0] = "<audit-python>"
     assert shown == EXPECTED["environment"]
+    assert before.keys() <= found.keys()
+    assert not EXPECTED["differs"].keys() & found.keys()
+    assert player()._environment(asked) == native_environment(asked, FILES, os.environ)
 
 
 def test_a_run_without_the_service_keeps_its_command_line_and_environment() -> None:
@@ -110,6 +134,111 @@ def test_a_good_service_command_is_read_as_it_is() -> None:
     assert service_command({SERVICE_COMMAND: json.dumps(GOOD)}) == GOOD
 
 
+def test_the_profiles_slots_are_added_once_and_never_contradicted() -> None:
+    bare = GOOD[:3]
+    env = {SERVICE_COMMAND: json.dumps(bare)}
+    assert service_command(env, 512) == GOOD
+    for given in (["--slots", "512"], ["--slots=512"]):
+        named = {SERVICE_COMMAND: json.dumps([*bare, *given])}
+        assert service_command(named, 512) == [*bare, *given]
+        with pytest.raises(ServiceCommandError, match="512 and the native profile 64"):
+            service_command(named, 64)
+    with pytest.raises(ServiceCommandError, match="gives --slots"):
+        service_command({SERVICE_COMMAND: json.dumps([*bare, "--slots"])}, 512)
+    found = native_environment(native(workers=3, slots=512), FILES, env) or {}
+    assert json.loads(found[SERVICE_COMMAND]) == GOOD
+
+
+COMMANDS = json.loads((FIXTURE.parent / "profiled-command-cases.json").read_text())["cases"]
+
+
+@pytest.mark.parametrize("case", COMMANDS, ids=lambda case: case["case"])
+def test_beside_a_profile_the_command_gives_files_only(case: dict[str, Any]) -> None:
+    if case["rule"] == "":
+        assert profiled_flags(case["command"])["--slots"] == "512"
+        return
+    with pytest.raises(ServiceCommandError, match=re.escape(case["rule"])):
+        profiled_flags(case["command"])
+
+
+def test_the_service_reads_no_shortened_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    needed = ["--run-id", "a", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    assert parse_args([*needed, "--slots", "512"]).slots == 512
+    with pytest.raises(SystemExit):
+        parse_args([*needed, "--slot", "64"])
+    assert "--slot" in capsys.readouterr().err
+
+
 def test_the_run_command_uses_the_script_the_window_uses() -> None:
     source = Path(main_module.__file__).read_text(encoding="utf-8")
     assert f'"{EXPECTED["play_script"]}"' in source
+
+
+# -- a run whose pair reads the opponent sheet -------------------------------------------------
+
+
+def sheet_config(regimes: bool) -> dict[str, Any]:
+    raw: dict[str, Any] = json.loads(json.dumps(tiny_config().raw))
+    raw["model"]["encoder"]["options"] = {
+        "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": "a" * 64}
+    }
+    if regimes:
+        raw["sheet_regimes"] = {"open_format": "opened"}
+    return raw
+
+
+def test_the_runs_config_adds_the_sheet_and_the_open_format(tmp_path: Path) -> None:
+    (tmp_path / "opened.json").write_text("{}")
+    dex, sheet = str(tmp_path / "closed.json"), Path("sheet.json")
+    opened = str(tmp_path / "opened.json")
+    assert sheet_flags(tiny_config().raw, GOOD, sheet) == {}
+    assert sheet_flags(sheet_config(False), GOOD, sheet) == {"--sheet-config": "sheet.json"}
+    both = {"--sheet-config": "sheet.json", "--open-dex": opened}
+    assert sheet_flags(sheet_config(True), [*GOOD, "--dex", dex], sheet) == both
+    assert sheet_flags(sheet_config(True), [*GOOD, f"--dex={dex}"], sheet) == both
+    # What the command names itself is left as it is.
+    own = [*GOOD, "--sheet-config=mine.json", "--open-dex", "other.json"]
+    assert sheet_flags(sheet_config(True), own, sheet) == {}
+
+
+def test_an_open_format_that_was_not_exported_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ServiceCommandError, match="names no --dex"):
+        sheet_flags(sheet_config(True), GOOD, Path("s"))
+    with pytest.raises(ServiceCommandError, match=r"opened\.json is not beside the --dex"):
+        sheet_flags(sheet_config(True), [*GOOD, "--dex", str(tmp_path / "c.json")], Path("s"))
+
+
+def test_the_play_writes_the_sheet_file_and_starts_the_service_with_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = tmp_path / "node"
+    node.write_text(
+        f"#!{sys.executable}\nimport json, sys\n"
+        "open(sys.argv[-1], 'w').write(json.dumps(sys.argv[1:]))\n"
+    )
+    node.chmod(0o755)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    made = replace(player(), node=str(node), run_dir=run_dir)
+    monkeypatch.setenv(SERVICE_COMMAND, json.dumps(GOOD))
+    out = run_dir / "native" / "sheet-config.json"
+
+    def service(asked: NativeRequest) -> Any:
+        return json.loads((made._environment(asked) or {})[SERVICE_COMMAND])
+
+    assert service(native(workers=3)) == GOOD
+    assert not out.exists()
+    Path(RUN["config"]).write_text(json.dumps(sheet_config(False)))
+    assert service(native(workers=3)) == [*GOOD, "--sheet-config", str(out)]
+    asked = json.loads(out.read_text())
+    assert asked == [
+        "/repo/packages/team-dataset/scripts/native-sheet-config.ts",
+        *("--config", RUN["config"]),
+        *("--out", str(out)),
+    ]
+    # The in-process host of a run without workers builds its blocks by itself.
+    assert SERVICE_COMMAND not in made._sheet(native())
+
+    node.write_text("#!/bin/sh\necho 'the run names another opponent sheet source' >&2\nexit 1\n")
+    with pytest.raises(PlayError, match="another opponent sheet source"):
+        service(native(workers=3))
