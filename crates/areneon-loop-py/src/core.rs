@@ -832,7 +832,7 @@ pub fn damage_maker(
         start: START_TIMEOUT,
     };
     let (program, args) = config_service(&value, "pinned")?;
-    let pinned = SharedTransport::new(Box::new(LazyLine::new(program, args)));
+    let pinned = SharedTransport::new(Box::new(LazyLine::new(program, args, SERVICE_TIMEOUT)));
     let (program, args) = config_service(&value, "legality")?;
     let source = SharedSource::new(Box::new(LazyService::new(
         program,

@@ -294,6 +294,72 @@ fn play_team(
     out
 }
 
+/// The rows of a seat's requests on `serving`, whoever else uses it at the same time.
+fn rows_beside_others(file: &Value, serving: &FeatureServing) -> Vec<Option<String>> {
+    let battle = std::fs::read_to_string(root().join(file["file"].as_str().unwrap())).unwrap();
+    let battle: Value = serde_json::from_str(&battle).unwrap();
+    let texts = |list: &Value| -> Vec<String> {
+        let list = list.as_array().unwrap().iter();
+        list.map(|v| v.as_str().unwrap().to_owned()).collect()
+    };
+    let seat = file["seat"].as_str().unwrap();
+    let lines = texts(&battle["channels"][seat]["lines"]);
+    let team = battle["teams"][seat].as_array().unwrap();
+    let mut features = SeatFeatures::open(serving, seat).unwrap();
+    let mut out = Vec::new();
+    for request in file["requests"].as_array().unwrap() {
+        let upto = usize::try_from(request["index"].as_u64().unwrap()).unwrap();
+        let candidates = texts(&request["candidates"]);
+        let got = features.next(serving, &lines[..=upto], team, candidates);
+        let ended = got.is_err();
+        out.push(got.ok().map(|value| canonicalize(&value).unwrap()));
+        if ended {
+            break;
+        }
+    }
+    out
+}
+
+#[test]
+fn seats_on_two_threads_share_a_serving_and_get_the_rows_of_the_reference() {
+    let Some(files) = reference() else { return };
+    let files: Vec<&Value> = files.iter().take(8).map(|(_, file)| file).collect();
+    // one memo, one validator and one pinned probe for all of them, and a ledger that sends queries to both probes
+    let all = merged(&files);
+    let shared = serving(&all, Ledger::Half, &answers(&all));
+    let start = std::sync::Barrier::new(2);
+    let halves: Vec<Vec<Vec<Option<String>>>> = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..2)
+            .map(|half| {
+                let (files, shared, start) = (&files, &shared, &start);
+                let play = move || {
+                    start.wait();
+                    let mine = files.iter().skip(half).step_by(2);
+                    mine.map(|file| rows_beside_others(file, shared)).collect()
+                };
+                std::thread::Builder::new()
+                    .stack_size(16 << 20)
+                    .spawn_scoped(scope, play)
+                    .unwrap()
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).collect()
+    });
+    let mut compared = 0;
+    for (at, file) in files.iter().enumerate() {
+        let want = file["records"].as_array().unwrap().iter().map(|record| {
+            let value = record.get("value")?;
+            Some(canonicalize(&value["probe-damage/1"]).unwrap())
+        });
+        let want: Vec<Option<String>> = want.collect();
+        assert_eq!(halves[at % 2][at / 2], want, "file {at}");
+        compared += want.len();
+    }
+    assert!(compared > 100, "{compared}");
+    let counts = shared.counts();
+    assert!(counts.native > 0 && counts.unadmitted > 0);
+}
+
 #[test]
 fn a_row_never_depends_on_who_answered() {
     let Some(files) = reference() else { return };

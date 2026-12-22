@@ -212,7 +212,7 @@ fn serving(hash: &str, dex: &Arc<Dex>, ledger: &Path, parts: &Arc<Parts>) -> Fea
             }))),
             admission: Arc::new(admission),
             pinned: SharedTransport::new(Box::new(Timed(
-                LazyLine::new(probe, probe_args),
+                LazyLine::new(probe, probe_args, Duration::from_mins(2)),
                 Arc::clone(parts),
             ))),
             legality: SharedSource::new(Box::new(Timed(

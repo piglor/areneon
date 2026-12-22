@@ -5,64 +5,19 @@
 //! Absent inputs skip the test unless `ARENEON_REQUIRE_NINJASK=1`.
 
 mod common;
-
-use std::fmt::Write;
-use std::path::PathBuf;
+#[path = "common/features.rs"]
+mod member;
 
 use areneon_loop::host::run_with_policy;
-use areneon_loop::native_probe::LEDGER_SUFFIX;
 use areneon_loop::policy::NullPolicy;
 use areneon_loop::record::NativeGameRecord;
 use areneon_loop::wave::SkipCause;
 use areneon_loop_py::core::{EncoderSetup, Setup, SetupError};
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
+
+use member::{member as member_of, root};
 
 const HASH: &str = "c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0";
-
-fn root() -> PathBuf {
-    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
-        .canonicalize()
-        .unwrap()
-}
-
-fn sha256(path: &str) -> String {
-    Sha256::digest(std::fs::read(root().join(path)).unwrap())
-        .iter()
-        .fold(String::new(), |mut hex, b| {
-            write!(hex, "{b:02x}").unwrap();
-            hex
-        })
-}
-
-fn service(script: &str, more: &[&str]) -> Value {
-    let mut args = vec![root().join(script).to_string_lossy().into_owned()];
-    args.extend(more.iter().map(|&a| a.to_owned()));
-    json!({"program": "node", "args": args})
-}
-
-/// The `features` member over the committed files of the active format.
-fn features(dex: &str, processes: u64) -> Value {
-    let format = areneon_loop::active::format_id().unwrap();
-    let ledger = format!("config/backends/{format}.native-probe.admission.{LEDGER_SUFFIX}.jsonl");
-    let forms = format!("fixtures/showdown/{format}/form-table.json");
-    let mechanics = format!("config/mechanics/{format}.json");
-    let text = std::fs::read_to_string(root().join(&ledger)).unwrap();
-    let header: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
-    json!({
-        "ledger": ledger, "form_table": forms, "mechanics": mechanics,
-        "sha256": {
-            "ledger": sha256(&ledger), "form_table": sha256(&forms), "mechanics": sha256(&mechanics),
-        },
-        "probe_commit": header["header"]["backend"]["backend_commit"],
-        "showdown_commit": header["header"]["showdown_commit"],
-        "probe_dex": dex,
-        "pinned": service("packages/showdown-bridge/scripts/probe-service.ts", &["--whole"]),
-        "legality": service("packages/showdown-bridge/scripts/legality-service.ts", &[]),
-        "pinned_processes": processes,
-    })
-}
 
 fn setup(inputs: &common::Inputs, set: &str, features: Option<Value>) -> Setup {
     let mut config = json!({
@@ -106,10 +61,14 @@ fn setup(inputs: &common::Inputs, set: &str, features: Option<Value>) -> Setup {
 const GAMES: u32 = 3;
 
 fn play(inputs: &common::Inputs, set: &str, processes: u64) -> Vec<NativeGameRecord> {
-    let mut host = setup(inputs, set, Some(features(&inputs.dex_path, processes)))
-        .build()
-        .unwrap()
-        .skipping();
+    let mut host = setup(
+        inputs,
+        set,
+        Some(member_of(&inputs.dex_path, None, processes)),
+    )
+    .build()
+    .unwrap()
+    .skipping();
     let records = run_with_policy(&mut host, &mut NullPolicy).unwrap();
     assert!(host.skipped().is_empty(), "{:?}", host.skipped());
     assert!(host.forfeits().is_empty());
@@ -154,7 +113,7 @@ fn services_that_do_not_answer_cost_games_within_the_cap_and_then_the_attempt() 
     let Some(inputs) = common::inputs() else {
         return;
     };
-    let mut broken = features(&inputs.dex_path, 1);
+    let mut broken = member_of(&inputs.dex_path, None, 1);
     broken["legality"] = json!({"program": "false", "args": []});
     let mut host = setup(&inputs, "probe-damage/4", Some(broken))
         .build()
@@ -191,7 +150,7 @@ fn the_option_and_the_member_come_together() {
     let mut alone = setup(
         &inputs,
         "probe-damage/4",
-        Some(features(&inputs.dex_path, 1)),
+        Some(member_of(&inputs.dex_path, None, 1)),
     );
     let encoder = alone.encoder.as_mut().unwrap();
     let mut config: Value = serde_json::from_str(&encoder.config).unwrap();

@@ -42,6 +42,10 @@ pub const MAX_PINNED: u64 = 16;
 /// The time one batch of the validator may take.
 const SERVICE_TIMEOUT: Duration = Duration::from_mins(2);
 
+/// The time one query of the pinned probe may take, its process's start included. An answer takes milliseconds: a process silent for
+/// this long hangs, and while it does the seats that need it wait.
+const PROBE_TIMEOUT: Duration = Duration::from_mins(1);
+
 /// At most this many servings are held by a process (a run has one, for closed and open games alike).
 const HELD: usize = 2;
 
@@ -156,9 +160,14 @@ fn services(
     .map_err(|_| {
         "the features' ledger does not verify for the fork's commit and the pinned engine"
             .to_owned()
-    })?
-    .with_form_table(&root.join(text(features, "form_table")?), engine)
-    .map_err(|_| "the features' form table does not read for the pinned engine".to_owned())?;
+    })?;
+    // the ledger in force is the one the run names, read again just now
+    if admission.sha256() != text(&features["sha256"], "ledger")? {
+        return Err("the features' ledger is not the file the configuration names".to_owned());
+    }
+    let admission = admission
+        .with_form_table(&root.join(text(features, "form_table")?), engine)
+        .map_err(|_| "the features' form table does not read for the pinned engine".to_owned())?;
     let blockers = read_ko_blockers(&root.join(text(features, "mechanics")?))
         .map_err(|_| "the features' mechanics config cannot be read".to_owned())?;
     let dex = Arc::new(
@@ -168,7 +177,8 @@ fn services(
     let (legality, legality_args) = service(features, "legality")?;
     let pinned = (0..processes)
         .map(|_| {
-            Box::new(LazyLine::new(probe.clone(), probe_args.clone())) as Box<dyn Transport + Send>
+            let line = LazyLine::new(probe.clone(), probe_args.clone(), PROBE_TIMEOUT);
+            Box::new(line) as Box<dyn Transport + Send>
         })
         .collect();
     Ok(RowServices {
