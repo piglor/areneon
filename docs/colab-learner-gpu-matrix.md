@@ -86,7 +86,7 @@ stays 256.
 5. When it ends, copy the block between `=== RESULT JSON BEGIN ===` and `=== RESULT JSON END ===` and send it back with the
    unit balance before and after.
 
-The first cell pins the commit under test (`96913be5ae1d6e76c9f9ee74b723e838d91bcb35`) and holds the settings. `SMOKE_ONLY = True` stops
+The first cell pins the commit under test (`7a568babaea22458ba8bf5a9e52c03639d2956df`) and holds the settings. `SMOKE_ONLY = True` stops
 after the check with a tiny network. `BUDGET_MINUTES` (default 60) stops new cases from starting; skipped ones are listed
 under `not_run`.
 
