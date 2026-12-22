@@ -308,3 +308,20 @@ describe("the forms the native twin reads", () => {
     expect([...listed].filter((id) => !battleOnly.includes(id))).toEqual([]);
   });
 });
+
+describe("what the format does not have, so the rules leave it out", () => {
+  type Form = { id: string; baseSpecies: string; battleOnly?: string | string[]; isMega?: boolean; abilities: Record<string, string> };
+  const roster = new Map(vocabulary.roster.map((entry) => [entry.id, entry]));
+
+  it("no Pokemon has Neutralizing Gas", () => {
+    expect(vocabulary.roster.filter((entry) => entry.abilities.includes("neutralizinggas"))).toEqual([]);
+  });
+
+  it("no form that exists only in battle, but a Mega, has another ability than its Pokemon", () => {
+    const forms = (dex.species as unknown as { all(): Form[] }).all().filter((form) => form.battleOnly !== undefined && form.isMega !== true && !/gmax$/.test(form.id));
+    const from = (form: Form) => [form.battleOnly].flat().flatMap((name) => roster.get(toId(name as string)) ?? []);
+    const reachable = forms.filter((form) => from(form).length > 0);
+    expect(reachable.length).toBeGreaterThanOrEqual(8);
+    for (const form of reachable) expect(from(form).flatMap((entry) => entry.abilities), form.id).toEqual(Object.values(form.abilities).map(toId));
+  });
+});

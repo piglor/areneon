@@ -49,7 +49,7 @@ const inForce = (pokemon: any): string => (pokemon.ignoringAbility() ? "noabilit
 const named = (line: string, foe: Seat, name: string): boolean => ["", "a", "b"].some((letter) => line.includes(`${foe}${letter}: ${name}`));
 
 /** Why the price differs from the engine: from the engine's own record and the raw lines, without the module this tests. */
-function causeOf(pokemon: any, battle: any, lines: readonly string[], foe: Seat, name: string): string {
+function causeOf(pokemon: any, battle: any, lines: readonly string[], foe: Seat, name: string, declared: boolean): string {
   if (pokemon.illusion) return "illusion";
   if (battle.getAllActive().some((one: any) => one.ability === "neutralizinggas")) return "neutralizinggas";
   const about = lines.filter((line) => named(line, foe, name));
@@ -58,15 +58,15 @@ function causeOf(pokemon: any, battle: any, lines: readonly string[], foe: Seat,
   // Whoever sees a Mega form knows its ability.
   if (pokemon.species.isMega) return "mega";
   const naming = about.filter((line) => /ability|Skill Swap/i.test(line) && toId(line).includes(pokemon.ability));
-  if (naming.length === 0) return pokemon.ability === toId(pokemon.set.ability) ? "never_shown" : "changed";
+  if (naming.length === 0) return pokemon.ability === toId(pokemon.set.ability) && !declared ? "never_shown" : "changed";
   // The other Pokemon of an item's or a healing's line may be the holder, or not.
   return naming.every((line) => /^\|-(item|heal)\|.*\[of\]/.test(line)) ? "holder_unclear" : "shown";
 }
 
 const totals = { requests: 0, refused: 0, compared: 0, declared: 0, mega: 0, causes: {} as Record<string, number> };
 
-/** Every difference in one game. `change` lets the control price something else. */
-async function replay(spec: Spec, format: string, sheet: boolean, change: (ability: string, mon: PublicMon) => string = (ability) => ability): Promise<Difference[]> {
+/** Every difference in one game. `change` lets a control price something else, and `declared` say that the query declared it. */
+async function replay(spec: Spec, format: string, sheet: boolean, change: (ability: string, mon: PublicMon) => string = (ability) => ability, declared = false): Promise<Difference[]> {
   let stream: any = null;
   const Base = engine.sim.BattleStream as unknown as new () => object;
   class Spy extends Base {
@@ -130,7 +130,7 @@ async function replay(spec: Spec, format: string, sheet: boolean, change: (abili
         if (one.mega) totals.mega += 1;
         const real = inForce(pokemon);
         if (now === real) continue;
-        const cause = side === "own" ? "own" : causeOf(pokemon, battle, lines, seat === "p1" ? "p2" : "p1", mon.name as string);
+        const cause = side === "own" ? "own" : causeOf(pokemon, battle, lines, seat === "p1" ? "p2" : "p1", mon.name as string, declared || one.ability !== undefined);
         out.push({ where: `${spec.id} ${seat} turn ${battle.turn}`, side, name: mon.name as string, priced: now, real, cause });
       }
     }
@@ -159,6 +159,10 @@ describe("the ability priced is the one in force, but for the limits the documen
   it("sees an ability that is not the one in force", async () => {
     const wrong = await replay(loadRandomCorpus()[0] as Spec, GOLDEN_FORMAT, false, (ability, mon) => (mon.own ? "levitate" : ability));
     expect(wrong.filter(({ cause }) => cause === "own").length).toBeGreaterThan(5);
+    // An opponent's is declared, so it cannot pass for one that was never shown.
+    const foes = await replay(loadRandomCorpus()[0] as Spec, GOLDEN_FORMAT, false, (ability, mon) => (mon.own ? ability : "levitate"), true);
+    expect(foes.length).toBeGreaterThan(5);
+    expect(foes.filter(({ cause }) => LIMITS.includes(cause))).toEqual([]);
   }, 120_000);
   it("compared many, on every kind of price", () => {
     process.stdout.write(`priced abilities: ${JSON.stringify(totals)}\n`);

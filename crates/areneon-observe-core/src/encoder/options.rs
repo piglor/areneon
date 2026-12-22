@@ -238,7 +238,11 @@ mod tests {
             let want = match id {
                 FeatureSetId::DamageBelief1 => Some(BELIEF_REFUSED),
                 FeatureSetId::Damage3 => Some(NOT_SERVED),
-                FeatureSetId::Damage1 | FeatureSetId::Damage2 | FeatureSetId::Outcome1 => None,
+                FeatureSetId::Damage1
+                | FeatureSetId::Damage2
+                | FeatureSetId::Damage4
+                | FeatureSetId::DamageSheet1
+                | FeatureSetId::Outcome1 => None,
             };
             assert_eq!(
                 one(Options {
