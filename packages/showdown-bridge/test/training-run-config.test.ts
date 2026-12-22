@@ -28,6 +28,14 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
     }
   });
 
+  it("lets a run name the corrected damage rows, and those of the opponent's sheet only beside the opponent_sheet option", () => {
+    expect(readTrainingRunConfig(sample("candidate-features-4")).model.encoder.options?.candidate_features?.feature_set).toBe("probe-damage/4");
+    const sheet = sample("candidate-features-sheet") as { model: { encoder: { options: Record<string, unknown> } } };
+    expect(readTrainingRunConfig(sheet).model.encoder.options?.candidate_features?.feature_set).toBe("probe-damage-sheet/1");
+    delete sheet.model.encoder.options.opponent_sheet;
+    expect(() => readTrainingRunConfig(sheet)).toThrow("candidate_features probe-damage-sheet/1 needs the opponent_sheet encoder option");
+  });
+
   it("reads the search distillation blocks and refuses a lone block or a run that cannot carry them (ADR-026 erratum E2)", async () => {
     const config = readTrainingRunConfig(sample("search-distill"));
     expect(config.ppo.search_distill).toEqual({ coef_micro: 1000000, c_scale_micro: 4000000, min_spread_ppm: 20000, aggregate_generations: 4 });
@@ -38,7 +46,7 @@ describe("the TrainingRunConfig reader (ADR-010 §5)", () => {
       ...config,
       model: { ...config.model, encoder: { ...config.model.encoder, options: { candidate_features: { feature_set, feature_set_hash: "c".repeat(64) } } } },
     });
-    for (const allowed of ["probe-damage/1", "probe-damage-belief/1"]) expect(readTrainingRunConfig(withFeatures(allowed)).ppo.search_distill).toBeDefined();
+    for (const allowed of ["probe-damage/1", "probe-damage/4", "probe-damage-belief/1"]) expect(readTrainingRunConfig(withFeatures(allowed)).ppo.search_distill).toBeDefined();
     for (const refused of ["probe-damage/2", "probe-damage/3", "probe-outcome/1"]) expect(() => readTrainingRunConfig(withFeatures(refused))).toThrow("its value reads candidate rows");
   });
 

@@ -7,7 +7,7 @@
 //
 // A Pokemon the sheet gives no set has `unsupported` rows (`query_kind`), counted by cause (`FeatureMemo.unpriced`): it is an Illusion twin the
 // sheet does not list, no legal set holds what is known, or its shown status is one its ability blocks (the ability it was built with is then not
-// the one in force). The request is never refused for it and no assumed set takes its place. No run config may name this set yet.
+// the one in force). The request is never refused for it and no assumed set takes its place.
 import type { PublicMon, PublicSheetMon, PublicState } from "@areneon/public-state";
 import { type CandidateFeatures, createFeatureMemo, FEATURE_SET_SHEET, type FeatureConfigs, type FeatureMemo, featureSetHash, featureSetIdentity, inlineProbe, requestRowsG } from "./candidate-features.ts";
 import { assumedFoesG, foesNowG, ownNow } from "./candidate-features-4.ts";

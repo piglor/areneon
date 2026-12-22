@@ -7,7 +7,7 @@
 // changed, a transformed Pokemon as itself. Here a form that exists only in battle is priced as that form, and a Pokemon that is transformed or
 // whose types were changed has `unsupported` rows (`query_kind`), counted by cause in `FeatureMemo.unpriced`. An ability in force that the set does not
 // give is declared beside the set. Every other row is
-// `probe-damage/1`'s, byte for byte. No run config may name this set yet.
+// `probe-damage/1`'s, byte for byte.
 import type { PublicMon, PublicState } from "@areneon/public-state";
 import { type CandidateFeatures, createFeatureMemo, FEATURE_SET_4, type FeatureConfigs, type FeatureMemo, featureSetHash, featureSetIdentity, inlineProbe, requestRowsG } from "./candidate-features.ts";
 import type { Candidate } from "./choices.ts";

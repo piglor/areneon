@@ -202,6 +202,8 @@ class CandidateFeatures(BaseModel):
         "probe-damage/1",
         "probe-damage/2",
         "probe-damage/3",
+        "probe-damage/4",
+        "probe-damage-sheet/1",
         "probe-damage-belief/1",
         "probe-outcome/1",
     ]
