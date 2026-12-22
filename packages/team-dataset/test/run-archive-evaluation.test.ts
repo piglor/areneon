@@ -4,7 +4,7 @@ import { InMemoryObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { jcs, type Json } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type ArchivedRun, evaluationKey, openRun, RunArchiveError, runArchiveLayout } from "../src/run-archive.ts";
-import { evaluationIsHere, evaluationRoots, pushEvaluation, storedEvaluations } from "../src/run-archive-evaluation.ts";
+import { evaluationIsHere, evaluationRoots, pushEvaluation, storedEvaluations, unknownBeside } from "../src/run-archive-evaluation.ts";
 import { pullRun } from "../src/run-archive-pull.ts";
 import { lockFile, pushCommitted } from "../src/run-archive-push.ts";
 import { WatchLog } from "../src/run-archive-watch.ts";
@@ -31,7 +31,7 @@ const code = async (action: () => Promise<unknown>): Promise<string> => {
   }
   return "none";
 };
-const push = (name = "progress"): Promise<number> => pushEvaluation(store, run, name, 50);
+const push = (name = "progress"): Promise<number> => pushEvaluation(store, run, name, [], 50);
 const altered = async (change: Record<string, Uint8Array | null>): Promise<InMemoryObjectStore> => {
   const copy = new InMemoryObjectStore(runArchiveLayout(RUN_KEY));
   for (const key of store.keys()) if (change[key] === undefined) copy.seed(key, (await store.get(key)) as Uint8Array);
@@ -98,7 +98,7 @@ describe("storing the evaluations of a run", () => {
     await push();
     const looks = `${dir}.progress.looks.jsonl`;
     const log = readFileSync(looks);
-    writeFileSync(looks, "{}\n"); // the log was written again
+    writeFileSync(looks, log.toString().replace('"games":2', '"games":3')); // the log was written again
     expect(await code(push)).toBe("evaluation_changed");
     writeFileSync(looks, log);
     removeDir(`${dir}.progress/g000040`);
@@ -106,9 +106,62 @@ describe("storing the evaluations of a run", () => {
     expect(await code(push)).toBe("evaluation_changed"); // what was stored is gone here
   });
 
+  it.each([
+    ["a record of the private class", { record: { data_class: "private" } }],
+    ["a game of the private class", { game: { data_class: "private" } }],
+    ["another team dataset than the run's", { teams: { dataset_hash: "7".repeat(64) } }],
+    ["evaluation teams nobody has named", { teams: { evaluation_dataset_hash: "8".repeat(64) } }],
+    ["a look of a private test", { look: { command: "private-test" } }],
+    ["a look of a command that is not known", { look: { command: "other" } }],
+    ["a look with a field that is not known", { look: { teams: "x" } }],
+    ["a look at another run", { look: { run_id: "another-run" } }],
+    ["another run's record", { record: { run_id: "another-run" } }],
+    ["another run's config", { record: { run_config_hash: "a".repeat(64) } }],
+    ["another run's game", { game: { run_id: "another-run" } }],
+    ["another generation's record", { record: { generation: 39 } }],
+    ["a record that is none", { record: { schema_version: 9 } }],
+  ])("takes %s for private: nothing is stored", async (_, change) => {
+    evaluate(dir, "progress", 40, change);
+    expect(await code(push)).toBe("evaluation_private");
+    expect(store.writes).toEqual([]);
+    removeDir(`${dir}.progress`);
+    rmSync(`${dir}.progress.looks.jsonl`);
+    evaluate(dir, "progress", 40); // the control
+    expect(await push()).toBe(0);
+  });
+
+  it("takes a file that is no part of a public evaluation for private, also when its manifest lists it", async () => {
+    evaluate(dir, "progress", 40);
+    const manifest = `${dir}.progress/g000040/manifest.json`;
+    const whole = readFileSync(manifest, "utf8");
+    for (const path of ["private-test-1.json", "games/x/y.json", "teams.txt"]) {
+      const hash = put(`${dir}.progress/g000040`, path, "{}");
+      const value = JSON.parse(whole) as { files: object };
+      writeFileSync(manifest, JSON.stringify({ ...value, files: { ...value.files, [path]: hash } }));
+      expect(await code(push), path).toBe("evaluation_private");
+      rmSync(`${dir}.progress/g000040/${path}`);
+    }
+    writeFileSync(manifest, JSON.stringify({ ...(JSON.parse(whole) as object), files: {} })); // a generation without its record
+    for (const path of ["progress.json", "games"]) removeDir(`${dir}.progress/g000040/${path}`);
+    expect(await code(push)).toBe("evaluation_private");
+    expect(store.writes).toEqual([]);
+  });
+
+  it("accepts evaluation teams that were verified as synthetic", async () => {
+    evaluate(dir, "progress", 40, { teams: { evaluation_dataset_hash: "8".repeat(64) } });
+    expect(await code(() => pushEvaluation(store, run, "progress", ["9".repeat(64)], 50))).toBe("evaluation_private");
+    expect(await pushEvaluation(store, run, "progress", ["8".repeat(64)], 50)).toBe(0);
+  });
+
+  it("names the directories beside the run that nobody stores", () => {
+    for (const name of ["run.progress", "run.push", "run.pull", "run.watch", "run.plateau", "run.matches", "run.progress-B", "run2.x"]) put(root, `${name}/x`, "");
+    expect(unknownBeside(dir)).toEqual(["run.matches", "run.progress-B"]);
+  });
+
   it("stores nothing that names a home directory", async () => {
     evaluate(dir, "progress", 40);
-    writeFileSync(`${dir}.progress.looks.jsonl`, '{"run":"\\u002fhome/ada"}\n');
+    const looks = `${dir}.progress.looks.jsonl`;
+    writeFileSync(looks, readFileSync(looks, "utf8").replace("2026-01-01T00:00:00Z", "\\u002fhome/ada"));
     expect(await code(push)).toBe("record_personal");
     expect(store.writes).toEqual([]);
   });
@@ -123,7 +176,7 @@ describe("storing the evaluations of a run", () => {
         throw new ObjectStoreError("exists");
       },
     });
-    expect(await pushEvaluation(lost, run, "progress", 50)).toBe(0);
+    expect(await pushEvaluation(lost, run, "progress", [], 50)).toBe(0);
     const key = evaluationKey(RUN_KEY, "progress", 0);
     const other = await altered({ [key]: null });
     const raced = Object.assign(Object.create(other) as InMemoryObjectStore, {
@@ -131,10 +184,10 @@ describe("storing the evaluations of a run", () => {
       get: (at: string) => (at === key ? Promise.resolve(new Uint8Array([1])) : other.get(at)),
       putIfAbsent: (at: string, body: Uint8Array) => other.putIfAbsent(at, body),
     });
-    expect(await code(() => pushEvaluation(raced, run, "progress", 50))).toBe("evaluation_invalid");
+    expect(await code(() => pushEvaluation(raced, run, "progress", [], 50))).toBe("evaluation_invalid");
     const fresh = await altered({ [key]: null });
     const down = Object.assign(Object.create(fresh) as InMemoryObjectStore, { list: (prefix: string) => fresh.list(prefix), get: (at: string) => fresh.get(at), putIfAbsent: (at: string, body: Uint8Array) => (at === key ? Promise.reject(new ObjectStoreError("denied")) : fresh.putIfAbsent(at, body)) });
-    await expect(pushEvaluation(down, run, "progress", 50)).rejects.toMatchObject({ code: "denied" });
+    await expect(pushEvaluation(down, run, "progress", [], 50)).rejects.toMatchObject({ code: "denied" });
   });
 
   it("refuses stored copies that do not hold together", async () => {
@@ -180,9 +233,9 @@ describe("pulling them back", () => {
       expect(readFileSync(`${out()}.${name}.looks.jsonl`)).toEqual(readFileSync(`${dir}.${name}.looks.jsonl`));
     }
     const there = await openRun(out());
-    expect(await pushEvaluation(store, there, "progress", 50)).toBe(1);
+    expect(await pushEvaluation(store, there, "progress", [], 50)).toBe(1);
     evaluate(out(), "progress", 10);
-    expect(await pushEvaluation(store, there, "progress", 50)).toBe(2);
+    expect(await pushEvaluation(store, there, "progress", [], 50)).toBe(2);
   });
 
   it("refuses when results are in the way, or are another run's", async () => {

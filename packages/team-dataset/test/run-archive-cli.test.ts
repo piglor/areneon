@@ -26,6 +26,7 @@ const cli = (argv: string[], change: Partial<RunArchiveDeps> = {}): Promise<numb
     provenance: () => undefined,
     sheetConfig: () => "",
     alive: () => false,
+    syntheticDataset: () => { throw new Error("not asked"); },
     sleep: () => Promise.reject(new Error("no wait expected")),
     out: (line) => said.push(line),
     err: (line) => said.push(line),
@@ -94,6 +95,19 @@ describe("the results archive command", () => {
     put(`${dir}.progress`, ".g000005.partial/x", "");
     expect(await cli(args("push-evaluations", dir))).toBe(1);
     expect(said.at(-1)).toContain("evaluation_unfinished");
+    removeDir(`${dir}.progress/.g000005.partial`);
+    evaluate(dir, "progress-eval", 0, { teams: { evaluation_dataset_hash: "8".repeat(64) } });
+    expect(await cli(args("push-evaluations", dir))).toBe(1);
+    expect(said.at(-1)).toContain("evaluation_private");
+    const asked: string[] = [];
+    const syntheticDataset = (at: string, format: string): string => (asked.push(at, format), "8".repeat(64));
+    const named = args("push-evaluations", dir, "--evaluation-dataset", join(root, "eval"));
+    expect(await cli(named, { syntheticDataset: () => { throw new Error("team 7 is not synthetic"); } })).toBe(1);
+    expect(said.at(-1)).toContain("evaluation_private");
+    expect(said.join()).not.toContain("team 7");
+    expect(await cli(named, { syntheticDataset })).toBe(0);
+    expect(asked).toEqual([join(root, "eval"), tinyConfig().format_id]);
+    expect(await cli(args("push", dir, "--evaluation-dataset", "x"))).toBe(2);
     expect(await cli(args("push-evaluations", dir, "--follow", "--until-generation", "1"))).toBe(2);
   });
 
@@ -237,7 +251,9 @@ describe("the results archive command", () => {
       expect(await cli(args("release", dir))).toBe(1);
       expect(said.join("\n")).toContain("so lost with this machine: the evaluation results in progress (run archive refused: an evaluation was begun and did not finish");
       removeDir(`${dir}.progress/.g000005.partial`);
+      put(`${dir}.matches`, "x", "");
       expect(await cli(args("release", dir))).toBe(0);
+      expect(said.join("\n")).toContain("not stored: the directory run.matches beside the run");
       expect(await store.head(evaluationKey(RUN_KEY, "progress", 0))).not.toBeNull();
     });
 

@@ -10,12 +10,21 @@
 // with an `evaluations/<root>-<n>.json` that lists the files, written last. More
 // results make another copy, which must hold all that the one before it held.
 //
-// Results anywhere else are not found here.
+// Results anywhere else are not found here (`unknownBeside` names what is).
+//
+// Real teams never leave the machine they are on: before anything is stored,
+// every record, game and look must say that it is of this run and synthetic, and
+// the teams' dataset must be the run config's own or one that was verified as
+// synthetic just before. Whatever cannot be read or is not known is private.
+//
+// The list has no versioned contract, because only this module reads it. It
+// needs one (a schema in `packages/schema`, with samples) as soon as anything
+// else does.
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
-import { isSafeRelativePath, jcs, type Json, type RunArchiveIndex } from "@areneon/showdown-bridge";
+import { ARCHIVED_RUN_CONFIG, isSafeRelativePath, jcs, type Json, readProgressEvaluationRecord, readProgressEvaluationRecordV2, readProgressGameRecord, readTrainingRunConfig, type RunArchiveIndex } from "@areneon/showdown-bridge";
 import { type ArchivedRun, EVALUATION_ROOT, evaluationKey, evaluationsPrefix, parse, partKey, RunArchiveError, SEGMENT_BYTES, sha256Of, walk } from "./run-archive.ts";
 import { checkSources, packFiles, type Source } from "./run-archive-pack.ts";
 import { lockFile, putPart } from "./run-archive-push.ts";
@@ -65,6 +74,55 @@ function rootFiles(runDir: string, root: string): Source[] {
   const looks = evaluationPath(runDir, root + LOOKS);
   if (existsSync(looks)) sources.push({ path: root + LOOKS, bytes: readFileSync(looks) });
   return sources.map((source) => ({ ...source, bytes: source.bytes ?? readFileSync(evaluationPath(runDir, source.path)) })).sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+/** The other directories beside a run that begin with its name: nobody stores them. */
+export function unknownBeside(runDir: string): string[] {
+  const start = `${basename(runDir)}.`;
+  const names = readdirSync(dirname(runDir), { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name.startsWith(start));
+  return names.map((entry) => entry.name).filter((name) => !/^(?:push|pull|watch)$/.test(name.slice(start.length)) && !EVALUATION_ROOT.test(name.slice(start.length))).sort();
+}
+
+/** The commands whose looks belong in the log of a public evaluation: not `private-test`, and none that is not known. */
+const PUBLIC_LOOKS = new Set(["progress", "report", "replay"]);
+const LOOK_KEYS = "at,command,games,generations,matches,prev,run_id,schema_version,seq";
+
+/** Refuse a root unless all of it is of this run and of teams that are known to be synthetic. */
+function checkSynthetic(run: ArchivedRun, root: string, sources: readonly Source[], verified: readonly string[]): void {
+  const config = readTrainingRunConfig(parse(join(run.dir, ARCHIVED_RUN_CONFIG)));
+  const own = config.team_dataset?.dataset_hash;
+  const isSynthetic = ({ path, bytes }: Source): boolean => {
+    const text = Buffer.from(bytes as Uint8Array).toString("utf8");
+    if (path === root + LOOKS) {
+      const looks = text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as { command: string; run_id: string; schema_version: number });
+      return looks.every((look) => hasKeys(look, LOOK_KEYS) && look.schema_version === 1 && PUBLIC_LOOKS.has(look.command) && look.run_id === run.runKey);
+    }
+    const [name = "", ...rest] = path.slice(root.length + 1).split("/");
+    const generation = Number(name.slice(1));
+    const value = JSON.parse(text) as { schema_version: number };
+    if (rest.join("/") === "manifest.json") {
+      const manifest = value as unknown as { run_id: string; generation: number; files: object };
+      return hasKeys(manifest, "files,generation,run_id,schema_version") && manifest.run_id === run.runKey && manifest.generation === generation;
+    }
+    if (rest.join("/") === "progress.json") {
+      const record = value.schema_version === 2 ? readProgressEvaluationRecordV2(value) : readProgressEvaluationRecord(value);
+      const other = (record.teams as { evaluation_dataset_hash?: string }).evaluation_dataset_hash;
+      const known = record.teams.dataset_hash === own && (other === undefined || other === own || verified.includes(other));
+      return known && (record.data_class as string) === "synthetic" && record.run_id === run.runKey && record.run_config_hash === run.configHash && record.generation === generation;
+    }
+    const game = readProgressGameRecord(value);
+    return rest.length === 2 && rest[0] === "games" && (game.data_class as string) === "synthetic" && game.run_id === run.runKey && game.generation === generation;
+  };
+  const recorded = new Set(sources.filter(({ path }) => path.endsWith("/progress.json")).map(({ path }) => dirname(path)));
+  for (const source of sources) {
+    let sound: boolean;
+    try {
+      sound = isSynthetic(source);
+    } catch {
+      sound = false; // the reader's own words could quote a team
+    }
+    if (!sound || (source.path !== root + LOOKS && !recorded.has(source.path.split("/").slice(0, 2).join("/")))) throw new RunArchiveError("evaluation_private");
+  }
 }
 
 function readIndex(bytes: Uint8Array | null, runKey: string, root: string, sequence: number, previous: string | null): EvaluationIndex {
@@ -118,8 +176,11 @@ export function evaluationIsHere(runDir: string, index: EvaluationIndex): boolea
   });
 }
 
-/** Store one root unless its newest copy says it all already; returns the number of the copy that does. */
-export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root: string, segmentBytes = SEGMENT_BYTES): Promise<number> {
+/**
+ * Store one root unless its newest copy says it all already; returns the number of the copy that does. `verified`: the hashes
+ * of team datasets that were read and found synthetic just before, beside the run config's own.
+ */
+export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root: string, verified: readonly string[] = [], segmentBytes = SEGMENT_BYTES): Promise<number> {
   const unlock = lockFile(join(evaluationPath(run.dir, root), ".lock"));
   if (unlock === null) throw new RunArchiveError("evaluation_running");
   try {
@@ -129,6 +190,7 @@ export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root:
     } catch (error) {
       throw error instanceof RunArchiveError ? error : new RunArchiveError("evaluation_changed");
     }
+    checkSynthetic(run, root, sources, verified);
     const last = (await storedEvaluations(store, run.runKey)).find((index) => index.root === root) ?? null;
     if (last !== null && (last.run_config_hash !== run.configHash || !evaluationIsHere(run.dir, last))) throw new RunArchiveError("evaluation_changed");
     const { files } = await packFiles(run.dir, sources, undefined, segmentBytes);

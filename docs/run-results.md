@@ -90,6 +90,13 @@ them back. **Results in any other directory are not found**, so give `--progress
 only what is new. It is refused while an evaluation is running, when one was begun and did not finish, or when results
 that were stored before are gone or changed. A pull brings all of them back beside the run.
 
+**Real teams are never stored.** Every record, game and look must be of this run and synthetic, and the team dataset must be
+the run's own. For an evaluation with `--eval-dataset-dir`, name that dataset as well: `--evaluation-dataset <dir>`, here
+and for `release`. It is read and must be synthetic. Anything else, or anything that cannot be read, is refused as
+`evaluation_private` and nothing of it is stored.
+
+The game records show both sides' hidden information. They are for the owner's eyes only.
+
 ## Giving up the machine
 
 When the run has ended, in this order:
@@ -103,7 +110,7 @@ When the run has ended, in this order:
    It pushes what is left and then reads it back: the stop, every committed generation, the results of the
    evaluations and the newest record of the hours used. If anything is missing it says what would be lost and ends with exit code 1. Then keep the machine, look
    at why the push fails (an expired credential, for example), and ask again. `--anyway` gives the machine up with the
-   losses it lists. The generation that was still being played is always lost.
+   losses it lists. It also names every other directory `<run-dir>.*` beside the run: `not stored: ...`. The generation that was still being played is always lost.
 2. At home, pull the run and look at it.
 3. Destroy the machine and its disks at the provider, and look that no snapshot is left. **Nothing technical stops you
    from doing this earlier**: the provider knows nothing of step 1.

@@ -11,7 +11,10 @@ import { runArchiveLayout, sha256Of } from "../src/run-archive.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 export const RUN_KEY = "tiny-run";
-export const tinyConfig = (): Record<string, unknown> => JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const sample = (path: string): Record<string, unknown> => JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1", path), "utf8")) as Record<string, unknown>;
+/** The smallest sample config, with the team dataset of another one. */
+export const tinyConfig = (): Record<string, unknown> => sample("training-run-config/valid/team-dataset.json");
+export const DATASET_HASH = (tinyConfig().team_dataset as { dataset_hash: string }).dataset_hash;
 export const CONFIG_HASH = await runConfigHash(readTrainingRunConfig(tinyConfig()));
 
 export const scratchDir = (): string => mkdtempSync(join(tmpdir(), "run-archive-"));
@@ -71,10 +74,17 @@ export const watchState = (change: object = {}): string =>
 export const stopRecord = (change: object = {}): string => JSON.stringify({ cause: "collapse", committed_generations: 1, format: "run-stop/1", generation: 1, limits_hash: "b".repeat(64), used_seconds: 60, ...change });
 
 /** A committed evaluation of a generation beside a run, as `loop progress` leaves it, and a line more in its log of looks. */
-export function evaluate(runDir: string, root: string, generation: number): void {
+export function evaluate(runDir: string, root: string, generation: number, change: { record?: object; teams?: object; game?: object; look?: object } = {}): void {
   const name = generationName(generation);
-  const files = { "progress.json": put(`${runDir}.${root}`, `${name}/progress.json`, `{"generation":${generation}}`), "games/a-0.json": put(`${runDir}.${root}`, `${name}/games/a-0.json`, '{"log":"x"}') };
-  put(`${runDir}.${root}`, `${name}/manifest.json`, JSON.stringify({ files, generation }));
+  const record = sample("progress-evaluation-record-2/valid/baseline-match.json");
+  const common = { run_id: RUN_KEY, generation };
+  const file = (path: string, value: object): string => put(`${runDir}.${root}`, `${name}/${path}`, JSON.stringify(value));
+  const files = {
+    "progress.json": file("progress.json", { ...record, ...common, run_config_hash: CONFIG_HASH, teams: { ...(record.teams as object), dataset_hash: DATASET_HASH, ...change.teams }, ...change.record }),
+    "games/a-0.json": file("games/a-0.json", { ...sample("progress-game-record/valid/played.json"), ...common, ...change.game }),
+  };
+  file("manifest.json", { schema_version: 1, run_id: RUN_KEY, generation, files });
   put(`${runDir}.${root}`, ".lock", "");
-  appendFileSync(`${runDir}.${root}.looks.jsonl`, `{"generations":[${generation}]}\n`);
+  const look = { schema_version: 1, seq: 0, prev: "0".repeat(64), at: "2026-01-01T00:00:00Z", command: "progress", run_id: RUN_KEY, generations: [generation], matches: [], games: 2 };
+  appendFileSync(`${runDir}.${root}.looks.jsonl`, `${JSON.stringify({ ...look, ...change.look })}\n`);
 }

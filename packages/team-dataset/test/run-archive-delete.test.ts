@@ -37,7 +37,7 @@ beforeEach(async () => {
     await pushCommitted(store, run, { segmentBytes: 1000, watch: 0 });
   }
   evaluate(dir, "progress", 1);
-  await pushEvaluation(store, run, "progress", 1000);
+  await pushEvaluation(store, run, "progress", [], 1000);
   await pull();
 });
 afterEach(() => removeDir(root));

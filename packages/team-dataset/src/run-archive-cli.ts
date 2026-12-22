@@ -4,8 +4,9 @@
 //   run-archive.ts push --run-dir DIR --bucket NAME [--follow --until-generation N]
 //       the machine: put every committed generation that is not in the bucket yet; with --follow, keep going as the
 //       run commits more, until generation N is there or the watchdog has stopped the run
-//   run-archive.ts push-evaluations --run-dir DIR --bucket NAME
-//       the machine: put the finished evaluations beside the run in the bucket (release does it too)
+//   run-archive.ts push-evaluations --run-dir DIR --bucket NAME [--evaluation-dataset DIR]...
+//       the machine: put the finished evaluations beside the run in the bucket (release does it too, with the
+//       same option); a team dataset other than the run's own must be given, and is read to see that it is synthetic
 //   run-archive.ts check --run-dir DIR --bucket NAME
 //       the machine: the credential can list this run's results and may not delete
 //   run-archive.ts release --run-dir DIR --bucket NAME [--anyway]
@@ -29,7 +30,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, type TrainingRunConfig } from "@areneon/showdown-bridge";
-import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
+import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, parse, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
 import { evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
 import { pullRun } from "./run-archive-pull.ts";
 import { lockPush, pushCommitted, writePushHeartbeat } from "./run-archive-push.ts";
@@ -44,6 +45,8 @@ export interface RunArchiveDeps {
   readonly deleteIsDenied: (settings: R2Settings, key: string) => Promise<boolean>;
   /** The loop's `provenance` export of a run directory, by this Python; it throws when the run does not verify. */
   readonly provenance: (python: string, runDir: string, outDir: string) => void;
+  /** Read a team dataset for a format and give its hash; it throws unless every team of it is proven synthetic. */
+  readonly syntheticDataset: (dir: string, formatId: string) => string;
   /** Whether a process of this number lives on this machine. */
   readonly alive: (pid: number) => boolean;
   readonly sheetConfig: (config: TrainingRunConfig) => string;
@@ -64,6 +67,7 @@ const OPTIONS = {
   follow: { type: "boolean" },
   "until-generation": { type: "string" },
   anyway: { type: "boolean" },
+  "evaluation-dataset": { type: "string", multiple: true },
 } as const;
 const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" }, "read-only": { type: "boolean" }, slim: { type: "boolean" }, "to-generation": { type: "string" } } as const;
 
@@ -82,14 +86,14 @@ function pullOptions(argv: readonly string[]): { runKey: string; out: string; py
   return { runKey, out, python, readOnly: readOnly === true, slim: slim === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
 }
 
-function options(argv: readonly string[], releasing: boolean): { dir: string; bucket: string; until: number | null; anyway: boolean } {
+function options(argv: readonly string[], releasing: boolean): { dir: string; bucket: string; until: number | null; anyway: boolean; datasets: string[] } {
   const values = parsed(() => parseArgs({ args: [...argv], options: OPTIONS, strict: true, allowPositionals: false }).values);
-  const { "run-dir": dir, bucket, follow, "until-generation": until, anyway } = values;
+  const { "run-dir": dir, bucket, follow, "until-generation": until, anyway, "evaluation-dataset": datasets } = values;
   if (releasing ? follow === true || until !== undefined : anyway === true) throw new UsageError("--anyway is for release, --follow and --until-generation are for push");
   if (dir === undefined || bucket === undefined) throw new UsageError("--run-dir and --bucket are required");
   if ((follow === true) !== (until !== undefined)) throw new UsageError("--follow and --until-generation go together");
   if (until !== undefined && !GENERATION.test(until)) throw new UsageError("--until-generation is a generation number");
-  return { dir: resolve(dir), bucket, until: until === undefined ? null : Number(until), anyway: anyway === true };
+  return { dir: resolve(dir), bucket, until: until === undefined ? null : Number(until), anyway: anyway === true, datasets: datasets ?? [] };
 }
 
 const report = (error: unknown, deps: RunArchiveDeps): void => {
@@ -136,11 +140,22 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
   }
 }
 
+/** The hashes of the datasets an evaluation was told to use; one that does not verify is taken for private teams. */
+function verifiedDatasets(dir: string, datasets: readonly string[], deps: RunArchiveDeps): string[] {
+  if (datasets.length === 0) return [];
+  const { format_id: format } = parse(join(dir, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig;
+  try {
+    return datasets.map((dataset) => deps.syntheticDataset(resolve(dataset), format));
+  } catch {
+    throw new RunArchiveError("evaluation_private");
+  }
+}
+
 /**
  * Whether the machine may be given up; with `anyway`, what goes with it. An expired credential is a likely reason to ask, so
  * a store failure is no refusal: it is tried once more, and then nothing is stored with a credential that was not checked.
  */
-async function release(store: ObjectStore, run: ArchivedRun, anyway: boolean, check: () => Promise<number>, deps: RunArchiveDeps): Promise<number> {
+async function release(store: ObjectStore, run: ArchivedRun, anyway: boolean, verified: readonly string[], check: () => Promise<number>, deps: RunArchiveDeps): Promise<number> {
   const say = (line: string): void => deps.err(`run-archive: ${line}`);
   const failed = async (): Promise<ObjectStoreError | null> => {
     try {
@@ -159,7 +174,7 @@ async function release(store: ObjectStore, run: ArchivedRun, anyway: boolean, ch
       await deps.sleep(POLL_MS);
       unusable = await failed();
     }
-    const losses = await releaseLosses({ store, run, unusable, alive: deps.alive, say });
+    const losses = await releaseLosses({ store, run, unusable, verified, alive: deps.alive, say });
     for (const loss of losses) say(`not known to be in the bucket, so lost with this machine: ${loss}`);
     if (losses.length > 0 && !anyway) {
       say("release_refused: keep the machine, start the push again and ask once more; --anyway gives it up with these losses");
@@ -189,7 +204,8 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       deps.out(JSON.stringify({ run_key: runKey, generations: receipt.index_hashes.length, objects: receipt.objects.length, slim: receipt.slim }));
       return 0;
     }
-    const { dir, until, anyway } = options(rest, command === "release");
+    const { dir, until, anyway, datasets } = options(rest, command === "release");
+    if (datasets.length > 0 && command !== "release" && command !== "push-evaluations") throw new UsageError("--evaluation-dataset is for release and push-evaluations");
     if (command !== "push" && until !== null) throw new UsageError("--follow is for push");
     const run = await openRun(dir);
     checkFile(join(dir, ARCHIVED_RUN_CONFIG)); // the run key is in every object's name, and goes there first
@@ -200,7 +216,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       if (!(await deps.deleteIsDenied(settings, deleteProbeKey(run.runKey)))) throw new RunArchiveError("delete_allowed");
       return generations;
     };
-    if (command === "release") return await release(store, run, anyway, check, deps);
+    if (command === "release") return await release(store, run, anyway, verifiedDatasets(dir, datasets, deps), check, deps);
     const generations = await check();
     if (command === "check") {
       deps.out(JSON.stringify({ run_key: run.runKey, generations, delete_denied: true }));
@@ -210,7 +226,8 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
     try {
       if (command === "push-evaluations") {
         const stored: Record<string, number> = {};
-        for (const root of evaluationRoots(dir)) stored[root] = await pushEvaluation(store, run, root);
+        const verified = verifiedDatasets(dir, datasets, deps);
+        for (const root of evaluationRoots(dir)) stored[root] = await pushEvaluation(store, run, root, verified);
         deps.out(JSON.stringify({ run_key: run.runKey, evaluations: stored }));
         return 0;
       }

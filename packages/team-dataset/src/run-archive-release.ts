@@ -10,7 +10,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { type ArchivedRun, newestGeneration, RunArchiveError } from "./run-archive.ts";
-import { evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
+import { evaluationRoots, pushEvaluation, unknownBeside } from "./run-archive-evaluation.ts";
 import { pushCommitted, readPushState } from "./run-archive-push.ts";
 import { watchDir, WatchLog } from "./run-archive-watch.ts";
 
@@ -21,6 +21,8 @@ export interface ReleaseInput {
   readonly unusable: ObjectStoreError | null;
   /** Whether a process of this number lives. */
   readonly alive: (pid: number) => boolean;
+  /** The hashes of the evaluation datasets that were verified as synthetic. */
+  readonly verified: readonly string[];
   readonly say: (line: string) => void;
 }
 
@@ -77,11 +79,12 @@ export async function releaseLosses(input: ReleaseInput): Promise<string[]> {
   else if (why !== "") losses.push(`the generations up to ${confirmed}: they were stored, but it cannot be seen that they still are${why}`);
   for (const root of evaluationRoots(run.dir)) {
     try {
-      await pushEvaluation(store, run, root);
+      await pushEvaluation(store, run, root, input.verified);
       say(`the evaluation results in ${root} are in the bucket`);
     } catch (error) {
       losses.push(`the evaluation results in ${root} (${reason(error)})`);
     }
   }
+  for (const name of unknownBeside(run.dir)) say(`not stored: the directory ${name} beside the run; nothing here knows it, and it goes with the machine`);
   return losses;
 }
