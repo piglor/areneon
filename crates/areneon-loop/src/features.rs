@@ -151,6 +151,12 @@ impl FeatureServing {
         (&self.set, self.hashes.get(&self.set).map(String::as_str))
     }
 
+    /// Whether the set reads the state on the field, so its seats count their rows ([`SeatFeatures::state_rows`]).
+    #[must_use]
+    pub const fn counts_state(&self) -> bool {
+        matches!(self.sets, Sets::Four | Sets::Sheet)
+    }
+
     fn cache(&self) -> Result<LegalityCache, FeatureError> {
         let tables = &self.tables.env.tables;
         LegalityCache::in_memory(&tables.format_id, &tables.commit, Limits::default())

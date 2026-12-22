@@ -58,6 +58,7 @@ use sha2::{Digest, Sha256};
 use crate::engine::Request;
 use crate::features::{FeatureError, FeatureServing, SeatFeatures};
 use crate::policy::{NULL_DIGEST, Observer};
+use crate::record::StateRows;
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
 use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
@@ -1412,6 +1413,16 @@ impl SeatRows {
             .rev()
             .find_map(|line| line.strip_prefix("|turn|")?.parse().ok())
             .unwrap_or(0)
+    }
+
+    /// Add the seat's state counts of the rows it was given so far to `total`, for a feature set that counts them.
+    pub fn add_state_rows(&self, encoder: &RowEncoder, total: &mut Option<StateRows>) {
+        if let (Some(serving), Some(seat)) = (&encoder.features, &self.features)
+            && serving.counts_state()
+        {
+            let (rows, unpriced) = seat.state_rows();
+            total.get_or_insert_default().add(rows, unpriced);
+        }
     }
 
     /// The `candidate_features` object of the request the channel ends in, `None` for an encoder without a feature set.

@@ -206,6 +206,10 @@ describe("parseWaveEvent", () => {
     const entry = entries(1)[0] as GamePlan;
     expect(parseWaveEvent({ kind: "record", record: goodRecord(entry), steps: [] }).kind).toBe("record");
     expect(parseWaveEvent({ kind: "forfeit", forfeit: forfeit(entry) }).kind).toBe("forfeit");
+    // The state counts of a game's feature rows, on either line.
+    const lines = (feature_state: unknown) => [{ kind: "record", record: { ...goodRecord(entry), feature_state } }, { kind: "forfeit", forfeit: { ...forfeit(entry), feature_state } }];
+    for (const line of lines({ rows: 3, unpriced: { transformed: 1 } })) expect(parseWaveEvent(line)).toEqual(line);
+    for (const bad of [null, { rows: 3 }, { rows: -1, unpriced: {} }, { rows: 3, unpriced: { transformed: "1" } }, { rows: 3, unpriced: {}, more: 1 }]) for (const line of lines(bad)) expect(() => parseWaveEvent(line)).toThrow(WaveHostError);
   });
 
   it("refuses everything else with a rule", () => {

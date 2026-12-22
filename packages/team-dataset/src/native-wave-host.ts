@@ -86,11 +86,14 @@ const isText = (value: unknown): value is string => typeof value === "string";
 const isSeat = (value: unknown): boolean => value === "p1" || value === "p2";
 const isCount = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
-const recordShapeOk = (r: Record<string, unknown>): boolean =>
-  isCount(r.plan_index) && isCount(r.attempt) && isText(r.ledger_hash) && isText(r.seed) && isObject(r.team_indices) && isCount(r.team_indices.p1) && isCount(r.team_indices.p2) && Array.isArray(r.choices) && Array.isArray(r.decisions) && isObject(r.channels);
-const forfeitShapeOk = (f: Record<string, unknown>): boolean => isCount(f.plan_index) && isSeat(f.loser) && isSeat(f.winner) && isText(f.cause) && isCount(f.request_seq) && isCount(f.turns);
-
 const countMap = (value: unknown): boolean => isObject(value) && Object.values(value).every(isCount);
+/** A game's `feature_state`, when the host sends one. */
+const stateOk = (value: unknown): boolean => value === undefined || (isObject(value) && Object.keys(value).sort().join() === "rows,unpriced" && isCount(value.rows) && countMap(value.unpriced));
+
+const recordShapeOk = (r: Record<string, unknown>): boolean =>
+  stateOk(r.feature_state) && isCount(r.plan_index) && isCount(r.attempt) && isText(r.ledger_hash) && isText(r.seed) && isObject(r.team_indices) && isCount(r.team_indices.p1) && isCount(r.team_indices.p2) && Array.isArray(r.choices) && Array.isArray(r.decisions) && isObject(r.channels);
+const forfeitShapeOk = (f: Record<string, unknown>): boolean => stateOk(f.feature_state) && isCount(f.plan_index) && isSeat(f.loser) && isSeat(f.winner) && isText(f.cause) && isCount(f.request_seq) && isCount(f.turns);
+
 const seatReportOk = (r: unknown): boolean =>
   isObject(r) && isCount(r.plan_index) && isSeat(r.seat) && countMap(r.counts) && countMap(r.shadow) && isObject(r.routing) && isCount(r.routing.native) && isCount(r.routing.unadmitted) && countMap(r.routing.abstained);
 

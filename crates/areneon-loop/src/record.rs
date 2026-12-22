@@ -1,6 +1,8 @@
 //! `NativeGameRecord`: what the native loop spills per finished game (ADR-032 section 6), the shape of
 //! `packages/showdown-bridge/src/native-episode.ts`. No omniscient log and no hidden verdict.
 
+use std::collections::BTreeMap;
+
 use crate::json::Json;
 use crate::sampler::Player;
 
@@ -27,6 +29,41 @@ pub struct DecisionRecord {
     pub sheet_sha256: Option<String>,
 }
 
+/// The damage rows a game's policy seats were given and how many of them have no number, by cause (`StateRowCounts` of the
+/// bridge): what a feature set of the state on the field counts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StateRows {
+    pub rows: usize,
+    pub unpriced: BTreeMap<&'static str, usize>,
+}
+
+impl StateRows {
+    /// Add one seat's counts.
+    pub fn add(&mut self, rows: usize, unpriced: &BTreeMap<&'static str, usize>) {
+        self.rows += rows;
+        for (cause, count) in unpriced {
+            *self.unpriced.entry(cause).or_default() += count;
+        }
+    }
+
+    fn to_json(&self) -> Json {
+        let int = |n: usize| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
+        let causes = self.unpriced.iter();
+        let unpriced = causes.map(|(cause, n)| ((*cause).to_owned(), int(*n)));
+        Json::obj([
+            ("rows", int(self.rows)),
+            ("unpriced", Json::Obj(unpriced.collect())),
+        ])
+    }
+}
+
+/// `pairs` with the state counts under `feature_state` when the game has any, so every other game keeps its bytes.
+fn with_state<const N: usize>(pairs: [(&str, Json); N], state: Option<&StateRows>) -> Json {
+    let state = state.map(|state| ("feature_state", state.to_json()));
+    let all = pairs.into_iter().chain(state);
+    Json::Obj(all.map(|(name, value)| (name.to_owned(), value)).collect())
+}
+
 /// A game a seat forfeited because the feature builder refuses one of its requests, as the policy seat does in the reference
 /// (`NativeForfeit` of the bridge): a scored loss with no record and no Episode.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -37,6 +74,8 @@ pub struct Forfeit {
     /// The code of the builder's refusal.
     pub code: &'static str,
     pub turns: u32,
+    /// As [`NativeGameRecord::feature_state`].
+    pub feature_state: Option<StateRows>,
 }
 
 impl Forfeit {
@@ -47,7 +86,7 @@ impl Forfeit {
             Player::P1 => Player::P2,
             Player::P2 => Player::P1,
         };
-        Json::obj([
+        let pairs = [
             ("plan_index", Json::Int(i64::from(self.plan_index))),
             ("loser", Json::str(self.loser.wire())),
             ("winner", Json::str(winner.wire())),
@@ -58,7 +97,8 @@ impl Forfeit {
                 Json::str(&format!("no candidate features: {}", self.code)),
             ),
             ("turns", Json::Int(i64::from(self.turns))),
-        ])
+        ];
+        with_state(pairs, self.feature_state.as_ref())
     }
 }
 
@@ -77,6 +117,9 @@ pub struct NativeGameRecord {
     pub decisions: Vec<DecisionRecord>,
     pub winner: Option<Player>,
     pub turns: u32,
+    /// The state counts of the policy seats' feature rows, summed; `None` for an encoder without such a feature set, and the
+    /// record then has no such key.
+    pub feature_state: Option<StateRows>,
 }
 
 fn per_player<T>(pair: &[T; 2], f: impl Fn(&T) -> Json) -> Json {
@@ -120,7 +163,7 @@ impl NativeGameRecord {
             }
             Json::Obj(pairs)
         });
-        Json::obj([
+        let pairs = [
             ("plan_index", Json::Int(i64::from(self.plan_index))),
             ("seed", Json::str(&self.seed)),
             ("attempt", Json::Int(i64::from(self.attempt))),
@@ -147,14 +190,16 @@ impl NativeGameRecord {
                 self.winner.map_or(Json::Null, |p| Json::str(p.wire())),
             ),
             ("turns", Json::Int(i64::from(self.turns))),
-        ])
+        ];
+        with_state(pairs, self.feature_state.as_ref())
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{ChoiceRecord, DecisionRecord, Forfeit, Json, NativeGameRecord};
+    use super::{ChoiceRecord, DecisionRecord, Forfeit, Json, NativeGameRecord, StateRows};
     use crate::sampler::Player;
+    use std::collections::BTreeMap;
 
     #[test]
     fn a_record_serialises_to_the_native_game_record_shape() {
@@ -190,6 +235,7 @@ mod tests {
             }],
             winner: Some(Player::P2),
             turns: 7,
+            feature_state: None,
         };
         assert_eq!(
             record.to_json().jcs(),
@@ -226,6 +272,7 @@ mod tests {
             request_seq: 3,
             code: "reader_flagged",
             turns: 4,
+            feature_state: None,
         };
         assert_eq!(
             lost.to_json().jcs(),
@@ -236,5 +283,25 @@ mod tests {
             ..record
         };
         assert!(tie.to_json().jcs().contains(r#""winner":null"#));
+        // the state counts of both seats, only for a game that has them
+        assert!(!tie.to_json().jcs().contains("feature_state"));
+        let mut state = StateRows::default();
+        state.add(3, &BTreeMap::from([("transformed", 1)]));
+        state.add(2, &BTreeMap::from([("transformed", 1), ("types", 1)]));
+        let counted = NativeGameRecord {
+            feature_state: Some(state.clone()),
+            ..tie
+        };
+        let want = r#""feature_state":{"rows":5,"unpriced":{"transformed":2,"types":1}}"#;
+        assert!(counted.to_json().jcs().contains(want));
+        let lost = Forfeit {
+            plan_index: 1,
+            loser: Player::P1,
+            request_seq: 2,
+            code: "assumed_set",
+            turns: 1,
+            feature_state: Some(state),
+        };
+        assert!(lost.to_json().jcs().contains(want));
     }
 }

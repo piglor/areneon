@@ -125,6 +125,17 @@ fn a_worker_plays_with_the_rows_of_its_configuration() {
         let records = play(&inputs, set, 1);
         assert_eq!(records.len(), GAMES as usize);
         let mut moves = 0;
+        for record in &records {
+            let rows = |d: &areneon_loop::record::DecisionRecord| {
+                let rows: Value = serde_json::from_str(&d.rows.as_ref()?.jcs()).ok()?;
+                Some(rows["rows"].as_array()?.len())
+            };
+            let made: usize = record.decisions.iter().filter_map(rows).sum();
+            let state = record.feature_state.as_ref();
+            // the set of the state on the field counts its rows, the other one nothing
+            let counted = (set == "probe-damage/4").then_some(made);
+            assert_eq!(state.map(|s| s.rows), counted, "{set}");
+        }
         for decision in records.iter().flat_map(|r| &r.decisions) {
             let rows = decision.rows.as_ref().expect("every decision has its rows");
             let rows: Value = serde_json::from_str(&rows.jcs()).unwrap();
