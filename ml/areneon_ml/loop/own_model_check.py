@@ -16,7 +16,8 @@ has played the comparison. So one of its own checkpoints has to play it later, b
   recorded (``check_overdue`` in the run's event log). Training goes on.
 
 The numbers are the reviewed rule record's (``native_check_rule``). The state is
-``<run>/native/own-model-check.json``, outside every hash; the event log holds what it led to.
+``<run>/native/own-model-check.json``, outside every hash; the event log holds the hash of
+it after every change, and what it led to.
 """
 
 from __future__ import annotations
@@ -44,6 +45,8 @@ from areneon_ml.loop.native_run import SUMMARY_DIR
 STATE = "own-model-check.json"
 #: The recorded result as the campaign wrote it.
 RESULT = "own-model-check-result.json"
+#: The state while a change of it is being logged.
+_NEXT = ".own-model-check-next.json"
 FORMAT = "own-model-check/1"
 _PPM = 1_000_000
 
@@ -66,10 +69,21 @@ def needs_check(config: RunConfig) -> bool:
 
 
 def _read(run_dir: Path) -> dict[str, Any]:
+    """The state, held to the hash the event log names: it is outside every other hash."""
     path = run_dir / SUMMARY_DIR / STATE
-    if not path.exists():
+    logged = _logged_state(run_dir)
+    if not path.exists() and logged is None:
         return {"format": FORMAT, "declared": [], "result": None}
-    state: Any = layout.read_json(path)
+    try:
+        state: Any = layout.read_json(path)
+        found = sha256_hex(jcs(state))
+    except (OSError, ValueError) as error:
+        raise OwnModelCheckError(f"native/{STATE} is missing or cannot be read") from error
+    if found != logged:
+        raise OwnModelCheckError(
+            f"native/{STATE} is not the state the event log names: it was changed by hand, or a "
+            "change was interrupted (the run's next start settles that one)"
+        )
     if (
         not isinstance(state, dict)
         or set(state) != {"format", "declared", "result"}
@@ -79,10 +93,40 @@ def _read(run_dir: Path) -> dict[str, Any]:
     return state
 
 
-def _write(run_dir: Path, state: dict[str, Any]) -> None:
+def _write(run_dir: Path, state: dict[str, Any], cause: str, now: float) -> None:
+    """Change the state and log its hash (an event of kind ``check``). Needs the run lock.
+
+    The new state is laid beside the old one, logged and then put in place: a crash in between is
+    told from an edited file, and ``settle`` finishes or drops it."""
     directory = run_dir / SUMMARY_DIR
     directory.mkdir(exist_ok=True)
-    layout.write_atomic(directory / STATE, jcs(state) + b"\n")
+    layout.write_atomic(directory / _NEXT, jcs(state) + b"\n")
+    newest = layout.latest_complete(run_dir)
+    committed = 0 if newest is None else newest.generation
+    events = read_run_log(run_dir)
+    body = {"kind": "check", "cause": cause, "state_hash": sha256_hex(jcs(state))}
+    append_aborted(run_dir, [_next_event(events, committed, now, body)])
+    settle(run_dir)
+
+
+def _logged_state(run_dir: Path) -> str | None:
+    """The hash of the state after the last event that changed it."""
+    hashes = [e["state_hash"] for e in read_run_log(run_dir) if e["kind"] == "check"]
+    return hashes[-1] if hashes else None
+
+
+def settle(run_dir: Path) -> None:
+    """Finish a change of the state that a crash interrupted: the one that was logged is put in
+    place, one that was not is dropped. Needs the run lock."""
+    following = run_dir / SUMMARY_DIR / _NEXT
+    if not following.exists():
+        return
+    state = layout.read_json(following)
+    if sha256_hex(jcs(state)) == _logged_state(run_dir):
+        following.replace(following.with_name(STATE))
+        layout.sync_dir(following.parent)
+    else:
+        following.unlink()
 
 
 def recorded_pass(run_dir: Path) -> dict[str, Any] | None:
@@ -128,11 +172,11 @@ def open_causes(events: list[dict[str, Any]]) -> set[str]:
     return since
 
 
-def mode_event(
-    events: list[dict[str, Any]], committed: int, to: str, cause: str, now: float
+def _next_event(
+    events: list[dict[str, Any]], committed: int, now: float, body: dict[str, Any]
 ) -> dict[str, Any]:
-    """The next line of the log: a switch that belongs to what is finished, so the next
-    generation still starts at attempt 1."""
+    """The next line of the log. It belongs to what is finished, so the next generation still
+    starts at attempt 1."""
     last = events[-1] if events else None
     place = (committed, 1)
     if last is not None:
@@ -144,10 +188,16 @@ def mode_event(
         "at": max(int(now), 0 if last is None else last["at"]),
         "generation": place[0],
         "attempt": place[1],
-        "kind": "mode",
-        "cause": cause,
-        "backend_mode": to,
+        **body,
     }
+
+
+def mode_event(
+    events: list[dict[str, Any]], committed: int, to: str, cause: str, now: float
+) -> dict[str, Any]:
+    """A switch of the run's play, as the next line of the log."""
+    body = {"kind": "mode", "cause": cause, "backend_mode": to}
+    return _next_event(events, committed, now, body)
 
 
 def hold_to_check(
@@ -179,6 +229,12 @@ def hold_to_check(
     return cause
 
 
+def _begin(run_dir: Path) -> None:
+    """What a crash left, before anything reads the log or the state. Needs the run lock."""
+    cut_torn_line(run_dir)
+    settle(run_dir)
+
+
 # -- the declaration -----------------------------------------------------------------------------
 
 
@@ -205,13 +261,14 @@ def _last_played(entry: dict[str, Any]) -> int:
     return max(int(entry["last_index"]), int(outcome.get("last_index", 0)))
 
 
-def declare_check(
+def declare_check(  # noqa: PLR0913 (what is declared, each by name)
     run_dir: Path,
     generation: int,
     battles: tuple[int, int],
     *,
     campaign_commit: str,
     team_dataset_hash: str,
+    now: Callable[[], float] = time.time,
 ) -> dict[str, Any]:
     """Write which model plays which battles (first and last, both included), before it plays
     them; what the command prints."""
@@ -226,6 +283,7 @@ def declare_check(
     rule = load_native_check_rule()
     backend = config.raw["generation"]["backends"][0]
     with layout.run_lock(run_dir):
+        _begin(run_dir)
         state = _read(run_dir)
         if state["result"] is not None:
             raise OwnModelCheckError(f"a {state['result']['found']} is recorded already")
@@ -256,22 +314,40 @@ def declare_check(
             "outcome": None,
         }
         state["declared"].append(entry)
-        _write(run_dir, state)
+        _write(run_dir, state, "declared", now())
         return entry
 
 
-def drop_check(run_dir: Path, first: int, why: str, journal: int) -> dict[str, Any]:
-    """Say why a declared range has no result; what the command prints."""
+def drop_check(  # noqa: PLR0913 (what the journal note is asked for, each by name)
+    run_dir: Path,
+    first: int,
+    why: str,
+    journal: int,
+    last_played: int | None = None,
+    *,
+    now: Callable[[], float] = time.time,
+) -> dict[str, Any]:
+    """Say why a declared range has no result and how far it was played (added battles too);
+    what the command prints. Nobody can check either: the journal note is the operator's word."""
     _run_config(run_dir)
+    if (last_played is None) != (why == "never-started"):
+        raise OwnModelCheckError(
+            "--last-index says how far the range was played: needed unless it never started"
+        )
+    allowed = load_native_check_rule()["battle_ranges"]["check_2"]["last"]
     with layout.run_lock(run_dir):
+        _begin(run_dir)
         state = _read(run_dir)
         entry = next((e for e in state["declared"] if e["first_index"] == first), None)
         if entry is None:
             raise OwnModelCheckError(f"no declared range starts at battle {first}")
         if entry["outcome"] is not None:
             raise OwnModelCheckError(f"the range from battle {first} is accounted for already")
-        entry["outcome"] = {"found": "dropped", "why": why, "journal": journal}
-        _write(run_dir, state)
+        if last_played is not None and not first <= last_played <= allowed:
+            raise OwnModelCheckError(f"--last-index lies in {first} to {allowed}")
+        played = {} if last_played is None else {"last_index": last_played}
+        entry["outcome"] = {"found": "dropped", "why": why, "journal": journal, **played}
+        _write(run_dir, state, "dropped", now())
         return dict(entry)
 
 
@@ -401,7 +477,7 @@ def record_check(
     result = read_native_check_result_text(path.read_text(encoding="utf-8"))
     result_hash = sha256_hex(jcs(result))
     with layout.run_lock(run_dir):
-        cut_torn_line(run_dir)
+        _begin(run_dir)
         state = _read(run_dir)
         wrong = _mismatches(run_dir, config, result)
         if wrong:
@@ -415,7 +491,7 @@ def record_check(
             # Not a result, but what became of the range: it ran, and it found no difference.
             if entry["outcome"] is None or entry["outcome"]["found"] in {"dropped", "short"}:
                 entry["outcome"] = {"found": "short", **outcome}
-                _write(run_dir, state)
+                _write(run_dir, state, "recorded", now())
             raise OwnModelCheckError(f"no pass: {'; '.join(missed)}")
         before = state["result"]
         if before is not None and before["result_hash"] != result_hash:
@@ -436,7 +512,7 @@ def record_check(
         directory.mkdir(exist_ok=True)
         layout.write_atomic(directory / RESULT, native_check_result_text(result).encode("utf-8"))
         # The state first: after a crash in between, this command or the driver logs the event.
-        _write(run_dir, state)
+        _write(run_dir, state, "recorded", now())
         newest = layout.latest_complete(run_dir)
         assert newest is not None  # the model's generation is committed
         hold_to_check(run_dir, config, newest.generation, now=now)

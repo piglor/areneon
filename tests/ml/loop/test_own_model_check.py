@@ -325,20 +325,45 @@ def test_a_later_difference_beats_a_recorded_pass(tmp_path: Path) -> None:
     assert play(run, 2) == ["showdown"]
 
 
-def test_a_crash_between_the_result_and_its_event_is_completed_by_the_driver(
+def crash_at(monkeypatch: pytest.MonkeyPatch, name: str, call: int) -> list[int]:
+    """The ``call``-th use of a function of the module ends the process, as far as it goes."""
+    real, calls = getattr(own_model_check, name), []
+
+    def crash(*given: Any) -> Any:
+        calls.append(1)
+        return real(*given) if len(calls) != call else 1 // 0
+
+    monkeypatch.setattr(own_model_check, name, crash)
+    return calls
+
+
+def test_a_crash_before_the_result_is_logged_leaves_it_unrecorded(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     run = declared(tmp_path)
     with monkeypatch.context() as patch:
-        patch.setattr(own_model_check, "append_aborted", lambda *_: 1 / 0)
+        crash_at(patch, "append_aborted", 1)
+        with pytest.raises(ZeroDivisionError):
+            record_check(run, result(run, differs))
+    assert play(run, 2) == ["native"]
+    assert outcomes(run) == [None]
+    record_check(run, result(run, differs))
+    assert play(run, 3) == ["showdown"]
+
+
+@pytest.mark.parametrize(("name", "call"), [("settle", 2), ("append_aborted", 2)])
+def test_a_crash_after_the_result_is_logged_is_completed_by_the_driver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, call: int
+) -> None:
+    run = declared(tmp_path)
+    with monkeypatch.context() as patch:
+        crash_at(patch, name, call)
         with pytest.raises(ZeroDivisionError):
             record_check(run, result(run, differs))
     assert causes(run) == []
     assert play(run, 2) == ["showdown"]
     assert causes(run) == ["check_difference"]
-
-
-# -- what counts as no result --------------------------------------------------------------------
+    assert outcomes(run) == ["difference"]
 
 
 @pytest.mark.parametrize(
@@ -499,11 +524,33 @@ def test_runs_that_need_no_check_are_left_alone(
         declare(tmp_path / "absent", 1, 100, 119)
 
 
-def test_an_unreadable_state_stops_the_run_and_is_never_read_as_no_result(tmp_path: Path) -> None:
+@pytest.mark.parametrize("change", ["edited", "removed", "put there", "no json", "other shape"])
+def test_a_state_the_log_does_not_name_stops_the_run_and_is_never_read_as_no_result(
+    tmp_path: Path, change: str
+) -> None:
     run = declared(tmp_path)
-    (run / "native" / own_model_check.STATE).write_text('{"format":"other"}\n')
-    with pytest.raises(LoopError, match="own-model-check/1 record"):
+    path = run / "native" / own_model_check.STATE
+    message = "is not the state the event log names"
+    if change == "edited":
+        path.write_text(path.read_text().replace('"last_index":119', '"last_index":118'))
+    elif change == "removed":
+        path.unlink()
+        message = "is missing or cannot be read"
+    elif change == "put there":
+        run = tmp_path / "other"
+        play(run, 1)
+        (run / "native" / own_model_check.STATE).write_bytes(path.read_bytes())
+    elif change == "no json":
+        path.write_text("{")
+        message = "is missing or cannot be read"
+    else:
+        with layout.run_lock(run):
+            own_model_check._write(run, {"format": "other"}, "recorded", 1.0)
+        message = "own-model-check/1 record"
+    with pytest.raises(LoopError, match=message):
         play(run, 2)
+    with pytest.raises(OwnModelCheckError, match=message):
+        declare(run, 1, 140, 159)
 
 
 def outcomes(run: Path) -> list[Any]:
@@ -521,11 +568,18 @@ def test_every_declared_range_is_accounted_for(tmp_path: Path) -> None:
     declare(run, 1, 120, 139)
     for first, message in ((130, "no declared range starts"), (100, "accounted for already")):
         with pytest.raises(OwnModelCheckError, match=message):
-            drop_check(run, first, "crashed", 25300)
-    entry = drop_check(run, 120, "crashed", 25300)
-    assert entry["outcome"] == {"found": "dropped", "why": "crashed", "journal": 25300}
-    declare(run, 1, 140, 159)
-    assert unaccounted(run) == ["140 to 159"]
+            drop_check(run, first, "crashed", 25300, first)
+    for last, message in ((None, "how far"), (119, "lies in 120 to 199"), (200, "lies in 120")):
+        with pytest.raises(OwnModelCheckError, match=message):
+            drop_check(run, 120, "crashed", 25300, last)
+    with pytest.raises(OwnModelCheckError, match="unless it never started"):
+        drop_check(run, 120, "never-started", 25300, 125)
+    dropped = {"found": "dropped", "why": "crashed", "journal": 25300, "last_index": 145}
+    assert drop_check(run, 120, "crashed", 25300, 145)["outcome"] == dropped
+    with pytest.raises(OwnModelCheckError, match="battles up to 145 were declared before"):
+        declare(run, 1, 140, 159)
+    declare(run, 1, 146, 159)
+    assert unaccounted(run) == ["146 to 159"]
     # The first campaign was finished after all.
     record_check(run, result(run))
     assert outcomes(run) == ["pass", "dropped", None]
@@ -533,7 +587,7 @@ def test_every_declared_range_is_accounted_for(tmp_path: Path) -> None:
 
 def test_a_dropped_range_can_still_find_a_difference_but_never_pass(tmp_path: Path) -> None:
     run = declared(tmp_path)
-    drop_check(run, 100, "stopped", 25300)
+    drop_check(run, 100, "stopped", 25300, 110)
     with pytest.raises(OwnModelCheckError, match="this range was dropped"):
         record_check(run, result(run))
     record_check(run, result(run, differs))
@@ -578,10 +632,11 @@ def test_the_events_continue_whatever_the_log_holds(tmp_path: Path) -> None:
     run = declared(tmp_path)
     with layout.run_lock(run):
         events = read_run_log(run)
-        halt = mode_event(events, 1, "showdown", "canary_failure", 9_000.0)
+        later = events[-1]["at"] + 100
+        halt = mode_event(events, 1, "showdown", "canary_failure", later)
         append_aborted(run, [halt])
     record_check(run, result(run, differs), now=lambda: 1.0)  # the clock went back
-    assert [event["at"] for event in read_run_log(run)][-2:] == [9_000, 9_000]
+    assert [event["at"] for event in read_run_log(run)][-3:] == [later] * 3
 
 
 def test_the_commands_print_what_they_recorded(

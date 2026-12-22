@@ -159,8 +159,10 @@ def test_a_showdown_run_exports_what_it_always_did(
     assert main(["provenance", "--run-dir", str(run), "--out", str(tmp_path / "now")]) == 0
     assert files(tmp_path / "now") == files(tmp_path / "before")
     assert ADOPTION_NAME not in files(tmp_path / "now")
-    for source in (exported(tmp_path / "now"), ["--run-dir", str(run)]):
-        assert "adoption" not in json.dumps(classified(capsys, run, *source))
+    assert "adoption" not in json.dumps(classified(capsys, run, "--run-dir", str(run)))
+    # An export without an answer cannot be told from an old native one: it proves nothing.
+    found = classified(capsys, run, *exported(tmp_path / "now"))
+    assert (found["adoption"], found["adoption_evidence"]) == (None, False)
     with pytest.raises(LoopError, match="for a run with natively played games"):
         export_run(run, tmp_path / "x", not_for_adoption=True)
 
@@ -253,3 +255,42 @@ def test_an_export_from_before_the_answer_is_no_evidence(
     (out / BINDING_NAME).write_bytes(binding_bytes(records, (out / "sources.json").read_bytes()))
     found = classified(capsys, run, *exported(out))
     assert (found["adoption"], found["adoption_evidence"]) == (None, False)
+
+
+def test_a_difference_is_not_forgotten_with_its_state_file(tmp_path: Path) -> None:
+    run = declared(tmp_path, 2)
+    record_check(run, result(run, differs))
+    (run / "native" / own_model_check.STATE).unlink()
+    reasons = adoption_answer(run)["reasons"]
+    assert any(reason.endswith("found a difference: in the event log") for reason in reasons)
+    assert any("cannot be trusted" in reason for reason in reasons)
+
+
+def test_an_edited_declaration_is_seen(tmp_path: Path) -> None:
+    run = declared(tmp_path, 2)
+    record_check(run, result(run))
+    adoptable(run)
+    path = run / "native" / own_model_check.STATE
+    path.write_text(path.read_text().replace("119", "118"))
+    with pytest.raises(LoopError, match=r"cannot be trusted: .* the state the event log names"):
+        adoptable(run)
+
+
+@pytest.mark.parametrize("name", ["backend-events.jsonl", "native/own-model-check.json"])
+def test_the_checkpoint_commands_refuse_a_broken_run_without_a_traceback(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
+    run = declared(tmp_path, 2)
+    pair = adoption_answer(run)["checkpoints"]
+    path = run / name
+    path.write_text(path.read_text().replace('"generation":1', '"generation":0', 1))
+    command = ["independent", "--run-dir", str(run), "--a", pair[0], "--b", pair[1]]
+    code = checkpoint_main(command)
+    said = capsys.readouterr()
+    if name.startswith("native"):  # the graph still answers; the engine's part says why not
+        assert code == 0
+        assert json.loads(said.out)["adoption_evidence"] is False
+        assert "cannot be trusted" in said.out
+    else:
+        assert code != 0
+        assert said.err.startswith("areneon_ml.checkpoint: ")

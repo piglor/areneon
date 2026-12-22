@@ -26,7 +26,12 @@ from areneon_ml.loop.driver import (
     native_generations,
     provenance_graph,
 )
-from areneon_ml.loop.own_model_check import recorded_difference, recorded_pass, unaccounted
+from areneon_ml.loop.own_model_check import (
+    OwnModelCheckError,
+    recorded_difference,
+    recorded_pass,
+    unaccounted,
+)
 
 
 def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, Any]:
@@ -47,19 +52,30 @@ def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, A
     unnamed = [str(number) for number, said in played.items() if not said]
     # A warm start's own records may name an engine as well.
     native = bool(played or graph.simulated_ancestry(pair))
-    passed, difference = recorded_pass(run_dir), recorded_difference(run_dir)
+    events = read_run_log(run_dir)
+    # The log holds a difference also when the state that led to it is gone.
+    differs = any(event["cause"] == "check_difference" for event in events)
+    passed, difference, open_ranges, distrust = None, None, [], []
+    try:
+        passed, difference = recorded_pass(run_dir), recorded_difference(run_dir)
+        open_ranges = unaccounted(run_dir)
+    except OwnModelCheckError as error:
+        distrust = [str(error)]
     reasons = [
         f"{what}: {', '.join(found)}"
         for what, found in (
             # The taints of a difference wait for the driver's next start: the result decides.
             (
                 "the check with this run's own model found a difference",
-                [difference] if native and difference is not None else [],
+                [difference or "in the event log"]
+                if native and (differs or difference is not None)
+                else [],
             ),
+            ("what is recorded of that check cannot be trusted", distrust if native else []),
             (
                 "battles declared for that check are not accounted for (record-check, or "
                 "drop-check with the reason)",
-                unaccounted(run_dir) if native else [],
+                open_ranges if native else [],
             ),
             ("a native generation names no simulator", unnamed),
             ("the lineage holds an uncleared taint", graph.tainted_ancestry(pair)[:1]),
@@ -84,7 +100,7 @@ def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, A
         "adoptable": reasons == [],
         "reasons": reasons,
         "own_model_check": passed,
-        "event_log_head": log_head(read_run_log(run_dir)),
+        "event_log_head": log_head(events),
     }
 
 

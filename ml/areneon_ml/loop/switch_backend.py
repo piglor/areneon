@@ -27,7 +27,7 @@ from areneon_ml.loop.backend_events import (
     reconcile_run,
 )
 from areneon_ml.loop.native_run import recover_aborted
-from areneon_ml.loop.own_model_check import mode_event, open_causes, recorded_pass
+from areneon_ml.loop.own_model_check import mode_event, open_causes, recorded_pass, settle
 
 
 class SwitchError(ValueError):
@@ -74,6 +74,7 @@ def switch_backend(
         committed = 0 if newest is None else newest.generation
         # What a crash kept out of the log comes first, as at a resume.
         cut_torn_line(run_dir)
+        settle(run_dir)
         recover_aborted(run_dir)
         directories = [layout.generation_dir(run_dir, g) for g in range(1, committed + 1)]
         reconcile_run(run_dir, [path for path in directories if path.is_dir()])

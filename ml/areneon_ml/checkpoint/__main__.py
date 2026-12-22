@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from areneon_contracts.backend_event import BackendEventError
 from areneon_contracts.contracts import ContractError, jcs, sha256_hex
 
 from areneon_ml.checkpoint.binding import (
@@ -63,14 +64,14 @@ class _Evidence:
     graph: ProvenanceGraph
     sources_hash: str
     basis: str
-    #: The records are of natively played games; then ``adoption`` is the answer they came with
-    #: (None: an export from before there was one). Other records say nothing of it.
-    native: bool
+    #: Whether ``adoption`` is stated: for a run with natively played games, and for every export
+    #: (None there: it came without an answer). A Showdown run read itself says nothing of it.
+    asked: bool
     adoption: dict[str, Any] | None
 
     def stated(self) -> dict[str, Any]:
         out: dict[str, Any] = {"sources_hash": self.sources_hash, "basis": self.basis}
-        if self.native:
+        if self.asked:
             answer = self.adoption
             out["adoption"] = answer
             # Never for a marked export, whatever it says of the pair.
@@ -94,13 +95,14 @@ def _graph(args: argparse.Namespace) -> _Evidence:
             provenance_graph,
             sources_registry,
         )
+        from areneon_ml.loop.own_model_check import OwnModelCheckError  # noqa: PLC0415
 
         try:
             graph = provenance_graph(args.run_dir)
             answer = native_answer(args.run_dir)
             found = sha256_hex(jcs(sources_registry(args.run_dir)))
             return _Evidence(graph, found, "run-dir", answer is not None, answer)
-        except LoopError as exc:
+        except (LoopError, OwnModelCheckError, BackendEventError) as exc:
             raise ProvenanceError(str(exc)) from exc
     if args.records is None or args.sources is None:
         raise ProvenanceError("give --run-dir, or both --records and --sources")
@@ -120,8 +122,9 @@ def _graph(args: argparse.Namespace) -> _Evidence:
         args.sources.parent / BINDING_NAME, canonical, record_files(args.records), raw_answer
     )
     graph = ProvenanceGraph(records, registry)
-    native = answer is not None or any(record.simulators for record in records)
-    return _Evidence(graph, sha256_hex(canonical), "exported-binding", native, answer)
+    # Without an answer an export proves nothing of its engine: records from before they named one
+    # cannot be told from a Showdown run's. Ask the run itself (``--run-dir``) for that.
+    return _Evidence(graph, sha256_hex(canonical), "exported-binding", True, answer)
 
 
 def _parser() -> argparse.ArgumentParser:

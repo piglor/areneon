@@ -1439,8 +1439,12 @@ The earliest generation, the deadline, the number of steps and the battles that 
 - **Too few steps:** the campaign may add battles above its declared last index, up to the rule's limit. A new try
   after that needs a new declaration with battles nobody has seen.
 - **A campaign that gave no result file** (it crashed, was stopped or never started) has to be explained, or no pair of the
-  run can be adopted: `drop-check --run-dir RUN --first-index 400000 --why crashed --journal NUMBER`, with the
-  journal note that says what happened.
+  run can be adopted: `drop-check --run-dir RUN --first-index 400000 --why crashed --last-index 407311 --journal NUMBER`.
+  `--last-index` is the last battle that was played, added ones included (leave it out with `--why never-started`); the next
+  range starts above it. `--journal` is the journal note that says what happened. **Nobody can check either of them:** they are
+  the operator's word, kept so that it can be read later.
+- **Do not edit or delete `native/own-model-check.json`.** The event log names its hash after every change. A run whose file is
+  missing or different does not start and cannot be adopted: put the file back from a copy of the run directory.
 
 **Before you adopt a pair,** ask whether the engine that played its games allows it:
 
@@ -1455,11 +1459,15 @@ It reads the run and writes nothing. It refuses, with every reason, when
 - a run from a fresh network has no passed check with its own model, or that check found a difference;
 - battles were declared for that check and nobody recorded what became of them.
 
+A pair from a warm start of the Battle network alone, played natively, is always refused: its Preview network started fresh, so
+it needs that check, but a run with a warm start has none to declare.
+
 It does not say how strong the pair is.
 
 `loop provenance` asks the same question before it exports a run with natively played games, and puts the answer into
 the export (`adoption.json`). With `--not-for-adoption` it exports the run all the same, and marks the export.
-`areneon_ml.checkpoint classify` and `independent` print the answer, and `adoption_evidence: false` for a marked export.
+`areneon_ml.checkpoint classify` and `independent` print the answer, and `adoption_evidence: false` for a marked export and for
+one that carries no answer; for a run that never played natively, ask with `--run-dir`.
 
 **Whatever you add that adopts, exports or publishes a checkpoint calls `adoptable()`** (`ml/areneon_ml/loop/adoption.py`) and
 stops when it refuses. A backup of a run's results never asks: it must not fail. But whatever restores a checkpoint from

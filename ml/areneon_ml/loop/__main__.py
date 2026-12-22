@@ -581,6 +581,12 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     drop.add_argument("--first-index", type=_positive, required=True)
     drop.add_argument("--why", choices=DROPPED, required=True)
     drop.add_argument(
+        "--last-index",
+        type=_positive,
+        default=None,
+        help="the last battle that was played, added ones included (not with never-started)",
+    )
+    drop.add_argument(
         "--journal", type=_positive, required=True, help="the journal note that says what happened"
     )
     checked = commands.add_parser(
@@ -1237,7 +1243,9 @@ _SIMPLE = {
         campaign_commit=args.campaign_commit,
         team_dataset_hash=args.team_dataset_hash,
     ),
-    "drop-check": lambda args: drop_check(args.run_dir, args.first_index, args.why, args.journal),
+    "drop-check": lambda args: drop_check(
+        args.run_dir, args.first_index, args.why, args.journal, args.last_index
+    ),
     "record-check": lambda args: record_check(args.run_dir, args.result),
     "switch-backend": lambda args: switch_backend(args.run_dir, args.to, args.journal),
     "loop-share": _loop_share,

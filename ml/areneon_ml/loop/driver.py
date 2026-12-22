@@ -86,6 +86,7 @@ from areneon_ml.loop.own_model_check import (
     OwnModelCheckError,
     hold_to_check,
     recorded_pass,
+    settle,
     unrevoked_difference,
 )
 from areneon_ml.loop.play import GenerationPlayer, PlayRequest
@@ -375,6 +376,7 @@ class Loop:
         result = RunResult(None if newest is None else newest.generation, discarded)
         if self.native is not None:
             cut_torn_line(self.run_dir)
+            settle(self.run_dir)
             try:
                 bind_host(self.run_dir, self.native, newest.generation if newest else 0)
             except NativeStandingError as error:

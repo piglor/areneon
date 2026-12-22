@@ -35,11 +35,11 @@ describe.skipIf(!ready && process.env.CI === undefined)("a difference in the che
       const found = JSON.parse(run.stdout) as { events: { kind: string; cause: string; admission_hash?: string; generations?: number[] }[]; delta: { delta: never }; native_games: number[]; states: { ledger: BackendAdmission; ledger_delta: never }[] };
 
       expect(found.native_games).toEqual([2, 2, 0, 0]);
-      expect(found.events.map((e) => [e.kind, e.cause])).toEqual([["mode", "check_difference"], ["ledger", "check_difference"], ["taint", "check_difference"]]);
-      expect(found.events[2]?.generations).toEqual([1, 2]);
+      expect(found.events.map((e) => [e.kind, e.cause])).toEqual([["check", "declared"], ["check", "recorded"], ["mode", "check_difference"], ["ledger", "check_difference"], ["taint", "check_difference"]]);
+      expect(found.events[4]?.generations).toEqual([1, 2]);
 
       const revised = applyLedgerDelta(ledger, found.delta.delta);
-      expect(admissionHash(revised)).toBe(found.events[1]?.admission_hash);
+      expect(admissionHash(revised)).toBe(found.events[3]?.admission_hash);
       readBackendAdmission(structuredClone(revised), { showdown_commit: ledger.showdown_commit });
       expect(revised.revoked.map((r) => r.id)).toEqual([first, second].sort());
       expect(revised.entities.map((e) => [e.id, e.admitted])).toEqual(ledger.entities.map((e) => [e.id, e.id === "move:other"]));
