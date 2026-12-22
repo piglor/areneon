@@ -17,17 +17,18 @@ import { readdirSync, readFileSync } from "node:fs";
 import { cpus, loadavg } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Engine, type Episode, decisionObservations, loadEngine, readTrainingRunConfig, resolveFormat, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type Episode, decisionObservations, interimPoolSource, loadEngine, readTrainingRunConfig, resolveFormat, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { createSheetBuilder, sheetForChannel, type SheetSetup } from "../../showdown-bridge/src/belief-features.ts";
 import { GOLDEN_FORMAT, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
-import { trainingTeamPool, type TrainingPool } from "../../showdown-bridge/src/league-generation.ts";
+import type { TrainingPool } from "../../showdown-bridge/src/league-generation.ts";
 import { loadMechanicsConfig } from "../../showdown-bridge/src/mechanics-config.ts";
 import { checkScenario } from "../../showdown-bridge/src/mechanics-scenario.ts";
 import type { SheetRegime } from "../../showdown-bridge/src/sheet-regimes.ts";
 import { sheetRegimeOf } from "../../showdown-bridge/src/team-sheet-binding.ts";
 import { loadTrainingSet } from "../../showdown-bridge/src/training-loader.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
+import { datasetPoolSource } from "../src/loop-pool.ts";
 
 /** The declared caps (ADR-027 section 8). */
 export const SHEET_COST_CAPS = { p99_ms: 200, extra_load_pct: 25 } as const;
@@ -129,15 +130,15 @@ export async function measureSheetCost(input: SheetCostInput): Promise<SheetCost
   };
 }
 
-const arg = (name: string): string | undefined => (process.argv.includes(`--${name}`) ? process.argv[process.argv.indexOf(`--${name}`) + 1] : undefined);
-const num = (name: string, fallback: number): number => {
-  const value = arg(name);
-  if (value === undefined) return fallback;
-  if (!/^[0-9]+$/.test(value)) throw new Error(`--${name} needs a non-negative integer`);
-  return Number(value);
-};
-
-async function main(): Promise<void> {
+/** The command: reads a stored generation, measures it and prints one JSON line. */
+export async function runSheetCost(argv: readonly string[], print: (line: string) => void = console.log): Promise<void> {
+  const arg = (name: string): string | undefined => (argv.includes(`--${name}`) ? argv[argv.indexOf(`--${name}`) + 1] : undefined);
+  const num = (name: string, fallback: number): number => {
+    const value = arg(name);
+    if (value === undefined) return fallback;
+    if (!/^[0-9]+$/.test(value)) throw new Error(`--${name} needs a non-negative integer`);
+    return Number(value);
+  };
   const runDir = arg("run-dir");
   const generation = num("generation", -1);
   if (runDir === undefined || generation < 0) throw new Error("usage: sheet-cost.ts --run-dir RUN --generation N [--episodes M] [--repeats R]");
@@ -154,9 +155,10 @@ async function main(): Promise<void> {
   const manifest = resolveFormat(engine, config.format_id).manifest;
   const scenario_id = checkScenario(engine, loadMechanicsConfig(config.format_id));
   const makeSetup = (): SheetSetup => ({ engine, vocabulary, port: createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest }), scenario_id });
-  const pool = trainingTeamPool(engine, config.generation.excluded_abilities);
+  // The pool the run played with (its team dataset, when it names one): the loader takes a synthetic team only from there.
+  const pool = datasetPoolSource(interimPoolSource)(engine, config);
   const report = await measureSheetCost({ engine, config, policy_id, episodes, known_synthetic: pool.known_synthetic, makeSetup, repeats: num("repeats", 3) });
-  console.log(JSON.stringify({ run_dir_generation: generation, ...report }));
+  print(JSON.stringify({ run_dir_generation: generation, ...report }));
 }
 
-if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runSheetCost(process.argv.slice(2));

@@ -1,7 +1,8 @@
 // The belief as the sheet source of a mixed-regime run (ADR-027 sections 2, 3 and 5, slice 6): the closed games carry the belief's
 // block, the open games the engine-sent sheet with brought_ppm from the belief given the sheet as hard evidence (ADR-025 erratum E1),
 // at play time and in the loader's recompute, byte for byte; and the cost-gate measurement script runs on a tiny input.
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   actorRule,
@@ -21,6 +22,7 @@ import {
   sheetForChannel,
   sheetFromChannel,
   sheetSetup,
+  teamHash,
   type TrainingRunConfig,
   trainingTeamPool,
 } from "@areneon/showdown-bridge";
@@ -30,7 +32,7 @@ import type { PokemonSet } from "../../showdown-bridge/src/engine.ts";
 import { GOLDEN_FORMAT, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import { loadMechanicsConfig } from "../../showdown-bridge/src/mechanics-config.ts";
 import { checkScenario } from "../../showdown-bridge/src/mechanics-scenario.ts";
-import { type GenerationResult, playGeneration } from "../../showdown-bridge/src/league-generation.ts";
+import { type GenerationResult, playGeneration, writeGeneration } from "../../showdown-bridge/src/league-generation.ts";
 import { loadOpenSheetCorpus, OPEN_SHEET_FORMAT } from "../../showdown-bridge/src/open-sheet-corpus.ts";
 import { playRandomBattle, type RandomBattleFile } from "../../showdown-bridge/src/random-corpus.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
@@ -39,7 +41,7 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetTeamPool } from "../src/loop-pool.ts";
 import { playSweepBattle } from "../src/reducer-sweep.ts";
-import { measureSheetCost, SHEET_COST_CAPS } from "../scripts/sheet-cost.ts";
+import { measureSheetCost, runSheetCost, SHEET_COST_CAPS } from "../scripts/sheet-cost.ts";
 import { engine, FORMAT } from "./support.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
@@ -336,5 +338,29 @@ describe("a tiny mixed-regime generation with the belief as the closed source", 
     expect(report.verdict.load_within_cap).toBe(report.load.extra_pct <= 25);
     expect(report.verdict.within_caps).toBe(report.verdict.p99_within_cap && report.verdict.load_within_cap);
     expect(report.belief_features_hash).toBe(features_hash);
+  }, 1_200_000);
+
+  it("the cost-gate command reads a stored generation whose teams come from the run's own dataset", async () => {
+    const [{ result }] = runs as [(typeof runs)[number]];
+    const dir = mkdtempSync(join(tmpdir(), "sheet-cost-"));
+    try {
+      writeFileSync(join(dir, "run-config.json"), JSON.stringify(config));
+      mkdirSync(join(dir, "generations"));
+      writeGeneration(join(dir, "generations", "g000002"), result);
+      // the control: a team of these games is not in the pool a run without a dataset plays
+      const interim = trainingTeamPool(engine, config.generation.excluded_abilities).known_synthetic;
+      expect(result.episodes.some((e) => !interim.has(teamHash(e.team.team)))).toBe(true);
+      const printed: string[] = [];
+      await runSheetCost(["--run-dir", dir, "--generation", "2", "--episodes", "4", "--repeats", "1"], (line) => void printed.push(line));
+      expect(printed).toHaveLength(1);
+      const report = JSON.parse(printed[0] as string) as { run_dir_generation: number; episodes: number; load: { examples: number } };
+      expect(report.run_dir_generation).toBe(2);
+      expect(report.episodes).toBeGreaterThan(0);
+      expect(report.load.examples).toBeGreaterThan(0);
+      await expect(runSheetCost(["--run-dir", dir])).rejects.toThrow("usage: sheet-cost.ts");
+      await expect(runSheetCost(["--run-dir", dir, "--generation", "two"])).rejects.toThrow("--generation needs a non-negative integer");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }, 1_200_000);
 });
