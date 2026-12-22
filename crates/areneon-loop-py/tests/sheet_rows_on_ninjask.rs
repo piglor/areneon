@@ -10,7 +10,7 @@ mod common;
 
 use std::path::{Path, PathBuf};
 
-use areneon_loop::encode::{EncodeError, RowArena, SeatRows, serving_counts};
+use areneon_loop::encode::{EncodeError, RowArena, RowEncoder, SeatRows, serving_counts};
 use areneon_loop::routing::{BATTLE_LEDGER_SUFFIX, ledger_path};
 use areneon_loop_py::core::{EncoderSetup, SetupError, row_encoder_on};
 use areneon_observe::encoder_driver::decision_kind;
@@ -64,6 +64,39 @@ fn setup(reference: &Value, format: &str, teams: &[Vec<Value>], with_sheet: bool
         team_sets: serde_json::to_string(teams).unwrap(),
         candidate_budget: 4096,
     }
+}
+
+/// `encoder` has asked its serving's solver: the next request's encoder of the same configuration has the same serving, with what
+/// the solver has worked out; another content under the same path, or another configuration, is another serving.
+fn one_serving_per_content(
+    encoder: &RowEncoder,
+    reference: &Value,
+    format: &str,
+    teams: &[Vec<Value>],
+    dex: &str,
+) {
+    let full = setup(reference, format, teams, true);
+    let on = |setup: &EncoderSetup, dex: &str| {
+        row_encoder_on(setup, Regime::Closed, teams.len(), Some(dex)).unwrap()
+    };
+    let asked = encoder.sheet_memo().unwrap();
+    assert!(asked.asked > asked.made && asked.held > 0, "{asked:?}");
+    assert_eq!(on(&full, dex).sheet_memo(), Some(asked));
+    assert_eq!(serving_counts(), (1, 1));
+    let copy = std::env::temp_dir().join(format!("areneon-serving-{}", std::process::id()));
+    let export = std::fs::read_to_string(dex).unwrap();
+    for (text, builds) in [(&export, 1), (&format!("{export}\n"), 2)] {
+        std::fs::write(&copy, text).unwrap();
+        on(&full, copy.to_str().unwrap());
+        assert_eq!(serving_counts(), (builds, builds));
+    }
+    std::fs::remove_file(&copy).unwrap();
+    let hash = reference["block_hash"].as_str().unwrap().replace('d', "e");
+    let other =
+        json!({"prior": reference["prior"], "config": reference["config"], "block_hash": hash});
+    let other = on(&setup(&other, format, teams, true), dex);
+    assert_eq!(other.sheet_memo().unwrap().asked, 0);
+    assert_eq!(serving_counts(), (3, 3));
 }
 
 #[test]
@@ -173,29 +206,6 @@ fn the_closed_corpus_is_served_by_the_engines_own_check_and_games_are_routed_by_
         }
         assert!(guaranteed >= 1, "{guaranteed} guaranteed, {gaps} gaps");
 
-        // The next request's encoder of the same configuration has the same serving, with what its solver has worked out.
-        let on = |setup: &EncoderSetup, dex: &str| {
-            row_encoder_on(setup, Regime::Closed, teams.len(), Some(dex)).unwrap()
-        };
-        let asked = encoder.sheet_memo().unwrap();
-        assert!(asked.asked > asked.made && asked.held > 0, "{asked:?}");
-        assert_eq!(on(&full, &inputs.dex_path).sheet_memo(), Some(asked));
-        assert_eq!(serving_counts(), (1, 1));
-        // The same path with another content is another serving, and so is another configuration.
-        let copy = std::env::temp_dir().join(format!("areneon-serving-{}", std::process::id()));
-        let export = std::fs::read_to_string(&inputs.dex_path).unwrap();
-        for (text, builds) in [(&export, 1), (&format!("{export}\n"), 2)] {
-            std::fs::write(&copy, text).unwrap();
-            on(&full, copy.to_str().unwrap());
-            assert_eq!(serving_counts(), (builds, builds));
-        }
-        std::fs::remove_file(&copy).unwrap();
-        let other = reference["block_hash"].as_str().unwrap().replace('d', "e");
-        let other = json!({"prior": reference["prior"], "config": reference["config"], "block_hash": other});
-        let other = on(&setup(&other, &format, &teams, true), &inputs.dex_path);
-        assert_eq!(
-            (other.sheet_memo().unwrap().asked, serving_counts()),
-            (0, (3, 3))
-        );
+        one_serving_per_content(&encoder, &reference, &format, &teams, &inputs.dex_path);
     });
 }
