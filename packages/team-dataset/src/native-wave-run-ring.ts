@@ -228,7 +228,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
           return;
         }
         // Workers end with their service: give the service a moment to be seen ending, so the error names the cause.
-        void Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 200))]).then(() => {
+        void settled().then(() => {
           fail(exited ? new RunHostError("service_died", withTail("the inference service ended while the run was going")) : new RunHostError("worker_died", withTail("a worker ended while nothing was asked of it")));
         });
       };
@@ -251,7 +251,8 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
       }
       fail(new RunHostError("service_failed", withTail(`the inference service failed: ${rule}`)));
     };
-    void ended.then(() => {
+    // A wave in play hears of it at once; otherwise the run waits (for a moment at most) for the rest of the service's stderr, and `usable` refuses calls meanwhile.
+    void ended.then(() => (playing ? undefined : settled())).then(() => {
       if (!stopping && !closed) fail(new RunHostError("service_died", withTail("the inference service ended while the run was going")));
     });
     return started;
@@ -260,6 +261,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
   const usable = (): void => {
     if (broken !== undefined) throw broken;
     if (closed) throw new RunHostError("closed", "the run's ring host is closed");
+    if (live?.isEnded() === true) throw new RunHostError("service_died", withTail("the inference service ended while the run was going"));
   };
 
   const reloadReply = async (done: Live, generation: number): Promise<ServedDigests> => {
