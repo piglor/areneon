@@ -42,7 +42,7 @@ export function createSheetService({ config }: SheetServiceSpec, engine: Engine 
         return { id, built: { ...buildSheets(setup, task), ms: performance.now() - began } };
       } catch (error) {
         // The class of what went wrong only: a message can quote the channel.
-        return { id, defect: `the opponent sheet blocks of an Episode could not be built (${error instanceof Error ? error.name : "unknown"})` };
+        return { id, defect: `the opponent sheet blocks of an Episode could not be built (${(error as Error).name})` };
       }
     },
   };

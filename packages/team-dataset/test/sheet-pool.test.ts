@@ -9,7 +9,7 @@ import { readerSha256 } from "../../public-state/src/index.ts";
 import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
-import { sharedSheetPool, SheetPool } from "../src/sheet-pool.ts";
+import { sharedSheetPool, sheetBuild, SheetPool } from "../src/sheet-pool.ts";
 import { createSheetService } from "../src/sheet-service.ts";
 import { engine } from "./support.ts";
 
@@ -94,6 +94,15 @@ describe("the sheet pool", () => {
     expect(second).not.toBe(first);
     expect(await sharedSheetPool("b", () => poolOf(1, module))).not.toBe(second);
     expect(second.failed).toBe(true);
+  });
+
+  it("builds a generation's blocks for its writers, with the threads of the generation before", async () => {
+    const [first, second] = [await sheetBuild(config, 2, 1), await sheetBuild(config, 2, 2)];
+    const built = await Promise.all([first(task), second(task)]);
+    const own = createSheetService({ config }, engine).answer({ id: 0, generation: 1, task });
+    for (const { blocks, counts } of built) expect({ id: 0, built: { blocks, counts, ms: expect.any(Number) as number } }).toEqual(own);
+    // The test's own end of the process's pool: another key closes it.
+    await sharedSheetPool("done", () => poolOf(1, standIn("return request;")));
   });
 
   it("lets its process end while the threads are idle, and waits for a block that is asked for", () => {

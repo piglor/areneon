@@ -4,7 +4,7 @@
 // Threads end with their process, however it ends, and an idle one does not keep the process alive.
 // A worker is a `data:` module that imports `sheet-service.ts` and only wires messages to it, so no worker script sits outside the coverage gate.
 import { Worker } from "node:worker_threads";
-import type { EpisodeSheets, SheetTask } from "@areneon/showdown-bridge";
+import { type EpisodeSheets, jcs, type Json, type SheetBuild, type SheetTask, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import type { SheetAnswer, SheetRequest, SheetServiceSpec } from "./sheet-service.ts";
 
 export class SheetPoolError extends Error {
@@ -104,4 +104,10 @@ export async function sharedSheetPool(key: string, make: () => SheetPool): Promi
     await old.close();
   }
   return (shared ??= { key, pool: make() }).pool;
+}
+
+/** Builds the sheet blocks of a generation's writers in `workers` threads, which load while the generation plays. */
+export async function sheetBuild(config: TrainingRunConfig, workers: number, generation: number): Promise<SheetBuild> {
+  const pool = await sharedSheetPool(jcs([workers, config as unknown as Json]), () => new SheetPool(workers, { config }));
+  return (task) => pool.build(generation, task);
 }
