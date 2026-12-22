@@ -153,6 +153,37 @@ describe("the session loop", () => {
     expect(out).toEqual([`{"format":"${GENERATION_SESSION_FORMAT}","kind":"session"}`]);
   });
 
+  it("does not mind when an abandoned generation fails later", async () => {
+    for (const last of [[], ['{"kind":"end"}']]) {
+      let fail: (error: Error) => void = () => undefined;
+      const play = (): Promise<number> => new Promise((_resolve, reject) => (fail = reject));
+      const leave = vi.fn();
+      expect(await runSession({ input: lines(...reqs(1), ...last), print: () => undefined, play, orphaned: () => true, leave })).toBe(last.length === 0 ? 1 : 0);
+      fail(new Error("too late")); // an unhandled rejection would fail this test
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(leave).toHaveBeenCalledTimes(last.length === 0 ? 1 : 0);
+    }
+  });
+
+  it("by default asks for its parent process and leaves by ending the process", async () => {
+    const parent = process.ppid;
+    let playing = false;
+    const ppid = vi.spyOn(process, "ppid", "get").mockImplementation(() => (playing ? parent + 1 : parent));
+    const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as never);
+    try {
+      const play = (): Promise<number> => ((playing = true), new Promise(() => undefined));
+      expect(await runSession({ input: lines(...reqs(1)), print: () => undefined, play })).toBe(1);
+      expect(exit.mock.calls).toEqual([[1]]);
+      exit.mockClear();
+      playing = false; // the parent lives: the generation finishes although the input has ended
+      expect(await runSession({ input: lines(...reqs(1)), print: () => undefined, play: () => new Promise((resolve) => setTimeout(() => resolve(0), 250)) })).toBe(0);
+      expect(exit).not.toHaveBeenCalled();
+    } finally {
+      ppid.mockRestore();
+      exit.mockRestore();
+    }
+  });
+
   describe("with a driver process", () => {
     const start = (env: Record<string, string>) => {
       const own = mkdtempSync(join(dir, "orphan-"));
