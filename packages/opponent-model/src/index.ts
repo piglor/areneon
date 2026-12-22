@@ -4,7 +4,7 @@
 // (`createSampler`: `sample`, `sampleWorlds`) behind the `SetLegality` and `SpreadSampler` ports; and the
 // belief identity hash.
 
-export { belief, hiddenSpecies, slotSpecies } from "./belief.ts";
+export { type BeliefRequest, type BeliefSolver, belief, beliefValues, createBeliefSolver, hiddenSpecies, slotSpecies } from "./belief.ts";
 export { enumerate as enumerateAssignments, hasMatching, type Options as AssignmentOptions } from "./disguise.ts";
 export { applyDamage, applyJoint, emptyDamageCounts, type EvidenceCheck, type EvidenceEvent, type DamageCandidate, type DamageCheck, type DamageCounts, type DamageEvent, type DamageForme, type DamageRules } from "./damage.ts";
 export { BitStream, INDEX_PURPOSE, STREAM_BYTES, TEAM_INDEX_PURPOSE, TEAM_PURPOSE, WORLD_PURPOSE, blocksOf, teamStream, worldStream, type BlockSource } from "./draw.ts";
@@ -17,6 +17,7 @@ export { designDeviation, type FormeDeviation } from "./prior-deviation.ts";
 export { STAT_IDS, createSampler, type OpponentTeam, type OpponentWorld, type SampledTeam, type SampledTeams, type SampledWorld, type SampledWorlds, type SamplerPorts, type SetLegality, type ShownIdentifiers, type Sampler, type SpreadSampler, type StatPoints, type WorldSet, type WorldSlot } from "./sampler.ts";
 export { DEFAULT_ITERATIONS, SOLVER_FORMAT, SOLVER_KINDS, SolverError, solve as solvePreview, type Solution as PreviewSolution, type SolverKind } from "./preview-solver.ts";
 export { type Ratio } from "./ratio.ts";
+export { type MemoCounts } from "./recent.ts";
 export { topWorlds, type TopWorld } from "./top-worlds.ts";
 export { TrappingCheckError, trapExclusions, type TrapCandidate, type TrapExclusions, type TrapLevel, type TrappingCheck, type TrapSlot } from "./trapping.ts";
 export { BELIEF_FORMAT, type BeliefInput, type BeliefVocabulary, type Cell, type DisguiseAssignment, type DisguiseMixture, type FormeBelief, type Marginal, type OpponentBelief, type SlotBelief, type SlotMarginal, type SlotSheet } from "./types.ts";

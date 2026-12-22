@@ -16,6 +16,7 @@ import { type CampaignBattle, CampaignError, campaignLedger, campaignSeed, type 
 import { poolHash } from "../src/differential-battle.ts";
 import { readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { scripted, UNPLAYABLE_CHOICES, UNPLAYABLE_SEED, UNPLAYABLE_TEAMS } from "./unplayable-case.ts";
+import { commitFork } from "./support/fork-repo.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const ENGINE_ERROR = "Choices are done immediately after a request";
@@ -140,7 +141,6 @@ describe("the check of an unplayable claim", () => {
 describe("the ledger command with a forged unplayable line", () => {
   it("re-records the battle and refuses a claim whose battle records fine", async () => {
     const fork = { dir: tmp(), commit: "" };
-    const { execFileSync } = await import("node:child_process");
     const { mkdirSync } = await import("node:fs");
     const { dirname } = await import("node:path");
     const { AUDIT_FILES } = await import("../src/native-campaign.ts");
@@ -148,11 +148,7 @@ describe("the ledger command with a forged unplayable line", () => {
       mkdirSync(dirname(join(fork.dir, file)), { recursive: true });
       writeFileSync(join(fork.dir, file), `artifact ${file}`);
     }
-    const git = (...args: string[]): string => execFileSync("git", ["-C", fork.dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
-    git("init", "-q");
-    git("add", ".");
-    git("commit", "-q", "-m", "x");
-    fork.commit = git("rev-parse", "HEAD");
+    fork.commit = commitFork(fork.dir);
     const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
     const seams = { native: stand as never, regression_limit: 1 };
     const common = ["--fork-commit", fork.commit, "--max-turns", "30"];

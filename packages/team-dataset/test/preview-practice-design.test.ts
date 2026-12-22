@@ -81,6 +81,15 @@ describe("pickChoices", () => {
     expect(random(stream)).not.toEqual(random(decisionStream("test", 1)));
   });
 
+  it("plays random groups in a lead order the stream draws, when asked to", () => {
+    const pick = (matchup: number, leads: "likely" | "drawn"): string[] => pickChoices(prior({}), decisionStream("test", matchup), 4, 4, leads).map((c) => c.order);
+    const pairs = Array.from({ length: 20 }, (_, m) => [pick(m, "likely"), pick(m, "drawn")] as const);
+    expect(pairs.every(([a, b]) => a.map(groupOf).join() === b.map(groupOf).join() && a.slice(0, 4).join() === b.slice(0, 4).join())).toBe(true);
+    const swapped = pairs.flatMap(([a, b]) => a.slice(4).filter((order, k) => order !== b[k + 4])).length;
+    expect(swapped).toBeGreaterThan(20);
+    expect(swapped).toBeLessThan(60);
+  });
+
   it("refuses a prior that does not hold every order", () => {
     expect(() => pickChoices(new Map([["1234", 1]]), stream, 4, 4)).toThrow(/not 360/);
     expect(() => pickChoices(new Map([["1123", 1]]), stream, 4, 4)).toThrow(/not an order/);
