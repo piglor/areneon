@@ -26,7 +26,7 @@ class Hash(RootModel[StrictStr]):
 
 class BackendEvent(BaseModel):
     """
-    One line of a run's backend event log (ADR-031 section 4): a change of the native backend's standing in a run. The log is a hash chain: prev is the SHA-256 of the previous line's JCS bytes (64 zeros for the first), seq counts from 0, one writer (the loop driver, under the run's exclusive lock). kind ledger: the run's ledger after a revocation (admission_hash); taint: earlier generations whose native games held a revoked entity (generations); clear: the owner clears tainted generations (generations; the chain head after it is journaled on the run's ticket); mode: the run switches backend_mode (showdown after two consecutive differing generations, by the owner or by the operator, or back; showdown at the first shadow difference of an experiment arm at the provisional tier, cause arm_single_difference, ADR-031 erratum E31.1). The check with the run's own model (ADR-031 erratum E31.2, Check 2) adds two causes: check_overdue (mode only, to showdown) and check_difference (the ledger, taint and mode events of a difference it found; after one, no later event goes back to native). cause is a closed enum; no free text. Integers only. Reader rules (the hash chain, seq, non-decreasing time, generation and attempt order, the fields each kind needs and forbids, taints and clears that name earlier generations, a clear only of an uncleared taint) are in both readers.
+    One line of a run's backend event log (ADR-031 section 4): a change of the native backend's standing in a run. The log is a hash chain: prev is the SHA-256 of the previous line's JCS bytes (64 zeros for the first), seq counts from 0, one writer (the loop driver, under the run's exclusive lock). kind ledger: the run's ledger after a revocation (admission_hash); taint: earlier generations whose native games held a revoked entity (generations); clear: the owner clears tainted generations (generations; the chain head after it is journaled on the run's ticket); mode: the run switches backend_mode (showdown after two consecutive differing generations, by the owner or by the operator, or back; showdown at the first shadow difference of an experiment arm at the provisional tier, cause arm_single_difference, ADR-031 erratum E31.1). The check with the run's own model (ADR-031 erratum E31.2, Check 2) adds two causes: check_overdue (mode only, to showdown) and check_difference (the ledger, taint and mode events of a difference it found; after one, no later event goes back to native). kind check: what happened to that check itself (state_hash): battles were declared for it, a declared range was dropped, or a result was recorded. cause is a closed enum; no free text. Integers only. Reader rules (the hash chain, seq, non-decreasing time, generation and attempt order, the fields each kind needs and forbids, taints and clears that name earlier generations, a clear only of an uncleared taint) are in both readers.
     """
 
     model_config = ConfigDict(
@@ -53,7 +53,7 @@ class BackendEvent(BaseModel):
     """
     The attempt of that generation (1 for the first play, k+1 after a re-run).
     """
-    kind: Literal["ledger", "taint", "clear", "mode"]
+    kind: Literal["ledger", "taint", "clear", "mode", "check"]
     cause: Literal[
         "shadow_difference",
         "reference_limit",
@@ -64,6 +64,9 @@ class BackendEvent(BaseModel):
         "canary_failure",
         "check_overdue",
         "check_difference",
+        "declared",
+        "dropped",
+        "recorded",
     ]
     admission_hash: Hash | MISSING = MISSING
     """
@@ -78,6 +81,10 @@ class BackendEvent(BaseModel):
     journal: Annotated[StrictInt | MISSING, Field(ge=1, le=2147483647)] = MISSING
     """
     cause owner_decision only: the number of the journal note that holds the owner's words. It says where to look, not who wrote the event. Required for the way back to native after check_overdue (reader rule). Added within v1 (ADR-008 section 3).
+    """
+    state_hash: Hash | MISSING = MISSING
+    """
+    kind check only: SHA-256 of the JCS bytes of the run's own-model-check state after this event. The state file is outside every hash; this shows when it was edited or removed. Added within v1 (ADR-008 section 3).
     """
     backend_mode: Literal["native", "showdown"] | MISSING = MISSING
     """

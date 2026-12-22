@@ -12,6 +12,8 @@ const taint = (): Record<string, unknown> => ({ ...base, kind: "taint", cause: "
 const clear = (): Record<string, unknown> => ({ ...base, kind: "clear", cause: "owner_decision", generations: [1] });
 const mode = (): Record<string, unknown> => ({ ...base, kind: "mode", cause: "consecutive_differences", backend_mode: "showdown" });
 
+const check = (): Record<string, unknown> => ({ ...base, kind: "check", cause: "declared", state_hash: "b".repeat(64) });
+
 const change = (make: () => Record<string, unknown>, fn: (copy: Record<string, unknown>) => void): Record<string, unknown> => {
   const copy = make();
   fn(copy);
@@ -26,6 +28,9 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
       "backend-event/mode-showdown": mode(),
       "backend-event/mode-arm-single-difference": change(mode, (e) => (e.cause = "arm_single_difference")),
       "backend-event/mode-canary-failure": change(mode, (e) => (e.cause = "canary_failure")),
+      "backend-event/check-declared": check(),
+      "backend-event/check-dropped": change(check, (e) => (e.cause = "dropped")),
+      "backend-event/check-recorded": change(check, (e) => (e.cause = "recorded")),
       "backend-event/mode-check-overdue": change(mode, (e) => (e.cause = "check_overdue")),
       "backend-event/mode-check-difference": change(mode, (e) => (e.cause = "check_difference")),
       "backend-event/ledger-check-difference": change(ledger, (e) => (e.cause = "check_difference")),
@@ -48,6 +53,7 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
       "backend-event/fractional-seq": change(ledger, (e) => (e.seq = 0.5)),
       "backend-event/short-prev": change(ledger, (e) => (e.prev = "0".repeat(63))),
       "backend-event/empty-generations": change(taint, (e) => (e.generations = [])),
+      "backend-event/short-state-hash": change(check, (e) => (e.state_hash = "b".repeat(63))),
       "backend-event/journal-zero": change(clear, (e) => (e.journal = 0)),
       "backend-event/unknown-mode": change(mode, (e) => (e.backend_mode = "gpu")),
     },
@@ -65,6 +71,10 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
         e.cause = "canary_failure";
         e.backend_mode = "native";
       }),
+      "backend-event/check-without-its-state": change(check, (e) => delete e.state_hash),
+      "backend-event/check-of-a-mode-cause": change(check, (e) => (e.cause = "check_difference")),
+      "backend-event/mode-with-a-state": change(mode, (e) => (e.state_hash = "b".repeat(64))),
+      "backend-event/recorded-on-mode": change(mode, (e) => (e.cause = "recorded")),
       "backend-event/check-overdue-native": change(mode, (e) => {
         e.cause = "check_overdue";
         e.backend_mode = "native";

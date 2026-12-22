@@ -32,14 +32,16 @@ _CAUSES = {
         "check_overdue",
         "check_difference",
     },
+    "check": {"declared", "dropped", "recorded"},
 }
 _FIELD = {
     "ledger": "admission_hash",
     "taint": "generations",
     "clear": "generations",
     "mode": "backend_mode",
+    "check": "state_hash",
 }
-_OPTIONAL = ("admission_hash", "generations", "backend_mode")
+_OPTIONAL = ("admission_hash", "generations", "backend_mode", "state_hash")
 
 
 class BackendEventError(ValueError):
