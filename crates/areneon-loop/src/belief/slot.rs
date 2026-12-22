@@ -75,7 +75,7 @@ pub struct SlotEvidence {
 }
 
 /// One Pokemon of the engine-sent team sheet as the belief reads it (`PublicSheetMon`): the team as built.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SheetEntry {
     pub species: String,
     pub item: Option<String>,

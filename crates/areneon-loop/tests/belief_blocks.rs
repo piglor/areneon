@@ -19,7 +19,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
-use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
+use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K, SheetBelief};
 use areneon_loop::belief::trapping::{TrapCandidate, TrapInput, TrapLevel, TrapProbe};
 use areneon_loop::belief::vocab::BeliefVocabulary;
 use areneon_loop::encode::{BlockError, RowEncoder, SeatRows};
@@ -128,6 +128,8 @@ impl TrapProbe for Declining {
 fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
     let reference = read("fixtures/native-loop/belief-blocks.json");
     let setup = setup(&reference);
+    // One for all games, as a run has: what it holds of one game changes no block of another.
+    let belief = SheetBelief::new(&setup);
     let active = read("config/regulation/active.json");
     let format = active["format_id"].as_str().unwrap();
     let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
@@ -157,7 +159,7 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
                 let found = if want["trap"].is_null() {
                     assert!(input.is_none(), "{} {player} line {line}", battle["id"]);
                     declined += 1;
-                    rows.belief_sheet(&setup, None)
+                    rows.belief_sheet(&belief, None)
                 } else {
                     let input = input.expect("the check informs where the reference's does");
                     assert_eq!(input.seat, usize::from(player == "p2"));
@@ -169,7 +171,7 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
                     );
                     assert!(
                         matches!(
-                            rows.belief_sheet(&setup, None),
+                            rows.belief_sheet(&belief, None),
                             Err(BlockError::Unserved(_))
                         ),
                         "an engine is needed here"
@@ -178,7 +180,7 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
                         // Fail closed: an own side the engine cannot model is never served as "what was observed".
                         assert!(
                             matches!(
-                                rows.belief_sheet(&setup, Some(&Declining)),
+                                rows.belief_sheet(&belief, Some(&Declining)),
                                 Err(BlockError::Unserved(_))
                             ),
                             "{} {player} line {line}: an unmodelled own side is not served",
@@ -190,7 +192,7 @@ fn every_block_equals_the_typescript_belief_with_the_recorded_trapping_check() {
                         shows: &want["trap"]["shows"],
                         asked: RefCell::new(BTreeSet::new()),
                     };
-                    let found = rows.belief_sheet(&setup, Some(&table));
+                    let found = rows.belief_sheet(&belief, Some(&table));
                     let recorded: BTreeSet<String> = want["trap"]["shows"]
                         .as_object()
                         .unwrap()

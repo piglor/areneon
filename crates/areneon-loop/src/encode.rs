@@ -59,9 +59,9 @@ use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
 use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
-use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
+use crate::belief::sheet::{BeliefSetup, SheetBelief, refusal_of, refused_block};
 use crate::belief::slot::{BeliefError, SheetEntry, SlotEvidence};
-use crate::belief::solve::{OpponentMon, Outcome, Trapping, belief_values};
+use crate::belief::solve::{BeliefSolver, OpponentMon, Outcome, SlotShares, Trapping};
 use crate::belief::trapping::TrapCandidate;
 use crate::belief::trapping::{OwnMon, ProbedCheck, TrapInput, TrapLevel, TrapMon, TrapProbe};
 use crate::routing::RoutingLedger;
@@ -405,7 +405,7 @@ pub struct RowEncoder {
 /// What a run needs to give the encoder the `opponent_sheet` block: the belief's setup, the engine probe the own trapping check
 /// reads, and the routing ledger that decides, per game, whether every request of the game can be served natively.
 pub struct SheetServing {
-    setup: BeliefSetup,
+    belief: SheetBelief<'static>,
     probe: Box<dyn TrapProbe + Send + Sync>,
     ledger: RoutingLedger,
 }
@@ -418,7 +418,8 @@ impl SheetServing {
         ledger: RoutingLedger,
     ) -> Self {
         Self {
-            setup,
+            // One per run, for the life of its encoder: the solver borrows the setup and holds what it has worked out.
+            belief: SheetBelief::new(Box::leak(Box::new(setup))),
             probe,
             ledger,
         }
@@ -432,8 +433,8 @@ impl SheetServing {
     /// The belief's feature set hash is not a SHA-256 in lower-case hexadecimal.
     pub fn source_hash(&self, regime: Regime) -> Result<String, EncodeError> {
         match regime {
-            Regime::Closed => Ok(self.setup.features_hash.clone()),
-            Regime::Open => engine_sheet_hash_of(&self.setup.features_hash)
+            Regime::Closed => Ok(self.belief.setup.features_hash.clone()),
+            Regime::Open => engine_sheet_hash_of(&self.belief.setup.features_hash)
                 .map_err(|_| EncodeError::Sheet("the belief feature set hash is a SHA-256".into())),
         }
     }
@@ -470,13 +471,14 @@ impl SheetServing {
             )
         };
         let species = species_id(set).ok_or_else(unknown)?;
-        let formes: Vec<&str> = match self.setup.prior.species_of(&species) {
+        let formes: Vec<&str> = match self.belief.setup.prior.species_of(&species) {
             Some(found) => found.formes.iter().map(|f| f.id.as_str()).collect(),
             None => vec![species.as_str()],
         };
         let mut found = BTreeSet::new();
         for id in formes {
             let entry = self
+                .belief
                 .setup
                 .vocabulary
                 .roster
@@ -580,7 +582,7 @@ impl RowEncoder {
                 "a sheet belief needs the opponent_sheet encoder option".to_owned(),
             ));
         };
-        if named.as_slice() != serving.setup.features_hash.as_bytes() {
+        if named.as_slice() != serving.belief.setup.features_hash.as_bytes() {
             return Err(EncodeError::Options(
                 "the opponent_sheet hash is not the sheet belief's feature set hash".to_owned(),
             ));
@@ -1131,6 +1133,9 @@ fn request_parts(body: &Value) -> Option<Parts<'_>> {
     Some((idents, moves, targets))
 }
 
+/// The preview entries a belief was asked about, and what it gave.
+type Believed = (Vec<OpponentMon>, Result<Outcome<SlotShares>, BeliefError>);
+
 /// What one encoded row is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Encoded {
@@ -1323,7 +1328,7 @@ impl SeatRows {
         engine_sheet_of(opponent, &self.shown)
     }
 
-    /// The closed-regime `opponent_sheet` block at the request the seat's channel ends in, from the belief over the setup's
+    /// The closed-regime `opponent_sheet` block at the request the seat's channel ends in, from the belief over the run's
     /// prior, or a refused block with the fixed code of the belief's refusal.
     ///
     /// A move request's block reads the own request's trapping flags through the engine (`probe`, see [`SeatRows::trap_input`]):
@@ -1337,7 +1342,7 @@ impl SeatRows {
     /// move request whose trapping check needs an engine and no `probe` was given); a defect of the run.
     pub fn belief_sheet(
         &self,
-        setup: &BeliefSetup,
+        belief: &SheetBelief<'_>,
         probe: Option<&dyn TrapProbe>,
     ) -> Result<Value, BlockError> {
         if !self.ends_in_request() {
@@ -1350,11 +1355,11 @@ impl SeatRows {
                 "an engine-sent sheet belongs to the open regime's builder",
             ));
         }
-        let (mons, found) = self.believe(setup, probe, opponent)?;
+        let (mons, found) = self.believe(&belief.solver, probe, opponent)?;
         Ok(match found {
-            Ok(outcome) => closed_block(&outcome, &mons, &setup.features_hash, setup.k),
+            Ok(outcome) => belief.block(&outcome, &mons),
             Err(e) => match refusal_of(e) {
-                Ok(code) => refused_block(&mons, code, &setup.features_hash),
+                Ok(code) => refused_block(&mons, code, &belief.setup.features_hash),
                 Err(defect) => return Err(BlockError::Defect(defect)),
             },
         })
@@ -1373,13 +1378,13 @@ impl SeatRows {
     /// engine and no `probe` was given, or the engine declined a candidate; a defect of the run.
     pub fn open_sheet(
         &self,
-        setup: &BeliefSetup,
+        belief: &SheetBelief<'_>,
         probe: Option<&dyn TrapProbe>,
     ) -> Result<Value, BlockError> {
         let sheet = self.engine_sheet().map_err(BlockError::Sheet)?;
         let (_, sides) = self.reducer.view();
         let opponent = sides.get(1).ok_or(BlockError::NotAtRequest)?;
-        let (mons, found) = self.believe(setup, probe, opponent)?;
+        let (mons, found) = self.believe(&belief.solver, probe, opponent)?;
         let believed = match found {
             Ok(Outcome::Slots(slots)) => Some(slots),
             // A disguise mixture is refused by the block (`disguise_unsettled`): every share unknown.
@@ -1390,7 +1395,7 @@ impl SeatRows {
             },
         };
         let mut block = sheet.to_json();
-        block["source"]["hash"] = Value::String(engine_sheet_hash_of(&setup.features_hash)?);
+        block["source"]["hash"] = Value::String(engine_sheet_hash_of(&belief.setup.features_hash)?);
         if let Some(slots) = believed {
             if slots.len() != sheet.slots.len()
                 || slots
@@ -1417,10 +1422,10 @@ impl SeatRows {
     /// preview entries it was given.
     fn believe(
         &self,
-        setup: &BeliefSetup,
+        solver: &BeliefSolver<'_>,
         probe: Option<&dyn TrapProbe>,
         opponent: &areneon_observe_core::reducer::state::Side,
-    ) -> Result<(Vec<OpponentMon>, Result<Outcome, BeliefError>), BlockError> {
+    ) -> Result<Believed, BlockError> {
         let input = self.trap_input();
         let check = match (&input, probe) {
             (None, _) => None,
@@ -1530,13 +1535,7 @@ impl SeatRows {
             })
             .collect();
         let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
-        let found = belief_values(
-            &setup.prior,
-            &setup.vocabulary,
-            &setup.config,
-            &mons,
-            trapping,
-        );
+        let found = solver.values(&mons, trapping);
         // A candidate the engine would not judge showed what was observed: that can differ from the TypeScript block, so the
         // block is not served (the game's routing keeps such a request out of a native game).
         if check.as_ref().is_some_and(ProbedCheck::declined) {
@@ -1715,8 +1714,8 @@ impl SeatRows {
         })?;
         let probe: &dyn TrapProbe = serving.probe.as_ref();
         let built = match encoder.regime {
-            Regime::Closed => self.belief_sheet(&serving.setup, Some(probe)),
-            Regime::Open => self.open_sheet(&serving.setup, Some(probe)),
+            Regime::Closed => self.belief_sheet(&serving.belief, Some(probe)),
+            Regime::Open => self.open_sheet(&serving.belief, Some(probe)),
         };
         let block = built.map_err(|e| EncodeError::Sheet(format!("{e}")))?;
         let want = serving.source_hash(encoder.regime)?;
