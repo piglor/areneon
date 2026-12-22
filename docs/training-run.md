@@ -1733,7 +1733,8 @@ A run whose config declares `generation.backends` plays its generations through 
 **A damage row that differs from Showdown's.** Each native generation computes the damage rows of a sample of its games again on Showdown. If one differs, the attempt is thrown away and the run plays on Showdown, which is much slower, until the owner decides. Every earlier generation that played natively is marked as well.
 
 - The watchdog prints a `WARNING` with the generation, the time, the reason and the marked generations. The run report has the same sentence at the top.
-- A pair that learned from a marked generation can't be adopted: `python -m areneon_ml.checkpoint adoptable --run-dir RUN --checkpoints PREVIEW BATTLE` refuses it, and the `provenance` export refuses the run, because an export has no place for the mark.
+- A pair that learned from a marked generation can't be adopted: `python -m areneon_ml.loop adoptable --run-dir RUN --generation N` refuses it. `loop provenance` refuses the run as well, unless you ask for an export that is marked as no evidence for adoption (`--not-for-adoption` or `--mark-refused`). Pulling the run from the archive works, warns, and marks its export in the same way.
+- **Known limit:** the mark is an event in `backend-events.jsonl`, and the halted generation keeps a copy once it has committed. If somebody deletes the log after the halt and before that commit, the mark can be lost. Only a log head that was written down outside the run (`event_log_head`, `--journaled-heads`) shows that events are missing.
 - Only the owner may lift the mark, with a `clear` event after the cause is known. **No command writes that event yet**, so today a mark stays: `switch-backend` changes only where the run plays.
 
 ### Running a native run (the owner's M-A command)
