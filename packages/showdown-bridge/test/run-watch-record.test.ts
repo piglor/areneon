@@ -51,9 +51,9 @@ describe("the whole set of a run's watch records", async () => {
   const refused = Object.entries(sets).filter(([, set]) => set.refused !== null);
 
   it("gives the newest record of a set that holds together", async () => {
-    expect(read.map(([name]) => name)).toEqual(["none", "goes-on-after-an-accepted-stop", "stopped"]);
+    expect(read.map(([name]) => name)).toEqual(["none", "goes-on-after-an-accepted-stop", "stopped", "accepted-and-another-stop"]);
     const newest = await Promise.all(read.map(([, set]) => readRunWatchRecords(set.records, set.known)));
-    expect(newest.map((record) => [record?.sequence, record?.stop?.cause])).toEqual([[undefined, undefined], [3, undefined], [2, "plateau"]]);
+    expect(newest.map((record) => [record?.sequence, record?.stop?.cause])).toEqual([[undefined, undefined], [3, undefined], [2, "plateau"], [2, "disk"]]);
   });
 
   it.each(refused)("refuses one with %s, so that no stop and no hours are forgotten", async (_, set) => {
