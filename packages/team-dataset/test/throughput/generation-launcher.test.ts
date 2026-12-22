@@ -150,17 +150,22 @@ describe("the native run", () => {
   });
 
   it("starts the session exactly as the training loop does (fixtures/native-loop/session-command.json; the loop's side is tests/ml/loop/test_native_service.py)", async () => {
-    const expected = JSON.parse(readFileSync(new URL("../../../../fixtures/native-loop/session-command.json", import.meta.url), "utf8")) as { run: { native_threads: number }; play_script: string; arguments: string[]; environment: Record<string, string | string[]> };
+    const expected = JSON.parse(readFileSync(new URL("../../../../fixtures/native-loop/session-command.json", import.meta.url), "utf8")) as { run: { native_threads: number }; play_script: string; arguments: string[]; environment: Record<string, string | string[]>; differs: Record<string, string> };
     const s = setup("native-wave", String(expected.run.native_threads));
-    await runGenerationLauncher(s.argv(), s.io());
-    const first = s.log()[0] as { argv: string[]; auditCommand: string; rayon: string; threads: string; service: string };
+    const io = s.io();
+    await runGenerationLauncher(s.argv(), io);
+    const first = s.log()[0] as { argv: string[]; env: Record<string, string> };
     const names = new Map([[s.w.config, "<config>"], [s.w.runDir, "<run-dir>"], ["/e.json", "<engine-data>"], ["/py", "<worker-python>"], ["enc1:abc", "<encoder-version>"]]);
     const named = (list: string[]): string[] => list.map((item) => names.get(item) ?? item);
     expect(named(first.argv)).toEqual(expected.arguments);
-    // The service command is the shell's own, unchanged, on both sides (the launcher refuses the fixture's: it names no seat configuration).
-    expect(first.service).toBe(s.w.service);
+    // Every variable the launcher adds or changes, so one that only this side sets is found; the ones that may differ are named in the fixture.
+    const changed = Object.fromEntries(Object.entries(first.env).filter(([name, value]) => io.env[name] !== value));
+    expect(Object.keys(expected.differs).filter((name) => !(name in changed))).toEqual([]);
     const { ARENEON_WAVE_SERVICE_COMMAND: _service, ...environment } = expected.environment;
-    expect({ ARENEON_AUDIT_COMMAND: named(JSON.parse(first.auditCommand) as string[]), ARENEON_NATIVE_THREADS: first.threads, RAYON_NUM_THREADS: first.rayon }).toEqual(environment);
+    const shown = Object.entries(changed).filter(([name]) => !(name in expected.differs)).map(([name, value]) => [name, value.startsWith("[") ? named(JSON.parse(value) as string[]) : value]);
+    expect(Object.fromEntries(shown)).toEqual(environment);
+    // The service command is the shell's own on both sides (the launcher refuses the fixture's: it names no seat configuration).
+    expect(first.env.ARENEON_WAVE_SERVICE_COMMAND).toBe(s.w.service);
     expect(LAUNCHER_OPTIONS["play-script"].default).toBe(expected.play_script);
   });
 

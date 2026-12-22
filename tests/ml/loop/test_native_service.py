@@ -4,6 +4,7 @@ window's launcher starts them, with the inference service checked before anythin
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -57,12 +58,16 @@ def test_the_loop_starts_the_session_the_window_measures(monkeypatch: pytest.Mon
     node, script, *arguments = player()._session_command(request)
     assert (node, script) == ("node", f"/repo/{EXPECTED['play_script']}")
     assert arguments == EXPECTED["arguments"]
-    found = player()._environment(asked) or {}
-    shown = {
-        name: json.loads(found[name]) if isinstance(value, list) else found[name]
-        for name, value in EXPECTED["environment"].items()
-    }
-    assert shown == EXPECTED["environment"]
+    # Every variable the loop adds or changes, so one that only this side sets is found.
+    before = {SERVICE_COMMAND: json.dumps(RUN["service_command"], indent=1), "PATH": "/bin"}
+    found = native_environment(asked, FILES, before) or {}
+    changed = {name: value for name, value in found.items() if before.get(name) != value}
+    assert {k: json.loads(v) if v.startswith("[") else v for k, v in changed.items()} == (
+        EXPECTED["environment"]
+    )
+    assert before.keys() <= found.keys()
+    assert not EXPECTED["differs"].keys() & found.keys()
+    assert player()._environment(asked) == native_environment(asked, FILES, os.environ)
 
 
 def test_a_run_without_the_service_keeps_its_command_line_and_environment() -> None:

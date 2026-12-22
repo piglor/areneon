@@ -1,5 +1,5 @@
 {
-  "about": "How a native run on the inference service starts its play session. The throughput window's launcher and the training loop must both start it exactly so: what is measured is what trains. Names in angle brackets stand for the run's own values.",
+  "about": "How a native run on the inference service starts its play session. The throughput window's launcher and the training loop must both start it exactly so: what is measured is what trains. environment holds every variable either of them adds or changes; the ones only one side sets are named in differs, with the reason. Names in angle brackets stand for the run's own values.",
   "run": {
     "config": "<config>",
     "run_dir": "<run-dir>",
@@ -30,5 +30,9 @@
     "ARENEON_NATIVE_THREADS": "2",
     "ARENEON_WAVE_SERVICE_COMMAND": ["<python>", "-m", "areneon_ml.native_play.service", "--slots", "512"],
     "RAYON_NUM_THREADS": "2"
+  },
+  "differs": {
+    "ARENEON_NATIVE_AUDIT": "The launcher sets the audit of the whole session (the plan's audit_mode). The loop schedules it for each generation in the standing file, which wins over the variable: full for five clean generations and for the first one of a process, then the plan's sample.",
+    "ARENEON_PHASE_LOG": "The launcher's own measurement of the start-up phases; it changes nothing that is played."
   }
 }
