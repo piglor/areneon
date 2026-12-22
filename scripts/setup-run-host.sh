@@ -25,18 +25,28 @@ done
 
 repo="${RUN_HOST_REPO_URL:-https://github.com/piglor/areneon}"
 if [[ ! -e "$dir" ]]; then
-  mkdir -p -- "$dir"
-  git -C "$dir" init -q
-  git -C "$dir" remote add origin "$repo"
-  git -C "$dir" fetch -q --depth 1 origin "$commit" || die commit_missing "the repository has no such commit (remove the new directory before a retry)"
-  git -C "$dir" checkout -q --detach FETCH_HEAD
+  # Made beside its place and moved there when it is whole, so an interrupted start leaves no half checkout under --dir.
+  mkdir -p -- "$(dirname -- "$dir")"
+  part=$(mktemp -d "$dir.partial-XXXXXX")
+  trap 'rm -rf -- "$part"' EXIT
+  git -C "$part" init -q
+  git -C "$part" remote add origin "$repo"
+  git -C "$part" fetch -q --depth 1 origin "$commit" || die fetch_failed "the commit could not be fetched: the repository does not have it or cannot be reached; run the script again"
+  git -C "$part" checkout -q --detach FETCH_HEAD
+  chmod 755 "$part"
+  mv -T -- "$part" "$dir"
+  trap - EXIT
 elif [[ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$(cd -- "$dir" && pwd -P)" ]]; then
   die directory_in_use "--dir exists and is not a checkout this script made"
+elif ! git -C "$dir" rev-parse -q --verify HEAD >/dev/null; then
+  die checkout_incomplete "--dir holds a checkout that was never finished: remove it and run the script again"
 fi
 cd -- "$dir"
 [[ "$(git rev-parse HEAD)" == "$commit" ]] || die commit_mismatch "the checkout is at another commit"
 git submodule update -q --init --depth 1 vendor/pokemon-showdown
 [[ -z "$(git status --porcelain --untracked-files=no)" ]] || die tree_dirty "the checkout has changed tracked files"
+# Python is started here, so a stray module of this directory or of scripts/ could be imported in place of the real one.
+[[ -z "$(git ls-files --others --exclude-standard -- '*.py' '*.pyc' '*.so' | head -n 1)" ]] || die untracked_code "the checkout holds Python files that are not the commit's"
 
 pin() { sed -n "s/^  \"$1\": \"\([0-9a-f.]*\)\",\$/\1/p" config/run-host/requirements.json; }
 version=$(pin uv_version) digest=$(pin uv_sha256)
