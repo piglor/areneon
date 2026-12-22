@@ -538,6 +538,18 @@ def measure(  # noqa: PLR0913
     return entry
 
 
+def checkout_state() -> str | None:
+    """``clean``, or ``dirty`` when the checkout differs from its commit (changed, staged or
+    untracked files), so that the commit's name does not say what ran; None when git cannot say."""
+    try:
+        done = subprocess.run(
+            ["git", "status", "--porcelain"], cwd=ROOT, capture_output=True, text=True, check=True
+        )
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return "dirty" if done.stdout.strip() else "clean"
+
+
 def driver_version() -> str | None:
     """The NVIDIA driver's version, or None where ``nvidia-smi`` is missing or fails."""
     query = ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"]

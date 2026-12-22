@@ -747,6 +747,7 @@ def test_the_md_recipe_is_the_committed_run_config_s_training_settings(inputs: l
 def test_the_production_profile_runs_without_a_teacher_and_goes_on_from_what_is_done(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(lb, "checkout_state", lambda: "clean")
     monkeypatch.setattr(graphs, "backend_for", lambda device: EagerBackend())
     cases = [
         matrix.Case(n, 1, False, "fp32", g, None, "tiny-sheet") for n, g in ((8, False), (8, True))
@@ -782,53 +783,115 @@ def test_the_production_profile_runs_without_a_teacher_and_goes_on_from_what_is_
     assert [entry.get("case") for entry in seen] == [cases[1].name]
 
 
-def test_a_result_measured_under_anything_else_is_measured_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def resumed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inputs: lp.Inputs) -> Any:
+    """Runs one case and one pair with stand-ins; gives what was measured and the record."""
+    monkeypatch.setattr(lp, "build_inputs", lambda *_: inputs)
+    monkeypatch.setattr(lb, "checkout_state", lambda: "clean")
     ran: list[str] = []
+    status = {"case": "ok"}
 
     def measured(**arguments: Any) -> dict[str, Any]:
         ran.append(arguments["model"])
-        return {"status": "ok"}
-
-    monkeypatch.setattr(lp, "measure", measured)
+        return {"status": status["case"]}
 
     def compared(**_: Any) -> dict[str, Any]:
         ran.append("pair")
         return {}
 
+    monkeypatch.setattr(lp, "measure", measured)
     monkeypatch.setattr(lp, "equivalence", compared)
-    case = matrix.Case(8, 1, False, "fp32")
-    arguments: dict[str, Any] = {
-        **MATRIX_ARGS,
-        "cases": [case],
-        "equivalences": [("8", "16")],
-        "work_dir": tmp_path,
-    }
-    first = lp.run_matrix(**arguments)
-    done = {case.name: first["results"][0], "8,16": first["equivalence"][0]}
-    ran.clear()
-    lp.run_matrix(**arguments, done=done)
-    assert ran == [], "the same commit, machine and settings: nothing is measured again"
 
-    def again(changed: dict[str, Any]) -> list[str]:
+    def run(done: dict[str, Any] | None = None, **changed: Any) -> tuple[list[str], dict[str, Any]]:
         ran.clear()
-        lp.run_matrix(**{**arguments, **changed}, done=done)
-        return ran
+        status["case"] = changed.pop("status", "ok")
+        arguments: dict[str, Any] = {
+            **MATRIX_ARGS,
+            "cases": [matrix.Case(8, 1, False, "fp32")],
+            "equivalences": [("8", "16")],
+            "work_dir": tmp_path,
+            **changed,
+        }
+        record = lp.run_matrix(**arguments, done=done)
+        entries = record["results"] + record["equivalence"]
+        by_name = {e.get("case") or e["pair"]: json.loads(json.dumps(e)) for e in entries}
+        return list(ran), by_name
 
-    both = ["tiny", "pair"]
-    assert again({"commit": "d" * 40}) == both
-    assert again({"minibatch": 128}) == both
-    assert again({"iterations": 2}) == both
-    assert again({"profile": "production", "pair_model": "tiny"}) == both, "another recipe"
+    return run
+
+
+BOTH = ["tiny", "pair"]
+
+
+def test_a_result_measured_under_anything_else_is_measured_again(
+    resumed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran, done = resumed()
+    assert ran == BOTH
+    assert resumed(done)[0] == [], "the same commit, machine and settings: nothing is repeated"
+    assert resumed(done, commit="d" * 40)[0] == BOTH
+    assert resumed(done, minibatch=128)[0] == BOTH
+    assert resumed(done, iterations=2)[0] == BOTH
+    assert resumed(done, profile="production", pair_model="tiny")[0] == BOTH, "another recipe"
+    assert resumed({k: {**e, "measured_under": None} for k, e in done.items()})[0] == BOTH
     facts = lp.environment
-    for key, value in (("gpu_name", "Another GPU"), ("driver_version", "1.2")):
-        monkeypatch.setattr(lp, "environment", lambda d, c, k=key, v=value: {**facts(d, c), k: v})
-        assert again({}) == both
-    unstamped = {name: {**entry, "measured_under": None} for name, entry in done.items()}
-    monkeypatch.setattr(lp, "environment", facts)
-    done = unstamped
-    assert again({}) == both
+    monkeypatch.setattr(lp, "environment", lambda d, c: {**facts(d, c), "torch": "0.0"})
+    assert resumed(done)[0] == BOTH
+
+
+@pytest.mark.parametrize("state", ["dirty", None])
+def test_a_checkout_with_changes_gives_and_takes_no_earlier_result(
+    resumed: Any, monkeypatch: pytest.MonkeyPatch, state: str | None
+) -> None:
+    _, clean = resumed()
+    monkeypatch.setattr(lb, "checkout_state", lambda: state)
+    ran, dirty = resumed(clean)
+    assert ran == BOTH, "a clean result is not this code's"
+    assert all("measured_under" not in entry for entry in dirty.values())
+    assert resumed(dirty)[0] == BOTH, "nor is one dirty checkout another's"
+    monkeypatch.setattr(lb, "checkout_state", lambda: "clean")
+    assert resumed(dirty)[0] == BOTH, "the commit's name does not say what ran"
+
+
+def test_only_what_was_measured_is_kept(resumed: Any) -> None:
+    name = matrix.Case(8, 1, False, "fp32").name
+    ticks = iter(range(0, 10_000, 100))
+    _, skipped = resumed(budget_seconds=1, clock=lambda: float(next(ticks)))
+    assert skipped[name]["status"] == "skipped_time_budget"
+    assert "measured_under" not in skipped[name]
+    assert resumed(skipped)[0] == ["tiny"], "a larger budget measures it; the pair stands"
+    for status in ("unsupported", "error"):
+        _, found = resumed(status=status)
+        assert "measured_under" not in found[name]
+        assert resumed(found)[0] == ["tiny"]
+    for status in ("out_of_memory", "resident_over_budget"):
+        _, found = resumed(status=status)
+        assert resumed(found)[0] == [], "a finding about this machine"
+    # a stamp alone is not enough
+    _, done = resumed()
+    done[name]["status"] = "skipped_time_budget"
+    assert resumed(done)[0] == ["tiny"]
+
+
+def test_an_unknown_fact_never_matches_and_no_gpu_is_a_known_one() -> None:
+    facts = {
+        "commit": "c" * 40,
+        "gpu_name": "A GPU",
+        "driver_version": "570.1",
+        "torch": "2.14",
+        "cuda": "13.0",
+        "device": "cuda",
+    }
+    assert lp.stamped_facts(facts, "clean") == facts
+    for key in ("gpu_name", "driver_version", "torch", "cuda", "commit"):
+        assert lp.stamped_facts({**facts, key: None}, "clean") is None, key
+    assert lp.stamped_facts(facts, "dirty") is None
+    assert lp.stamped_facts(facts, None) is None
+    cpu = {**facts, "device": "cpu", "gpu_name": None, "driver_version": None, "cuda": None}
+    found = lp.stamped_facts(cpu, "clean")
+    assert found is not None
+    assert (found["gpu_name"], found["driver_version"], found["cuda"]) == ("no GPU",) * 3
+    assert lp.stamped_facts({**cpu, "torch": None}, "clean") is None
 
 
 def test_the_md_recipe_reads_its_sizes_from_its_own_config(tmp_path: Path) -> None:

@@ -155,6 +155,9 @@ PHASES = (
 )
 #: What must be equal for an earlier run's result to stand for this one's (``run_matrix``).
 STAMPED_FACTS = ("commit", "gpu_name", "driver_version", "torch", "cuda", "device")
+#: The statuses of a case or pair that was really measured. Running out of memory is a finding; a
+#: case skipped for time, one the device cannot run and an error are none, and are tried again.
+MEASURED = ("ok", "resident_over_budget", "out_of_memory")
 #: The directory name the benchmark never touches.
 PRIVATE_DIRECTORY = "private-data"
 
@@ -1010,6 +1013,16 @@ def run_sweep(  # noqa: PLR0913
     }
 
 
+def stamped_facts(facts: Mapping[str, Any], checkout: str | None) -> dict[str, Any] | None:
+    """What a result was measured on, or None when it must not stand for another run's: the
+    checkout is not exactly its commit, or a fact is unknown (two unknown values are not equal).
+    Without a GPU its name and driver are known to be none."""
+    known = {key: facts[key] for key in STAMPED_FACTS}
+    if known["device"] != "cuda":
+        known |= {key: "no GPU" for key in ("gpu_name", "driver_version", "cuda")}
+    return None if checkout != "clean" or None in known.values() else known
+
+
 def run_matrix(  # noqa: PLR0913
     *,
     commit: str,
@@ -1038,10 +1051,11 @@ def run_matrix(  # noqa: PLR0913
 ) -> dict[str, Any]:
     """Every case of the matrix, then every equivalence pair, on one set of synthetic inputs.
 
-    ``progress`` gets each case and each pair as it finishes, stamped with what it was measured
-    under (``measured_under``: the commit, GPU, driver, torch, recipe and settings). ``done`` holds
-    results of an earlier run, by case name or pair. One is taken as it is only when its stamp is
-    this run's; any other is measured again.
+    ``progress`` gets each case and each pair as it finishes. One that was really measured
+    (``MEASURED``) is stamped with what it was measured under (``measured_under``: the commit, GPU,
+    driver, torch, recipe and settings), unless the checkout has changes or a fact is unknown.
+    ``done`` holds results of an earlier run, by case name or pair. One is taken as it is only when
+    it was measured and its stamp is this run's; any other is measured again.
 
     The teacher cache is built once and timed before the first case, so a cache-on case measures
     the steady state. Cases still waiting when ``budget_seconds`` has passed are recorded as
@@ -1063,23 +1077,39 @@ def run_matrix(  # noqa: PLR0913
     torch.manual_seed(0)
     pair_model = pair_model or matrix.profile_model(profile) or model
     facts = environment(device, commit)
-    stamp = {
-        **{key: facts[key] for key in STAMPED_FACTS},
-        "recipe": recipe,
-        "model": model,
-        "ppo_sha256": sha256_hex(jcs(ppo)),
-        "placement": placement,
-        "resident_mb": resident_mb,
-        "decisions": decisions,
-        "teacher_examples": teacher_examples,
-        "iterations": iterations,
-        "warmup": warmup,
-        "profile_runs": profile_runs,
-        "probe": probe,
-        "pair_model": pair_model,
-        "pair_load_processes": equivalence_load_processes,
+    measured_on = stamped_facts(facts, base.checkout_state())
+    stamp = (
+        None
+        if measured_on is None
+        else {
+            **measured_on,
+            "recipe": recipe,
+            "model": model,
+            "ppo_sha256": sha256_hex(jcs(ppo)),
+            "placement": placement,
+            "resident_mb": resident_mb,
+            "decisions": decisions,
+            "teacher_examples": teacher_examples,
+            "iterations": iterations,
+            "warmup": warmup,
+            "profile_runs": profile_runs,
+            "probe": probe,
+            "pair_model": pair_model,
+            "pair_load_processes": equivalence_load_processes,
+        }
+    )
+    done = {
+        name: entry
+        for name, entry in (done or {}).items()
+        if stamp is not None
+        and entry.get("status") in MEASURED
+        and entry.get("measured_under") == stamp
     }
-    done = {k: e for k, e in (done or {}).items() if e.get("measured_under") == stamp}
+
+    def stamped(entry: dict[str, Any]) -> dict[str, Any]:
+        measured = stamp is not None and entry["status"] in MEASURED
+        return {**entry, "measured_under": stamp} if measured else entry
+
     models = list(dict.fromkeys([*(case.model or model for case in cases), pair_model]))
     with tempfile.TemporaryDirectory(dir=work_dir, prefix="learner-production-") as directory:
         # One set of inputs per model measured (a sheet model reads blocks the others refuse);
@@ -1134,7 +1164,7 @@ def run_matrix(  # noqa: PLR0913
                     graph_scoring=case.graph_scoring,
                     recipe=recipe,
                 )
-            entry |= {"case": case.name, "measured_under": stamp}
+            entry = stamped({**entry, "case": case.name})
             results.append(entry)
             progress(entry)
         compared: list[dict[str, Any]] = []
@@ -1143,23 +1173,24 @@ def run_matrix(  # noqa: PLR0913
             if name in done:
                 compared.append(done[name])
                 continue
-            found = _pair_record(
-                pair,
-                device,
-                lambda first, second: equivalence(
-                    inputs=by_model[pair_model],
-                    model=pair_model,
-                    minibatch=minibatch,
-                    epochs=epochs,
-                    device_name=device_name,
-                    first=first,
-                    second=second,
-                    load_processes=equivalence_load_processes,
-                    probe=probe,
-                    recipe=recipe,
-                ),
+            found = stamped(
+                _pair_record(
+                    pair,
+                    device,
+                    lambda first, second: equivalence(
+                        inputs=by_model[pair_model],
+                        model=pair_model,
+                        minibatch=minibatch,
+                        epochs=epochs,
+                        device_name=device_name,
+                        first=first,
+                        second=second,
+                        load_processes=equivalence_load_processes,
+                        probe=probe,
+                        recipe=recipe,
+                    ),
+                )
             )
-            found["measured_under"] = stamp
             compared.append(found)
             progress(found)
         first_inputs = next(iter(by_model.values()), None)

@@ -352,6 +352,31 @@ def test_the_environment_names_the_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
     assert lb.environment(torch.device("cpu"), "e" * 40)["driver_version"] is None
 
 
+def test_the_checkout_is_clean_only_when_git_says_it_equals_its_commit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def git(*args: str) -> None:
+        name = ["-c", "user.name=t", "-c", "user.email=t@t"]
+        subprocess.run(["git", *name, *args], cwd=tmp_path, check=True, capture_output=True)
+
+    monkeypatch.setattr(lb, "ROOT", tmp_path)
+    assert lb.checkout_state() is None, "no repository: unknown, never clean"
+    git("init", "-q")
+    (tmp_path / "a.py").write_text("1")
+    git("add", ".")
+    git("commit", "-q", "-m", "x")
+    assert lb.checkout_state() == "clean"
+    (tmp_path / "b.py").write_text("2")
+    assert lb.checkout_state() == "dirty", "a file the commit does not have may be imported"
+    (tmp_path / "b.py").unlink()
+    (tmp_path / "a.py").write_text("3")
+    assert lb.checkout_state() == "dirty"
+    git("add", ".")
+    assert lb.checkout_state() == "dirty"
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    assert lb.checkout_state() is None
+
+
 @pytest.mark.parametrize(
     ("script", "expected"),
     [("echo ' 570.86.15'; echo 570.86.15", "570.86.15"), ("true", None), ("exit 9", None)],
