@@ -45,6 +45,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from areneon_contracts.backend_event import BackendEventError
 from areneon_contracts.contracts import ContractError, jcs
 
 from areneon_ml.checkpoint.files import CheckpointFileError
@@ -66,10 +67,11 @@ from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.native_eligible import native_wave_refusals
-from areneon_ml.loop.native_run import NativeRun
+from areneon_ml.loop.native_run import NativeRun, NativeStandingError
 from areneon_ml.loop.play import NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
+from areneon_ml.loop.switch_backend import SwitchError, switch_backend
 from areneon_ml.loop.teacher import import_teacher
 from areneon_ml.loop.warm_start import WarmStartError, import_clone
 from areneon_ml.model.encoder import encoder_version
@@ -527,6 +529,18 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         "--situational",
         type=Path,
         help="a situational move-use summary (python -m areneon_ml.report.situational --out)",
+    )
+    switch = commands.add_parser(
+        "switch-backend", help="play a run's next generations on Showdown, or natively again"
+    )
+    switch.add_argument("--run-dir", type=Path, required=True)
+    switch.add_argument("--to", choices=("showdown", "native"), required=True)
+    switch.add_argument(
+        "--journal",
+        type=_positive,
+        default=None,
+        help="the number of the journal note that holds the owner's decision (required with --to "
+        "native). It is stored in the run's event log and does not prove who gave the command",
     )
     progress = commands.add_parser("progress", help="progress evaluation of a committed generation")
     progress.add_argument("--run-dir", type=Path, required=True)
@@ -1167,6 +1181,7 @@ def _loop_share(args: argparse.Namespace) -> dict[str, object]:
 
 
 _SIMPLE = {
+    "switch-backend": lambda args: switch_backend(args.run_dir, args.to, args.journal),
     "loop-share": _loop_share,
     "progress": _progress,
     "scripted-h2h": _scripted,
@@ -1259,6 +1274,9 @@ def main(argv: list[str] | None = None) -> int:
     except (
         RunConfigError,
         LoopError,
+        SwitchError,
+        BackendEventError,
+        NativeStandingError,
         WarmStartError,
         layout.RunDirError,
         LearnerError,

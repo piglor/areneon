@@ -1397,6 +1397,20 @@ A native run is held to its native host: `native/host.json` in the run directory
 generations (`engine`, or `wave-host` with `--native-wave`), and a resume that asks for another one is refused. To
 change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
 
+**To move a run off the native engine, or back,** stop the driver, run one command and start the driver again:
+
+```bash
+.venv/bin/python -m areneon_ml.loop switch-backend --run-dir RUN --to showdown
+.venv/bin/python -m areneon_ml.loop switch-backend --run-dir RUN --to native --journal NUMBER
+```
+
+The next generation, and every later one, is played in that mode; what is already committed stays as it is. The command
+refuses while a driver is running, and when the run already plays that way. Anybody may switch to Showdown.
+**Back to native is the owner's decision:** `--journal` is the number of the journal note that holds it. The number is
+kept in `backend-events.jsonl` so that the note can be found. It does not prove who ran the command, and an automated agent
+runs it only on the owner's own words. It is refused after the check with the run's own model found a difference, and
+while that check is overdue.
+
 A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
 process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`
 all kill the process tree (the process, everything below it, and anything it started and left behind) and the driver stops with the `PlayError` (it carries the end of
