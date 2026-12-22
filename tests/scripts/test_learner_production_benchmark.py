@@ -729,6 +729,7 @@ def test_the_md_recipe_is_the_committed_run_config_s_training_settings(inputs: l
     ppo = committed["ppo"]
     assert ppo["learning_rate_micro"] == 30
     assert lp.recipe_ppo("md") == ppo
+    assert lp.recipe_config("lineage") == lp.base.PUBLIC_CONFIG
     cfg = lp.production_config(
         "tiny-sheet", ppo["minibatch_size"], ppo["epochs"], "cpu", "0" * 64, recipe="md"
     )
@@ -766,14 +767,77 @@ def test_the_production_profile_runs_without_a_teacher_and_goes_on_from_what_is_
     assert record["results"][0]["phase_seconds"]["teacher_fetch"] == 0.0
     assert record["equivalence"][0]["bit_identical"] is True
     assert matrix.summarise(record)["cases"][0]["recipe"] == "md"
+    # the values used are recorded, not the config's own
+    used = record["settings"]["ppo"]
+    assert (used["minibatch_size"], used["epochs"]) == (256, 1)
+    assert used["learning_rate_micro"] == 30
     # a second run measures only what is missing
-    done = {entry.get("case") or entry["pair"]: entry for entry in seen}
+    done = {entry.get("case") or entry["pair"]: json.loads(json.dumps(entry)) for entry in seen}
     assert len(done) == 3
     del done[cases[1].name]
     seen.clear()
     again = lp.run_matrix(**arguments, done=done)
     assert again["results"][0] is done[cases[0].name]
-    assert [entry.get("case") for entry in seen if "case" in entry] == [cases[1].name]
+    assert [entry.get("case") for entry in seen] == [cases[1].name]
+
+
+def test_a_result_measured_under_anything_else_is_measured_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran: list[str] = []
+
+    def measured(**arguments: Any) -> dict[str, Any]:
+        ran.append(arguments["model"])
+        return {"status": "ok"}
+
+    monkeypatch.setattr(lp, "measure", measured)
+    monkeypatch.setattr(lp, "equivalence", lambda **_: ran.append("pair") or {})
+    case = matrix.Case(8, 1, False, "fp32")
+    arguments: dict[str, Any] = {
+        **MATRIX_ARGS,
+        "cases": [case],
+        "equivalences": [("8", "16")],
+        "work_dir": tmp_path,
+    }
+    first = lp.run_matrix(**arguments)
+    done = {case.name: first["results"][0], "8,16": first["equivalence"][0]}
+    ran.clear()
+    lp.run_matrix(**arguments, done=done)
+    assert ran == [], "the same commit, machine and settings: nothing is measured again"
+
+    def again(changed: dict[str, Any]) -> list[str]:
+        ran.clear()
+        lp.run_matrix(**{**arguments, **changed}, done=done)
+        return ran
+
+    both = ["tiny", "pair"]
+    assert again({"commit": "d" * 40}) == both
+    assert again({"minibatch": 128}) == both
+    assert again({"iterations": 2}) == both
+    assert again({"profile": "production", "pair_model": "tiny"}) == both, "another recipe"
+    facts = lp.environment
+    for key, value in (("gpu_name", "Another GPU"), ("driver_version", "1.2")):
+        monkeypatch.setattr(lp, "environment", lambda d, c, k=key, v=value: {**facts(d, c), k: v})
+        assert again({}) == both
+    unstamped = {name: {**entry, "measured_under": None} for name, entry in done.items()}
+    monkeypatch.setattr(lp, "environment", facts)
+    done = unstamped
+    assert again({}) == both
+
+
+def test_the_md_recipe_reads_its_sizes_from_its_own_config(tmp_path: Path) -> None:
+    root = tmp_path
+    (root / "config/training").mkdir(parents=True)
+    committed = json.loads((lp.ROOT / lp.MD_CONFIG).read_text())
+    committed["model"]["d_model"] = 128
+    committed["learner"]["threads"] = 3
+    (root / lp.MD_CONFIG).write_text(json.dumps(committed))
+    # the other config is absent there: reading it would fail
+    made = lp.production_config("production-md", 256, 4, "cpu", "0" * 64, root, recipe="md")
+    assert made.model.d_model == 128
+    assert made.threads == 3
+    with pytest.raises(FileNotFoundError):
+        lp.production_config("production-md", 256, 4, "cpu", "0" * 64, root)
 
 
 def test_the_matrix_refuses_a_private_directory(tmp_path: Path) -> None:

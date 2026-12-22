@@ -345,8 +345,27 @@ def test_the_environment_names_the_gpu(monkeypatch: pytest.MonkeyPatch) -> None:
         total_memory = 1234
 
     monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _d: Props())
+    monkeypatch.setattr(lb, "driver_version", lambda: "570.1")
     facts = lb.environment(torch.device("cuda"), "e" * 40)
     assert (facts["gpu_name"], facts["gpu_memory_bytes"]) == ("A GPU", 1234)
+    assert facts["driver_version"] == "570.1"
+    assert lb.environment(torch.device("cpu"), "e" * 40)["driver_version"] is None
+
+
+@pytest.mark.parametrize(
+    ("script", "expected"),
+    [("echo ' 570.86.15'; echo 570.86.15", "570.86.15"), ("true", None), ("exit 9", None)],
+)
+def test_the_driver_version_is_nvidia_smi_s_first_line_or_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, expected: str | None
+) -> None:
+    tool = tmp_path / "nvidia-smi"
+    tool.write_text(f"#!/bin/sh\n{script}\n")
+    tool.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path}:/usr/bin:/bin")
+    assert lb.driver_version() == expected
+    monkeypatch.setenv("PATH", str(tmp_path / "nothing"))
+    assert lb.driver_version() is None
 
 
 NOTEBOOK = lb.ROOT / "notebooks" / "learner-benchmark.ipynb"
