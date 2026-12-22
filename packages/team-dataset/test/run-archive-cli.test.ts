@@ -107,6 +107,12 @@ describe("the results archive command", () => {
     expect(said.join()).not.toContain("team 7");
     expect(await cli(named, { syntheticDataset })).toBe(0);
     expect(asked).toEqual([join(root, "eval"), tinyConfig().format_id]);
+    // Two sets of evaluation teams, each named: the results of both are stored.
+    evaluate(dir, "progress-second", 0, { teams: { evaluation_dataset_hash: "9".repeat(64) } });
+    expect(await cli(named, { syntheticDataset })).toBe(1); // the second set was not named
+    const both = [...named, "--evaluation-dataset", join(root, "second")];
+    expect(await cli(both, { syntheticDataset: (at) => (at.endsWith("second") ? "9" : "8").repeat(64) })).toBe(0);
+    expect(said.at(-1)).toContain('"progress-second":0');
     expect(await cli(args("push", dir, "--evaluation-dataset", "x"))).toBe(2);
     expect(await cli(args("push-evaluations", dir, "--follow", "--until-generation", "1"))).toBe(2);
   });
