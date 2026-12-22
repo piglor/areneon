@@ -41,8 +41,13 @@ the network's training set. Teams with Illusion are left out.
   that it shows the decision's Team Preview, and the run stops if one does not.
 - **Our seat is fixed per matchup,** half on each side.
 - **A refused draw is replaced by the next one,** up to 64 draws for the 16 rounds. After that the decision falls back.
-- **A fallback** also happens when a practice game is lost because the network could not answer. The network's own choice is
-  then played, so the matchup's gain is exactly 0.
+- **A practice game that fails makes its decision fall back:** the network could not answer a request, or the game could not be
+  played to its end. The network's own choice is then played, so the matchup's gain is exactly 0.
+- **A scoring game that cannot be played to its end** has no result, and playing it again would fail the same way. Its whole scoring
+  round is left out for that matchup: the eight choices and the two games of the network's own sampling that belong to it. Both
+  sides are then still compared on the same seeds. If no round is left, the matchup counts as a gain of 0.
+- **A scoring game the network loses by not answering** counts as a loss, as in an ordinary evaluation.
+- All of these are failed games and count towards the 0.5% limit below.
 
 ## What the decision may know
 
@@ -66,7 +71,7 @@ the 200 matchups. Its one-sided 95% lower bound uses Student's t, with the sprea
 | Lower bound at least +2 points, and under 1% of the decisions fell back | **Pass** |
 | Lower bound at or below 0 | **Stop.** The network's own sampling stays |
 | Anything between | **Not adopted.** The interval is reported and the owner decides. The run is not extended |
-| Fallbacks above 5% of the decisions, or forfeits above 0.5% of the games | **Invalid.** The numbers decide nothing |
+| Fallbacks above 5% of the decisions, or failed games above 0.5% of all games | **Invalid.** The numbers decide nothing |
 
 There is one look at a fixed size. No score is shown before every game is played.
 

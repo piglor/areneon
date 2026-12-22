@@ -9,7 +9,7 @@ import { activeFormatSample, pairFeatureSetup, policyId, readTrainingRunConfig }
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { type Decision, decide, drawOpponents, type PreviewView } from "../src/preview-practice/decision.ts";
-import { decisionStream, type PracticeDesign, viewSeed } from "../src/preview-practice/design.ts";
+import { decisionStream, digest, type PracticeDesign, viewSeed } from "../src/preview-practice/design.ts";
 import { type GameScore, playGame, previewChannel, shownLines } from "../src/preview-practice/games.ts";
 import { answer } from "../src/preview-practice/jobs.ts";
 import { type MatchupTeams, matchupTeams, sameDecision, shownGenders } from "../src/preview-practice/matchup.ts";
@@ -52,6 +52,21 @@ describe("the practice code never holds the real opponent", () => {
     expect(source("decision.ts")).not.toMatch(/\bfoe\b|matchups|MatchupTeams|viewSeed|scoringSeed/);
     const keys: Record<keyof PreviewView, true> = { seat: true, team: true, channel: true };
     expect(Object.keys(keys)).toHaveLength(3);
+  });
+
+  it("a game process makes the decision from our player's view alone", () => {
+    const jobs = source("jobs.ts");
+    // One place decides for the run, and it passes our view, the matchup's stream and the design's numbers.
+    expect(jobs.match(/job\.kind === "decide"/g)).toHaveLength(1);
+    expect(jobs).toContain('if (job.kind === "decide") return decide(chooser, job.view, stream, design.games);');
+    expect(jobs).toContain("const stream = decisionStream(design.key, job.matchup);");
+    expect(jobs).toContain('{ readonly kind: "decide"; readonly matchup: number; readonly view: PreviewView }');
+    // The real six are looked up for the matchup's teams only, and compared, never passed on, in the hidden-set check.
+    expect(jobs.match(/matchup\.foe\b/g)).toHaveLength(1);
+    expect(jobs.match(/teams\.foe\b/g)).toHaveLength(1);
+    expect(jobs).toContain("JSON.stringify(other) === JSON.stringify(teams.foe)");
+    const run = source("run.ts");
+    expect(run).toContain('ask({ kind: "decide", matchup: m, view: teams.view })');
   });
 
   it("the run gives practice games the guesses and only scoring games the real six", () => {
@@ -134,16 +149,16 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
 
   it("the decision does not change with the opponent's hidden sets; a decision that peeked would", async () => {
     expect(await answer(setup, { kind: "hidden-check", matchup: 0, teams, decision })).toBe("same");
-    // Negative control: the same check on a decision whose first guess is the real opponent finds the difference.
+    // Negative control: a decision that really peeks. It is made by the same code, but its random stream is taken from the opponent's
+    // sets, so its random choices and its guesses follow them. The check must see that.
     const other = decision.opponents[1] as Decision["opponents"][number];
     const { view } = await matchupTeams(chooser(), { own: teams.view.team, foe: other }, "p1", viewSeed(design.key, 0));
     expect(view).toEqual(teams.view);
-    const peeking = async (real: Decision["opponents"][number]): Promise<Decision> => {
-      const made = await decide(chooser(), view, stream(), design.games);
-      return { ...made, opponents: [real, ...made.opponents.slice(1)] };
-    };
-    expect(sameDecision(await peeking(teams.foe), await peeking(other))).toBe(false);
-    expect(await answer(setup, { kind: "hidden-check", matchup: 0, teams, decision: await peeking(teams.foe) })).toBe("changed");
+    const peeking = (hidden: Decision["opponents"][number]): Promise<Decision> => decide(chooser(), view, Uint8Array.from(Buffer.from(digest(hidden), "hex")), design.games);
+    const [peeked, elsewhere] = [await peeking(teams.foe), await peeking(other)];
+    expect(peeked.choices.slice(0, 4)).toEqual(decision.choices.slice(0, 4)); // a full decision, network choices and all
+    expect(sameDecision(peeked, elsewhere)).toBe(false);
+    expect(await answer(setup, { kind: "hidden-check", matchup: 0, teams, decision: peeked })).toBe("changed");
     // And the check can see a change of what IS shown.
     const third = await matchupTeams(chooser(), { own: teams.view.team, foe: setup.teams.get(design.matchups[1]?.foe as string) as never }, "p1", viewSeed(design.key, 0));
     expect(sameDecision(await decide(chooser(), third.view, stream(), design.games), decision)).toBe(false);
@@ -196,7 +211,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     // The opponent's Team Preview is the first request the worker is asked for, so the opponent loses.
     expect(await playGame(failing("no candidate features: x"), game)).toMatchObject({ score2: 2, forfeit: "foe" });
     await expect(playGame(failing("the worker is gone"), game)).rejects.toThrow(/reason of the machine/);
-    await expect(playGame(chooser(), { ...game, own: [] })).rejects.toThrow(/incident/);
+    expect(await playGame(chooser(), { ...game, own: [] })).toEqual({ score2: 0, own_order: "", foe_order: "", turns: 0, incident: "invalid_team" });
     await expect(previewChannel({ ...chooser(), format_id: FORMAT }, { p1: [], p2: [] }, "p1", viewSeed("x", 0))).rejects.toThrow(/no Team Preview/);
     await expect(answer(setup, { kind: "teams", matchup: 9 })).rejects.toThrow(/no such matchup/);
   }, 120_000);

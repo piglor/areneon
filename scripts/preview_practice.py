@@ -3,7 +3,7 @@
 `notebooks/preview-practice.ipynb` clones the repository at a pinned commit and imports this module before anything of the project is
 installed. The games are played by an OLDER checkout: the frozen network and the engine build it was trained on. This module
 
-* packs the network and the evaluation teams into one file on the owner's machine (`uv run --no-sync python scripts/preview_practice.py pack`);
+* packs the network and the evaluation teams into one file on the owner's machine (`pack`, below);
 * checks that file, the machine and every pin before a game, and refuses in plain words;
 * builds the older checkout from public sources, puts this commit's driver into it and starts it there as a separate process;
 * copies the finished lines to the owner's Drive while it runs, so a later session goes on where an earlier one stopped;
@@ -45,6 +45,10 @@ SCRIPT = "packages/team-dataset/scripts/preview-practice.ts"
 DRIVE_FOLDER = "areneon-preview-practice"
 PACK_NAME = "preview-practice-weights.zip"
 MANIFEST = "manifest.json"
+#: The one command that makes the file, run in the owner's clone of the repository, and where it looks by itself.
+PACK_COMMAND = "uv run --no-sync python scripts/preview_practice.py pack"
+RUN_DIR = ".tmp/runs/l1/public-l1-lineage-001"
+DATASETS = ".tmp/datasets"
 FEATURE_SET = "probe-outcome/1"
 
 #: Memory of one game process with its policy worker, and what the system keeps.
@@ -55,6 +59,8 @@ EXIT_STOPPED = 75
 #: The limit of the whole experiment, in Colab compute units.
 UNIT_LIMIT = 50.0
 SYNC_SECONDS = 120
+#: Copies to Drive that may fail one after another (about half an hour) before the games are stopped.
+MOST_FAILED_COPIES = 15
 
 
 @dataclass(frozen=True)
@@ -131,8 +137,8 @@ def unpack(design: Mapping[str, Any], archive: Path, to: Path) -> Path:
     """Unpacks the owner's file onto the runtime's own disk and checks every file against its hash."""
     if not archive.is_file():
         raise Refused(
-            f"{archive.name} is not in the Drive folder {DRIVE_FOLDER}. Make it on your own machine with "
-            "`uv run --no-sync python scripts/preview_practice.py pack`, upload it there, then choose Run all again"
+            f"{archive.name} is not in the folder {DRIVE_FOLDER}. Make it on your own machine, in your clone of the repository, with "
+            f"`{PACK_COMMAND}`, upload it there, then choose Run all again"
         )
     shutil.rmtree(to, ignore_errors=True)
     to.mkdir(parents=True)
@@ -236,12 +242,22 @@ def fetch_code(
 def install_steps(code: Path, node_bin: Path) -> list[base.Step]:
     path = f"{node_bin}:{os.environ.get('PATH', '')}"
     env = {"PATH": path, "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0"}
-    python = ("uv", "sync", "--frozen", "--no-dev", "--all-packages", "--python", "3.12")
+    python = (
+        sys.executable,
+        "-m",
+        "uv",
+        "sync",
+        "--frozen",
+        "--no-dev",
+        "--all-packages",
+        "--python",
+        "3.12",
+    )
     return [
         base.Step("the package index", ("apt-get", "update", "-qq")),
         base.Step("system packages", ("apt-get", "install", "-y", "-qq", "make", "xz-utils")),
         base.Step("pnpm through corepack", ("corepack", "enable"), str(code), env),
-        base.Step("uv", ("python3", "-m", "pip", "install", "-q", "uv")),
+        base.Step("uv", (sys.executable, "-m", "pip", "install", "-q", "uv")),
         base.Step("the policy worker's Python (CPU torch)", python, str(code)),
         base.Step("node packages", ("pnpm", "install", "--frozen-lockfile"), str(code), env),
         base.Step("the pinned Showdown build", ("make", "showdown"), str(code), env),
@@ -367,10 +383,52 @@ def command(stage: Stage, minutes: float) -> list[str]:
     return argv + [text for name, value in options.items() for text in (f"--{name}", str(value))]
 
 
+class Keeper:
+    """Copies the lines and the session's hours to the results folder. The local file stays the truth: a copy that fails is said
+    and tried again later."""
+
+    def __init__(
+        self, results: Results, local: Path, session: str, started: float, rate: float
+    ) -> None:
+        self.results, self.local, self.session = results, local, session
+        self.started, self.rate = started, rate
+        self.failed = 0
+
+    def tick(self) -> None:
+        try:
+            self.results.keep(self.local)
+            hours = (time.monotonic() - self.started) / 3600
+            self.results.record_hours(self.session, hours, self.rate)
+            self.failed = 0
+        except OSError as exc:
+            self.failed += 1
+            print(
+                f"A copy to the results folder failed ({exc}), {self.failed} in a row. It is tried again."
+            )
+
+    def tick_while_playing(self) -> None:
+        self.tick()
+        if self.failed >= MOST_FAILED_COPIES:
+            raise Refused(
+                f"{self.failed} copies to the results folder failed in a row, so the games were stopped. Is Drive full or disconnected?"
+            )
+
+    def finish(self, attempts: int = 10, pause: float = 30) -> bool:
+        """The last copy, tried for a few minutes. False when it never worked."""
+        for attempt in range(attempts):
+            if attempt:
+                time.sleep(pause)
+            self.failed = 0
+            self.tick()
+            if self.failed == 0:
+                return True
+        return False
+
+
 def play(
     stage: Stage, minutes: float, tick: Callable[[], None], every: float = SYNC_SECONDS
 ) -> bool:
-    """Runs the driver to its end; `tick` is called while it runs and once after. True when every game is played."""
+    """Runs the driver to its end; `tick` is called while it runs. True when every game is played."""
     env = {**os.environ, "PATH": f"{stage.node_bin}:{os.environ.get('PATH', '')}"}
     process = subprocess.Popen(command(stage, minutes), cwd=stage.code, env=env)
     try:
@@ -381,15 +439,32 @@ def play(
             except subprocess.TimeoutExpired:
                 tick()
     finally:
-        if process.poll() is None:  # an interrupted cell: let the driver end its processes
+        if (
+            process.poll() is None
+        ):  # an interrupted cell or a failed tick: let the driver end its processes
             process.terminate()
             process.wait()
-        tick()
     if code not in (0, EXIT_STOPPED):
         raise Refused(
             f"the games stopped with an error ({code}): see the lines above. Finished games are kept"
         )
     return code == 0
+
+
+def play_session(
+    stage: Stage, minutes: float, keeper: Keeper, every: float = SYNC_SECONDS, pause: float = 30
+) -> str | None:
+    """Plays, then makes the last copy whatever happened. Returns what went wrong in plain words, or None: the notebook must
+    always reach the cell that ends the runtime, so only an interrupted cell leaves this function as an error."""
+    trouble = []
+    try:
+        play(stage, minutes, keeper.tick_while_playing, every)
+    except Exception as exc:  # said, not raised
+        trouble.append(str(exc) or type(exc).__name__)
+    finally:
+        if not keeper.finish(pause=pause):
+            trouble.append("the last games could not be copied to the results folder")
+    return "; ".join(trouble) or None
 
 
 # ---- the smoke: a tiny random network and the committed fixture teams ----
@@ -485,6 +560,21 @@ def smoke_stage(
     )
 
 
+def check_smoke(result: Mapping[str, Any]) -> None:
+    """The smoke passed only if every game was played and nothing failed on the way."""
+    wanted = {
+        "games": 52,
+        "fallbacks": 0,
+        "forfeits": 0,
+        "incidents": {},
+        "hidden_set_check": {"same": 2},
+    }
+    found = {name: result[name] for name in wanted}
+    if found != wanted:
+        raise Refused(f"the smoke did not pass: {found} instead of {wanted}")
+    print("The smoke passed: 52 games, nothing failed. Its numbers say nothing about the question.")
+
+
 # ---- the command on the owner's machine ----
 
 
@@ -493,9 +583,14 @@ def main(argv: Sequence[str]) -> int:
         description="Pack the files the notebook needs into one zip file."
     )
     parser.add_argument("action", choices=["pack"])
-    parser.add_argument("--run-dir", type=Path, required=True, help="the training run's directory")
     parser.add_argument(
-        "--datasets", type=Path, required=True, help="the directory of the evaluation datasets"
+        "--run-dir", type=Path, default=ROOT / RUN_DIR, help="the training run's directory"
+    )
+    parser.add_argument(
+        "--datasets",
+        type=Path,
+        default=ROOT / DATASETS,
+        help="the directory of the evaluation datasets",
     )
     parser.add_argument("--out", type=Path, default=ROOT / ".tmp" / PACK_NAME)
     args = parser.parse_args(argv)

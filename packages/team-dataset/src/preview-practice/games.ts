@@ -2,7 +2,7 @@
 // caller names both teams, the seed and our choice, and gets a score back; no log, channel or observation leaves. The same function
 // plays practice games (the opponent is a guess) and scoring games (the opponent is the real one).
 
-import { type Engine, type FeatureConfigs, ForfeitSignal, type PolicyActorOptions, type PolicyClient, type PokemonSet, policyActor, policyGame, type PolicySeat, type SyntheticTeamHashes } from "@areneon/showdown-bridge";
+import { type BattleRecord, type Engine, type FeatureConfigs, ForfeitSignal, type PolicyActorOptions, type PolicyClient, type PokemonSet, policyActor, policyGame, type PolicySeat, type SyntheticTeamHashes } from "@areneon/showdown-bridge";
 import { PracticeError, type Seat } from "./design.ts";
 
 /** The frozen pair and the engine it plays on. */
@@ -42,6 +42,8 @@ export interface GameScore {
   readonly turns: number;
   /** The policy could not answer a request: the seat that lost by it. */
   readonly forfeit?: "own" | "foe";
+  /** The game could not be played to an end; its kind. It has no result: `score2` is 0 and means nothing. */
+  readonly incident?: string;
 }
 
 export const otherSeat = (seat: Seat): Seat => (seat === "p1" ? "p2" : "p1");
@@ -69,12 +71,14 @@ export async function playGame(players: Players, job: GameJob): Promise<GameScor
     latency_budget: BUDGET,
     maxTurns: max_turns,
   });
-  if (outcome.kind === "incident" || record === null) throw new PracticeError(`a game ended in an incident: ${JSON.stringify(outcome)}`);
+  // The same seed would fail the same way again, so the failure is an answer: the caller decides what it means for the decision.
+  if (outcome.kind === "incident") return { score2: 0, own_order: "", foe_order: "", turns: 0, incident: outcome.incident };
+  const { channels, choices } = record as BattleRecord; // only an incident has none
   // The one failure that is the policy's own is a request its feature builder cannot describe. Any other forfeit (a dead worker, a time
   // limit) is the machine's and stops the run.
   if (outcome.kind === "forfeit" && !outcome.detail.includes("no candidate features")) throw new PracticeError(`a game was forfeited for a reason of the machine: ${outcome.cause}: ${outcome.detail}`);
-  if (shownLines(record.channels[job.seat]).join("\n") !== job.shown.join("\n")) throw new PracticeError("a game showed our player another Team Preview than the decision's");
-  const played = (seat: Seat): string => orderOf(record.choices.find((c) => c.player === seat)?.choice);
+  if (shownLines(channels[job.seat]).join("\n") !== job.shown.join("\n")) throw new PracticeError("a game showed our player another Team Preview than the decision's");
+  const played = (seat: Seat): string => orderOf(choices.find((c) => c.player === seat)?.choice);
   const { winner, turns } = outcome;
   return {
     score2: winner === null ? 1 : winner === job.seat ? 2 : 0,

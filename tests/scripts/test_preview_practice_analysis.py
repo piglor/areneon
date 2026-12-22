@@ -46,14 +46,21 @@ def _lines(design: Json, win: Any, seed: int = 1, **change: Any) -> list[str]:
         for r in range(len(opponents) if len(opponents) == games["rounds"] else 0):
             lost = change.get("lost", {}).get(m) == r
             scores = [score(m, c) for c in range(8)]
-            rows.append({"id": f"practice-{m}-{r}", "scores": scores, "forfeits": ["own"] * lost})
+            rows.append(
+                {
+                    "id": f"practice-{m}-{r}",
+                    "scores": scores,
+                    "forfeits": ["own"] * lost,
+                    "incidents": [],
+                }
+            )
         for s in range(games["scoring"]):
             network = [{"score": score(m, None), "order": "1234"} for _ in range(2)]
             forfeits = ["foe"] * change.get("scoring_forfeits", 0)
             scores = [score(m, c) for c in range(8)]
             rows.append(
                 {"id": f"scoring-{m}-{s}", "scores": scores, "network": network}
-                | {"forfeits": forfeits}
+                | {"forfeits": forfeits, "incidents": change.get("broken", {}).get((m, s), [])}
             )
     return [json.dumps(row) for row in rows]
 
@@ -132,6 +139,30 @@ def test_a_fallback_counts_as_no_gain_and_too_many_make_the_run_invalid() -> Non
     # A fallback after round 4 is a fallback for the shorter versions too: the counts cannot differ by rule.
     assert lost["gain_by_rounds"]["4"]["points"] == lost["gain"]["points"]
     assert pa.analyse(design, _lines(design, win, scoring_forfeits=2))["verdict"] == "invalid"
+
+
+def test_a_scoring_game_that_cannot_be_finished_takes_its_whole_round_out() -> None:
+    design = _design(40)
+
+    def win(_m: int, choice: int | None) -> float:
+        return 1.0 if choice is not None else 0.0
+
+    lines = _lines(design, win, broken={(0, 3): ["invalid_team"]})
+    # The left-out round's numbers no longer matter: spoil them.
+    rows = [json.loads(line) for line in lines]
+    for row in rows:
+        if row["id"] == "scoring-0-3":
+            row["scores"] = [0] * 8
+            row["network"] = [{"score": 2, "order": ""}] * 2
+    result = pa.analyse(design, [json.dumps(row) for row in rows])
+    assert result["gain"]["points"] == 100 and result["scoring_rounds_left_out"] == 1
+    assert result["incidents"] == {"invalid_team": 1} and result["fallbacks"] == 0
+    everything = {(1, s): ["invalid_team"] for s in range(8)}
+    gone = pa.analyse(design, _lines(design, win, broken=everything))
+    assert gone["gain"]["points"] == pytest.approx(100 * 39 / 40)
+    # They count towards the same limit as forfeits: 0.5% of 8,320 games is 41.
+    many = {(m, s): ["engine"] for m in range(6) for s in range(7)}
+    assert pa.analyse(design, _lines(design, win, broken=many))["verdict"] == "invalid"
 
 
 def test_the_speed_is_reported_per_machine_with_the_largest_number_that_fits() -> None:

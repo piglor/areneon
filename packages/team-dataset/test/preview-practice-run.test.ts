@@ -73,6 +73,19 @@ describe("runPractice", () => {
     expect(rows.find((r) => r.id === "scoring-0-0")?.forfeits).toEqual(["foe", "foe"]);
   });
 
+  it("a game that cannot be finished is written down and does not stop the run", async () => {
+    const incident = { incident: "policy_protocol", own_order: "", foe_order: "", score2: 0 } as const;
+    const scoring = await run(design, { score: (game) => (game.order === null || game.order === "1235" ? ((game.foe[0]?.species as string).startsWith("guess") ? {} : incident) : {}) });
+    const row = scoring.rows.find((r) => r.id === "scoring-0-0") as Row;
+    expect(row).toMatchObject({ incidents: Array(3).fill("policy_protocol"), foe_order: "4321", forfeits: [] });
+    expect(scoring.done).toBe(plannedGames(design));
+    // In practice it makes the decision fall back.
+    const practice: Fakes = { score: (game) => ((game.foe[0]?.species as string).startsWith("guess") ? incident : {}) };
+    await expect(run(design, practice)).rejects.toThrow(/fell back/);
+    const { rows } = await run({ ...design, fallback_limit: 2 }, practice);
+    expect(rows.find((r) => r.id === "practice-0-0")).toMatchObject({ foe_order: "", incidents: Array(8).fill("policy_protocol") });
+  });
+
   it("refuses a decision that changes with the opponent's hidden sets, and an opponent that reacts to our choice", async () => {
     await expect(run(design, { hidden: "changed" })).rejects.toThrow(/hidden sets/);
     await expect(run(design, { score: (game) => ({ foe_order: game.order ?? "4321" }) })).rejects.toThrow(/changed with our choice/);

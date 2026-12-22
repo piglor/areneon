@@ -47,12 +47,13 @@ export async function runPractice(o: RunOptions): Promise<void> {
   const rows = new Map(o.finished.map((text) => JSON.parse(text) as Row).map((row) => [row.id, row]));
   const planned = plannedGames(design);
   let done = [...rows.values()].reduce((sum, row) => sum + gamesOf(row), 0);
-  // A decision falls back when an opponent could not be drawn for every round, or a practice game was lost to a failure of the policy.
+  // A decision falls back when an opponent could not be drawn for every round, or a practice game failed: the policy could
+  // not answer a request, or the game could not be played to its end.
   const fallbacks = new Set<string>();
   const watch = (row: Row): void => {
     const [kind, m] = row.id.split("-") as [string, string];
     const drawn = kind === "decision" ? (row.decision as Decision).opponents.length : games.rounds;
-    if (drawn < games.rounds || (kind === "practice" && (row.forfeits as string[]).length > 0)) fallbacks.add(m);
+    if (drawn < games.rounds || (kind === "practice" && [...(row.forfeits as string[]), ...(row.incidents as string[])].length > 0)) fallbacks.add(m);
     if (fallbacks.size > design.fallback_limit) throw new PracticeError(`${fallbacks.size} decisions fell back, more than ${design.fallback_limit}: the run is invalid`);
   };
   for (const row of rows.values()) watch(row);
@@ -69,13 +70,18 @@ export async function runPractice(o: RunOptions): Promise<void> {
     const job: GameJob = { seat, own: team, foe: against, seed, game, order, shown: shownLines(channel) };
     return ask({ kind: "game", half: halfOf(m), game: job });
   };
+  /** What a group of games says about failures. */
+  const failures = (played: readonly GameScore[]): { forfeits: string[]; incidents: string[] } => ({
+    forfeits: played.flatMap((p) => (p.forfeit === undefined ? [] : [p.forfeit])),
+    incidents: played.flatMap((p) => (p.incident === undefined ? [] : [p.incident])),
+  });
   /** The eight choices on one seed. The opponent's own Team Preview choice must not move with ours. */
-  const round = async (m: number, made: Made, against: readonly PokemonSet[], seed: string, game: number): Promise<{ foe_order: string; scores: number[]; forfeits: string[] }> => {
+  const round = async (m: number, made: Made, against: readonly PokemonSet[], seed: string, game: number): Promise<{ foe_order: string; scores: number[]; forfeits: string[]; incidents: string[] }> => {
     const played = await Promise.all(made.decision.choices.map(({ order }) => play(m, made, against, seed, game, order)));
-    if (played.some((p, k) => p.own_order !== made.decision.choices[k]?.order)) throw new PracticeError(`matchup ${m}: a chosen Team Preview was not the one played`);
-    const orders = new Set(played.map((p) => p.foe_order));
-    if (orders.size !== 1) throw new PracticeError(`matchup ${m}: the opponent's Team Preview changed with our choice`);
-    return { foe_order: [...orders][0] as string, scores: played.map((p) => p.score2), forfeits: played.flatMap((p) => (p.forfeit === undefined ? [] : [p.forfeit])) };
+    if (played.some((p, k) => p.incident === undefined && p.own_order !== made.decision.choices[k]?.order)) throw new PracticeError(`matchup ${m}: a chosen Team Preview was not the one played`);
+    const orders = new Set(played.filter((p) => p.incident === undefined).map((p) => p.foe_order));
+    if (orders.size > 1) throw new PracticeError(`matchup ${m}: the opponent's Team Preview changed with our choice`);
+    return { foe_order: [...orders].join(), scores: played.map((p) => p.score2), ...failures(played) };
   };
   const practice = (m: number, made: Made): { id: string; play(): Promise<Row> }[] => {
     const stream = decisionStream(design.key, m);
@@ -97,7 +103,8 @@ export async function runPractice(o: RunOptions): Promise<void> {
             round(m, made, made.foe, scoringSeed(design.key, m, s), s),
             Promise.all(own.map((g) => play(m, made, made.foe, scoringSeed(design.key, m, g), g, null))),
           ]);
-          return { id, ...choices, forfeits: [...choices.forfeits, ...network.flatMap((p) => (p.forfeit === undefined ? [] : [p.forfeit]))], network: network.map((p) => ({ score: p.score2, order: p.own_order })) };
+          const own_failures = failures(network);
+          return { id, ...choices, forfeits: [...choices.forfeits, ...own_failures.forfeits], incidents: [...choices.incidents, ...own_failures.incidents], network: network.map((p) => ({ score: p.score2, order: p.own_order })) };
         },
       };
     });
