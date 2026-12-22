@@ -26,11 +26,10 @@ use num_integer::Integer;
 use num_traits::Zero;
 
 use super::disguise::{enumerate, has_matching};
-use super::fields::Dist;
-use super::item_clause::{ClauseWeights, solve_item_clause};
 use super::prior::{BeliefConfig, Forme, Species, UsagePrior};
-use super::ratio::{Ratio, integerise, lcm};
+use super::ratio::{Ratio, lcm};
 use super::slot::{BeliefError, Context, FormeWork, SheetEntry, SlotEvidence, slot_work};
+use super::slot_plan::{SlotPlan, Terms, joint_scale, solve_joint};
 use super::trapping::{TrapCheck, TrapMon, TrapSlot, trap_exclusions, trap_slot};
 use super::vocab::BeliefVocabulary;
 
@@ -104,11 +103,6 @@ pub struct SlotBelief {
     pub spreads: Marginal<String>,
 }
 
-/// A marginal as the sorted list of the options with a positive probability.
-fn marginal_list<T: Ord>(totals: BTreeMap<T, Ratio>) -> Marginal<T> {
-    totals.into_iter().filter(|(_, p)| !p.is_zero()).collect()
-}
-
 fn ratio(num: BigInt, den: BigInt) -> Result<Ratio, BeliefError> {
     Ratio::new(num, den).ok_or(BeliefError::EmptyDistribution)
 }
@@ -121,145 +115,32 @@ struct Solved {
     scale: BigInt,
 }
 
-/// One (forme, item) cell of a slot with its integer weight.
-struct Cell {
-    forme: String,
-    item: Option<String>,
-    weight: BigInt,
-}
-
-fn share(d: &Dist<String>) -> Result<Vec<(String, Ratio)>, BeliefError> {
-    d.options
-        .iter()
-        .map(|o| Ok((o.id.clone(), ratio(o.weight.clone(), d.total.clone())?)))
-        .collect()
-}
-
 /// The Item Clause joint over the slots' works and the marginals it gives, or `None` when no world has weight.
-#[allow(clippy::too_many_lines)]
 fn solve(
     species: &[&Species],
     works: &[&[FormeWork]],
     required: &BTreeSet<usize>,
     picked: usize,
     clause: bool,
+    terms: Terms,
 ) -> Result<Option<Solved>, BeliefError> {
     let n = works.len();
-    // Each slot's cells on one integer scale, then the Item Clause DP over all slots.
-    let mut cells: Vec<Vec<Cell>> = Vec::with_capacity(n);
-    let mut scale = BigInt::from(1);
-    for work in works {
-        let mut raw = Vec::new();
-        for w in *work {
-            for (item, p) in &w.items {
-                let weight = w.weight.mul(p);
-                if !weight.is_zero() {
-                    raw.push((w.id.clone(), item.clone(), weight));
-                }
-            }
-        }
-        let (factor, weights) =
-            integerise(&raw.iter().map(|(_, _, p)| p.clone()).collect::<Vec<_>>());
-        scale *= factor;
-        cells.push(
-            raw.into_iter()
-                .zip(weights)
-                .map(|((forme, item, _), weight)| Cell {
-                    forme,
-                    item,
-                    weight,
-                })
-                .collect(),
-        );
-    }
-    let item_ids: Vec<String> = cells
+    let plans = works
         .iter()
-        .flat_map(|slot| slot.iter().filter_map(|c| c.item.clone()))
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
-    let weight = |slot: &[Cell], item: Option<&String>| -> BigInt {
-        slot.iter()
-            .filter(|c| c.item.as_ref() == item)
-            .fold(BigInt::zero(), |s, c| s + &c.weight)
-    };
-    let solved = solve_item_clause(
-        &ClauseWeights {
-            items: cells
-                .iter()
-                .map(|slot| item_ids.iter().map(|id| weight(slot, Some(id))).collect())
-                .collect(),
-            none: cells.iter().map(|slot| weight(slot, None)).collect(),
-        },
-        clause,
-    )
-    .map_err(|_| BeliefError::EvidenceHasNoSupport)?;
-    let z = solved.normaliser.clone();
-    if z.is_zero() {
+        .map(|work| SlotPlan::new(work))
+        .collect::<Result<Vec<_>, _>>()?;
+    let Some(joint) = solve_joint(&plans, clause, terms)? else {
         return Ok(None);
-    }
-
+    };
+    let z = joint.normaliser;
     let mut slots = Vec::with_capacity(n);
-    for (i, work) in works.iter().enumerate() {
-        let slot_cells = &cells[i];
-        let joint = |item: Option<&String>| -> BigInt {
-            match item {
-                None => solved.none[i].clone(),
-                Some(id) => item_ids
-                    .iter()
-                    .position(|x| x == id)
-                    .map_or_else(BigInt::zero, |at| solved.items[i][at].clone()),
-            }
-        };
-        // Items whose columns agree in every slot (the residual options) have equal joints: reduce each distinct one once.
-        let mut reduced: HashMap<BigInt, Ratio> = HashMap::new();
-        let mut over_z = |j: BigInt| -> Result<Ratio, BeliefError> {
-            if let Some(r) = reduced.get(&j) {
-                return Ok(r.clone());
-            }
-            let r = ratio(j.clone(), z.clone())?;
-            reduced.insert(j, r.clone());
-            Ok(r)
-        };
-        let mut item_p: BTreeMap<Option<String>, Ratio> = BTreeMap::new();
-        item_p.insert(None, over_z(joint(None))?);
-        for id in &item_ids {
-            item_p.insert(Some(id.clone()), over_z(joint(Some(id)))?);
-        }
-        // The weight of each item over the slot's cells: the cells of one item split its joint in proportion to their weights.
-        let mut item_weight: BTreeMap<Option<&String>, BigInt> = BTreeMap::new();
-        for c in slot_cells {
-            *item_weight.entry(c.item.as_ref()).or_default() += &c.weight;
-        }
-        let mut formes: Vec<(String, bool, Ratio, &FormeWork)> = Vec::new();
-        for w in *work {
-            let mut p = Ratio::zero();
-            for c in slot_cells.iter().filter(|c| c.forme == w.id) {
-                let total = item_weight
-                    .get(&c.item.as_ref())
-                    .ok_or(BeliefError::EmptyDistribution)?;
-                let item_p = item_p.get(&c.item).ok_or(BeliefError::EmptyDistribution)?;
-                p = p.add(&item_p.mul(&ratio(c.weight.clone(), total.clone())?));
-            }
-            if !p.is_zero() {
-                formes.push((w.id.clone(), w.mega, p, w));
-            }
-        }
-        let mut abilities: BTreeMap<String, Ratio> = BTreeMap::new();
-        let mut spreads: BTreeMap<String, Ratio> = BTreeMap::new();
-        let mut moves: BTreeMap<String, Ratio> = BTreeMap::new();
-        for (_, _, p, w) in &formes {
-            for (id, q) in share(&w.abilities)? {
-                let at = abilities.remove(&id).unwrap_or_else(Ratio::zero);
-                abilities.insert(id, at.add(&p.mul(&q)));
-            }
-            for (id, q) in share(&w.spreads)? {
-                let at = spreads.remove(&id).unwrap_or_else(Ratio::zero);
-                spreads.insert(id, at.add(&p.mul(&q)));
-            }
-            for (id, q) in &w.moves.inclusion {
-                let at = moves.remove(id).unwrap_or_else(Ratio::zero);
-                moves.insert(id.clone(), at.add(&p.mul(q)));
+    for (i, found) in joint.slots.into_iter().enumerate() {
+        let plan = &plans[i];
+        let mut formes = Vec::with_capacity(works[i].len());
+        for (w, weight) in works[i].iter().zip(&found.formes) {
+            if !weight.is_zero() {
+                let p = terms.make(weight.clone(), &z)?;
+                formes.push((w.id.clone(), w.mega, p));
             }
         }
         let settled = required.contains(&i);
@@ -276,17 +157,17 @@ fn solve(
             species: species[i].id.clone(),
             settled,
             p_brought,
-            formes: formes.into_iter().map(|(id, m, p, _)| (id, m, p)).collect(),
-            abilities: marginal_list(abilities),
-            items: marginal_list(item_p),
-            moves: marginal_list(moves),
-            spreads: marginal_list(spreads),
+            formes,
+            abilities: plan.abilities.marginal(&found.formes, &z, terms)?,
+            items: found.items,
+            moves: plan.moves.marginal(&found.formes, &z, terms)?,
+            spreads: plan.spreads.marginal(&found.formes, &z, terms)?,
         });
     }
     Ok(Some(Solved {
         slots,
         normaliser: z,
-        scale,
+        scale: joint_scale(&plans),
     }))
 }
 
@@ -374,13 +255,40 @@ pub fn slot_species(
 /// # Errors
 /// A [`BeliefError`] for a prior, vocabulary or team the belief refuses, evidence that leaves no world, a trapping check that
 /// answers with another shape than its observation, or a disguise mixture (not served yet).
-#[allow(clippy::too_many_lines)]
 pub fn belief(
     prior: &UsagePrior,
     vocabulary: &BeliefVocabulary,
     config: &BeliefConfig,
     mons: &[OpponentMon],
     trapping: Option<Trapping<'_>>,
+) -> Result<Outcome, BeliefError> {
+    believe(prior, vocabulary, config, mons, trapping, Terms::Lowest)
+}
+
+/// [`belief`] with ratios that need not be in lowest terms (`beliefValues`): every probability has the value `belief` gives it.
+/// For a reader of values only, as the opponent sheet block is (it rounds, compares with zero and one, and sorts what it
+/// rounded); never for one that prints a ratio.
+///
+/// # Errors
+/// Those of [`belief`].
+pub fn belief_values(
+    prior: &UsagePrior,
+    vocabulary: &BeliefVocabulary,
+    config: &BeliefConfig,
+    mons: &[OpponentMon],
+    trapping: Option<Trapping<'_>>,
+) -> Result<Outcome, BeliefError> {
+    believe(prior, vocabulary, config, mons, trapping, Terms::AsMade)
+}
+
+#[allow(clippy::too_many_lines)]
+fn believe(
+    prior: &UsagePrior,
+    vocabulary: &BeliefVocabulary,
+    config: &BeliefConfig,
+    mons: &[OpponentMon],
+    trapping: Option<Trapping<'_>>,
+    terms: Terms,
 ) -> Result<Outcome, BeliefError> {
     if prior.format_id != vocabulary.format_id
         || prior.engine_data_hash != vocabulary.engine_data_hash
@@ -531,7 +439,7 @@ pub fn belief(
             }
             let slices: Vec<&[FormeWork]> = works.iter().map(|w| w.as_slice()).collect();
             let required: BTreeSet<usize> = target.iter().copied().collect();
-            solve(&species, &slices, &required, picked, clause)
+            solve(&species, &slices, &required, picked, clause, terms)
         })();
         match attempt {
             Ok(Some(result)) => solved.push((target, result)),

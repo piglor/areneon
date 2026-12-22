@@ -9,7 +9,7 @@
 // whether any line was flagged). The memo is bypassed whenever the trapping check observes something: it then depends on the
 // player's own side, which the key does not hold. Memoised and recomputed blocks are equal (a test).
 
-import { belief, EVIDENCE_NONE, moveInclusions, opponentSheet, refusedSheet, SHEET_K, sheetFeatureSetHash, sheetRefusalDetail, sheetRefusalOf, slotEvidence, uninformativeIdentityHash, uninformativeOpponent } from "@areneon/opponent-model";
+import { beliefValues, EVIDENCE_NONE, moveInclusions, opponentSheet, refusedSheet, SHEET_K, sheetFeatureSetHash, sheetRefusalDetail, sheetRefusalOf, slotEvidence, uninformativeIdentityHash, uninformativeOpponent } from "@areneon/opponent-model";
 import type { BeliefFeaturesPort, BeliefThreatsPort, SheetKValues } from "@areneon/showdown-bridge";
 import { type SearchWorldsContext, type SearchWorldsFiles, SHEET_BELIEF_CONFIG_FILE, armParts, searchWorldsFiles } from "./search-worlds.ts";
 
@@ -91,7 +91,7 @@ export function createBeliefFeatures(context: BeliefFeaturesContext, files: Sear
       const hit = inclusionMemo.get(key);
       if (hit !== undefined) return hit;
       const found = refusing(
-        () => moveInclusions(belief({ prior, vocabulary: view, config: beliefConfig, opponent, flags }), opponent),
+        () => moveInclusions(beliefValues({ prior, vocabulary: view, config: beliefConfig, opponent, flags }), opponent),
         (refused) => ({ refused }),
       );
       return remember(inclusionMemo, key, found);
@@ -108,7 +108,7 @@ export function createBeliefFeatures(context: BeliefFeaturesContext, files: Sear
       const hit = key === null ? undefined : memo.get(key);
       if (hit !== undefined) return structuredClone(hit);
       const block = refusing(
-        () => opponentSheet(belief({ prior, vocabulary: view, config: beliefConfig, opponent, flags, trapping }), opponent, features_hash, k),
+        () => opponentSheet(beliefValues({ prior, vocabulary: view, config: beliefConfig, opponent, flags, trapping }), opponent, features_hash, k),
         (code, detail) => (detail === null ? refusedSheet(opponent, code, features_hash) : { ...refusedSheet(opponent, code, features_hash), refusal_detail: detail }),
       );
       if (key !== null) remember(memo, key, structuredClone(block));
