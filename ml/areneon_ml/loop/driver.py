@@ -374,6 +374,7 @@ class Loop:
                         self.native.profile,
                         last,
                         switch=self.native.switch_profile,
+                        start=self.native.start,
                     )
             except (NativeStandingError, ProfileError) as error:
                 raise LoopError(str(error)) from error

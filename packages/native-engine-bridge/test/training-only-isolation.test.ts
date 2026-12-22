@@ -76,6 +76,8 @@ export const ALLOWED_USERS = new Set([
   // The M-C window's idle check names the wave service and worker processes as other work, and its preconditions read the worker binary and the service command; neither imports or calls the backend.
   "packages/team-dataset/src/throughput/guard.ts",
   "packages/team-dataset/src/throughput/mc-window.ts",
+  // The settings profile names the wave service's module to check what else its command holds; it imports and calls nothing of the backend.
+  "packages/team-dataset/src/native-profile.ts",
   // The start-up breakdown names the wave service process by its module to give its CPU a role; it imports and calls nothing of the backend.
   "packages/team-dataset/src/throughput/startup.ts",
   // Names the package only to say which changes run the Python tests; imports nothing.

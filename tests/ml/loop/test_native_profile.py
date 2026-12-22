@@ -4,6 +4,7 @@ launcher shares, the machine's warning, and a run that keeps the profile it was 
 from __future__ import annotations
 
 import json
+import sys
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -16,10 +17,14 @@ from areneon_ml.loop.native_profile import (
     Machine,
     NativeProfile,
     ProfileError,
+    Start,
     bind_profile,
+    check_seat_shadow,
     machine_differences,
     parse_profile,
+    read_machine,
     read_profile,
+    speed_environment,
 )
 from areneon_ml.loop.native_run import NativeRun
 
@@ -30,6 +35,7 @@ ROOT = Path(__file__).parents[3]
 CASES = json.loads((ROOT / "fixtures/native-loop/native-profile-cases.json").read_text())["cases"]
 FILES = sorted((ROOT / "config/native-play").glob("*.json"))
 ONE = read_profile(ROOT / "config/native-play/colab-l4-v1.json")
+FOUR = read_profile(ROOT / "config/native-play/colab-l4-4-threads-v1.json")
 OTHER = replace(ONE, name="other", sha256="f" * 64)
 
 
@@ -55,8 +61,50 @@ def test_the_speed_tests_plan_measures_its_profile() -> None:
     plan = json.loads((ROOT / "config/throughput/colab-speed-test.json").read_text())
     assert plan["native_workers"] == ONE.native_workers
     assert plan["service_slots"] == ONE.service_slots
+    assert plan["seat_shadow"] == {"rate_ppm": ONE.shadow_rate_ppm, "seed": ONE.shadow_seed}
+    assert FOUR.native_threads in plan["native_threads"]
     assert ONE.native_threads in plan["native_threads"]
     assert AUDIT.endswith(f",{plan['audit_mode']}")
+
+
+def test_the_two_colab_profiles_differ_in_their_threads_only() -> None:
+    same = {"name": "", "sha256": "", "native_threads": 1}
+    assert replace(ONE, **same) == replace(FOUR, **same)  # type: ignore[arg-type]
+    assert (ONE.native_threads, FOUR.native_threads) == (2, 4)
+
+
+def test_a_whole_number_is_read_as_the_launcher_reads_it() -> None:
+    raw = json.loads((ROOT / "config/native-play/colab-l4-v1.json").read_text())
+    assert parse_profile({**raw, "native_workers": 3.0}) == ONE
+    assert parse_profile({**raw, "native_workers": 3.0}).sha256 == ONE.sha256
+
+
+def test_the_damage_aware_seat_shadows_as_the_profile_says(tmp_path: Path) -> None:
+    seat = tmp_path / "seat.json"
+    seat.write_text(json.dumps({"shadow_rate_ppm": 100000, "shadow_seed": "1"}))
+    check_seat_shadow(ONE, seat)
+    seat.write_text(json.dumps({"shadow_rate_ppm": 1000000, "shadow_seed": "1"}))
+    with pytest.raises(ProfileError, match="1000000 ppm"):
+        check_seat_shadow(ONE, seat)
+    for text in ("{}", "[]", "no json"):
+        seat.write_text(text)
+        with pytest.raises(ProfileError, match="sets no shadow_rate_ppm"):
+            check_seat_shadow(ONE, seat)
+
+
+def test_the_machine_is_read_without_starting_cuda() -> None:
+    def said(text: str) -> list[str]:
+        return [sys.executable, "-c", f"print({text!r})"]
+
+    found = read_machine(said("Tesla L4, 23034\nTesla L4, 23034"))
+    assert (found.gpu_name, found.gpu_memory_mib) == ("Tesla L4", 23034)
+    assert found.logical_cpus >= 1
+    for query in (said("no devices were found"), ["/absent"], [sys.executable, "-c", "exit(9)"]):
+        assert read_machine(query).gpu_name is None
+
+
+def test_the_variables_that_change_speed_are_kept_and_no_others() -> None:
+    assert speed_environment({"OMP_NUM_THREADS": "2", "HOME": "/h"}) == {"OMP_NUM_THREADS": "2"}
 
 
 def test_a_file_that_is_no_profile_is_refused(tmp_path: Path) -> None:
@@ -122,9 +170,10 @@ def test_a_run_typed_by_hand_has_no_record_and_takes_a_profile_only_when_asked(
     [
         "no json",
         "{}\n",
-        '{"format":"native-profile-use/2","profiles":[{"from_generation":1,"name":"a","sha256":"b"}]}\n',
-        '{"format":"native-profile-use/1","profiles":[]}\n',
-        '{"format":"native-profile-use/1","profiles":[{"from_generation":0,"name":"a","sha256":"b"}]}\n',
+        '{"format":"native-profile-use/2","profiles":[{"from_generation":1,"name":"a","sha256":"b"}],"starts":[]}\n',
+        '{"format":"native-profile-use/1","profiles":[],"starts":[]}\n',
+        '{"format":"native-profile-use/1","profiles":[{"from_generation":0,"name":"a","sha256":"b"}],"starts":[]}\n',
+        '{"format":"native-profile-use/1","profiles":[{"from_generation":1,"name":"a","sha256":"b"}],"starts":[{}]}\n',
     ],
 )  # fmt: skip
 def test_a_record_that_cannot_be_read_is_refused(tmp_path: Path, text: str) -> None:
@@ -149,6 +198,19 @@ def test_the_driver_holds_a_run_on_the_service_to_its_profile_and_hands_out_its_
     with pytest.raises(LoopError, match="--switch-native-profile"):
         loop(OTHER, refused).run(2)
     assert refused.requests == []
+
+
+def test_every_start_on_something_else_is_kept(tmp_path: Path) -> None:
+    here = Start(Machine(12, "Tesla L4", 23034), (), {})
+    there = Start(Machine(48, None, None), ("48 logical CPUs, not 12",), {"OMP_NUM_THREADS": "1"})
+    for last, start in ((0, here), (3, here), (5, there), (5, there), (9, here)):
+        bind_profile(tmp_path, ONE, last, switch=False, start=start)
+    starts = json.loads((tmp_path / "profile.json").read_text())["starts"]
+    assert [start["from_generation"] for start in starts] == [1, 6, 10]
+    assert starts[1]["machine"] == {"logical_cpus": 48, "gpu_name": None, "gpu_memory_mib": None}
+    assert starts[1]["differs"] == ["48 logical CPUs, not 12"]
+    assert starts[1]["environment"] == {"OMP_NUM_THREADS": "1"}
+    assert uses(tmp_path) == [(1, ONE.name)]
 
 
 def test_a_kill_while_the_record_is_written_leaves_the_old_one(

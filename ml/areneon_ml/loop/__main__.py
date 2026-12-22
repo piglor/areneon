@@ -39,6 +39,7 @@ import argparse
 import contextlib
 import json
 import os
+import re
 import signal
 import sys
 import threading
@@ -46,7 +47,6 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-import torch
 from areneon_contracts.contracts import ContractError, jcs
 
 from areneon_ml.checkpoint.files import CheckpointFileError
@@ -70,17 +70,23 @@ from areneon_ml.loop.driver import Loop, LoopError, export_provenance, populatio
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.native_eligible import native_wave_refusals
 from areneon_ml.loop.native_profile import (
-    Machine,
     NativeProfile,
     ProfileError,
+    Start,
+    check_seat_shadow,
     machine_differences,
+    read_machine,
     read_profile,
+    speed_environment,
 )
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.native_service import (
     MAX_THREADS,
     MAX_WORKERS,
+    SERVICE_COMMAND,
+    WAVE_HOST_COMMAND,
     ServiceCommandError,
+    profiled_flags,
     service_command,
 )
 from areneon_ml.loop.play import NodePlayer, PlayError
@@ -210,9 +216,9 @@ def _add_run(commands: Any) -> None:
     run.add_argument(
         "--policy-workers",
         type=_positive,
-        default=1,
-        help="policy worker processes per game process (operational: the generation's files "
-        "are the same for any number)",
+        default=None,
+        help="policy worker processes per game process (default 1, or the native profile's; "
+        "operational: the generation's files are the same for any number)",
     )
     run.add_argument(
         "--game-processes",
@@ -973,47 +979,67 @@ def gpu_flags_problem(
 def _native_profile(args: argparse.Namespace, config: RunConfig) -> NativeProfile | None:
     """The run's named settings, put in the place of the flags a person would type."""
     if args.native_profile is None:
-        by_hand = args.native_wave and config.device == "cuda"
-        if by_hand and not args.unmeasured_native_settings:
+        if _plays_on_a_gpu(args, config) and not args.unmeasured_native_settings:
             raise LoopError(
-                "a --native-wave run whose learner is on a GPU plays with a measured set of "
-                "settings: give --native-profile config/native-play/<name>.json, or "
+                "a --native-wave run on a GPU plays with a measured set of settings: give "
+                "--native-profile config/native-play/<name>.json, or "
                 "--unmeasured-native-settings to type them by hand"
             )
         return None
     if args.unmeasured_native_settings:
         raise LoopError("--unmeasured-native-settings is for a run without --native-profile")
+    if args.per_generation_process:
+        raise LoopError(
+            "--per-generation-process: a native profile describes a run that keeps one play "
+            "session and one inference service"
+        )
     try:
         profile = read_profile(args.native_profile)
-    except ProfileError as error:
+        flags = profiled_flags(service_command(os.environ, profile.service_slots))
+        if "--damage-aware-config" in flags:
+            check_seat_shadow(profile, Path(flags["--damage-aware-config"]))
+    except (ProfileError, ServiceCommandError) as error:
         raise LoopError(f"--native-profile: {error}") from error
-    for flag, given, default, value in (
-        ("--native-workers", args.native_workers, None, profile.native_workers),
-        ("--native-threads", args.native_threads, None, profile.native_threads),
-        ("--policy-workers", args.policy_workers, 1, profile.policy_workers),
+    for flag, given, value in (
+        ("--native-workers", args.native_workers, profile.native_workers),
+        ("--native-threads", args.native_threads, profile.native_threads),
+        ("--policy-workers", args.policy_workers, profile.policy_workers),
     ):
-        if given not in (default, value):
+        if given not in (None, value):
             raise LoopError(f"{flag} {given}: the native profile {profile.name} says {value}")
     args.native_wave = True
     args.native_workers = profile.native_workers
     args.native_threads = profile.native_threads
     args.policy_workers = profile.policy_workers
-    differs = machine_differences(profile, _machine(config.device))
+    return profile
+
+
+def _plays_on_a_gpu(args: argparse.Namespace, config: RunConfig) -> bool:
+    """Whether a native run typed by hand uses a GPU, for its learner or for its inference: the
+    inference host takes the GPU unless its command says otherwise."""
+    if not args.native_wave:
+        return False
+    command = os.environ.get(
+        WAVE_HOST_COMMAND if args.native_workers is None else SERVICE_COMMAND, ""
+    )
+    on_cpu = re.search(r'"--device(=|",\s*")cpu"', command) is not None
+    # Without a command the run is refused for that, in its own words.
+    return config.device == "cuda" or (command != "" and not on_cpu)
+
+
+def _start_of(profile: NativeProfile | None) -> Start | None:
+    """What this start is on, said when it is not what the profile was made for."""
+    if profile is None:
+        return None
+    machine = read_machine()
+    differs = machine_differences(profile, machine)
     if differs:
         sys.stderr.write(
             f"areneon loop: WARNING: the native profile {profile.name} was made for another "
             f"machine: this one has {'; '.join(differs)}. The games are the same, but the speed "
             "measured with the profile does not describe this run.\n"
         )
-    return profile
-
-
-def _machine(device: str) -> Machine:
-    cpus = len(os.sched_getaffinity(0))
-    if device != "cuda":
-        return Machine(cpus, None, None)
-    found = torch.cuda.get_device_properties(0)
-    return Machine(cpus, found.name, int(found.total_memory) >> 20)
+    return Start(machine, tuple(differs), speed_environment(os.environ))
 
 
 def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | None) -> None:
@@ -1122,6 +1148,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             else ProgramFiles(worker_program(service_command(os.environ)), REPO),
             profile,
             args.switch_native_profile,
+            _start_of(profile),
         )
     else:
         native = None
@@ -1134,7 +1161,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         config_path=args.run_dir.resolve() / layout.CONFIG,
         engine_data=args.engine_data.resolve(),
         encoder_version=encoder_version(game, config.model.encoder),
-        policy_workers=args.policy_workers,
+        policy_workers=args.policy_workers or 1,
         game_processes=args.game_processes,
         node_heap_mb=args.node_heap_mb,
         max_concurrent_starts=args.max_concurrent_starts,

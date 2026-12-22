@@ -1410,11 +1410,19 @@ a resume included, is the full one.
 - **Which file.** One per kind of machine; `status` says whether a measurement on that machine chose its settings
   (`measured`) or not (`provisional`), and `basis` where they come from. On a machine with other cores or another GPU than
   `machine` names, the run says so and goes on: the games are the same, the speed is not the measured one.
+- **What a profile does not allow.** The service command then holds only the interpreter with its `PYTHONPATH`, the service's
+  files and `--slots`, each flag once and in full: `--device`, `--rows` and the like are refused. So are a damage-aware
+  configuration with another shadow rate or seed than the profile's, other values typed beside it, and
+  `--per-generation-process`.
+- **What is recorded.** `native/profile.json` keeps, for each start that differs from the one before, the machine, how it
+  differs from the profile's, and the environment variables that change speed (`OMP_NUM_THREADS`, `ARENEON_RINV_CACHE`
+  and similar). The launcher leaves the same facts in `native-profile.json` beside a run's record.
 - **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
   `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
   `--switch-native-profile`.
-- **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner is on a
-  GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
+- **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
+  inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
+  (Inference takes the GPU unless its command gives `--device cpu`.)
 
 Export the service's command first, a JSON list with the program and its fixed arguments:
 

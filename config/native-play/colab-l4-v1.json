@@ -8,5 +8,6 @@
   "native_threads": 2,
   "service_slots": 512,
   "policy_workers": 1,
+  "seat_shadow": { "rate_ppm": 100000, "seed": 1 },
   "audit": "full:5,sampled:13"
 }

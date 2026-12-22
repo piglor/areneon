@@ -18,7 +18,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -38,7 +42,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -58,7 +66,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -79,7 +91,11 @@
     "service_slots": 512,
     "policy_workers": 1,
     "audit": "full:5,sampled:13",
-    "extra": 1
+    "extra": 1,
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -98,7 +114,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -118,7 +138,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -138,7 +162,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -158,7 +186,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -178,7 +210,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -198,7 +234,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -218,7 +258,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -238,7 +282,11 @@
     "native_threads": true,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -258,7 +306,11 @@
     "native_threads": 1025,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -278,7 +330,11 @@
     "native_threads": 2,
     "service_slots": 1025,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -298,7 +354,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 7,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -318,7 +378,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:4,sampled:13"
+    "audit": "full:4,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -338,7 +402,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:20"
+    "audit": "full:5,sampled:20",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -358,7 +426,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "off"
+    "audit": "off",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -378,7 +450,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -398,7 +474,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -419,7 +499,11 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
@@ -435,13 +519,88 @@
     "native_threads": 2,
     "service_slots": 512,
     "policy_workers": 1,
-    "audit": "full:5,sampled:13"
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
    }
   },
   {
    "case": "a list",
    "rule": "fields",
    "profile": []
+  },
+  {
+   "case": "a whole number written as 3.0",
+   "rule": "",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3.0,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000,
+     "seed": 1
+    }
+   }
+  },
+  {
+   "case": "no seat shadow",
+   "rule": "seat_shadow",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 0,
+     "seed": 1
+    }
+   }
+  },
+  {
+   "case": "a seat shadow without a seed",
+   "rule": "seat_shadow",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "seat_shadow": {
+     "rate_ppm": 100000
+    }
+   }
   }
  ]
 }

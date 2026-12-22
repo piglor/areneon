@@ -25,7 +25,7 @@ from areneon_ml.loop.backend_events import append_aborted, read_run_log
 
 if TYPE_CHECKING:  # audit_schedule reads this module
     from areneon_ml.loop.audit_schedule import ProgramFiles
-    from areneon_ml.loop.native_profile import NativeProfile
+    from areneon_ml.loop.native_profile import NativeProfile, Start
 
 HISTORY = "native-history.json"
 #: The ledger in force after a generation's revisions, as a delta from the root ledger: staged
@@ -74,6 +74,8 @@ class NativeRun:
     #: whether to continue a run that was played with other ones.
     profile: NativeProfile | None = None
     switch_profile: bool = False
+    #: The machine and the environment of this start, for the profile's record.
+    start: Start | None = None
 
 
 @dataclass(frozen=True)

@@ -22,7 +22,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { jcs, type Json, PHASE_LOG_ENV, readLeagueRunRecord } from "@areneon/showdown-bridge";
-import { NativeProfileError, type NativeProfile, parseNativeProfile, profileDifferences } from "../native-profile.ts";
+import { checkProfiledCommand, machineDifferences, NativeProfileError, type NativeProfile, parseNativeProfile, profileDifferences, readMachine, speedEnvironment } from "../native-profile.ts";
 import { UsageError } from "./errors.ts";
 import { GenerationRefusal, generationChecks, readGenerationFacts, readLastCommitted, requireGenerationFacts } from "./generation-facts.ts";
 import { type GenerationReport, type GenerationRun, readWindowPlan } from "./mc-window.ts";
@@ -37,7 +37,7 @@ import { auditCommandOf, parseHostCommand, parseServiceCommand, waveReport } fro
 export const RUN_FILE = "generation-run.json";
 export const VOID_FILE = "generation-void.json";
 export const COST_FILE = "generation-cost-run.json";
-/** The native profile a run was launched with (its name, the hash of its contents and its status), beside the run's record. */
+/** The native profile a run was launched with (its name, the hash of its contents and its status), what the machine was, how it differs from the profile's and the environment variables that change speed, beside the run's record. */
 export const PROFILE_FILE = "native-profile.json";
 /** The run's phase log in its work directory (`startup.ts`). */
 export const PHASE_LOG_FILE = "phases.jsonl";
@@ -503,7 +503,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   const profile = native && values["native-profile"] !== undefined ? readProfileFile(resolve(io.repoRoot, values["native-profile"])) : undefined;
   const policyWorkers = whole("policy-workers", values["policy-workers"] ?? String(profile?.policy_workers ?? 1), 1, 64);
   if (profile !== undefined) {
-    const differences = profileDifferences(profile, { native_workers: plan.native_workers, native_threads: setting, service_slots: (plan as { service_slots: number }).service_slots, policy_workers: policyWorkers, audit_mode: plan.audit_mode });
+    const differences = profileDifferences(profile, { native_workers: plan.native_workers, native_threads: setting, service_slots: (plan as { service_slots: number }).service_slots, policy_workers: policyWorkers, audit_mode: plan.audit_mode, seat_shadow: plan.seat_shadow });
     if (differences.length > 0) throw new GenerationRefusal(`native profile: this launch would not measure ${profile.name}: ${differences.join("; ")}`);
   }
   let configJson: unknown;
@@ -521,17 +521,27 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   const pair = (generation: "a" | "b"): { preview: string; battle: string } => ({ preview: facts[generation]?.preview?.checkpoint_id as string, battle: facts[generation]?.battle?.checkpoint_id as string });
   const workers = native && plan.native_workers > 0 ? plan.native_workers : undefined;
   const serviceCommand = native && workers !== undefined ? parseServiceCommand(io.env.ARENEON_WAVE_SERVICE_COMMAND) : "";
+  if (profile !== undefined) {
+    try {
+      checkProfiledCommand(JSON.parse(serviceCommand) as string[]);
+    } catch (error) {
+      throw new GenerationRefusal(`native profile: ${(error as Error).message}`);
+    }
+  }
   const hostCommand = native && workers === undefined ? parseHostCommand(values["wave-host-command"] ?? io.env.ARENEON_WAVE_HOST_COMMAND) : "";
   // A run played again replaces what the earlier one of this id left, and the host must be idle before this run starts anything (a run, a worker or a service left over from the
   // one before, the load of its last minutes, too little memory, a busy GPU): the window's own idle guard, run again for every run.
   const write = (outcome: LaunchOutcome): LauncherResult => {
     mkdirSync(outDir, { recursive: true });
-    if (profile !== undefined) writeFileSync(join(outDir, PROFILE_FILE), `${jcs({ name: profile.name, sha256: profile.sha256, status: profile.status })}\n`);
+    if (profile !== undefined) {
+      const machine = readMachine((command, args) => io.run(command, args, {}));
+      writeFileSync(join(outDir, PROFILE_FILE), `${jcs({ name: profile.name, sha256: profile.sha256, status: profile.status, machine, differs: machineDifferences(profile, machine), environment: speedEnvironment(io.env) } as unknown as Json)}\n`);
+    }
     const path = join(outDir, outcome.status === "void" ? VOID_FILE : cost ? COST_FILE : RUN_FILE);
     writeFileSync(path, `${jcs((outcome.status === "void" ? { run_id: outcome.run_id, reason: outcome.reason } : outcome.run) as unknown as Json)}\n`);
     return { outcome, path };
   };
-  for (const stale of [VOID_FILE, cost ? COST_FILE : RUN_FILE]) rmSync(join(outDir, stale), { force: true });
+  for (const stale of [VOID_FILE, PROFILE_FILE, cost ? COST_FILE : RUN_FILE]) rmSync(join(outDir, stale), { force: true });
   // `--shared-machine`: a rented or shared host (a notebook runtime) is never idle by the guard's rules; its figures are for comparing two runs on it, never a window's verdict.
   const idle = values["shared-machine"] === true ? { code: 0, detail: "" } : (io.guard ?? (() => runIdleGuard(io)))();
   if (idle.code !== 0) return write({ status: "void", run_id: runId, reason: `the host was not idle before the run (the idle guard exited ${idle.code}): ${idle.detail}` });

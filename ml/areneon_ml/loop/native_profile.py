@@ -15,8 +15,11 @@ asks for it. The profile changes no game, only how fast they are played.
 from __future__ import annotations
 
 import json
+import os
 import re
-from dataclasses import dataclass
+import subprocess
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +38,22 @@ _COUNTS = {
     "service_slots": 1024,
     "policy_workers": 6,
 }
-_FIELDS = {"format", "name", "status", "basis", "machine", "audit", *_COUNTS}
+_FIELDS = {"format", "name", "status", "basis", "machine", "seat_shadow", "audit", *_COUNTS}
+#: Variables of the environment that change how fast a run plays: recorded, not refused.
+SPEED_VARIABLES = (
+    "ARENEON_RINV_CACHE",
+    "CUBLAS_WORKSPACE_CONFIG",
+    "CUDA_VISIBLE_DEVICES",
+    "MALLOC_ARENA_MAX",
+    "MKL_NUM_THREADS",
+    "NODE_OPTIONS",
+    "OMP_NUM_THREADS",
+    "OPENBLAS_NUM_THREADS",
+    "PYTORCH_ALLOC_CONF",
+    "PYTORCH_CUDA_ALLOC_CONF",
+    "RAYON_NUM_THREADS",
+    "UV_THREADPOOL_SIZE",
+)
 _MACHINE = {"logical_cpus", "gpu_name", "gpu_memory_mib"}
 #: How far a GPU's memory may be from the profile's (drivers report less than a card's name says).
 _MEMORY_PERCENT = 10
@@ -60,14 +78,25 @@ class NativeProfile:
     logical_cpus: int
     gpu_name: str
     gpu_memory_mib: int
+    #: How often the damage-aware seat replays its own decisions, and with which seed.
+    shadow_rate_ppm: int
+    shadow_seed: int
 
 
 def _count(value: object, most: int) -> bool:
     return type(value) is int and 1 <= value <= most
 
 
+def _whole(value: Any) -> Any:
+    """``3.0`` is the number 3 in JSON, and in the launcher's language."""
+    if isinstance(value, dict):
+        return {name: _whole(item) for name, item in value.items()}
+    return int(value) if isinstance(value, float) and value.is_integer() else value
+
+
 def parse_profile(raw: object) -> NativeProfile:
     """The profile, or a ``ProfileError`` that names the field at fault."""
+    raw = _whole(raw)
 
     def rule(held: bool, name: str, text: str) -> None:
         if not held:
@@ -94,12 +123,22 @@ def parse_profile(raw: object) -> NativeProfile:
         "machine",
         "names its logical_cpus, gpu_name and gpu_memory_mib",
     )
+    shadow: dict[str, Any] = raw["seat_shadow"] if isinstance(raw["seat_shadow"], dict) else {}
+    rule(
+        set(shadow) == {"rate_ppm", "seed"}
+        and _count(shadow["rate_ppm"], 1_000_000)
+        and _count(shadow["seed"], 1 << 31),
+        "seat_shadow",
+        "names its rate_ppm and seed",
+    )
     return NativeProfile(
         raw["name"],
         sha256_hex(jcs(raw)),
         raw["status"],
         **{name: raw[name] for name in _COUNTS},
         **{name: machine[name] for name in _MACHINE},
+        shadow_rate_ppm=shadow["rate_ppm"],
+        shadow_seed=shadow["seed"],
     )
 
 
@@ -111,12 +150,57 @@ def read_profile(path: Path) -> NativeProfile:
     return parse_profile(raw)
 
 
+def check_seat_shadow(profile: NativeProfile, seat_config: Path) -> None:
+    """Hold the damage-aware seat's configuration to the profile's shadow: it costs time."""
+    try:
+        seat = json.loads(seat_config.read_text(encoding="utf-8"))
+        held = (seat["shadow_rate_ppm"], seat["shadow_seed"])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise ProfileError(
+            "the --damage-aware-config file cannot be read or sets no shadow_rate_ppm and seed"
+        ) from error
+    # The seat reads the seed as hexadecimal text.
+    if held != (profile.shadow_rate_ppm, f"{profile.shadow_seed:x}"):
+        raise ProfileError(
+            f"the --damage-aware-config file shadows with {held[0]} ppm and seed {held[1]!r}, "
+            f"not the native profile's {profile.shadow_rate_ppm} and '{profile.shadow_seed:x}'"
+        )
+
+
 @dataclass(frozen=True)
 class Machine:
     logical_cpus: int
-    #: The learner's GPU; None where none is visible.
+    #: The first GPU ``nvidia-smi`` lists; None where there is none.
     gpu_name: str | None
     gpu_memory_mib: int | None
+
+
+_SMI = ("nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits")
+
+
+def read_machine(query: Sequence[str] = _SMI) -> Machine:
+    """What the run is on. The GPU is asked from outside: this process must not start CUDA before
+    the learner has set it up. The throughput launcher asks the same way."""
+    cpus = len(os.sched_getaffinity(0))
+    try:
+        said = subprocess.run(query, capture_output=True, text=True, timeout=30, check=True).stdout
+        name, memory = said.splitlines()[0].rsplit(",", 1)
+        return Machine(cpus, name.strip(), int(memory))
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+        return Machine(cpus, None, None)
+
+
+def speed_environment(env: Mapping[str, str]) -> dict[str, str]:
+    return {name: env[name] for name in SPEED_VARIABLES if name in env}
+
+
+@dataclass(frozen=True)
+class Start:
+    """What a start of the run is on, kept with the profile."""
+
+    machine: Machine
+    differs: tuple[str, ...]
+    environment: dict[str, str]
 
 
 def machine_differences(profile: NativeProfile, machine: Machine) -> list[str]:
@@ -136,38 +220,49 @@ def machine_differences(profile: NativeProfile, machine: Machine) -> list[str]:
     return out
 
 
-def _uses(directory: Path) -> list[dict[str, Any]]:
+def _used(directory: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The profiles of the run and its starts, in ascending generations."""
     path = directory / USE_RECORD
     if not path.exists():
-        return []
+        return [], []
+    fields = {
+        "profiles": {"from_generation", "name", "sha256"},
+        "starts": {"from_generation", "machine", "differs", "environment"},
+    }
     try:
         found = layout.read_json(path)
-        uses = found["profiles"]
-        starts = [use["from_generation"] for use in uses]
-        valid = (
-            set(found) == {"format", "profiles"}
-            and found["format"] == USE_FORMAT
-            and uses != []
-            and all(set(use) == {"from_generation", "name", "sha256"} for use in uses)
-            and all(type(start) is int and start >= 1 for start in starts)
-            and starts == sorted(set(starts))
-        )
+        valid = set(found) == {"format", *fields} and found["format"] == USE_FORMAT
+        for name, keys in fields.items():
+            starts = [entry["from_generation"] for entry in found[name]]
+            valid = (
+                valid
+                and all(set(entry) == keys for entry in found[name])
+                and all(type(start) is int and start >= 1 for start in starts)
+                and starts == sorted(starts)
+            )
+        valid = valid and found["profiles"] != []
     except (OSError, ValueError, KeyError, TypeError) as error:
         raise ProfileError(f"native/{USE_RECORD} cannot be read") from error
     if not valid:
         raise ProfileError(f"native/{USE_RECORD} is not a {USE_FORMAT} record")
-    return uses  # type: ignore[no-any-return]
+    return found["profiles"], found["starts"]
 
 
 def bind_profile(
-    directory: Path, profile: NativeProfile | None, last_committed: int, *, switch: bool
+    directory: Path,
+    profile: NativeProfile | None,
+    last_committed: int,
+    *,
+    switch: bool,
+    start: Start | None = None,
 ) -> None:
-    """Hold a run on the inference service to its profile (``directory``: its ``native/``).
+    """Hold a run on the inference service to its profile (``directory``: its ``native/``), and
+    keep what each start is on.
 
     ``None`` is a run whose settings were typed by hand. A profile under which nothing was
     committed binds nothing. Needs the run lock.
     """
-    uses = _uses(directory)
+    uses, starts = _used(directory)
     if profile is None and not uses:
         return
     asked = {
@@ -178,20 +273,26 @@ def bind_profile(
     def same(use: dict[str, Any]) -> bool:
         return all(use[key] == value for key, value in asked.items())
 
-    if uses and same(uses[-1]):
+    before = (list(uses), list(starts))
+    if not (uses and same(uses[-1])):
+        uses = [use for use in uses if use["from_generation"] <= last_committed]
+        if not uses and last_committed > 0:
+            uses = [{"from_generation": 1, "name": None, "sha256": None}]
+        if uses and not same(uses[-1]) and not switch:
+            raise ProfileError(
+                f"the run's generations were played with the native profile {uses[-1]['name']!r} "
+                f"and this start asks for {asked['name']!r} (or for other contents under that "
+                "name): give the run's own, or --switch-native-profile to change it from "
+                f"generation {last_committed + 1}"
+            )
+        if not uses or not same(uses[-1]):
+            uses.append({"from_generation": last_committed + 1, **asked})
+    if start is not None:
+        said = {**asdict(start), "differs": list(start.differs)}
+        if not starts or any(starts[-1][key] != value for key, value in said.items()):
+            starts.append({"from_generation": last_committed + 1, **said})
+    if (uses, starts) == before:
         return
-    kept = [use for use in uses if use["from_generation"] <= last_committed]
-    if not kept and last_committed > 0:
-        kept = [{"from_generation": 1, "name": None, "sha256": None}]
-    if kept and not same(kept[-1]) and not switch:
-        raise ProfileError(
-            f"the run's generations were played with the native profile {kept[-1]['name']!r} and "
-            f"this start asks for {asked['name']!r} (or for other contents under that name): give "
-            "the run's own, or --switch-native-profile to change it from generation "
-            f"{last_committed + 1}"
-        )
-    if not kept or not same(kept[-1]):
-        kept.append({"from_generation": last_committed + 1, **asked})
     directory.mkdir(exist_ok=True)
-    record = {"format": USE_FORMAT, "profiles": kept}
+    record = {"format": USE_FORMAT, "profiles": uses, "starts": starts}
     layout.write_atomic(directory / USE_RECORD, jcs(record) + b"\n")

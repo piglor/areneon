@@ -179,28 +179,61 @@ describe("the native run", () => {
     expect(LAUNCHER_OPTIONS["play-script"].default).toBe(expected.play_script);
   });
 
-  it("plays a native profile's settings or does not start, and leaves the profile's name beside the record", async () => {
-    const file = new URL("../../../../config/native-play/colab-l4-v1.json", import.meta.url).pathname;
-    const s = setup();
-    const { outcome } = await runGenerationLauncher(s.argv(["--native-profile", file]), s.io());
-    expect(outcome.status).toBe("ok");
-    const kept = JSON.parse(readFileSync(join(s.out, "mc-native-wave-r1", PROFILE_FILE), "utf8")) as Record<string, string>;
-    expect(kept).toMatchObject({ name: "colab-l4-v1", status: "provisional" });
-    expect(kept.sha256).toMatch(/^[0-9a-f]{64}$/);
-    const refused = async (made: Setup, extra: string[], rule: RegExp): Promise<void> => {
-      await expect(runGenerationLauncher(made.argv(extra), made.io())).rejects.toThrow(rule);
-      expect(made.log()).toEqual([]);
+  describe("with a native profile", () => {
+    const fileOf = (name: string): string => new URL(`../../../../config/native-play/${name}.json`, import.meta.url).pathname;
+    const L4 = fileOf("colab-l4-v1");
+    /** A service command as the speed test builds it. */
+    const service = (s: Setup, ...more: string[]): Record<string, string> => ({
+      ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["env", "PYTHONPATH=/r/ml:/r/packages/schema/python:/r/.tmp/loop-py/python", "/r/.tmp/gpu-venv/bin/python", "-m", "areneon_ml.native_play.service", "--worker-bin", "/r/.tmp/loop-py/bin/areneon-wave-worker", "--dex", "/r/.tmp/ninjask/data/format/f.json", "--root", "/r", "--engine-data", "/r/fixtures/showdown/f/engine-data.json", "--slots", "512", "--damage-aware-config", s.w.seat, ...more]),
+    });
+    const launch = (s: Setup, extra: string[], env: Record<string, string> = {}): ReturnType<typeof runGenerationLauncher> => {
+      const io = s.io({ ...service(s), ...env });
+      return runGenerationLauncher(s.argv(extra), { ...io, run: (command, args, own) => (command === "nvidia-smi" ? "Tesla L4, 23034\n" : io.run(command, args, own)) });
     };
-    await refused(setup("native-wave", "4"), ["--native-profile", file], /would not measure colab-l4-v1: native_threads is 4, not the profile's 2/);
-    await refused(setup(), ["--native-profile", file, "--policy-workers", "4"], /policy_workers is 4/);
-    await refused(setup(), ["--native-profile", "/absent.json"], /not a readable JSON file/);
-    const bad = join(s.dir, "bad.json");
-    writeFileSync(bad, "{}");
-    await refused(setup(), ["--native-profile", bad], /native profile: a native play profile's fields/);
-    // The baseline has none of these settings: the option changes nothing for it.
-    const showdown = setup("showdown");
-    await runGenerationLauncher(showdown.argv(["--native-profile", file]), showdown.io());
-    expect(existsSync(join(showdown.out, "mc-showdown-r1", PROFILE_FILE))).toBe(false);
+    const kept = (s: Setup, run: string): Record<string, unknown> => JSON.parse(readFileSync(join(s.out, run, PROFILE_FILE), "utf8")) as Record<string, unknown>;
+
+    it("plays each committed profile with the speed test's command, and leaves the profile and the machine beside the record", async () => {
+      for (const [name, threads] of [["colab-l4-v1", "2"], ["colab-l4-4-threads-v1", "4"]] as const) {
+        const s = setup("native-wave", threads);
+        const { outcome } = await launch(s, ["--native-profile", fileOf(name)], { OMP_NUM_THREADS: "2" });
+        expect(outcome.status, name).toBe("ok");
+        const found = kept(s, "mc-native-wave-r1");
+        expect(found).toMatchObject({ name, status: "provisional", machine: { gpu_name: "Tesla L4", gpu_memory_mib: 23034 }, environment: { OMP_NUM_THREADS: "2" } });
+        expect(found.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(Array.isArray(found.differs)).toBe(true);
+      }
+    });
+
+    it("does not start when anything would differ from the profile", async () => {
+      const refused = async (s: Setup, extra: string[], rule: RegExp, env: Record<string, string> = {}): Promise<void> => {
+        await expect(launch(s, extra, env)).rejects.toThrow(rule);
+        expect(s.log()).toEqual([]);
+      };
+      await refused(setup("native-wave", "4"), ["--native-profile", L4], /would not measure colab-l4-v1: native_threads is 4, not the profile's 2/);
+      await refused(setup(), ["--native-profile", L4, "--policy-workers", "4"], /policy_workers is 4/);
+      await refused(setup(), ["--native-profile", "/absent.json"], /not a readable JSON file/);
+      const s = setup();
+      await refused(s, ["--native-profile", L4], /gives --rows/, service(s, "--rows", "1"));
+      await refused(s, ["--native-profile", L4], /gives --slot:/, service(s, "--slot", "64"));
+      const bad = join(s.dir, "bad.json");
+      writeFileSync(bad, "{}");
+      await refused(setup(), ["--native-profile", bad], /native profile: a native play profile's fields/);
+    });
+
+    it("clears what an earlier run of the same id left, so no profile is claimed for figures it did not play", async () => {
+      const s = setup();
+      await launch(s, ["--native-profile", L4]);
+      expect(kept(s, "mc-native-wave-r1").name).toBe("colab-l4-v1");
+      const again = s.io();
+      await runGenerationLauncher(s.argv(), again);
+      expect(existsSync(join(s.out, "mc-native-wave-r1", PROFILE_FILE))).toBe(false);
+    });
+
+    it("changes nothing for the baseline, which has none of these settings", async () => {
+      const s = setup("showdown");
+      await launch(s, ["--native-profile", L4]);
+      expect(existsSync(join(s.out, "mc-showdown-r1", PROFILE_FILE))).toBe(false);
+    });
   });
 
   it("measures each generation from the tree around its request: the CPU delta of the tree, the wall time, the counts of its own files", async () => {
