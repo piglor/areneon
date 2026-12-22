@@ -112,6 +112,13 @@ describe("probe-damage-sheet/1 in an open-sheet game", () => {
     expect(different).toBeGreaterThanOrEqual(5);
   }, 120_000);
 
+  it("refuses every request when the reader could not take the sheet, and never assumes the sets instead", () => {
+    const document = game("o07");
+    const broken: Document = { ...document, channels: { p1: { lines: linesOf(document, "p1").map((line) => (line.startsWith("|showteam|p2|") ? line.replace("|||50|]", "|||500|]") : line)) } } };
+    expect(linesOf(broken, "p1")).not.toEqual(linesOf(document, "p1"));
+    for (const index of moveRequests(document, "p1").slice(0, 2)) expect(() => ask(broken, "p1", index, "open")).toThrow("the state reader flagged a line");
+  });
+
   it("reads the nature of the sheet: a bulkier one lowers the damage of physical moves", () => {
     const document = game("o07");
     const bulky: Document = { ...document, channels: { p1: { lines: linesOf(document, "p1").map((line) => (line.startsWith("|showteam|p2|") ? line.replaceAll("|Serious|", "|Impish|") : line)) } } };

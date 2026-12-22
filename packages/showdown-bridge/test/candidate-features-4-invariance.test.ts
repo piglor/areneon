@@ -53,6 +53,9 @@ async function points(battle: RandomBattleFile, seat: Seat, foes: PokemonSet[], 
 /** Only what no sheet shows: the Stat Points, all put into bulk. */
 const otherPoints = (team: PokemonSet[]): PokemonSet[] => team.map((set) => ({ ...structuredClone(set), evs: { hp: 32, atk: 0, def: 2, spa: 0, spd: 32, spe: 0 } }));
 
+/** The same first move, which is what this opponent always plays, and the others in the reverse order: the battle stays the same to its end. */
+const otherOrder = (team: PokemonSet[]): PokemonSet[] => team.map((set) => ({ ...structuredClone(set), moves: [set.moves[0] as string, ...set.moves.slice(1).reverse()] }));
+
 /** The opponent's real set, as a builder that was handed the team would use it. */
 const cheating = (real: PokemonSet[]) => (mon: PublicMon): AssumedSet => {
   const set = structuredClone(real.find((one) => [mon.species, mon.base_species].includes(toId(one.species)))) as PokemonSet;
@@ -71,6 +74,23 @@ function equal(a: Point[], b: Point[]): [Point, Point][] {
 }
 
 const closed = ["b01", "b04", "b06", "b12"].map((id) => corpus.find((battle) => battle.id === id) as RandomBattleFile);
+it("a closed-sheet game gives the same rows and hash to its end when the opponent's unused moves stand in another order", async () => {
+  const requests = { p1: 0, p2: 0 };
+  for (const battle of corpus.slice(0, 8)) {
+    for (const seat of SEATS) {
+      const real = battle.teams[other(seat)];
+      const changed = otherOrder(real);
+      expect(changed).not.toEqual(real);
+      const [first, second] = [await points(battle, seat, real, "closed"), await points(battle, seat, changed, "closed")];
+      const pairs = equal(first, second);
+      expect(pairs, `${battle.id} ${seat}`).toHaveLength(first.length);
+      for (const [a, b] of pairs) expect(b.rows(), `${battle.id} ${seat} request ${a.seq}`).toEqual(a.rows());
+      requests[seat] += pairs.length;
+    }
+  }
+  for (const seat of SEATS) expect(requests[seat]).toBeGreaterThanOrEqual(50);
+}, 600_000);
+
 describe.each([
   ["closed", closed, mutated],
   ["open", loadOpenSheetCorpus(), otherPoints],

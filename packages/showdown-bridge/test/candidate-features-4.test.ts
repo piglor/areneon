@@ -60,9 +60,13 @@ const otherAbility = (mon: PublicMon | undefined, ours?: { stated: string; team:
   return mon.ability_received || (mon.ability !== null && !listed.includes(mon.ability));
 };
 
+/** Whether a line names an ability with this opponent in it, but the shared reader shows none (a weather, a terrain, contact damage, a Skill Swap). */
+const namedOnly = (lines: readonly string[], mon: PublicMon | undefined): boolean =>
+  mon !== undefined && !mon.mega && mon.ability === null && lines.some((line) => !line.startsWith("|request|") && line.includes(`: ${mon.name}`) && /ability: |\|Skill Swap\|/.test(line));
+
 describe("probe-damage/4 on the committed random games", () => {
   it("differs from probe-damage/1 only in rows a rule names, and nowhere else", () => {
-    const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, ability: 0, ability_equal: 0, already: 0 };
+    const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, ability: 0, ability_equal: 0, named: 0, named_equal: 0, already: 0 };
     const counted: Record<string, number> = {};
     for (const battle of corpus) {
       for (const seat of ["p1", "p2"] as const) {
@@ -95,6 +99,8 @@ describe("probe-damage/4 on the committed random games", () => {
               if (plain.kind === "unsupported") found.already += 1;
             } else if (otherAbility(at(own, row.slot), { stated: stated[row.slot] as string, team }) || otherAbility(at(opponent, row.target - 1))) {
               found[JSON.stringify(row) === JSON.stringify(plain) ? "ability_equal" : "ability"] += 1;
+            } else if (namedOnly(lines.slice(0, index), at(opponent, row.target - 1))) {
+              found[JSON.stringify(row) === JSON.stringify(plain) ? "named_equal" : "named"] += 1;
             } else if (states.includes("form")) {
               found[JSON.stringify(row) === JSON.stringify(plain) ? "form_equal" : "form"] += 1;
             } else {
@@ -110,13 +116,15 @@ describe("probe-damage/4 on the committed random games", () => {
     // rainy Castform) change no number of these rows: the cases below hold the ones that do.
     expect(found).toMatchInlineSnapshot(`
       {
-        "ability": 32,
-        "ability_equal": 521,
+        "ability": 59,
+        "ability_equal": 494,
         "already": 46,
         "changed_types": 186,
-        "equal": 8059,
+        "equal": 7196,
         "form": 0,
-        "form_equal": 86,
+        "form_equal": 61,
+        "named": 32,
+        "named_equal": 856,
         "refused": 2,
         "rows": 8884,
         "transformed": 0,
@@ -285,5 +293,22 @@ describe("the feature set", () => {
     const run = (query: ParsedMechanicsQuery) => probeMechanics({ engine, config: mechanics, snapshot }, query).result;
     expect(driveSync(buildFeaturesG(engine, bare, channel, team, candidates, createFeatureMemo()), run)).toEqual(made);
     expect(driveSync(candidateFeatures4G(engine, bare, channel, team, candidates), run)).toEqual(made);
+  });
+});
+
+describe("what the format does not have, so the rules leave it out", () => {
+  type Form = { id: string; baseSpecies: string; battleOnly?: string | string[]; isMega?: boolean; abilities: Record<string, string> };
+  const roster = new Map(vocabulary.roster.map((entry) => [entry.id, entry]));
+
+  it("no Pokemon has Neutralizing Gas", () => {
+    expect(vocabulary.roster.filter((entry) => entry.abilities.includes("neutralizinggas"))).toEqual([]);
+  });
+
+  it("no form that exists only in battle, but a Mega, has another ability than its Pokemon", () => {
+    const forms = (dex.species as unknown as { all(): Form[] }).all().filter((form) => form.battleOnly !== undefined && form.isMega !== true && !/gmax$/.test(form.id));
+    const from = (form: Form) => [form.battleOnly].flat().flatMap((name) => roster.get(toId(name as string)) ?? []);
+    const reachable = forms.filter((form) => from(form).length > 0);
+    expect(reachable.length).toBeGreaterThanOrEqual(8);
+    for (const form of reachable) expect(from(form).flatMap((entry) => entry.abilities), form.id).toEqual(Object.values(form.abilities).map(toId));
   });
 });
