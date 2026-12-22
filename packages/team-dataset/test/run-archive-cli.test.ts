@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN, FakeR2, SECRETS } from "../../object-store/test/support.ts";
 import { deleteProbeKey, indexKey, watchKey } from "../src/run-archive.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
-import { pushHeartbeatFile } from "../src/run-archive-push.ts";
-import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, watchState } from "./run-archive-support.ts";
+import { lockPush, pushHeartbeatFile } from "../src/run-archive-push.ts";
+import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
 
 let root: string;
 let store: InMemoryObjectStore;
@@ -77,6 +77,21 @@ describe("the results archive command", () => {
     expect(said[0]).toContain("run_busy");
   });
 
+  it("refuses a second push, and a run config that names somebody, before anything is stored", async () => {
+    const dir = makeRun(root, 1);
+    const unlock = lockPush(dir);
+    expect(await cli(args("push", dir))).toBe(1);
+    expect(said.at(-1)).toContain("push_running");
+    unlock();
+    // The first of two equal keys: no parser shows it, but it would be in the bucket.
+    writeFileSync(join(dir, "run-config.json"), JSON.stringify(tinyConfig()).replace("{", '{"lineage_id":"/home/ada",'));
+    for (const command of ["check", "push"]) {
+      expect(await cli(args(command, dir))).toBe(1);
+      expect(said.at(-1)).toContain("record_personal");
+    }
+    expect(store.writes).toEqual([]);
+  });
+
   it("leaves a heartbeat while it follows, with what is failing", async () => {
     const dir = makeRun(root, 1);
     const beats: (string | null)[] = [];
@@ -135,12 +150,38 @@ describe("the results archive command", () => {
       said = [];
       expect(await cli(args("release", dir), { openStore: () => down })).toBe(1);
       expect(said).toEqual([
-        expect.stringContaining("lost with this machine: that the run was stopped, and the hours used (object store refused: the store refused the credentials"),
+        expect.stringContaining("so lost with this machine: that the run was stopped, and the hours used (object store refused: the store refused the credentials"),
         expect.stringContaining("lost with this machine: generations 1 to 2 (object store refused"),
         expect.stringContaining("release_refused: keep the machine"),
       ]);
       expect(await cli(args("release", dir, "--anyway"), { openStore: () => down })).toBe(0);
       expect((JSON.parse(said.at(-1) as string) as { losses: string[] }).losses).toHaveLength(2);
+    });
+
+    it("says what cannot be seen any more when the credential has expired", async () => {
+      const dir = stopped(1);
+      expect(await cli(args("push", dir))).toBe(0);
+      const denied = () => Promise.reject(new ObjectStoreError("denied"));
+      const expired = Object.assign(Object.create(store) as InMemoryObjectStore, { list: denied, get: denied, putIfAbsent: denied });
+      expect(await cli(args("push", dir), { openStore: () => expired })).toBe(1);
+      said = [];
+      expect(await cli(args("release", dir), { openStore: () => expired, deleteIsDenied: denied })).toBe(1);
+      expect(said).toEqual([
+        expect.stringContaining("store: denied"),
+        expect.stringContaining("that the run was stopped, and the hours used"),
+        expect.stringContaining("the generations up to 0: they were stored, but it cannot be seen that they still are"),
+        expect.stringContaining("release_refused"),
+      ]);
+    });
+
+    it("refuses while a push is going on, and ends with the lock given back", async () => {
+      const dir = stopped(1);
+      const unlock = lockPush(dir);
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said.at(-1)).toContain("push_running");
+      unlock();
+      expect(await cli(args("release", dir))).toBe(0);
+      lockPush(dir)();
     });
 
     it("says so when no watchdog has left a state, or only the last hours and generation are missing", async () => {
@@ -153,7 +194,7 @@ describe("the results archive command", () => {
       const down = Object.assign(Object.create(store) as InMemoryObjectStore, { list: (prefix: string) => store.list(prefix), get: (key: string) => store.get(key), putIfAbsent: () => Promise.reject(new Error("secret detail")) });
       said = [];
       expect(await cli(args("release", dir), { openStore: () => down })).toBe(1);
-      expect(said[0]).toBe("run-archive: lost with this machine: the hours used since the last stored record (it could not be stored)");
+      expect(said[0]).toBe("run-archive: not known to be in the bucket, so lost with this machine: the hours used since the last stored record (it could not be stored)");
       expect(said[1]).toContain("lost with this machine: generation 1 (");
     });
   });

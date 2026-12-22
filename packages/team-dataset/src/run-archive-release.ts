@@ -60,5 +60,6 @@ export async function releaseLosses(input: ReleaseInput): Promise<string[]> {
   }
   const confirmed = readPushState(run)?.confirmed_generation ?? -1;
   if (newest !== null && confirmed < newest) losses.push(`${confirmed + 1 === newest ? `generation ${newest}` : `generations ${confirmed + 1} to ${newest}`}${why}`);
+  else if (why !== "") losses.push(`the generations up to ${confirmed}: they were stored, but it cannot be seen that they still are${why}`);
   return losses;
 }

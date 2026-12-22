@@ -31,6 +31,8 @@ export const RUN_ARCHIVE_REFUSALS = [
   "generation_gap",
   "run_busy",
   "run_going",
+  "push_running",
+  "lock_unavailable",
   "record_too_large",
   "record_personal",
   "watch_invalid",
@@ -63,8 +65,10 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   generation_gap: "the generations are not without a gap from 0",
   run_busy: "the run's records were changing while they were read; try again",
   run_going: "the run or its watchdog is still going: end it first",
-  record_too_large: "a JSON record in the run's native/ directory is larger than any should be",
-  record_personal: "a JSON record in the run's native/ directory names a home directory or this machine's user",
+  push_running: "another push of this run is going on on this machine",
+  lock_unavailable: "the push could not lock its directory: it needs the flock command and a local Linux file system",
+  record_too_large: "a JSON record in the run's native/ directory, or a line of another file, is larger than any should be",
+  record_personal: "a file of the run names a home directory or this machine's user",
   watch_invalid: "the watchdog's state of this run, or a stored record of it, cannot be read or is not this run's",
   part_mismatch: "a stored part is not the bytes its name states",
   index_invalid: "a stored index is not a valid RunArchiveIndex of its generation",
@@ -87,7 +91,7 @@ export class RunArchiveError extends Error {
   override name = "RunArchiveError";
   readonly code: RunArchiveRefusal;
 
-  /** `detail` is for a number the reader has to act on; never a path, a hash or a value of the run. */
+  /** `detail` is for a number the reader has to act on; never a hash or a value of the run, and no path but the name of an output the caller gave. */
   constructor(code: RunArchiveRefusal, detail = "") {
     super(`run archive refused: ${MESSAGES[code]}${detail}`);
     this.code = code;

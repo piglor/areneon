@@ -11,7 +11,6 @@
 // generation is the newest; one that was missed has none, and its archive says so.
 
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { userInfo } from "node:os";
 import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { generationName, isArchivedRunFile, isGrowingRunFile } from "@areneon/showdown-bridge";
@@ -19,16 +18,10 @@ import { newestGeneration, RunArchiveError, walk } from "./run-archive.ts";
 
 /** Far above any record there is: what is larger is not one. */
 export const MAX_RECORD_BYTES = 16 * 1024 * 1024;
-const HOME = /[/\\](?:home|Users)[/\\]+[^/\\\s"']/;
-/** Accounts that name nobody. */
-const NOBODY = new Set(["root", "ubuntu", "user"]);
 
-/** Refuse a record that is too large, or that names somebody's home directory or this machine's user. */
-export function checkRecord(bytes: Uint8Array, user = userInfo().username): void {
+/** Refuse a JSON record that is larger than any should be. */
+export function checkRecordSize(bytes: Uint8Array): void {
   if (bytes.byteLength > MAX_RECORD_BYTES) throw new RunArchiveError("record_too_large");
-  const text = Buffer.from(bytes).toString("utf8");
-  const word = new RegExp(`(?<![A-Za-z0-9])${user.replace(/[^A-Za-z0-9]/g, "\\$&")}(?![A-Za-z0-9])`, "i");
-  if (HOME.test(text) || (!NOBODY.has(user) && word.test(text))) throw new RunArchiveError("record_personal");
 }
 
 /** The run's changing files, by path. */
@@ -63,7 +56,7 @@ function readGrowing(dir: string): Map<string, Buffer> | null {
   for (const path of runFiles(dir).filter(isGrowingRunFile)) {
     try {
       const bytes = readFileSync(join(dir, path));
-      if (path !== EVENT_LOG) checkRecord(bytes);
+      if (path !== EVENT_LOG) checkRecordSize(bytes);
       // A last line without its end is an append that a crash or this moment cut: the loop drops it as well.
       found.set(path, path === EVENT_LOG ? bytes.subarray(0, bytes.lastIndexOf(10) + 1) : bytes);
     } catch (error) {
@@ -90,12 +83,19 @@ export async function growingFiles(dir: string, read = readGrowing, pause: () =>
   throw new RunArchiveError("run_busy");
 }
 
-const keptDir = (dir: string, generation: number): string => join(`${dir}.push`, "records", generationName(generation));
+const recordsDir = (dir: string): string => join(`${dir}.push`, "records");
+
+/** The copies of one generation's records, oldest first: `g000012-000003`. More than one is there only after a kill. */
+function copies(dir: string, generation: number): string[] {
+  const root = recordsDir(dir);
+  return existsSync(root) ? readdirSync(root).filter((name) => name.startsWith(`${generationName(generation)}-`)).sort() : [];
+}
 
 /** The copy kept of the records while a generation was the newest; null when there is none. */
 export function keptRecords(dir: string, generation: number): RunRecords | null {
-  const from = keptDir(dir, generation);
-  if (!existsSync(from)) return null;
+  const newest = copies(dir, generation).at(-1);
+  if (newest === undefined) return null;
+  const from = join(recordsDir(dir), newest);
   const files = readdirSync(from, { recursive: true, withFileTypes: true }).filter((entry) => entry.isFile());
   return new Map(files.map((entry) => join(entry.parentPath, entry.name)).map((path) => [path.slice(from.length + 1), readFileSync(path)]));
 }
@@ -118,20 +118,24 @@ export async function keepRecords(dir: string, read: () => Promise<RunRecords> =
   }
   // Committed meanwhile: what was read may be of the later one already.
   if (newestGeneration(dir) !== generation || agree(keptRecords(dir, generation), records)) return;
-  const target = keptDir(dir, generation);
-  mkdirSync(dirname(target), { recursive: true });
-  const partial = mkdtempSync(join(dirname(target), ".partial-"));
+  const root = recordsDir(dir);
+  mkdirSync(root, { recursive: true });
+  const partial = mkdtempSync(join(root, ".partial-"));
   for (const [path, bytes] of records) {
     mkdirSync(dirname(join(partial, path)), { recursive: true });
     writeFileSync(join(partial, path), bytes, { flush: true });
   }
-  rmSync(target, { recursive: true, force: true });
-  renameSync(partial, target);
+  // The new copy stands beside the old one before that goes: a kill at any moment leaves a whole one.
+  const old = copies(dir, generation);
+  const number = Number(old.at(-1)?.slice(-6) ?? -1) + 1;
+  renameSync(partial, join(root, `${generationName(generation)}-${String(number).padStart(6, "0")}`));
+  for (const name of old) rmSync(join(root, name), { recursive: true });
 }
 
 /** Drop the copies of the generations up to this one: they are in the bucket. */
 export function dropRecords(dir: string, confirmed: number): void {
-  const root = dirname(keptDir(dir, 0));
+  const root = recordsDir(dir);
   if (!existsSync(root)) return;
-  for (const name of readdirSync(root)) if (name.startsWith(".") || name <= generationName(confirmed)) rmSync(join(root, name), { recursive: true, force: true });
+  const last = generationName(confirmed);
+  for (const name of readdirSync(root)) if (name.startsWith(".") || name.slice(0, last.length) <= last) rmSync(join(root, name), { recursive: true, force: true });
 }
