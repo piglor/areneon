@@ -11,6 +11,7 @@
     clippy::indexing_slicing
 )]
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 
 use areneon_loop::belief::prior::{
@@ -19,13 +20,39 @@ use areneon_loop::belief::prior::{
 use areneon_loop::belief::sheet::{SHEET_K, closed_block, refusal_of, refused_block};
 use areneon_loop::belief::slot::{BeliefError, SheetEntry, SlotEvidence};
 use areneon_loop::belief::solve::{
-    Marginal, OpponentMon, Outcome, SlotBelief, Trapping, belief, slot_species,
+    BeliefSolver, KEPT_LIMIT, Marginal, OpponentMon, Outcome, Records, SlotBelief, Trapping,
+    slot_species,
 };
 use areneon_loop::belief::trapping::{TrapCandidate, TrapCheck, TrapLevel, TrapMon};
 use areneon_loop::belief::vocab::BeliefVocabulary;
 use areneon_observe::jcs::canonicalize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
+
+/// A solver over copies of the records.
+fn solver(
+    prior: &UsagePrior,
+    vocabulary: &BeliefVocabulary,
+    config: &BeliefConfig,
+) -> BeliefSolver {
+    let records = Records {
+        prior: prior.clone(),
+        vocabulary: vocabulary.clone(),
+        config: config.clone(),
+    };
+    BeliefSolver::new(records, KEPT_LIMIT)
+}
+
+/// The belief at one request, from a solver of its own.
+fn belief(
+    prior: &UsagePrior,
+    vocabulary: &BeliefVocabulary,
+    config: &BeliefConfig,
+    mons: &[OpponentMon],
+    trapping: Option<Trapping<'_>>,
+) -> Result<Outcome, BeliefError> {
+    solver(prior, vocabulary, config).belief(mons, trapping)
+}
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -172,6 +199,8 @@ fn the_belief_is_the_bridges_on_every_case() {
         .iter()
         .chain(reference["sheet_cases"].as_array().unwrap());
     let mut sheeted = 0;
+    // One solver per config for all cases, as a run has.
+    let mut solvers = HashMap::new();
     for (at, case) in every.enumerate() {
         let floor = case["floor"].as_i64().unwrap();
         let config = BeliefConfig {
@@ -187,7 +216,11 @@ fn the_belief_is_the_bridges_on_every_case() {
         };
         let mons = mons_of(case);
         sheeted += usize::from(case.get("sheet").is_some());
-        let got = belief(&prior, &vocabulary, &config, &mons, None);
+        let key = (floor, config.identity_hiding_abilities.clone());
+        let solver = solvers
+            .entry(key)
+            .or_insert_with(|| solver(&prior, &vocabulary, &config));
+        let got = solver.belief(&mons, None);
         // The block of the belief, or the refused block of its refusal, has the bridge's bytes.
         let hash = "c".repeat(64);
         let block = match &got {

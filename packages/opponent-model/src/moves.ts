@@ -13,7 +13,7 @@
 // moves is impossible; if every count is, the count is the number of revealed and forced moves). The design's inclusion probabilities are close to, not
 // equal to, the source marginals.
 
-import { type Ratio, ONE, ZERO, add, div, integerise, isZero, mul, ratio } from "./ratio.ts";
+import { type Ratio, ONE, ZERO, add, div, integerise, isZero, mul, oncePer, ratio } from "./ratio.ts";
 
 /** The part of a prior move list the model reads. */
 export interface MoveListInput {
@@ -102,7 +102,8 @@ export function moveModel(list: MoveListInput, pool: readonly string[], revealed
   const forcedSet = new Set(forced);
   // Odds a / (b - a) as fractions, scaled to integers by their common denominator.
   const open = all.filter((m) => !forcedSet.has(m.id) && m.a > 0n);
-  const odds = open.map((m) => ratio(m.a, m.b - m.a));
+  const oddsOf = oncePer((a, b) => ratio(a, b - a));
+  const odds = open.map((m) => oddsOf(m.a, m.b));
   const { weights } = integerise(odds);
   const weightOf = new Map(open.map((m, k) => [m.id, weights[k] as bigint]));
 
@@ -145,17 +146,18 @@ export function moveModel(list: MoveListInput, pool: readonly string[], revealed
 
   // For each distinct size: P(targets in the set | size) and the inclusion of every other candidate given it.
   const full = elementary(open.map((m) => weightOf.get(m.id) as bigint), highest - forced.length);
-  const draws = new Map<number, { weight: Ratio; chosen: Ratio[] }>();
+  // Moves of equal odds have equal inclusions: `chosen` is a function of a move's weight.
+  const draws = new Map<number, { weight: Ratio; chosen: (weight: bigint) => Ratio }>();
   for (const [size, prior] of sizes) {
     const r = size - forced.length;
     const t = targets.length;
     const eRest = elementary(restWeights, r - t);
     const given = ratio(targetWeight * (eRest[r - t] as bigint), full[r] as bigint);
-    const chosen = rest.map((_, k) => {
+    const chosen = (weight: bigint): Ratio => {
       if (r - t === 0) return ZERO;
-      const without = elementaryWithout(eRest, restWeights[k] as bigint, r - t - 1);
-      return ratio((restWeights[k] as bigint) * (without[r - t - 1] as bigint), eRest[r - t] as bigint);
-    });
+      const without = elementaryWithout(eRest, weight, r - t - 1);
+      return ratio(weight * (without[r - t - 1] as bigint), eRest[r - t] as bigint);
+    };
     draws.set(size, { weight: mul(prior, given), chosen });
   }
   const likelihood = [...draws.values()].reduce((s, d) => add(s, d.weight), ZERO);
@@ -163,8 +165,9 @@ export function moveModel(list: MoveListInput, pool: readonly string[], revealed
   const outcomes: MoveOutcome[] = [...draws].map(([size, d]) => ({ size, weight: div(d.weight, likelihood) })).sort((a, b) => a.size - b.size);
   const inclusion: { id: string; p: Ratio }[] = [];
   for (const id of new Set([...forced, ...targets])) inclusion.push({ id, p: ONE });
+  const inclusionOf = oncePer((weight) => [...draws.values()].reduce((s, d) => add(s, mul(div(d.weight, likelihood), d.chosen(weight))), ZERO));
   rest.forEach((m, k) => {
-    const p = [...draws.values()].reduce((s, d) => add(s, mul(div(d.weight, likelihood), d.chosen[k] as Ratio)), ZERO);
+    const p = inclusionOf(restWeights[k] as bigint);
     if (!isZero(p)) inclusion.push({ id: m.id, p });
   });
   inclusion.sort((a, b) => compareIds(a.id, b.id));
