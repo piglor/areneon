@@ -1,0 +1,110 @@
+{
+  "format": "mc-window/4",
+  "floor_permille": 10000,
+  "target_permille": 20000,
+  "floor_source": "the M-C floor is 10x and its target 20x decisions per host-core-hour over the Showdown baseline; below the floor after two optimisation rounds is the first kill criterion",
+  "slices": [
+    {
+      "id": "MC-1",
+      "pr": 638
+    },
+    {
+      "id": "MC-2",
+      "pr": 640
+    },
+    {
+      "id": "MC-3",
+      "pr": 639
+    },
+    {
+      "id": "MC-4",
+      "pr": 647
+    },
+    {
+      "id": "MC-6",
+      "pr": 641
+    },
+    {
+      "id": "MC-7",
+      "pr": 642
+    },
+    {
+      "id": "MC-8",
+      "pr": 664
+    },
+    {
+      "id": "MC-9",
+      "pr": 645
+    },
+    {
+      "id": "MC-10",
+      "pr": 643
+    },
+    {
+      "id": "MC-11",
+      "pr": 650
+    },
+    {
+      "id": "MC-12",
+      "pr": 675
+    },
+    {
+      "id": "MC-GATES",
+      "pr": 686
+    },
+    {
+      "id": "MC-DA",
+      "pr": 665
+    },
+    {
+      "id": "MC-P2",
+      "pr": 663
+    }
+  ],
+  "repeats": 3,
+  "min_games": 2000,
+  "min_decisions": 28000,
+  "native_threads": [
+    2,
+    4
+  ],
+  "native_workers": 3,
+  "service_slots": 512,
+  "game_processes": [
+    4,
+    6
+  ],
+  "max_game_processes": 6,
+  "min_free_ram_gib": 3,
+  "audit_mode": "sampled:13",
+  "audit_floor_source": "the larger of 5% and 1,024 decisions, applied to the audit-eligible decisions (native games, audited seats)",
+  "audit_min_share_permille": 50,
+  "audit_min_decisions": 1024,
+  "generations": {
+    "cold": 1,
+    "warm": 1
+  },
+  "min_native_games_per_generation": 1280,
+  "shadow_min_share_permille": 50,
+  "shadow_min_games": 64,
+  "seat_shadow": {
+    "rate_ppm": 100000,
+    "seed": 1
+  },
+  "cpu_tolerance_permille": 20,
+  "cpu_tolerance_floor_ms": 1000,
+  "full_audit_cost_generations": 5,
+  "generation_timeout_minutes": 60,
+  "cold_fixed_cpu_ms_max": 60000,
+  "cold_fixed_wall_ms_max": 180000,
+  "restart_hours": 24,
+  "amortised_generations": [
+    100
+  ],
+  "planned_run_generations": 200,
+  "amortised_floor_permille": 9500,
+  "shared_improvements": [
+    "wave host live-row forwards, polled wait and single-pass pool",
+    "each channel line read once per seat, not once per decision"
+  ]
+}
