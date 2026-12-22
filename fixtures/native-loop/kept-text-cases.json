@@ -1,0 +1,70 @@
+{
+ "description": "How text that may hold a path is written in a native profile's record: a path in the repository is relative to it, and one in anybody's home directory begins with ~, so no user name is kept. The training loop (Python) and the throughput launcher (TypeScript) write the same.",
+ "root": "/home/ada/work/repo",
+ "cases": [
+  {
+   "given": "/home/ada/work/repo/ml/x.json",
+   "kept": "ml/x.json"
+  },
+  {
+   "given": "/home/ada/work/repo",
+   "kept": "."
+  },
+  {
+   "given": "/home/ada/work/repo/",
+   "kept": "."
+  },
+  {
+   "given": "PYTHONPATH=/home/ada/work/repo/ml:/home/ada/work/repo/packages/schema/python:/home/ada/work/repo",
+   "kept": "PYTHONPATH=ml:packages/schema/python:."
+  },
+  {
+   "given": "--dex=/home/ada/work/repo/d.json",
+   "kept": "--dex=d.json"
+  },
+  {
+   "given": "/home/ada/work/repo-other/ml/x.json",
+   "kept": "~/work/repo-other/ml/x.json"
+  },
+  {
+   "given": "/home/ada/cache",
+   "kept": "~/cache"
+  },
+  {
+   "given": "/home/ada",
+   "kept": "~"
+  },
+  {
+   "given": "/Users/ada lovelace/x",
+   "kept": "~/x"
+  },
+  {
+   "given": "--require /home/ada/hook.js --max=4096",
+   "kept": "--require ~/hook.js --max=4096"
+  },
+  {
+   "given": "/mnt/c/Users/ada/x",
+   "kept": "~/x"
+  },
+  {
+   "given": "file:///home/ada/x",
+   "kept": "file://~/x"
+  },
+  {
+   "given": "/content/areneon/x",
+   "kept": "/content/areneon/x"
+  },
+  {
+   "given": "/copy/home/ada/work/repo/x",
+   "kept": "~/work/repo/x"
+  },
+  {
+   "given": "512",
+   "kept": "512"
+  },
+  {
+   "given": "C:\\Users\\ada\\x",
+   "kept": "~\\x"
+  }
+ ]
+}

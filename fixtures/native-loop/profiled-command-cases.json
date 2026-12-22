@@ -1,0 +1,299 @@
+{
+ "description": "What an inference service command may hold when a native profile names the settings: the training loop (Python) and the throughput launcher (TypeScript) accept the cases without a rule and refuse the others naming it.",
+ "cases": [
+  {
+   "case": "paths and slots",
+   "rule": "",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512"
+   ]
+  },
+  {
+   "case": "without env",
+   "rule": "",
+   "command": [
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512"
+   ]
+  },
+  {
+   "case": "a flag joined with its value",
+   "rule": "",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin=/w",
+    "--slots=512"
+   ]
+  },
+  {
+   "case": "every path flag",
+   "rule": "",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512",
+    "--open-dex",
+    "/o",
+    "--root",
+    "/r",
+    "--engine-data",
+    "/e",
+    "--damage-aware-config",
+    "/s",
+    "--sheet-config",
+    "/h",
+    "--rinv-cache",
+    "/c"
+   ]
+  },
+  {
+   "case": "a run directory, which the play adds",
+   "rule": "--run-dir",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512",
+    "--run-dir",
+    "/n"
+   ]
+  },
+  {
+   "case": "rows per replay",
+   "rule": "--rows",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512",
+    "--rows",
+    "1"
+   ]
+  },
+  {
+   "case": "the device",
+   "rule": "--device",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512",
+    "--device",
+    "cpu"
+   ]
+  },
+  {
+   "case": "a shortened flag",
+   "rule": "--slot",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512",
+    "--slot",
+    "64"
+   ]
+  },
+  {
+   "case": "a shortened flag joined with its value",
+   "rule": "--slot",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512",
+    "--slot=64"
+   ]
+  },
+  {
+   "case": "a flag given twice",
+   "rule": "--slots",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512",
+    "--slots",
+    "64"
+   ]
+  },
+  {
+   "case": "a flag without a value",
+   "rule": "--root",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512",
+    "--root"
+   ]
+  },
+  {
+   "case": "a value nobody asked for",
+   "rule": "stray",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512",
+    "stray"
+   ]
+  },
+  {
+   "case": "another variable",
+   "rule": "OMP_NUM_THREADS",
+   "command": [
+    "env",
+    "OMP_NUM_THREADS=1",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512"
+   ]
+  },
+  {
+   "case": "an interpreter's own flag",
+   "rule": "-O",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-O",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512"
+   ]
+  },
+  {
+   "case": "another program before the interpreter",
+   "rule": "taskset",
+   "command": [
+    "taskset",
+    "-c",
+    "0",
+    "/v/bin/python",
+    "-m",
+    "areneon_ml.native_play.service",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512"
+   ]
+  },
+  {
+   "case": "another module",
+   "rule": "areneon_ml.native_play.service",
+   "command": [
+    "env",
+    "PYTHONPATH=/a:/b",
+    "/v/bin/python",
+    "-m",
+    "other",
+    "--worker-bin",
+    "/w",
+    "--dex",
+    "/d.json",
+    "--slots",
+    "512"
+   ]
+  }
+ ]
+}
