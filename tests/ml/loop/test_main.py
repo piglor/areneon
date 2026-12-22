@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import signal
@@ -17,6 +16,7 @@ from areneon_contracts.contracts import jcs
 from areneon_ml.learner.__main__ import main as learner_main
 from areneon_ml.loop import __main__ as module
 from areneon_ml.loop.__main__ import EXIT_PLAY, EXIT_REFUSED, main
+from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import Loop, LoopError
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayError
@@ -570,7 +570,7 @@ def test_the_service_flags_reach_the_run(tmp_path: Path, monkeypatch: pytest.Mon
     main(run(config, tmp_path / "r", 1, *flags, "--native-threads", "2"))
     main(run(config, tmp_path / "s", 1, *flags, "--per-generation-process"))
     assert [args[6:9] for args in made] == [(3, 2, False), (3, None, True)]
-    assert {args[9] for args in made} == {hashlib.sha256(DATA.read_bytes()).hexdigest()}
+    assert {args[9] for args in made} == {ProgramFiles(DATA, ROOT)}
     assert len(built) == 2
 
 

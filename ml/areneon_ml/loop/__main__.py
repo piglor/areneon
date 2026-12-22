@@ -63,7 +63,7 @@ from areneon_ml.learner.data import LearnerDataError
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import layout
-from areneon_ml.loop.audit_schedule import worker_digest
+from areneon_ml.loop.audit_schedule import ProgramFiles, worker_program
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
@@ -972,7 +972,7 @@ def _check_native_wave(args: argparse.Namespace, raw: Any) -> None:
                 "generation in its own process, without the run's inference service"
             )
         try:
-            worker_digest(service_command(os.environ))
+            ProgramFiles(worker_program(service_command(os.environ)), REPO).read()
         except ServiceCommandError as error:
             raise LoopError(str(error)) from error
     refused = native_wave_refusals(raw) if args.native_wave else []
@@ -1026,7 +1026,9 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             args.native_workers,
             args.native_threads,
             args.per_generation_process,
-            None if args.native_workers is None else worker_digest(service_command(os.environ)),
+            None
+            if args.native_workers is None
+            else ProgramFiles(worker_program(service_command(os.environ)), REPO),
         )
     else:
         native = None

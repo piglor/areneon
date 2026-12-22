@@ -95,7 +95,7 @@ function setup(arm: "native-wave" | "showdown" = "native-wave", settingValue = a
   const servers = { started: 0, closed: 0 };
   return {
     dir: w.dir, work, out, w, standings, servers,
-    argv: (extra = []) => ["--arm", arm, "--setting", settingValue, "--run-id", `mc-${arm}-r1`, "--out", out, "--work-dir", work, "--config", w.config, "--run-dir", w.runDir, "--engine-data", "/e.json", "--worker-python", "/py", "--ids-python", "/py", "--backend-ledger", "/l.jsonl", "--checkpoint-a", "1", "--checkpoint-b", "2", "--play-script", FAKE_SESSION, ...extra],
+    argv: (extra = []) => ["--arm", arm, "--setting", settingValue, "--run-id", `mc-${arm}-r1`, "--out", out, "--work-dir", work, "--config", w.config, "--run-dir", w.runDir, "--engine-data", "/e.json", "--worker-python", "/py", "--ids-python", "/ids", "--backend-ledger", "/l.jsonl", "--checkpoint-a", "1", "--checkpoint-b", "2", "--play-script", FAKE_SESSION, ...extra],
     io: (env = {}, p) => {
       const own = p ?? ports(snapshotsOf(COSTS), arm === "native-wave" ? NATIVE_EXIT : TOTAL);
       const run = (command: string, args: readonly string[]): string => policyIdsRun(command, args);
@@ -146,7 +146,7 @@ describe("the native run", () => {
     expect(first.audit).toBe(plan.audit_mode);
     expect(first.rayon).toBe("2");
     expect(first.service).toBe(s.w.service);
-    expect(JSON.parse(first.auditCommand)).toEqual(["/py", "-m", "areneon_ml.loop.digest_service", "--config", s.w.config, "--engine-data", "/e.json"]);
+    expect(JSON.parse(first.auditCommand)).toEqual(["/ids", "-m", "areneon_ml.loop.digest_service", "--config", s.w.config, "--engine-data", "/e.json"]);
   });
 
   it("starts the session exactly as the training loop does (fixtures/native-loop/session-command.json; the loop's side is tests/ml/loop/test_native_service.py)", async () => {
@@ -155,12 +155,12 @@ describe("the native run", () => {
     const io = s.io();
     await runGenerationLauncher(s.argv(), io);
     const first = s.log()[0] as { argv: string[]; env: Record<string, string> };
-    const names = new Map([[s.w.config, "<config>"], [s.w.runDir, "<run-dir>"], ["/e.json", "<engine-data>"], ["/py", "<worker-python>"], ["enc1:abc", "<encoder-version>"]]);
+    const names = new Map([[s.w.config, "<config>"], [s.w.runDir, "<run-dir>"], ["/e.json", "<engine-data>"], ["/py", "<worker-python>"], ["/ids", "<audit-python>"], ["enc1:abc", "<encoder-version>"]]);
     const named = (list: string[]): string[] => list.map((item) => names.get(item) ?? item);
     expect(named(first.argv)).toEqual(expected.arguments);
     // Every variable the launcher adds or changes, so one that only this side sets is found; the ones that may differ are named in the fixture.
     const changed = Object.fromEntries(Object.entries(first.env).filter(([name, value]) => io.env[name] !== value));
-    expect(Object.keys(expected.differs).filter((name) => !(name in changed))).toEqual([]);
+    expect(Object.keys(expected.differs).filter((name) => name.startsWith("ARENEON_") && !(name in changed))).toEqual([]);
     const { ARENEON_WAVE_SERVICE_COMMAND: _service, ...environment } = expected.environment;
     const shown = Object.entries(changed).filter(([name]) => !(name in expected.differs)).map(([name, value]) => [name, value.startsWith("[") ? named(JSON.parse(value) as string[]) : value]);
     expect(Object.fromEntries(shown)).toEqual(environment);

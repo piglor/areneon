@@ -18,10 +18,13 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
+
+if TYPE_CHECKING:  # audit_schedule reads this module
+    from areneon_ml.loop.audit_schedule import ProgramFiles
 
 HISTORY = "native-history.json"
 #: The ledger in force after a generation's revisions, as a delta from the root ledger: staged
@@ -63,9 +66,9 @@ class NativeRun:
     #: A play process, and so a service, is started for each generation
     #: (``--per-generation-process``) and not once for the run.
     per_generation: bool = False
-    #: The SHA-256 of the service's worker program. Given, the driver schedules each generation's
-    #: tensor audit (``loop.audit_schedule``); None leaves it to ``ARENEON_NATIVE_AUDIT``.
-    worker_sha256: str | None = None
+    #: The programs the tensor audit depends on (``loop.audit_schedule.ProgramFiles``). Given, the
+    #: driver schedules each generation's audit; None leaves it to ``ARENEON_NATIVE_AUDIT``.
+    programs: ProgramFiles | None = None
 
 
 @dataclass(frozen=True)

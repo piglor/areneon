@@ -39,6 +39,7 @@ import {
 import { playGeneration } from "@areneon/showdown-bridge";
 import { jcs, type Json } from "@areneon/showdown-bridge";
 import { poolHash } from "./differential-battle.ts";
+import { type AuditFloorSeen, auditToFloor, keepingDigests } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
 import { type ProbeRowsSeen, rowsShadowSample } from "./native-rows-shadow.ts";
 import { loadRescoreBound, type RescoreInput, rescoreAttempt, type RescoreSeen, type RescoreWorker } from "./native-rescore.ts";
@@ -60,6 +61,8 @@ export interface NativeAuditInput {
   digest?: NonNullable<NativeWriterOptions["audit"]>;
   /** With mode `sampled`: audit the games whose plan index is a multiple of this stride. */
   stride?: number;
+  /** Test seam of a sampled audit's floor, the decisions it compares at least of the auditable ones (default `auditFloor`). */
+  floor?: (eligible: number) => number;
   /** Audit only the seats whose side (the Episode's behaviour policy id) it accepts; absent: every seat. The wave path audits its own policy seats (the decisions it trains on). */
   seat?: (side: string) => boolean;
 }
@@ -107,6 +110,8 @@ export interface NativeSummary {
   history: { generation: number; entities: string[] } | null;
   /** The tensor audit of the committed attempt: its mode, the decisions checked and mismatched, and the time the recomputation took. */
   tensor_audit: { mode: AuditMode; checked: number; mismatched: number; ms: number };
+  /** A sampled audit's floor: what it had to compare, and how much of it the sample itself did; null for another mode. */
+  audit_floor: AuditFloorSeen | null;
   native: NonNullable<GenerationResult["run_record"]["native"]>;
   /** Why the committed attempt's Showdown games were routed there (a diagnostic outside every hash and record): games by reason and detail. Null when a test seam routed. */
   routing: RouteCounts | null;
@@ -142,7 +147,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   if (audit.mode === "sampled" && (!Number.isInteger(audit.stride) || (audit.stride as number) < 1)) throw new Error("a sampled audit needs a stride of at least 1");
   const plan = planGeneration(config, generation, poolShape(pool));
   const attemptDir = (attempt: number): string => join(out, "attempts", String(attempt));
-  const state = new Map<number, { result: GenerationResult; natives: { id: string; entities: string[] }[]; routed: number; audit: { checked: number; ms: number }; rescore: RescoreSeen | null }>();
+  const state = new Map<number, { result: GenerationResult; natives: { id: string; entities: string[] }[]; routed: number; audit: { checked: number; ms: number; floor: AuditFloorSeen | null }; rescore: RescoreSeen | null }>();
   const seen: { report: ShadowReport | null } = { report: null };
   const shadowSeen: NativeSummary["shadow"] = [];
   const rowsSeen: ProbeRowsSeen[] = [];
@@ -192,24 +197,30 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       // Nothing an earlier run of this attempt left (a killed one) is read: the spool is made by this attempt's writers or not at all.
       rmSync(spool, { recursive: true, force: true });
       const digest = audit.digest;
+      const timedDigest = async (observation: Parameters<NonNullable<typeof digest>>[0]): Promise<string> => {
+        const t0 = performance.now();
+        try {
+          return await (digest as NonNullable<typeof digest>)(observation);
+        } finally {
+          digestMs += performance.now() - t0;
+        }
+      };
+      let floor: AuditFloorSeen | null = null;
+      const recorded: Parameters<typeof keepingDigests>[1] = new Map();
       const native = {
         spool,
         route: () => routed,
         writers: input.writers,
         ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
-        play: (entries: Parameters<NativeBackend["play"]>[0], tools: Parameters<NativeBackend["play"]>[1]) => backend.play(entries, tools, { generation, attempt, ledger_hash }),
+        play: (entries: Parameters<NativeBackend["play"]>[0], tools: Parameters<NativeBackend["play"]>[1]) => {
+          const played = backend.play(entries, tools, { generation, attempt, ledger_hash });
+          return audit.mode === "sampled" ? keepingDigests(played, recorded) : played;
+        },
         ...(audit.mode === "off" || digest === undefined
           ? {}
           : {
               audit: {
-                digest: async (observation: Parameters<typeof digest>[0]) => {
-                  const t0 = performance.now();
-                  try {
-                    return await digest(observation);
-                  } finally {
-                    digestMs += performance.now() - t0;
-                  }
-                },
+                digest: timedDigest,
                 ...(audit.seat === undefined ? {} : { seat: audit.seat }),
                 ...(audit.mode === "sampled" ? { game: (index: number) => index % (audit.stride as number) === 0 } : {}),
               },
@@ -224,6 +235,11 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       let result: GenerationResult;
       try {
         result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native });
+        if (audit.mode === "sampled" && kept.written !== undefined) {
+          const seen = await auditToFloor({ written: kept.written, recorded, stride: audit.stride as number, seat: audit.seat ?? (() => true), digest: timedDigest, episodes_dir: join(dir, "episodes"), known_synthetic: pool.known_synthetic, ...(audit.floor === undefined ? {} : { floor: audit.floor }) });
+          checked = seen.checked;
+          floor = { eligible: seen.eligible, required: seen.required, sampled: seen.sampled };
+        }
       } catch (error) {
         // A tensor the writers recompute differently from the one the loop recorded stops native play at once (a privacy canary class).
         rmSync(spool, { recursive: true, force: true });
@@ -257,7 +273,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
             rmSync(priorsDir(out, attempt), { recursive: true, force: true });
           }
         }
-        state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs) }, rescore: rescored });
+        state.set(attempt, { result, natives: shadowed, routed: natives.length, audit: { checked, ms: Math.round(digestMs), floor }, rescore: rescored });
         return attemptPlay(shadowed);
       } finally {
         rmSync(spool, { recursive: true, force: true });
@@ -321,6 +337,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       events: ran.standing.events.slice(startEvents) as BackendEvent[],
       history: kept.natives.length === 0 ? null : { generation, entities },
       tensor_audit: { mode: audit.mode, checked: kept.audit.checked, mismatched: 0, ms: kept.audit.ms },
+      audit_floor: kept.audit.floor,
       native: counts,
       routing,
       ledger_delta: ledgerDelta(input.root_ledger ?? input.standing.ledger, ran.standing.ledger),

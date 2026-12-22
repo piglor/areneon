@@ -12,6 +12,7 @@ import { newStanding, playBackendGame, type Standing } from "@areneon/native-eng
 import { actorRule, GOLDEN_FORMAT, loadEngine, type GamePlan, type NativeTools, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
+import { auditFloor, type AuditFloorSeen } from "../src/native-audit-floor.ts";
 import { playNativeGeneration } from "../src/native-generation.ts";
 import type { NativeBackend } from "../src/native-host.ts";
 import { WaveCounters } from "../src/native-wave-counters.ts";
@@ -235,26 +236,46 @@ describe("a generation whose native games are played by a wave host", () => {
       await backend.close();
     }, 300_000);
 
+    it("compares at least the larger of 5% and 1,024 decisions, or all there are", () => {
+      expect([0, 10, 1024, 1025, 20_480, 20_481, 64_000].map(auditFloor)).toEqual([0, 10, 1024, 1024, 1024, 1025, 3200]);
+    });
+
     it("audits exactly the decisions of the sampled games, the same ones on every run of the plan", async () => {
       const perGame = new Map<number, number>();
-      const sampled = async (name: string): Promise<{ checked: number; calls: string[] }> => {
+      const sampled = async (name: string, floor?: (eligible: number) => number, wrong = -1): Promise<{ checked: number; calls: string[]; floor: AuditFloorSeen | null; events: { kind: string }[] }> => {
         const out = join(dir, name);
         mkdirSync(out, { recursive: true });
         perGame.clear();
-        const { backend } = wave(() => false, undefined, false, (p, s, game) => (perGame.set(game, (perGame.get(game) ?? 0) + 1), H(p, s)));
+        const { backend } = wave(() => false, undefined, false, (p, s, game) => (perGame.set(game, (perGame.get(game) ?? 0) + 1), game === wrong ? "f".repeat(64) : H(p, s)));
         const calls: string[] = [];
-        const run = await playNativeGeneration({ ...input(out, newStanding(ledger), backend), audit: { mode: "sampled", stride: 4, digest: recompute(calls) } });
+        const run = await playNativeGeneration({ ...input(out, newStanding(ledger), backend), audit: { mode: "sampled", stride: 4, digest: recompute(calls), ...(floor === undefined ? {} : { floor }) } });
         await backend.close();
-        return { checked: run.summary.tensor_audit.checked, calls };
+        return { checked: run.summary.tensor_audit.checked, calls, floor: run.summary.audit_floor, events: run.summary.events };
       };
-      const first = await sampled("audit-sampled-1");
+      const none = (): number => 0;
+      const first = await sampled("audit-sampled-1", none);
       const expected = [...perGame].filter(([game]) => game % 4 === 0).reduce((n, [, count]) => n + count, 0);
       expect(expected).toBeGreaterThan(0);
       expect(first.checked).toBe(expected);
       expect(first.calls).toHaveLength(expected);
-      const second = await sampled("audit-sampled-2");
+      const second = await sampled("audit-sampled-2", none);
       expect(second.calls.sort()).toEqual(first.calls.sort());
-      expect(first.checked).toBeLessThan([...perGame].reduce((n, [, count]) => n + count, 0));
+      const total = [...perGame].reduce((n, [, count]) => n + count, 0);
+      expect(first.checked).toBeLessThan(total);
+      expect(first.floor).toEqual({ eligible: total, required: 0, sampled: expected });
+      // One decision more than the sample holds: seats of the first game of the plan that was not in it are audited too, until the floor holds.
+      const more = await sampled("audit-floor-1", () => expected + 1);
+      const added = [...perGame].filter(([game]) => game % 4 !== 0).sort(([a], [b]) => a - b)[0] as [number, number];
+      expect(more.checked).toBeGreaterThan(expected);
+      expect(more.checked).toBeLessThanOrEqual(expected + added[1]);
+      expect(more.calls).toHaveLength(more.checked);
+      // The real floor: a generation with fewer than 1,024 auditable decisions is audited whole.
+      const whole = await sampled("audit-floor-2");
+      expect(whole.checked).toBe(total);
+      expect(whole.floor).toEqual({ eligible: total, required: total, sampled: expected });
+      // A digest that differs in an added game voids the attempt as one in the sample does.
+      const wrong = await sampled("audit-floor-3", undefined, added[0]);
+      expect(wrong.events.map((event) => event.kind)).toEqual(["mode"]);
     }, 300_000);
   });
 });

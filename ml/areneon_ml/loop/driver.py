@@ -24,7 +24,7 @@ import shutil
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +44,7 @@ from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, configure_learner
 from areneon_ml.loop import layout, teacher_prefetch
-from areneon_ml.loop.audit_schedule import audit_setting
+from areneon_ml.loop.audit_schedule import Programs, audit_setting
 from areneon_ml.loop.backend_events import (
     append_committed,
     assert_run_lock_held,
@@ -78,6 +78,7 @@ from areneon_ml.loop.native_run import (
     standing_state,
     summary_dir,
 )
+from areneon_ml.loop.native_service import ServiceCommandError
 from areneon_ml.loop.play import GenerationPlayer, PlayRequest
 from areneon_ml.loop.population_provenance import (
     PopulationProvenanceError,
@@ -287,6 +288,7 @@ class Loop:
         #: The audit setting of the generation in play (``loop.audit_schedule``), and whether this
         #: process has played a native generation yet.
         self._audit: str | None = None
+        self._programs: Programs | None = None
         self._played_native = False
 
     # -- the run directory ---------------------------------------------------
@@ -679,12 +681,15 @@ class Loop:
             raise LoopError(str(error)) from error
         if self.native.threads is not None:
             standing["threads"] = self.native.threads
-        if self.native.worker_sha256 is not None:
+        if self.native.programs is not None:
+            # Read when the processes that run them start: once for a session, else each time.
+            if self._programs is None or self.native.per_generation:
+                try:
+                    self._programs = self.native.programs.read()
+                except ServiceCommandError as error:
+                    raise LoopError(str(error)) from error
             self._audit = standing["audit"] = audit_setting(
-                self.run_dir,
-                last_committed,
-                self.native.worker_sha256,
-                first=not self._played_native,
+                self.run_dir, last_committed, self._programs, first=not self._played_native
             )
         layout.write_atomic(state_path, jcs(standing) + b"\n")
         return NativeRequest(
@@ -725,9 +730,8 @@ class Loop:
             return frozen
         append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
         directory = summary_dir(self.run_dir)
-        if self.native is not None and self.native.worker_sha256 is not None:
-            audit = {"setting": self._audit, "worker_sha256": self.native.worker_sha256}
-            summary = {**summary, "audit": audit}
+        if self._programs is not None:
+            summary = {**summary, "audit": {"setting": self._audit, **asdict(self._programs)}}
         layout.write_atomic(directory / f"g{generation:06d}.json", jcs(summary) + b"\n")
         for scratch in directory.glob(f".*-g{generation:06d}.json"):
             scratch.unlink()
