@@ -33,9 +33,9 @@ node packages/team-dataset/scripts/run-archive.ts push --run-dir .tmp/runs/my-ru
 ```
 
 It ends when that generation is in the bucket, or when the watchdog has stopped the run and everything committed is
-there. A failed upload is reported and tried again; it never touches the run. Without `--follow` it pushes what is
-committed now and ends. It can be stopped and started at any time;
-a second one beside it is refused (`push_running`).
+there. While it follows a run it writes `<run-dir>.push/heartbeat.json` with the time and what is failing, if anything.
+A failed upload is reported and tried again; it never touches the run. Without `--follow` it pushes what is
+committed now and ends. It can be stopped and started at any time; a second one beside it is refused (`push_running`).
 
 `<run-dir>.push/state.json` says how far the bucket goes (`confirmed_generation`): that generation and every one before
 it were read back from the bucket with the right hashes. If a confirmed index later is gone from the bucket or is
@@ -74,6 +74,27 @@ Every generation trains both networks, so the checkpoints are new ones each time
 checkpoint of a network that is no longer trained would be stored again with every generation, about 29 MB each time. Searching
 a generation for names takes about 20 seconds.
 
+## Giving up the machine
+
+When the run has ended, in this order:
+
+1. Ask whether the machine may go:
+
+   ```bash
+   node packages/team-dataset/scripts/run-archive.ts release --run-dir .tmp/runs/my-run --bucket <results bucket>
+   ```
+
+   It pushes what is left and then reads it back: the stop, every committed generation and the newest record of the
+   hours used. If anything is missing it says what would be lost and ends with exit code 1. Then keep the machine, look
+   at why the push fails (an expired credential, for example), and ask again. `--anyway` gives the machine up with the
+   losses it lists. The generation that was still being played is always lost.
+2. At home, pull the run and look at it.
+3. Destroy the machine and its disks at the provider, and look that no snapshot is left. **Nothing technical stops you
+   from doing this earlier**: the provider knows nothing of step 1.
+4. Revoke the machine's credential.
+
+A machine whose run has stopped goes on costing money until step 3.
+
 ## Getting a run back
 
 At home, or on a new machine that goes on with the run, with a credential that may only read:
@@ -85,7 +106,10 @@ node packages/team-dataset/scripts/run-archive.ts pull --run-key <run_key> --out
 It rebuilds every generation in a fresh directory and checks everything: the chain of indexes, every part, every file,
 the run config against the hash the indexes name, the sheet configuration (made again from the config), and at the end
 the loop's own `provenance` export (`--python` names the Python that has `areneon_ml`, default `.venv/bin/python`). Run
-it from a checkout at the run's commit. The directory appears only when all of it passed. It
+it from a checkout at the run's commit. A run whose newest pair may not be adopted (`loop adoptable` says why) comes back
+all the same: the command warns, and the export in `<out>.pull/` is marked as no evidence for adoption. A run whose
+`backend-events.jsonl` holds a wrong line or a broken chain does not come back (`provenance_failed`) until the log is repaired; a torn
+last line is only a warning. The directory appears only when all of it passed. It
 may not exist before, and neither may `<out>.pull`, `<out>.push` or `<out>.watch` from an earlier pull: `output_exists`
 names the one that is in the way. Beside it, `<out>.pull/` holds
 the provenance export and `receipt.json`, which names every object that was checked.
@@ -103,3 +127,29 @@ To go on with the run on a new machine, set the machine up at the same commit (`
 pull, and start the run again with the same options and the same limits file. `push` then goes on from the next
 generation. After `--to-generation` push to another, empty results bucket: the generations after N are already in this
 one, and nothing there is ever replaced.
+
+## Deleting the results from the bucket
+
+**First end the machine** (or at least its push): what it stores after the pull is not at home. Then, from the pulled
+directory, with the owner's own credential, never on the rented machine:
+
+```bash
+node packages/team-dataset/scripts/run-archive-delete.ts --run-dir runs/my-run --bucket <results bucket>
+```
+
+This is a dry run. It checks everything and prints how many parts, indexes, stops and watch records would go, of which
+generations, and everything that stands against it (`refusals`, exit code 1). Add `--delete` to delete.
+
+The bucket may hold the last copy, so a delete is refused unless all of it is at home:
+
+| Refusal | Meaning |
+| --- | --- |
+| `receipt_missing`, `listing_changed`, `index_changed` | The bucket is not what this pull saw. Pull again, into a new directory |
+| `copy_partial`, `copy_read_only` | The pull was made with `--to-generation` or `--read-only`. Pull again without it |
+| `copy_changed` | A file of a generation was lost or changed since the pull. Delete from the bucket before pruning the local copy |
+| `records_changed` | The event log or a native record is not what the archive holds. Older versions of the records are in `<run-dir>.pull/records/` |
+| `watch_changed` | The hours used or the stop in `<run-dir>.watch/` are not the newest ones in the bucket. Delete before accepting a stop or going on with the run |
+| `parts_gone` | The bucket holds no parts, and no delete from this directory took them |
+
+Objects a bucket lock still protects are counted as `kept`; run it again once the lock has ended. An interrupted delete
+is run again as it is; `<run-dir>.pull/deleting.json` lets it go on.

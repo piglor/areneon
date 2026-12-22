@@ -73,6 +73,18 @@ def _drop_torn_tail(path: Path) -> None:
         os.fsync(handle.fileno())
 
 
+def cut_torn_line(run_dir: Path) -> None:
+    """At the start of whatever goes on with a run: drop the line a crash tore in the run log.
+
+    An append drops it too, but a run that has nothing to append would read the torn log first.
+    Needs the run lock.
+    """
+    assert_run_lock_held(run_dir)
+    path = run_dir / EVENT_LOG
+    if path.exists():
+        _drop_torn_tail(path)
+
+
 def read_run_log(run_dir: Path) -> list[dict[str, Any]]:
     """The run's events (none before the first), every line and the chain checked."""
     path = run_dir / EVENT_LOG
@@ -139,6 +151,15 @@ class KnownEvents:
     lost: int = 0
 
 
+def whole_lines(run_dir: Path) -> tuple[list[dict[str, Any]], bool]:
+    """The events of the run log's whole lines, for a reader that holds no lock, and whether a torn
+    line follows them (a crash, or an append going on): it is no event yet."""
+    path = run_dir / EVENT_LOG
+    text = path.read_text(encoding="utf-8") if path.exists() else ""
+    whole, _, torn = text.rpartition("\n")
+    return read_backend_event_log(f"{whole}\n" if whole else ""), bool(torn)
+
+
 def known_events(run_dir: Path) -> KnownEvents:
     """The run's events from its log and from the newest committed generation, which holds the
     whole chain up to its commit: a log that is missing or shorter hides no event.
@@ -146,10 +167,7 @@ def known_events(run_dir: Path) -> KnownEvents:
     A torn last line (a crash, or an append going on) is left out with a warning. The two chains
     must agree where both have an event: anything else is refused, as a changed log.
     """
-    path = run_dir / EVENT_LOG
-    text = path.read_text(encoding="utf-8") if path.exists() else ""
-    whole, _, torn = text.rpartition("\n")
-    logged = read_backend_event_log(f"{whole}\n" if whole else "")
+    logged, torn = whole_lines(run_dir)
     warning = "the last line of the backend event log is torn" if torn else None
     staged: list[dict[str, Any]] = []
     numbers = [p for p in layout.generations_dir(run_dir).glob("g[0-9]*") if p.is_dir()]

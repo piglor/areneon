@@ -22,20 +22,22 @@
 // here pushes from the next generation.
 
 import { createHash } from "node:crypto";
-import { closeSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, copyFileSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import type { ObjectStore } from "@areneon/object-store";
-import { ARCHIVED_RUN_CONFIG, isGrowingRunFile, type RunArchiveIndex, runArchiveIndexHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { ARCHIVED_RUN_CONFIG, generationName, isGrowingRunFile, type RunArchiveIndex, runArchiveIndexHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { indexesPrefix, indexKey, openRun, parse, partKey, partsPrefix, RunArchiveError, sha256Of, stopsPrefix, watchPrefix } from "./run-archive.ts";
 import { confirmedBy, storedIndex, writePushState } from "./run-archive-push.ts";
-import { runFiles } from "./run-archive-records.ts";
-import { storedWatch, writeWatch } from "./run-archive-watch.ts";
+import { EVENT_LOG, runFiles } from "./run-archive-records.ts";
+import { noteWatched, storedWatch, writeWatch } from "./run-archive-watch.ts";
 
 export interface PullReceipt {
   readonly format: "run-pull/1";
   readonly run_key: string;
   readonly run_config_hash: string;
+  /** Pulled only to look at: what the watchdog knew is not beside the run. */
+  readonly read_only: boolean;
   /** The hash of every generation's index, from 0. */
   readonly index_hashes: readonly string[];
   /** Every object of the run the bucket held when the pull began, sorted. */
@@ -43,6 +45,9 @@ export interface PullReceipt {
 }
 
 export const receiptFile = (runDir: string): string => join(`${runDir}.pull`, "receipt.json");
+
+/** Where a pull leaves the native records as an older generation had them: the run itself has only the newest ones. */
+export const olderRecordsDir = (runDir: string, generation: number): string => join(`${runDir}.pull`, "records", generationName(generation));
 
 /** Every object of a run, sorted. */
 export async function runObjects(store: ObjectStore, runKey: string): Promise<string[]> {
@@ -178,6 +183,16 @@ function wanted(indexes: readonly RunArchiveIndex[], input: PullInput): number {
   return newest + 1;
 }
 
+/** Copy the changing records of a generation but the event log, which only grows: the next generation's take their place. */
+function saveRecords(index: RunArchiveIndex, dir: string, to: string): void {
+  for (const { path } of index.files.filter((file) => isGrowingRunFile(file.path) && file.path !== EVENT_LOG)) {
+    onDisk(() => {
+      mkdirSync(dirname(join(to, path)), { recursive: true });
+      copyFileSync(join(dir, path), join(to, path));
+    });
+  }
+}
+
 /** Rebuild a run at `out`; returns the receipt it left beside it. */
 export async function pullRun(input: PullInput): Promise<PullReceipt> {
   const { store, runKey } = input;
@@ -198,30 +213,32 @@ export async function pullRun(input: PullInput): Promise<PullReceipt> {
     return mkdtempSync(join(dirname(out), `.${basename(out)}.partial-`));
   });
   const partial = join(scratch, "run");
+  const beside = join(scratch, "pull");
   try {
+    onDisk(() => mkdirSync(beside));
     for (const index of indexes) {
       await unpackGeneration(store, index, partial);
       if (index.generation === 0) await checkConfig(partial, index); // every later one has the same config file
+      if (index.generation < count - 1) saveRecords(index, partial, join(beside, "records", generationName(index.generation)));
       input.say?.(`generation ${index.generation} is rebuilt`);
     }
     if (occupied(join(partial, SHEET_CONFIG))) {
       const made = input.sheetConfig(parse(join(partial, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig);
       if (made !== readFileSync(join(partial, SHEET_CONFIG), "utf8")) throw new RunArchiveError("sheet_config_mismatch");
     }
-    const beside = join(scratch, "pull");
-    onDisk(() => mkdirSync(beside));
     try {
       input.provenance(partial, join(beside, "provenance"));
     } catch {
       throw new RunArchiveError("provenance_failed");
     }
-    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, index_hashes: hashes, objects };
+    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, read_only: input.readOnly === true, index_hashes: hashes, objects };
     const generations = await Promise.all(indexes.map(confirmedBy));
     onDisk(() => {
       writeFileSync(join(beside, "receipt.json"), `${JSON.stringify(receipt)}\n`, { flush: true });
       writeWatch(join(scratch, "watch"), input.readOnly === true ? null : watch);
       // The watchdog's state first: the run never stands there without its hours and its stop.
       renameSync(join(scratch, "watch"), `${out}.watch`);
+      if (watch !== null) noteWatched(out, watch);
       writePushState(out, { format: "run-push/1", run_key: runKey, confirmed_generation: indexes.length - 1, generations });
       renameSync(beside, `${out}.pull`);
       renameSync(partial, out);

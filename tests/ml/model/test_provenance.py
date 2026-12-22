@@ -354,3 +354,59 @@ def test_adoption_takes_a_full_tier_native_simulator_either_routing_format() -> 
         g = native_graph("full", routing_format)
         assert g.provisional_ancestry(h("A3")) == ()
         g.assert_adoptable(h("A3"))
+
+
+# -- the check with the run's own model (ADR-031 erratum E31.2) -----------------------------------
+
+
+def passed_check(**other: str) -> dict[str, str]:
+    """A pass for the engine of ``native()`` on the records' Showdown pin."""
+    return {
+        "backend_commit": "1" * 40,
+        "showdown_commit": RECORDS[0].manifest["showdown_commit"],
+        "admission_hash": "a" * 64,
+        **other,
+    }
+
+
+def fresh_lineage(check: dict[str, str] | None = None) -> ProvenanceGraph:
+    """F1 to F3 descend from an untrained network F0; F1 and F2 were played natively, and F2's
+    record carries ``check``."""
+    (simulator,) = native("full", 2)
+    with_check = simulator if check is None else {**simulator, "own_model_check": check}
+    records = [
+        record("F0"),
+        replace(record("F1", parent="F0", sets=("s-b0",)), simulators=(simulator,)),
+        replace(record("F2", parent="F1", sets=("s-b1",)), simulators=(with_check,)),
+        record("F3", parent="F2", sets=("s-b0",)),
+    ]
+    return ProvenanceGraph(records, {h("s-b0"): [], h("s-b1"): []})
+
+
+def test_adoption_needs_a_passed_check_of_a_fresh_lineages_native_engine() -> None:
+    g = fresh_lineage()
+    assert g.unchecked_ancestry(h("F3")) == tuple(sorted((h("F1"), h("F2"))))
+    for descendant in ("F1", "F2", "F3"):
+        with pytest.raises(ProvenanceError, match="without a passed check of the engine"):
+            g.assert_adoptable(h(descendant))
+    g.assert_adoptable(h("F0"))  # nothing was played
+
+
+def test_a_pass_in_a_later_record_covers_the_lineage_and_the_runs_own_covers_the_earlier() -> None:
+    g = fresh_lineage(passed_check())
+    g.assert_adoptable(h("F2"))
+    g.assert_adoptable(h("F3"))
+    with pytest.raises(ProvenanceError, match="without a passed check"):
+        g.assert_adoptable(h("F1"))  # its own ancestry holds no pass
+    g.assert_adoptable(h("F1"), passed_check())
+
+
+@pytest.mark.parametrize("field", ["backend_commit", "showdown_commit", "admission_hash"])
+def test_a_pass_for_another_engine_pin_or_ledger_covers_nothing(field: str) -> None:
+    other = passed_check(**{field: "9" * (64 if field == "admission_hash" else 40)})
+    with pytest.raises(ProvenanceError, match="without a passed check"):
+        fresh_lineage().assert_adoptable(h("F3"), other)
+
+
+def test_a_lineage_from_a_cloned_network_needs_no_check_of_its_own_model() -> None:
+    assert native_graph("full", 2).unchecked_ancestry(h("A3")) == ()

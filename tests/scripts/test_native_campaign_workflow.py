@@ -65,11 +65,16 @@ def plan(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         "GROUPS_IN": "6",
         "COUNT": "1000",
         "LEDGER_SIZE": "100",
+        "FEATURE_SETS": "probe-damage/2,probe-outcome/1",
         "COMMIT": "",
         "SHA": "0" * 40,
         "PAIR": "",
+        "PAIR_TESTS": "",
         "GITHUB_OUTPUT": str(out),
     }
+    if env.get("PAIR"):
+        found = {"format": "pair-tests/1", "policy_id": json.loads(env["PAIR"]).get("policy_id")}
+        full["PAIR_TESTS"] = json.dumps(found)
     full.update(env)
     script = step("plan", "the shard plan")["run"]
     return subprocess.run(
@@ -134,6 +139,25 @@ def test_the_plan_refuses_a_pair_identity_that_is_not_the_allow_list(bad: dict[s
     assert "not a pair identity" in result.stderr
 
 
+@pytest.mark.parametrize(
+    "tests",
+    [
+        "",
+        "{}",
+        "not json",
+        json.dumps({"format": "pair-tests/2", "policy_id": pair()["policy_id"]}),
+        json.dumps({"format": "pair-tests/1", "policy_id": "policy:" + "0" * 64}),
+        json.dumps({"format": "pair-tests/1", "policy_id": pair()["policy_id"], "path": "/x"}),
+    ],
+)
+@needs_tools
+def test_a_campaign_with_a_pair_needs_the_passed_tests_of_that_pair(tests: str) -> None:
+    env = {"CAMPAIGN": "battle", "SHARDS": "4", "GROUPS_IN": "3", "PAIR": json.dumps(pair())}
+    result = plan(env | {"PAIR_TESTS": tests})
+    assert result.returncode != 0
+    assert "needs pair_tests: the passed tests of this pair" in result.stderr
+
+
 def matrix_of(result: subprocess.CompletedProcess[str]) -> list[int]:
     """The shard ids the plan's matrix runs, in order (the matrix is the last stdout line)."""
     groups = json.loads(result.stdout.strip().splitlines()[-1])
@@ -183,6 +207,7 @@ def test_the_shard_run_passes_the_pair_identity_only_when_a_pair_is_given() -> N
     assert re.search(r'-n "\$PAIR" \]\]', run)
     assert "--pair-identity" in run
     assert run.count("--pair-identity") == 1
+    assert run.count("--pair-tests") == 1
 
 
 def test_the_dataset_pins_are_one_marked_env_block_in_the_file() -> None:
@@ -272,3 +297,24 @@ def test_every_dataset_download_checks_the_manifest_is_synthetic() -> None:
     for job in ("shard", "ledger"):
         data = step(job, "the dataset train-md-v1")
         assert 'data_class")" == "synthetic"' in data["run"], job
+
+
+@needs_tools
+@pytest.mark.parametrize("sets", ["", "probe-damage/2,", "a b", "$(id)"])
+def test_the_plan_refuses_feature_sets_that_are_not_a_list_of_ids(sets: str) -> None:
+    done = plan({"CAMPAIGN": "probe", "SHARDS": "8", "GROUPS_IN": "8", "FEATURE_SETS": sets})
+    assert done.returncode != 0
+    assert "feature_sets" in done.stderr
+
+
+def test_the_probe_shards_and_ledger_take_the_same_feature_sets() -> None:
+    loaded = doc()
+    # YAML 1.1 reads the bare key `on` as true.
+    triggers: dict[str, Any] = {str(key).lower(): value for key, value in loaded.items()}["true"]
+    default = triggers["workflow_dispatch"]["inputs"]["feature_sets"]["default"]
+    assert default == "probe-damage/2,probe-outcome/1"
+    runs = [s for job in loaded["jobs"].values() for s in job["steps"] if "run" in s]
+    using = [s for s in runs if '--feature-sets "$FEATURE_SETS"' in s["run"]]
+    assert len(using) == 2
+    for s in using:
+        assert s["env"]["FEATURE_SETS"] == "${{ inputs.feature_sets }}"

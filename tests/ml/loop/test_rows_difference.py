@@ -14,12 +14,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_contracts.backend_event import log_head
 from areneon_contracts.contracts import jcs
-from areneon_ml.checkpoint.__main__ import main as checkpoint_main
 from areneon_ml.checkpoint.provenance import ProvenanceError
 from areneon_ml.loop import layout
+from areneon_ml.loop.adoption import adoptable, adoption_answer
 from areneon_ml.loop.backend_events import EVENT_LOG, known_events, on_showdown, read_run_log
-from areneon_ml.loop.driver import LoopError, export_provenance, provenance_graph
+from areneon_ml.loop.driver import LoopError, provenance_graph
 from areneon_ml.loop.play import PlayRequest
 from areneon_ml.report.model import read_report_model
 from areneon_ml.report.render import build_report
@@ -65,9 +66,7 @@ def pair_of(run: Path, generation: int) -> list[str]:
     ]
 
 
-def test_no_pair_that_learned_from_a_marked_generation_is_adoptable(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
+def test_no_pair_that_learned_from_a_marked_generation_is_adoptable(tmp_path: Path) -> None:
     run = tmp_path / "run"
     loop(run, HaltedPlayer(3)).run(3)
     assert [e["kind"] for e in read_run_log(run)] == ["taint", "mode"]
@@ -79,22 +78,16 @@ def test_no_pair_that_learned_from_a_marked_generation_is_adoptable(
         with pytest.raises(ProvenanceError, match="uncleared taint"):
             graph.assert_adoptable(pair_of(run, generation))
     graph.assert_adoptable(pair_of(run, 0))
-    ask = ["adoptable", "--run-dir", str(run), "--checkpoints"]
-    assert checkpoint_main([*ask, *pair_of(run, 3)]) != 0
-    assert "uncleared taint" in capsys.readouterr().err
-    assert checkpoint_main([*ask, *pair_of(run, 0)]) == 0
-    assert json.loads(capsys.readouterr().out)["adoptable"] is True
-    # The exported files could not say it, so there are none.
-    with pytest.raises(LoopError, match="generation 1 is tainted"):
-        export_provenance(run, tmp_path / "out")
-    assert not (tmp_path / "out").exists()
+    with pytest.raises(LoopError, match="uncleared taint"):
+        adoptable(run)
+    assert adoptable(run, 0)["generation"] == 0
 
 
 def test_the_owners_clear_lifts_the_mark(tmp_path: Path) -> None:
     run = tmp_path / "run"
     loop(run, HaltedPlayer(2, clear=True)).run(3)
     provenance_graph(run).assert_adoptable(pair_of(run, 3))
-    export_provenance(run, tmp_path / "out")
+    assert not [why for why in adoption_answer(run)["reasons"] if "taint" in why]
     assert on_showdown(read_run_log(run)) is None
 
 
@@ -158,6 +151,10 @@ def test_a_deleted_or_shortened_log_does_not_hide_the_mark(tmp_path: Path, left:
     assert (whole.lost, known.lost) == (0, 2 - left)
     assert known.warning is not None
     assert f"lacks {2 - left} events" in known.warning
+    # The log is not made whole in secret: the answer refuses, and names the head the log has.
+    answer = adoption_answer(run)
+    assert [why for why in answer["reasons"] if "lines of it are lost" in why]
+    assert answer["event_log_head"] == log_head(whole.events[:left])
     with pytest.raises(ProvenanceError, match="uncleared taint"):
         provenance_graph(run).assert_adoptable(pair_of(run, 3))
     # A log that says something else than the generation's copy is refused, not believed.
@@ -165,6 +162,19 @@ def test_a_deleted_or_shortened_log_does_not_hide_the_mark(tmp_path: Path, left:
     (run / EVENT_LOG).write_bytes(jcs(changed) + b"\n")
     with pytest.raises(ValueError, match="conflicts"):
         known_events(run)
+
+
+def test_a_torn_last_line_is_a_warning_and_no_reason(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    run = tmp_path / "run"
+    loop(run, HaltedPlayer(3)).run(3)
+    before = adoption_answer(run)
+    assert "torn" not in capsys.readouterr().err
+    with (run / EVENT_LOG).open("a") as log:
+        log.write('{"torn"')
+    assert adoption_answer(run) == before
+    assert "the last line of the backend event log is torn" in capsys.readouterr().err
 
 
 def test_a_later_halt_does_not_move_the_start_of_the_stay() -> None:
