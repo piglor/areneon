@@ -748,6 +748,7 @@
   "v1/native-check-result/reader-invalid/differing-without-entities.json": "79fdb053c964a1a231f3bcf35918262274e68d409cfad4a977d8f95da545ee5b",
   "v1/native-check-result/reader-invalid/entities-unsorted.json": "228059bb4db018acdcb1add1ebea860ec0bab9585064dfdd4e1333ab16c3f395",
   "v1/native-check-result/reader-invalid/entities-without-a-difference.json": "06f60cdd8e026437218e959f96203f6932d68566937ca9645144f0d458ec914b",
+  "v1/native-check-result/reader-invalid/entity-in-more-battles-than-are-left.json": "e4203cb9abc542cc0c2e0ed876ae3b6349c8b306f2faade7b2c6028f4d9b2f90",
   "v1/native-check-result/reader-invalid/entity-in-more-battles-than-differ.json": "b5b14363be829a7efec87f3d25d6718aeff982aa19a4c803d1974f9ea6f01163",
   "v1/native-check-result/reader-invalid/entity-of-a-battle-that-does-not-differ.json": "8067a5eea24e632ee51138167e9a269956146035cb780d684bb3145cd306c343",
   "v1/native-check-result/reader-invalid/extra-steps-in-the-declared-range.json": "710fe07ac36dbe5e127629aa4af1382021f2c13a3687fd500cb511011820593a",

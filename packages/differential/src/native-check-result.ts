@@ -42,11 +42,15 @@ export function readNativeCheckResult(value: unknown): NativeCheckResult {
   rule(differences.every((d) => !without.has(d.index)), "an unplayable battle has no difference");
   rule(differing <= battles && differences.length === Math.min(differing, MAX_LISTED_DIFFERENCES), "differences must list the differing battles, at most 1000 of them");
   rule(ascending(entities.map((e) => e.id)) && (entities.length === 0) === (differing === 0), "differing_entities must be sorted and unique, and empty exactly when no battle differs");
-  const listed = new Set(differences.map((d) => d.index));
+  const position = new Map(differences.map((d, at) => [d.index, at]));
   const lastListed = differences.at(-1)?.index ?? 0;
-  // A battle above the last listed one can differ only when the list was cut.
-  const differs = (index: number): boolean => listed.has(index) || (differing > differences.length && index > lastListed && inRange(index) && !without.has(index));
-  rule(entities.every((e) => e.battles <= differing && differs(e.first_index)), "a differing entity names differing battles of the result");
+  // How many differing battles lie at or above this one; 0 when it is none itself. One above the listed ones can differ only when the list was cut.
+  const differsFrom = (index: number): number => {
+    const at = position.get(index);
+    if (at !== undefined) return differing - at;
+    return differing > differences.length && index > lastListed && inRange(index) && !without.has(index) ? differing - differences.length : 0;
+  };
+  rule(entities.every((e) => e.battles <= differsFrom(e.first_index)), "a differing entity names differing battles of the result, no more than there are");
   rule(entities.length === 0 || entities.some((e) => e.first_index === differences[0]?.index), "the first differing battle has a differing entity");
   return result;
 }

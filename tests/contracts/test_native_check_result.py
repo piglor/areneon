@@ -35,6 +35,7 @@ READER_INVALID = {
     "differing-without-entities": "differing_entities must be sorted and unique",
     "entities-unsorted": "differing_entities must be sorted and unique",
     "entities-without-a-difference": "differing_entities must be sorted and unique",
+    "entity-in-more-battles-than-are-left": "no more than there are",
     "entity-in-more-battles-than-differ": "names differing battles of the result",
     "entity-of-a-battle-that-does-not-differ": "names differing battles of the result",
     "extra-steps-in-the-declared-range": "above declared_last_index",
@@ -106,6 +107,36 @@ def test_the_first_thousand_differences_are_listed_and_all_are_counted() -> None
     result["differences"].pop()
     with pytest.raises(NativeCheckResultError, match="must list the differing battles"):
         read_native_check_result(result)
+
+
+def test_a_cut_list_over_the_widest_range_there_is_reads_at_once() -> None:
+    last = 2_147_483_647
+
+    def huge(first_index: int, battles: int) -> dict[str, Any]:
+        result = load("valid", "no-difference")
+        result["corpus"] |= {"first_index": 1, "declared_last_index": last, "last_index": last}
+        count = MAX_LISTED_DIFFERENCES + 5
+        return result | {
+            "closed": {"battles": last - 1, "steps": last},
+            "open": {"battles": 0, "steps": 0},
+            "classes": [{"id": "redirection", "steps": 3}],
+            "unplayable": [{"index": last, "word": "pair-actor-forfeit"}],
+            "differing_battles": count,
+            "differing_entities": [
+                {"id": "ability:intimidate", "battles": battles, "first_index": first_index},
+                {"id": "species:incineroar", "battles": count, "first_index": 1},
+            ],
+            "differences": [
+                {"index": index + 1, "step": 0, "mode": "natural", "kind": "state", "seat": None}
+                for index in range(MAX_LISTED_DIFFERENCES)
+            ],
+        }
+
+    for first_index, battles in ((last - 1, 5), (1_000, 6)):
+        assert read_native_check_result(huge(first_index, battles))
+    for first_index, battles in ((last - 1, 6), (last, 1), (1_000, 7)):
+        with pytest.raises(NativeCheckResultError, match="no more than there are"):
+            read_native_check_result(huge(first_index, battles))
 
 
 def test_the_file_is_one_canonical_line() -> None:
