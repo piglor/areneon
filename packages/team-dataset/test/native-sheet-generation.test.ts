@@ -5,8 +5,6 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type BackendAdmission } from "@areneon/differential";
-import type { BattleBackend } from "@areneon/differential/battle";
 import { newStanding } from "@areneon/native-engine-bridge";
 import {
   ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, actorRule, engineSheetHashOf, type Episode, jcs, type Json, type NativeGameRecord, type PolicyClient, type PolicyQueryInput, readPolicyQuery,
@@ -37,7 +35,7 @@ const factory = (context: Parameters<typeof createBeliefFeatures>[0]) => createB
 let config: TrainingRunConfig;
 let setup: NonNullable<ReturnType<typeof sheetSetup>>;
 let pool: ReturnType<typeof datasetTeamPool>;
-let ledger: BackendAdmission;
+let ledger: ReturnType<typeof ledgerOf>;
 let dir: string;
 
 beforeAll(() => {
@@ -81,7 +79,7 @@ type Tamper = "digest" | "sheet" | "no-hash";
 
 /** The stand-in engine, whose records name for each decision the block its seat was asked with, as a native loop's do (its hash, and the digest of what was fed). */
 function backendOf(client: ReturnType<typeof worker>, tamper: Tamper | undefined): NativeBackend {
-  const real = showdownBattleBackend(engine) as unknown as BattleBackend;
+  const real = showdownBattleBackend(engine) as unknown as ReturnType<NonNullable<Parameters<typeof nativeHost>[0]["natural"]>>;
   const host = nativeHost({ engine, command: { bin: "x", prefix: [], dex: "x" }, backend_commit: BACKEND.backend_commit, format_id: ACTIVE_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns, natural: () => real, forcedBackend: () => real });
   return {
     ...host,
