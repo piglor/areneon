@@ -291,7 +291,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const forms = readFormTable(JSON.parse(readFileSync(join(ROOT, "fixtures/showdown", config.format_id, "form-table.json"), "utf8")), { showdown_commit: engine.commit, format_id: config.format_id });
   const classes = readInteractionClasses(JSON.parse(readFileSync(join(ROOT, "config/differential/battle-interaction-classes.v1.json"), "utf8")));
   const command = (format: string = config.format_id): ReturnType<typeof nativeServerCommand> => nativeServerCommand({ repoRoot: ROOT, python: need("ARENEON_NINJASK_PYTHON"), module: need("ARENEON_NINJASK_PYTHONPATH"), data: need("ARENEON_NINJASK_DATA"), format, threads: state.threads });
-  const writers = state.writers ?? 4; // THROWAWAY (trial branch only): the settings files' number
+  const writers = state.writers ?? Number(process.env.TRIAL_WRITERS ?? 4); // THROWAWAY (trial branch only)
   const wave = context.native_wave;
   // The wave path (ADR-032 section 7): the thread budget leaves the Rust pool what the Python host, the writers and the routed processes do not take.
   const computed = wave === undefined ? undefined : threadBudget({ writers, routed: wave.routed ?? DEFAULT_ROUTED });
