@@ -65,14 +65,14 @@ describe("the RunArchiveIndex reader", () => {
   });
 
   it("stores the index as its JCS bytes and names it by their hash", async () => {
-    const index = readRunArchiveIndex(load("valid", "native-generation"));
+    const index = readRunArchiveIndex(load("valid", "later-generation"));
     const bytes = runArchiveIndexBytes(index);
     expect(JSON.parse(new TextDecoder().decode(bytes))).toEqual(index);
     expect(await runArchiveIndexHash(index)).toBe(createHash("sha256").update(bytes).digest("hex"));
   });
 
   it("calls two archives the same when only the compressor, the parts or a growing file differ", () => {
-    const index = readRunArchiveIndex(load("valid", "native-generation"));
+    const index = readRunArchiveIndex(load("valid", "later-generation"));
     const other = structuredClone(index);
     other.codec.library = "1.6.0";
     other.parts = other.parts.map((part) => ({ ...part, sha256: "e".repeat(64), size: 11 })) as typeof other.parts;
