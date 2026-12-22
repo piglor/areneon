@@ -7,6 +7,10 @@ Steps marked **[owner]** need money or a credential, and nobody else does them.
 This has not been done on a real rented machine yet. Do the whole list once with one short run (2 or 3 generations)
 before the real ones.
 
+**Not decided yet**, marked `<...>` below: the games of a generation (2,304 is a working figure: 1,536 self-play and
+2 x 384 baseline games), the encoder inputs, the exact start options, and the evaluation teams of the final matches.
+Every arm shares every input except the one the experiment is about.
+
 ## 1. Decide, before renting
 
 | Value | How to choose it |
@@ -30,11 +34,14 @@ before the real ones.
 With K = 1 the four runs still share one disk: without pruning it needs the 597 GiB too. With `--prune-keep` (step 5) one
 run's 172 GiB is enough.
 
-**At home** a pulled run takes 2.4 GB for each generation of 2,304 games: about 100 GB a run. In the bucket it is about
-11 GB a run.
+**In the bucket** a run takes about 11 GB, four runs about 44 GB. That is under 1 USD a month at 0.0185 USD per GB and
+month, which is an assumption: look at the current price.
+
+**At home** you keep a slim copy, about 180 MB a run: the records, reports, metrics, event log, watch records and the
+last generation's two checkpoints. A full copy takes about 100 GB a run and is not needed. The full data stays in the
+bucket until you decide.
 
 - [ ] The table above is filled in, and the machine fits it.
-- [ ] Home has the free disk for at least one pulled run (`df -h`).
 
 ## 2. Prepare at home
 
@@ -44,7 +51,9 @@ run's 172 GiB is enough.
   `.tmp/inputs/<run_key>/dataset`. Everything the arms are meant to share is the same in all of them.
 - [ ] One limits file per run (`docs/run-watchdog.md`), with `max_hours` and `max_generations` 40.
 - [ ] The start options of the runs are written down (`docs/training-run.md`), and are the same for every run of an arm.
-- [ ] For an experiment: the config hashes, the decision rule and the evaluation teams are recorded before the first game.
+- [ ] The config hashes, the decision rule and the evaluation teams are recorded before the first game.
+- [ ] The evaluation teams `<not decided: which dataset, and how each set of matches gets its own pairs>` can be brought to
+  the machine, and their dataset hash is written down.
 - [ ] **[owner]** For each run, with a credential that may write the inputs bucket, from a checkout at `COMMIT`:
 
   ```bash
@@ -135,7 +144,7 @@ run's 172 GiB is enough.
   ```
 
 - [ ] With K above 1, do the same for the next run. With K = 1, start the next run when this one has ended and step 7
-  allows it.
+  allows it. All runs stay on this machine: the final matches need them.
 
 To free the disk while the run plays, add `--prune-keep 2` to the start. It deletes only what the results bucket has
 (`docs/run-watchdog.md`).
@@ -160,7 +169,7 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 | `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on (rename it to `accepted-stop-1.json`, start again) or go to step 7 |
 | `push_silent` has a reason | Read the push's log, start the push again |
 | The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
-| The machine is gone | Rent another, do steps 3 and 4, pull the run with the results credential (the command of step 9, with `--out .tmp/runs/$RUN`), then step 5 |
+| The machine is gone | Rent another, do steps 3 and 4, pull the run with the results credential (the command of step 10 without `--slim`, `--out .tmp/runs/$RUN`), then step 5 |
 
 To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
 played is lost.
@@ -173,26 +182,51 @@ played is lost.
   with ~/results-$RUN.env node packages/team-dataset/scripts/run-archive.ts release --run-dir ".tmp/runs/$RUN" --bucket <results bucket>
   ```
 
-- [ ] Do this for every run. After it, nothing on the machine is needed any more.
+- [ ] Do this for every run. Keep the runs on the machine until step 8 is done.
 
-## 8. Give the machine back
+## 8. Play the final matches, on the machine
 
-- [ ] **[owner]** At home, pull one run and see that it passes (step 9), while the machine is still there.
+They are too heavy for the PC at home, so they are played here, before the machine goes.
+
+- [ ] Every run reached generation 40, and step 7 allowed each of them. If a run was lost with another machine, pull it
+  onto this one first (the command of step 10 without `--slim`, `--out .tmp/runs/<run_key>`).
+- [ ] The evaluation teams are on the machine, and their dataset hash is the one of step 2.
+- [ ] For each pair of runs. **This line is a draft and has not been tried**; the final one comes with the run plan:
+
+  ```bash
+  ml/gpu-env/.venv/bin/python -m areneon_ml.loop progress --run-dir ".tmp/runs/<first run>" --generation 40 \
+    --versus-run-dir ".tmp/runs/<second run>" --versus-generation 40 --run-games <games> --allow-pruned \
+    --eval-dataset-dir <evaluation teams> --eval-dataset-hash <hash> --progress-dir ".tmp/matches/<name>" \
+    --engine-data <engine data> --worker-python .venv/bin/python
+  ```
+
+  It also plays sampled matches and matches against scripted players, so it takes longer than the games asked for.
+- [ ] Look at the result by the recorded rule. A fault, or more forfeits than the rule allows, means playing the whole set
+  again, and that needs the machine.
+- [ ] Take the results home. **They are not in the bucket**, and nothing else has them:
+
+  ```bash
+  cd ~/areneon/.tmp && tar -cf matches.tar matches runs/*.plateau* && sha256sum matches.tar   # on the machine
+  scp <machine>:areneon/.tmp/matches.tar . && sha256sum matches.tar                      # at home: the same hash
+  ```
+
+## 9. Give the machine back
+
+- [ ] **[owner]** At home, the slim copy of **every** run is there (step 10), and `matches.tar` has the right hash.
 - [ ] **[owner]** Destroy the machine at the provider. Nothing technical stops you from doing this too early: the
-  provider knows nothing of step 7.
+  provider knows nothing of steps 7 and 8.
 - [ ] **[owner]** Delete its disks, and look that no snapshot, image or backup is left.
 - [ ] **[owner]** Revoke every temporary credential.
 - [ ] **[owner]** Look at the provider's bill a day later: nothing is counting any more.
 
-## 9. At home, afterwards
+## 10. At home
 
-- [ ] Pull each run, from a checkout at `COMMIT`, with a credential that may only read:
+- [ ] Pull a slim copy of each run, from a checkout at `COMMIT`, with a credential that may only read. Nothing here is heavy:
 
   ```bash
-  node packages/team-dataset/scripts/run-archive.ts pull --run-key "$RUN" --out "runs/$RUN" --bucket <results bucket>
+  node packages/team-dataset/scripts/run-archive.ts pull --run-key "$RUN" --out "runs/$RUN" --bucket <results bucket> --slim
   ```
 
-- [ ] Play the evaluation by the recorded rule (`docs/training-run.md`, section 4), only with runs that reached
-  generation 40. Keep the weights private.
-- [ ] **[owner]** Only when the pulled copy is safe: delete the run from the bucket, first as a dry run
-  (`docs/run-results.md`, "Deleting the results from the bucket"). Do it before pruning the copy at home.
+- [ ] Keep the checkpoints private.
+- [ ] **[owner]** Later, when the full data is not needed any more: the delete accepts only a full copy, so make one where
+  there is room, and follow "Deleting the results from the bucket" in `docs/run-results.md`.
