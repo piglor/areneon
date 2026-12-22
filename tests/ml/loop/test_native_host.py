@@ -20,7 +20,7 @@ from areneon_ml.loop.native_host import (
 )
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError
 
-from tests.ml.loop.support import make_loop
+from tests.ml.loop.support import Killed, make_loop
 from tests.ml.loop.test_native_run import NativePlayer
 
 
@@ -122,6 +122,31 @@ def test_a_record_that_cannot_be_read_is_refused(tmp_path: Path, text: str) -> N
         bind_host(tmp_path, native(ENGINE, switch=True), 1)
 
 
+def test_a_kill_while_the_record_is_written_leaves_the_old_one_or_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = layout.write_file
+
+    def cut(path: Path, data: bytes) -> None:
+        real(path, data[: len(data) // 2])
+        raise Killed("killed while writing")
+
+    def killed(run: NativeRun, last_committed: int) -> None:
+        with monkeypatch.context() as patch:
+            patch.setattr(layout, "write_file", cut)
+            with pytest.raises(Killed):
+                bind_host(tmp_path, run, last_committed)
+
+    killed(native(WAVE_HOST), 0)
+    assert not (tmp_path / "native" / "host.json").exists()
+    bind_host(tmp_path, native(WAVE_HOST), 0)  # over the cut file the kill left
+    assert record(tmp_path)["hosts"] == [entry(1, WAVE_HOST)]
+    killed(native(ENGINE, switch=True), 3)
+    assert record(tmp_path)["hosts"] == [entry(1, WAVE_HOST)]  # the history is whole
+    bind_host(tmp_path, native(ENGINE, switch=True), 3)
+    assert record(tmp_path)["hosts"] == [entry(1, WAVE_HOST), entry(4, ENGINE)]
+
+
 def test_the_driver_holds_a_resumed_run_to_its_host(tmp_path: Path) -> None:
     def loop(host: str, switch: bool = False) -> tuple[Any, NativePlayer]:
         player = NativePlayer()
@@ -131,7 +156,7 @@ def test_the_driver_holds_a_resumed_run_to_its_host(tmp_path: Path) -> None:
 
     loop(ENGINE)[0].run(1)
     refused, player = loop(WAVE_HOST)
-    with pytest.raises(LoopError, match="--switch-native-host"):
+    with pytest.raises(LoopError, match="--switch-play-host"):
         refused.run(2)
     assert player.requests == []
     loop(WAVE_HOST, switch=True)[0].run(2)
