@@ -40,7 +40,7 @@ interface Made {
   runId: string;
   stderr: string[];
 }
-const made = (mode: string, workers = 3, extra: { env?: Record<string, string>; run_id?: () => string } = {}): Made => {
+const made = (mode: string, workers = 3, extra: { env?: Record<string, string>; run_id?: () => string; stderr_drain_ms?: number } = {}): Made => {
   const dir = scratch();
   const runId = randomBytes(6).toString("hex");
   const pids: number[] = [];
@@ -54,6 +54,7 @@ const made = (mode: string, workers = 3, extra: { env?: Record<string, string>; 
     run_dir: "/the/run",
     env: { ...process.env, MODE: mode, ARGV_LOG: argvLog, CONTROL_LOG: controlLog, ...extra.env },
     run_id: extra.run_id ?? ((): string => runId),
+    ...(extra.stderr_drain_ms === undefined ? {} : { stderr_drain_ms: extra.stderr_drain_ms }),
     onStderr: (line) => {
       stderr.push(line);
       if (line.startsWith("pid ")) pids.push(Number(line.slice(4)));
@@ -151,10 +152,17 @@ describe("runRingHost", () => {
     expect(JSON.stringify(got[3])).not.toContain(digest("battle", pair(2).battle));
   });
 
-  it("refuses a plan with fewer games than workers, before anything is written to a worker, and goes on", async () => {
+  it("plays a plan with fewer games than workers on as many workers as it has games, and goes on with all of them", async () => {
     const m = made("ok");
     await m.host.begin({ generation: 1, ...pair(1) });
-    for (const count of [0, 2]) expect((await codeOf(events(m.host, request(count)))).code).toBe("plan_too_small");
+    // The records are the ones a service started for that plan alone writes, which has a worker per game.
+    for (const count of [0, 1, 2]) {
+      const got = await events(m.host, request(count));
+      const fresh = ringWaveHost({ command: process.execPath, args: [SCRIPT, "--preview", pair(1).preview, "--battle", pair(1).battle], workers: 3, env: { ...process.env, MODE: "ok" } });
+      expect(got).toEqual(await events({ wave: fresh }, request(count)));
+      expect(got.map((event) => event.kind)).toEqual([...Array.from({ length: count }, () => "record"), "done"]);
+      await fresh.close();
+    }
     expect((await events(m.host, request(3))).map((event) => event.kind)).toEqual(["record", "record", "record", "done"]);
     expect((await events(m.host, request(5))).filter((event) => event.kind === "record")).toHaveLength(5);
   });
@@ -229,7 +237,8 @@ describe("runRingHost", () => {
   });
 
   it("carries the service's stderr tail when its exit is seen before the rest of what it wrote", async () => {
-    const m = made("late-traceback-die-at-1");
+    // The drain is long: the host ends it when the left-behind process closes stderr, so the test waits for that event, not for a margin of time.
+    const m = made("late-traceback-die-at-1", 3, { stderr_drain_ms: 60_000 });
     const error = await codeOf(m.host.begin({ generation: 1, ...pair(1) }));
     expect(error.code).toBe("service_died");
     expect(error.message).toContain("RuntimeError: CUDA out of memory");
@@ -237,7 +246,8 @@ describe("runRingHost", () => {
   });
 
   it("refuses a call at once while it waits for the rest of what a dead service wrote", async () => {
-    const m = made("late-traceback-die-at-1");
+    // The drain is long: the host ends it when the left-behind process closes stderr, so the test waits for that event, not for a margin of time.
+    const m = made("late-traceback-die-at-1", 3, { stderr_drain_ms: 60_000 });
     const first = codeOf(m.host.begin({ generation: 1, ...pair(1) }));
     // The service is gone, its traceback is not yet written: a call fails at once, for the run has no service.
     const refused = await vi.waitFor(async () => {

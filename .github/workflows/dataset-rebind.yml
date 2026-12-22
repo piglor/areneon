@@ -14,19 +14,7 @@ name: Dataset rebind
 run-name: dataset rebind @ ${{ github.ref_name }}
 
 on:
-  # A workflow dispatch finds a workflow only once it is on main, so a push to any other branch that changes this workflow or
-  # the verifier runs it too, on that branch's own head (and cache scope).
-  push:
-    branches-ignore: [main]
-    paths:
-      - .github/workflows/dataset-rebind.yml
-      - packages/team-dataset/scripts/verify-dataset-rebind.ts
-      - packages/team-dataset/src/dataset-rebind.ts
-      - packages/team-dataset/src/dataset-rebind-verify.ts
-      - packages/team-dataset/src/dataset-reader.ts
-      - packages/team-dataset/src/dataset-hash.ts
-      - packages/team-dataset/scripts/dataset-hash.ts
-      - config/identity/dataset-rebind-*.json
+  # Manual only, as the header says: a push trigger also fired on every new branch (a new branch counts every path as changed), such as a dependency bot's.
   workflow_dispatch:
 
 permissions:

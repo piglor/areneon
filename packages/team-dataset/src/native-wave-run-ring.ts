@@ -6,7 +6,7 @@
 //
 // Fail closed. A refused or failed reload, a reply that is not the one asked for, a service or worker that dies or speaks unasked, a second use of the channel while
 // something is pending: each ends the run with a `RunHostError` carrying a code and a rule; the service and its workers are ended and what they made removed, and every
-// later call throws the same error. A worker that speaks or ends between waves ends the run at once. A plan with fewer games than the run has workers is refused (`plan_too_small`), so a generation's environment record is the one a fresh service of that size writes. A wave answers only when every worker has finished, so a failed wave yields no record. The control channel is written only when no
+// later call throws the same error. A worker that speaks or ends between waves ends the run at once. A plan with fewer games than the run has workers is played by as many workers as it has games. A wave answers only when every worker has finished, so a failed wave yields no record. The control channel is written only when no
 // wave is in play and no reload is waiting; a wave in play when the run is closed is ended by a signal, not a `stop`.
 //
 // The parent-death signal of the service follows the thread that spawned it: this host spawns from the thread that calls it, the process's main thread.
@@ -21,7 +21,7 @@ import { parseWaveEvent, type WaveEvent, type WaveHost, WaveHostError, type Wave
 import { mergedDone, RUN_ID, SERVICE_STDIO_BASE, STDERR_TAIL } from "./native-wave-ring.ts";
 import { splitWaveRequest } from "./native-wave-request.ts";
 
-export type RunHostCode = "start" | "reload_refused" | "service_failed" | "service_died" | "worker_died" | "protocol" | "busy" | "closed" | "plan_too_small";
+export type RunHostCode = "start" | "reload_refused" | "service_failed" | "service_died" | "worker_died" | "protocol" | "busy" | "closed";
 
 export class RunHostError extends WaveHostError {
   override name = "RunHostError";
@@ -47,6 +47,8 @@ export interface RunRingHostOptions {
   run_id?: () => string;
   /** How long a service gets to end after it was told to, before it is killed. Default 8000. */
   stop_grace_ms?: number;
+  /** The longest, in milliseconds, the host waits for the rest of a finished service's stderr before it words an error (default 200). A test sets it long, so that what it proves does not depend on timing. */
+  stderr_drain_ms?: number;
 }
 
 /** The digests of the weights the service reloaded, per role. */
@@ -122,6 +124,7 @@ interface Live {
 
 /** The longest the host waits, once the service has exited or its control channel has ended, for the rest of what the service wrote to stderr. */
 const STDERR_DRAIN = 200;
+const drain = (options: RunRingHostOptions): number => options.stderr_drain_ms ?? STDERR_DRAIN;
 
 export function runRingHost(options: RunRingHostOptions): RunRingHost {
   if (!Number.isSafeInteger(options.workers) || options.workers < 1) throw new WaveHostError("the ring wave host needs at least one worker");
@@ -206,7 +209,7 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
     const stderrRead = new Promise<void>((resolve) => {
       child.stderr?.once("close", () => resolve());
     });
-    const settled = (): Promise<unknown> => Promise.race([Promise.all([ended, stderrRead]), new Promise((resolve) => setTimeout(resolve, STDERR_DRAIN))]);
+    const settled = (): Promise<unknown> => Promise.race([Promise.all([ended, stderrRead]), new Promise((resolve) => setTimeout(resolve, drain(options)))]);
     child.once("error", () => {
       exited = true;
       fail(new RunHostError("start", "the inference service could not be started"));
@@ -288,12 +291,11 @@ export function runRingHost(options: RunRingHostOptions): RunRingHost {
       usable();
       const running = live;
       if (running === undefined || reloading || playing) throw new RunHostError("busy", "a wave is played on the run's workers only after a reload and one at a time");
-      // The run's workers are all there for the whole run, and a plan dealt to fewer of them would write an environment a fresh service of that size writes: refused, nothing sent.
-      if (request.entries.length < options.workers) throw new RunHostError("plan_too_small", "a generation under a run-lifetime host has at least as many games as the run has workers");
       const answers = await (async () => {
         playing = true;
         try {
-          const shares = splitWaveRequest(request, options.workers);
+          // A plan with fewer games than the run has workers is dealt to the first ones, a game each; the others are asked nothing and wait for the next wave.
+          const shares = splitWaveRequest(request, Math.max(1, Math.min(options.workers, request.entries.length)));
           for (const lines of running.workers) {
             if (lines.buffered > 0) throw new RunHostError("protocol", "a worker spoke before it was asked");
             if (lines.ended) throw new RunHostError("worker_died", withTail("a worker ended between two generations"));
