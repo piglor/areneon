@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use areneon_observe::cache::{LegalityCache, Limits, Source, Verdict};
 use areneon_observe::rows_driver::{
-    AssumedSets, Built, Exporter, Game, Kept, RowsEnv, SeatRows, Sets,
+    AssumedSets, Built, Exporter, Game, Kept, RowsEnv, SET_1, SeatRows, Sets,
 };
 use areneon_observe_core::assumed::Data;
 use areneon_observe_core::public::PublicData;
@@ -86,28 +86,36 @@ pub struct RowServices {
 pub struct FeatureServing {
     tables: &'static Tables,
     services: RowServices,
+    /// The feature set served, and what the builder makes for it.
+    set: String,
+    sets: Sets,
     /// `feature_set_hash` by feature set id: the set to build, with the hash the run's configuration states.
     hashes: BTreeMap<String, String>,
     counts: Mutex<RouteCounts>,
 }
 
 impl FeatureServing {
-    /// The serving of `probe-damage/1` with the run's `feature_set_hash`.
+    /// The serving of the run's `feature_set` with its `feature_set_hash`.
     ///
     /// # Errors
-    /// The exported tables cannot be read under `root`.
+    /// No builder here makes the set, or the exported tables cannot be read under `root`.
     pub fn new(
         root: &Path,
+        feature_set: &str,
         feature_set_hash: String,
         services: RowServices,
     ) -> Result<Self, FeatureError> {
+        if feature_set != SET_1 {
+            return Err(FeatureError::Failed(
+                "no native builder makes this feature set".to_owned(),
+            ));
+        }
         Ok(Self {
             tables: tables(root)?,
             services,
-            hashes: BTreeMap::from([(
-                areneon_observe::rows_driver::SET_1.to_owned(),
-                feature_set_hash,
-            )]),
+            set: feature_set.to_owned(),
+            sets: Sets::One,
+            hashes: BTreeMap::from([(feature_set.to_owned(), feature_set_hash)]),
             counts: Mutex::new(RouteCounts::default()),
         })
     }
@@ -204,7 +212,7 @@ impl SeatFeatures {
         let built = self.rows.next_request(
             &mut Game {
                 env: &serving.tables.env,
-                sets: Sets::One,
+                sets: serving.sets,
                 foe_sets: &mut AssumedSets {
                     data: serving.tables.assumed,
                     cache: &mut self.assumed,
@@ -241,7 +249,7 @@ impl SeatFeatures {
             ));
         }
         match features {
-            Ok(mut sets) => Ok(Some(sets[areneon_observe::rows_driver::SET_1].take())),
+            Ok(mut sets) => Ok(Some(sets[serving.set.as_str()].take())),
             Err(refusal) => Err(FeatureError::Refused(refusal.message)),
         }
     }

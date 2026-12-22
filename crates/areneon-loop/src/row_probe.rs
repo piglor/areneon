@@ -188,15 +188,15 @@ impl Probe for RowProbe {
         found
             .into_iter()
             .zip(queries)
-            .map(|(reply, query)| match reply {
-                Some(reply) => Ok(reply),
-                None => {
-                    let outcome = self
-                        .pinned
-                        .call(&query.value["query"])
-                        .map_err(|e| e.to_string())?;
-                    reply_of(outcome)
+            .map(|(reply, query)| {
+                if let Some(reply) = reply {
+                    return Ok(reply);
                 }
+                let outcome = self
+                    .pinned
+                    .call(&query.value["query"])
+                    .map_err(|e| e.to_string())?;
+                reply_of(outcome)
             })
             .collect()
     }

@@ -134,6 +134,7 @@ fn serving(hash: &str, dex: &Arc<Dex>, ledger: &Path) -> FeatureServing {
         service("packages/showdown-bridge/scripts/legality-service.ts", &[]);
     FeatureServing::new(
         &root,
+        "probe-damage/1",
         hash.to_owned(),
         RowServices {
             native: Arc::new(NativePool::new(Box::new(move || -> PooledNative {
