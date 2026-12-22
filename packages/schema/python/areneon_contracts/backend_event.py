@@ -20,8 +20,8 @@ from areneon_contracts.contracts import ContractError, jcs, sha256_hex, validate
 GENESIS = "0" * 64
 #: What each kind may carry beyond the common fields, and the causes it allows.
 _CAUSES = {
-    "ledger": {"shadow_difference", "reference_limit"},
-    "taint": {"shadow_difference"},
+    "ledger": {"shadow_difference", "reference_limit", "check_difference"},
+    "taint": {"shadow_difference", "check_difference"},
     "clear": {"owner_decision"},
     "mode": {
         "consecutive_differences",
@@ -29,6 +29,8 @@ _CAUSES = {
         "operator_off",
         "arm_single_difference",
         "canary_failure",
+        "check_overdue",
+        "check_difference",
     },
 }
 _FIELD = {
@@ -71,14 +73,26 @@ def _check_event(event: dict[str, Any]) -> None:
         raise BackendEventError("a taint names earlier generations only")
     if kind == "clear" and any(g >= event["generation"] for g in event["generations"]):
         raise BackendEventError("a clear names earlier generations only")
-    to_showdown = event["cause"] in (
-        "consecutive_differences",
-        "operator_off",
-        "arm_single_difference",
-        "canary_failure",
-    )
-    if kind == "mode" and to_showdown and event["backend_mode"] != "showdown":
+    owner = event["cause"] == "owner_decision"
+    if "journal" in event and not owner:
+        raise BackendEventError("only an owner_decision names a journal")
+    if kind == "mode" and not owner and event["backend_mode"] != "showdown":
         raise BackendEventError("that cause switches to showdown")
+
+
+def _check_way_back(event: dict[str, Any], causes: set[str]) -> None:
+    """A switch to native after the check with the run's own model (``causes``: those so far)."""
+    if event["kind"] != "mode" or event["backend_mode"] != "native":
+        return
+    if "check_difference" in causes:
+        raise BackendEventError(
+            "a run whose model check found a difference does not go back to native"
+        )
+    if "check_overdue" in causes and "journal" not in event:
+        raise BackendEventError(
+            "the way back to native after an overdue check names the journal of the "
+            "owner's decision"
+        )
 
 
 def read_backend_events(
@@ -87,6 +101,7 @@ def read_backend_events(
     """Read an event list (already parsed): the schema, the chain and the order rules."""
     out: list[dict[str, Any]] = []
     tainted: set[int] = set()
+    causes: set[str] = set()
     prev = GENESIS
     for i, event in enumerate(events):
         try:
@@ -108,6 +123,8 @@ def read_backend_events(
             if (event["generation"], event["attempt"]) < (last["generation"], last["attempt"]):
                 raise BackendEventError("generation and attempt must not go back")
         _check_event(event)
+        _check_way_back(event, causes)
+        causes.add(event["cause"])
         if event["kind"] == "taint":
             tainted.update(event["generations"])
         elif event["kind"] == "clear":

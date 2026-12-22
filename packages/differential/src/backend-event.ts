@@ -17,10 +17,10 @@ export class BackendEventError extends Error {
 }
 
 const CAUSES: Record<BackendEvent["kind"], readonly string[]> = {
-  ledger: ["shadow_difference", "reference_limit"],
-  taint: ["shadow_difference"],
+  ledger: ["shadow_difference", "reference_limit", "check_difference"],
+  taint: ["shadow_difference", "check_difference"],
   clear: ["owner_decision"],
-  mode: ["consecutive_differences", "owner_decision", "operator_off", "arm_single_difference", "canary_failure"],
+  mode: ["consecutive_differences", "owner_decision", "operator_off", "arm_single_difference", "canary_failure", "check_overdue", "check_difference"],
 };
 const FIELD = { ledger: "admission_hash", taint: "generations", clear: "generations", mode: "backend_mode" } as const;
 const OPTIONAL = ["admission_hash", "generations", "backend_mode"] as const;
@@ -41,13 +41,15 @@ function checkEvent(event: BackendEvent): void {
     if (!gens.every((g, i) => i === 0 || (gens[i - 1] as number) < g)) fail("generations must be sorted and unique");
     if (gens.some((g) => g >= event.generation)) fail(`a ${event.kind} names earlier generations only`);
   }
-  if (event.kind === "mode" && (event.cause === "consecutive_differences" || event.cause === "operator_off" || event.cause === "arm_single_difference" || event.cause === "canary_failure") && event.backend_mode !== "showdown") fail("that cause switches to showdown");
+  if (event.journal !== undefined && event.cause !== "owner_decision") fail("only an owner_decision names a journal");
+  if (event.kind === "mode" && event.cause !== "owner_decision" && event.backend_mode !== "showdown") fail("that cause switches to showdown");
 }
 
 /** Read parsed events (and, when given, the lines they came from): the schema, the chain and the order rules. */
 export function readBackendEvents(events: readonly unknown[], lines?: readonly string[]): BackendEvent[] {
   const out: BackendEvent[] = [];
   const tainted = new Set<number>();
+  const checks = new Set<string>();
   let prev = GENESIS;
   events.forEach((value, i) => {
     if (!validate(value)) return fail(`invalid BackendEvent: ${JSON.stringify(validate.errors)}`);
@@ -61,6 +63,11 @@ export function readBackendEvents(events: readonly unknown[], lines?: readonly s
       if (event.generation < last.generation || (event.generation === last.generation && event.attempt < last.attempt)) fail("generation and attempt must not go back");
     }
     checkEvent(event);
+    if (event.kind === "mode" && event.backend_mode === "native") {
+      if (checks.has("check_difference")) fail("a run whose model check found a difference does not go back to native");
+      if (checks.has("check_overdue") && event.journal === undefined) fail("the way back to native after an overdue check names the journal of the owner's decision");
+    }
+    checks.add(event.cause);
     if (event.kind === "taint") for (const g of event.generations as number[]) tainted.add(g);
     if (event.kind === "clear") {
       const gens = event.generations as number[];

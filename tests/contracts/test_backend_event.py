@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -73,6 +74,22 @@ def test_the_log_bytes_are_the_ts_ones() -> None:
 def test_uncleared_taints() -> None:
     assert uncleared_taints(sample_log()) == frozenset({2})
     assert uncleared_taints(sample_log()[:2]) == frozenset({1, 2})
+
+
+CHECK_LOGS = json.loads(
+    (
+        Path(__file__).resolve().parents[2] / "fixtures/native-loop/backend-check-log-cases.json"
+    ).read_text()
+)["cases"]
+
+
+@pytest.mark.parametrize("case", CHECK_LOGS, ids=lambda case: case["case"])
+def test_the_model_check_keeps_to_its_causes_and_ways_back(case: dict[str, Any]) -> None:
+    log = chain(*case["events"])
+    if case["refused"] == "":
+        assert read_backend_events(log) == log
+    else:
+        refuse(log, re.escape(case["refused"]))
 
 
 def with_change(index: int, **change: Any) -> list[dict[str, Any]]:
@@ -198,6 +215,9 @@ READER_INVALID = {
     "arm-single-difference-on-ledger": "does not take that cause",
     "canary-failure-native": "switches to showdown",
     "canary-failure-on-ledger": "does not take that cause",
+    "check-overdue-native": "switches to showdown",
+    "check-overdue-on-ledger": "does not take that cause",
+    "journal-without-owner-decision": "only an owner_decision names a journal",
     "ledger-without-hash": "carries admission_hash",
     "mode-native-on-showdown-cause": "switches to showdown",
     "taint-of-later-generation": "earlier generations only",

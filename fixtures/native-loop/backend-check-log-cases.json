@@ -1,0 +1,298 @@
+{
+ "description": "Backend event logs around the check with the run's own model: overdue, with a difference, and the ways back. seq, prev, at, attempt and schema_version are filled in by the tests; the TypeScript and the Python reader accept the cases without a refusal and refuse the others with its words.",
+ "cases": [
+  {
+   "case": "an overdue check moves play to Showdown",
+   "refused": "",
+   "events": [
+    {
+     "generation": 51,
+     "kind": "mode",
+     "cause": "check_overdue",
+     "backend_mode": "showdown"
+    }
+   ]
+  },
+  {
+   "case": "after an overdue check the owner goes back to native, naming the journal",
+   "refused": "",
+   "events": [
+    {
+     "generation": 51,
+     "kind": "mode",
+     "cause": "check_overdue",
+     "backend_mode": "showdown"
+    },
+    {
+     "generation": 55,
+     "kind": "mode",
+     "cause": "owner_decision",
+     "backend_mode": "native",
+     "journal": 25152
+    }
+   ]
+  },
+  {
+   "case": "a difference revokes, taints and moves play to Showdown",
+   "refused": "",
+   "events": [
+    {
+     "generation": 33,
+     "kind": "ledger",
+     "cause": "check_difference",
+     "admission_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+     "generation": 33,
+     "kind": "taint",
+     "cause": "check_difference",
+     "generations": [
+      30,
+      31
+     ]
+    },
+    {
+     "generation": 33,
+     "kind": "mode",
+     "cause": "check_difference",
+     "backend_mode": "showdown"
+    }
+   ]
+  },
+  {
+   "case": "a difference after an overdue check is still written",
+   "refused": "",
+   "events": [
+    {
+     "generation": 51,
+     "kind": "mode",
+     "cause": "check_overdue",
+     "backend_mode": "showdown"
+    },
+    {
+     "generation": 52,
+     "kind": "ledger",
+     "cause": "check_difference",
+     "admission_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+     "generation": 52,
+     "kind": "mode",
+     "cause": "check_difference",
+     "backend_mode": "showdown"
+    }
+   ]
+  },
+  {
+   "case": "the owner clears what a difference tainted",
+   "refused": "",
+   "events": [
+    {
+     "generation": 33,
+     "kind": "ledger",
+     "cause": "check_difference",
+     "admission_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+     "generation": 33,
+     "kind": "taint",
+     "cause": "check_difference",
+     "generations": [
+      30
+     ]
+    },
+    {
+     "generation": 33,
+     "kind": "mode",
+     "cause": "check_difference",
+     "backend_mode": "showdown"
+    },
+    {
+     "generation": 40,
+     "kind": "clear",
+     "cause": "owner_decision",
+     "generations": [
+      30
+     ],
+     "journal": 25200
+    }
+   ]
+  },
+  {
+   "case": "the owner may confirm Showdown after a difference",
+   "refused": "",
+   "events": [
+    {
+     "generation": 33,
+     "kind": "mode",
+     "cause": "check_difference",
+     "backend_mode": "showdown"
+    },
+    {
+     "generation": 34,
+     "kind": "mode",
+     "cause": "owner_decision",
+     "backend_mode": "showdown",
+     "journal": 25201
+    }
+   ]
+  },
+  {
+   "case": "a return to native without a journal, as before these checks",
+   "refused": "",
+   "events": [
+    {
+     "generation": 4,
+     "kind": "mode",
+     "cause": "consecutive_differences",
+     "backend_mode": "showdown"
+    },
+    {
+     "generation": 6,
+     "kind": "mode",
+     "cause": "owner_decision",
+     "backend_mode": "native"
+    }
+   ]
+  },
+  {
+   "case": "an overdue check cannot switch to native",
+   "refused": "that cause switches to showdown",
+   "events": [
+    {
+     "generation": 51,
+     "kind": "mode",
+     "cause": "check_overdue",
+     "backend_mode": "native"
+    }
+   ]
+  },
+  {
+   "case": "a difference cannot switch to native",
+   "refused": "that cause switches to showdown",
+   "events": [
+    {
+     "generation": 33,
+     "kind": "mode",
+     "cause": "check_difference",
+     "backend_mode": "native"
+    }
+   ]
+  },
+  {
+   "case": "an overdue check revokes nothing",
+   "refused": "a ledger event does not take that cause",
+   "events": [
+    {
+     "generation": 51,
+     "kind": "ledger",
+     "cause": "check_overdue",
+     "admission_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+   ]
+  },
+  {
+   "case": "an overdue check taints nothing",
+   "refused": "a taint event does not take that cause",
+   "events": [
+    {
+     "generation": 51,
+     "kind": "taint",
+     "cause": "check_overdue",
+     "generations": [
+      30
+     ]
+    }
+   ]
+  },
+  {
+   "case": "a difference clears nothing",
+   "refused": "a clear event does not take that cause",
+   "events": [
+    {
+     "generation": 51,
+     "kind": "clear",
+     "cause": "check_difference",
+     "generations": [
+      30
+     ]
+    }
+   ]
+  },
+  {
+   "case": "no way back to native after an overdue check without the journal",
+   "refused": "names the journal of the owner's decision",
+   "events": [
+    {
+     "generation": 51,
+     "kind": "mode",
+     "cause": "check_overdue",
+     "backend_mode": "showdown"
+    },
+    {
+     "generation": 55,
+     "kind": "mode",
+     "cause": "owner_decision",
+     "backend_mode": "native"
+    }
+   ]
+  },
+  {
+   "case": "no way back to native after a difference",
+   "refused": "does not go back to native",
+   "events": [
+    {
+     "generation": 33,
+     "kind": "mode",
+     "cause": "check_difference",
+     "backend_mode": "showdown"
+    },
+    {
+     "generation": 40,
+     "kind": "mode",
+     "cause": "owner_decision",
+     "backend_mode": "native",
+     "journal": 25152
+    }
+   ]
+  },
+  {
+   "case": "a difference outlasts a later overdue check",
+   "refused": "does not go back to native",
+   "events": [
+    {
+     "generation": 33,
+     "kind": "mode",
+     "cause": "check_difference",
+     "backend_mode": "showdown"
+    },
+    {
+     "generation": 51,
+     "kind": "mode",
+     "cause": "check_overdue",
+     "backend_mode": "showdown"
+    },
+    {
+     "generation": 55,
+     "kind": "mode",
+     "cause": "owner_decision",
+     "backend_mode": "native",
+     "journal": 25152
+    }
+   ]
+  },
+  {
+   "case": "only an owner's decision names a journal",
+   "refused": "only an owner_decision names a journal",
+   "events": [
+    {
+     "generation": 51,
+     "kind": "mode",
+     "cause": "check_overdue",
+     "backend_mode": "showdown",
+     "journal": 1
+    }
+   ]
+  }
+ ]
+}

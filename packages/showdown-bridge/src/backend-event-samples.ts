@@ -26,6 +26,15 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
       "backend-event/mode-showdown": mode(),
       "backend-event/mode-arm-single-difference": change(mode, (e) => (e.cause = "arm_single_difference")),
       "backend-event/mode-canary-failure": change(mode, (e) => (e.cause = "canary_failure")),
+      "backend-event/mode-check-overdue": change(mode, (e) => (e.cause = "check_overdue")),
+      "backend-event/mode-check-difference": change(mode, (e) => (e.cause = "check_difference")),
+      "backend-event/ledger-check-difference": change(ledger, (e) => (e.cause = "check_difference")),
+      "backend-event/taint-check-difference": change(taint, (e) => (e.cause = "check_difference")),
+      "backend-event/mode-owner-native-journal": change(mode, (e) => {
+        e.cause = "owner_decision";
+        e.backend_mode = "native";
+        e.journal = 25152;
+      }),
       "backend-event/mode-owner-native": change(mode, (e) => {
         e.cause = "owner_decision";
         e.backend_mode = "native";
@@ -39,6 +48,7 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
       "backend-event/fractional-seq": change(ledger, (e) => (e.seq = 0.5)),
       "backend-event/short-prev": change(ledger, (e) => (e.prev = "0".repeat(63))),
       "backend-event/empty-generations": change(taint, (e) => (e.generations = [])),
+      "backend-event/journal-zero": change(clear, (e) => (e.journal = 0)),
       "backend-event/unknown-mode": change(mode, (e) => (e.backend_mode = "gpu")),
     },
     readerInvalid: {
@@ -55,6 +65,12 @@ export function backendEventSamples(): { valid: Cases; invalid: Cases; readerInv
         e.cause = "canary_failure";
         e.backend_mode = "native";
       }),
+      "backend-event/check-overdue-native": change(mode, (e) => {
+        e.cause = "check_overdue";
+        e.backend_mode = "native";
+      }),
+      "backend-event/check-overdue-on-ledger": change(ledger, (e) => (e.cause = "check_overdue")),
+      "backend-event/journal-without-owner-decision": change(mode, (e) => (e.journal = 25152)),
       "backend-event/canary-failure-on-ledger": change(ledger, (e) => (e.cause = "canary_failure")),
       "backend-event/arm-single-difference-on-ledger": change(ledger, (e) => (e.cause = "arm_single_difference")),
       "backend-event/mode-native-on-showdown-cause": change(mode, (e) => (e.backend_mode = "native")),
