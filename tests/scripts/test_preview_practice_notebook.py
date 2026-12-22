@@ -1,13 +1,16 @@
 """The Team Preview practice notebook: its pin, its order, its calls and its pages."""
 
-# ruff: noqa: PT018
+# ruff: noqa: E501, PT018
 from __future__ import annotations
 
 import ast
 import json
 import re
 import subprocess
+import sys
+import time
 from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
@@ -70,8 +73,8 @@ def test_everything_is_checked_before_the_install_and_the_weights_go_last() -> N
         "pp.fetch_code(",
         "pp.install(",
         "pp.place_driver(",
-        "pp.play(stage, minutes",
-        "pa.analyse(",
+        "pp.play_session(stage, minutes",
+        "result = pa.analyse(",
         "=== RESULT JSON BEGIN ===",
         "output.eval_js(ASK",
         "pp.forget(folder / pp.PACK_NAME)",
@@ -80,6 +83,83 @@ def test_everything_is_checked_before_the_install_and_the_weights_go_last() -> N
     positions = [text.index(call) for call in order]
     assert positions == sorted(positions)
     assert text.count("pp.forget(folder / pp.PACK_NAME)") == 1
+
+
+class _Colab:
+    """Stands in for Colab: a mounted folder, no answer to the question, and a note of when the runtime was ended."""
+
+    def __init__(self, mounted: Path) -> None:
+        self.ended = 0
+        self.downloads: list[str] = []
+        self.modules = {
+            name: ModuleType(f"google.colab.{name}")
+            for name in ("drive", "files", "output", "runtime")
+        }
+        self.modules["drive"].__dict__.update(
+            mount=lambda _path: mounted, flush_and_unmount=self._unmount
+        )
+        self.modules["files"].__dict__["download"] = self.downloads.append
+        self.modules["output"].__dict__["eval_js"] = lambda _js, timeout_sec: False
+        self.modules["runtime"].__dict__["unassign"] = self._end
+
+    def _unmount(self) -> None:
+        raise OSError("Drive is gone")
+
+    def _end(self) -> None:
+        self.ended += 1
+
+
+@pytest.mark.parametrize("broken", ["install", "play", "result", None])
+def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
+    broken: str | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    colab = _Colab(tmp_path)
+    package = ModuleType("google.colab")
+    package.__dict__.update(colab.modules)
+    monkeypatch.setitem(sys.modules, "google", ModuleType("google"))
+    monkeypatch.setitem(sys.modules, "google.colab", package)
+    for name, module in colab.modules.items():
+        monkeypatch.setitem(sys.modules, f"google.colab.{name}", module)
+
+    def fail(*_args: Any, **_kw: Any) -> Any:
+        raise RuntimeError(f"broken {broken}")
+
+    monkeypatch.setattr(pp, "fetch_code", lambda *_a: tmp_path)
+    monkeypatch.setattr(pp, "install", fail if broken == "install" else lambda _code: tmp_path)
+    monkeypatch.setattr(pp, "place_driver", lambda *_a: None)
+    monkeypatch.setattr(pp, "play", fail if broken == "play" else lambda *_a: False)
+    monkeypatch.setattr(pa, "missing", fail if broken == "result" else lambda *_a: ["a game"])
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    (tmp_path / "files").mkdir()
+    lines = tmp_path / "lines.jsonl"
+    lines.write_text('{"id":"a"}\n')
+    names: dict[str, Any] = {"pp": pp, "pa": pa, "time": time, "to_play": True, "lines": lines}
+    names |= {"root": ROOT, "HERE": tmp_path, "STARTED": time.monotonic(), "minutes": 60.0}
+    names |= {
+        "design": pp.read_json(ROOT / pp.DESIGN),
+        "files": tmp_path / "files",
+        "drive": colab.modules["drive"],
+    }
+    names |= {"machine": {"vcpus": 2, "ram_gib": 12, "cpu": "x"}, "session": "s" * 20}
+    names |= {"results": pp.Results(tmp_path / "drive"), "folder": tmp_path / "drive"}
+    exec(_code()[0], names)
+    for source in _code()[2:]:
+        exec(source, names)
+    said = capsys.readouterr().out
+    assert colab.ended == 1
+    assert not (tmp_path / "files").exists()  # the weights on this machine
+    if broken is None:
+        assert "What went wrong" not in said and colab.downloads == []
+        assert "Not every game is played yet" in said
+    else:
+        assert f"broken {broken}" in said and "What went wrong" in said
+        assert colab.downloads == [str(lines)]
+    if broken != "install":
+        assert (tmp_path / "drive/lines.jsonl").read_text() == lines.read_text()
+        assert pp.Results(tmp_path / "drive").sessions()  # the hours are counted too
 
 
 def _uses(source: str) -> set[tuple[str, str]]:
@@ -112,6 +192,8 @@ def test_the_pages_are_usage_only_and_say_what_the_code_enforces() -> None:
         assert not re.search(r"ADR-?\d|#\d{3,}|redmine|private-data/|ticket", text, re.IGNORECASE)
         assert "Synthetic data only" in text
     page = DOC.read_text()
+    assert pp.PACK_COMMAND in page and pp.PACK_COMMAND in NOTEBOOK.read_text()
+    assert f"{pp.MOST_FAILED_COPIES} copies in a row" in page
     for fact in (
         pp.DRIVE_FOLDER,
         pp.PACK_NAME,
@@ -122,7 +204,15 @@ def test_the_pages_are_usage_only_and_say_what_the_code_enforces() -> None:
     ):
         assert fact in page, fact
     plan = PLAN.read_text()
-    for fact in ("41,600 games", "+2 points", "under 1%", "above 5%", "above 0.5%", "60 seconds"):
+    for fact in (
+        "41,600 games",
+        "+2 points",
+        "under 1%",
+        "above 5%",
+        "above 0.5%",
+        "60 seconds",
+        "whole scoring\n  round",
+    ):
         assert fact in plan, fact
 
 

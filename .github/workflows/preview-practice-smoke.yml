@@ -33,23 +33,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # As root, like a rented runtime: the install uses apt-get and the system Python.
+      # As root and from a virtual environment, as the page says for a rented machine: the install uses apt-get.
       - name: the notebook from its first cell to its last, in smoke mode
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/runtime"
           cd "$RUNNER_TEMP/runtime"
           df -h . && nproc && free -g
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
+          sudo apt-get update -qq && sudo apt-get install -y -qq python3-venv
+          sudo /usr/bin/python3 -m venv env
+          sudo env/bin/python "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
             "$GITHUB_WORKSPACE/notebooks/preview-practice.ipynb" SMOKE_ONLY=true 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
-          jq -e '.smoke_only and .games == 52 and .hidden_set_check == {"same": 2} and .fallbacks == 0' first.json
+          jq -e '.smoke_only and .games == 52 and .hidden_set_check == {"same": 2} and .fallbacks == 0 and .incidents == {}' first.json
       - name: a rerun plays nothing again and gives the same result
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/runtime"
           before="$(sudo sha256sum preview-practice-smoke/lines.jsonl)"
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 timeout 600 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
+          sudo timeout 600 env/bin/python "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
             "$GITHUB_WORKSPACE/notebooks/preview-practice.ipynb" SMOKE_ONLY=true 2>&1 | tee second.log
           test "$before" = "$(sudo sha256sum preview-practice-smoke/lines.jsonl)"
           diff <(jq -S . first.json) <(grep -A1 -F '=== RESULT JSON BEGIN ===' second.log | tail -1 | jq -S .)
