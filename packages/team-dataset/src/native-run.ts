@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, jcs, type Json, type SheetBuild, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
@@ -22,6 +22,7 @@ import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./nati
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
 import { sheetRouteData } from "./native-sheet-route.ts";
+import { sharedSheetPool, SheetPool } from "./sheet-pool.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
 import { type NativeBackend, nativeHost } from "./native-host.ts";
 import { DAMAGE_AWARE_POLICY_ID } from "./native-wave-request.ts";
@@ -268,6 +269,12 @@ export const waveSampling = (config: TrainingRunConfig): WaveSampling => {
   return { mode: "sample", temperature_ppm: play?.temperature_ppm ?? 1_000_000, truncation_min_ppm: play?.truncation?.min_ppm ?? 0 };
 };
 
+/** Builds the writers' sheet blocks in worker threads, which load while the generation plays. */
+async function sheetBuild(config: TrainingRunConfig, workers: number, generation: number): Promise<SheetBuild> {
+  const pool = await sharedSheetPool(jcs([workers, config as unknown as Json]), () => new SheetPool(workers, { config }));
+  return (task) => pool.build(generation, task);
+}
+
 /** The server commands of the run's formats (the closed one, and the open one of a run with `sheet_regimes`), read once. */
 const commandsOf = (config: TrainingRunConfig, command: (format: string) => ReturnType<typeof nativeServerCommand>): Map<string, ReturnType<typeof nativeServerCommand>> =>
   new Map([config.format_id, ...(config.sheet_regimes === undefined ? [] : [config.sheet_regimes.open_format])].map((format) => [format, command(format)]));
@@ -294,7 +301,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   // The wave path is always audited (ADR-032 section 5.4): the setting and the digest port are settled before any host starts, so a run with no audit plays nothing.
   // The driver's schedule (`audit` of the standing) names this generation's setting; without one it is the environment's.
   const setting = budget === undefined ? undefined : auditModeOf(state.audit === undefined ? process.env : { ARENEON_NATIVE_AUDIT: state.audit });
-  const auditPort = budget === undefined ? undefined : (audit_port ?? defaultAuditPort)();
+  // Each writer waits for its own digests, so each has a process.
+  const auditPort = budget === undefined ? undefined : (audit_port?.() ?? defaultAuditPort(writers));
   let waveHost: WaveHost | undefined;
   let host: NativeBackend | undefined;
   try {
@@ -350,6 +358,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       forms,
       classes,
       writers,
+      // As many threads build sheet blocks as writers wait for them; a session keeps them for its later generations.
+      ...(context.sheet === undefined ? {} : { sheet_build: await sheetBuild(config, writers, generation) }),
       now: nowSeconds,
       last_committed: state.last_committed,
       // The audited seats are the run's own policy seats: the decisions it trains on.

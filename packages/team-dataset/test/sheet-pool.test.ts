@@ -1,0 +1,108 @@
+// The worker threads that build opponent sheet blocks (`sheet-pool.ts`) and the service each of them runs: the blocks and their order against the same call on this
+// thread is `native-sheet-generation.test.ts`; here is what happens when something goes wrong, and that no thread outlives its process or holds it.
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ACTIVE_FORMAT, activeFormatSample, readTrainingRunConfig, resolveFormat, type SheetTask, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { afterEach, describe, expect, it } from "vitest";
+import { readerSha256 } from "../../public-state/src/index.ts";
+import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
+import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
+import { createBeliefFeatures } from "../src/belief-features.ts";
+import { sharedSheetPool, SheetPool } from "../src/sheet-pool.ts";
+import { createSheetService } from "../src/sheet-service.ts";
+import { engine } from "./support.ts";
+
+const { features_hash } = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, ACTIVE_FORMAT).manifest });
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: object } });
+const configOf = (options: object): TrainingRunConfig => readTrainingRunConfig({ ...tiny, model: { ...tiny.model, encoder: { ...tiny.model.encoder, options } } });
+const config = configOf({ opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: features_hash } });
+
+/** The first requests of a committed battle, as an Episode of its first seat holds them. */
+const battle = JSON.parse(readFileSync(new URL(`../../../fixtures/showdown/${ACTIVE_FORMAT}/random/b00.json`, import.meta.url), "utf8")) as { teams: { p1: SheetTask["team"] }; channels: { p1: { lines: string[] } } };
+const lines = battle.channels.p1.lines;
+const ends = lines.flatMap((line, at) => (line.startsWith("|request|{") && !line.includes('"wait":true') ? [at + 1] : [])).slice(0, 3);
+const task: SheetTask = { player: "p1", lines: lines.slice(0, ends.at(-1)), ends, team: battle.teams.p1, regime: "closed" };
+
+/** A stand-in service whose one method runs `body` with the request. */
+const standIn = (body: string): string => `data:text/javascript,${encodeURIComponent(`export const createSheetService = () => ({ answer: (request) => { ${body} } });`)}`;
+const pools: SheetPool[] = [];
+const poolOf = (size: number, module?: string): SheetPool => {
+  const pool = module === undefined ? new SheetPool(size, { config }) : new SheetPool(size, { config }, module);
+  pools.push(pool);
+  return pool;
+};
+afterEach(async () => void (await Promise.all(pools.splice(0).map((pool) => pool.close()))));
+
+describe("the sheet service", () => {
+  it("builds an Episode's blocks, the same with a fresh setup for the next generation", () => {
+    const service = createSheetService({ config }, engine);
+    const [one, again, next] = [1, 1, 2].map((generation, id) => service.answer({ id, generation, task })) as [ReturnType<typeof service.answer>, ReturnType<typeof service.answer>, ReturnType<typeof service.answer>];
+    if (!("built" in one && "built" in again && "built" in next)) throw new Error("a block was not built");
+    expect(one.built.blocks).toHaveLength(ends.length);
+    expect(one.built.counts.requests).toBe(ends.length);
+    expect(one.built.ms).toBeGreaterThan(0);
+    for (const { built } of [again, next]) expect(built.blocks).toEqual(one.built.blocks);
+  });
+
+  it("names the class of what went wrong and nothing of the channel", () => {
+    const secret = "|tier|a line of the channel";
+    expect(createSheetService({ config }, engine).answer({ id: 7, generation: 1, task: { ...task, lines: [secret], ends: [1] } })).toEqual({ id: 7, defect: "the opponent sheet blocks of an Episode could not be built (SheetInputError)" });
+    expect(createSheetService({ config: configOf({}) }, engine).answer({ id: 8, generation: 1, task })).toEqual({ id: 8, defect: "the opponent sheet blocks of an Episode could not be built (Error)" });
+  });
+});
+
+describe("the sheet pool", () => {
+  it("gives each caller its own Episode's blocks, whatever order the threads finish in", async () => {
+    // The first request is answered last.
+    const pool = poolOf(3, standIn(`const until = performance.now() + (request.task.ends[0] === 0 ? 300 : 0); while (performance.now() < until); return { id: request.id, built: { blocks: [], counts: request.task.ends[0], ms: 1 } };`));
+    const built = await Promise.all(Array.from({ length: 9 }, (_, n) => pool.build(1, { ...task, ends: [n] })));
+    expect(built.map(({ counts }) => counts)).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  });
+
+  it("refuses the one Episode whose blocks cannot be built and goes on", async () => {
+    const pool = poolOf(1);
+    await expect(pool.build(1, { ...task, lines: ["|"], ends: [1] })).rejects.toThrow("could not be built (SheetInputError)");
+    expect((await pool.build(1, task)).blocks).toHaveLength(ends.length);
+    expect(pool.failed).toBe(false);
+  });
+
+  it("fails everybody who waits, and everybody after, when a thread fails or ends", async () => {
+    for (const [body, said] of [["throw new Error('x');", "an opponent sheet worker failed"], ["process.exit(0);", "an opponent sheet worker ended"]] as const) {
+      const pool = poolOf(2, standIn(`if (request.task.ends[0] === 0) { ${body} } for (;;);`));
+      const waiting = [1, 0].map((n) => pool.build(1, { ...task, ends: [n] }));
+      for (const one of await Promise.allSettled(waiting)) expect(String((one as PromiseRejectedResult).reason)).toContain(said);
+      await expect(pool.build(1, task)).rejects.toThrow(said);
+      expect(pool.failed).toBe(true);
+    }
+  });
+
+  it("fails when a thread cannot start", async () => {
+    await expect(poolOf(1, "data:text/javascript,throw new Error('x')").build(1, task)).rejects.toThrow("an opponent sheet worker failed");
+  });
+
+  it("has at least one thread", () => {
+    for (const size of [0, 1.5]) expect(() => new SheetPool(size, { config })).toThrow("a whole number of at least 1");
+  });
+
+  it("keeps a process's threads for the same key and makes new ones for another, or after a failure", async () => {
+    const module = standIn("process.exit(0);");
+    const first = await sharedSheetPool("a", () => poolOf(1, module));
+    expect(await sharedSheetPool("a", () => poolOf(1, module))).toBe(first);
+    await expect(first.build(1, task)).rejects.toThrow();
+    const second = await sharedSheetPool("a", () => poolOf(1, module));
+    expect(second).not.toBe(first);
+    expect(await sharedSheetPool("b", () => poolOf(1, module))).not.toBe(second);
+    expect(second.failed).toBe(true);
+  });
+
+  it("lets its process end while the threads are idle, and waits for a block that is asked for", () => {
+    const script = (last: string): string => `
+      import { SheetPool } from ${JSON.stringify(new URL("../src/sheet-pool.ts", import.meta.url).href)};
+      const pool = new SheetPool(2, {}, ${JSON.stringify(standIn("const until = performance.now() + 200; while (performance.now() < until); return { id: request.id, built: { blocks: [], counts: 5, ms: 1 } };"))});
+      ${last}`;
+    const run = (last: string) => spawnSync(process.execPath, ["--input-type=module", "-e", script(last)], { encoding: "utf8", timeout: 60_000 });
+    expect(run("")).toMatchObject({ status: 0, signal: null });
+    expect(run("console.log((await pool.build(1, {})).counts);")).toMatchObject({ status: 0, signal: null, stdout: "5\n" });
+  });
+});

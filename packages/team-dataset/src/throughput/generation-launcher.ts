@@ -581,7 +581,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
     // A native generation's standing is what a fresh play of that generation is handed: built per generation, by the driver's own code, inside the generation's window.
     const statePath = join(workDir, "play", `native-state-g${generation}.json`);
     return native
-      ? { generation, prepare: () => standingServer().build({ generation, statePath, threads: setting, writers: null }), request: { ...common, native_state: statePath, native_summary: summaryPath, routed_policy_id: routedPolicyIdOf(own.policyId) }, read: (stdout) => readNativeGeneration({ playDir, summaryPath, threads: setting, workers, poolId, poolHash, policyId: own.policyId, auditEnv: auditMode }, stdout) }
+      ? { generation, prepare: () => standingServer().build({ generation, statePath, threads: setting, writers: profile?.writers ?? null }), request: { ...common, native_state: statePath, native_summary: summaryPath, routed_policy_id: routedPolicyIdOf(own.policyId) }, read: (stdout) => readNativeGeneration({ playDir, summaryPath, threads: setting, workers, poolId, poolHash, policyId: own.policyId, auditEnv: auditMode }, stdout) }
       : { generation, request: common, read: (stdout) => readShowdownGeneration({ playDir, policyId: own.policyId }, stdout) };
   });
   const script = resolve(io.repoRoot, values["play-script"] as string);
