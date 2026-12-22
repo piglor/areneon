@@ -1210,9 +1210,10 @@ fn sheet_encoder(games: &[Recorded], ledger: RoutingLedger) -> RowEncoder {
             reference["prior"].as_str().unwrap()
         )))
         .unwrap(),
-        vocabulary: BeliefVocabulary::read(&read_json(&format!(
-            "fixtures/showdown/{format}/team-vocabulary.json"
-        )))
+        vocabulary: BeliefVocabulary::read(
+            &read_json(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read_json(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
         .unwrap(),
         config: BeliefConfig::read(&read_json(&format!(
             "config/opponent-model/{format}/{}",
