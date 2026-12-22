@@ -68,11 +68,12 @@ const report = (error: unknown, deps: RunArchiveDeps): void => {
 /** Push as the run goes on; a store failure waits for the next round, a refusal ends the command. */
 async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps: RunArchiveDeps): Promise<number | null> {
   const say = (line: string): void => deps.err(`run-archive: ${line}`);
-  for (;;) {
+  for (let recheck = true; ; ) {
     // Read before the push: a run that stops meanwhile gets one more round.
     const stopped = existsSync(join(`${run.dir}.watch`, "stop.json"));
     try {
-      const confirmed = await pushCommitted(store, run, { say });
+      const confirmed = await pushCommitted(store, run, { say, recheck });
+      recheck = false;
       if ((confirmed ?? -1) >= until || (stopped && confirmed === newestGeneration(run.dir))) return confirmed;
     } catch (error) {
       if (!(error instanceof ObjectStoreError)) throw error;
@@ -101,7 +102,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       return 0;
     }
     const say = (line: string): void => deps.err(`run-archive: ${line}`);
-    const confirmed = until === null ? await pushCommitted(store, run, { say }) : await follow(store, run, until, deps);
+    const confirmed = until === null ? await pushCommitted(store, run, { say, recheck: true }) : await follow(store, run, until, deps);
     deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
     return 0;
   } catch (error) {

@@ -37,7 +37,8 @@ there. A failed upload is reported and tried again; it never touches the run. Wi
 committed now and ends. It can be stopped and started at any time.
 
 `<run-dir>.push/state.json` says how far the bucket goes (`confirmed_generation`): that generation and every one before
-it were read back from the bucket with the right hashes.
+it were read back from the bucket with the right hashes. If a confirmed index later is gone from the bucket or is
+another one, the push says `confirmed_lost`, removes the file and ends: nothing counts as confirmed any more.
 
 ## What is stored
 

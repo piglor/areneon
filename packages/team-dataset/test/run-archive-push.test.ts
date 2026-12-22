@@ -72,7 +72,12 @@ describe("the archive of one generation", () => {
     await pushCommitted(store, run, small);
     expect((await indexOf(store, 0)).previous_index_hash).toBeUndefined();
     expect((await indexOf(store, 1)).previous_index_hash).toBe(sha256Of((await store.get(indexKey(RUN_KEY, 0))) as Uint8Array));
-    expect(readPushState(run)?.index_hash).toBe(sha256Of((await store.get(indexKey(RUN_KEY, 1))) as Uint8Array));
+    const state = readPushState(run);
+    expect(state?.confirmed_generation).toBe(1);
+    for (const [g, confirmed] of state?.generations.entries() ?? []) {
+      expect(confirmed.index_hash).toBe(sha256Of((await store.get(indexKey(RUN_KEY, g))) as Uint8Array));
+      expect(confirmed.manifest_sha256).toBe(sha256Of(readFileSync(join(run.dir, `generations/g00000${g}/manifest.json`))));
+    }
   });
 });
 
@@ -189,10 +194,33 @@ describe("pushing as the run commits", () => {
     }
   });
 
+  it("takes nothing for confirmed once an index is gone from the bucket or is another one", async () => {
+    const run = await openRun(makeRun(root, 3));
+    const good = newStore();
+    await pushCommitted(good, run, small);
+    const state = readFileSync(pushStateFile(run.dir));
+    for (const [bytes, recheck, code] of [
+      [null, false, "confirmed_lost"],
+      [new Uint8Array([1]), true, "confirmed_lost"],
+      [new Uint8Array([1]), false, "none"], // between two rounds only their presence is looked at
+    ] as const) {
+      writeFileSync(pushStateFile(run.dir), state);
+      const store = newStore();
+      for (const key of good.keys()) store.seed(key, (await good.get(key)) as Uint8Array);
+      const without = Object.assign(Object.create(store) as typeof store, { list: async (prefix: string) => (await store.list(prefix)).filter((key) => key !== indexKey(RUN_KEY, 1)), get: (key: string) => store.get(key) });
+      if (bytes !== null) store.seed(indexKey(RUN_KEY, 1), bytes);
+      expect(await refusal(() => pushCommitted(bytes === null ? without : store, run, { ...small, recheck }))).toBe(code);
+      expect(existsSync(pushStateFile(run.dir))).toBe(code === "none");
+    }
+  });
+
   it("refuses the push state of another run", async () => {
     const run = await openRun(makeRun(root, 1));
     await pushCommitted(newStore(), run, small);
     expect(await refusal(() => readPushState({ ...run, runKey: "another" }))).toBe("index_mismatch");
+    const state = readPushState(run);
+    writeFileSync(pushStateFile(run.dir), JSON.stringify({ ...state, confirmed_generation: 7 }));
+    expect(await refusal(() => readPushState(run))).toBe("index_mismatch");
   });
 });
 

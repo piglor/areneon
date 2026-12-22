@@ -28,6 +28,7 @@ export const RUN_ARCHIVE_REFUSALS = [
   "part_mismatch",
   "index_invalid",
   "index_mismatch",
+  "confirmed_lost",
   "delete_allowed",
 ] as const;
 export type RunArchiveRefusal = (typeof RUN_ARCHIVE_REFUSALS)[number];
@@ -43,6 +44,7 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   part_mismatch: "a stored part is not the bytes its name states",
   index_invalid: "a stored index is not a valid RunArchiveIndex of its generation",
   index_mismatch: "the bucket holds another archive of this generation",
+  confirmed_lost: "the bucket no longer holds an index that was confirmed; nothing counts as confirmed any more",
   delete_allowed: "the credential may delete objects; give the machine one that may only put, get, head and list",
 };
 
