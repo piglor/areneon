@@ -295,8 +295,14 @@ def old_versions(
     config: EncoderConfig,
     rebinds: Sequence[Rebind] | None = None,
     root: Path = REPO,
+    facts_format: str = HISTORY_FACTS_FORMAT,
 ) -> set[str]:
     """The encoder versions of ``config`` on the old cut a verified record rebinds to ``game``.
+
+    ``facts_format`` is the facts format the code applying the record runs (the current
+    one). A record whose new facts format is another one is a historical cut and is refused,
+    so a checkpoint of the old cut is never used silently with other facts. Only tests and
+    the verifier name another value, to check a record against the formats it names.
 
     Empty when no record names the current engine data as its new one, or none verified this exact
     encoder configuration. A record that names the current engine data and does not hold
@@ -306,8 +312,12 @@ def old_versions(
         _approved(record)
         if record.new_showdown_commit != game.showdown_commit:
             raise RebindError("the rebind record's new commit is not the current engine data's")
-        if record.new_history_facts_format != HISTORY_FACTS_FORMAT:
-            raise RebindError("the rebind record's new facts format is not the current one")
+        if record.new_history_facts_format != facts_format:
+            raise RebindError(
+                f"the rebind record is a historical cut: its new facts format is "
+                f"{record.new_history_facts_format}, the current one is {facts_format}, "
+                "so a checkpoint of that cut cannot be used with the current facts"
+            )
         if config_text(config) not in record.configs:
             continue  # verified for other configurations only: nothing is relaxed for this one
         side_tables = _history_files(record, root)

@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-HISTORY_FACTS_FORMAT = "history-facts/3"
+HISTORY_FACTS_FORMAT = "history-facts/4"
 UNSETTLED = "unsettled"
 
 _TAG = re.compile(r"^\[([A-Za-z_]+)\]\s?(.*)$")
@@ -113,6 +113,8 @@ class _Occupant:
     # same action leaves.
     hit_action: _Action | None = None
     hit_base: int = 0
+    # The hits the action's move made on this Pokemon so far (a Substitute's hits included).
+    hit_count: int = 0
     hurt: bool = False
     attackers: set[str] = field(default_factory=set)
     attackers_unsettled: bool = False
@@ -473,6 +475,9 @@ class HistoryTracker:
     def _end_line(self, line: _Line) -> None:
         self._volatile_end(_arg(line, 0), _arg(line, 1))
         self._slot_lands(_arg(line, 0), _arg(line, 1))
+        name = _arg(line, 1) or ""
+        if _effect_id(name) in self._shed_tail and not name.startswith("move: "):
+            self._substitute_hit(_arg(line, 0), line)
 
     def _effect(self, line: _Line) -> None:
         action = self._action
@@ -701,18 +706,33 @@ class HistoryTracker:
         if not direct:
             target[2].hurt = True
         if origin is None and action is not None and not own:
-            self._hit(action, target)
+            self._hit(action, target, True)
             action.hit = True
 
-    def _hit(self, action: _Action, target: tuple[str, str, _Occupant]) -> None:
-        if target[2].hit_action is not action:
-            target[2].hit_action = action
-            target[2].hit_base = target[2].times_attacked
-        target[2].times_attacked += 1
+    def _hit(self, action: _Action, target: tuple[str, str, _Occupant], damaged: bool) -> None:
+        """A hit of the move: all hits count, while the latest one dealt number damage."""
+        occupant = target[2]
+        if occupant.hit_action is not action:
+            occupant.hit_action = action
+            occupant.hit_base = occupant.times_attacked
+            occupant.hit_count = 0
+        occupant.hit_count += 1
+        occupant.times_attacked = occupant.hit_base + (occupant.hit_count if damaged else 0)
+        if not damaged:
+            return
         if action.letter == "?":
-            target[2].attackers_unsettled = True
+            occupant.attackers_unsettled = True
         else:
-            target[2].attackers.add(self._seen(action.side, action.letter))
+            occupant.attackers.add(self._seen(action.side, action.letter))
+
+    def _substitute_hit(self, text: str | None, line: _Line) -> None:
+        """A hit a Substitute took: a hit of the action and an effect on a target."""
+        action = self._action
+        target = self._at(text)
+        if action is None or target is None or target[2] is action.occupant or "from" in line.tags:
+            return
+        self._hit(action, target, False)
+        action.hit = True
 
     def _stat(self, text: str | None, raise_: bool) -> None:
         found = self._at(text)
@@ -805,6 +825,8 @@ class HistoryTracker:
         )
 
     def _activate(self, line: _Line) -> None:
+        if "damage" in line.tags:
+            self._substitute_hit(line.args[0] if line.args else None, line)
         effect = line.args[1] if len(line.args) > 1 else ""
         if not effect.startswith("move: ") or _effect_id(effect) not in self._breakers:
             return
