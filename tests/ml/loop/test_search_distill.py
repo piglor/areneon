@@ -6,6 +6,7 @@ resumes after a kill to the same hashes."""
 from __future__ import annotations
 
 import random
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,7 @@ from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
 from areneon_ml.loop.driver import LoopError, export_provenance, sources_registry
 from areneon_ml.loop.play import PlayRequest
+from areneon_ml.loop.prune import Pruner, aggregated_generations
 from areneon_ml.loop.warm_start import import_clone
 
 from tests.ml.learner.support import edited_config, episode_lines, stream_of
@@ -219,6 +221,38 @@ def test_a_killed_run_resumes_to_identical_hashes(
         assert (layout.generation_dir(run_dir, g) / f"learner-{g}.json").read_bytes() == (
             layout.generation_dir(finished, g) / f"learner-{g}.json"
         ).read_bytes()
+
+
+def test_a_pruned_run_goes_on_as_long_as_the_pruner_knows_the_label_window(
+    tmp_path: Path, clone_dir: Path
+) -> None:
+    config = distilling_config(clone_ids(clone_dir), aggregate=3)
+    run_dir, file = tmp_path / "run", tmp_path / "config.json"
+    import_clone(clone_dir, run_dir)
+    distill_loop(run_dir, config).run(3)
+    layout.write_json(file, config.raw)
+    named = [
+        {"index_hash": "a", "manifest_sha256": layout.sha256_file(path / layout.MANIFEST)}
+        for path in (layout.generation_dir(run_dir, g) for g in range(4))
+    ]
+    state = {
+        "format": "run-push/1",
+        "run_key": layout.read_json(run_dir / layout.CONFIG)["seeds"]["run_key"],
+        "confirmed_generation": 3,
+        "generations": named,
+    }
+    layout.write_json(tmp_path / "run.push" / "state.json", state)
+    unaware = tmp_path / "unaware" / "run"
+    shutil.copytree(run_dir, unaware)
+    shutil.copytree(tmp_path / "run.push", unaware.with_name("run.push"))
+
+    assert Pruner(run_dir, 1, aggregated_generations(file)).step(3, 4) > 0
+    distill_loop(run_dir, config).run(4)  # reads the labels of generations 2 and 3
+    assert not (layout.generation_dir(run_dir, 1) / "stream.jsonl").exists()
+    # The control: a pruner that is not told of the window breaks the same run.
+    Pruner(unaware, 1).step(3, 4)
+    with pytest.raises(layout.RunDirError, match="differ from its manifest"):
+        distill_loop(unaware, config).run(4)
 
 
 def test_a_label_stream_of_another_identity_stops_the_generation(
