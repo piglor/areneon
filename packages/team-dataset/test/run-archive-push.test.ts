@@ -1,4 +1,5 @@
-import { existsSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import { MAX_OBJECT_BYTES, type ObjectStore, ObjectStoreError } from "@areneon/object-store";
@@ -6,8 +7,8 @@ import { readRunArchiveIndex, type RunArchiveIndex } from "@areneon/showdown-bri
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { deleteProbeKey, indexKey, newestGeneration, openRun, partKey, resultsPrefix, RUN_ARCHIVE_REFUSALS, RunArchiveError, type RunArchiveRefusal, runArchiveLayout, SEGMENT_BYTES, sha256Of } from "../src/run-archive.ts";
 import { packGeneration } from "../src/run-archive-pack.ts";
-import { checkRecord, growingFiles, keepRecords, keptRecords, MAX_RECORD_BYTES } from "../src/run-archive-records.ts";
-import { pushCommitted, pushGeneration, pushStateFile, readPushState, storedIndex } from "../src/run-archive-push.ts";
+import { growingFiles, keepRecords, keptRecords, MAX_RECORD_BYTES } from "../src/run-archive-records.ts";
+import { lockPush, pushCommitted, pushGeneration, pushStateFile, readPushState, storedIndex } from "../src/run-archive-push.ts";
 import { commit, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, tinyConfig } from "./run-archive-support.ts";
 
 const SEGMENT = 1000;
@@ -35,6 +36,15 @@ async function unpacked(store: ObjectStore, generation: number): Promise<Map<str
   let at = 0;
   return new Map(index.files.map((file) => [file.path, bytes.subarray(at, (at += file.size))]));
 }
+
+const code = (action: () => unknown): string => {
+  try {
+    action();
+  } catch (error) {
+    return (error as RunArchiveError).code;
+  }
+  return "none";
+};
 
 describe("the archive of one generation", () => {
   it("holds every file of the generation, its checkpoints and its run files, byte for byte, in bounded parts", async () => {
@@ -345,27 +355,30 @@ describe("what is never archived", () => {
     }
   });
 
-  it("a record that is too large or names a home directory or this machine's user", async () => {
-    const says = (text: string, user = "ada"): string => {
-      try {
-        checkRecord(Buffer.from(text), user);
-      } catch (error) {
-        return (error as RunArchiveError).code;
-      }
-      return "none";
-    };
-    for (const text of ['{"p":"/home/ada/x"}', '{"p":"/mnt/c/Users/Ada/x"}', '{"p":"C:\\\\Users\\\\someone"}', '{"by":"ada"}', '{"p":"~/ADA-run"}']) expect(says(text), text).toBe("record_personal");
-    for (const text of ['{"p":"~/areneon/x"}', '{"ability":"adaptability"}', '{"home":"/homestead"}']) expect(says(text), text).toBe("none");
-    expect(says('{"by":"root"}', "root")).toBe("none");
-    expect(says("x".repeat(MAX_RECORD_BYTES + 1))).toBe("record_too_large");
+  it("a record that is too large", async () => {
     const dir = makeRun(root, 1);
-    const store = newStore();
     for (const path of ["native/profile.json", "native/g000000.json"]) {
-      put(dir, path, '{"p":"/home/ada/x"}');
-      expect(await refusal(async () => pushCommitted(store, await openRun(dir), small)), path).toBe("record_personal");
+      put(dir, path, Buffer.alloc(MAX_RECORD_BYTES + 1, "x"));
+      expect(await refusal(async () => pushCommitted(newStore(), await openRun(dir), small)), path).toBe("record_too_large");
       rmSync(join(dir, path));
     }
-    expect(store.keys().some((key) => key.includes("/generations/"))).toBe(false);
+  });
+
+  it("any file that names a home directory, before anything of the generation is stored", async () => {
+    // As Python's json.dumps and a careful writer would hide it.
+    const text = '{"p":"\\u002fhome\\u002fada\\/x"}\n';
+    for (const path of ["backend-events.jsonl", "metrics/g000000.json", "native/g000000.json", "native/profile.json", "warm-start/records/battle.json", "generations/g000000/manifest.json", "generations/g000000/episodes/a.json", "generations/g000000/stream.jsonl", "generations/g000000/empty.txt"]) {
+      removeDir(join(root, "run.push"));
+      removeDir(join(root, "run"));
+      const dir = makeRun(root, 1);
+      if (path.endsWith("manifest.json")) {
+        const manifest = JSON.parse(readFileSync(join(dir, path), "utf8")) as object;
+        put(dir, path, JSON.stringify({ ...manifest, by: "/home/ada" }).replace("/home", "\\u002fhome"));
+      } else put(dir, path, text);
+      const store = newStore();
+      expect(await refusal(async () => pushCommitted(store, await openRun(dir), small)), path).toBe("record_personal");
+      expect(store.keys(), path).toEqual([]);
+    }
   });
 
   it("a generation of another config, or a checkpoint that is not what its name says", async () => {
@@ -391,5 +404,43 @@ describe("the keys", () => {
 
   it("has one fixed message for every refusal", () => {
     expect(new Set(RUN_ARCHIVE_REFUSALS.map((code) => new RunArchiveError(code).message)).size).toBe(RUN_ARCHIVE_REFUSALS.length);
+  });
+});
+
+describe("two pushes of one run", () => {
+  it("the second is refused while the first holds the lock, and goes on after it", () => {
+    const dir = makeRun(root, 1);
+    const unlock = lockPush(dir);
+    expect(code(() => lockPush(dir))).toBe("push_running");
+    unlock();
+    lockPush(dir)();
+  });
+
+  it("the lock goes with a process that is killed", () => {
+    const dir = makeRun(root, 1);
+    const source = new URL("../src/run-archive-push.ts", import.meta.url).href;
+    const killed = spawnSync(process.execPath, ["--input-type=module", "-e", `const { lockPush } = await import(${JSON.stringify(source)}); lockPush(${JSON.stringify(dir)}); process.stdout.write("held"); process.kill(process.pid, "SIGKILL");`], { encoding: "utf8" });
+    expect([killed.stdout, killed.signal]).toEqual(["held", "SIGKILL"]);
+    lockPush(dir)();
+  });
+
+  it("no push without a lock", () => {
+    expect(code(() => lockPush(makeRun(root, 1), "no-such-command"))).toBe("lock_unavailable");
+  });
+
+  it("a kill between the new copy of the records and the end of the old one loses neither", async () => {
+    const dir = makeRun(root, 1);
+    writeFileSync(join(dir, "backend-events.jsonl"), event(0));
+    await keepRecords(dir);
+    const records = `${dir}.push/records`;
+    expect(readdirSync(records)).toEqual(["g000000-000000"]);
+    put(records, "g000000-000001/backend-events.jsonl", event(0) + event(1)); // as the kill leaves it
+    put(records, ".partial-x/backend-events.jsonl", "");
+    expect(keptRecords(dir, 0)?.get("backend-events.jsonl")?.toString()).toBe(event(0) + event(1));
+    writeFileSync(join(dir, "backend-events.jsonl"), event(0) + event(1) + event(1));
+    await keepRecords(dir);
+    expect(readdirSync(records).sort()).toEqual([".partial-x", "g000000-000002"]);
+    expect(await pushCommitted(newStore(), await openRun(dir), small)).toBe(0);
+    expect(readdirSync(records)).toEqual([]);
   });
 });

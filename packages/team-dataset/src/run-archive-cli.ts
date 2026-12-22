@@ -20,8 +20,10 @@ import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
+import { ARCHIVED_RUN_CONFIG } from "@areneon/showdown-bridge";
 import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
-import { pushCommitted } from "./run-archive-push.ts";
+import { lockPush, pushCommitted } from "./run-archive-push.ts";
+import { checkFile } from "./run-archive-scan.ts";
 import { WatchLog } from "./run-archive-watch.ts";
 
 export interface RunArchiveDeps {
@@ -107,6 +109,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
     const settings = R2Settings.fromEnvironment(deps.env, argv, rest[bucketAt + 1] ?? "");
     const { dir, until } = options(rest);
     const run = await openRun(dir);
+    checkFile(join(dir, ARCHIVED_RUN_CONFIG)); // the run key is in every object's name, and goes there first
     const store = deps.openStore(settings, runArchiveLayout(run.runKey));
     // The listing proves the credential works, so a refused delete is about the delete.
     const generations = (await store.list(indexesPrefix(run.runKey))).length;
@@ -116,8 +119,13 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       return 0;
     }
     const say = (line: string): void => deps.err(`run-archive: ${line}`);
-    const confirmed = until === null ? await pushOnce(store, run, say) : await follow(store, run, until, deps);
-    deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
+    const unlock = lockPush(dir);
+    try {
+      const confirmed = until === null ? await pushOnce(store, run, say) : await follow(store, run, until, deps);
+      deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
+    } finally {
+      unlock();
+    }
     return 0;
   } catch (error) {
     report(error, deps);

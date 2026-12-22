@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN, FakeR2, SECRETS } from "../../object-store/test/support.ts";
 import { deleteProbeKey, indexKey, watchKey } from "../src/run-archive.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
-import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir } from "./run-archive-support.ts";
+import { lockPush } from "../src/run-archive-push.ts";
+import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, tinyConfig } from "./run-archive-support.ts";
 
 let root: string;
 let store: InMemoryObjectStore;
@@ -71,6 +72,21 @@ describe("the results archive command", () => {
     const sleep = (): Promise<void> => Promise.resolve(rmSync(join(dir, "native/.own-model-check-next.json")));
     expect(await cli(args("push", dir, "--follow", "--until-generation", "0"), { sleep })).toBe(0);
     expect(said[0]).toContain("run_busy");
+  });
+
+  it("refuses a second push, and a run config that names somebody, before anything is stored", async () => {
+    const dir = makeRun(root, 1);
+    const unlock = lockPush(dir);
+    expect(await cli(args("push", dir))).toBe(1);
+    expect(said.at(-1)).toContain("push_running");
+    unlock();
+    // The first of two equal keys: no parser shows it, but it would be in the bucket.
+    writeFileSync(join(dir, "run-config.json"), JSON.stringify(tinyConfig()).replace("{", '{"lineage_id":"/home/ada",'));
+    for (const command of ["check", "push"]) {
+      expect(await cli(args(command, dir))).toBe(1);
+      expect(said.at(-1)).toContain("record_personal");
+    }
+    expect(store.writes).toEqual([]);
   });
 
   it("ends following on a refusal", async () => {

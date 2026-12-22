@@ -34,7 +34,8 @@ node packages/team-dataset/scripts/run-archive.ts push --run-dir .tmp/runs/my-ru
 
 It ends when that generation is in the bucket, or when the watchdog has stopped the run and everything committed is
 there. A failed upload is reported and tried again; it never touches the run. Without `--follow` it pushes what is
-committed now and ends. It can be stopped and started at any time.
+committed now and ends. It can be stopped and started at any time;
+a second one beside it is refused (`push_running`).
 
 `<run-dir>.push/state.json` says how far the bucket goes (`confirmed_generation`): that generation and every one before
 it were read back from the bucket with the right hashes. If a confirmed index later is gone from the bucket or is
@@ -58,11 +59,16 @@ native summary, the records of a warm start, and the native event log and every 
 directory as they were while the generation was the newest one. The push keeps a copy of those at the time; when it was
 not running then, the archive has none, and a run cannot go on from that generation. So keep the push running.
 
-A record in `native/` that is larger than 16 MiB, or that names a home directory or the machine's user, is refused
-before anything of its generation is stored (`record_too_large`, `record_personal`).
+Before anything of a generation is stored, every file of it is searched for a home directory and for the name of the
+machine's user, also where they are written with JSON escapes. A run that names one is refused (`record_personal`). Only
+the numbers in the weight files are left out. The accounts `root`, `ubuntu`, `debian`, `admin`, `user` and `runner` name
+nobody; do not run as a user whose name is an ordinary word of the records, such as `battle`. A record in `native/`
+larger than 16 MiB is refused as `record_too_large`.
 
 A run directory with any other file is refused as `run_file_unknown`, because a rebuilt run would lack it. This includes
 a run with imitation (`ppo.imitation`), whose teacher set is imported into `teacher/`: such a run cannot be archived yet.
 
-A generation of 2,304 games takes about 270 MB in the bucket and
-2.4 GB on disk; nearly all of the 270 MB is weights.
+A generation of 2,304 games takes about 270 MB in the bucket and 2.4 GB on disk: 27 GB in the bucket for 100
+generations, which a pull downloads once. 170 MB of the 270 are the learner's state and 58 MB the two checkpoints.
+Every generation trains both networks, so the checkpoints are new ones each time and nothing is stored twice. Searching
+a generation for names takes about 20 seconds.

@@ -13,7 +13,8 @@
 // is already there is compared by the files it lists (`sameArchive`), never by
 // its parts; parts no index names are left behind and ignored by the reader.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { generationName, readRunArchiveIndex, type RunArchiveIndex, runArchiveIndexBytes, runArchiveIndexHash, sameArchive } from "@areneon/showdown-bridge";
@@ -34,6 +35,20 @@ export interface PushState {
   readonly confirmed_generation: number;
   /** One entry per confirmed generation, from 0. */
   readonly generations: readonly ConfirmedGeneration[];
+}
+
+/**
+ * Hold `<run-dir>.push/.lock` until the returned function is called or this process ends, however it ends: two pushes would
+ * take each other's copies of the records away. The `flock` command locks the open file it is handed, and the lock stays
+ * with the file, so it is this process that holds it (the same kind of lock as the loop's own on the run).
+ */
+export function lockPush(runDir: string, command = "flock"): () => void {
+  mkdirSync(`${runDir}.push`, { recursive: true });
+  const fd = openSync(join(`${runDir}.push`, ".lock"), "a");
+  const { status } = spawnSync(command, ["--exclusive", "--nonblock", "--conflict-exit-code", "9", "3"], { stdio: ["ignore", "ignore", "ignore", fd] });
+  if (status === 0) return () => closeSync(fd);
+  closeSync(fd);
+  throw new RunArchiveError(status === 9 ? "push_running" : "lock_unavailable");
 }
 
 export const pushStateFile = (runDir: string): string => join(`${runDir}.push`, "state.json");
