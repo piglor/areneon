@@ -429,14 +429,15 @@ fn encode_seat(
         })
         .collect();
     let done = reader.encode_into(encoder, kind, &listed, out, ordinal, offset)?;
-    decisions
+    let decision = decisions
         .iter_mut()
         .rev()
         .find(|d| d.player == seat && d.request_seq == request.request_seq)
         .ok_or(EncodeError::Request(
             "no decision record for the parked row",
-        ))?
-        .tensor_sha256 = done.digest;
+        ))?;
+    decision.tensor_sha256 = done.digest;
+    decision.sheet_sha256 = done.sheet_sha256;
     Ok(done.row)
 }
 
@@ -689,6 +690,7 @@ impl<E: Engine> Half<E> {
                             player: seat,
                             request_seq: request.request_seq,
                             tensor_sha256: self.cfg.observer.digest(&request, seat),
+                            sheet_sha256: None,
                         });
                         game.parked[seat.index()] = Some(request);
                         self.stats.policy_decisions += 1;
