@@ -244,7 +244,9 @@ def test_a_shard_that_cannot_be_read_measures_nothing(tmp_path: Path) -> None:
 def _health(preview: bool = False) -> Any:
     alarms = {"preview": ("alarm",) if preview else (), "battle": ()}
     roles = [SimpleNamespace(role=r, alarms=a) for r, a in alarms.items()]
-    return SimpleNamespace(roles=roles, as_dict=lambda: {"b": [1.5], "a": preview})
+    words = [{"check": "value_sd", "message": "a text"}]
+    report = {r: {"alarms": words if a else []} for r, a in alarms.items()}
+    return SimpleNamespace(roles=roles, as_dict=lambda: {"b": [1.5], "roles": report})
 
 
 @pytest.fixture
@@ -276,17 +278,24 @@ def test_the_command_writes_the_figures_and_passes(
     assert set(written) == {"format", "policy_id", "t1", "t2", "t3"}
     assert (written["format"], written["policy_id"]) == ("pair-tests/1", POLICY)
     health = (tmp_path / "tests.health.json").read_bytes()
-    assert health == b'{"a": false, "b": [1.5]}\n', "what the health command prints as JSON"
+    assert json.loads(health) == {
+        "b": [1.5],
+        "roles": {"preview": {"alarms": []}, "battle": {"alarms": []}},
+    }
     assert written["t1"]["report_sha256"] == hashlib.sha256(health).hexdigest()
     said = json.loads(capsys.readouterr().out)
     assert said == {**written, "missed": [], "passed": True}
 
 
-def test_an_alarm_fails_the_command(command: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_alarm_fails_the_command(
+    command: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(module, "check_run", lambda *_, **__: _health(preview=True))
     code, written = command()
     alarms = (written["t1"]["preview_alarm"], written["t1"]["battle_alarm"])
     assert (code, alarms) == (1, (True, False))
+    report = json.loads((tmp_path / "tests.health.json").read_text())
+    assert report["roles"]["preview"]["alarms"] == ["value_sd"], "a word, not the text"
 
 
 @pytest.mark.parametrize("error", [HealthError("no stream"), ReducerError("|showteam|secret")])
