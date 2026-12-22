@@ -22,14 +22,16 @@ import { parseArgs } from "node:util";
 import { admissionHash, admissionLines, type Json, jcs, sha256Jcs } from "@areneon/differential";
 import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles, type ShownTable } from "@areneon/differential/battle";
 import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
-import { type Engine, committedBattles, engineDataHash, frozenPairClient, loadEngine, pairFeatureSetup, readEngineDataAny, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { type BeliefFeaturesFactory, type Engine, committedBattles, engineDataHash, frozenPairClient, loadEngine, pairFeatureSetup, pairSheetSetup, readEngineDataAny, readTrainingRunConfig, type SheetBuilder } from "@areneon/showdown-bridge";
+import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
+import { type BlockCounts, loadNativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
 import { PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
-import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
+import { auditHashes, battleVerifier, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
 import { shownSpecies } from "../../public-state/src/index.ts";
 
 const FORMAT = ACTIVE_FORMAT;
@@ -133,7 +135,7 @@ function assertUnplayableShape(line: UnplayableBattle, at: number): void {
 
 export interface ShardPorts {
   /** Battle `index`'s trace, recorded on the pinned engine, and the milliseconds it took. */
-  record(index: number): Promise<{ trace: BattleTrace; ms: number }>;
+  record(index: number): Promise<{ trace: BattleTrace; ms: number; blocks?: BlockCounts }>;
   /** How far the last `record` got (turn and request_seq of its last finished step), read when the engine threw in it; absent: unknown. */
   progress?(): { turn?: number; request_seq?: number };
   natural: BattleBackend;
@@ -177,8 +179,8 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
       ports.log?.(`shard ${k}/${s} battle ${index}: unplayable (${engine_error})`);
       continue;
     }
-    const { trace, ms } = recorded;
-    const battle = campaignBattle(ports.source, index, trace, ports.classes, ports.natural, ports.forced, ms, ports.shown);
+    const { trace, ms, blocks } = recorded;
+    const battle = campaignBattle(ports.source, index, trace, ports.classes, ports.natural, ports.forced, ms, ports.shown, blocks);
     appendFileSync(out, `${JSON.stringify(battle)}\n`);
     written += 1;
     ports.log?.(`shard ${k}/${s} battle ${index}: ${battle.difference === null ? "equal" : `${battle.difference.mode} ${battle.difference.kind} at step ${battle.difference.step}`}`);
@@ -189,12 +191,14 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
 /** The recorder of the fresh corpus's battles (a shard's, and the ledger's re-recording): the pinned engine's trace of battle `index`, and how far the last recording got. */
 function recorderOf(engine: Engine, seed: string, pool: ReturnType<typeof armPoolDetail>["pool"], maxTurns: number, mixes: readonly FreshMix[] | undefined, worker: Awaited<ReturnType<typeof pairWorker>> | undefined): { record: ShardPorts["record"]; progress: NonNullable<ShardPorts["progress"]> } {
   let last: { turn?: number; request_seq?: number } = {};
-  const record = async (index: number): Promise<{ trace: BattleTrace; ms: number }> => {
+  const record = async (index: number): Promise<{ trace: BattleTrace; ms: number; blocks?: BlockCounts }> => {
     last = {};
     const t0 = performance.now();
-    if (mixes?.[index % mixes.length] === "pair") await worker?.beginGame();
+    const pair = mixes?.[index % mixes.length] === "pair";
+    if (pair) await worker?.beginGame();
     const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, maxTurns, mixes, worker?.actors(pool.known_synthetic)), { onProgress: (p) => void (last = p) });
-    return { trace, ms: performance.now() - t0 };
+    const blocks = pair ? worker?.blocks() : undefined;
+    return { trace, ms: performance.now() - t0, ...(blocks === undefined ? {} : { blocks }) };
   };
   return { record, progress: () => last };
 }
@@ -210,6 +214,8 @@ export interface CampaignSeams {
    * `refusals`, a stand-in backend is taken to refuse nothing and is not asked.
    */
   refusals?: (teams: readonly (readonly unknown[])[]) => (NativeRefusal | null)[];
+  /** The opponent belief behind a sheet-reading pair's blocks (default: the real one). */
+  belief?: BeliefFeaturesFactory;
 }
 
 type Values = ReturnType<typeof parseArgs<{ options: typeof OPTIONS }>>["values"];
@@ -312,12 +318,13 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const classes = loadInteractionClasses();
   // The pair's identity is read (never written) from the run directory in both modes: the shards record it, the ledger checks it.
   const pairDir = values["pair-run-dir"];
-  // The generation and the member are named, never "the newest": a run that advances must not change what a resumed shard was drawn from.
-  if (pairDir !== undefined && (values["pair-generation"] === undefined || values["pair-member"] === undefined || values["pair-python"] === undefined)) throw new CampaignUsageError("--pair-run-dir needs --pair-generation, --pair-member and --pair-python");
+  // The generation is named, never "the newest": a run that advances must not change what a resumed shard was drawn from. A population's
+  // member is named too (the reader refuses such a run without one); a run of a single lineage has none.
+  if (pairDir !== undefined && (values["pair-generation"] === undefined || values["pair-python"] === undefined)) throw new CampaignUsageError("--pair-run-dir needs --pair-generation and --pair-python");
   const identityFile = values["pair-identity"];
   if (identityFile !== undefined && pairDir !== undefined) throw new CampaignUsageError("--pair-identity or --pair-run-dir, not both");
   if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
-  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] as string, values["pair-python"] as string, values["pair-engine-data"] ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json"), values["encoder-rebind-dir"]);
+  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] ?? null, values["pair-python"] as string, values["pair-engine-data"] ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json"), values["encoder-rebind-dir"]);
   const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
   // The engine's shown-species table: a hidden forme (Greninja-Bond, printed as Greninja) exercises the set's species, so its evidence counts.
   const shown: ShownTable = { shown_as: shownSpecies(FORMAT) };
@@ -333,10 +340,13 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     // The pair's worker (CPU, one query at a time) lives as long as the shard; a shard without the run directory (the identity from a file) starts none.
     let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
-      worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"]);
+      worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"], seams.belief);
       const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker);
       const written = await runShard({ record, progress, natural, forced, classes, source, shown, log }, [k, s], battles, values.out, count("from", values.from, 0));
-      return { written };
+      // Over every line of the shard, the ones an earlier process wrote included. A shard above the limit says so and is no evidence: the ledger refuses such battles.
+      const blocks = pairBlocks(loadNativeCheckRule(), source, readShard(values.out));
+      if (blocks?.valid === false) log(`shard ${k}/${s}: INVALID, the belief refused ${blocks.refused} of ${blocks.requests} opponent sheet blocks`);
+      return { written, ...(blocks === undefined ? {} : { blocks }) };
     } finally {
       natural.close();
       forced.close();
@@ -346,12 +356,15 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const forkDir = values["fork-dir"] ?? join(repoRoot, "vendor/ninjask");
   assertForkCheckout(forkDir, fork);
   const fresh = (values.shards as string).split(",").flatMap((file) => readShard(file));
+  // Before anything slow: a pair that played too often without its sheet is no evidence of how it plays with one.
+  const blocks = pairBlocks(loadNativeCheckRule(), source, fresh.filter((b) => b.index < battles));
+  if (blocks?.valid === false) throw new CampaignError(`the belief refused ${blocks.refused} of the pair's ${blocks.requests} opponent sheet blocks, more than the native check rule allows: no ledger`);
   // An unplayable claim is never trusted: each is recorded again here, and must crash with the same engine error (#1539).
   let reRecorded = new Set<number>();
   if (fresh.some((b) => isUnplayable(b) && b.index < battles)) {
     let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
-      worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"]);
+      worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"], seams.belief);
       reRecorded = await reRecordAll(fresh, battles, recorderOf(engine, campaignSeed({ backend_commit: fork }), pool, maxTurns, mixes, worker).record);
     } finally {
       await worker?.close();
@@ -377,6 +390,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     unplayable_battles: unplayableBattles(fresh, battles),
     // The pool the ledger's fresh corpus was drawn from: the ledger's corpus names it by `pool_hash`; a router or a doc says which pool it covers from here. `dataset_hash` is report metadata (what was read); `pool_hash` is what the admission binds.
     pool: { kind: poolSpec.kind, pool_hash: source.pool_hash, dataset_hash, teams: pool.hashes.length, excluded_teams, excluded_abilities, ...(refused === undefined ? {} : { refused }) },
+    ...(blocks === undefined ? {} : { pair_blocks: blocks }),
     native_share_ppm,
     native_share_basis: "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
     cost_ms: { record: sum((b) => b.ms.record), natural: sum((b) => b.ms.natural), forced: sum((b) => b.ms.forced) },
@@ -387,11 +401,16 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   return report;
 }
 
-/** The pair's worker behind a frozen-pair client, read-only from the run's checkpoint store, and the actors built over it. */
-export async function pairWorker(engine: Engine, runDir: string, python: string, engineData: string | undefined, pair: PairIdentity, rebindDir?: string): Promise<{ actors(known: Parameters<typeof pairActorFactory>[0]["known_synthetic"]): ReturnType<typeof pairActorFactory>; beginGame(): Promise<void>; close(): Promise<void> }> {
+/**
+ * The pair's worker behind a frozen-pair client, read-only from the run's checkpoint store, and the actors built over it. A pair that
+ * reads the opponent sheet gets blocks of exactly the source its run config names, built from each seat's own channel; `blocks` counts those of the battle begun last.
+ */
+export async function pairWorker(engine: Engine, runDir: string, python: string, engineData: string | undefined, pair: PairIdentity, rebindDir?: string, belief: BeliefFeaturesFactory = (context) => createBeliefFeatures(context)): Promise<{ blocks(): BlockCounts | undefined; actors(known: Parameters<typeof pairActorFactory>[0]["known_synthetic"]): ReturnType<typeof pairActorFactory>; beginGame(): Promise<void>; close(): Promise<void> }> {
   const dataFile = engineData ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json");
   const config = readTrainingRunConfig(JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8")));
   const setup = pairFeatureSetup(engine, config, undefined, undefined, rebindDir);
+  const sheet = pairSheetSetup(engine, config, belief);
+  const builders: SheetBuilder[] = [];
   const client = frozenPairClient({
     python,
     runDir,
@@ -402,6 +421,7 @@ export async function pairWorker(engine: Engine, runDir: string, python: string,
     max_line_bytes: config.generation.max_line_bytes,
     handshake_timeout_ms: config.generation.handshake_timeout_ms,
     ...(setup === undefined ? {} : { features: setup.statement }),
+    ...(sheet === undefined ? {} : { sheet: sheet.statement }),
   });
   try {
     await client.start();
@@ -410,8 +430,12 @@ export async function pairWorker(engine: Engine, runDir: string, python: string,
     throw error;
   }
   return {
-    beginGame: () => client.beginGame(),
-    actors: (known_synthetic) => pairActorFactory({ engine, formatId: FORMAT, client, policy_id: pair.policy_id, ...(setup === undefined ? {} : { features: setup.configs }), ...(pair.play === null ? {} : { play: pair.play }), known_synthetic }),
+    blocks: () => (sheet === undefined ? undefined : sumBlocks(builders.map((b) => b.counts()))),
+    beginGame: () => {
+      builders.length = 0;
+      return client.beginGame();
+    },
+    actors: (known_synthetic) => pairActorFactory({ engine, formatId: FORMAT, client, policy_id: pair.policy_id, ...(setup === undefined ? {} : { features: setup.configs }), ...(pair.play === null ? {} : { play: pair.play }), ...(sheet === undefined ? {} : { sheet: sheet.setup, on_builder: (b: SheetBuilder) => void builders.push(b) }), known_synthetic }),
     close: () => client.close(),
   };
 }

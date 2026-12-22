@@ -344,8 +344,9 @@ def test_a_setup_installs_from_the_locks_then_the_assets_and_reports_hashes(
     assert facts["commit"] == SHA
     assert facts["gpu_torch"] == "2.14.1+cu130"
     assert facts["native"]["ledger_tier"] == "full"
-    assert facts["native"]["sha256"] == {
-        n: hashlib.sha256(n.encode()).hexdigest() for n in NATIVE_FILES
+    assert facts["native"]["files"] == {
+        f".tmp/{path}": hashlib.sha256(name.encode()).hexdigest()
+        for name, path in NATIVE_FILES.items()
     }
     host.steps.clear()
     assert host.main() == 0  # a second run on the same checkout is fine
@@ -414,6 +415,27 @@ def test_a_changed_node_download_is_refused(host: Host, capsys: pytest.CaptureFi
     path.write_text(path.read_text().replace('"node_sha256": "', '"node_sha256": "0'))
     assert "hash_mismatch" in refusal(host, capsys)
     assert host.steps == []
+
+
+def test_an_interrupted_node_unpack_is_done_again(host: Host) -> None:
+    broken = host.root / rh.STATE / f"node-v{NEEDS['node_version']}-linux-x64"
+    (broken / "lib").mkdir(parents=True)
+    assert host.main() == 0
+    assert (broken / "bin/node").read_text() == "node"
+    assert not (broken / "lib").exists()
+    left = [p.name for p in (host.root / rh.STATE).iterdir()]
+    assert sorted(left)[:2] == ["installed.json", native_module_release.asset_names(SHA)[1]]
+    assert len(left) == 3
+
+
+def test_a_failed_rerun_leaves_no_record_of_the_earlier_setup(host: Host) -> None:
+    record = host.root / rh.STATE / rh.INSTALLED
+    assert host.main() == 0
+    host.machine = replace(GOOD, vcpus=1)
+    assert host.main("--ledger", LEDGER, "--check-only") == 1
+    assert record.exists()  # a check changes nothing
+    assert host.main() == 1
+    assert not record.exists()
 
 
 def test_mixed_environments_are_refused_after_the_install(
@@ -554,7 +576,8 @@ def test_the_script_refuses_a_wrong_commit_directory_or_tree(
     repo, commit, env = origin
     host = tmp_path / "host"
     missing = setup(env, "--commit", "0" * 40, "--dir", str(tmp_path / "other"))
-    assert "commit_missing" in missing.stderr
+    assert "fetch_failed" in missing.stderr
+    assert not list(tmp_path.glob("other*"))  # a retry starts afresh
     assert setup(env, "--commit", commit, "--dir", str(host)).returncode == 0
     (host / ".gitignore").write_text("changed\n")
     assert "tree_dirty" in setup(env, "--commit", commit, "--dir", str(host)).stderr
@@ -566,6 +589,22 @@ def test_the_script_refuses_a_wrong_commit_directory_or_tree(
         "directory_in_use"
         in setup(env, "--commit", commit, "--dir", str(tmp_path / "plain")).stderr
     )
+
+
+@pytest.mark.parametrize("path", ["json.py", "scripts/argparse.py", "tomllib/__init__.py"])
+def test_the_script_refuses_python_files_the_commit_does_not_have(
+    origin: tuple[Path, str, dict[str, str]], tmp_path: Path, path: str
+) -> None:
+    _, commit, env = origin
+    host = tmp_path / "host"
+    assert setup(env, "--commit", commit, "--dir", str(host)).returncode == 0
+    (host / "inputs").mkdir()
+    (host / "inputs/data.json").write_text("{}")  # other untracked files are the owner's
+    assert setup(env, "--commit", commit, "--dir", str(host)).returncode == 0
+    (host / path).parent.mkdir(exist_ok=True)
+    (host / path).write_text("")
+    done = setup(env, "--commit", commit, "--dir", str(host))
+    assert (done.returncode, "untracked_code" in done.stderr) == (1, True)
 
 
 def test_the_script_refuses_a_changed_or_missing_uv(
