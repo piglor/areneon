@@ -11,6 +11,7 @@ accounted for. How strong the pair is, is another question. The run is only read
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -140,17 +141,27 @@ def adoptable(run_dir: Path, generation: int | None = None) -> dict[str, Any]:
     return answer
 
 
-def export_run(run_dir: Path, out_dir: Path, *, not_for_adoption: bool = False) -> str:
+def export_run(
+    run_dir: Path, out_dir: Path, *, not_for_adoption: bool = False, mark_refused: bool = False
+) -> str:
     """``loop provenance``: the export of a run's records and sources, as evidence for adoption.
 
     A run with native games is exported with the answer for its newest pair beside it, and refused
-    when that is no, unless the export is marked ``not_for_adoption``. Every other run's export is
-    the bytes it always was. Returns the registry's hash."""
+    when that is no, unless the export is marked ``not_for_adoption``. ``mark_refused`` marks it
+    exactly then, and says so: for a copy of a run, which has to work for every run and must not
+    look like evidence. Every other run's export is the bytes it always was. Returns the
+    registry's hash."""
     answer = native_answer(run_dir)
     if answer is None:
         if not_for_adoption:
             raise LoopError("--not-for-adoption is for a run with natively played games")
         return export_provenance(run_dir, out_dir)
+    if not answer["adoptable"] and mark_refused:
+        not_for_adoption = True
+        sys.stderr.write(
+            f"areneon loop: WARNING: no pair of this run may be adopted: "
+            f"{'; '.join(answer['reasons'])}. Its provenance export is marked as no evidence\n"
+        )
     if not answer["adoptable"] and not not_for_adoption:
         raise LoopError(
             f"not adoptable: {'; '.join(answer['reasons'])}. Give --not-for-adoption for an "

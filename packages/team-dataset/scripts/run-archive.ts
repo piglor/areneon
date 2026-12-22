@@ -11,9 +11,10 @@ process.exitCode = await runArchiveCli(process.argv.slice(2), {
   env: process.env,
   openStore: (settings, layout) => new R2ObjectStore(settings, layout),
   deleteIsDenied: (settings, key) => deleteIsDenied(settings, key),
-  // The checked run is data and the program is ours; it needs no credential, so it gets none.
+  // The checked run is data and the program is ours; it needs no credential, so it gets none. A run whose pair may not be adopted comes back all the same:
+  // the loop says so on this command's error output and marks the export.
   provenance: (python, runDir, outDir) =>
-    void execFileSync(python, ["-m", "areneon_ml.loop", "provenance", "--run-dir", runDir, "--out", outDir], {
+    void execFileSync(python, ["-m", "areneon_ml.loop", "provenance", "--run-dir", runDir, "--out", outDir, "--mark-refused"], {
       env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("AWS_"))),
       stdio: ["ignore", "ignore", "inherit"],
     }),

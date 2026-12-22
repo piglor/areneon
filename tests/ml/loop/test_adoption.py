@@ -258,6 +258,33 @@ def test_a_native_run_is_exported_as_evidence_only_when_it_is_adoptable(
     assert (found["adoption"]["adoptable"], found["adoption_evidence"]) == (True, False)
 
 
+def test_a_copy_of_any_run_is_exported_and_marked_only_when_its_pair_is_refused(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def copied(run: Path, name: str) -> tuple[Path, str]:
+        out = tmp_path / name
+        command = ["provenance", "--run-dir", str(run), "--out", str(out), "--mark-refused"]
+        assert main(command) == 0
+        return out, capsys.readouterr().err
+
+    run = declared(tmp_path, 2)
+    out, said = copied(run, "refused")
+    assert "WARNING: no pair of this run may be adopted" in said
+    assert "without a passed check" in said
+    assert json.loads((out / ADOPTION_NAME).read_text())["not_for_adoption"] is True
+    assert classified(capsys, run, *exported(out))["adoption_evidence"] is False
+    record_check(run, result(run))
+    out, said = copied(run, "adoptable")
+    assert said == ""
+    assert classified(capsys, run, *exported(out))["adoption_evidence"] is True
+
+    showdown = tmp_path / "showdown"
+    make_loop(showdown).run(1)
+    export_provenance(showdown, tmp_path / "before")
+    out, said = copied(showdown, "now")
+    assert (files(out), said) == (files(tmp_path / "before"), "")
+
+
 def test_the_answer_cannot_be_taken_out_of_an_export_or_edited(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:

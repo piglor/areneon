@@ -542,7 +542,14 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     provenance = commands.add_parser("provenance", help="export the records and sources registry")
     provenance.add_argument("--run-dir", type=Path, required=True)
     provenance.add_argument("--out", type=Path, required=True)
-    provenance.add_argument(
+    marking = provenance.add_mutually_exclusive_group()
+    marking.add_argument(
+        "--mark-refused",
+        action="store_true",
+        help="for a copy of any run: export it also when its newest pair may not be adopted, "
+        "marked as with --not-for-adoption and with a warning; other exports are unchanged",
+    )
+    marking.add_argument(
         "--not-for-adoption",
         action="store_true",
         help="export a run with natively played games although its newest pair may not be adopted: "
@@ -1356,7 +1363,12 @@ def _records(args: argparse.Namespace) -> dict[str, object]:
             )
         }
     out: dict[str, object] = {
-        "sources_hash": export_run(args.run_dir, args.out, not_for_adoption=args.not_for_adoption)
+        "sources_hash": export_run(
+            args.run_dir,
+            args.out,
+            not_for_adoption=args.not_for_adoption,
+            mark_refused=args.mark_refused,
+        )
     }
     steps = population_learner_steps(args.run_dir)
     if steps:  # a population run only: a single lineage's output keeps its bytes
