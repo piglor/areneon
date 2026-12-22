@@ -2,10 +2,11 @@
 // rule that no two of them hold the same item, and "no item" is exempt (several slots may hold
 // none). With integer weights a[i][x] for slot i holding item x (everything else about the slot
 // already summed in), the joint weight of an assignment is the product of the a[i][x_i] over
-// assignments in which no item appears twice. An exact DP over the items in order, with the
-// subset of slots that already hold an item as its state (2^N subsets, 64 for six slots),
-// computes the normaliser; a forward and a backward table give every marginal. The DP decides
-// only which slots hold an item: every slot outside that subset takes its "no item" weight.
+// assignments in which no item appears twice. `solveColumns` sums the joint exactly by inclusion
+// and exclusion over the ways to group the slots, with the items that every slot weighs alike as
+// one column. `clauseTables` is the exact DP over the items one by one, with the subset of slots
+// that already hold an item as its state (2^N subsets, 64 for six slots): the sampler draws from
+// it, and the tests hold the sums to it.
 
 export interface ClauseWeights {
   /** weights[i][j]: the weight of slot i holding item j (items in a fixed order, the same for every slot). */
@@ -23,16 +24,85 @@ export interface ClauseResult {
   readonly none: readonly bigint[];
 }
 
-/** Without the clause the slots are independent: the normaliser is the product of the slot totals. */
-function independent(w: ClauseWeights): ClauseResult {
-  const totals = w.none.map((n, i) => (w.items[i] as readonly bigint[]).reduce((s, x) => s + x, n));
-  const normaliser = totals.reduce((p, t) => p * t, 1n);
-  const others = (i: number): bigint => totals.reduce((p, t, l) => (l === i ? p : p * t), 1n);
-  return {
-    normaliser,
-    items: w.items.map((row, i) => row.map((x) => x * others(i))),
-    none: w.none.map((n, i) => n * others(i)),
-  };
+/** Items that every slot gives the same weights as one another: the weight each slot gives one of them, and how many they are. */
+export interface ItemColumn {
+  readonly weights: readonly bigint[];
+  readonly count: number;
+}
+
+export interface ColumnResult {
+  /** The sum of the joint weights of all allowed assignments. */
+  readonly normaliser: bigint;
+  /** items[i][g]: the weight the other slots leave when slot i holds one item of column g; times the slot's own weight it is that item's joint. */
+  readonly items: readonly (readonly bigint[])[];
+  /** none[i]: the same when slot i holds no item. */
+  readonly none: readonly bigint[];
+}
+
+const product = (values: readonly bigint[]): bigint => values.reduce((p, x) => p * x, 1n);
+
+/** Without the clause the slots are independent: the other slots leave the product of their totals. */
+function independent(columns: readonly ItemColumn[], none: readonly bigint[]): ColumnResult {
+  const totals = none.map((n, i) => columns.reduce((s, c) => s + BigInt(c.count) * (c.weights[i] as bigint), n));
+  const rest = totals.map((_, i) => product(totals.filter((_, l) => l !== i)));
+  return { normaliser: product(totals), items: rest.map((r) => columns.map(() => r)), none: rest };
+}
+
+/**
+ * The joint over columns of equal items. The assignments in which no two slots hold one item are counted by inclusion and
+ * exclusion over the ways to group the slots: a group B of slots that hold one common item weighs
+ * (-1)^(|B|-1) (|B|-1)! times the sum over the items of the product of the slots' weights, and a slot alone also has its
+ * "no item" weight. `open[S]` is that sum over the slots of S, so `open` of every slot is the normaliser, and what the other
+ * slots leave slot i with item x is the sum over the groups B with i of the same factor, the product of the others' weights of x
+ * and `open` of the slots outside B. The sums are exact integers, equal to those of the subset DP; equal items are
+ * summed once and multiplied by their number.
+ */
+export function solveColumns(columns: readonly ItemColumn[], none: readonly bigint[], enforce: boolean): ColumnResult {
+  if (!enforce) return independent(columns, none);
+  const slots = none.length;
+  if (slots > MAX_CLAUSE_SLOTS) throw new RangeError(`the Item Clause joint is built for at most ${MAX_CLAUSE_SLOTS} slots`);
+  const size = 1 << slots;
+  const full = size - 1;
+  // factor[B] = (-1)^(|B|-1) (|B|-1)!, and per column the product of the weights of the slots of B.
+  const factor: bigint[] = Array.from({ length: size }, () => 1n);
+  const lowest = (mask: number): number => 31 - Math.clz32(mask & -mask);
+  const bits = (mask: number): number => { let n = 0; for (let m = mask; m !== 0; m &= m - 1) n += 1; return n; };
+  for (let mask = 1; mask < size; mask += 1) if ((mask & (mask - 1)) !== 0) factor[mask] = (factor[mask & (mask - 1)] as bigint) * BigInt(1 - bits(mask));
+  const products = columns.map((c) => {
+    const of: bigint[] = [1n];
+    for (let mask = 1; mask < size; mask += 1) of[mask] = (of[mask & (mask - 1)] as bigint) * (c.weights[lowest(mask)] as bigint);
+    return of;
+  });
+  const group: bigint[] = [0n];
+  for (let mask = 1; mask < size; mask += 1) {
+    let total = 0n;
+    for (let g = 0; g < columns.length; g += 1) total += BigInt((columns[g] as ItemColumn).count) * ((products[g] as bigint[])[mask] as bigint);
+    group[mask] = (factor[mask] as bigint) * total + ((mask & (mask - 1)) === 0 ? (none[lowest(mask)] as bigint) : 0n);
+  }
+  const open: bigint[] = [1n];
+  for (let mask = 1; mask < size; mask += 1) {
+    const first = mask & -mask;
+    const others = mask ^ first;
+    let total = 0n;
+    for (let sub = others; ; sub = (sub - 1) & others) {
+      total += (group[sub | first] as bigint) * (open[others ^ sub] as bigint);
+      if (sub === 0) break;
+    }
+    open[mask] = total;
+  }
+  const items = none.map((_, i) => {
+    const others = full ^ (1 << i);
+    return products.map((of) => {
+      let total = 0n;
+      for (let sub = others; ; sub = (sub - 1) & others) {
+        const p = of[sub] as bigint;
+        if (p !== 0n) total += (factor[sub | (1 << i)] as bigint) * p * (open[others ^ sub] as bigint);
+        if (sub === 0) break;
+      }
+      return total;
+    });
+  });
+  return { normaliser: open[full] as bigint, items, none: none.map((_, i) => open[full ^ (1 << i)] as bigint) };
 }
 
 /** The most slots the subset DP is built for (2^N states); the format has six. */
@@ -83,26 +153,21 @@ export function clauseTables(w: ClauseWeights): ClauseTables {
 }
 
 export function solveItemClause(w: ClauseWeights, enforce: boolean): ClauseResult {
-  if (!enforce) return independent(w);
-  const { slots, forward, backward } = clauseTables(w);
   const m = (w.items[0] as readonly bigint[] | undefined)?.length ?? 0;
-  const size = 1 << slots;
-  const full = size - 1;
-  const at = (i: number, j: number): bigint => (w.items[i] as readonly bigint[])[j] as bigint;
-  const normaliser = (backward[0] as bigint[])[full] as bigint;
-
-  const items = Array.from({ length: slots }, (_, i) =>
-    Array.from({ length: m }, (_, k) => {
-      let total = 0n;
-      const after = backward[k + 1] as bigint[];
-      const before = forward[k] as bigint[];
-      for (let mask = 0; mask < size; mask += 1) {
-        if (mask & (1 << i)) continue;
-        total += (before[mask] as bigint) * at(i, k) * (after[full & ~mask & ~(1 << i)] as bigint);
-      }
-      return total;
-    }),
-  );
-  const none = items.map((row) => row.reduce((rest, x) => rest - x, normaliser));
-  return { normaliser, items, none };
+  const seen = new Map<string, number>();
+  const columns: { weights: bigint[]; count: number }[] = [];
+  const columnOf = Array.from({ length: m }, (_, j) => {
+    const weights = w.items.map((row) => row[j] as bigint);
+    const key = weights.join();
+    let g = seen.get(key);
+    if (g === undefined) seen.set(key, (g = columns.push({ weights, count: 0 }) - 1));
+    (columns[g] as { count: number }).count += 1;
+    return g;
+  });
+  const { normaliser, items, none } = solveColumns(columns, w.none, enforce);
+  return {
+    normaliser,
+    items: w.items.map((row, i) => row.map((x, j) => x * ((items[i] as bigint[])[columnOf[j] as number] as bigint))),
+    none: w.none.map((x, i) => x * (none[i] as bigint)),
+  };
 }

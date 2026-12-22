@@ -106,12 +106,17 @@ def test_the_plan_accepts_a_pair_identity() -> None:
         {"CAMPAIGN": "battle", "SHARDS": "4", "GROUPS_IN": "3", "PAIR": json.dumps(pair())}
     )
     assert result.returncode == 0, result.stderr
+    sheet = {"PAIR": json.dumps(pair(sheet_hash=HASH))}
+    result = plan({"CAMPAIGN": "battle", "SHARDS": "4", "GROUPS_IN": "3"} | sheet)
+    assert result.returncode == 0, result.stderr
 
 
 @pytest.mark.parametrize(
     "bad",
     [
         pair(extra="x"),
+        pair(sheet_hash="x"),
+        pair(sheet_hash=None),
         pair(lineage_id="/home/someone/run"),
         pair(lineage_id="C:\\runs\\one"),
         pair(lineage_id="../run"),

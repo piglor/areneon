@@ -2,7 +2,7 @@
 
 The timed code is the repo's own ``Learner.train``: the same PPO loss, optimiser and
 collate path a training run uses. Nothing of it is re-implemented here. The data are the
-committed random-play corpus of the Reg M-C format (synthetic, CC0; ``fixtures/showdown``),
+committed random-play corpus of the active format (synthetic, CC0; ``fixtures/showdown``),
 read through the repo's encoder with the production model sizes of ``config/training``,
 then repeated to the asked number of decisions. No team of a real player is read, nothing
 is downloaded and no weight or checkpoint is written: the learner here has no store.
@@ -205,9 +205,9 @@ def synthetic_set(
 ) -> tuple[list[Trajectory], dict[str, int]]:
     """Encoded trajectories of the random-play corpus, repeated to at least ``target_decisions``.
 
-    The corpus is the synthetic Reg M-C random games of ``fixtures/showdown``; each Episode is
-    taken from both seats. Repeats share the encoded steps, so the repeated rows are equal in
-    value; they cost the learner exactly what distinct rows of the same shape would.
+    The corpus is the synthetic random games of the active format in ``fixtures/showdown``; each
+    Episode is taken from both seats. Repeats share the encoded steps, so the repeated rows are
+    equal in value; they cost the learner exactly what distinct rows of the same shape would.
     """
     episodes = [(index, player) for index in range(len(RANDOM)) for player in ("p1", "p2")]
     if sheet_set(config.model.encoder.options) is None:
@@ -614,7 +614,7 @@ def run_sweep(  # noqa: PLR0913
     add_loss_differences(results)
     return {
         "result_format": RESULT_FORMAT,
-        "data": "synthetic: the committed random-play corpus of the Reg M-C format, repeated",
+        "data": "synthetic: the committed random-play corpus of the active format, repeated",
         "environment": environment(device, commit),
         "synthetic_decisions_per_role": per_role,
         "iterations": iterations,

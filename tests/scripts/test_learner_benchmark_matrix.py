@@ -91,6 +91,27 @@ def test_the_graphs_pairs_compare_eager_with_itself_then_with_the_replay() -> No
     assert m.equivalence_pairs("graphs") == [("256", "256"), ("256", "256+graphs")]
 
 
+def test_the_production_profile_measures_the_m_d_run_and_draws_no_teacher() -> None:
+    cases = m.build_cases("production", (1, 2, 4))
+    assert [(c.micro_batch, c.cuda_graphs) for c in cases] == [
+        (256, False),
+        (256, True),
+        (128, True),
+        (64, True),
+    ]
+    assert {(c.model, c.precision, c.teacher_cache, c.load_processes) for c in cases} == {
+        ("production-md", "fp32", False, 1)
+    }
+    assert m.equivalence_pairs("production") == [
+        ("256", "256"),
+        ("256", "256+graphs"),
+        ("256", "64"),
+    ]
+    assert m.profile_model("production") == "production-md"
+    assert m.profile_recipe("production") == "md"
+    assert {m.profile_recipe(p) for p in (None, "graphs", *m.SWEEP_PROFILES)} == {"lineage"}
+
+
 def test_the_loader_counts_given_are_the_ones_used() -> None:
     cases = m.build_cases("standard", (1, 8))
     assert {c.load_processes for c in cases} == {1, 8}
