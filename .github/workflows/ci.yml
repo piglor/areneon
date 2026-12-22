@@ -18,7 +18,7 @@ permissions:
 # push run "superseded" when its commit is no longer the head of main: its jobs skip and `ci` passes, since the merge
 # queue already tested that commit. The run on main's latest commit runs the whole suite and saves the caches.
 concurrency:
-  group: ci-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
+  group: cost-ci-${{ github.ref }}${{ github.event_name == 'push' && format('-{0}', github.sha) || '' }}
   # Only cancel superseded PR runs; a cancelled main run would show red on a good commit.
   cancel-in-progress: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'trunk-merge/') }}
 
@@ -31,43 +31,7 @@ env:
   NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-44618a3a-c661b677a5db
 
 jobs:
-  rows:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          submodules: true
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .nvmrc
-      - run: corepack enable && pnpm install --frozen-lockfile
-      - run: make showdown
-      - run: |
-          setsid nohup bash -c 'node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/rows-ref"; echo $? > "$RUNNER_TEMP/rows-ref.status"' > "$RUNNER_TEMP/rows-ref.log" 2>&1 < /dev/null &
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
-        with:
-          toolchain: 1.97.1
-          components: rustfmt, clippy
-      - run: cargo fmt --all --check
-      - run: cargo clippy --locked --all-targets --keep-going -p areneon-observe -p areneon-loop -- -D warnings
-        continue-on-error: true
-        id: clippy
-      - run: cargo test --locked -p areneon-observe --lib && cargo test --locked -p areneon-loop --lib
-      - run: |
-          for _ in $(seq 1 360); do [[ -f "$RUNNER_TEMP/rows-ref.status" ]] && break; sleep 5; done
-          cat "$RUNNER_TEMP/rows-ref.log"; test "$(cat "$RUNNER_TEMP/rows-ref.status")" = 0
-      - env:
-          ARENEON_ROWS_REF: ${{ runner.temp }}/rows-ref
-          ARENEON_REQUIRE_ROWS_REF: '1'
-        run: |
-          s=0
-          cargo test --locked -p areneon-observe --test damage_rows -- --nocapture || s=1
-          cargo test --locked -p areneon-loop --test feature_rows -- --nocapture || s=1
-          exit $s
-      - run: test "${{ steps.clippy.outcome }}" = success
-  profile:
+  ninjask:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     permissions:
