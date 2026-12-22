@@ -301,7 +301,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   // The wave path is always audited (ADR-032 section 5.4): the setting and the digest port are settled before any host starts, so a run with no audit plays nothing.
   // The driver's schedule (`audit` of the standing) names this generation's setting; without one it is the environment's.
   const setting = budget === undefined ? undefined : auditModeOf(state.audit === undefined ? process.env : { ARENEON_NATIVE_AUDIT: state.audit });
-  const auditPort = budget === undefined ? undefined : (audit_port ?? defaultAuditPort)();
+  // Each writer waits for its own digests, so each has a process.
+  const auditPort = budget === undefined ? undefined : (audit_port?.() ?? defaultAuditPort(writers));
   let waveHost: WaveHost | undefined;
   let host: NativeBackend | undefined;
   try {

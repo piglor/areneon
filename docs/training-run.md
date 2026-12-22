@@ -1411,8 +1411,8 @@ a resume included, is the full one.
   (`measured`) or not (`provisional`), and `basis` where they come from. On a machine with other cores or another GPU than
   `machine` names, the run says so and goes on: the games are the same, the speed is not the measured one.
 - **The writers.** `writers` says how many finished games are written at once. For a pair that reads the opponent sheet, as many
-  threads build the games' sheet blocks again, beside the play instead of on its thread. Each took about 0.5 GB of main memory in
-  a test on one PC, and none on the GPU. The files whose name ends in `-v1` have no such setting: they play with 2.
+  threads build the games' sheet blocks again, beside the play instead of on its thread. Each writer also has an audit process of its
+  own. A thread took about 0.5 GB of main memory and an audit process about 0.25 GB in a test on one PC, and neither uses the GPU. The files whose name ends in `-v1` have no such setting: they play with 2.
 - **What a profile does not allow.** The service command then holds only the interpreter with its `PYTHONPATH`, the service's
   files and `--slots`, each flag once and in full: `--device`, `--rows` and the like are refused. So are a damage-aware
   configuration with another shadow rate or seed than the profile's, other values typed beside it, and
@@ -1444,7 +1444,8 @@ in full again (five generations) after a change of the inference environment, th
 first generation after a start. `native/g<N>.json` says what each generation was asked for (`audit`), and `metrics/g<N>.json` what was compared
 and what it cost (`tensor_audit`). `ARENEON_NATIVE_AUDIT` has no effect on such a run.
 A full audit costs about 3 ms of CPU per decision and a sampled one about a thirteenth of that, so each start of the
-driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions. A start on another
+driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions, spread over as many audit processes as
+the profile has writers. A start on another
 commit costs five of them, unless only tests or documents changed. Restart a run when you need to, not as a routine.
 
 Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
