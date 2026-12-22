@@ -369,6 +369,73 @@ fn a_fainted_own_active_is_settled_and_its_partner_is_judged() {
     });
 }
 
+/// Routing is what keeps an own Pokemon the probe cannot build out of a native game: every team of the pool whose entities the live
+/// ledger admits is modelled, standing or with a fainted active, so no such request can come up in the middle of an attempt.
+#[test]
+fn every_own_team_the_live_ledger_admits_is_modelled() {
+    use areneon_loop::belief::trapping::OwnMon;
+    use areneon_loop::routing::{BATTLE_LEDGER_SUFFIX, RoutingLedger, ledger_path, to_id};
+
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    on_a_worker(move || {
+        let format = read("config/regulation/active.json")["format_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let vocabulary = BeliefVocabulary::read(
+            &read(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
+        .unwrap();
+        let dex =
+            Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
+        let probe = NinjaskTrap::new(dex, &vocabulary);
+        let ledger =
+            RoutingLedger::read_file(&ledger_path(&root(), &format, BATTLE_LEDGER_SUFFIX)).unwrap();
+        let teams: Vec<Vec<Value>> = serde_json::from_str(&inputs.team_sets).unwrap();
+        let (mut routed, mut refused) = (0, Vec::new());
+        for (at, team) in teams.iter().enumerate() {
+            let id = |set: &Value, key: &str| to_id(set[key].as_str().unwrap_or(""));
+            let own: Vec<OwnMon> = team
+                .iter()
+                .map(|set| OwnMon {
+                    set: set.clone(),
+                    gender: None,
+                    item: id(set, "item"),
+                    ability: id(set, "ability"),
+                    species: id(set, "species"),
+                    fainted: false,
+                })
+                .collect();
+            let mut input = TrapInput {
+                seat: 0,
+                own,
+                indices: vec![1],
+                observed: vec![TrapLevel::No],
+            };
+            let mut entities = input.entities();
+            for set in team {
+                for name in set["moves"].as_array().unwrap() {
+                    entities.insert(format!("move:{}", to_id(name.as_str().unwrap())));
+                }
+            }
+            if !entities.iter().all(|entity| ledger.admitted(entity)) {
+                continue;
+            }
+            routed += 1;
+            let standing = probe.unmodelled(&input);
+            input.own[0].fainted = true;
+            if standing || probe.unmodelled(&input) {
+                refused.push(at);
+            }
+        }
+        assert!(refused.is_empty(), "teams {refused:?} of {routed} admitted");
+        assert!(routed >= 1, "no team of the pool is admitted");
+    });
+}
+
 /// The probe over an own side whose first Pokemon has a set that lacks what the scenario needs.
 struct Bare<'a>(&'a NinjaskTrap<'a>);
 

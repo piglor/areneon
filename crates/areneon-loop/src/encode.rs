@@ -1200,6 +1200,9 @@ pub struct Encoded {
     /// The whole-query digest, lowercase hex.
     pub digest: String,
     pub row: RowRef,
+    /// The SHA-256 of the canonical bytes of the `opponent_sheet` block the row was encoded over, lowercase hex; `None` without
+    /// the option.
+    pub sheet_sha256: Option<String>,
 }
 
 /// One seat's reader of its own channel: the validated lines and the reducer fed from them, kept for the game.
@@ -1242,6 +1245,22 @@ impl fmt::Display for BlockError {
     }
 }
 
+fn sha256_hex(text: &str) -> String {
+    Sha256::digest(text.as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        })
+}
+
+/// The SHA-256 of a block's canonical bytes, lowercase hex: what the record names the played block by.
+fn block_sha256(block: &Value) -> Result<String, EncodeError> {
+    let text = areneon_observe::jcs::canonicalize(block)
+        .map_err(|_| EncodeError::Sheet("the block has no canonical form".into()))?;
+    Ok(sha256_hex(&text))
+}
+
 /// The source hash of an open-regime block whose share brought comes from the belief (`engineSheetHashOf`): the SHA-256 of the
 /// JCS of the belief's feature set hash, the feature set and the builders format.
 fn engine_sheet_hash_of(belief_features_hash: &str) -> Result<String, BlockError> {
@@ -1257,12 +1276,7 @@ fn engine_sheet_hash_of(belief_features_hash: &str) -> Result<String, BlockError
     let text = format!(
         "{{\"belief_features_hash\":\"{belief_features_hash}\",\"feature_set\":\"engine-sheet/1\",\"sheet_builders_format\":\"sheet-builders/1\"}}"
     );
-    Ok(Sha256::digest(text.as_bytes())
-        .iter()
-        .fold(String::with_capacity(64), |mut hex, b| {
-            let _ = write!(hex, "{b:02x}");
-            hex
-        }))
+    Ok(sha256_hex(&text))
 }
 
 /// The id of a forme name (`toId`): lower-case letters and digits only.
@@ -1924,6 +1938,7 @@ impl SeatRows {
         Ok(Encoded {
             digest: digest_row(l, encoder.config().max_picks, &row, &tensors)?,
             row,
+            sheet_sha256: block.as_ref().map(block_sha256).transpose()?,
         })
     }
 }
