@@ -61,7 +61,7 @@ describe("the RunArchiveIndex reader", () => {
 
   it("names the files outside a generation's directory by its number", () => {
     expect(generationName(12)).toBe("g000012");
-    expect(archivedRunFiles(12)).toEqual(["backend-events.jsonl", "metrics/g000012.json", "native/g000012.json", "native/ledger-delta.json", "run-config.json"]);
+    expect(archivedRunFiles(12)).toEqual(["backend-events.jsonl", "metrics/g000012.json", "native/g000012.json", "native/host.json", "native/ledger-delta.json", "run-config.json", "warm-start/records/battle.json", "warm-start/records/preview.json"]);
   });
 
   it("stores the index as its JCS bytes and names it by their hash", async () => {

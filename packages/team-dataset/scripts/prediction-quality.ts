@@ -3,15 +3,16 @@
 //
 //   node packages/team-dataset/scripts/prediction-quality.ts [--games 30] [--start 0] [--out FILE] [--prior closed-sheet|baseline]
 //
-// By default it measures the belief the learner trains with: the prior the closed-sheet belief record names (mixture-r-v1), on the dev
-// split of the published synthetic dataset train-md-v1, whose teams that generator drew. The dataset is a Release asset and is never
+// By default it measures the world belief over the prior the closed-sheet belief record names (mixture-r-v1), on the dev and training
+// teams of the published synthetic dataset train-md-v1, which that generator drew. The opponent sheet block the policy reads, on the dev
+// split alone, is measured by `sheet-quality.ts`. The dataset is a Release asset and is never
 // committed: download it, then name the file and its pinned SHA-256 (the values the native-campaign workflow pins):
 //   gh release download dataset-train-md-v1-4424e6a854a5 --pattern train-md-v1.tar.gz --dir DIR
 //   node packages/team-dataset/scripts/prediction-quality.ts --dataset-tarball DIR/train-md-v1.tar.gz --dataset-sha256 d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
 // `--prior baseline` is the reference: the scripted damage-aware@v2 baseline's own prior (uniform-v1) on the dev split of the committed
 // `fixtures-v1` (uniform draws); it needs no download.
 //
-// The games are seeded A1 battles, random-legal against random-legal, on teams of the dev split chosen above, games `start` to `start + games - 1` of the
+// The games are seeded A1 battles, random-legal against random-legal, on the teams chosen above, games `start` to `start + games - 1` of the
 // run key `prediction-quality-1`; both teams and both channels are recorded.
 // It prints one JSON object of counts and integer ppm (top-1 accuracy, log-loss in micro-nats, a reliability
 // table, the joint-consistency rate) with the identity hashes, the commit and the machine's load. Figures of one
@@ -59,7 +60,7 @@ const acc = accumulator();
 const began = performance.now();
 for (const game of recorded) scoreGame(ctx, game, acc);
 const result = {
-  set: { source: `seeded random-legal vs random-legal on the dev split of ${dataset}, run key ${ORACLE_RUN_KEY}`, prior: priorFlag, dataset, dataset_hash: verifiedDatasetHash(engine, datasetDir, GOLDEN_FORMAT), start, games, worlds_per_request: ctx.worlds },
+  set: { source: `seeded random-legal vs random-legal on the ${priorFlag === "baseline" ? "dev split" : "dev and training teams"} of ${dataset}, run key ${ORACLE_RUN_KEY}`, prior: priorFlag, dataset, dataset_hash: verifiedDatasetHash(engine, datasetDir, GOLDEN_FORMAT), start, games, worlds_per_request: ctx.worlds },
   commit: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
   identity: { belief_identity_hash: ctx.port.identity_hash, prior_hash: ctx.port.prior_hash, belief_config_hash: ctx.port.belief_config_hash },
   machine: { node: process.version, cpus: cpus().length, model: cpus()[0]?.model, loadavg: loadavg(), elapsed_s: Math.round((performance.now() - began) / 1000) },

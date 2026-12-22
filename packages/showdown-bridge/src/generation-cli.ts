@@ -70,12 +70,20 @@ export interface NativeGenerationContext {
   native_probe?: { ledger: string; admission_hash?: string };
   /** `--native-wave` (ADR-032 section 7): the natively routed games are played by the batched wave loop; `routed` is `--native-routed`, the routed Showdown processes budgeted beside it. Operational. */
   native_wave?: { routed?: number; threads?: number; workers?: number };
+  /** The checkpoints this generation is played with: a host started for the generation serves this pair and no other. */
+  pair: ServedPair;
   /** What the runner started before the pool was read (see `NativeGenerationRunner.start`); the runner ends it with the generation. */
   early?: NativeEarlyStart;
   /** The batch seam's operational flag and its statistics hook (see `seamArgs`). */
   seam?: { on_seam_stats?: (stats: SeamStats) => void };
   /** Makes the batch-1 CPU worker of the run's own checkpoints (never batching): required on the wave path, which scores a sample of its decisions on it every generation. */
   batch1?: () => PolicyClient & EvaluationClient & { start(): Promise<void>; close(): Promise<void> };
+}
+/** A generation's checkpoints, by id, and the run directory whose store holds them. */
+export interface ServedPair {
+  run_dir: string;
+  preview: string;
+  battle: string;
 }
 /** Work a native runner started before the pool was read: `handle` is the runner's own, handed back in the context; `cancel` ends it and may be called more than once. */
 export interface NativeEarlyStart {
@@ -84,10 +92,10 @@ export interface NativeEarlyStart {
 }
 /**
  * Plays the generation natively (the composition root supplies it: the bridge does not import the native engine bridge) and writes it into `out`.
- * `start` is called with the wave settings before the team pool is read, so the runner's own start-up (the inference service) runs beside that read.
+ * `start` is called with the wave settings and the generation's checkpoints before the team pool is read, so the runner's own start-up (the inference service) runs beside that read.
  */
 export type NativeGenerationRunner = ((context: NativeGenerationContext) => Promise<{ training_set_hash: string; examples: number; summary: unknown }>) & {
-  start?: (wave: NonNullable<NativeGenerationContext["native_wave"]>) => NativeEarlyStart | undefined;
+  start?: (wave: NonNullable<NativeGenerationContext["native_wave"]>, pair: ServedPair) => NativeEarlyStart | undefined;
   /** The host that lives for a whole `--session` (`--service-lifetime run`): made once, from the run's wave settings and run directory. */
   run_host?: (wave: NonNullable<NativeGenerationContext["native_wave"]>, run: { run_dir: string }) => NativeRunHost;
 };
@@ -754,6 +762,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
   const labelsDir = !labelling ? undefined : values["labels-dir"] ?? (scratch !== undefined ? join(scratch, "labels") : ownLabels);
   const labelArgs = labels === undefined || !labelling ? {} : { labels, labels_dir: labelsDir };
   const children: ShardProcess[] = [];
+  const pair: ServedPair = { run_dir: need("run-dir"), preview, battle };
   let closed = false;
   let early: NativeEarlyStart | undefined;
   // The pool the further game processes read instead of loading it themselves (#1192).
@@ -762,7 +771,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     // The native runner starts its inference service now, so its start-up runs while the pool is read and the policy workers start.
     // With the run's own host (`--service-lifetime run`) the first generation starts it here and every generation reloads it below; the host is the run's, not the generation's.
     const runHost = request.native_state !== undefined && nativeWave !== undefined && runLifetime ? run.runHost(nativeWave, { preview, battle }) : undefined;
-    if (runHost === undefined && request.native_state !== undefined && values.shard === undefined && nativeWave !== undefined) early = run.startEarly(() => nativeRunner?.start?.(nativeWave));
+    if (runHost === undefined && request.native_state !== undefined && values.shard === undefined && nativeWave !== undefined) early = run.startEarly(() => nativeRunner?.start?.(nativeWave, pair));
     const vouched = values.shard !== undefined ? exitWhenParentDies() : undefined; // before the pool and the workers, which take long; it also brings the digest of the pool file
     // A native generation is played by one process: refuse before any further game process starts, so the refusal is the first thing said.
     if (request.native_state !== undefined && (processes > 1 || sheet !== undefined || labelling)) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
@@ -809,7 +818,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
       if (request.native_summary === undefined || request.routed_policy_id === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
       if (processes > 1 || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
       const summaryPath = request.native_summary;
-      const ran = await nativeRunner({ engine, config, generation, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
+      const ran = await nativeRunner({ engine, config, generation, pair, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {

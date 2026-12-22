@@ -49,7 +49,9 @@ Under `results/<run_key>/`, every object written once:
 - `parts/<sha256>`: the generation's files joined in path order, cut every 128 MiB and compressed with zstd.
 
 An archive holds the generation's directory, the checkpoints it names, the run config, the generation's metrics and
-native summary, and the native event log up to it. A generation of 2,304 games takes about 270 MB in the bucket and
+native summary, the native event log up to it, the record of the run's native host, and the records of a warm start. A
+run directory with any other file (an imported teacher set, for example) is refused as `run_file_unknown`, because a
+rebuilt run would lack it. A generation of 2,304 games takes about 270 MB in the bucket and
 2.4 GB on disk; nearly all of the 270 MB is weights.
 
 ## Getting a run back
