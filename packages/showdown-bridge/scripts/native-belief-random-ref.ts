@@ -62,10 +62,19 @@ const FEW = 8;
 const json = <T>(...path: string[]): T => JSON.parse(readFileSync(join(root, ...path), "utf8")) as T;
 const { values: args } = parseArgs({ options: { check: { type: "boolean" }, stats: { type: "boolean" }, out: { type: "string" }, draw: { type: "string" }, times: { type: "string" } } });
 const TIMES = Number(args.times ?? 1);
+interface Group {
+  readonly format: string;
+  readonly prior: string;
+  readonly cases: number;
+  readonly seed: bigint;
+  readonly ties?: boolean;
+}
 const GROUPS = [
   { format: "gen9championsvgc2026regmd", prior: "generator-matched.mixture-r-v1.a2eddd7d.json", cases: 380, seed: 0x5eed0001n },
   { format: "gen9championsvgc2026regmc", prior: "usage-prior.2026-09-1630.v2.27c735b6.json", cases: 80, seed: 0x5eed0002n },
-] as const;
+  // Exact ties: a prior of equal weights with no floor, where two formes of a slot are often equally likely.
+  { format: "gen9championsvgc2026regmd", prior: "role-sets.fill-uniform-v1.a2eddd7d.json", cases: 60, seed: 0x5eed0003n, ties: true },
+] as const satisfies readonly Group[];
 
 type Species = UsagePrior["species"][number];
 const show = (r: Ratio): string => `${r.num}/${r.den}`;
@@ -73,7 +82,7 @@ const list = <T extends string | null>(m: readonly Marginal<T>[]): [T, string][]
 const slotOf = (s: SlotBelief): unknown => [s.species, s.settled, show(s.p_brought), s.formes.map((f) => [f.id, f.mega, show(f.p)]), list(s.abilities), list(s.items), list(s.moves), list(s.spreads)];
 const sha = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number]): { record: unknown; stats: Record<string, number> } {
+function group({ format, prior: priorName, cases, seed, ties = false }: Group): { record: unknown; stats: Record<string, number> } {
   const record = json<TeamVocabulary>("fixtures/showdown", format, "team-vocabulary.json");
   const vocabulary = { ...record, vocabulary_hash: json<{ vocabulary_hash: string }>("fixtures/showdown", format, "team-vocabulary.summary.json").vocabulary_hash, shown_species: shownSpecies(format) };
   const prior = json<UsagePrior>("config/opponent-model", format, priorName);
@@ -157,6 +166,28 @@ function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number
     return { mons, sheet: chance(30) ? sheet : null };
   }
 
+  /**
+   * A Pokemon shown as a species with a hidden forme (its formes come from two prior entries, so not in the order of their ids) among
+   * five that each show their Mega stone: nothing the others hold tells its formes apart, so equal weights stay exactly equal. A few
+   * of the five may also have evolved, or show a move or nothing.
+   */
+  function tied(): { mons: PublicMon[]; sheet: null } {
+    const shownAs = pick([...model.hiddenSpecies(prior, vocabulary.shown_species).keys()].filter((id) => roster.has(id)));
+    const megas = usable.flatMap((s) => (s.id === shownAs ? [] : s.formes.filter((f) => f.id !== s.id && entryOf(f.id).required_item !== undefined).slice(0, 1).map((f) => ({ s, f }))));
+    const five = new Set<(typeof megas)[number]>();
+    while (five.size < 5) five.add(pick(megas));
+    const mons = [...five].map(({ s, f }, at): PublicMon => {
+      const stone = entryOf(f.id).required_item as string;
+      const m = { ...mon(s), brought: at < 4 ? true : null };
+      if (chance(15)) return m;
+      Object.assign(m, chance(30) ? { mega: true, mega_stone: stone, species: f.id } : { item: stone, item_known: true });
+      if (chance(20)) m.moves_revealed = [pick(entryOf(f.id).moves)];
+      return m;
+    });
+    mons.splice(below(6), 0, { ...mon(usable[0] as Species), base_species: shownAs, species: shownAs });
+    return { mons, sheet: null };
+  }
+
   /** Something a real battle between legal teams would not show. */
   function contradict(mons: PublicMon[], sheet: PublicSheetMon[] | null): void {
     count("contradiction tried");
@@ -194,11 +225,11 @@ function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number
 
   const solvers = new Map([0, 10].map((floor) => [floor, solverOf({ prior, vocabulary, config: { schema_version: 1, identity_hiding_abilities: HIDING, max_legality_redraws: 32, max_disguise_assignments: 64, ...(floor === 0 ? {} : { support_floor_ppm: floor }) } })]));
   const out = Array.from({ length: cases * TIMES }, () => {
-    const { mons, sheet } = sample();
-    if (chance(20)) contradict(mons, sheet);
-    const floor = chance(75) ? 10 : 0;
+    const { mons, sheet } = ties ? tied() : sample();
+    if (!ties && chance(20)) contradict(mons, sheet);
+    const floor = ties || !chance(75) ? 0 : 10;
     const solver = solvers.get(floor) as Solver;
-    const trap = chance(50) ? trapping() : null;
+    const trap = !ties && chance(50) ? trapping() : null;
     const opponent = { roster: mons, ...(sheet === null ? {} : { sheet }) } as unknown as PublicSide;
     const head = {
       floor,
@@ -219,6 +250,8 @@ function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number
       const mixed = block.source.refusal !== undefined;
       count(mixed ? "disguise unsettled" : "a normal block");
       const first = found.assignments[0]?.slots ?? [];
+      const even = (list: readonly { readonly p: Ratio }[]): boolean => list.some((a, i) => list.some((b, j) => i < j && a.p.num === b.p.num && a.p.den === b.p.den && list.every((c) => c.p.num * a.p.den <= a.p.num * c.p.den)));
+      if (first.some((s) => even(s.formes))) count("two likeliest formes exactly equal");
       const items = new Set(first.flatMap((s) => s.cells.flatMap((c) => (c.item === null ? [] : [c.item]))));
       const kinds = new Set([...items].map((i) => first.map((s) => s.cells.filter((c) => c.item === i).reduce((sum, c) => sum + c.weight, 0n)).join())).size;
       count(kinds <= FEW ? "few kinds of item" : "many kinds of item");
