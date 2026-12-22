@@ -170,7 +170,7 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
             features_hash: reference["block_hash"].as_str().unwrap().to_owned(),
             k: SHEET_K,
         };
-        let belief = SheetBelief::new(&setup);
+        let belief = SheetBelief::new(setup);
         let dex =
             Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
         let engine = NinjaskTrap::new(dex, &vocabulary);
@@ -491,7 +491,7 @@ fn an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is_unserved() {
             features_hash: reference["block_hash"].as_str().unwrap().to_owned(),
             k: SHEET_K,
         };
-        let belief = SheetBelief::new(&setup);
+        let belief = SheetBelief::new(setup);
         let dex =
             Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
         let engine = NinjaskTrap::new(dex, &vocabulary);

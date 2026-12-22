@@ -137,7 +137,7 @@ fn rss_kib() -> u64 {
 /// 512 games at once, both seats: every seat's six Pokemon asked in turn while the battle reveals more of them.
 fn memory() {
     use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
-    use areneon_loop::belief::solve::{BeliefSolver, KEPT_LIMIT, OpponentMon};
+    use areneon_loop::belief::solve::{BeliefSolver, KEPT_LIMIT, OpponentMon, Records};
     use areneon_loop::belief::slot::SlotEvidence;
     use areneon_loop::belief::vocab::BeliefVocabulary;
     let format = "gen9championsvgc2026regmd";
@@ -145,7 +145,7 @@ fn memory() {
     let vocabulary = BeliefVocabulary::read(&read(&format!("fixtures/showdown/{format}/team-vocabulary.json")), &read(&format!("fixtures/showdown/{format}/shown-species.json"))).expect("a vocabulary");
     let config = BeliefConfig::read(&read(&format!("config/opponent-model/{format}/belief.v2.json"))).expect("a config");
     for limit in [KEPT_LIMIT, 1 << 20] {
-        let solver = BeliefSolver::new(&prior, &vocabulary, &config, limit);
+        let solver = BeliefSolver::new(Records { prior: prior.clone(), vocabulary: vocabulary.clone(), config: config.clone() }, limit);
         let mut state = 7u64;
         let mut below = |n: usize| { state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407); (state >> 33) as usize % n };
         let mut seats: Vec<Vec<OpponentMon>> = (0..1024).map(|_| {
@@ -176,7 +176,73 @@ fn memory() {
     }
 }
 
+
+/// `threads` threads over one encoder, each playing every seat of the closed corpus from its own offset.
+fn threads(dex: &str, count: usize) {
+    let active = read("config/regulation/active.json");
+    let format = active["format_id"].as_str().expect("a format id");
+    let reference = read("fixtures/native-loop/belief-blocks.json");
+    let with = encoder(format, reference["prior"].as_str().expect("a prior"), Regime::Closed, dex, true);
+    let mut seats: Vec<(&str, Vec<Value>, Vec<String>)> = Vec::new();
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join(format!("fixtures/showdown/{format}/random"))).expect("a folder").map(|e| e.expect("an entry").path()).filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    files.sort();
+    for path in &files {
+        let file: Value = serde_json::from_slice(&std::fs::read(path).expect("a file")).expect("json");
+        for player in ["p1", "p2"] {
+            let Some(team) = file["teams"][player].as_array().cloned() else { continue };
+            let Some(lines) = file["channels"][player]["lines"].as_array() else { continue };
+            seats.push((player, team, lines.iter().map(|l| l.as_str().expect("a line").to_owned()).collect()));
+        }
+    }
+    let since = Instant::now();
+    let rows: usize = std::thread::scope(|scope| {
+        let hands: Vec<_> = (0..count).map(|t| {
+            let (seats, with) = (&seats, &with);
+            std::thread::Builder::new().stack_size(16 << 20).spawn_scoped(scope, move || {
+                let mut arena = RowArena::new(with, 1, MAX_CANDIDATES);
+                let mut rows = 0;
+                for (player, team, lines) in seats.iter().cycle().skip(t * 7).take(seats.len()) {
+                    let mut seat = SeatRows::open(with, player, team).expect("a seat");
+                    for (at, raw) in lines.iter().enumerate() {
+                        let Some(kind) = decision_kind(raw) else { continue };
+                        if seat.sync(&lines[..=at]).is_err() { break; }
+                        rows += usize::from(seat.encode(with, kind, &[], &mut arena, 0, 0).is_ok());
+                    }
+                }
+                rows
+            }).expect("a thread")
+        }).collect();
+        hands.into_iter().map(|h| h.join().expect("a thread ended well")).sum()
+    });
+    let us = since.elapsed().as_micros() as f64;
+    println!("threads {count}: {rows} rows, {:.0} rows/s", rows as f64 / us * 1e6);
+}
+
 fn main() {
+    let first = std::env::args().nth(1).unwrap_or_default();
+    if first == "threads" {
+        let dex = std::env::args().nth(2).expect("a dex");
+        for count in [1, 4, 14] { threads(&dex, count); }
+        return;
+    }
+    if first == "session" {
+        let (closed, open) = (std::env::args().nth(2).expect("a dex"), std::env::args().nth(3).expect("a dex"));
+        let active = read("config/regulation/active.json");
+        let format = active["format_id"].as_str().expect("a format id");
+        let reference = read("fixtures/native-loop/belief-blocks.json");
+        let prior = reference["prior"].as_str().expect("a prior");
+        let start = rss_kib();
+        for request in 1..=200 {
+            let since = Instant::now();
+            let pair = [encoder(format, prior, Regime::Closed, &closed, true), encoder(format, prior, Regime::Open, &open, true)];
+            let ms = since.elapsed().as_millis();
+            if [1, 2, 10, 50, 100, 200].contains(&request) {
+                println!("session request {request}: two encoders in {ms} ms, resident +{} KiB, (built, held) {:?}", rss_kib().saturating_sub(start), areneon_loop::encode::serving_counts());
+            }
+            drop(pair);
+        }
+        return;
+    }
     if std::env::args().nth(1).as_deref() == Some("memory") {
         memory();
         return;

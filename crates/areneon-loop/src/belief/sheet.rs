@@ -14,7 +14,9 @@ use super::prior::{BeliefConfig, UsagePrior};
 use super::ratio::Ratio;
 use super::slot::BeliefError;
 use super::slot_plan::Shares;
-use super::solve::{BeliefSolver, OpponentMon, Outcome, SlotBelief, SlotShares};
+use super::solve::{
+    BeliefSolver, KEPT_LIMIT, OpponentMon, Outcome, Records, SlotBelief, SlotShares,
+};
 use super::vocab::BeliefVocabulary;
 
 const PPM: i64 = 1_000_000;
@@ -298,30 +300,33 @@ pub fn closed_block(outcome: &Outcome, mons: &[OpponentMon], hash: &str, k: Shee
     block_of(outcome, mons, hash, k, SlotView::of_belief)
 }
 
-/// The closed-regime blocks of a run: its setup and the solver over it.
-pub struct SheetBelief<'a> {
-    pub setup: &'a BeliefSetup,
-    pub solver: BeliefSolver<'a>,
+/// The closed-regime blocks of a configuration: the solver over its records, the hash its blocks name and the `k` values.
+pub struct SheetBelief {
+    pub solver: BeliefSolver,
+    pub features_hash: String,
+    pub k: SheetK,
 }
 
-impl<'a> SheetBelief<'a> {
+impl SheetBelief {
     #[must_use]
-    pub fn new(setup: &'a BeliefSetup) -> Self {
-        let solver = BeliefSolver::new(
-            &setup.prior,
-            &setup.vocabulary,
-            &setup.config,
-            super::solve::KEPT_LIMIT,
-        );
-        Self { setup, solver }
+    pub fn new(setup: BeliefSetup) -> Self {
+        let records = Records {
+            prior: setup.prior,
+            vocabulary: setup.vocabulary,
+            config: setup.config,
+        };
+        Self {
+            solver: BeliefSolver::new(records, KEPT_LIMIT),
+            features_hash: setup.features_hash,
+            k: setup.k,
+        }
     }
 
     /// [`closed_block`] of what [`BeliefSolver::values`] gave: the bytes are those of the belief in lowest terms, since the block
     /// reads the values alone.
     #[must_use]
     pub fn block(&self, outcome: &Outcome<SlotShares>, mons: &[OpponentMon]) -> Value {
-        let (hash, k) = (&self.setup.features_hash, self.setup.k);
-        block_of(outcome, mons, hash, k, |slot| {
+        block_of(outcome, mons, &self.features_hash, self.k, |slot| {
             SlotView::of_shares(slot, self.solver.names())
         })
     }

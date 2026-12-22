@@ -34,7 +34,7 @@ use std::fmt;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use areneon_observe::encoder_driver::EncoderData;
 use areneon_observe::history_driver::Record;
@@ -400,18 +400,63 @@ pub struct RowEncoder {
     teams: Vec<Vec<Value>>,
     regime: Regime,
     candidate_budget: usize,
-    sheets: Option<SheetServing>,
+    sheets: Option<Arc<SheetServing>>,
 }
 
 /// What a run needs to give the encoder the `opponent_sheet` block: the belief's setup, the engine probe the own trapping check
 /// reads, and the routing ledger that decides, per game, whether every request of the game can be served natively.
 pub struct SheetServing {
-    belief: SheetBelief<'static>,
+    belief: SheetBelief,
     probe: Box<dyn TrapProbe + Send + Sync>,
     ledger: RoutingLedger,
 }
 
+/// A serving this process holds, with the key of everything it was read from.
+type HeldServing = (String, Arc<SheetServing>);
+
+/// At most this many servings are held by a process: a mixed run uses one per sheet regime.
+pub const SERVINGS_LIMIT: usize = 4;
+
+/// The servings of this process, the most recently asked for last. A process that serves many requests (the worker's session mode)
+/// builds an encoder for each: they share the serving of their configuration, so its records are read into memory once and what
+/// its solver has worked out in one generation is there in the next. Past [`SERVINGS_LIMIT`] the one unused for longest is
+/// dropped, and its memory is freed with the last encoder that uses it.
+static SERVINGS: Mutex<Vec<HeldServing>> = Mutex::new(Vec::new());
+
+/// How many servings this process has built.
+static SERVING_BUILDS: AtomicUsize = AtomicUsize::new(0);
+
+/// How many servings this process has built, and how many it holds.
+#[must_use]
+pub fn serving_counts() -> (usize, usize) {
+    let held = SERVINGS.lock().unwrap_or_else(PoisonError::into_inner);
+    (SERVING_BUILDS.load(Ordering::Relaxed), held.len())
+}
+
 impl SheetServing {
+    /// The process's serving under `key`, built by `build` when it holds none. The key names everything `build` reads: the
+    /// engine-data root, the configuration and the content of every file.
+    ///
+    /// # Errors
+    /// Those of `build`: a serving that could not be built is not held.
+    pub fn shared<E>(key: &str, build: impl FnOnce() -> Result<Self, E>) -> Result<Arc<Self>, E> {
+        // Held while building: two requests of one configuration at once build it once.
+        let mut held = SERVINGS.lock().unwrap_or_else(PoisonError::into_inner);
+        let found = held.iter().position(|(known, _)| known == key);
+        let (key, serving) = match found {
+            Some(at) => held.remove(at),
+            None => (key.to_owned(), Arc::new(build()?)),
+        };
+        if found.is_none() {
+            SERVING_BUILDS.fetch_add(1, Ordering::Relaxed);
+            if held.len() == SERVINGS_LIMIT {
+                held.remove(0);
+            }
+        }
+        held.push((key, Arc::clone(&serving)));
+        Ok(serving)
+    }
+
     #[must_use]
     pub fn new(
         setup: BeliefSetup,
@@ -419,8 +464,7 @@ impl SheetServing {
         ledger: RoutingLedger,
     ) -> Self {
         Self {
-            // One per run, for the life of its encoder: the solver borrows the setup and holds what it has worked out.
-            belief: SheetBelief::new(Box::leak(Box::new(setup))),
+            belief: SheetBelief::new(setup),
             probe,
             ledger,
         }
@@ -434,8 +478,8 @@ impl SheetServing {
     /// The belief's feature set hash is not a SHA-256 in lower-case hexadecimal.
     pub fn source_hash(&self, regime: Regime) -> Result<String, EncodeError> {
         match regime {
-            Regime::Closed => Ok(self.belief.setup.features_hash.clone()),
-            Regime::Open => engine_sheet_hash_of(&self.belief.setup.features_hash)
+            Regime::Closed => Ok(self.belief.features_hash.clone()),
+            Regime::Open => engine_sheet_hash_of(&self.belief.features_hash)
                 .map_err(|_| EncodeError::Sheet("the belief feature set hash is a SHA-256".into())),
         }
     }
@@ -472,7 +516,7 @@ impl SheetServing {
             )
         };
         let species = species_id(set).ok_or_else(unknown)?;
-        let formes: Vec<&str> = match self.belief.setup.prior.species_of(&species) {
+        let formes: Vec<&str> = match self.belief.solver.records().prior.species_of(&species) {
             Some(found) => found.formes.iter().map(|f| f.id.as_str()).collect(),
             None => vec![species.as_str()],
         };
@@ -480,7 +524,8 @@ impl SheetServing {
         for id in formes {
             let entry = self
                 .belief
-                .setup
+                .solver
+                .records()
                 .vocabulary
                 .roster
                 .iter()
@@ -577,13 +622,17 @@ impl RowEncoder {
     ///
     /// # Errors
     /// The configuration has no `opponent_sheet` option, or the option names another hash than the blocks' source.
-    pub fn with_sheets(mut self, serving: SheetServing) -> Result<Self, EncodeError> {
+    pub fn with_sheets(
+        mut self,
+        serving: impl Into<Arc<SheetServing>>,
+    ) -> Result<Self, EncodeError> {
+        let serving = serving.into();
         let Some(named) = self.encoder.config().options.opponent_sheet else {
             return Err(EncodeError::Options(
                 "a sheet belief needs the opponent_sheet encoder option".to_owned(),
             ));
         };
-        if named.as_slice() != serving.belief.setup.features_hash.as_bytes() {
+        if named.as_slice() != serving.belief.features_hash.as_bytes() {
             return Err(EncodeError::Options(
                 "the opponent_sheet hash is not the sheet belief's feature set hash".to_owned(),
             ));
@@ -1364,7 +1413,7 @@ impl SeatRows {
     /// move request whose trapping check needs an engine and no `probe` was given); a defect of the run.
     pub fn belief_sheet(
         &self,
-        belief: &SheetBelief<'_>,
+        belief: &SheetBelief,
         probe: Option<&dyn TrapProbe>,
     ) -> Result<Value, BlockError> {
         if !self.ends_in_request() {
@@ -1381,7 +1430,7 @@ impl SeatRows {
         Ok(match found {
             Ok(outcome) => belief.block(&outcome, &mons),
             Err(e) => match refusal_of(e) {
-                Ok(code) => refused_block(&mons, code, &belief.setup.features_hash),
+                Ok(code) => refused_block(&mons, code, &belief.features_hash),
                 Err(defect) => return Err(BlockError::Defect(defect)),
             },
         })
@@ -1400,7 +1449,7 @@ impl SeatRows {
     /// engine and no `probe` was given, or the engine declined a candidate; a defect of the run.
     pub fn open_sheet(
         &self,
-        belief: &SheetBelief<'_>,
+        belief: &SheetBelief,
         probe: Option<&dyn TrapProbe>,
     ) -> Result<Value, BlockError> {
         let sheet = self.engine_sheet().map_err(BlockError::Sheet)?;
@@ -1417,7 +1466,7 @@ impl SeatRows {
             },
         };
         let mut block = sheet.to_json();
-        block["source"]["hash"] = Value::String(engine_sheet_hash_of(&belief.setup.features_hash)?);
+        block["source"]["hash"] = Value::String(engine_sheet_hash_of(&belief.features_hash)?);
         if let Some(slots) = believed {
             if slots.len() != sheet.slots.len()
                 || slots
@@ -1444,7 +1493,7 @@ impl SeatRows {
     /// preview entries it was given.
     fn believe(
         &self,
-        solver: &BeliefSolver<'_>,
+        solver: &BeliefSolver,
         probe: Option<&dyn TrapProbe>,
         opponent: &areneon_observe_core::reducer::state::Side,
     ) -> Result<Believed, BlockError> {

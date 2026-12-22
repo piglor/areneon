@@ -117,7 +117,7 @@ fn every_open_block_equals_the_typescript_builder_with_the_recorded_trapping_che
     let reference = read("fixtures/native-loop/open-blocks.json");
     let setup = setup(&reference);
     // One for all games, as a run has: what it holds of one game changes no block of another.
-    let belief = SheetBelief::new(&setup);
+    let belief = SheetBelief::new(setup);
     let active = read("config/regulation/active.json");
     let format = active["open_format_id"].as_str().unwrap();
     let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();

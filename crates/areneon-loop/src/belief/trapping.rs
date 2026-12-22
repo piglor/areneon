@@ -203,18 +203,15 @@ pub struct TrapSlot {
     pub item: Option<String>,
 }
 
-/// `trapEvidence`: what the trapping constraint reads of one opponent Pokemon.
+/// `trapEvidence`: what the trapping constraint reads of one opponent Pokemon. `roster` gives the vocabulary's entry of a species.
 #[must_use]
-pub fn trap_slot(
+pub fn trap_slot<'r>(
     index: usize,
     mon: &TrapMon,
-    roster: &BTreeMap<&str, &RosterEntry>,
+    roster: impl Fn(&str) -> Option<&'r RosterEntry>,
     undisguised: bool,
 ) -> TrapSlot {
-    let entry = mon
-        .species
-        .as_deref()
-        .and_then(|species| roster.get(species));
+    let entry = mon.species.as_deref().and_then(roster);
     TrapSlot {
         index,
         active: mon.active,
@@ -497,7 +494,7 @@ mod tests {
             moves: vec![],
             required_item: Some("stone".to_owned()),
         };
-        let roster: BTreeMap<&str, &RosterEntry> = BTreeMap::from([("mega", &entry)]);
+        let roster = |id: &str| (id == "mega").then_some(&entry);
         let mon = |species: Option<&str>, own_ability: bool| TrapMon {
             active: true,
             species: species.map(str::to_owned),
