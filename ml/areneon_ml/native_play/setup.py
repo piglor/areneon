@@ -16,10 +16,11 @@ from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, load_ch
 from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ModelConfig, PolicyNetwork, init_network
-from areneon_ml.native_play.queries import FORMAT_DIR, REPO, sample_views
+from areneon_ml.native_play.queries import REPO, sample_views
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 from areneon_ml.worker.checkpoints import CheckpointStore
 
-ENGINE_DATA = FORMAT_DIR / "engine-data.json"
+ENGINE_DATA = engine_data_path(ACTIVE_FORMAT)
 MAIN_CONFIG = REPO / "config" / "training" / "public-gpu16.json"
 
 

@@ -15,10 +15,10 @@ from areneon_ml.loop.__main__ import main
 from areneon_ml.loop.records import policy_id
 from areneon_ml.progress.run import ProgressError, ladder_top, progress_dir_of, verify_progress_dir
 from areneon_ml.progress.run import progress_generation as evaluate
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from tests.ml.loop.test_population import gen_path, make_population
 from tests.ml.loop.test_population_copy import Dominant, config_with_copies
-from tests.ml.model.support import FORMAT_DIR
 from tests.ml.progress.support import DATASET, FakeProgressPlayer, make_run
 
 
@@ -143,7 +143,7 @@ def test_the_progress_command_runs_a_population_member(
     run_dir, config = population
     fake = player(run_dir, config, 2, "m1")
     monkeypatch.setattr(entry, "NodeProgressPlayer", lambda **_: fake)
-    data = str(FORMAT_DIR / "engine-data.json")
+    data = str(engine_data_path(ACTIVE_FORMAT))
     argv = ["progress", "--run-dir", str(run_dir), "--engine-data", data]
     argv += ["--generation", "2", "--games", "2", "--record-games", "1"]
     argv += ["--progress-dir", str(tmp_path / "p"), "--member", "m1"]

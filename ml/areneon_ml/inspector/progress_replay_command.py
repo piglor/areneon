@@ -30,6 +30,7 @@ from areneon_ml.inspector.replay_page import read_engine_data
 from areneon_ml.loop import layout
 from areneon_ml.progress.looks import Look, append_look, looks_path
 from areneon_ml.progress.records import SCHEMA_V2
+from areneon_ml.regulation import engine_data_path
 
 
 def default_out(progress_dir: Path) -> Path:
@@ -115,7 +116,7 @@ def replay_progress(  # noqa: PLR0913
         progress_dir / layout.generation_name(generation) / "progress.json"
     )["version_manifest"]
     table = read_engine_data(
-        engine_data or repo / "fixtures" / "showdown" / manifest["format_id"] / "engine-data.json",
+        engine_data or engine_data_path(manifest["format_id"], repo),
         manifest["format_id"],
     )
     inspector = (target / "index.html").is_file()

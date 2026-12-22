@@ -54,10 +54,11 @@ from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, init_network
 from areneon_ml.model.options import sheet_set
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_benchmark_requirements as requirements
 from tests.ml.learner.support import POLICY, episode_lines, make_stream, stream_of
-from tests.ml.model.support import FORMAT_DIR, RANDOM, SAMPLES
+from tests.ml.model.support import RANDOM, SAMPLES
 
 ROOT = Path(__file__).resolve().parents[1]
 PLACEMENTS = ("host", "resident")
@@ -580,7 +581,7 @@ def run_sweep(  # noqa: PLR0913
     """
     base = benchmark_config(model, minibatches[0], epochs, device_name)
     device = configure_learner(base)
-    game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    game = GameData.from_table(json.loads(engine_data_path(ACTIVE_FORMAT).read_text()))
     steps, per_role = synthetic_set(base, game, decisions)
     torch.manual_seed(0)
     started = clock()

@@ -7,7 +7,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadRulesSnapshot, readProgressEvaluationRecordV2, resolveFormat, type ProgressEvaluationRecordV2 } from "@areneon/showdown-bridge";
+import { engineDataPath, loadRulesSnapshot, type ProgressEvaluationRecordV2, readProgressEvaluationRecordV2, resolveFormat } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
@@ -19,7 +19,7 @@ import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
-const DATA = join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json");
+const DATA = engineDataPath(FORMAT);
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
 const env = { ...(process.env.SHOWDOWN_DIR ? { SHOWDOWN_DIR: process.env.SHOWDOWN_DIR } : {}) };
 const loop = (...args: string[]): string => execFileSync(PYTHON, ["-I", "-m", "areneon_ml.loop", ...args], { encoding: "utf8", env, cwd: ROOT });

@@ -10,11 +10,11 @@ import torch
 from areneon_contracts.contracts import ContractError
 from areneon_ml.model.gamedata import NONE, RESERVED, UNKNOWN, GameData, GameDataError
 
-from .support import FORMAT_DIR, game, table
+from .support import FORMAT_DIR, game, table, version_1_game
 
 
 def test_sizes_are_the_export_s_counts_plus_the_two_reserved_indices() -> None:
-    summary = json.loads((FORMAT_DIR / "engine-data.summary.json").read_text())
+    summary = json.loads((FORMAT_DIR / "engine-data-2.summary.json").read_text())
     counts = summary["counts"]
     data = game()
     assert data.engine_data_hash == summary["engine_data_hash"]
@@ -89,7 +89,7 @@ def test_a_version_2_table_loads_beside_version_1_and_changes_nothing_else() -> 
     """ADR-010 erratum A4 item 7: `conditions` is the only addition to what version 1 gives."""
     v2 = json.loads((FORMAT_DIR / "engine-data-2.json").read_text())
     summary = json.loads((FORMAT_DIR / "engine-data-2.summary.json").read_text())
-    loaded, v1 = GameData.from_table(v2), game()
+    loaded, v1 = GameData.from_table(v2), version_1_game()
     assert loaded.engine_data_hash == summary["engine_data_hash"] != v1.engine_data_hash
     assert loaded.conditions is not None
     assert v1.conditions is None
@@ -101,4 +101,4 @@ def test_a_version_2_table_loads_beside_version_1_and_changes_nothing_else() -> 
     with pytest.raises(ContractError):  # version 2 must carry its condition list
         GameData.from_table({k: v for k, v in v2.items() if k != "conditions"})
     with pytest.raises(ContractError):  # and version 1 must not
-        GameData.from_table({**table(), "conditions": []})
+        GameData.from_table({**table(), "schema_version": 1})

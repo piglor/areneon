@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { FORMAT_DIR, ROOT, fixtures, fullDex, loadInterpreter, readJson } from "./support.ts";
+import { ENGINE_DATA, fixtures, FORMAT_DIR, fullDex, loadInterpreter, readJson, ROOT } from "./support.ts";
 
 const api = loadInterpreter();
 const dex = fullDex();
@@ -113,7 +113,7 @@ describe.skipIf(!existsSync(python))("the interpreter against the reducer at req
     if (!existsSync(python)) return {} as Record<string, Record<string, any>>;
     const jobs = all.map((f) => ({ id: f.id, player: f.player, lines: f.lines, team: f.team, cuts: cutsOf(f.lines, f.id) }));
     const run = spawnSync(python, [join(here, "reduce_points.py")], {
-      input: JSON.stringify({ engine_data: join(FORMAT_DIR, "engine-data.json"), jobs }),
+      input: JSON.stringify({ engine_data: ENGINE_DATA, jobs }),
       maxBuffer: 1 << 30,
       encoding: "utf8",
     });

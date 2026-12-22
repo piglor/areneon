@@ -27,6 +27,7 @@ from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.inspector.replay_page import dex_for_ids
 from areneon_ml.reducer import Vocabulary, VocabularyError, reduce_channel
 from areneon_ml.reducer import vocab as vocab_module
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from .support import FORMAT_DIR, VOCAB
 
@@ -217,7 +218,7 @@ def test_a_bad_table_is_refused(
 
 
 def test_the_replay_page_carries_the_table_for_its_interpreter() -> None:
-    table = json.loads((FORMAT_DIR / "engine-data.json").read_text())
+    table = json.loads((engine_data_path(ACTIVE_FORMAT)).read_text())
     dex = dex_for_ids(table, set())
     assert dex["volatile_copy"] == {
         "not_copied": _table()["not_copied"],

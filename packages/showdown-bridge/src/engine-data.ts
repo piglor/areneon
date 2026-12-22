@@ -16,6 +16,8 @@
 // fixtures/showdown/<format>/NOTICE-engine-data.txt).
 
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { ajvFor } from "@areneon/schema/ajv";
 import engineDataSchema from "@areneon/schema/contracts/v1/engine-data.schema.json" with { type: "json" };
 import engineData2Schema from "@areneon/schema/contracts/v1/engine-data-2.schema.json" with { type: "json" };
@@ -39,6 +41,35 @@ export const ENGINE_DATA_2_SUMMARY = "engine-data-2.summary.json";
 export const ENGINE_DATA_FILE = "engine-data.json";
 /** The table's hash and entry counts, small enough to review in a diff. */
 export const ENGINE_DATA_SUMMARY = "engine-data.summary.json";
+
+export type EngineDataVersion = 1 | 2;
+export const ENGINE_DATA_FILES: Readonly<Record<EngineDataVersion, string>> = { 1: ENGINE_DATA_FILE, 2: ENGINE_DATA_2_FILE };
+/** Which version of the table each format plays, trains and evaluates with (Python and Rust read the same record). */
+export const ENGINE_DATA_RECORD = fileURLToPath(new URL("../../../config/regulation/engine-data.json", import.meta.url));
+
+/** The version of each format, from the record's text; any other shape is refused. */
+export function parseEngineDataVersions(text: string): Readonly<Record<string, EngineDataVersion>> {
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    return bad("the engine-data versions are not JSON");
+  }
+  const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+  if (!isObject(value) || Object.keys(value).sort().join() !== "schema_version,versions" || value.schema_version !== 1) return bad("the engine-data versions are not the record's shape");
+  const { versions } = value;
+  if (!isObject(versions) || !Object.entries(versions).every(([format, version]) => /^[a-z0-9]{1,64}$/.test(format) && (version === 1 || version === 2))) return bad("the engine-data versions name a format or a version wrongly");
+  return versions as Record<string, EngineDataVersion>;
+}
+
+export const engineDataVersions = (): Readonly<Record<string, EngineDataVersion>> => parseEngineDataVersions(readFileSync(ENGINE_DATA_RECORD, "utf8"));
+
+/** The engine-data table of a format: the one place that decides the file. */
+export function engineDataPath(formatId: string): string {
+  const version = engineDataVersions()[formatId];
+  if (version === undefined) return bad("the record names no engine-data version for this format");
+  return fileURLToPath(new URL(`../../../fixtures/showdown/${formatId}/${ENGINE_DATA_FILES[version]}`, import.meta.url));
+}
 
 const validTable = ajvFor("contract").compile(engineDataSchema);
 const validTable2 = ajvFor("contract").compile(engineData2Schema);
@@ -294,13 +325,16 @@ export function readEngineDataV2(value: unknown): EngineDataV2 {
 /**
  * Parse a stored table of either version, dispatching on its `schema_version` (a worker, learner
  * or loop is given the file a checkpoint was made for, version 1 or 2; the harness only needs its
- * hash). Any other version is refused.
+ * hash). Any other version is refused, and so is a table older than its format's version
+ * (`engineDataVersions`): it would lose what the newer one adds without a word.
  */
 export function readEngineDataAny(value: unknown): EngineData | EngineDataV2 {
   const version = typeof value === "object" && value !== null ? (value as Raw).schema_version : undefined;
-  if (version === 1) return readEngineData(value);
-  if (version === 2) return readEngineDataV2(value);
-  return bad("invalid engine data: schema_version is neither 1 nor 2");
+  if (version !== 1 && version !== 2) return bad("invalid engine data: schema_version is neither 1 nor 2");
+  const table = version === 1 ? readEngineData(value) : readEngineDataV2(value);
+  const wanted = engineDataVersions()[table.format_id];
+  if (wanted !== undefined && version < wanted) return bad(`the engine-data table is version ${version}, and ${table.format_id} needs version ${wanted} (${ENGINE_DATA_FILES[wanted]})`);
+  return table;
 }
 
 /** What the contract profile cannot say, for both versions. */

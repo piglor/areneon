@@ -24,9 +24,9 @@ from areneon_ml.progress.run import (
     ProgressRequest,
     RunPair,
 )
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 from areneon_ml.report.situational import SituationalError
 
-from tests.ml.model.support import FORMAT_DIR
 from tests.ml.progress.support import (
     FakeProgressPlayer,
     committed_manifest,
@@ -34,7 +34,7 @@ from tests.ml.progress.support import (
     make_run,
 )
 
-DATA = FORMAT_DIR / "engine-data.json"
+DATA = engine_data_path(ACTIVE_FORMAT)
 
 
 @pytest.fixture(scope="module")

@@ -19,6 +19,7 @@ from typing import Any
 
 import pytest
 import yaml  # type: ignore[import-untyped]
+from areneon_ml.regulation import ENGINE_DATA_FILES, engine_data_path
 
 from scripts import learner_benchmark_requirements as lbr
 from scripts import native_profile as np
@@ -202,7 +203,16 @@ def test_the_torch_pin_must_exist(tmp_path: Path) -> None:
 def test_the_format_id_and_engine_table_come_from_the_active_regulation() -> None:
     live = json.loads((ROOT / "config/regulation/active.json").read_text())["format_id"]
     assert np.format_id(ROOT) == live
-    assert np.engine_data(ROOT) == ROOT / "fixtures/showdown" / live / "engine-data.json"
+    assert np.engine_data(ROOT) == engine_data_path(live)
+    assert np.ENGINE_DATA_FILES == ENGINE_DATA_FILES
+
+
+def test_a_format_without_an_engine_data_version_is_refused(tmp_path: Path) -> None:
+    # The versions come from the script's own checkout.
+    (tmp_path / "config/regulation").mkdir(parents=True)
+    (tmp_path / np.ACTIVE_REGULATION).write_text('{"format_id": "a"}')
+    with pytest.raises(np.Refused, match="names no version"):
+        np.engine_data(tmp_path)
 
 
 def test_a_regulation_record_without_a_format_id_is_refused(tmp_path: Path) -> None:

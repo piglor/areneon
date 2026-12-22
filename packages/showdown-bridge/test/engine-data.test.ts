@@ -11,9 +11,12 @@ import {
   type EngineData,
   EngineDataError,
   engineDataHash,
+  engineDataPath,
   engineDataSummary,
+  engineDataVersions,
   exportEngineData,
   exportEngineDataV2,
+  parseEngineDataVersions,
   readEngineData,
   readEngineDataAny,
   readEngineDataV2,
@@ -220,12 +223,36 @@ describe("engine data version 2 (ADR-010 erratum A4 item 7)", () => {
     expect(() => readEngineDataV2(fresh)).toThrow(EngineDataError);
   });
 
+  const FROZEN = "gen9championsvgc2026regmc";
+  const tableOf = (format: string, file: string): Raw => JSON.parse(readFileSync(new URL(`../../../fixtures/showdown/${format}/${file}`, import.meta.url), "utf8")) as Raw;
+
   it("reads either version by its schema_version and refuses any other", () => {
-    expect(readEngineDataAny(fresh)).toEqual(fresh);
+    for (const file of [ENGINE_DATA_FILE, ENGINE_DATA_2_FILE]) expect(readEngineDataAny(tableOf(FROZEN, file))).toEqual(tableOf(FROZEN, file));
     expect(readEngineDataAny(fresh2)).toEqual(fresh2);
     expect(engineDataHash(readEngineDataAny(fresh2))).toBe(engineDataHash(fresh2));
     expect(() => readEngineDataAny({ ...fresh, schema_version: 3 })).toThrow(EngineDataError);
     expect(() => readEngineDataAny(null)).toThrow(EngineDataError);
+  });
+
+  it("refuses a table older than its format's version, and names the file to give", () => {
+    expect(engineDataVersions()[GOLDEN_FORMAT]).toBe(2);
+    expect(() => readEngineDataAny(fresh)).toThrow(`the engine-data table is version 1, and ${GOLDEN_FORMAT} needs version 2 (${ENGINE_DATA_2_FILE})`);
+    // A format the record does not name is a test's own.
+    expect(readEngineDataAny({ ...fresh, format_id: "gen9unlisted" }).format_id).toBe("gen9unlisted");
+  });
+
+  it("names the committed table of every format in the record", () => {
+    for (const [format, version] of Object.entries(engineDataVersions())) {
+      const table = readEngineDataAny(JSON.parse(readFileSync(engineDataPath(format), "utf8")));
+      expect([table.format_id, table.schema_version]).toEqual([format, version]);
+    }
+    expect(() => engineDataPath("gen9unlisted")).toThrow(/names no engine-data version/);
+  });
+
+  it("refuses a record of versions of any other shape, on the cases Python reads", () => {
+    const cases = JSON.parse(readFileSync(new URL("../../../fixtures/regulation/engine-data-version-cases.json", import.meta.url), "utf8")) as { accepted: string[]; refused: string[] };
+    for (const text of cases.accepted) expect(parseEngineDataVersions(text)).toEqual((JSON.parse(text) as Raw).versions);
+    for (const text of cases.refused) expect(() => parseEngineDataVersions(text), text).toThrow(EngineDataError);
   });
 
   it("refuses a condition list out of order, a repeat and a condition the engine does not define", () => {

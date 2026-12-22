@@ -433,7 +433,7 @@ def test_the_observation_kind_must_match_the_request_and_the_candidates() -> Non
 
 # The golden values: they pin the encoder's semantics. If one fails, the features changed: bump
 # ENCODER_FORMAT (and review the diff) if that was meant, then re-pin both.
-GOLDEN_VERSION = "enc1:1a4b3016fbc502aba3b4e2528ad9168f6e98110750dcddb657aac8e5501b6cb6"
+GOLDEN_VERSION = "enc1:d14592b13bfd9a5a30b0854ebfe57b2b3bbba081527f78b9e3c4e7e7d0a8d055"
 GOLDEN_TENSORS = "82bee563f834dfb8d17054a349548bd6f0772f6de7e83a2e1d4e12a0741f289f"
 GOLDEN_BOOSTED = "2542aa036be93254ab1854e29c0757e3dc2fda965a611ba336ceeaa96263933c"
 

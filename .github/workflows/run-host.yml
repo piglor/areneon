@@ -60,6 +60,7 @@ jobs:
           # The contract corpus's smallest config, in the live format (its own format's fixture teams are of an earlier pin).
           format=$(jq -r .format_id config/regulation/active.json)
           jq --arg format "$format" '.format_id = $format' fixtures/contracts/v1/training-run-config/valid/tiny.json > .tmp/smoke.json
+          data=$(.venv/bin/python -c 'from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path; print(engine_data_path(ACTIVE_FORMAT))')
           .venv/bin/python -m areneon_ml.loop run --config .tmp/smoke.json --run-dir .tmp/smoke-run --generations 1 \
-            --engine-data "fixtures/showdown/$format/engine-data.json" --worker-python .venv/bin/python --node "$node"
+            --engine-data "$data" --worker-python .venv/bin/python --node "$node"
           test -f .tmp/smoke-run/generations/g000001/manifest.json

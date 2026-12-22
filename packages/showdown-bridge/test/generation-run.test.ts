@@ -4,10 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { GOLDEN_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { writeCheckpoint } from "./checkpoint-store.ts";
 import { activeFormatSample } from "../src/active-sample.ts";
+import { engineDataPath } from "../src/engine-data.ts";
 
 const made: unknown[] = [];
 vi.mock("../src/policy-worker.ts", async (original) => ({
@@ -45,7 +46,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 describe("the run scope and one generation's play", () => {
   const file = join(dir, "tiny.json");
   writeFileSync(file, JSON.stringify(activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")))));
-  const base = (out: string): string[] => ["--config", file, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", PREVIEW, "--battle", BATTLE, "--run-dir", dir, "--engine-data", join(GOLDEN_DIR, "engine-data.json"), "--encoder-version", "enc1:x", "--worker-python", "none", "--out", out];
+  const base = (out: string): string[] => ["--config", file, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", PREVIEW, "--battle", BATTLE, "--run-dir", dir, "--engine-data", engineDataPath(GOLDEN_FORMAT), "--encoder-version", "enc1:x", "--worker-python", "none", "--out", out];
   const counted = () => {
     const calls = { pool: 0 };
     const poolSource = (engine: Parameters<typeof trainingTeamPool>[0]): Pool => (calls.pool++, trainingTeamPool(engine));

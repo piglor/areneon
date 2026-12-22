@@ -14,15 +14,15 @@ import torch
 from areneon_ml.learner import trainer
 from areneon_ml.model.batch import collate
 from areneon_ml.model.gamedata import GameData
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_benchmark as lb
 from scripts import learner_benchmark_requirements as requirements
 from tests.ml.learner.support import make_stream
-from tests.ml.model.support import FORMAT_DIR
 
 
 def game() -> GameData:
-    return GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    return GameData.from_table(json.loads((engine_data_path(ACTIVE_FORMAT)).read_text()))
 
 
 def small_set() -> list:  # type: ignore[type-arg]
@@ -67,7 +67,7 @@ def test_the_production_md_model_is_the_public_sizes_with_the_lineage_options_an
 
 def test_a_sheet_model_reads_a_synthetic_block_on_every_battle_example() -> None:
     config = lb.benchmark_config("tiny-sheet", 16, 1, "cpu")
-    game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    game = GameData.from_table(json.loads((engine_data_path(ACTIVE_FORMAT)).read_text()))
     steps, per_role = lb.synthetic_set(config, game, 1)
     plain, _ = lb.synthetic_set(lb.benchmark_config("tiny", 16, 1, "cpu"), game, 1)
     assert per_role["battle"] > 0

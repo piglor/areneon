@@ -82,11 +82,12 @@ from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, init_network
 from areneon_ml.model.options import sheet_set
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_benchmark as base
 from scripts import learner_benchmark_matrix as matrix
 from tests.ml.learner.support import episode_lines, stream_of
-from tests.ml.model.support import FORMAT_DIR, RANDOM, SAMPLES
+from tests.ml.model.support import RANDOM, SAMPLES
 
 ROOT = base.ROOT
 BenchmarkError = base.BenchmarkError
@@ -242,7 +243,7 @@ def build_inputs(
     """The generation's encoded set and the teacher's stream (written under ``directory``)."""
     refuse_private_path(directory)
     config = base.benchmark_config(model, PRODUCTION_PPO["minibatch_size"], 1, "cpu")
-    game = GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    game = GameData.from_table(json.loads(engine_data_path(ACTIVE_FORMAT).read_text()))
     steps, per_role = base.synthetic_set(config, game, decisions)
     count = teacher_examples_for(steps, PRODUCTION_PPO["imitation"]["share_ppm"], teacher_examples)
     sheets = game if sheet_set(config.model.encoder.options) is not None else None

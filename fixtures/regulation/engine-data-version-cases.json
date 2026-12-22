@@ -1,0 +1,19 @@
+{
+ "accepted": [
+  "{\"schema_version\":1,\"versions\":{\"a\":1,\"b\":2}}",
+  "{\"schema_version\":1,\"versions\":{}}"
+ ],
+ "refused": [
+  "{",
+  "[]",
+  "null",
+  "{\"schema_version\":2,\"versions\":{\"a\":1}}",
+  "{\"schema_version\":1}",
+  "{\"schema_version\":1,\"versions\":[]}",
+  "{\"schema_version\":1,\"versions\":{\"a\":1},\"x\":1}",
+  "{\"schema_version\":1,\"versions\":{\"a\":3}}",
+  "{\"schema_version\":1,\"versions\":{\"a\":\"2\"}}",
+  "{\"schema_version\":1,\"versions\":{\"A b\":1}}",
+  "{\"schema_version\":1,\"versions\":{\"a\":true}}"
+ ]
+}

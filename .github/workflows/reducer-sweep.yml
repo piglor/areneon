@@ -1,0 +1,74 @@
+name: reducer-sweep
+
+# Seeded battles of the live format on the pinned engine, with the reducer and the encoder at every request of both players
+# (packages/team-dataset/scripts/reducer-sweep.ts, scripts/reducer_sweep.py), against the engine-data table the format plays with.
+# It runs when a table, the record that names each format's version, or the reducer changes: a line the table cannot name is a
+# refusal in training, and a sweep finds it first. Every refusal is printed with its count and shortest example, and fails the job.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/reducer-sweep.yml
+      - config/regulation/**
+      - fixtures/showdown/*/engine-data*.json
+      - ml/areneon_ml/model/gamedata.py
+      - ml/areneon_ml/reducer/**
+      - packages/team-dataset/scripts/reducer-sweep.ts
+      - packages/team-dataset/src/reducer-sweep.ts
+      - scripts/reducer_sweep.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reducer-sweep-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        mix: [random-legal, uniform-all, pending-first]
+    env:
+      MIX: ${{ matrix.mix }}
+      BATTLES: "1000"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --locked
+      - name: pinned Showdown (cached by the submodule commit)
+        uses: ./.github/actions/showdown
+      - name: the contract corpus's smallest run config, on the live format's fixture teams
+        run: |
+          cat > sweep-config.ts <<'TS'
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { ACTIVE_FORMAT, loadEngine } from "./packages/showdown-bridge/src/index.ts";
+          import { verifiedDatasetHash } from "./packages/team-dataset/src/dataset-hash.ts";
+          const path = `fixtures/teams/${ACTIVE_FORMAT}/datasets/fixtures-v1`;
+          const tiny = JSON.parse(readFileSync("fixtures/contracts/v1/training-run-config/valid/tiny.json", "utf8"));
+          const generation = { ...tiny.generation, max_turns: 200, excluded_abilities: [] };
+          const team_dataset = { path, dataset_hash: verifiedDatasetHash(loadEngine(), path, ACTIVE_FORMAT) };
+          writeFileSync("sweep.json", JSON.stringify({ ...tiny, format_id: ACTIVE_FORMAT, generation, team_dataset }));
+          TS
+          node sweep-config.ts
+      - name: the battles
+        run: node packages/team-dataset/scripts/reducer-sweep.ts --config sweep.json --mix "$MIX" --battles "$BATTLES" --out sweep.jsonl
+      - name: the reducer and the encoder at every request
+        run: |
+          set -o pipefail
+          uv run python scripts/reducer_sweep.py sweep.jsonl | tee -a "$GITHUB_STEP_SUMMARY"

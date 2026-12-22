@@ -13,7 +13,7 @@ from typing import Any
 
 from areneon_ml.reducer import Vocabulary, reduce_channel
 
-from .support import FORMAT_DIR, HEADER, TEAM, VOCAB, opp
+from .support import FORMAT_DIR, HEADER, TEAM, VOCAB_1, opp
 
 VOCAB_2 = Vocabulary.from_engine_data(json.loads((FORMAT_DIR / "engine-data-2.json").read_text()))
 START = "|-start|p2a: Venusaur|"
@@ -41,7 +41,7 @@ def test_the_bare_end_clears_it_and_a_version_1_table_tracks_nothing() -> None:
         ).derived
         == {}
     )
-    assert opp(run(f"{START}stockpile2", vocab=VOCAB), "Venusaur").derived == {}
+    assert opp(run(f"{START}stockpile2", vocab=VOCAB_1), "Venusaur").derived == {}
 
 
 def test_switching_out_clears_it() -> None:

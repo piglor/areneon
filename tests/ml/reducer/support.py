@@ -8,11 +8,11 @@ from typing import Any
 
 from areneon_ml.reducer import BattleState, PokemonState, Vocabulary, reduce_channel
 from areneon_ml.reducer.vocab import to_id
-from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 ROOT = Path(__file__).resolve().parents[3]
 FORMAT_DIR = ROOT / "fixtures" / "showdown" / ACTIVE_FORMAT
-VOCAB = Vocabulary.from_engine_data(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+VOCAB = Vocabulary.from_engine_data(json.loads((engine_data_path(ACTIVE_FORMAT)).read_text()))
 TEAM: list[dict[str, Any]] = json.loads((FORMAT_DIR / "synthetic-team.json").read_text())
 
 _SPECIES = ("Venusaur", "Charizard", "Blastoise", "Pikachu", "Snorlax", "Gengar")
@@ -185,3 +185,7 @@ def leaks(
                     del mon["recent"][key]
     found.extend(f"integer {n}" for n in integers(scanned) if n > PERCENT)
     return found
+
+
+#: The live format's version 1 table: no condition list, so any volatile's name is kept as it is.
+VOCAB_1 = Vocabulary.from_engine_data(json.loads((FORMAT_DIR / "engine-data.json").read_text()))

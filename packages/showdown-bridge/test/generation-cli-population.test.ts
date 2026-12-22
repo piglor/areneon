@@ -4,12 +4,13 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { GOLDEN_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine } from "../src/engine.ts";
 import { featureSetup, trainingTeamPool } from "../src/league-generation.ts";
 import type { PopulationCliInput } from "../src/population-cli.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import { populationConfig } from "./population-support.ts";
+import { engineDataPath } from "../src/engine-data.ts";
 
 const seen: PopulationCliInput[] = [];
 const hooks = { failing: false };
@@ -41,7 +42,7 @@ describe("the population branch of play-generation", () => {
     set(hash);
     const file = join(dir, "c.json");
     writeFileSync(file, JSON.stringify(raw));
-    const base = ["--config", file, "--generation", "1", "--run-dir", dir, "--engine-data", join(GOLDEN_DIR, "engine-data.json"), "--encoder-version", "enc1:x", "--worker-python", "none", ...member(0), ...member(1)];
+    const base = ["--config", file, "--generation", "1", "--run-dir", dir, "--engine-data", engineDataPath(GOLDEN_FORMAT), "--encoder-version", "enc1:x", "--worker-python", "none", ...member(0), ...member(1)];
     let loaded = 0;
     const source = (engine: Parameters<typeof trainingTeamPool>[0]) => (loaded++, trainingTeamPool(engine));
     hooks.failing = true;

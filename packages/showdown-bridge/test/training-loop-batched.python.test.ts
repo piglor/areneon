@@ -8,14 +8,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { GOLDEN_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { policyId } from "../src/policy-protocol.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { activeFormatSample } from "../src/active-sample.ts";
+import { engineDataPath } from "../src/engine-data.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
-const DATA = join(GOLDEN_DIR, "engine-data.json");
+const DATA = engineDataPath(GOLDEN_FORMAT);
 // The tiny sample played for the active format (the sample itself is frozen at the sample engine's format).
 const TINY = ((): string => {
   const file = join(mkdtempSync(join(tmpdir(), "tiny-active-")), "tiny.json");

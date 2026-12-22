@@ -53,6 +53,10 @@ DATASET_HASH = "4424e6a854a5421cef297408cb3cb405250ec186506169787b9415a1e06297d9
 DATASET_ASSET = "train-md-v1.tar.gz"
 GITHUB = "https://github.com"
 ACTIVE_REGULATION = "config/regulation/active.json"
+#: Which engine-data table each format plays with (this script has only the standard library, so
+#: it reads the record that ``areneon_ml.regulation`` reads).
+ENGINE_DATA_VERSIONS = Path(__file__).resolve().parents[1] / "config/regulation/engine-data.json"
+ENGINE_DATA_FILES = {1: "engine-data.json", 2: "engine-data-2.json"}
 BASE_CONFIG = "config/training/public-gpu16-window.json"
 BASE_PLAN = "config/throughput/mc-window-generations.json"
 #: Environment names a variant may not set: the harness sets them itself, or they would break what is measured.
@@ -273,8 +277,12 @@ def format_id(root: Path) -> str:
 
 
 def engine_data(root: Path) -> Path:
-    """The engine-derived table of the live format."""
-    return root / "fixtures/showdown" / format_id(root) / "engine-data.json"
+    """The engine-derived table of the live format, in the version the format plays with."""
+    record = json.loads(ENGINE_DATA_VERSIONS.read_text(encoding="utf-8"))
+    version = record["versions"].get(format_id(root))
+    if version not in ENGINE_DATA_FILES:
+        raise Refused("the engine-data record names no version for the live format")
+    return root / "fixtures/showdown" / format_id(root) / ENGINE_DATA_FILES[version]
 
 
 def ledger_form(root: Path, admission12: str) -> Path:

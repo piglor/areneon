@@ -38,13 +38,13 @@ from typing import Any
 import torch
 
 from areneon_ml.checkpoint.files import CheckpointFileError, load_checkpoint
-from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.population_model import run_is_population
 from areneon_ml.loop import layout
 from areneon_ml.model.batch import collate
 from areneon_ml.model.encoder import EncodedQuery, Encoder, EncodingError
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import PolicyNetwork
+from areneon_ml.regulation import engine_data_path
 from areneon_ml.worker.view import encoder_input
 
 ROLES = ("battle", "preview")
@@ -488,7 +488,7 @@ def check_run(  # noqa: PLR0913
     # Generation 0 has no stream of its own: its networks score generation 1's decisions.
     stream = layout.generation_dir(run_dir, max(generation, 1)) / "stream.jsonl"
     format_id = _format_id(run_dir, generation)
-    table = engine_data or REPO / "fixtures" / "showdown" / format_id / "engine-data.json"
+    table = engine_data or engine_data_path(format_id)
     try:
         game = GameData.from_table(json.loads(table.read_text(encoding="utf-8")))
     except (OSError, ValueError, KeyError, TypeError) as exc:

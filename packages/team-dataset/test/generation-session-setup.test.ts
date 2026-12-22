@@ -6,10 +6,10 @@ import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ACTIVE_FORMAT, engineDataHash, readEngineDataAny, resolveFormat, runGenerationCli } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, engineDataHash, engineDataPath, readEngineDataAny, resolveFormat, runGenerationCli } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
-import { GOLDEN_DIR, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
+import { GOLDEN_FORMAT, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import { trainingTeamPool } from "../../showdown-bridge/src/league-generation.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
@@ -17,7 +17,7 @@ import { engine } from "./support.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const FAKE = fileURLToPath(new URL("../../showdown-bridge/test/fake-policy-worker.ts", import.meta.url));
-const DATA = join(GOLDEN_DIR, "engine-data.json");
+const DATA = engineDataPath(GOLDEN_FORMAT);
 
 let dir: string;
 beforeAll(() => {

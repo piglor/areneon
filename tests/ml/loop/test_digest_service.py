@@ -14,9 +14,9 @@ import pytest
 from areneon_ml.loop import digest_service
 from areneon_ml.loop.digest_service import DigestRefused, DigestService
 from areneon_ml.model.query_digest import query_digest
-from areneon_ml.regulation import active_format_sample
+from areneon_ml.regulation import ACTIVE_FORMAT, active_format_sample, engine_data_path
 
-from tests.ml.model.support import FORMAT_DIR, encoder, sample
+from tests.ml.model.support import encoder, sample
 
 
 def query_of(name: str) -> dict[str, Any]:
@@ -191,7 +191,7 @@ def test_main_builds_the_encoder_of_the_run_config(tmp_path: Path) -> None:
     config.write_text(json.dumps(raw))
     out = io.StringIO()
     code = digest_service.main(
-        ["--config", str(config), "--engine-data", str(FORMAT_DIR / "engine-data.json")],
+        ["--config", str(config), "--engine-data", str(engine_data_path(ACTIVE_FORMAT))],
         stdin=frames({"id": 1, "query": query_of("preview")}),
         stdout=out,
     )
@@ -210,7 +210,7 @@ def test_main_refuses_an_unreadable_config(
             "--config",
             str(tmp_path / "none.json"),
             "--engine-data",
-            str(FORMAT_DIR / "engine-data.json"),
+            str(engine_data_path(ACTIVE_FORMAT)),
         ],
         stdin=frames(),
         stdout=io.StringIO(),

@@ -60,6 +60,7 @@ from .support import (
     observation,
     request_points,
     sample,
+    version_1_game,
 )
 from .test_encoder import PAIRS, kind_of, pair_query, same
 from .test_options import TODAY_ENCODER_VERSION
@@ -72,7 +73,7 @@ def game2() -> GameData:
 
 @cache
 def game1() -> GameData:
-    return GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    return version_1_game()
 
 
 ON = replace(TINY_ENCODER, options=read_options("encoder", {EXACT_VOLATILES: True}))
@@ -98,7 +99,7 @@ def field_col(prefix: str, name: str) -> int:
 
 
 def test_with_the_option_absent_everything_is_today_s() -> None:
-    assert encoder_version(game1(), TINY_ENCODER) == TODAY_ENCODER_VERSION
+    assert encoder_version(game2(), TINY_ENCODER) == TODAY_ENCODER_VERSION
     assert Layout.of(TINY_ENCODER, game2()) == Layout.of(TINY_ENCODER)
     assert "options" not in TINY_ENCODER.as_dict()
     assert "exact_volatiles" not in json.dumps(Layout.of(TINY_ENCODER).as_dict())

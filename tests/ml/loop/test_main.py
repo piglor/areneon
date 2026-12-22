@@ -19,13 +19,13 @@ from areneon_ml.loop.__main__ import EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.driver import Loop
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayError
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from tests.ml.learner.support import tiny_config
 from tests.ml.loop.support import FakePlayer
 from tests.ml.loop.test_population import FakePopulationPlayer, population_config
-from tests.ml.model.support import FORMAT_DIR
 
-DATA = FORMAT_DIR / "engine-data.json"
+DATA = engine_data_path(ACTIVE_FORMAT)
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -413,7 +413,7 @@ def backend_config(tmp_path: Path) -> tuple[Path, Path]:
         (samples / "backend-admission/valid/battle-step-provisional.json").read_text()
     )
     # the contract sample names the frozen sample engine; the run checks the live pin
-    engine_data = json.loads((FORMAT_DIR / "engine-data.json").read_text())
+    engine_data = json.loads((engine_data_path(ACTIVE_FORMAT)).read_text())
     ledger["showdown_commit"] = engine_data["showdown_commit"]
     raw = tiny_config().raw
     raw["generation"]["backends"] = [

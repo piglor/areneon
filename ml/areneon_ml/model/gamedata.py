@@ -24,6 +24,7 @@ import torch
 from areneon_contracts.contracts import jcs, sha256_hex, validate
 
 from areneon_ml.reducer import Vocabulary
+from areneon_ml.regulation import EngineDataVersionError, check_engine_data_version
 
 NONE = 0
 UNKNOWN = 1
@@ -135,6 +136,10 @@ class GameData:
             "engine-data-2" if table.get("schema_version") == WITH_CONDITIONS else "engine-data",
             table,
         )
+        try:
+            check_engine_data_version(table["format_id"], table["schema_version"])
+        except EngineDataVersionError as error:
+            raise GameDataError(str(error)) from error
         types = IdVocab.of("type", [t["id"] for t in table["types"]])
         targets: list[str] = table["move_targets"]
         flags: list[str] = table["move_flags"]

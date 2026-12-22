@@ -45,7 +45,7 @@ use crate::seat_log::SeatChannel;
 
 /// The exported tables of the format (species, items, moves, terrains), relative to the repository root.
 fn engine_data_file() -> Result<String, ObservedError> {
-    active::fixture_file("engine-data.json").map_err(ObservedError::Data)
+    active::engine_data_file().map_err(ObservedError::Data)
 }
 
 /// The committed volatile-copy table the public-state wrapper adds to the reader's data.

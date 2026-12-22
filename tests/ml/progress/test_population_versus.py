@@ -14,11 +14,11 @@ from areneon_ml.loop.warm_start import import_clone
 from areneon_ml.progress import run as run_module
 from areneon_ml.progress.run import ProgressError, VersusSpec
 from areneon_ml.progress.run import progress_generation as evaluate
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from tests.ml.loop.test_population import gen_path, make_population, population_config
 from tests.ml.loop.test_population_copy import Dominant, config_with_copies
 from tests.ml.loop.test_warm_start import clone_ids, clone_output
-from tests.ml.model.support import FORMAT_DIR
 from tests.ml.progress.support import (
     FakeProgressPlayer,
     committed_manifest,
@@ -28,7 +28,7 @@ from tests.ml.progress.support import (
 from tests.ml.progress.test_population import with_dataset
 
 ENCODER = "enc-other"
-DATA = FORMAT_DIR / "engine-data.json"
+DATA = engine_data_path(ACTIVE_FORMAT)
 
 
 def pop_config(key: str, seeds: tuple[int, int] | None) -> RunConfig:

@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ACTIVE_FORMAT, ALLOWED_DIFFERING_FIELDS, actorRule, computedFeatureSetup, engineDataHash, featureSetIdentity, featureSetRebindSha256, unchangedHash, featureSetup, loadEngine, policyId, type PolicyClient, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, actorRule, ALLOWED_DIFFERING_FIELDS, computedFeatureSetup, engineDataHash, engineDataPath, featureSetIdentity, featureSetRebindSha256, featureSetup, loadEngine, type PolicyClient, policyId, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend, unchangedHash } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { FRESH_MIXES, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
@@ -20,7 +20,7 @@ const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const FIXTURE_RUN = join(ROOT, `fixtures/loop/${ACTIVE_FORMAT}/population-run`);
 const FAKE_WORKER = join(ROOT, "packages/showdown-bridge/test/fake-policy-worker.ts");
-const DATA_FILE = join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json");
+const DATA_FILE = engineDataPath(FORMAT);
 const ENCODER_RECORD = "encoder-rebind-6f3d19f02b0e-ed2e3d2e33d8.json";
 /** A directory holding the committed encoder rebind record with a test approval (never the owner's): the fixture pair is of the old cut (#1636). */
 const approvedEncoderRecords = (): string => {

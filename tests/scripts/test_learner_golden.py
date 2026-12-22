@@ -40,9 +40,9 @@ from areneon_ml.learner.config import read_run_config
 from areneon_ml.learner.trainer import configure_learner
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_production_benchmark as lp
-from tests.ml.model.support import FORMAT_DIR
 
 #: The committed reference values of the golden run, per micro-batch.
 REFERENCE = lp.ROOT / "fixtures/learner/golden-updates.json"
@@ -367,7 +367,7 @@ def test_the_benchmarks_default_precision_is_fp32() -> None:
     assert inspect.signature(lp.measure).parameters["precision"].default == "fp32"
     networks = lp.build_learner(
         lp.production_config("tiny", 256, 2, "cpu", "0" * 64),
-        GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text())),
+        GameData.from_table(json.loads((engine_data_path(ACTIVE_FORMAT)).read_text())),
         torch.device("cpu"),
         64,
         None,
