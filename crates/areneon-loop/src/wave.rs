@@ -996,9 +996,19 @@ impl<E: Engine> Half<E> {
             .into_par_iter()
             .map(|job| encode_game(encoder, job))
             .collect();
+        self.place_rows(job_slots, done)
+    }
+
+    /// Put the rows of the games in their places, in slot order; the slots of the games that are dropped are given back, and any
+    /// other error is the attempt's.
+    fn place_rows(
+        &mut self,
+        slots: Vec<Slot>,
+        done: Vec<Result<Vec<RowRef>, AttemptError>>,
+    ) -> Result<Vec<Slot>, AttemptError> {
         let mut places = self.rows.iter_mut();
         let mut refused = Vec::new();
-        for (slot, game) in job_slots.into_iter().zip(done) {
+        for (slot, game) in slots.into_iter().zip(done) {
             match game {
                 Ok(rows) => {
                     for row in rows {

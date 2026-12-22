@@ -153,7 +153,7 @@ impl NativeGameRecord {
 
 #[cfg(test)]
 mod tests {
-    use super::{ChoiceRecord, DecisionRecord, NativeGameRecord};
+    use super::{ChoiceRecord, DecisionRecord, Forfeit, Json, NativeGameRecord};
     use crate::sampler::Player;
 
     #[test]
