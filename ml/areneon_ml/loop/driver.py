@@ -1078,22 +1078,14 @@ def _population_inputs(
 
 
 def _lineage_records(run_dir: Path, newest: int) -> list[CheckpointRecord]:
-    """The records of a single lineage's committed generations. One whose games were partly native
-    has to say so (``simulators``): adoption reads the engine and its tier only there."""
-    records = []
-    for generation in range(newest + 1):
-        directory = layout.generation_dir(run_dir, generation)
-        league = directory / "league-run.json"
-        native = layout.read_json(league).get("native") if league.exists() else None
-        for role in ROLES:
-            record = read_record(layout.read_json(directory / "records" / f"{role}.json"))
-            if native is not None and native["native_games"] > 0 and record.simulators is None:
-                raise LoopError(
-                    f"generation {generation} played games natively and its {role} record names no "
-                    "simulator: it was written before records did, and is no evidence of provenance"
-                )
-            records.append(record)
-    return records
+    """The records of a single lineage's committed generations."""
+    return [
+        read_record(
+            layout.read_json(layout.generation_dir(run_dir, g) / "records" / f"{role}.json")
+        )
+        for g in range(newest + 1)
+        for role in ROLES
+    ]
 
 
 def provenance_inputs(
