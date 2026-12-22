@@ -82,7 +82,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
   };
   const cli = (argv: string[], change: Partial<RunArchiveDeps> = {}): Promise<number> =>
     runArchiveCli([...argv, "--bucket", BUCKET], {
-      env: ENV_TOKEN, openStore: () => store, deleteIsDenied: () => Promise.resolve(true), provenance: () => undefined, sheetConfig: () => "", alive: () => false, syntheticDataset: () => "",
+      env: ENV_TOKEN, openStore: () => store, deleteIsDenied: () => Promise.resolve(true), provenance: () => undefined, sheetConfig: () => "", alive: () => false, syntheticDataset: () => "", syntheticTeams: () => new Set(),
       sleep: () => Promise.reject(new Error("no wait expected")), out: () => undefined, err: () => undefined, ...change,
     });
 

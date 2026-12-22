@@ -15,6 +15,8 @@ import { checkFile, checkText } from "./run-archive-scan.ts";
 export interface Source {
   readonly path: string;
   readonly bytes?: Uint8Array;
+  /** Where the file is, when that is not its path in the directory. */
+  readonly file?: string;
 }
 
 interface GenerationManifest {
@@ -54,9 +56,9 @@ export interface Known {
 
 /** Nothing is stored before all of it was searched for names, its files' names included. */
 export function checkSources(dir: string, sources: readonly Source[]): void {
-  for (const { path, bytes } of sources) {
+  for (const { path, bytes, file } of sources) {
     checkText(path);
-    if (bytes === undefined) checkFile(join(dir, path));
+    if (bytes === undefined) checkFile(file ?? join(dir, path));
     else checkText(Buffer.from(bytes).toString("utf8"));
   }
 }
@@ -84,12 +86,12 @@ export async function packFiles(dir: string, sources: readonly Source[], sink: P
     }
     filled = 0;
   };
-  for (const { path, bytes } of sources) {
+  for (const { path, bytes, file } of sources) {
     const hash = createHash("sha256");
     let size = 0;
     let fd: number | undefined;
     try {
-      if (bytes === undefined) fd = openSync(join(dir, path), "r");
+      if (bytes === undefined) fd = openSync(file ?? join(dir, path), "r");
       for (;;) {
         const read = fd === undefined ? Buffer.from(bytes as Uint8Array).copy(segment, filled, size) : readSync(fd, segment, filled, segmentBytes - filled, size);
         if (read === 0) break;

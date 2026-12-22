@@ -6,7 +6,8 @@
 // `--progress-dir` named `<run-dir>.progress-<word>`), the watchdog's plateau
 // matches to `<run-dir>.plateau/`: one directory per evaluated generation, each
 // committed whole and never changed, and beside the root a log of looks that
-// only grows. A copy is the whole root and its log, in the parts of the archive,
+// only grows. The battle campaign of the run's pair (`<run-dir>.campaign/`,
+// run-archive-campaign.ts) is kept in the same way. A copy is the whole root and its log, in the parts of the archive,
 // with an `evaluations/<root>-<n>.json` that lists the files, written last. More
 // results make another copy, which must hold all that the one before it held.
 //
@@ -29,6 +30,7 @@ import { basename, dirname, join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, isSafeRelativePath, jcs, type Json, readProgressEvaluationRecordV2, readProgressGameRecord, readTrainingRunConfig, type RunArchiveIndex } from "@areneon/showdown-bridge";
 import { type ArchivedRun, EVALUATION_ROOT, evaluationKey, evaluationsPrefix, parse, partKey, RunArchiveError, SEGMENT_BYTES, sha256Of, walk } from "./run-archive.ts";
+import { CAMPAIGN, campaignCheck, campaignFiles, type CampaignPorts } from "./run-archive-campaign.ts";
 import { checkSources, packFiles, type Source } from "./run-archive-pack.ts";
 import { lockFile, putPart } from "./run-archive-push.ts";
 
@@ -61,6 +63,7 @@ export function evaluationRoots(runDir: string): string[] {
 /** The files of a root whose evaluations have all finished, each held to its generation's own manifest. */
 function rootFiles(runDir: string, root: string): Source[] {
   const at = evaluationPath(runDir, root);
+  if (root === CAMPAIGN) return campaignFiles(at).sort((a, b) => (a.path < b.path ? -1 : 1));
   const all = readdirSync(at).filter((name) => name !== ".lock");
   // A plateau match ends with its run; what it left half done is of no use to anybody. (It does not run: its lock is held here.)
   const names = root === "plateau" ? all.filter((name) => !name.startsWith(".")) : all;
@@ -93,7 +96,7 @@ const PUBLIC_LOOKS = new Set(["progress", "report", "replay"]);
 const LOOK_KEYS = "at,command,games,generations,matches,prev,run_id,schema_version,seq";
 
 /** Refuse a root unless all of it is of this run and of teams that are known to be synthetic. */
-function checkSynthetic(run: ArchivedRun, root: string, sources: readonly Source[], verified: readonly string[]): void {
+function checkSynthetic(run: ArchivedRun, root: string, sources: readonly Source[], verified: readonly string[], campaign: CampaignPorts): void {
   const config = readTrainingRunConfig(parse(join(run.dir, ARCHIVED_RUN_CONFIG)));
   const own = config.team_dataset?.dataset_hash;
   const isSynthetic = ({ path, bytes }: Source): boolean => {
@@ -118,6 +121,16 @@ function checkSynthetic(run: ArchivedRun, root: string, sources: readonly Source
     const game = readProgressGameRecord(value);
     return (game.data_class as string) === "synthetic" && game.run_id === run.runKey && game.generation === generation;
   };
+  if (root === CAMPAIGN) {
+    try {
+      const isRecord = (path: string): boolean => PUBLIC_FILE.test(path) && isSynthetic({ path: `${root}/${path}`, bytes: readFileSync(evaluationPath(run.dir, `${root}/progress/${path}`)) });
+      const isSound = campaignCheck(run, config, evaluationPath(run.dir, root), campaign, isRecord);
+      if (sources.every(({ path }) => isSound(path.slice(root.length + 1)))) return;
+    } catch {
+      // as below
+    }
+    throw new RunArchiveError("evaluation_private");
+  }
   if (sources.some(({ path }) => path !== root + LOOKS && !PUBLIC_FILE.test(path.slice(root.length + 1)))) {
     throw new RunArchiveError("evaluation_private", "; it holds another file than its manifest.json, its progress.json and the games in games/, and only those are allowed: move the rest elsewhere");
   }
@@ -184,11 +197,14 @@ export function evaluationIsHere(runDir: string, index: EvaluationIndex): boolea
   });
 }
 
+/** Nothing is known of the teams: every campaign is refused. */
+const NO_CAMPAIGN: CampaignPorts = { teams: () => new Set(), readers: {} };
+
 /**
  * Store one root unless its newest copy says it all already; returns the number of the copy that does. `verified`: the hashes
  * of team datasets that were read and found synthetic just before, beside the run config's own.
  */
-export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root: string, verified: readonly string[] = [], segmentBytes = SEGMENT_BYTES): Promise<number> {
+export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root: string, verified: readonly string[] = [], segmentBytes = SEGMENT_BYTES, campaign: CampaignPorts = NO_CAMPAIGN): Promise<number> {
   const unlock = lockFile(join(evaluationPath(run.dir, root), ".lock"));
   if (unlock === null) throw new RunArchiveError("evaluation_running");
   try {
@@ -198,7 +214,7 @@ export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root:
     } catch (error) {
       throw error instanceof RunArchiveError ? error : new RunArchiveError("evaluation_changed");
     }
-    checkSynthetic(run, root, sources, verified);
+    checkSynthetic(run, root, sources, verified, campaign);
     const last = (await storedEvaluations(store, run.runKey)).find((index) => index.root === root) ?? null;
     if (last !== null && (last.run_config_hash !== run.configHash || !evaluationIsHere(run.dir, last))) throw new RunArchiveError("evaluation_changed");
     const { files } = await packFiles(run.dir, sources, undefined, segmentBytes);

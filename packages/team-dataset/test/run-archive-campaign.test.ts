@@ -1,0 +1,184 @@
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { InMemoryObjectStore } from "@areneon/object-store";
+import { jcs, type Json } from "@areneon/showdown-bridge";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR } from "../src/native-campaign.ts";
+import { evaluationKey, openRun, RunArchiveError, sha256Of, walk } from "../src/run-archive.ts";
+import type { CampaignPorts } from "../src/run-archive-campaign.ts";
+import { pushEvaluation, storedEvaluations } from "../src/run-archive-evaluation.ts";
+import { pullRun } from "../src/run-archive-pull.ts";
+import { lockFile, pushCommitted } from "../src/run-archive-push.ts";
+import { CONFIG_HASH, DATASET_HASH, evaluate, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, tinyConfig } from "./run-archive-support.ts";
+
+type Rec = Record<string, unknown>;
+const TEAMS = ["1", "2", "3"].map((digit) => digit.repeat(64));
+const ports: CampaignPorts = {
+  teams: () => new Set(TEAMS),
+  readers: { "campaign.json": (value) => expect(Object.keys(value as object)).toEqual(["hours"]) },
+};
+const IDENTITY: Rec = {
+  lineage_id: tinyConfig().lineage_id, run_config_hash: CONFIG_HASH, generation: 0, member: null, checkpoints: { preview: "a".repeat(64), battle: "b".repeat(64) },
+  encoder_version: `enc1:${"c".repeat(64)}`, features_hash: null, play: { temperature_ppm: 1_000_000 }, policy_id: `policy:${"d".repeat(64)}`, mode: "sample", sheet_hash: "e".repeat(64),
+};
+const SOURCE: Rec = {
+  fork_commit: "f".repeat(40), pool_hash: "4".repeat(64), format_id: tinyConfig().format_id, max_turns: 100, shown_species: "5".repeat(64), refused: { teams: 1, entities: [{ entity: "item:mirrorherb", teams: 1 }] },
+  actor_mix: { mixes: ["uniform-all", "pair"], pair: IDENTITY, open_format: "openformat", pair_tests_sha256: "6".repeat(64) },
+};
+const BATTLE: Rec = {
+  source: SOURCE, index: 0, battle_id: "fresh/pair/0", format_id: "openformat", seed: "sodium,3e42", team_hashes: { p1: TEAMS[0], p2: TEAMS[1] }, steps: 2, base: ["ability:blaze", "species:charizard"],
+  exercised: [[], ["move:protect"]], classes: [["residual_order"], []], difference: null, blocks: { requests: 9, refused: 0 }, ms: { record: 5, natural: 1, forced: 1 },
+};
+const UNPLAYABLE: Rec = { source: SOURCE, index: 1, unplayable: { phase: "record", engine_error: "choices-done-after-request", turn: 3, request_seq: 7 } };
+const PAIR_TESTS: Rec = {
+  format: "pair-tests/1", policy_id: IDENTITY.policy_id, t1: { preview_alarm: false, battle_alarm: false, report_sha256: "7".repeat(64) }, t2: { games: 400, score_lower_bound_ppm: 600_000, record_sha256: "8".repeat(64) },
+  t3: { steps_per_group: 9, distance_ppm: 5, scripted_distance_ppm: 9, shards_sha256: ["9".repeat(64)] },
+};
+
+let root: string;
+let dir: string;
+let at: string;
+let store: InMemoryObjectStore;
+beforeEach(() => {
+  root = scratchDir();
+  dir = makeRun(root, 1);
+  at = `${dir}.campaign`;
+  store = newStore();
+});
+afterEach(() => removeDir(root));
+
+const lines = (...rows: Rec[]): string => rows.map((row) => `${JSON.stringify(row)}\n`).join("");
+/** Write the list last, as the command does. */
+function finish(change: Rec = {}): void {
+  rmSync(join(at, "files.json"), { force: true });
+  const paths = walk(at, ".").map((path) => path.slice(2)).filter((path) => path !== ".lock" && !path.startsWith("logs/")).sort();
+  const files = paths.map((path) => ({ path, size: readFileSync(join(at, path)).byteLength, sha256: sha256Of(readFileSync(join(at, path))) }));
+  put(at, "files.json", jcs({ schema_version: 1, data_class: "synthetic", run_key: RUN_KEY, run_config_hash: CONFIG_HASH, generation: 0, dataset_hashes: [DATASET_HASH], files, ...change } as unknown as Json));
+}
+/** A finished campaign; `files` replaces or adds. */
+function campaign(files: Record<string, string> = {}, change: Rec = {}): void {
+  removeDir(at);
+  evaluate(join(root, "other"), "progress", 0);
+  const record = readFileSync(join(root, "other.progress/g000000/progress.json"), "utf8");
+  const whole = {
+    "campaign.json": '{"hours":1}', "pair-identity.json": JSON.stringify(IDENTITY), "pair-tests.json": JSON.stringify(PAIR_TESTS), "progress/g000000/progress.json": record,
+    "shards/shard-0.jsonl": lines(BATTLE, UNPLAYABLE), "tests/shard-0.jsonl": lines({ ...BATTLE, team_hashes: { p1: TEAMS[2], p2: TEAMS[2] } }), "logs/play.log": "/home/ada", ".lock": "", ...files,
+  };
+  for (const [path, content] of Object.entries(whole)) put(at, path, content);
+  finish(change);
+}
+const push = async (use = ports): Promise<number> => pushEvaluation(store, await openRun(dir), "campaign", [], 1000, use);
+const code = async (use = ports): Promise<string> => {
+  try {
+    await push(use);
+  } catch (error) {
+    if (error instanceof RunArchiveError) return error.code;
+    throw error;
+  }
+  return "none";
+};
+const changed = (value: Rec, change: Rec): Rec => ({ ...value, ...change });
+
+describe("storing the battle campaign of a run's pair", () => {
+  it("stores what its list names and the list, not the logs, and a pull brings it back", async () => {
+    campaign();
+    expect(await push()).toBe(0);
+    expect(await push()).toBe(0);
+    const [stored] = await storedEvaluations(store, RUN_KEY);
+    expect(stored?.files.map((file) => file.path)).toEqual(["campaign.json", "files.json", "pair-identity.json", "pair-tests.json", "progress/g000000/progress.json", "shards/shard-0.jsonl", "tests/shard-0.jsonl"].map((path) => `campaign/${path}`));
+    expect(await store.head(evaluationKey(RUN_KEY, "campaign", 0))).not.toBeNull();
+    await pushCommitted(store, await openRun(dir));
+    const out = join(root, "home");
+    await pullRun({ store, runKey: RUN_KEY, out, provenance: () => undefined, sheetConfig: () => "", slim: true });
+    for (const { path } of stored?.files ?? []) expect(readFileSync(`${out}.${path}`), path).toEqual(readFileSync(`${dir}.${path}`));
+    expect(existsSync(`${out}.campaign/logs`)).toBe(false);
+  });
+
+  it("refuses one that is going on, is not finished, or is not what its list says", async () => {
+    campaign();
+    const unlock = lockFile(join(at, ".lock")) as () => void;
+    expect(await code()).toBe("evaluation_running");
+    unlock();
+    const list = readFileSync(join(at, "files.json"), "utf8");
+    rmSync(join(at, "files.json"));
+    expect(await code()).toBe("evaluation_unfinished");
+    for (const text of ["{", `${list}\n`, list.replace('"size":11', '"size":12')]) {
+      put(at, "files.json", text);
+      expect(await code(), text.slice(0, 5)).toBe("evaluation_changed");
+    }
+    put(at, "files.json", list);
+    put(at, "notes.txt", "x"); // not listed
+    expect(await code()).toBe("evaluation_changed");
+    rmSync(join(at, "notes.txt"));
+    writeFileSync(join(at, "campaign.json"), '{"hours":2}');
+    expect(await code()).toBe("evaluation_changed");
+    expect(store.writes).toEqual([]);
+  });
+
+  const mix = SOURCE.actor_mix as Rec;
+  const shard = (row: Rec): Record<string, string> => ({ "shards/shard-0.jsonl": lines(row) });
+  const unplayable = (change: Rec): Record<string, string> => shard(changed(UNPLAYABLE, { unplayable: changed(UNPLAYABLE.unplayable as Rec, change) }));
+  it.each<[string, Record<string, string>, Rec?]>([
+    ["a battle with a team that is not of the dataset", shard(changed(BATTLE, { team_hashes: { p1: TEAMS[0], p2: "0".repeat(64) } }))],
+    ["a battle without its teams' hashes", shard(changed(BATTLE, { team_hashes: { p1: TEAMS[0] } }))],
+    ["a battle with a field nobody knows", shard(changed(BATTLE, { teams: "Charizard @ Life Orb" }))],
+    ["a team where an entity belongs", shard(changed(BATTLE, { base: ["Charizard @ Life Orb\nAbility: Blaze"] }))],
+    ["a team in a difference", shard(changed(BATTLE, { difference: { mode: "natural", kind: "state", step: 1, seat: null, where: "Charizard @ Life Orb" } }))],
+    ["a battle of another pair", shard(changed(BATTLE, { source: changed(SOURCE, { actor_mix: changed(mix, { pair: changed(IDENTITY, { policy_id: `policy:${"0".repeat(64)}` }) }) }) }))],
+    ["a battle of a corpus without a pair", shard(changed(BATTLE, { source: changed(SOURCE, { actor_mix: undefined }) }))],
+    ["a battle of another format", shard(changed(BATTLE, { source: changed(SOURCE, { format_id: "otherformat" }) }))],
+    ["a battle in a format its corpus does not name", shard(changed(BATTLE, { format_id: "otherformat" }))],
+    ["a corpus with a field nobody knows", shard(changed(BATTLE, { source: changed(SOURCE, { note: "x" }) }))],
+    ["two corpora in one shard", { "shards/shard-0.jsonl": lines(BATTLE, changed(BATTLE, { source: changed(SOURCE, { max_turns: 50 }) })) }],
+    ["a line cut short", { "shards/shard-0.jsonl": lines(BATTLE).trimEnd() }],
+    ["a line that is no battle", { "shards/shard-0.jsonl": "[]\n" }],
+    ["an unplayable battle with words of its own", unplayable({ engine_error: "Charizard could not move" })],
+    ["an unplayable battle with a field nobody knows", unplayable({ team: "x" })],
+    ["a forfeit with words of its own", unplayable({ engine_error: "pair-actor-forfeit", forfeit: { player: "p1", request_seq: 1, cause: "crash", detail: "Charizard" } })],
+    ["another run's pair", { "pair-identity.json": JSON.stringify(changed(IDENTITY, { run_config_hash: "0".repeat(64) })) }],
+    ["a member of a population", { "pair-identity.json": JSON.stringify(changed(IDENTITY, { member: "m0" })) }],
+    ["test results of another pair", { "pair-tests.json": JSON.stringify(changed(PAIR_TESTS, { policy_id: "x" })) }],
+    ["test results with a field nobody knows", { "pair-tests.json": JSON.stringify(changed(PAIR_TESTS, { t1: { ...(PAIR_TESTS.t1 as Rec), note: "x" } })) }],
+    ["a settings file its reader refuses", { "campaign.json": '{"team":"x"}' }],
+    ["a file nobody has a reader for", { "pair-tests.health.json": "{}" }],
+    ["a file whose name is a property of every object", { "constructor": "{}" }],
+    ["an evaluation file that is none", { "progress/g000000/teams.txt": "x" }],
+    ["an evaluation of the private class", { "progress/g000000/progress.json": '{"data_class":"private"}' }],
+    ["the list of another run", {}, { run_key: "another-run" }],
+    ["the list of another dataset", {}, { dataset_hashes: ["0".repeat(64)] }],
+    ["the list of another generation", {}, { generation: 1 }],
+  ])("takes %s for private: nothing is stored", async (_, files, change) => {
+    campaign(files, change);
+    expect(await code()).toBe("evaluation_private");
+    expect(store.writes).toEqual([]);
+    campaign(); // the control
+    expect(await code()).toBe("none");
+  });
+
+  it("refuses every campaign when the run's dataset cannot be proven synthetic, and never says why in its reader's words", async () => {
+    campaign();
+    const failing: CampaignPorts = { ...ports, teams: () => { throw new Error("team 7 is Charizard"); } };
+    expect(await code(failing)).toBe("evaluation_private");
+    await expect(push(failing)).rejects.not.toThrow(/Charizard/);
+    expect(await code({ ...ports, teams: () => new Set() })).toBe("evaluation_private");
+    expect(store.writes).toEqual([]);
+  });
+
+  it("stores nothing that names a home directory", async () => {
+    campaign({}, {});
+    const open: CampaignPorts = { ...ports, readers: { "campaign.json": () => undefined } };
+    campaign({ "campaign.json": '{"out":"\\u002fhome/ada"}' });
+    expect(await code(open)).toBe("record_personal");
+    expect(store.writes).toEqual([]);
+  });
+
+  it("knows the campaign's fixed words, and accepts the optional parts of a line in every form", async () => {
+    expect([UNPLAYABLE_ENGINE_ERROR, PAIR_ACTOR_FORFEIT]).toEqual(["choices-done-after-request", "pair-actor-forfeit"]);
+    const forfeited = changed(UNPLAYABLE, { unplayable: { phase: "record", engine_error: PAIR_ACTOR_FORFEIT, forfeit: { player: "p2", request_seq: 4, cause: "crash", detail: "no candidate features: no_block" } } });
+    const different = changed(BATTLE, { difference: { mode: "forced", kind: "refusal", step: 1, seat: "p1", where: "the backend refused the step" } });
+    const { format_id: _format, blocks: _blocks, ...plain } = BATTLE;
+    const bare = changed(plain, { source: { fork_commit: SOURCE.fork_commit, pool_hash: SOURCE.pool_hash, format_id: SOURCE.format_id, max_turns: 100, actor_mix: { mixes: ["pair"], pair: IDENTITY } } });
+    campaign({ "shards/shard-0.jsonl": lines(BATTLE, forfeited, different), "shards/shard-1.jsonl": lines(bare), "shards/shard-2.jsonl": "", "pair-tests.json": JSON.stringify({ format: "pair-tests/1", policy_id: IDENTITY.policy_id }) });
+    expect(await code()).toBe("none");
+  });
+});

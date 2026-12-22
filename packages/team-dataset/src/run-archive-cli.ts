@@ -5,7 +5,7 @@
 //       the machine: put every committed generation that is not in the bucket yet; with --follow, keep going as the
 //       run commits more, until generation N is there or the watchdog has stopped the run
 //   run-archive.ts push-evaluations --run-dir DIR --bucket NAME [--evaluation-dataset DIR]...
-//       the machine: put the finished evaluations beside the run in the bucket (release does it too, with the
+//       the machine: put the finished evaluations and the finished battle campaign beside the run in the bucket (release does it too, with the
 //       same option); a team dataset other than the run's own must be given, and is read to see that it is synthetic
 //   run-archive.ts check --run-dir DIR --bucket NAME
 //       the machine: the credential can list this run's results and may not delete
@@ -31,6 +31,7 @@ import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, parse, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
+import type { CampaignPorts } from "./run-archive-campaign.ts";
 import { evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
 import { pullRun } from "./run-archive-pull.ts";
 import { lockPush, pushCommitted, writePushHeartbeat } from "./run-archive-push.ts";
@@ -47,6 +48,8 @@ export interface RunArchiveDeps {
   readonly provenance: (python: string, runDir: string, outDir: string) => void;
   /** Read a team dataset for a format and give its hash; it throws unless every team of it is proven synthetic. */
   readonly syntheticDataset: (dir: string, formatId: string) => string;
+  /** The hashes of the teams the run config's dataset gives the run; it throws unless the dataset is the one named and proven synthetic. */
+  readonly syntheticTeams: (config: TrainingRunConfig) => ReadonlySet<string>;
   /** Whether a process of this number lives on this machine. */
   readonly alive: (pid: number) => boolean;
   readonly sheetConfig: (config: TrainingRunConfig) => string;
@@ -151,6 +154,9 @@ function verifiedDatasets(dir: string, datasets: readonly string[], deps: RunArc
   }
 }
 
+/** What a battle campaign beside the run is checked with; the dataset is read only when there is one. */
+const campaignPorts = (dir: string, deps: RunArchiveDeps): CampaignPorts => ({ teams: () => deps.syntheticTeams(parse(join(dir, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig), readers: {} });
+
 /**
  * Whether the machine may be given up; with `anyway`, what goes with it. An expired credential is a likely reason to ask, so
  * a store failure is no refusal: it is tried once more, and then nothing is stored with a credential that was not checked.
@@ -174,7 +180,7 @@ async function release(store: ObjectStore, run: ArchivedRun, anyway: boolean, ve
       await deps.sleep(POLL_MS);
       unusable = await failed();
     }
-    const losses = await releaseLosses({ store, run, unusable, verified, alive: deps.alive, say });
+    const losses = await releaseLosses({ store, run, unusable, verified, campaign: campaignPorts(run.dir, deps), alive: deps.alive, say });
     for (const loss of losses) say(`not known to be in the bucket, so lost with this machine: ${loss}`);
     if (losses.length > 0 && !anyway) {
       say("release_refused: keep the machine, start the push again and ask once more; --anyway gives it up with these losses");
@@ -227,7 +233,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       if (command === "push-evaluations") {
         const stored: Record<string, number> = {};
         const verified = verifiedDatasets(dir, datasets, deps);
-        for (const root of evaluationRoots(dir)) stored[root] = await pushEvaluation(store, run, root, verified);
+        for (const root of evaluationRoots(dir)) stored[root] = await pushEvaluation(store, run, root, verified, undefined, campaignPorts(dir, deps));
         deps.out(JSON.stringify({ run_key: run.runKey, evaluations: stored }));
         return 0;
       }

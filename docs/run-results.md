@@ -97,6 +97,11 @@ and for `release`. It is read and must be synthetic. Anything else, or anything 
 
 The game records show both sides' hidden information. They are for the owner's eyes only.
 
+**The battle campaign of the run's pair** (`<run-dir>.campaign/`) is stored by the same command, and `release` asks for it as
+well. It must be finished: its `files.json` is written last and names every file to keep. The logs are not stored. Every
+battle must be of this run's pair, and both its teams of the run's own dataset, which is read for this. A pull brings the
+campaign back, a slim one too: 50,000 battles take about 300 MB at home.
+
 ## Giving up the machine
 
 When the run has ended, in this order:
