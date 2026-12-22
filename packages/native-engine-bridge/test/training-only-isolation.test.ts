@@ -69,6 +69,8 @@ export const ALLOWED_USERS = new Set([
   "ml/areneon_ml/loop/adoption.py",
   // How the driver starts the play session of a run on the inference service: it checks that the service command names the service's module and passes it on, and imports no engine.
   "ml/areneon_ml/loop/native_service.py",
+  // The schedule of the tensor audit: it reads the committed generations' records and imports no engine.
+  "ml/areneon_ml/loop/audit_schedule.py",
   "ml/areneon_ml/loop/play.py",
   // The throughput harness's pre-step (M-A, #1539): builds the same standing file the driver hands the play script, with the driver's own code.
   "ml/areneon_ml/loop/native_standing.py",
@@ -82,6 +84,8 @@ export const ALLOWED_USERS = new Set([
   // The M-C window's idle check names the wave service and worker processes as other work, and its preconditions read the worker binary and the service command; neither imports or calls the backend.
   "packages/team-dataset/src/throughput/guard.ts",
   "packages/team-dataset/src/throughput/mc-window.ts",
+  // The settings profile names the wave service's module to check what else its command holds; it imports and calls nothing of the backend.
+  "packages/team-dataset/src/native-profile.ts",
   // The start-up breakdown names the wave service process by its module to give its CPU a role; it imports and calls nothing of the backend.
   "packages/team-dataset/src/throughput/startup.ts",
   // Names the package only to say which changes run the Python tests; imports nothing.
