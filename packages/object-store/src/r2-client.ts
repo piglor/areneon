@@ -182,3 +182,22 @@ export class R2ObjectStore implements ObjectStore {
     if (response.status !== 200 && response.status !== 201) throw refusalFor(response.status);
   }
 }
+
+/**
+ * Whether the store refuses this credential a delete. It asks to delete `key`, which must be a key nobody ever writes
+ * (the caller's layout refuses it): with a credential that may delete, nothing is lost. Only a refusal of the
+ * permission counts as denied; a store that cannot be reached is an error, never an answer.
+ */
+export async function deleteIsDenied(settings: R2Settings, key: string, options: R2ClientOptions = {}): Promise<boolean> {
+  let response: Response;
+  try {
+    const request = await settings.sign({ method: "DELETE", key, signal: AbortSignal.timeout(options.timeoutMs ?? 120_000) });
+    response = await (options.fetch ?? ((r: Request) => fetch(r)))(request);
+  } catch {
+    throw new ObjectStoreError("unavailable");
+  }
+  await discard(response);
+  if (response.status === 403) return true;
+  if (response.ok || response.status === 404) return false;
+  throw refusalFor(response.status);
+}

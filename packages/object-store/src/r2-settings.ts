@@ -53,7 +53,7 @@ const EMPTY_SHA256 = createHash("sha256").update("").digest("hex");
 export const sha256Hex = (bytes: Uint8Array): string => createHash("sha256").update(bytes).digest("hex");
 
 export interface SignedRequestInit {
-  readonly method: "GET" | "HEAD" | "PUT";
+  readonly method: "GET" | "HEAD" | "PUT" | "DELETE";
   /** Object key, or null for the bucket itself (a listing). */
   readonly key: string | null;
   readonly query?: Readonly<Record<string, string>>;
