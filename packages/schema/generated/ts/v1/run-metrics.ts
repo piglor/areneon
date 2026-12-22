@@ -47,6 +47,7 @@ export interface RunMetrics {
    */
   threads: number;
   tensor_audit?: TensorAudit;
+  sheet_blocks?: SheetBlocks;
 }
 /**
  * Wall-clock milliseconds per phase of the generation, 0 for a phase the generation does not have. play: the simulator side (its battles and its own files). load: reading the generation's files and encoding the trajectories. train: the learner's epochs. write: the driver's own files (train report, learner state, records, team set) and the checkpoint store. seal: fsync of the partial directory, the manifest and the commit rename.
@@ -228,5 +229,16 @@ export interface TensorAudit {
   mode: "full" | "sampled";
   checked: Count;
   mismatched: Count;
+  ms: Count;
+}
+/**
+ * The opponent sheet blocks of this generation's natively played games, for a run whose encoder reads them: decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again. Games played on Showdown are not counted. Absent for a generation with no native game or no block. A diagnostic outside every hash.
+ *
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "SheetBlocks".
+ */
+export interface SheetBlocks {
+  decisions: Count;
+  recomputed: Count;
   ms: Count;
 }

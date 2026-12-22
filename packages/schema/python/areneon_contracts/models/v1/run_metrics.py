@@ -101,6 +101,19 @@ class InferenceDevice(BaseModel):
     forced: StrictBool
 
 
+class SheetBlocks(BaseModel):
+    """
+    The opponent sheet blocks of this generation's natively played games, for a run whose encoder reads them: decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again. Games played on Showdown are not counted. Absent for a generation with no native game or no block. A diagnostic outside every hash.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    decisions: Count
+    recomputed: Count
+    ms: Count
+
+
 class TensorAudit(BaseModel):
     """
     The tensor audit of this generation's natively played games (ADR-032 section 5.4): the writers rebuilt each audited decision's tensors from the written Episode and compared digests with the ones recorded at play time. mode is full (every decision; the first clean generations) or sampled; checked counts the decisions compared, mismatched those whose digest differed (a mismatch fails the attempt, so a committed generation records 0), and ms is the writers' wall-clock time spent auditing, reported apart because it is play cost. A diagnostic outside every hash.
@@ -274,3 +287,4 @@ class RunMetrics(BaseModel):
     The learner's thread count, as the run config names it.
     """
     tensor_audit: TensorAudit | MISSING = MISSING
+    sheet_blocks: SheetBlocks | MISSING = MISSING

@@ -88,6 +88,9 @@
     },
     "tensor_audit": {
       "$ref": "#/$defs/TensorAudit"
+    },
+    "sheet_blocks": {
+      "$ref": "#/$defs/SheetBlocks"
     }
   },
   "$defs": {
@@ -451,6 +454,27 @@
         },
         "forced": {
           "type": "boolean"
+        }
+      }
+    },
+    "SheetBlocks": {
+      "description": "The opponent sheet blocks of this generation's natively played games, for a run whose encoder reads them: decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again. Games played on Showdown are not counted. Absent for a generation with no native game or no block. A diagnostic outside every hash.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "decisions",
+        "recomputed",
+        "ms"
+      ],
+      "properties": {
+        "decisions": {
+          "$ref": "#/$defs/Count"
+        },
+        "recomputed": {
+          "$ref": "#/$defs/Count"
+        },
+        "ms": {
+          "$ref": "#/$defs/Count"
         }
       }
     },

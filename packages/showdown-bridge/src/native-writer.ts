@@ -125,6 +125,8 @@ export interface NativeAttemptResult {
   /** Per game, in plan order: the Episodes written, in seat order, and (`seats`) each one's decisions. */
   games: { plan_index: number; stored: StoredRef[]; seats?: WrittenSeat[] }[];
   audit: { checked: number; mismatched: number[] };
+  /** With `sheet`: the decisions whose opponent sheet block was built again from the written Episodes, and the wall-clock milliseconds that took. */
+  sheets?: { recomputed: number; ms: number };
 }
 
 const PLAYERS = ["p1", "p2"] as const;
@@ -133,7 +135,7 @@ function clean(dir: string): void {
   for (const name of readdirSync(dir)) if (name.startsWith(".")) unlinkSync(join(dir, name));
 }
 
-async function writeRecord(record: NativeGameRecord, options: NativeWriterOptions, audit: NativeAttemptResult["audit"], held: { chars: number }): Promise<{ stored: StoredRef[]; seats: WrittenSeat[] }> {
+async function writeRecord(record: NativeGameRecord, options: NativeWriterOptions, audit: NativeAttemptResult["audit"], held: { chars: number }, recomputed: NonNullable<NativeAttemptResult["sheets"]>): Promise<{ stored: StoredRef[]; seats: WrittenSeat[] }> {
   const fs = options.fs ?? durableFs;
   const sides = options.sides(record);
   // The Episodes are built unchecked: each is verified once below, from its persisted bytes, never from this in-memory object.
@@ -155,7 +157,13 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     // The Episode is verified once, from the bytes just persisted: nothing is derived (rows, audit, spooled examples) from an Episode that has not passed.
     const verified = await verifyPersisted(path, hash, options.pool.known_synthetic);
     const observed = verified.observations ?? (await decisionObservations(verified.episode));
+    const began = performance.now();
     const sheets = options.sheet?.seat(sides[player]) === true ? episodeSheets(verified.episode, hash, options.sheet.setup, options.sheet.formats, observed) : undefined;
+    if (sheets !== undefined) {
+      // `episodeSheets` holds the thread until it returns, so writers in flight do not count each other's time.
+      recomputed.recomputed += sheets.blocks.length;
+      recomputed.ms += performance.now() - began;
+    }
     if (sheets !== undefined) {
       seat.sheet = sheets.counts;
       if (options.sheet?.hashed === true && !(await playedSheetsEqual(record, player, observed, sheets.blocks))) throw new NativeAuditError();
@@ -221,13 +229,14 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
   }
   const audit = { checked: 0, mismatched: [] as number[] };
   const held = { chars: 0 };
+  const recomputed = { recomputed: 0, ms: 0 };
   const games: NativeAttemptResult["games"] = [];
   const active = new Set<Promise<void>>();
   let failure: { error: unknown } | null = null;
   try {
     for await (const record of records) {
       if (failure !== null) break;
-      const task: Promise<void> = writeRecord(record, options, audit, held).then(
+      const task: Promise<void> = writeRecord(record, options, audit, held, recomputed).then(
         ({ stored, seats }) => {
           games.push({ plan_index: record.plan_index, stored, seats });
           options.onGameDone?.(record.plan_index);
@@ -252,5 +261,5 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
   const fs = options.fs ?? durableFs;
   fs.syncDir?.(episodes);
   if (options.features !== undefined && existsSync(options.features.dir)) fs.syncDir?.(options.features.dir);
-  return { games: games.sort((a, b) => a.plan_index - b.plan_index), audit };
+  return { games: games.sort((a, b) => a.plan_index - b.plan_index), audit, ...(options.sheet === undefined ? {} : { sheets: { ...recomputed, ms: Math.round(recomputed.ms) } }) };
 }
