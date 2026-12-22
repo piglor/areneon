@@ -166,7 +166,10 @@ def test_each_broken_start_has_its_own_code(
         ({"team_dataset": None}, ("dataset_missing",)),
         ({"team_dataset": {"path": "other"}}, ("dataset_missing",)),
         ({"generation": {"backends": [{"admission_hash": "2" * 64}]}}, ("ledger_other",)),
-        ({"generation": {"backends": [{"admission_hash": LEDGER}, PROBE]}}, ("probe_not_served",)),
+        (
+            {"generation": {"backends": [{"admission_hash": LEDGER}, PROBE]}},
+            ("probe_ledger_missing",),
+        ),
     ],
 )
 def test_a_config_that_is_not_the_declared_public_run_is_refused(
@@ -174,6 +177,12 @@ def test_a_config_that_is_not_the_declared_public_run_is_refused(
 ) -> None:
     write(start.config, CONFIG | change)
     assert codes(start) == wanted
+
+
+def test_a_probe_ledger_that_is_committed_passes(start: rl.Start) -> None:
+    write(start.config, CONFIG | {"generation": {"backends": [{"admission_hash": LEDGER}, PROBE]}})
+    write(start.repo / f"config/backends/f.native-probe.admission.x-{'3' * 12}.jsonl", {})
+    rl.preflight(start)
 
 
 @pytest.mark.parametrize("manifest", [{"data_class": "private"}, {}, []])

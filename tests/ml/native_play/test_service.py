@@ -627,6 +627,8 @@ def test_the_sheet_belief_joins_the_encoder_configuration_only_when_given(tmp_pa
     assert plain == {"max_picks": 4}
     joined = json.loads(service_module.encoder_config_text({"max_picks": 4}, str(named)))
     assert joined == {"max_picks": 4, "sheet": sheet}
+    rows = json.loads(service_module.encoder_config_text({"max_picks": 4}, None, str(named)))
+    assert rows == {"max_picks": 4, "features": sheet}
     args = service_module.parse_args(
         ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
     )
