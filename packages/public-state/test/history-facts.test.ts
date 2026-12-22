@@ -104,7 +104,7 @@ describe("identity and input", () => {
       "-clearpositiveboost", "-copyboost", "-swapboost", "-invertboost", "-cureteam", "-sethp", "-transform", "-formechange",
       "-prepare", "-mustrecharge", "-sideend", "-fieldend", "-end", "-enditem", "pending_slot", "?", "-fail", "-notarget", "-miss",
       "-immune", "-activate", "from", "string", "number", "baton pass", "shed tail", "slot", "of", "move: ", "|request|",
-      "stall", "recoil", "confusion", "}",
+      "stall", "recoil", "confusion", "damage", "}",
     ]);
     const unexpected = literals.filter((l) => !accepted.has(l) && !l.includes("${"));
     expect(unexpected).toEqual([]);
@@ -305,6 +305,33 @@ describe("hits, hurt and attackers", () => {
     expect(mon(facts, "own", "b").times_attacked).toBe(1);
     expect(mon(facts, "own", "b").hurt_this_turn).toBe(true);
     expect(mon(facts, "own", "b").move_actions).toBe(1);
+  });
+
+  describe("the hits a Substitute takes (the engine adds a move's hits once, when its last hit dealt number damage)", () => {
+    const foe = "p2a: Gamma";
+    const attacked = (action: string[]): number => mon(run([...HEAD, ...TURN(1), `|move|p1a: Alpha|Double Hit|${foe}`, ...action, ...END, ...TURN(2)]), "opponent", "a").times_attacked;
+    const absorbed = `|-activate|${foe}|move: Substitute|[damage]`;
+    const broken = `|-end|${foe}|Substitute`;
+    const dealt = `|-damage|${foe}|60/100`;
+
+    it("counts the hit that broke a Substitute when the last hit dealt damage", () => {
+      expect(attacked([broken, dealt, `|-hitcount|${foe}|2`])).toBe(2);
+      expect(attacked([absorbed, dealt, `|-hitcount|${foe}|2`])).toBe(2);
+    });
+    it("counts none when the last hit was a Substitute's, whatever the earlier hits dealt", () => {
+      expect(attacked([dealt, absorbed, `|-hitcount|${foe}|2`])).toBe(0);
+      expect(attacked([absorbed, broken])).toBe(0);
+      expect(attacked([absorbed])).toBe(0);
+    });
+    it("is unchanged for plain hits, and a Substitute's own cost or a move [from] tag is no hit", () => {
+      expect(attacked([dealt, dealt, `|-hitcount|${foe}|2`])).toBe(2);
+      expect(attacked([`|-end|${foe}|Substitute|[from] move: Tidy Up`])).toBe(0);
+    });
+    it("counts a hit a Substitute took as an effect on a target: the move did not fail", () => {
+      const result = (action: string[]): boolean | null => mon(run([...HEAD, ...TURN(1), `|move|p1a: Alpha|Earthquake|${foe}|[spread] p1b`, ...action, ...END, ...TURN(2)]), "own", "a").last_move_failed;
+      expect(result([`|-immune|p2b: Delta`, absorbed])).toBe(false);
+      expect(result([`|-immune|p2b: Delta`, `|-immune|${foe}`])).toBe(true);
+    });
   });
 
   it("a faint keeps only the hits of the fatal action, and a revived Pokemon returns with them (the engine resets at the faint, before the move adds its hits)", () => {
