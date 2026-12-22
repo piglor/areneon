@@ -59,6 +59,9 @@ def test_an_invalid_record_is_refused_by_the_contract(name: str) -> None:
         ("game-manifests-lack-manifest", "manifest must be one of game_manifests"),
         ("simulators-routed-unsorted", "simulators must be sorted by JCS bytes"),
         ("simulators-unsorted", "simulators must be sorted by JCS bytes"),
+        ("own-model-check-another-engine", "names another backend_commit"),
+        ("own-model-check-another-pin", "names another showdown_commit"),
+        ("own-model-check-another-ledger", "names another admission_hash"),
         ("simulators-duplicate", "simulators must be sorted by JCS bytes"),
     ],
 )
@@ -72,7 +75,7 @@ def test_a_record_the_profile_cannot_judge_is_refused_by_the_reader(
 
 
 def test_the_reader_invalid_samples_are_exactly_the_ones_tested() -> None:
-    assert len(names("reader-invalid")) == 10
+    assert len(names("reader-invalid")) == 13
 
 
 def test_a_record_with_simulators_keeps_them() -> None:

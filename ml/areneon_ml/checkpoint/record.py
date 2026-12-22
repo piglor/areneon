@@ -106,6 +106,8 @@ def read_record(raw: object) -> CheckpointRecord:
             raise RecordError(
                 "checkpoint-record: simulators must be sorted by JCS bytes, each once"
             )
+        for simulator in simulators:
+            _check_own_model_check(simulator, raw["manifest"]["showdown_commit"])
     return CheckpointRecord(
         checkpoint_id=own,
         role=raw["role"],
@@ -123,6 +125,23 @@ def read_record(raw: object) -> CheckpointRecord:
         game_manifests=None if game_manifests is None else tuple(game_manifests),
         simulators=None if simulators is None else tuple(simulators),
     )
+
+
+def _check_own_model_check(simulator: dict[str, Any], showdown_commit: str) -> None:
+    """A pass counts for the engine, the Showdown pin and the ledger it was made with only."""
+    check = simulator.get("own_model_check")
+    if check is None:
+        return
+    own = {
+        "backend_commit": simulator["backend_commit"],
+        "admission_hash": simulator["admission_hash"],
+        "showdown_commit": showdown_commit,
+    }
+    for field, value in own.items():
+        if check[field] != value:
+            raise RecordError(
+                f"checkpoint-record: own_model_check names another {field} than the record"
+            )
 
 
 def _check_game_manifests(manifest: dict[str, Any], found: list[dict[str, Any]]) -> None:
