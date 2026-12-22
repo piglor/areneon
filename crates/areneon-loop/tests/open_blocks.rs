@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
-use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
+use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K, SheetBelief};
 use areneon_loop::belief::trapping::{TrapCandidate, TrapInput, TrapLevel, TrapProbe};
 use areneon_loop::belief::vocab::BeliefVocabulary;
 use areneon_loop::encode::{BlockError, RowEncoder, SeatRows};
@@ -116,6 +116,8 @@ impl TrapProbe for Table<'_> {
 fn every_open_block_equals_the_typescript_builder_with_the_recorded_trapping_check() {
     let reference = read("fixtures/native-loop/open-blocks.json");
     let setup = setup(&reference);
+    // One for all games, as a run has: what it holds of one game changes no block of another.
+    let belief = SheetBelief::new(&setup);
     let active = read("config/regulation/active.json");
     let format = active["open_format_id"].as_str().unwrap();
     let config = Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap();
@@ -140,7 +142,7 @@ fn every_open_block_equals_the_typescript_builder_with_the_recorded_trapping_che
                 rows.sync(&lines[..=line]).unwrap();
                 let at = format!("{id} {player} line {line}");
                 if let Some(words) = want.get("error") {
-                    let Err(BlockError::Sheet(e)) = rows.open_sheet(&setup, None) else {
+                    let Err(BlockError::Sheet(e)) = rows.open_sheet(&belief, None) else {
                         panic!("{at}: the builder refuses");
                     };
                     assert_eq!(e.message(), words.as_str().unwrap(), "{at}");
@@ -150,20 +152,20 @@ fn every_open_block_equals_the_typescript_builder_with_the_recorded_trapping_che
                 let input = rows.trap_input();
                 let found = if want["trap"].is_null() {
                     assert!(input.is_none(), "{at}");
-                    rows.open_sheet(&setup, None)
+                    rows.open_sheet(&belief, None)
                 } else {
                     let input = input.expect("the check informs where the reference's does");
                     assert_eq!(input.seat, usize::from(player == "p2"));
                     assert_eq!(input.observed, levels(&want["trap"]["observed"]), "{at}");
                     assert!(
-                        matches!(rows.open_sheet(&setup, None), Err(BlockError::Unserved(_))),
+                        matches!(rows.open_sheet(&belief, None), Err(BlockError::Unserved(_))),
                         "{at}: an engine is needed here"
                     );
                     let table = Table {
                         shows: &want["trap"]["shows"],
                         asked: RefCell::new(BTreeSet::new()),
                     };
-                    let found = rows.open_sheet(&setup, Some(&table));
+                    let found = rows.open_sheet(&belief, Some(&table));
                     let recorded: BTreeSet<String> = want["trap"]["shows"]
                         .as_object()
                         .unwrap()

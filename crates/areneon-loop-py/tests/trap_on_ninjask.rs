@@ -21,7 +21,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
-use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
+use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K, SheetBelief};
 use areneon_loop::belief::trapping::{TrapCandidate, TrapInput, TrapLevel, TrapProbe};
 use areneon_loop::belief::vocab::BeliefVocabulary;
 use areneon_loop::encode::{RowEncoder, SeatRows};
@@ -170,6 +170,7 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
             features_hash: reference["block_hash"].as_str().unwrap().to_owned(),
             k: SHEET_K,
         };
+        let belief = SheetBelief::new(&setup);
         let dex =
             Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
         let engine = NinjaskTrap::new(dex, &vocabulary);
@@ -205,7 +206,7 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
                     let line = usize::try_from(want["line"].as_u64().unwrap()).unwrap();
                     let at = format!("{id} {player} line {line}");
                     rows.sync(&lines[..=line]).unwrap();
-                    match rows.belief_sheet(&setup, Some(&probe)) {
+                    match rows.belief_sheet(&belief, Some(&probe)) {
                         Ok(block) if sha(&block) == want["sha256"].as_str().unwrap() => {}
                         Ok(_) => mismatches
                             .push(format!("{at}: the block differs from the TypeScript block")),
@@ -490,6 +491,7 @@ fn an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is_unserved() {
             features_hash: reference["block_hash"].as_str().unwrap().to_owned(),
             k: SHEET_K,
         };
+        let belief = SheetBelief::new(&setup);
         let dex =
             Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
         let engine = NinjaskTrap::new(dex, &vocabulary);
@@ -526,7 +528,7 @@ fn an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is_unserved() {
                     assert!(!engine.unmodelled(&input), "{id} {player} line {line}");
                     assert!(bare.unmodelled(&input), "{id} {player} line {line}");
                     if matches!(
-                        rows.belief_sheet(&setup, Some(&bare)),
+                        rows.belief_sheet(&belief, Some(&bare)),
                         Err(BlockError::Unserved(_))
                     ) {
                         unserved += 1;

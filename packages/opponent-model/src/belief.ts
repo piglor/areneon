@@ -9,6 +9,7 @@
 // species, item or move name is written here: rule values and lists come from the vocabulary.
 
 import type { PublicMon, PublicSheetMon } from "@areneon/public-state";
+import type { BeliefConfig } from "@areneon/schema/types/v1/belief-config.ts";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import { BeliefError, SHEET_DISAGREES } from "./error.ts";
 import { enumerate, hasMatching } from "./disguise.ts";
@@ -17,7 +18,8 @@ import { type SpeedCheck, type SpeedCounts, type SpeedEvent, type SpeedRules, ap
 import { type SlotEvidence, slotEvidence, trapEvidence } from "./evidence.ts";
 import { type Dist, type Floor, OTHER_SPREAD, abilityDist, itemDist, only, parseSpreadKey, spreadDist, uniformDist, weightOf } from "./fields.ts";
 import { moveModel } from "./moves.ts";
-import { type MakeRatio, type SlotJoint, type SlotPlan, fieldMarginal, slotPlan, solveJoint, unreduced } from "./slot-plan.ts";
+import { Recent } from "./recent.ts";
+import { type MakeRatio, type SlotJoint, type SlotPlan, cellsOf, fieldMarginal, slotPlan, solveJoint, unreduced } from "./slot-plan.ts";
 import { type TrapSlot, trapExclusions } from "./trapping.ts";
 import { type Ratio, ONE, ZERO, add, div, greater, isZero, lcm, mul, oncePer, ratio } from "./ratio.ts";
 import { BELIEF_FORMAT, type SlotSheet, type BeliefInput, type BeliefVocabulary, type DisguiseAssignment, type FormeBelief, type Marginal, type OpponentBelief, type SlotBelief, type SlotMarginal } from "./types.ts";
@@ -39,7 +41,10 @@ interface FormeWork {
   readonly items: ReadonlyMap<string | null, Ratio>;
 }
 
+/** What a belief is computed over: the same for every request of a run. */
 interface Context {
+  readonly prior: UsagePrior;
+  readonly config: BeliefConfig;
   readonly vocabulary: BeliefVocabulary;
   /** `vocabulary.shown_species`: the species a forme is announced as, when another. */
   readonly shown: Readonly<Record<string, string>>;
@@ -47,7 +52,40 @@ interface Context {
   readonly items: ReadonlySet<string>;
   /** `BeliefConfig.support_floor_ppm`: 0 when the config has none. */
   readonly floor: number;
+  /** The config's identity-hiding abilities. */
+  readonly hiding: ReadonlySet<string>;
+  readonly speciesById: ReadonlyMap<string, PriorSpecies>;
+  readonly hiddenBy: ReadonlyMap<string, readonly PriorSpecies[]>;
+  /** The prior entries previewed slots read (`slotSpecies`), by the id that decides them. */
+  readonly entries: Map<string, PriorSpecies>;
+  /** Every move of the vocabulary. */
+  readonly moves: () => ReadonlySet<string>;
+  readonly kept: Recent<Kept>;
 }
+
+/** What a slot's work reads of a Pokemon: all of `slotEvidence` but its name and whether it is in the brought set for sure. */
+type WorkEvidence = Omit<SlotEvidence, "name" | "settled">;
+
+/**
+ * Everything a slot's work is made from besides the `Context`. `slotWork` is given this object and nothing else of the request, and
+ * the key its result is kept under is this object's JSON: what is not in the key cannot be read.
+ */
+interface WorkInput {
+  /** The id of the slot's prior entry (`Context.entries`). */
+  readonly species: string;
+  readonly evidence: WorkEvidence;
+  /** An identity-hiding member may sit in the slot. */
+  readonly mixed: boolean;
+  /** Abilities the own request's trapping flags exclude, sorted; null when none. */
+  readonly trap: readonly string[] | null;
+  readonly sheet: PublicSheetMon | null;
+}
+
+/** A slot's work with its plan and notes, or the refusal it led to (its slot is the asker's). */
+type Kept = { readonly work: readonly Omit<FormeWork, "weight" | "items">[]; readonly plan: SlotPlan; readonly notes: readonly string[] } | { readonly refused: Pick<BeliefError, "code" | "message" | "detail"> };
+
+/** At most this many slots' works are kept by one solver. */
+export const KEPT_LIMIT = 1024;
 
 /** The floor of a prior list whose mass is `denominator`, undefined without one. */
 const floorOf = (ctx: Context, denominator: number): Floor | undefined => (ctx.floor === 0 ? undefined : { denominator, ppm: ctx.floor });
@@ -74,7 +112,7 @@ const isMega = (species: PriorSpecies, forme: PriorForme, entry: RosterEntry): b
  * Mega forme of the species with that stone. A forme the prior has no entry for that is not a Mega
  * (a forme change in battle, such as a broken Disguise) adds no forme constraint: the belief stays wider.
  */
-function consistentFormes(species: PriorSpecies, ev: SlotEvidence, ctx: Context, slot: number, notes: string[]): PriorForme[] {
+function consistentFormes(species: PriorSpecies, ev: WorkEvidence, ctx: Context, slot: number, notes: string[]): PriorForme[] {
   const mega = (f: PriorForme): boolean => isMega(species, f, entryOf(ctx, f.id, slot));
   if (ev.mega) {
     const kept = species.formes.filter((f) => mega(f) && f.id === ev.shown && (ev.megaStone === null || entryOf(ctx, f.id, slot).required_item === ev.megaStone));
@@ -108,7 +146,7 @@ function sheetFormes(species: PriorSpecies, formes: readonly PriorForme[], sheet
  * The reveals of the battle must agree with the sheet: a consumed item is no reveal. An ability that differs from the sheet's is no
  * reveal either (see `changedAbility`).
  */
-function checkSheet(ev: SlotEvidence, sheet: PublicSheetMon, known: ReadonlySet<string> | null, placeable: (move: string) => boolean, slot: number): void {
+function checkSheet(ev: WorkEvidence, sheet: PublicSheetMon, known: ReadonlySet<string> | null, placeable: (move: string) => boolean, slot: number): void {
   if (ev.item !== null && ev.item !== sheet.item) throw disagree("a revealed item differs from the engine-sent sheet", slot);
   if (ev.megaStone !== null && ev.megaStone !== sheet.item) throw disagree("the Mega stone differs from the item of the engine-sent sheet", slot);
   if (ev.gender !== null && sheet.gender !== null && ev.gender !== sheet.gender) throw disagree("the shown gender differs from the engine-sent sheet", slot);
@@ -126,15 +164,19 @@ function checkSheet(ev: SlotEvidence, sheet: PublicSheetMon, known: ReadonlySet<
  * That is no contradiction and no evidence of the set: the built ability stays the sheet's. The effect is general; no move or ability
  * name is written here.
  */
-const changedAbility = (ev: SlotEvidence, sheet: PublicSheetMon | null, evolved: boolean): boolean => sheet !== null && !evolved && ev.ability !== null && ev.ability !== sheet.ability;
+const changedAbility = (ev: WorkEvidence, sheet: PublicSheetMon | null, evolved: boolean): boolean => sheet !== null && !evolved && ev.ability !== null && ev.ability !== sheet.ability;
 
 /** The forme-and-item weights of one slot, after the ability, item and move evidence. */
-function slotWork(species: PriorSpecies, shown: SlotEvidence, ctx: Context, slot: number, notes: string[], known: ReadonlySet<string> | null, flags: ReadonlySet<string> | null, damage: SlotDamage | null, speed: SlotSpeed | null, sheet: PublicSheetMon | null): FormeWork[] {
+function slotWork(ctx: Context, input: WorkInput, slot: number, notes: string[], damage: SlotDamage | null, speed: SlotSpeed | null): FormeWork[] {
+  const { evidence: shown, sheet } = input;
+  const species = ctx.entries.get(input.species) as PriorSpecies;
+  const known = input.mixed ? ctx.moves() : null;
+  const flags = input.trap === null ? null : new Set(input.trap);
   // An ability that differs from the sheet's is the battle's change, not the set's: it is no evidence and the own request's trapping flags
   // (which read the ability in force) say nothing of the built one.
   const evolvedNow = shown.mega || (shown.shown !== null && species.formes.some((f) => f.id === shown.shown && isMega(species, f, entryOf(ctx, f.id, slot))));
   const changed = changedAbility(shown, sheet, evolvedNow);
-  const ev: SlotEvidence = changed ? { ...shown, ability: null } : shown;
+  const ev: WorkEvidence = changed ? { ...shown, ability: null } : shown;
   const trap = changed ? null : flags;
   if (changed) notes.push(`ability_changed:${shown.ability}`);
   const shownFormes = consistentFormes(species, ev, ctx, slot, notes);
@@ -318,9 +360,6 @@ interface SlotDamage {
   readonly counts: DamageCounts;
 }
 
-/** One slot's evidence work, or the refusal it led to, per (slot, evidence). */
-type Memo = Map<string, { readonly work: FormeWork[]; readonly notes: readonly string[] } | BeliefError>;
-
 interface Solved {
   readonly slots: SlotBelief[];
   /** The Item Clause DP total over the integer cells. */
@@ -352,19 +391,16 @@ function attribute(own: readonly SlotEvidence[], shown: readonly number[], targe
   return { evs, notes };
 }
 
-function solve(ctx: Context, chosen: readonly Chosen[], memo: Memo, known: ReadonlySet<string> | null, evs: readonly SlotEvidence[], extra: readonly (readonly string[])[], required: ReadonlySet<number>, picked: number, clause: boolean, make: MakeRatio): Solved | null {
+function solve(ctx: Context, chosen: readonly Chosen[], memo: Map<string, Kept>, mixed: boolean, evs: readonly SlotEvidence[], extra: readonly (readonly string[])[], required: ReadonlySet<number>, picked: number, clause: boolean, make: MakeRatio): Solved | null {
   const n = chosen.length;
-  const got = evs.map((ev, i) => workOf(chosen, ctx, memo, known, i, ev));
-  const works = got.map((g) => g.work);
-
-  const plans = works.map(slotPlan);
+  const got = evs.map((ev, i) => workOf(ctx, chosen, memo, mixed, i, ev));
+  const plans = got.map((g) => g.plan);
   const scale = plans.reduce((all, plan) => all * plan.scale, 1n);
   const joint = solveJoint(plans, clause, make);
   if (joint === null) return null;
   const Z = joint.normaliser;
 
-  const slots: SlotBelief[] = works.map((work, i) => {
-    const plan = plans[i] as SlotPlan;
+  const slots: SlotBelief[] = got.map(({ work, plan, notes }, i) => {
     const { items, formes: weights } = joint.slots[i] as SlotJoint;
     const formes = work.map((w, k): FormeBelief => ({ id: w.id, mega: w.mega, p: make(weights[k] as bigint, Z), abilities: w.abilities, spreads: w.spreads, moves: w.moves })).filter((f) => !isZero(f.p));
     const abilities = fieldMarginal(plan.abilities, weights, Z, make);
@@ -385,30 +421,39 @@ function solve(ctx: Context, chosen: readonly Chosen[], memo: Memo, known: Reado
       moves,
       spreads,
       mode: { forme: mode(formes.map((f) => ({ id: f.id, p: f.p }))), ability: mode(abilities), item: mode(items) },
-      cells: plan.cells,
+      cells: cellsOf(plan),
       ...sheetOf((chosen[i] as Chosen).sheet),
-      constraints: [`species:${species.id}`, ...(ev.shown === null ? [] : [`forme:${ev.shown}`]), ...(ev.level === null ? [] : [`level:${ev.level}`]), ...(ev.gender === null ? [] : [`gender:${ev.gender}`]), ...(ev.mega ? [`mega:${ev.megaStone ?? "unknown"}`] : []), ...(isSettled ? ["settled"] : []), ...(extra[i] as readonly string[]), ...(got[i] as { notes: readonly string[] }).notes],
+      constraints: [`species:${species.id}`, ...(ev.shown === null ? [] : [`forme:${ev.shown}`]), ...(ev.level === null ? [] : [`level:${ev.level}`]), ...(ev.gender === null ? [] : [`gender:${ev.gender}`]), ...(ev.mega ? [`mega:${ev.megaStone ?? "unknown"}`] : []), ...(isSettled ? ["settled"] : []), ...(extra[i] as readonly string[]), ...(chosen[i] as Chosen).trapNotes, ...notes],
     };
   });
   return { slots, normaliser: Z, scale };
 }
 
-function workOf(chosen: readonly Chosen[], ctx: Context, memo: Memo, known: ReadonlySet<string> | null, i: number, ev: SlotEvidence): { work: FormeWork[]; notes: readonly string[] } {
-  const trap = (chosen[i] as Chosen).trap;
-  const key = `${i}|${JSON.stringify({ ...ev, settled: false })}|${trap === null ? "" : [...trap].sort().join(",")}|${(chosen[i] as Chosen).damage?.events.map((e) => e.id).join(",") ?? ""}|${(chosen[i] as Chosen).speed?.events.map((e) => e.id).join(",") ?? ""}`;
-  let hit = memo.get(key);
-  if (hit === undefined) {
+/** The work of slot `i` under the evidence `ev`, or a thrown refusal. */
+function workOf(ctx: Context, chosen: readonly Chosen[], memo: Map<string, Kept>, mixed: boolean, i: number, ev: SlotEvidence): Exclude<Kept, { refused: unknown }> {
+  const { species, trap, damage, speed, sheet } = chosen[i] as Chosen;
+  const { name: _name, settled: _settled, ...evidence } = ev;
+  const input: WorkInput = { species: species.id, evidence, mixed, trap: trap === null ? null : [...trap].sort(), sheet };
+  const made = (): Kept => {
     const notes: string[] = [];
     try {
-      notes.push(...(chosen[i] as Chosen).trapNotes);
-      hit = { work: slotWork((chosen[i] as Chosen).species, ev, ctx, i, notes, known, trap, (chosen[i] as Chosen).damage, (chosen[i] as Chosen).speed, (chosen[i] as Chosen).sheet), notes };
+      const work = slotWork(ctx, input, i, notes, damage, speed);
+      return { work: work.map(({ id, mega, abilities, spreads, moves }) => ({ id, mega, abilities, spreads, moves })), plan: slotPlan(work), notes };
     } catch (e) {
       if (!(e instanceof BeliefError)) throw e;
-      hit = e;
+      return { refused: { code: e.code, message: e.message, detail: e.detail } };
     }
-    memo.set(key, hit);
+  };
+  const key = JSON.stringify(input);
+  let hit: Kept;
+  if (damage === null && speed === null) hit = ctx.kept.of(key, made);
+  else {
+    // The engine-backed checks count what they are asked: their work is one belief's, per slot.
+    const own = `${i}|${key}`;
+    hit = memo.get(own) ?? made();
+    memo.set(own, hit);
   }
-  if (hit instanceof BeliefError) throw hit;
+  if ("refused" in hit) throw new BeliefError(hit.refused.code, hit.refused.message, i, hit.refused.detail);
   return hit;
 }
 
@@ -493,18 +538,51 @@ export function slotSpecies(id: string, own: PriorSpecies | undefined, hidden: r
   return { id, denominator: Number(denominator), formes: formes.map((f) => ({ ...f, weight: Number(f.weight) })) as PriorSpecies["formes"] };
 }
 
-/** The belief at a request, every probability in lowest terms. */
-export const belief = (input: BeliefInput): OpponentBelief => believe(input, ratio);
+/** What changes from request to request of a `BeliefInput`. */
+export type BeliefRequest = Omit<BeliefInput, "prior" | "vocabulary" | "config">;
 
-/**
- * The same belief with fractions that need not be in lowest terms: every probability has the value `belief` gives it, and the
- * integers of its fraction may be a common multiple. For a reader of values only, as the opponent sheet block is (it rounds,
- * compares with zero and one, and sorts what it rounded); never for one that prints or hashes a fraction.
- */
-export const beliefValues = (input: BeliefInput): OpponentBelief => believe(input, unreduced);
+/** The belief over one prior, vocabulary and config. It keeps the work of the Pokemon it has seen, which never changes a result. */
+export interface BeliefSolver {
+  /** The belief at a request, every probability in lowest terms. */
+  belief(request: BeliefRequest): OpponentBelief;
+  /**
+   * The same belief with fractions that need not be in lowest terms: every probability has the value `belief` gives it, and the
+   * integers of its fraction may be a common multiple. For a reader of values only, as the opponent sheet block is (it rounds,
+   * compares with zero and one, and sorts what it rounded); never for one that prints or hashes a fraction.
+   */
+  values(request: BeliefRequest): OpponentBelief;
+}
 
-function believe(input: BeliefInput, make: MakeRatio): OpponentBelief {
-  const { prior, vocabulary, config, opponent, flags, trapping, damage, speed } = input;
+/** A solver over records that do not change while it lives, keeping at most `limit` slots' works. */
+export function createBeliefSolver({ prior, vocabulary, config }: Pick<BeliefInput, "prior" | "vocabulary" | "config">, limit = KEPT_LIMIT): BeliefSolver {
+  let moves: ReadonlySet<string> | undefined;
+  const ctx: Context = {
+    prior,
+    config,
+    vocabulary,
+    shown: vocabulary.shown_species,
+    roster: new Map(vocabulary.roster.map((r) => [r.id, r])),
+    items: new Set(vocabulary.items),
+    floor: config.support_floor_ppm ?? 0,
+    hiding: new Set(config.identity_hiding_abilities),
+    speciesById: new Map(prior.species.map((s) => [s.id, s])),
+    hiddenBy: hiddenSpecies(prior, vocabulary.shown_species),
+    entries: new Map(),
+    moves: () => (moves ??= new Set(vocabulary.roster.flatMap((r) => r.moves))),
+    kept: new Recent(limit),
+  };
+  return { belief: (request) => believe(ctx, request, ratio), values: (request) => believe(ctx, request, unreduced) };
+}
+
+/** The belief at one request (`BeliefSolver.belief`). */
+export const belief = (input: BeliefInput): OpponentBelief => createBeliefSolver(input).belief(input);
+
+/** The belief at one request with fractions that need not be in lowest terms (`BeliefSolver.values`). */
+export const beliefValues = (input: BeliefInput): OpponentBelief => createBeliefSolver(input).values(input);
+
+function believe(ctx: Context, request: BeliefRequest, make: MakeRatio): OpponentBelief {
+  const { prior, vocabulary, config, hiding, speciesById, hiddenBy } = ctx;
+  const { opponent, flags, trapping, damage, speed } = request;
   if (flags.length > 0) throw new BeliefError("reader_flagged", "the reader flagged a line of this channel");
   if (prior.format_id !== vocabulary.format_id || prior.engine_data_hash !== vocabulary.engine_data_hash) {
     throw new BeliefError("format_mismatch", "the usage prior is for another format or engine data than the vocabulary");
@@ -522,14 +600,12 @@ function believe(input: BeliefInput, make: MakeRatio): OpponentBelief {
   }
   const sheets = opponent.sheet;
   if (sheets !== undefined && sheets.length !== mons.length) throw disagree("the engine-sent sheet does not list the previewed team", null);
-  const ctx: Context = { vocabulary, shown: vocabulary.shown_species, roster: new Map(vocabulary.roster.map((r) => [r.id, r])), items: new Set(vocabulary.items), floor: config.support_floor_ppm ?? 0 };
-  const hiding = new Set(config.identity_hiding_abilities);
-  const speciesById = new Map(prior.species.map((s) => [s.id, s]));
-  const hiddenBy = hiddenSpecies(prior, vocabulary.shown_species);
-
   let chosen = mons.map((mon, slot): Chosen => {
     const own = speciesById.get(mon.base_species) ?? (mon.species === null ? undefined : speciesById.get(mon.species));
-    const species = slotSpecies(own?.id ?? mon.base_species, own, hiddenBy.get(own?.id ?? mon.base_species) ?? [], slot);
+    // The id decides the entry: `own` is the prior's species of that id, if it has one.
+    const id = own?.id ?? mon.base_species;
+    const species = ctx.entries.get(id) ?? slotSpecies(id, own, hiddenBy.get(id) ?? [], slot);
+    ctx.entries.set(id, species);
     const ids = [species.id, ...species.formes.map((f) => f.id)];
     const sheet = sheets?.[slot] ?? null;
     if (sheet !== null) {
@@ -578,8 +654,7 @@ function believe(input: BeliefInput, make: MakeRatio): OpponentBelief {
     });
   }
 
-  const memo: Memo = new Map();
-  const known = mixed ? new Set(vocabulary.roster.flatMap((r) => r.moves)) : null;
+  const memo = new Map<string, Kept>();
 
   // Which slot each shown position may belong to: itself, or an unsettled hiding member, when the evidence can sit there.
   let targets: number[][] = [shown];
@@ -587,7 +662,7 @@ function believe(input: BeliefInput, make: MakeRatio): OpponentBelief {
     const options = shown.map((p) => [p, ...unsettled].filter((s) => {
       try {
         const { evs } = attribute(own, [p], [s]);
-        workOf(chosen, ctx, memo, known, s, evs[s] as SlotEvidence);
+        workOf(ctx, chosen, memo, mixed, s, evs[s] as SlotEvidence);
         return true;
       } catch (e) {
         if (!(e instanceof BeliefError)) throw e;
@@ -605,7 +680,7 @@ function believe(input: BeliefInput, make: MakeRatio): OpponentBelief {
   for (const target of targets) {
     const { evs, notes } = attribute(own, shown, target);
     try {
-      const result = solve(ctx, chosen, memo, known, evs, notes, new Set(target), picked, clause === 1, make);
+      const result = solve(ctx, chosen, memo, mixed, evs, notes, new Set(target), picked, clause === 1, make);
       if (result !== null) solved.push({ target, result, extra: notes });
     } catch (e) {
       // With one candidate the refusal is the belief's; among several, an assignment the evidence rules out is dropped.

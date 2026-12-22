@@ -17,7 +17,9 @@ use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
-use areneon_loop::belief::sheet::{SHEET_K, closed_block, refusal_of, refused_block};
+use areneon_loop::belief::sheet::{
+    BeliefSetup, SHEET_K, SheetBelief, closed_block, refusal_of, refused_block,
+};
 use areneon_loop::belief::slot::{SheetEntry, SlotEvidence};
 use areneon_loop::belief::solve::{
     Marginal, OpponentMon, Outcome, SlotBelief, Trapping, belief, belief_values,
@@ -199,15 +201,27 @@ fn the_belief_is_the_recorded_one_on_random_evidence() {
             "config/opponent-model/{format}/{prior_name}"
         )))
         .unwrap();
-        for (at, case) in group["cases"].as_array().unwrap().iter().enumerate() {
-            let name = format!("{format} case {at}");
-            let floor = case["floor"].as_i64().unwrap();
-            let config = BeliefConfig {
+        // One pair of solvers per config for all of the group's cases: each case meets what the ones before it left. The whole
+        // belief comes from one that holds next to nothing, the block from one that holds everything.
+        let setups = [None, Some(10)].map(|support_floor_ppm| BeliefSetup {
+            prior: prior.clone(),
+            vocabulary: vocabulary.clone(),
+            config: BeliefConfig {
                 identity_hiding_abilities: strings(&reference["hiding"]),
                 max_legality_redraws: 32,
                 max_disguise_assignments: 64,
-                support_floor_ppm: (floor != 0).then_some(floor),
-            };
+                support_floor_ppm,
+            },
+            features_hash: hash.clone(),
+            k: SHEET_K,
+        });
+        let sheets = setups.each_ref().map(SheetBelief::new);
+        let few = setups
+            .each_ref()
+            .map(|s| BeliefSolver::new(&s.prior, &s.vocabulary, &s.config, 3));
+        for (at, case) in group["cases"].as_array().unwrap().iter().enumerate() {
+            let name = format!("{format} case {at}");
+            let config = usize::from(case["floor"].as_i64().unwrap() == 10);
             let (mons, foes) = (mons_of(case), foes_of(case));
             let check = case.get("trap").map(|t| Recorded {
                 observed: levels(&t["observed"]),
@@ -215,7 +229,7 @@ fn the_belief_is_the_recorded_one_on_random_evidence() {
                 asked: RefCell::default(),
             });
             let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
-            let got = belief(&prior, &vocabulary, &config, &mons, trapping);
+            let got = few[config].belief(&mons, trapping);
             if let Some(check) = &check {
                 let recorded: BTreeSet<String> =
                     check.shows.as_object().unwrap().keys().cloned().collect();
@@ -224,12 +238,20 @@ fn the_belief_is_the_recorded_one_on_random_evidence() {
             }
             // The block is built from the values alone, as the loop builds it.
             let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
-            let values = belief_values(&prior, &vocabulary, &config, &mons, trapping);
+            let values = sheets[config].solver.values(&mons, trapping);
             assert_eq!(values.as_ref().err(), got.as_ref().err(), "{name}");
             let block = match &values {
-                Ok(outcome) => closed_block(outcome, &mons, &hash, SHEET_K),
+                Ok(outcome) => sheets[config].block(outcome, &mons),
                 Err(e) => refused_block(&mons, refusal_of(*e).unwrap(), &hash),
             };
+            if let Ok(outcome) = &got {
+                // The block of the ratios in lowest terms is the same.
+                assert_eq!(
+                    block,
+                    closed_block(outcome, &mons, &hash, SHEET_K),
+                    "{name}"
+                );
+            }
             match &got {
                 Err(e) => {
                     assert_eq!(Some(e.code()), case["error"].as_str(), "{name}");
@@ -251,10 +273,61 @@ fn the_belief_is_the_recorded_one_on_random_evidence() {
             let bytes = canonicalize(&block).unwrap();
             assert_eq!(Some(sha(&bytes).as_str()), case["block"].as_str(), "{name}");
         }
+        assert!(few.iter().all(|s| s.kept() == 3));
+        assert!(sheets.iter().all(|s| s.solver.kept() > 20));
     }
     let all = normal + mixed + refused;
     assert!(
         normal * 2 >= all && mixed >= 10 && refused >= 50 && trapped >= 100,
         "{normal} normal, {mixed} mixed, {refused} refused, {trapped} trapped"
     );
+}
+
+/// Several threads may ask one solver: each gets the block it would get alone.
+#[test]
+fn one_solver_answers_several_threads_at_once() {
+    let reference = read("fixtures/native-loop/belief-random.json");
+    let group = &reference["groups"][0];
+    let format = text(&group["format"]).unwrap();
+    let setup = BeliefSetup {
+        prior: UsagePrior::read(&read(&format!(
+            "config/opponent-model/{format}/{}",
+            text(&group["prior"]).unwrap()
+        )))
+        .unwrap(),
+        vocabulary: BeliefVocabulary::read(
+            &read(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
+        .unwrap(),
+        config: BeliefConfig {
+            identity_hiding_abilities: strings(&reference["hiding"]),
+            max_legality_redraws: 32,
+            max_disguise_assignments: 64,
+            support_floor_ppm: Some(10),
+        },
+        features_hash: text(&reference["block_hash"]).unwrap(),
+        k: SHEET_K,
+    };
+    let sheets = SheetBelief::new(&setup);
+    let cases: Vec<&Value> = group["cases"].as_array().unwrap().iter().collect();
+    let cases: Vec<&Value> = cases
+        .into_iter()
+        .filter(|c| c["floor"] == 10 && c.get("trap").is_none() && c.get("error").is_none())
+        .take(60)
+        .collect();
+    assert_eq!(cases.len(), 60);
+    std::thread::scope(|scope| {
+        for offset in [0, 1, 30, 59] {
+            let (cases, sheets) = (&cases, &sheets);
+            scope.spawn(move || {
+                for case in cases.iter().cycle().skip(offset).take(cases.len()) {
+                    let mons = mons_of(case);
+                    let block = sheets.block(&sheets.solver.values(&mons, None).unwrap(), &mons);
+                    let bytes = canonicalize(&block).unwrap();
+                    assert_eq!(Some(sha(&bytes).as_str()), case["block"].as_str());
+                }
+            });
+        }
+    });
 }
