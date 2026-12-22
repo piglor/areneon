@@ -66,9 +66,19 @@ Add `--check-only` to check the start without starting. A start is refused, with
   file or the ledger is not the recorded one;
 - the watchdog stopped this run before.
 
+## Keeping the disk free
+
+A generation of 2,304 games takes about 2.4 GB, nearly all of it files no later generation reads. With
+`--prune-keep 2` the watchdog deletes those files (the training stream, the learner state's tensors and the Episodes)
+from every generation but the newest two, and only from generations the results bucket holds
+(`docs/run-results.md`): without a push nothing is ever deleted. A generation still to be judged, or that a plateau
+match reads, is kept. `run-archive.ts pull` brings everything back.
+
+The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned.
+
 ## After a stop
 
-The committed generations are whole; the one in flight is dropped. The watchdog writes only beside the run directory,
+The committed generations are whole; the one in flight is dropped. Pruning apart, the watchdog writes only beside the run directory,
 in `<run-dir>.watch/`: `watch.json` (hours used, last generation judged) and `stop.json` (the cause and counts). To go
 on after reading why it stopped, move `stop.json` away and start the same command again.
 

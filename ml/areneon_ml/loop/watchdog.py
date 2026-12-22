@@ -16,8 +16,12 @@ first of these:
 * ``plateau``: the newest pair no longer beats its own pair of some generations before by enough,
   several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU).
 
+With ``--prune-keep N`` it also frees the disk of old generations' bulk files, never before the
+results bucket holds them (:mod:`areneon_ml.loop.prune`).
+
 A stop is SIGTERM to the child: the driver cleans up, and the generation in flight is dropped as
-after any kill, so what is left is whole committed generations. The run directory is only read.
+after any kill, so what is left is whole committed generations. But for pruning the run directory
+is only read.
 What the watchdog writes is beside it, in ``<run-dir>.watch/``: ``watch.json`` (time used, the
 last generation judged) and, after a stop, ``stop.json`` (counts and the cause only). A run with a
 stop record is not started again until its owner has moved the record away.
@@ -48,6 +52,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Child, Plateau, end_group
+from areneon_ml.loop.prune import Pruner, confirmed_generation
 from areneon_ml.loop.run_limits import PreflightError, RunLimits, Start, preflight, read_limits
 
 EXIT_REFUSED = 2
@@ -153,10 +158,8 @@ def unpushed_generations(run_dir: Path, newest: int) -> int:
 
     The push keeps ``<run-dir>.push/state.json``; without it nothing is confirmed.
     """
-    state = run_dir.with_name(f"{run_dir.name}.push") / "state.json"
-    if not state.exists():
-        return newest + 1
-    return newest - int(_finite_json(state)["confirmed_generation"])
+    confirmed = confirmed_generation(run_dir)
+    return newest + 1 if confirmed is None else newest - confirmed
 
 
 def disk_used_permille(path: Path) -> int:
@@ -177,6 +180,7 @@ class Watch:
     sleep: Callable[[float], None] = time.sleep
     disk: Callable[[Path], int] = disk_used_permille
     kill: Callable[[int, int], None] = os.killpg
+    pruner: Pruner | None = None
     say: Callable[[str], None] = print
 
     def __post_init__(self) -> None:
@@ -216,6 +220,11 @@ class Watch:
             self.say(f"watchdog: {note}")
         judge.notes.clear()
         self.plateau.notes.clear()
+        if stop is None and self.pruner is not None:
+            # A generation not judged yet, or that a plateau match reads, stays whole.
+            freed = self.pruner.step(newest, min(judge.done + 1, self.plateau.needed))
+            if freed:
+                self.say(f"watchdog: pruned to generation {self.pruner.next - 1}, {freed} bytes")
         return stop
 
     def run(self) -> int:
@@ -307,9 +316,16 @@ def main(
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--generations", type=int, required=True)
+    parser.add_argument(
+        "--prune-keep",
+        type=int,
+        help="delete the bulk files of generations the bucket holds, but for the newest N",
+    )
     parser.add_argument("--check-only", action="store_true", help="check the start and stop there")
     given = list(sys.argv[1:] if argv is None else argv)
     args, rest = parser.parse_known_args(given)
+    if args.prune_keep is not None and args.prune_keep < 1:
+        parser.error("--prune-keep is at least 1: a resume needs the newest generation whole")
     run_dir = args.run_dir.resolve()
     env = os.environ if environ is None else environ
     try:
@@ -348,7 +364,9 @@ def main(
         plateau = Plateau(
             run_dir, limits, watch_dir(run_dir), [*command], rest, env, results=[*saved.plateau]
         )
-        return Watch(Judge(run_dir, limits, done=saved.judged), child, plateau, saved.used).run()
+        judge = Judge(run_dir, limits, done=saved.judged)
+        pruner = None if args.prune_keep is None else Pruner(run_dir, args.prune_keep)
+        return Watch(judge, child, plateau, saved.used, pruner=pruner).run()
     finally:
         signal.signal(signal.SIGTERM, previous)
 

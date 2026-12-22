@@ -18,6 +18,7 @@ from areneon_ml.inspector.checkpoint_health import Alarm, HealthError, Report, R
 from areneon_ml.loop import layout, watchdog
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Plateau
+from areneon_ml.loop.prune import Pruner
 from areneon_ml.loop.run_limits import INSTALLED
 
 from tests.ml.loop.test_run_limits import CONFIG, limits, write
@@ -230,6 +231,12 @@ def test_a_full_disk_stops_and_a_child_that_ignores_sigterm_is_killed(tmp_path: 
     assert stop_record(tmp_path)["cause"] == "disk"
 
 
+def push_state(tmp: Path, confirmed: int, run_key: str = "a-run") -> None:
+    layout.write_json(tmp / "run" / layout.CONFIG, {"seeds": {"run_key": "a-run"}})
+    state = {"format": "run-push/1", "run_key": run_key, "confirmed_generation": confirmed}
+    write(tmp / "run.push" / "state.json", state)
+
+
 def test_a_run_whose_results_are_not_leaving_the_machine_is_stopped(tmp_path: Path) -> None:
     run = tmp_path / "run"
     commit(run, 1)
@@ -237,7 +244,7 @@ def test_a_run_whose_results_are_not_leaving_the_machine_is_stopped(tmp_path: Pa
     found, _ = watch(tmp_path, FakeChild(ends_after=0))
     assert found.run() == 0  # generations 0 to 2 wait: as many as the limit
     commit(run, 3)
-    write(tmp_path / "run.push" / "state.json", {"confirmed_generation": 0})
+    push_state(tmp_path, 0)
     found, _ = watch(tmp_path, FakeChild(ends_after=0))
     assert found.run() == 0
     commit(run, 4)
@@ -343,7 +350,9 @@ def test_a_stopped_run_cleans_up_and_is_not_started_again(
 def test_a_check_starts_nothing_and_a_credential_or_changed_limits_refuse(
     host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert start(host, "--check-only") == 0
+    assert start(host, "--check-only", "--prune-keep", "2") == 0
+    with pytest.raises(SystemExit):
+        start(host, "--prune-keep", "0")
     assert not (host / "run").exists()
     assert start(host, environ={"AWS_SECRET_ACCESS_KEY": "canary"}) == watchdog.EXIT_REFUSED
     assert start(host, "--forfeit-at", "0") == 0
@@ -363,6 +372,28 @@ def test_a_later_start_goes_on_from_what_the_earlier_ones_used(host: Path) -> No
     assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
     assert json.loads((host / "run.watch/stop.json").read_text())["cause"] == "max_hours"
     assert json.loads(path.read_text())["plateau"] == [[25, 600_000]]
+
+
+def test_old_bulk_files_go_only_once_the_bucket_holds_them(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    streams = [layout.generation_dir(run, g) / "stream.jsonl" for g in range(5)]
+    layout.write_file(streams[0], b"x")
+    for g in range(1, 5):
+        commit(run, g)
+        layout.write_file(streams[g], b"x")
+
+    def left(**options: Any) -> list[int]:
+        found, _ = watch(tmp_path, FakeChild(ends_after=0), pruner=Pruner(run, 1), **options)
+        assert found.run() == 0
+        return [g for g, path in enumerate(streams) if path.exists()]
+
+    many = {"max_unpushed_generations": 9}
+    assert left(limits=many) == [0, 1, 2, 3, 4]  # nothing is confirmed
+    push_state(tmp_path, 1)
+    assert left(limits=many) == [2, 3, 4]
+    push_state(tmp_path, 4)
+    assert left(limits=many | {"plateau_every": 3}) == [3, 4]  # the match of generation 3 is on
+    assert left(limits=many) == [4]  # the newest stays
 
 
 def test_a_signal_to_the_watchdog_ends_it() -> None:

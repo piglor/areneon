@@ -103,6 +103,11 @@ class Plateau:
         flat = all(result < self.limits.plateau_score_ppm for _, result in last)
         return generation if flat and len(last) == self.limits.plateau_results else None
 
+    @property
+    def needed(self) -> int:
+        """The oldest generation a match being played, or the next one, evaluates."""
+        return self.asked + (0 if self.playing else self.limits.plateau_every)
+
     def _match(self, generation: int) -> str:
         return f"anchor-g{generation - self.limits.plateau_every}-sample"
 
@@ -120,7 +125,16 @@ class Plateau:
         shared = shared_options(self.run_options)
         with (self.folder / OUTPUT).open("wb") as output:
             return subprocess.Popen(
-                ["nice", "-n", "19", *self.command, "progress", *options, *shared],
+                [
+                    "nice",
+                    "-n",
+                    "19",
+                    *self.command,
+                    "progress",
+                    "--allow-pruned",
+                    *options,
+                    *shared,
+                ],
                 stdout=output,
                 env=dict(self.environ),
                 start_new_session=True,
