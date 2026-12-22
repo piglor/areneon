@@ -631,9 +631,13 @@ function believe(input: BeliefInput, make: MakeRatio): OpponentBelief {
   }));
 
   const certain = assignments.reduce<number[]>((acc, a) => acc.filter((i) => a.required.includes(i)), assignments[0]?.required.slice() ?? []);
+  let slots: SlotMarginal[] | undefined;
   return {
     format: BELIEF_FORMAT,
-    slots: mons.map((_, i) => mixSlot(i, assignments)),
+    // Mixing the assignments is most of the work of an unsettled disguise, and its block is refused without them: mixed when read.
+    get slots() {
+      return (slots ??= mons.map((_, i) => mixSlot(i, assignments)));
+    },
     assignments,
     disguise: { hiding: hidingSlots, unsettled, positions: mixed ? shown : [], total },
     itemClause: { enforced: clause === 1 },
