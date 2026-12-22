@@ -1473,7 +1473,8 @@ only comparing it with an earlier head shows that lines are gone.
 
 `loop provenance` asks the same question before it exports a run with natively played games, and puts the answer into
 the export (`adoption.json`). With `--not-for-adoption` it exports the run all the same, and marks the export. `--mark-refused`
-does that only when the answer is no, and warns: a tool that copies runs of any kind uses it.
+does that only when the answer is no, and warns: a tool that copies runs of any kind uses it. Neither helps when
+`backend-events.jsonl` is damaged, a cut last line included: the run cannot be exported until the log is repaired.
 `areneon_ml.checkpoint classify` and `independent` print the answer, and `adoption_evidence: false` for a marked export and for
 one that carries no answer; for a run that never played natively, ask with `--run-dir`.
 

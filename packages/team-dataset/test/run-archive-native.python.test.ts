@@ -2,10 +2,9 @@
 // evidence, and the command says so. The run is the real training loop's with a stand-in play (`own_model_check_driver.py`), the bucket is in memory, and the check
 // is the real `loop provenance`. It needs Python with the learner's packages, and no engine.
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { admissionHash } from "@areneon/differential";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { BUCKET, ENV_TOKEN, SECRETS } from "../../object-store/test/support.ts";
@@ -26,7 +25,7 @@ describe.skipIf(!ready && process.env.CI === undefined)("a native run whose pair
   it("comes back whole, with a marked export and a warning that says why", { timeout: 300_000 }, async () => {
     const ledger = ledgerOf([{ count: 60, entities: ["move:one"] }]);
     const made = spawnSync(python, [join(ROOT, "packages/team-dataset/test/own_model_check_driver.py")], {
-      input: JSON.stringify({ directory: root, node: process.execPath, ledger, admission_hash: admissionHash(ledger), entities: [["move:one"], ["move:one"]] }),
+      input: JSON.stringify({ directory: root, node: process.execPath, ledger, admission_hash: "a".repeat(64), entities: [["move:one"], ["move:one"]] }),
       encoding: "utf8",
       env,
     });
@@ -61,6 +60,18 @@ describe.skipIf(!ready && process.env.CI === undefined)("a native run whose pair
     for (const reason of answer.reasons) expect(warned).toContain(reason);
     expect(answer.reasons.join()).toContain("has no tensor audit");
     for (const secret of SECRETS) expect(warned).not.toContain(secret);
+  });
+
+  it("gives the export no credential, and passes on whatever it says, however long", () => {
+    const said = join(root, "said-env");
+    // A stand-in for Python: it prints its environment, then more than the usual limit of a captured output.
+    writeFileSync(said, "#!/bin/sh\nenv >&2\nhead -c 3000000 /dev/zero | tr '\\0' x >&2\n", { mode: 0o755 });
+    let warned = "";
+    provenanceExport({ ...ENV_TOKEN, PATH: process.env.PATH, KEPT: "yes" }, (text) => void (warned += text))(said, root, join(root, "out"));
+    expect(warned).toContain("KEPT=yes");
+    expect(warned).not.toContain("AWS_");
+    for (const secret of SECRETS) expect(warned).not.toContain(secret);
+    expect(warned.length).toBeGreaterThan(3_000_000);
   });
 
   it("fails the pull when the export fails, for whatever reason", () => {

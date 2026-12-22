@@ -134,6 +134,9 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
   }
 }
 
+/** Far more than the loop says about a run: a long warning must not end the export. */
+const MOST_SAID = 1 << 26;
+
 /**
  * The loop's `provenance` export of a pulled run, by `python`. The checked run is data and the program is ours: it needs no credential, so it gets none. A run whose
  * pair may not be adopted passes all the same: the loop marks its export as no evidence and says so, and what it says goes to `warn`.
@@ -144,6 +147,7 @@ export const provenanceExport =
     const ran = spawnSync(python, ["-m", "areneon_ml.loop", "provenance", "--run-dir", runDir, "--out", outDir, "--mark-refused"], {
       env: Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("AWS_"))),
       stdio: ["ignore", "ignore", "pipe"],
+      maxBuffer: MOST_SAID,
       encoding: "utf8",
     });
     if (ran.stderr) warn(ran.stderr);
