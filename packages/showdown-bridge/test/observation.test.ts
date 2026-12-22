@@ -451,6 +451,23 @@ describe("buildObservation and its adapter", () => {
       expect(observation.kind).toBe("preview");
     });
 
+    describe("a set written as a Mega forme", () => {
+      // The request shows the base forme and its base ability (the validator rewrites the set), so the set's Mega ability cannot match it.
+      const charizard = { ...mon("p1: Charizard", "Charizard, L50"), baseAbility: "blaze", item: "charizarditey" };
+      const mega = (change: object = {}) => ({ ...set(""), species: "Charizard-Mega-Y", item: "Charizardite Y", ability: "Drought", ...change });
+
+      it("is accepted by item and moves, the ability being the Mega forme's", async () => {
+        expect((await build([preview(charizard)], [mega()])).kind).toBe("preview");
+      });
+      it("is still refused with another item or other moves", async () => {
+        await expect(build([preview(charizard)], [mega({ item: "Leftovers" })])).rejects.toThrow(/no set matches Charizard/);
+        await expect(build([preview(charizard)], [mega({ moves: ["Flamethrower"] })])).rejects.toThrow(/no set matches Charizard/);
+      });
+      it("does not loosen the ability of a set that is not a Mega forme", async () => {
+        await expect(build([preview(charizard)], [mega({ species: "Charizard" })])).rejects.toThrow(/no set matches Charizard/);
+      });
+    });
+
     it("refuses a mirror team: same species, another item", async () => {
       await expect(build([preview(mon("p1: Rotom", "Rotom-Wash, L50"))], [set("", "Leftovers")])).rejects.toThrow(
         /no set matches Rotom/,
