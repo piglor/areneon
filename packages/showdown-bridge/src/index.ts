@@ -426,7 +426,7 @@ export {
   readLeagueRunRecord,
   readLeagueRunRecordV2,
 } from "./league-run-record.ts";
-export { ARCHIVED_RUN_CONFIG, archivedRunFiles, generationName, readRunArchiveIndex, type RunArchiveFile, type RunArchiveIndex, RunArchiveIndexError, runArchiveIndexBytes, runArchiveIndexHash, type RunArchivePart, sameArchive } from "./run-archive-index.ts";
+export { ARCHIVED_RUN_CONFIG, generationName, isArchivedRunFile, isGrowingRunFile, readRunArchiveIndex, type RunArchiveFile, type RunArchiveIndex, RunArchiveIndexError, runArchiveIndexBytes, runArchiveIndexHash, type RunArchivePart, sameArchive } from "./run-archive-index.ts";
 export { isSafeRelativePath, readRunInputManifest, type RunInputFile, type RunInputManifest, RunInputManifestError, runInputManifestBytes, runInputManifestHash } from "./run-input-manifest.ts";
 export { checkLadderRecord, type LadderRecord, LadderRecordError, LADDER_REFERENCE_ANCHOR, LADDER_REFERENCE_STRENGTH, ladderRecordHash, readLadderRecord } from "./ladder-record.ts";
 export { type AssumedSet, type AssumedSetContext, AssumedSetError, assumedHp, buildAssumedSet, buildWorldAssumedSet, WorldMismatchError, type WorldSetLike } from "./damage-aware-assumed-set.ts";

@@ -4,7 +4,7 @@
 //   - every path is a safe relative path (`isSafeRelativePath`), the paths are
 //     sorted and unique, also ignoring case, and none is also a directory;
 //   - every file belongs to this generation: its own directory, a checkpoint,
-//     or one of the named run files; its manifest and the run config are there;
+//     or a file of the run (`isArchivedRunFile`); its manifest and the run config are there;
 //   - the pieces are `segment_size` long but the last, and add up to the files;
 //   - the index of generation 0 names no previous index and every other does.
 // Reader messages are fixed words that quote no path or value.
@@ -38,10 +38,19 @@ export const generationName = (generation: number): string => `g${String(generat
 /** The run's config, always archived, so that any one generation says which run it is of. */
 export const ARCHIVED_RUN_CONFIG = "run-config.json";
 
-/** The files outside a generation's directory and the checkpoint store that its archive may hold. */
-export function archivedRunFiles(generation: number): string[] {
+const EVENT_LOG = "backend-events.jsonl";
+/** A record of the run in its `native/` directory, by a plain name: which one it is does not matter, so a new one is kept too. */
+const RUN_RECORD = /^native\/[A-Za-z0-9_-][A-Za-z0-9._-]*\.json$/;
+const OF_A_GENERATION = /^(?:metrics|native)\/g[0-9]{6}\.json$/;
+const WARM_START = /^warm-start\/records\/(?:battle|preview)\.json$/;
+
+/** The files of a run that change as it goes on: what an archive holds of them is what they were when it was made. */
+export const isGrowingRunFile = (path: string): boolean => path === EVENT_LOG || (RUN_RECORD.test(path) && !OF_A_GENERATION.test(path));
+
+/** Whether an archive of a generation may hold this file, beside the generation's directory and its checkpoints. */
+export function isArchivedRunFile(path: string, generation: number): boolean {
   const name = generationName(generation);
-  return ["backend-events.jsonl", `metrics/${name}.json`, `native/${name}.json`, "native/host.json", "native/ledger-delta.json", ARCHIVED_RUN_CONFIG, "warm-start/records/battle.json", "warm-start/records/preview.json"];
+  return path === ARCHIVED_RUN_CONFIG || path === `metrics/${name}.json` || path === `native/${name}.json` || WARM_START.test(path) || isGrowingRunFile(path);
 }
 
 const CHECKPOINT = /^checkpoints\/[0-9a-f]{64}\.safetensors$/;
@@ -57,8 +66,7 @@ export function readRunArchiveIndex(value: unknown): RunArchiveIndex {
   const directories = new Set(paths.flatMap((path) => path.split("/").slice(0, -1).map((_, at, parts) => parts.slice(0, at + 1).join("/"))));
   if (paths.some((path) => directories.has(path))) fail("a path cannot be both a file and a directory");
   const own = `generations/${generationName(index.generation)}/`;
-  const others = new Set(archivedRunFiles(index.generation));
-  if (!paths.every((path) => path.startsWith(own) || CHECKPOINT.test(path) || others.has(path))) fail("a file does not belong to this generation");
+  if (!paths.every((path) => path.startsWith(own) || CHECKPOINT.test(path) || isArchivedRunFile(path, index.generation))) fail("a file does not belong to this generation");
   if (!paths.includes(`${own}manifest.json`) || !paths.includes(ARCHIVED_RUN_CONFIG)) fail("the generation's manifest and the run config must be among the files");
   if (index.parts.some((part, at) => (at < index.parts.length - 1 ? part.raw_size !== index.segment_size : part.raw_size > index.segment_size))) fail("every part but the last must hold one whole segment");
   const total = (sizes: readonly number[]): number => sizes.reduce((sum, size) => sum + size, 0);
@@ -73,15 +81,12 @@ export const runArchiveIndexBytes = (index: RunArchiveIndex): Uint8Array => new 
 /** The index's hash: SHA-256 of its JCS bytes. */
 export const runArchiveIndexHash = (index: RunArchiveIndex): Promise<string> => nodeSha256(runArchiveIndexBytes(index));
 
-/** The files of a run that change as it goes on: what an archive holds of them depends on when it was made. */
-const GROWING = new Set(["backend-events.jsonl", "native/ledger-delta.json"]);
-
 /**
  * Whether two indexes describe the same generation, by its files' hashes: all but the parts and the compressor that wrote
  * them, and but the run's growing files.
  */
 export function sameArchive(a: RunArchiveIndex, b: RunArchiveIndex): boolean {
   const content = ({ parts: _parts, codec: _codec, segment_size: _segment, files, ...rest }: RunArchiveIndex): string =>
-    jcs({ ...rest, files: files.filter((file) => !GROWING.has(file.path)) } as unknown as Json);
+    jcs({ ...rest, files: files.filter((file) => !isGrowingRunFile(file.path)) } as unknown as Json);
   return content(a) === content(b);
 }

@@ -17,8 +17,13 @@
       "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
     },
     {
+      "path": "native/profile.json",
+      "size": 5,
+      "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    },
+    {
       "path": "native/ledger-delta.json",
-      "size": 20,
+      "size": 15,
       "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
     },
     {

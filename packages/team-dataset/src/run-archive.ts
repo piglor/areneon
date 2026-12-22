@@ -15,7 +15,7 @@ import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, 
 import { join } from "node:path";
 import { constants, zstdCompressSync } from "node:zlib";
 import { MAX_OBJECT_BYTES, type ObjectLayout } from "@areneon/object-store";
-import { ARCHIVED_RUN_CONFIG, archivedRunFiles, generationName, readTrainingRunConfig, type RunArchiveIndex, runConfigHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { ARCHIVED_RUN_CONFIG, generationName, isArchivedRunFile, isGrowingRunFile, readTrainingRunConfig, type RunArchiveIndex, runConfigHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
 
 export const RUN_ARCHIVE_REFUSALS = [
   "run_key_invalid",
@@ -128,16 +128,27 @@ const HIDDEN = /(^|\/)\.[^/]+$/;
 const PER_GENERATION = /^(metrics|native)\/g[0-9]{6}\.json$/;
 
 /**
- * Refuse a run directory with a file the archive has no place for (another tool's, or a new one of the loop's): it would
- * be missing after a rebuild without anybody noticing.
+ * The run's files outside its generations and checkpoints. Refused with a file the archive has no place for (another
+ * tool's, or a new one of the loop's): it would be missing after a rebuild without anybody noticing.
  */
-export function checkRunFiles(dir: string): void {
-  const known = new Set(archivedRunFiles(0));
+export function runFiles(dir: string): string[] {
   const paths = readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
     if (!entry.isDirectory()) return [entry.name];
     return entry.name === "generations" || entry.name === "checkpoints" ? [] : walk(dir, entry.name);
   });
-  if (paths.some((path) => !known.has(path) && !PER_GENERATION.test(path) && !HIDDEN.test(path))) throw new RunArchiveError("run_file_unknown");
+  const visible = paths.filter((path) => !HIDDEN.test(path));
+  if (visible.some((path) => !isArchivedRunFile(path, 0) && !PER_GENERATION.test(path))) throw new RunArchiveError("run_file_unknown");
+  return visible;
+}
+
+/** A file of the run that changes as it goes on, read at once; null when it was taken away meanwhile. */
+function growingFile(path: string): Uint8Array | null {
+  try {
+    return readFileSync(path);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
 }
 
 /** The newest committed generation, or null before there is one; the directories must run from 0 without a gap. */
@@ -190,14 +201,18 @@ function generationFiles(run: ArchivedRun, generation: number): { sources: Sourc
   const sources: Source[] = walk(run.dir, own).map((path) => ({ path }));
   for (const id of new Set(Object.values(manifest.checkpoints))) sources.push({ path: `checkpoints/${id}.safetensors` });
   const log = eventLog(run.dir, generation, newestGeneration(run.dir) === generation);
-  for (const path of archivedRunFiles(generation)) {
-    if (path === "backend-events.jsonl") {
-      if (log !== null) sources.push({ path, bytes: Buffer.from(log.text) });
-    } else if (existsSync(join(run.dir, path))) {
-      // The ledger's delta names the event it follows: it is kept only with that event.
-      const fits = path !== "native/ledger-delta.json" || (parse(join(run.dir, path)) as { after_seq: number }).after_seq <= (log?.events ?? 0);
-      if (fits) sources.push({ path });
+  if (log !== null) sources.push({ path: "backend-events.jsonl", bytes: Buffer.from(log.text) });
+  for (const path of runFiles(run.dir)) {
+    if (path === "backend-events.jsonl" || !isArchivedRunFile(path, generation)) continue;
+    if (!isGrowingRunFile(path)) {
+      sources.push({ path });
+      continue;
     }
+    const bytes = growingFile(join(run.dir, path));
+    if (bytes === null) continue;
+    // The ledger's delta names the event it follows: it is kept only with that event.
+    const follows = path === "native/ledger-delta.json" ? (JSON.parse(Buffer.from(bytes).toString()) as { after_seq: number }).after_seq : 0;
+    if (follows <= (log?.events ?? 0)) sources.push({ path, bytes });
   }
   return { sources: sources.sort((a, b) => (a.path < b.path ? -1 : 1)), manifest };
 }
@@ -210,7 +225,6 @@ export type PartSink = (bytes: Uint8Array) => Promise<void>;
  * with a sink, the compressed pieces handed over one at a time (at most one piece is held).
  */
 export async function packGeneration(run: ArchivedRun, generation: number, previous: string | null, sink?: PartSink, segmentBytes = SEGMENT_BYTES): Promise<RunArchiveIndex> {
-  checkRunFiles(run.dir);
   let sources: Source[];
   let manifest: GenerationManifest;
   try {
@@ -237,7 +251,7 @@ export async function packGeneration(run: ArchivedRun, generation: number, previ
     try {
       if (bytes === undefined) fd = openSync(join(run.dir, path), "r");
       for (;;) {
-        const read = fd === undefined ? (bytes as Buffer).copy(segment, filled, size) : readSync(fd, segment, filled, segmentBytes - filled, size);
+        const read = fd === undefined ? Buffer.from(bytes as Uint8Array).copy(segment, filled, size) : readSync(fd, segment, filled, segmentBytes - filled, size);
         if (read === 0) break;
         hash.update(segment.subarray(filled, filled + read));
         size += read;

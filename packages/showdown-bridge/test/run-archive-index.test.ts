@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { archivedRunFiles, generationName, readRunArchiveIndex, RunArchiveIndexError, runArchiveIndexBytes, runArchiveIndexHash, sameArchive } from "../src/index.ts";
+import { generationName, isArchivedRunFile, isGrowingRunFile, readRunArchiveIndex, RunArchiveIndexError, runArchiveIndexBytes, runArchiveIndexHash, sameArchive } from "../src/index.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 
 const dir = (kind: string): string => join(SAMPLES_DIR, `v1/run-archive-index/${kind}`);
@@ -26,6 +26,8 @@ const MESSAGES: Record<string, string> = {
   "file-is-directory": "a path cannot be both a file and a directory",
   "other-generation": FOREIGN,
   "other-run-file": FOREIGN,
+  "other-generation-summary": FOREIGN,
+  "run-record-in-a-directory": FOREIGN,
   "checkpoint-other-name": FOREIGN,
   "no-manifest": NEEDED,
   "no-run-config": NEEDED,
@@ -59,9 +61,13 @@ describe("the RunArchiveIndex reader", () => {
     }
   });
 
-  it("names the files outside a generation's directory by its number", () => {
+  it("holds the run's files and this generation's, and every record in native/ by whatever name", () => {
     expect(generationName(12)).toBe("g000012");
-    expect(archivedRunFiles(12)).toEqual(["backend-events.jsonl", "metrics/g000012.json", "native/g000012.json", "native/host.json", "native/ledger-delta.json", "run-config.json", "warm-start/records/battle.json", "warm-start/records/preview.json"]);
+    const growing = ["backend-events.jsonl", "native/host.json", "native/ledger-delta.json", "native/profile.json", "native/a-later-record.json"];
+    const fixed = ["metrics/g000012.json", "native/g000012.json", "run-config.json", "warm-start/records/battle.json", "warm-start/records/preview.json"];
+    for (const path of [...growing, ...fixed]) expect(isArchivedRunFile(path, 12), path).toBe(true);
+    expect([...growing, ...fixed].filter(isGrowingRunFile)).toEqual(growing);
+    for (const path of ["native/g000011.json", "metrics/g000013.json", "native/.summary-g000012.json", "native/x/y.json", "native/x.txt", "teacher/x.json", "notes.json"]) expect(isArchivedRunFile(path, 12), path).toBe(false);
   });
 
   it("stores the index as its JCS bytes and names it by their hash", async () => {

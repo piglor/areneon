@@ -264,14 +264,14 @@ describe("what is never archived", () => {
 
   it("a run with a file the archive has no place for, while every file it knows is kept", async () => {
     const dir = makeRun(root, 1);
-    const kept = ["native/host.json", "warm-start/records/battle.json", "warm-start/records/preview.json"];
+    const kept = ["native/host.json", "native/profile.json", "native/sheet-config.json", "native/a-later-record.json", "warm-start/records/battle.json", "warm-start/records/preview.json"];
     for (const path of kept) put(dir, path, "{}");
     put(dir, "native/.summary-g000001.json", "{}"); // being written: not kept, not refused
     const run = await openRun(dir);
     const store = newStore();
     await pushCommitted(store, run, small);
     expect((await indexOf(store, 0)).files.map((file) => file.path)).toEqual(expect.arrayContaining(kept));
-    for (const path of ["teacher/x/stream.jsonl", "native/other.json", "notes.txt"]) {
+    for (const path of ["teacher/x/stream.jsonl", "native/other.txt", "native/x/y.json", "notes.txt"]) {
       put(dir, path, "x");
       expect(await refusal(() => packGeneration(run, 0, null)), path).toBe("run_file_unknown");
       rmSync(join(dir, path));
