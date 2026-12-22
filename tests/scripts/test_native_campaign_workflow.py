@@ -65,6 +65,7 @@ def plan(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         "GROUPS_IN": "6",
         "COUNT": "1000",
         "LEDGER_SIZE": "100",
+        "FEATURE_SETS": "probe-damage/2,probe-outcome/1",
         "COMMIT": "",
         "SHA": "0" * 40,
         "PAIR": "",
@@ -272,3 +273,23 @@ def test_every_dataset_download_checks_the_manifest_is_synthetic() -> None:
     for job in ("shard", "ledger"):
         data = step(job, "the dataset train-md-v1")
         assert 'data_class")" == "synthetic"' in data["run"], job
+
+
+@needs_tools
+@pytest.mark.parametrize("sets", ["", "probe-damage/2,", "a b", "$(id)"])
+def test_the_plan_refuses_feature_sets_that_are_not_a_list_of_ids(sets: str) -> None:
+    done = plan({"CAMPAIGN": "probe", "SHARDS": "8", "GROUPS_IN": "8", "FEATURE_SETS": sets})
+    assert done.returncode != 0
+    assert "feature_sets" in done.stderr
+
+
+def test_the_probe_shards_and_ledger_take_the_same_feature_sets() -> None:
+    loaded = doc()
+    triggers = loaded.get("on", loaded.get(True))  # YAML 1.1 reads the bare key `on` as true
+    default = triggers["workflow_dispatch"]["inputs"]["feature_sets"]["default"]
+    assert default == "probe-damage/2,probe-outcome/1"
+    runs = [s for job in loaded["jobs"].values() for s in job["steps"] if "run" in s]
+    using = [s for s in runs if '--feature-sets "$FEATURE_SETS"' in s["run"]]
+    assert len(using) == 2
+    for s in using:
+        assert s["env"]["FEATURE_SETS"] == "${{ inputs.feature_sets }}"
