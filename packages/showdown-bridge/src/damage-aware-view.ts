@@ -20,6 +20,7 @@ import { type MechanicsQuery, mechanicsQueryHash, type ParsedMechanicsQuery, rea
 import type { MechanicsConfig } from "./mechanics-config.ts";
 import { type MechanicsResult, type PlainReason, plainReason } from "./mechanics-result.ts";
 import type { RulesSnapshot } from "./rules.ts";
+import type { UnpricedCause } from "./shown-state.ts";
 import { exportPaste } from "./teams.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
 
@@ -82,6 +83,8 @@ export interface Fighter {
 export interface OwnSlot {
   fighter: Fighter;
   name: string;
+  /** As `Foe.unpriced`, for a row of this Pokemon's moves. */
+  unpriced?: UnpricedCause;
 }
 export interface Foe {
   mon: PublicMon;
@@ -92,8 +95,8 @@ export interface Foe {
    * active slot L - 1 (location 1 is slot `a`). Legacy convention (`damage-aware@v1` and `@v2`, bug-for-bug, #1180): the reverse.
    */
   loc: number;
-  /** `probe-damage-sheet/1` only: no set could be built from the opponent's sheet, so a row into this foe is `unsupported` and nothing is asked. */
-  unbuildable?: true;
+  /** `probe-damage/4` and `probe-damage-sheet/1` only: why no number is given for this foe. A row into it is `unsupported` and nothing is asked. */
+  unpriced?: UnpricedCause;
 }
 
 /** The reader's state does not show an own Pokemon the request lists: the request plays the `actor-rule` candidate and is counted. */

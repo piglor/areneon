@@ -93,7 +93,7 @@ describe("a closed game of the reference", () => {
     expect(text(await rowsReference(file, seat, changed, ACTIVE_FORMAT, leaking(changed, seat)))).not.toBe(text(leaked));
   }, 300_000);
 
-  it("holds the sheet's set alone when it is asked for: probe-damage/1's rows here, others in an open game", async () => {
+  it("holds the sheet's set alone when it is asked for: no state or sheet to correct here, others in an open game", async () => {
     const value = (one: Reference, set: string): unknown[] => (one.records as { value: Record<string, { rows: unknown[] }> }[]).map((record) => record.value[set]?.rows);
     const closed = await rowsReference(file, "p1", battleDocument(file), ACTIVE_FORMAT, undefined, SHEET_SETS);
     expect(Object.keys(closed.hashes as object)).toEqual(["probe-damage-sheet/1"]);

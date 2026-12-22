@@ -9,27 +9,20 @@
 import type { PublicMon, PublicSheetMon } from "@areneon/public-state";
 import { type AssumedSet, type AssumedSetContext, AssumedSetError } from "./damage-aware-assumed-set.ts";
 import { defaultIvs, type PokemonSet, type StatTable } from "./engine.ts";
+import { battleForm, type UnpricedCause } from "./shown-state.ts";
 import { exportPaste, importPaste } from "./teams.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
 
-const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
 type RosterEntry = TeamVocabulary["roster"][number];
-/** What the engine says of a form: its base species, and what it is a battle form of. */
-type BattleForm = { baseSpecies: string; battleOnly?: string | string[] };
-
-/** Why a Pokemon has no set of its sheet. */
-export type NoSetCause = "transformed" | "no_sheet_entry" | "no_legal_set" | "status_blocked";
 
 /**
- * The roster entry the set is of. A form that exists only in battle (the engine's `battleOnly`: a stance, a hero form) and is shown is the
- * Pokemon's now, whichever field the reader shows it in; otherwise the team as built says it, that is the sheet, also where the battle shows a
- * species that hides a form. A form the roster does not list falls back to the base species.
+ * The roster entry the set is of. A form that exists only in battle and is shown is the Pokemon's now (`shown-state.ts`); otherwise the team as
+ * built says it, that is the sheet, also where the battle shows a species that hides a form. A form the roster does not list falls back to the
+ * base species. A Mega Evolved Pokemon is declared as its base species holding the stone; the probe query sets `mega`.
  */
-function entryOf(vocabulary: TeamVocabulary, species: (id: string) => BattleForm, mon: PublicMon, sheet: PublicSheetMon): RosterEntry {
+function entryOf({ engine, vocabulary, config }: AssumedSetContext, mon: PublicMon, sheet: PublicSheetMon): RosterEntry {
   const listed = (id: string): RosterEntry | undefined => vocabulary.roster.find((entry) => entry.id === id);
-  const battleForm = [mon.temp_species, mon.species].find((id) => id !== null && species(id).battleOnly !== undefined && toId(species(id).baseSpecies) === mon.base_species) ?? null;
-  // A Mega Evolved Pokemon is declared as its base species holding the stone; the probe query sets `mega`.
-  const entry = (mon.mega ? undefined : listed(battleForm ?? sheet.species)) ?? listed(mon.base_species);
+  const entry = (mon.mega ? undefined : listed(battleForm(engine, config.format_id, mon) ?? sheet.species)) ?? listed(mon.base_species);
   if (entry === undefined) throw new AssumedSetError("the sheet's species is not in the team vocabulary's roster");
   return entry;
 }
@@ -40,7 +33,7 @@ export function buildSheetSet(context: AssumedSetContext, mon: PublicMon, sheet:
   if (mon.hp_num !== null && !mon.fainted && mon.hp_den !== 100) throw new AssumedSetError("an opponent's hit points are shown out of 100");
   const rule = config.assumed_set;
   const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(config.format_id).mod);
-  const entry = entryOf(vocabulary, (id) => dex.species.get(id) as unknown as BattleForm, mon, sheet);
+  const entry = entryOf(context, mon, sheet);
   const item = mon.mega ? (mon.mega_stone ?? "") : mon.item_known ? (mon.item ?? "") : (sheet.item ?? "");
   // An ability the battle gave it that its species cannot have is no part of a legal set: the one it was built with stands in.
   const ability = mon.ability !== null && entry.abilities.includes(mon.ability) ? mon.ability : sheet.ability;
@@ -67,9 +60,7 @@ export function buildSheetSet(context: AssumedSetContext, mon: PublicMon, sheet:
 }
 
 /** The set of the Pokemon's sheet entry, or why there is none. `build` replaces the rule in a test. */
-export function sheetSetOf(context: AssumedSetContext, mon: PublicMon, entry: PublicSheetMon | undefined, build?: (mon: PublicMon) => AssumedSet): AssumedSet | NoSetCause {
-  // Before anything reads its form: the form a transformed Pokemon shows is another's.
-  if (mon.volatiles.includes("transform")) return "transformed";
+export function sheetSetOf(context: AssumedSetContext, mon: PublicMon, entry: PublicSheetMon | undefined, build?: (mon: PublicMon) => AssumedSet): AssumedSet | UnpricedCause {
   if (entry === undefined) return "no_sheet_entry";
   try {
     return build === undefined ? buildSheetSet(context, mon, entry) : build(mon);

@@ -1,10 +1,11 @@
-// `probe-damage-sheet/1`: the opponent's sheet in an open-sheet game, `probe-damage/1`'s rows in a closed one, and what happens where the sheet
+// `probe-damage-sheet/1`: the opponent's sheet in an open-sheet game, `probe-damage/4`'s rows in a closed one, and what happens where the sheet
 // gives no set. The channels are the committed games', some with one line of the engine's put in before the request that is asked.
 import { createInterpreter, type PublicMon, type PublicSheetMon, type PublicState } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
 import { battleDocument, openSheetFiles } from "../scripts/native-rows-ref.ts";
 import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
-import { batchRunnerOf, candidateFeatures, createFeatureMemo, FEATURE_SET_SHEET, type FeatureConfigs, featureSetHash, featureSetIdentity } from "../src/candidate-features.ts";
+import { batchRunnerOf, createFeatureMemo, FEATURE_SET_4, FEATURE_SET_SHEET, type FeatureConfigs, featureSetHash, featureSetIdentity } from "../src/candidate-features.ts";
+import { candidateFeatures4 } from "../src/candidate-features-4.ts";
 import { candidateFeaturesSheet, candidateFeaturesSheetG } from "../src/candidate-features-sheet.ts";
 import { enumerateCandidates } from "../src/choices.ts";
 import { AssumedSetError } from "../src/damage-aware-assumed-set.ts";
@@ -41,7 +42,7 @@ function ask(document: Document, seat: Seat, index: number, regime: "open" | "cl
   const team = document.teams[seat] as PokemonSet[];
   const memo = createFeatureMemo();
   const sheet = candidateFeaturesSheet(engine, configs(change), channel, team, candidates, memo);
-  return { sheet, memo, damage: candidateFeatures(engine, configs(change), channel, team, candidates) };
+  return { sheet, memo, damage: candidateFeatures4(engine, configs(change), channel, team, candidates) };
 }
 const moveRequests = (document: Document, seat: Seat): number[] =>
   linesOf(document, seat).flatMap((line, index) => (line.startsWith("|request|{") && (JSON.parse(line.slice("|request|".length)) as { active?: unknown }).active !== undefined ? [index] : []));
@@ -58,16 +59,15 @@ function when(document: Document, seat: Seat, base: string): { index: number; le
 }
 
 describe("probe-damage-sheet/1 in a closed-sheet game", () => {
-  it.each(["b00", "b01", "b02"])("gives probe-damage/1's rows, every one (%s)", (id) => {
+  it.each(["b00", "b01", "b02"])("gives probe-damage/4's rows, every one (%s)", (id) => {
     const document = battleDocument(`fixtures/showdown/${ACTIVE_FORMAT}/random/${id}.json`);
     let rows = 0;
     for (const seat of ["p1", "p2"] as const) {
       for (const index of moveRequests(document, seat)) {
-        const { sheet, damage, memo } = ask(document, seat, index, "closed");
+        const { sheet, damage } = ask(document, seat, index, "closed");
         expect(sheet.rows).toEqual(damage.rows);
         expect(sheet.feature_set).toBe(FEATURE_SET_SHEET);
         expect(sheet.feature_set_hash).not.toBe(damage.feature_set_hash);
-        expect(memo.sheet).toBeUndefined();
         rows += sheet.rows.length;
       }
     }
@@ -94,7 +94,7 @@ describe("probe-damage-sheet/1 in an open-sheet game", () => {
         };
         const { sheet, damage, memo } = ask(document, seat, index, "open", [], { probe });
         const asked = new Set(defenders);
-        expect(memo.sheet).toEqual({ built: 2, without: {} });
+        expect(memo.unpriced).toBeUndefined();
         if (JSON.stringify(sheet.rows) !== JSON.stringify(damage.rows)) different += 1;
         for (const { mon, set } of foesWithSets(document, seat, index)) {
           const own = real.find((one) => toId(one.species) === mon.species || toId(one.species) === mon.base_species) as PokemonSet;
@@ -120,7 +120,7 @@ describe("probe-damage-sheet/1 in an open-sheet game", () => {
     for (const index of moveRequests(document, "p1").slice(0, 4)) {
       const plain = ask(document, "p1", index, "open");
       const sturdy = ask(bulky, "p1", index, "open");
-      // Nothing but the sheet changed, and probe-damage/1 does not read it.
+      // Nothing but the sheet changed, and probe-damage/4 does not read it.
       expect(sturdy.damage.rows).toEqual(plain.damage.rows);
       for (const [at, row] of sturdy.sheet.rows.entries()) {
         const before = plain.sheet.rows[at] as typeof row;
@@ -142,7 +142,7 @@ describe("probe-damage-sheet/1 in an open-sheet game", () => {
   };
 
   /** The rows into the foe at `target` and into the other one, with the counts. */
-  const split = (asked: ReturnType<typeof ask>, target: number) => ({ into: asked.sheet.rows.filter((row) => row.target === target), other: asked.sheet.rows.filter((row) => row.target !== target), counts: asked.memo.sheet });
+  const split = (asked: ReturnType<typeof ask>, target: number) => ({ into: asked.sheet.rows.filter((row) => row.target === target), other: asked.sheet.rows.filter((row) => row.target !== target), counts: asked.memo.unpriced });
 
   it.each([
     ["a transformed Pokemon", "transformed", (at: string) => [`|-transform|${at}|p1a: Nobody`], "o07", "greninja"],
@@ -158,7 +158,7 @@ describe("probe-damage-sheet/1 in an open-sheet game", () => {
     expect(after.into.length).toBeGreaterThan(0);
     expect(after.into).toEqual(before.into.map(({ slot, move, target: loc, mega }) => ({ slot, move, target: loc, mega, kind: "unsupported", reason: "query_kind" })));
     expect(after.other).toEqual(before.other);
-    expect(after.counts?.without).toEqual({ [cause]: 1 });
+    expect(after.counts).toEqual({ [cause]: after.into.length });
   }, 60_000);
 
   it("a Pokemon the sheet cannot make a legal set for is counted, and nothing is assumed in its place", () => {
@@ -172,8 +172,8 @@ describe("probe-damage-sheet/1 in an open-sheet game", () => {
     const rows = candidateFeaturesSheet(engine, configs({ assume: refuse }), playerChannel({ schema_version: 1, data_class: "synthetic", player: "p1", lines }, "open"), document.teams.p1 as PokemonSet[], candidates, refused).rows;
     expect(rows).toHaveLength(sheet.rows.length);
     expect(rows.every((row) => row.kind === "unsupported" && row.reason === "query_kind")).toBe(true);
-    expect(refused.sheet).toEqual({ built: 0, without: { no_legal_set: 2 } });
-    expect(memo.sheet).toEqual({ built: 2, without: {} });
+    expect(refused.unpriced).toEqual({ no_legal_set: rows.length });
+    expect(memo.unpriced).toBeUndefined();
   }, 60_000);
 });
 
@@ -225,9 +225,8 @@ describe("the set of a sheet entry", () => {
     expect(() => built({}, { ability: "levitate" })).toThrow("no legal set holds");
   });
 
-  it("says why there is no set, Transform first, and lets a defect through", () => {
+  it("says why there is no set, and lets a defect through", () => {
     const context = { engine, vocabulary, config };
-    expect(sheetSetOf(context, mon({ volatiles: ["transform"], temp_species: "aegislashblade" }), entry())).toBe("transformed");
     // An Illusion twin the reader adds stands after the sheet's six.
     expect(sheetSetOf(context, mon({ phantom: true }), undefined)).toBe("no_sheet_entry");
     expect(sheetSetOf(context, mon(), entry({ ability: "levitate" }))).toBe("no_legal_set");
@@ -244,10 +243,10 @@ describe("the set of a sheet entry", () => {
 });
 
 describe("the feature set's identity", () => {
-  it("is probe-damage/1's with its name and the sheet rule, and the dispatch builds it", () => {
+  it("is probe-damage/4's with its name and the sheet rule, and the dispatch builds it", () => {
     const { sheet_set_format, ...rest } = featureSetIdentity(engine, configs(), FEATURE_SET_SHEET);
     expect(sheet_set_format).toBe("sheet-set/1");
-    expect({ ...rest, feature_set: "probe-damage/1" }).toEqual(featureSetIdentity(engine, configs()));
+    expect({ ...rest, feature_set: FEATURE_SET_4 }).toEqual(featureSetIdentity(engine, configs(), FEATURE_SET_4));
     expect(isFeatureSetId(FEATURE_SET_SHEET)).toBe(true);
     const document = game("o07");
     const index = moveRequests(document, "p2")[0] as number;
