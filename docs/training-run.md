@@ -1744,7 +1744,7 @@ node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/profile/out
 
 `--profile` works with every `run` arm (`showdown`, `native-loop`, `ma`, `mb`, `mc`, `command`); `profile` reads any directory of records. Both label a non-idle result NON-IDLE: relative figures only.
 
-To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`.
+To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`. To measure the native arm against the Showdown arm there, see `docs/colab-speed-test.md`.
 
 #### The M-C measurement window (runbook, #1539, #1538)
 

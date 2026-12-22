@@ -1,0 +1,322 @@
+"""The speed test notebook: its pin, its order, its calls, and the runner CI proves it with."""
+
+# ruff: noqa: PT018
+from __future__ import annotations
+
+import ast
+import json
+import re
+import subprocess
+from pathlib import Path
+from typing import Any
+
+import pytest
+import yaml  # type: ignore[import-untyped]
+
+from scripts import speed_test as st
+from tests.scripts.run_notebook import run_notebook
+
+ROOT = Path(__file__).resolve().parents[2]
+NOTEBOOK = ROOT / "notebooks/speed-test.ipynb"
+DOC = ROOT / "docs/colab-speed-test.md"
+WORKFLOW = ROOT / ".github/workflows/speed-test-smoke.yml"
+PIN = re.compile(r'COMMIT = "([0-9a-f]{40})"')
+#: What the notebook calls its imports (module alias to the repo path of the module).
+MODULES = {"np": "scripts/native_profile.py", "st": "scripts/speed_test.py"}
+#: Files the notebook runs from its pinned commit.
+PINNED_FILES = (
+    *MODULES.values(),
+    st.CONFIG,
+    st.PLAN,
+    "scripts/native_module_release.py",
+    "scripts/native_module_artifact.py",
+    "packages/team-dataset/scripts/mc-generations.ts",
+    "packages/team-dataset/scripts/native-campaign-ledger-asset.ts",
+    "packages/team-dataset/scripts/differential-native-seat.ts",
+)
+
+
+def _cells() -> list[dict[str, Any]]:
+    cells: list[dict[str, Any]] = json.loads(NOTEBOOK.read_text())["cells"]
+    return cells
+
+
+def _code() -> list[str]:
+    return ["".join(c["source"]) for c in _cells() if c["cell_type"] == "code"]
+
+
+def _git(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(["git", *args], cwd=ROOT, capture_output=True, text=True, check=False)
+
+
+def _pin() -> str:
+    found = PIN.search(_code()[0])
+    assert found is not None, "the first cell pins a full commit"
+    return found[1]
+
+
+def _pinned() -> str:
+    pin = _pin()
+    if _git("cat-file", "-e", f"{pin}^{{commit}}").returncode != 0:
+        pytest.skip("the pinned commit is not fetched in this checkout")
+    return pin
+
+
+def test_the_notebook_is_a_clean_notebook_for_an_l4_with_high_ram() -> None:
+    doc = json.loads(NOTEBOOK.read_text())
+    assert doc["nbformat"] == 4 and doc["metadata"]["accelerator"] == "GPU"
+    assert doc["metadata"]["colab"]["gpuType"] == "L4"
+    assert doc["metadata"]["colab"]["machine_shape"] == "hm"
+    ids = [c["id"] for c in doc["cells"]]
+    assert len(ids) == len(set(ids))
+    assert all(c["outputs"] == [] for c in doc["cells"] if c["cell_type"] == "code")
+    for source in _code():
+        ast.parse(source)
+
+
+def test_the_first_cell_only_sets_the_parameters() -> None:
+    values: dict[str, Any] = {}
+    for node in ast.parse(_code()[0]).body:
+        assert isinstance(node, ast.Assign) and isinstance(node.targets[0], ast.Name)
+        values[node.targets[0].id] = ast.literal_eval(node.value)
+    assert values.keys() == {
+        "COMMIT",
+        "REPO",
+        "SMOKE_ONLY",
+        "USE_DRIVE",
+        "MAX_HOURS",
+        "DISCONNECT_AT_END",
+    }
+    assert values["REPO"] == "piglor/areneon" and values["SMOKE_ONLY"] is False
+
+
+def test_the_helpers_are_the_only_project_imports_and_come_after_the_fetch() -> None:
+    lines = [
+        (cell, number, line)
+        for cell, source in enumerate(_code())
+        for number, line in enumerate(source.splitlines(), 1)
+    ]
+    [fetch] = [(c, n) for c, n, line in lines if "git fetch" in line]
+    found: dict[str | None, str] = {}
+    for cell, source in enumerate(_code()):
+        for node in ast.walk(ast.parse(source)):
+            if isinstance(node, ast.ImportFrom) and node.module == "scripts":
+                assert (cell, node.lineno) > fetch
+                found |= {a.asname: f"scripts/{a.name}.py" for a in node.names}
+            else:
+                names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
+                assert not [n for n in names if n.startswith(("areneon", "scripts", "ml"))]
+    assert found == MODULES
+
+
+def test_the_machine_and_the_pins_are_checked_before_anything_is_installed_or_played() -> None:
+    text = "\n".join(_code())
+    order = [
+        "st.check_machine(",
+        "st.gpu_index(",
+        "st.check_pins(",
+        "st.install(",
+        "np.machine_facts(",
+        "st.smoke_config(",
+        "st.checkpoint_step(full",
+        "st.play_pairs(full",
+        "st.summarise(played, plan",
+        "np.delete_weights(",
+    ]
+    positions = [text.index(call) for call in order]
+    assert positions == sorted(positions)
+
+
+def _calls() -> list[tuple[str, str, list[str]]]:
+    return [
+        (node.func.value.id, node.func.attr, [k.arg for k in node.keywords if k.arg])
+        for source in _code()
+        for node in ast.walk(ast.parse(source))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id in MODULES
+    ]
+
+
+def _definitions(text: str) -> dict[str, set[str]]:
+    out: dict[str, set[str]] = {}
+    for node in ast.parse(text).body:
+        if isinstance(node, ast.FunctionDef):
+            a = node.args
+            out[node.name] = {arg.arg for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs)}
+        elif isinstance(node, ast.ClassDef):
+            out[node.name] = set()
+    return out
+
+
+def _check_calls(read: Any) -> None:
+    calls = _calls()
+    assert {alias for alias, _, _ in calls} == set(MODULES)
+    for alias, function, keywords in calls:
+        defined = _definitions(read(MODULES[alias]))
+        assert function in defined, f"{alias}.{function} is not defined"
+        assert set(keywords) <= defined[function], f"{alias}.{function}({keywords})"
+
+
+def test_the_working_tree_defines_every_function_and_keyword_the_notebook_uses() -> None:
+    _check_calls(lambda path: (ROOT / path).read_text())
+
+
+def test_the_pinned_commit_has_every_file_function_and_keyword_the_notebook_uses() -> None:
+    pin = _pinned()
+    for path in PINNED_FILES:
+        assert _git("cat-file", "-e", f"{pin}:{path}").returncode == 0, f"{path} is not in the pin"
+    _check_calls(lambda path: _git("show", f"{pin}:{path}").stdout)
+
+
+def test_the_pin_is_in_the_history_and_its_module_was_built_from_the_same_crates() -> None:
+    pin = _pinned()
+    if _git("rev-parse", "--is-shallow-repository").stdout.strip() != "false":
+        pytest.skip("shallow history: the pin cannot be checked")
+    assert _git("merge-base", "--is-ancestor", pin, "HEAD").returncode == 0
+    pinned_helper = _git("show", f"{pin}:{MODULES['st']}").stdout
+    module = re.search(r'^MODULE_COMMIT = "([0-9a-f]{40})"', pinned_helper, re.MULTILINE)
+    assert module is not None
+    for path in ("crates", "vendor/ninjask"):
+        built, pinned = (_git("rev-parse", f"{c}:{path}").stdout for c in (module[1], pin))
+        assert built and built == pinned, f"{path} differs between the module and the pin"
+    assert f'MODULE_CRATES_TREE = "{_git("rev-parse", f"{pin}:crates").stdout.strip()}"' in (
+        pinned_helper
+    )
+
+
+def test_the_result_is_printed_once_and_the_weights_are_deleted_in_the_last_cell() -> None:
+    text = "\n".join(_code())
+    assert text.count("=== RESULT JSON BEGIN ===") == text.count("=== RESULT JSON END ===") == 1
+    assert "np.delete_weights(" in _code()[-1]
+    assert _code()[-1].index("np.delete_weights(") < _code()[-1].index("runtime.unassign(")
+
+
+def test_the_notebook_and_its_page_are_usage_only_and_carry_no_key() -> None:
+    for text in (NOTEBOOK.read_text(), DOC.read_text()):
+        assert not re.search(r"ADR-?\d|#\d{3,}|redmine|private-data/|ticket", text, re.IGNORECASE)
+        assert not re.search(r"(token|secret|password|api[_-]?key)", text, re.IGNORECASE)
+        assert "Synthetic data only" in text
+    assert "notebooks/speed-test.ipynb" in DOC.read_text()
+
+
+def test_the_page_states_the_limits_the_helper_enforces() -> None:
+    page = DOC.read_text()
+    limits = st.FULL_LIMITS
+    for needed in (
+        f"{limits.vcpus} vCPUs",
+        f"{limits.ram_gib} GiB of memory",
+        f"{limits.disk_gib} GiB of free disk",
+    ):
+        assert needed in page and needed in NOTEBOOK.read_text(), needed
+
+
+# ---- what the notebook says beside the ratio ----
+
+
+def _own(name: str, **names: Any) -> Any:
+    """A function the notebook defines itself, with the names it reads."""
+    [node] = [
+        n
+        for source in _code()
+        for n in ast.parse(source).body
+        if isinstance(n, ast.FunctionDef) and n.name == name
+    ]
+    namespace: dict[str, Any] = dict(names)
+    exec(compile(ast.Module([node], []), name, "exec"), namespace)
+    return namespace[name]
+
+
+def test_the_gpu_use_is_read_from_nvidia_smis_lines() -> None:
+    use = _own("gpu_use")
+    assert use("10, 900\n[N/A], 5\n50, 1200\n") == {
+        "mean_percent": 30,
+        "max_percent": 50,
+        "max_memory_mib": 1200,
+    }
+    assert use("") == use("no devices were found") == {}
+
+
+def test_the_gpu_is_watched_only_while_the_work_runs(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    class Watch:
+        def __init__(self, argv: list[str], stdout: Any) -> None:
+            assert argv[0] == "nvidia-smi"
+            stdout.write("7, 100\n")
+            calls.append("start")
+
+        def terminate(self) -> None:
+            calls.append("stop")
+
+        def wait(self) -> None:
+            calls.append("ended")
+
+    class Process:
+        Popen = Watch
+
+    names = {"HERE": tmp_path, "subprocess": Process, "gpu_use": _own("gpu_use")}
+    watch = _own("with_gpu_use", no_gpu=False, **names)
+
+    def work() -> int:
+        calls.append("work")
+        return 5
+
+    done, gpu = watch(work)
+    assert (done, gpu["max_percent"], calls) == (5, 7, ["start", "work", "stop", "ended"])
+    calls.clear()
+    with pytest.raises(ZeroDivisionError):
+        watch(lambda: 1 // 0)
+    assert calls == ["start", "stop", "ended"]
+    assert _own("with_gpu_use", no_gpu=True, **names)(lambda: 5) == (5, {})
+
+
+def test_the_notes_say_what_the_interval_covers_and_warn_of_stolen_time() -> None:
+    notes = _own("notes_on", HIGH_STEAL_PERMILLE=20)
+    pairs = [{"host": "a"}, {"host": "a"}, {"host": "a"}]
+    result: dict[str, Any] = {
+        "ratio": {"warm": {"pairs": 3, "low": 9.0, "high": 11.0}},
+        "pairs": pairs,
+    }
+    quiet = {"pair": 1, "arm": "showdown", "steal_permille": 19}
+    [interval] = notes(result, [quiet])
+    assert "3 pairs" in interval and "choice of games" in interval
+    result["pairs"][2]["host"] = "b"
+    noisy = {"pair": 3, "arm": "native-wave", "steal_permille": 45}
+    [_, hosts, steal] = notes(result, [quiet, noisy])
+    assert "2 different machines" in hosts
+    assert "4.5%" in steal and "pair 3, native-wave" in steal
+    assert notes({"ratio": {"warm": {"pairs": 1}}, "pairs": pairs[:1]}, []) == []
+
+
+# ---- the runner and the workflow that proves the notebook ----
+
+
+def write_notebook(path: Path, *sources: str) -> Path:
+    cells = [{"cell_type": "code", "source": s.splitlines(keepends=True)} for s in sources]
+    cells.insert(1, {"cell_type": "markdown", "source": ["not code ("]})
+    path.write_text(json.dumps({"cells": cells}))
+    return path
+
+
+def test_the_runner_runs_the_cells_in_order_with_the_given_parameters(tmp_path: Path) -> None:
+    notebook = write_notebook(tmp_path / "n.ipynb", "A = 1\nB = 2", "C = A + B", "D = C * 2")
+    assert run_notebook(notebook, {"A": 10})["D"] == 24
+    with pytest.raises(SystemExit, match="sets no Z"):
+        run_notebook(notebook, {"Z": 1})
+    with pytest.raises(ZeroDivisionError):
+        run_notebook(write_notebook(tmp_path / "bad.ipynb", "A = 1", "A / 0"), {})
+
+
+def test_the_workflow_runs_the_notebook_twice_and_starts_for_every_file_it_reads() -> None:
+    doc: dict[Any, Any] = yaml.safe_load(WORKFLOW.read_text())
+    assert doc["permissions"] == {"contents": "read"}
+    trigger: dict[str, Any] = doc["on"] if "on" in doc else doc[True]
+    paths = trigger["pull_request"]["paths"]
+    assert {st.CONFIG, st.PLAN, *MODULES.values(), "notebooks/speed-test.ipynb"} <= set(paths)
+    assert all((ROOT / path).is_file() for path in paths)
+    runs = [step.get("run", "") for step in doc["jobs"]["smoke"]["steps"]]
+    smokes = [r for r in runs if "SMOKE_ONLY=true USE_DRIVE=false" in r]
+    assert len(smokes) == 2
+    assert "secrets." not in WORKFLOW.read_text()

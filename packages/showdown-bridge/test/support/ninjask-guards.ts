@@ -144,6 +144,8 @@ export const ALLOWED = new Set([
   // The Colab speed test names the installed module's files in the seat's configuration (training play only).
   "scripts/speed_test.py",
   "tests/scripts/test_speed_test.py",
+  // Compares the git id of the pinned engine between two commits; it reads and runs nothing of the engine.
+  "tests/scripts/test_speed_test_notebook.py",
   "tests/scripts/test_native_module_release.py",
   // The CI scope map and its test name the `ninjask` CI job (a job name, not the engine): they build and import nothing.
   "scripts/ci_scope.py",
