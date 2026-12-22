@@ -41,7 +41,7 @@ export const ARCHIVED_RUN_CONFIG = "run-config.json";
 /** The files outside a generation's directory and the checkpoint store that its archive may hold. */
 export function archivedRunFiles(generation: number): string[] {
   const name = generationName(generation);
-  return ["backend-events.jsonl", `metrics/${name}.json`, `native/${name}.json`, "native/host.json", "native/ledger-delta.json", ARCHIVED_RUN_CONFIG];
+  return ["backend-events.jsonl", `metrics/${name}.json`, `native/${name}.json`, "native/host.json", "native/ledger-delta.json", ARCHIVED_RUN_CONFIG, "warm-start/records/battle.json", "warm-start/records/preview.json"];
 }
 
 const CHECKPOINT = /^checkpoints\/[0-9a-f]{64}\.safetensors$/;
