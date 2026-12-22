@@ -66,6 +66,8 @@ def plan(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         "COUNT": "1000",
         "LEDGER_SIZE": "100",
         "FEATURE_SETS": "probe-damage/2,probe-outcome/1",
+        "FIRST_BATTLE": "0",
+        "LEAVE_OUT": "",
         "COMMIT": "",
         "SHA": "0" * 40,
         "PAIR": "",
@@ -283,6 +285,17 @@ def test_the_plan_refuses_feature_sets_that_are_not_a_list_of_ids(sets: str) -> 
     assert "feature_sets" in done.stderr
 
 
+@needs_tools
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [("FIRST_BATTLE", "-1"), ("FIRST_BATTLE", "1e6"), ("LEAVE_OUT", "x"), ("LEAVE_OUT", "$(id)")],
+)
+def test_the_plan_refuses_a_scope_that_is_no_number_or_no_entities(name: str, value: str) -> None:
+    done = plan({"CAMPAIGN": "probe", "SHARDS": "8", "GROUPS_IN": "8", name: value})
+    assert done.returncode != 0
+    assert name.lower() in done.stderr
+
+
 def test_the_probe_shards_and_ledger_take_the_same_feature_sets() -> None:
     loaded = doc()
     # YAML 1.1 reads the bare key `on` as true.
@@ -294,3 +307,7 @@ def test_the_probe_shards_and_ledger_take_the_same_feature_sets() -> None:
     assert len(using) == 2
     for s in using:
         assert s["env"]["FEATURE_SETS"] == "${{ inputs.feature_sets }}"
+        # The same battles, and the same entities kept out of the evidence.
+        assert '--first "$FIRST_BATTLE" --leave-out "$LEAVE_OUT"' in s["run"]
+        assert s["env"]["FIRST_BATTLE"] == "${{ inputs.first_battle }}"
+        assert s["env"]["LEAVE_OUT"] == "${{ inputs.leave_out }}"

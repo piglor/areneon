@@ -10,7 +10,7 @@ import { COMMITTED_CORPORA, corpusBattles, DIFFERENTIAL_FEATURE_SETS, harnessCon
 import { newProfile } from "../src/differential-native-profile.ts";
 import { measureShare } from "../src/differential-native-share.ts";
 import { compareNoted, freshBattle, type NativeHarness, poolHash } from "../src/differential-native.ts";
-import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, freshSheets, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
+import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, freshSheets, leftOutOf, parseScope, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { PoolSpecError } from "../src/native-engine-arm-cli.ts";
@@ -216,6 +216,37 @@ describe("a shard line records the pinned answer with its queue_read note, and t
     expect(() => readRecordedOracle({ ok: true })).toThrow(FreshCorpusError);
     expect(() => readRecordedOracle({ ok: false })).toThrow(FreshCorpusError);
     expect(() => readRecordedOracle(null)).toThrow(FreshCorpusError);
+  });
+});
+
+describe("the scope of a fresh corpus", () => {
+  it("names other battles and what is no evidence, and changes the corpus's id with each; without a scope the id is the old one", () => {
+    expect(parseScope(undefined, undefined)).toEqual({});
+    expect(parseScope("0", "")).toEqual({});
+    const scope = parseScope("1000000", "species:kangaskhanmega,item:focusband");
+    expect(scope).toEqual({ first: 1_000_000, left_out: ["item:focusband", "species:kangaskhanmega"] });
+    for (const first of ["-1", "x", "1.5"]) expect(() => parseScope(first, undefined)).toThrow(FreshCorpusError);
+    for (const left of ["focusband", "kind:damage", "item:a,item:a", "item:"]) expect(() => parseScope(undefined, left)).toThrow(FreshCorpusError);
+    const id = (of: ReturnType<typeof parseScope>): string => freshCorpusSpec(backend, POOL, ["probe-damage/2"], of).id;
+    expect(id({})).toBe(freshCorpusId(backend));
+    expect(new Set([id({}), id(scope), id({ first: 1_000_000 }), id({ left_out: ["item:focusband"] })]).size).toBe(4);
+    expect(freshCorpusSpec(backend, POOL, ["probe-damage/2"], scope).seed).toBe(freshSeed(backend));
+  });
+
+  it("finds the entities left out on either side of a query, a Mega Evolution by its forme", () => {
+    const paste = (species: string, item: string, ability: string, move: string): string => `${species}${item === "" ? "" : ` @ ${item}`}\nAbility: ${ability}\nLevel: 50\nEVs: 1 HP\nHardy Nature\n- ${move}\n`;
+    const mon = (set: string, mega = false) => ({ set, boosts: { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }, status: null, hp: null, mega });
+    const side = { aurora_veil: false, light_screen: false, reflect: false, tailwind: false };
+    const damage = (attacker: object, defender: object): ParsedMechanicsQuery =>
+      ({ schema_version: 1, data_class: "synthetic", format_id: FORMAT, query: { kind: "damage", attacker, defender, move: "earthquake", state: { weather: null, terrain: null, trick_room: false, sides: [side, side] } } }) as unknown as ParsedMechanicsQuery;
+    const chomp = mon(paste("Garchomp", "", "Rough Skin", "Earthquake"));
+    const kangaskhan = (mega: boolean) => mon(paste("Kangaskhan", "Kangaskhanite", "Scrappy", "Earthquake"), mega);
+    const names = leftOutOf(engine, { left_out: ["item:focusband", "species:kangaskhanmega"] });
+    expect(names(damage(chomp, chomp))).toEqual([]);
+    expect(names(damage(chomp, mon(paste("Garchomp", "Focus Band", "Rough Skin", "Earthquake"))))).toEqual(["item:focusband"]);
+    expect(names(damage(kangaskhan(false), chomp))).toEqual([]);
+    expect(names(damage(kangaskhan(true), chomp))).toEqual(["species:kangaskhanmega"]);
+    expect(leftOutOf(engine, {})(damage(kangaskhan(true), chomp))).toEqual([]);
   });
 });
 
