@@ -1,0 +1,142 @@
+"""Does a run still improve? Its newest pair against its own pair of some generations before.
+
+Every ``plateau_every`` generations the watchdog plays that match with the loop's own ``progress``
+command: the validation pairs, both seats, in the training mode, one query at a time on the CPU
+(so the same pair gives the same record again), at the lowest priority beside the run. When
+``plateau_results`` results in a row are under ``plateau_score_ppm``, further generations no longer
+pay. The records are ordinary progress records of the run, in ``<run-dir>.plateau/``, and each
+look is logged there. An evaluation that fails is noted and gives no result: it never stops a run.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import signal
+import subprocess
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Protocol
+
+from areneon_ml.loop.run_limits import RunLimits
+
+OUTPUT = "plateau.json"
+#: The options of the run command the evaluation takes over.
+SHARED = ("--engine-data", "--worker-python", "--node")
+
+
+class Child(Protocol):
+    """The part of ``subprocess.Popen`` the watch uses."""
+
+    pid: int
+
+    def poll(self) -> int | None: ...
+
+    def wait(self, timeout: float | None = None) -> int: ...
+
+
+def end_group(child: Child, grace: float, kill: Callable[[int, int], None] = os.killpg) -> None:
+    """End a child that leads its process group, and the group with it: politely, then not."""
+    for sig, seconds in ((signal.SIGTERM, grace), (signal.SIGKILL, None)):
+        if child.poll() is not None:
+            return
+        kill(child.pid, sig)
+        try:
+            child.wait(seconds)
+        except subprocess.TimeoutExpired:
+            continue
+
+
+def shared_options(run_options: Sequence[str]) -> list[str]:
+    """The options of ``SHARED`` with their values, from the options of the run command."""
+    found = []
+    for at, word in enumerate(run_options):
+        name, equals, _ = word.partition("=")
+        if name in SHARED:
+            found += [word] if equals else list(run_options[at : at + 2])
+    return found
+
+
+@dataclass
+class Plateau:
+    run_dir: Path
+    limits: RunLimits
+    #: The watch directory: the output of the evaluation goes there.
+    folder: Path
+    command: Sequence[str]
+    run_options: Sequence[str]
+    environ: Mapping[str, str]
+    #: (generation, score in ppm), oldest first.
+    results: list[tuple[int, int]] = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    playing: tuple[int, Child] | None = None
+    #: The last generation evaluated, with or without a result.
+    asked: int = 0
+
+    def __post_init__(self) -> None:
+        self.asked = max((generation for generation, _ in self.results), default=0)
+
+    def step(self, judged: int) -> int | None:
+        """Start or finish an evaluation; the generation at which the run has gone flat, or None."""
+        if self.playing is None:
+            due = self.asked + self.limits.plateau_every
+            if due <= judged:
+                self.asked = due
+                self.playing = (due, self._start(due))
+            return None
+        generation, child = self.playing
+        code = child.poll()
+        if code is None:
+            return None
+        self.playing = None
+        score = self._score(generation) if code == 0 else None
+        if score is None:
+            self.notes.append(f"generation {generation}: its plateau match could not be played")
+            return None
+        self.results.append((generation, score))
+        self.notes.append(
+            f"generation {generation}: scores {score / 10_000:.1f}% against generation"
+            f" {generation - self.limits.plateau_every}"
+        )
+        last = self.results[-self.limits.plateau_results :]
+        flat = all(result < self.limits.plateau_score_ppm for _, result in last)
+        return generation if flat and len(last) == self.limits.plateau_results else None
+
+    def _match(self, generation: int) -> str:
+        return f"anchor-g{generation - self.limits.plateau_every}-sample"
+
+    def _start(self, generation: int) -> Child:
+        words = {
+            "run-dir": self.run_dir,
+            "generation": generation,
+            "anchors": generation - self.limits.plateau_every,
+            "anchor-games": self.limits.plateau_games,
+            "games": 2,  # the least the command plays against each scripted baseline
+            "record-games": 0,
+            "progress-dir": self.run_dir.with_name(f"{self.run_dir.name}.plateau"),
+        }
+        options = [word for name, value in words.items() for word in (f"--{name}", str(value))]
+        shared = shared_options(self.run_options)
+        with (self.folder / OUTPUT).open("wb") as output:
+            return subprocess.Popen(
+                ["nice", "-n", "19", *self.command, "progress", *options, *shared],
+                stdout=output,
+                env=dict(self.environ),
+                start_new_session=True,
+            )
+
+    def _score(self, generation: int) -> int | None:
+        try:
+            printed = json.loads((self.folder / OUTPUT).read_text(encoding="utf-8"))
+            matches = printed["generations"][0]["matches"]
+            wanted = self._match(generation)
+            return next(int(m["score_ppm"]) for m in matches if m["match_id"] == wanted)
+        except (ValueError, KeyError, IndexError, TypeError, StopIteration):
+            return None
+
+    def end(self) -> None:
+        """Drop an evaluation still being played."""
+        if self.playing is not None:
+            end_group(self.playing[1], 10.0)
+            self.playing = None

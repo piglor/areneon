@@ -17,6 +17,7 @@ import pytest
 from areneon_ml.inspector.checkpoint_health import Alarm, HealthError, Report, RoleReport
 from areneon_ml.loop import layout, watchdog
 from areneon_ml.loop.metrics import metrics_path
+from areneon_ml.loop.plateau import Plateau
 from areneon_ml.loop.run_limits import INSTALLED
 
 from tests.ml.loop.test_run_limits import CONFIG, limits, write
@@ -173,9 +174,12 @@ def watch(tmp: Path, child: FakeChild, **options: Any) -> tuple[watchdog.Watch, 
     def sleep(seconds: float) -> None:
         now[0] += seconds
 
+    judged = judge(tmp, **options.pop("limits", {}))
+    folder = tmp / "run.watch"
     found = watchdog.Watch(
-        judge(tmp),
+        judged,
         child,
+        Plateau(judged.run_dir, judged.limits, folder, ["false"], [], {"PATH": os.environ["PATH"]}),
         clock=lambda: now[0],
         sleep=sleep,
         kill=child.kill,
@@ -240,6 +244,20 @@ def test_a_run_whose_results_are_not_leaving_the_machine_is_stopped(tmp_path: Pa
     found, _ = watch(tmp_path, FakeChild())
     assert found.run() == watchdog.EXIT_STOPPED
     assert (stop_record(tmp_path)["cause"], stop_record(tmp_path)["generation"]) == ("backlog", 4)
+
+
+def test_a_run_that_has_gone_flat_is_stopped(tmp_path: Path) -> None:
+    commit(tmp_path / "run", 1)
+    child = FakeChild()
+    found, said = watch(tmp_path, child, limits={"plateau_every": 1, "plateau_results": 1})
+    ended = FakeChild(ends_after=0)
+    found.plateau.playing = (1, ended)
+    found.plateau._score = lambda generation: 510_000  # type: ignore[method-assign]
+    assert found.run() == watchdog.EXIT_STOPPED
+    assert stop_record(tmp_path)["cause"] == "plateau"
+    assert "watchdog: generation 1: scores 51.0% against generation 0" in said
+    state = json.loads((tmp_path / "run.watch" / watchdog.WATCH).read_text())
+    assert state["plateau"] == [[1, 510_000]]
 
 
 def test_the_last_generation_of_a_finished_run_is_judged_too(tmp_path: Path) -> None:
@@ -335,6 +353,16 @@ def test_a_check_starts_nothing_and_a_credential_or_changed_limits_refuse(
     assert "credentials_in_environment" in err
     assert "limits_changed" in err
     assert "canary" not in err
+
+
+def test_a_later_start_goes_on_from_what_the_earlier_ones_used(host: Path) -> None:
+    assert start(host, "--forfeit-at", "0") == 0
+    path = host / "run.watch" / watchdog.WATCH
+    state = json.loads(path.read_text()) | {"used_seconds": 36_000, "plateau": [[25, 600_000]]}
+    path.write_text(json.dumps(state))
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    assert json.loads((host / "run.watch/stop.json").read_text())["cause"] == "max_hours"
+    assert json.loads(path.read_text())["plateau"] == [[25, 600_000]]
 
 
 def test_a_signal_to_the_watchdog_ends_it() -> None:

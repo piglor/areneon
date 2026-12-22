@@ -76,6 +76,12 @@ class RunLimits:
     disk_used_permille: int
     #: Committed generations that may wait for their copy in the results bucket.
     max_unpushed_generations: int
+    #: Every so many generations the newest pair plays its own pair from as many before, in games.
+    plateau_every: int
+    plateau_games: int
+    #: This many results in a row under the score (ppm of the points) stop the run.
+    plateau_score_ppm: int
+    plateau_results: int
     hash: str
 
 
@@ -90,6 +96,10 @@ _NUMBERS = (
     "forfeit_ppm",
     "disk_used_permille",
     "max_unpushed_generations",
+    "plateau_every",
+    "plateau_games",
+    "plateau_score_ppm",
+    "plateau_results",
 )
 
 
@@ -113,6 +123,7 @@ def read_limits(path: Path) -> RunLimits:
         or not isinstance(raw["collapse_generations"], list)
         or not raw["collapse_generations"]
         or not all(_whole(g) for g in raw["collapse_generations"])
+        or raw["plateau_games"] % 2  # every team pair is played from both seats
     ):
         raise PreflightError(["limits_invalid"])
     return RunLimits(

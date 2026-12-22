@@ -12,7 +12,9 @@ first of these:
 * ``forfeits``: too many forfeits in one generation;
 * ``calibration``: the declared generation took too long against the prediction;
 * ``collapse``: a fresh run's network has collapsed (:mod:`..inspector.checkpoint_health`; a
-  warm-started run is only noted), or ``collapse_unchecked``: the check could not be made.
+  warm-started run is only noted), or ``collapse_unchecked``: the check could not be made;
+* ``plateau``: the newest pair no longer beats its own pair of some generations before by enough,
+  several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU).
 
 A stop is SIGTERM to the child: the driver cleans up, and the generation in flight is dropped as
 after any kill, so what is left is whole committed generations. The run directory is only read.
@@ -36,7 +38,7 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
 import torch
 
@@ -45,6 +47,7 @@ from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_ru
 from areneon_ml.loop import layout
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
 from areneon_ml.loop.metrics import metrics_path
+from areneon_ml.loop.plateau import Child, Plateau, end_group
 from areneon_ml.loop.run_limits import PreflightError, RunLimits, Start, preflight, read_limits
 
 EXIT_REFUSED = 2
@@ -145,16 +148,6 @@ class Judge:
         return "collapse" if report.exit_code else None
 
 
-class Child(Protocol):
-    """The part of ``subprocess.Popen`` the watch uses."""
-
-    pid: int
-
-    def poll(self) -> int | None: ...
-
-    def wait(self, timeout: float | None = None) -> int: ...
-
-
 def unpushed_generations(run_dir: Path, newest: int) -> int:
     """How many of the generations 0 to ``newest`` the results push has not confirmed.
 
@@ -177,6 +170,7 @@ class Watch:
 
     judge: Judge
     child: Child
+    plateau: Plateau
     #: Seconds earlier starts used.
     used: float = 0.0
     clock: Callable[[], float] = time.monotonic
@@ -195,6 +189,7 @@ class Watch:
         state = {
             "judged_generation": self.judge.done,
             "limits_hash": self.judge.limits.hash,
+            "plateau": self.plateau.results,
             "used_seconds": int(self.seconds()),
         }
         layout.write_atomic(
@@ -215,9 +210,12 @@ class Watch:
         if judge.done != before:
             hours = self.seconds() / 3600
             self.say(f"watchdog: generation {judge.done} judged, {hours:.1f} h used")
-        for note in judge.notes:
+        if stop is None and (flat := self.plateau.step(judge.done)) is not None:
+            stop = Stop("plateau", flat)
+        for note in (*judge.notes, *self.plateau.notes):
             self.say(f"watchdog: {note}")
         judge.notes.clear()
+        self.plateau.notes.clear()
         return stop
 
     def run(self) -> int:
@@ -252,15 +250,9 @@ class Watch:
         self.say(f"watchdog: stopped the run at generation {stop.generation}: {stop.cause}")
 
     def _reap(self) -> None:
-        """End the child and everything it started: politely, then not."""
-        for sig, grace in ((signal.SIGTERM, GRACE_SECONDS), (signal.SIGKILL, None)):
-            if self.child.poll() is not None:
-                return
-            self.kill(self.child.pid, sig)
-            try:
-                self.child.wait(grace)
-            except subprocess.TimeoutExpired:
-                continue
+        """End the child and an evaluation, each with everything it started."""
+        self.plateau.end()
+        end_group(self.child, GRACE_SECONDS, self.kill)
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -270,15 +262,28 @@ def _git(repo: Path, *args: str) -> str:
     return done.stdout.strip()
 
 
-def _saved(run_dir: Path, limits: RunLimits) -> tuple[float, int]:
-    """(seconds used, generation judged) by earlier starts; the limits may not change meanwhile."""
+@dataclass(frozen=True)
+class Saved:
+    """What earlier starts of the run left in ``watch.json``."""
+
+    used: float = 0.0
+    judged: int = 0
+    plateau: tuple[tuple[int, int], ...] = ()
+
+
+def _saved(run_dir: Path, limits: RunLimits) -> Saved:
+    """The state of earlier starts; the limits may not change meanwhile."""
     path = watch_dir(run_dir) / WATCH
     if not path.exists():
-        return 0.0, 0
+        return Saved()
     state = _finite_json(path)
     if state["limits_hash"] != limits.hash:
         raise PreflightError(["limits_changed"])
-    return float(state["used_seconds"]), int(state["judged_generation"])
+    return Saved(
+        float(state["used_seconds"]),
+        int(state["judged_generation"]),
+        tuple((int(g), int(score)) for g, score in state["plateau"]),
+    )
 
 
 def _raise_exit(number: int, _frame: object) -> None:
@@ -309,7 +314,7 @@ def main(
     env = os.environ if environ is None else environ
     try:
         limits = read_limits(args.limits)
-        used, judged = _saved(run_dir, limits)
+        saved = _saved(run_dir, limits)
         preflight(
             Start(
                 limits=limits,
@@ -340,7 +345,10 @@ def main(
     )
     previous = signal.signal(signal.SIGTERM, _raise_exit)
     try:
-        return Watch(Judge(run_dir, limits, done=judged), child, used).run()
+        plateau = Plateau(
+            run_dir, limits, watch_dir(run_dir), [*command], rest, env, results=[*saved.plateau]
+        )
+        return Watch(Judge(run_dir, limits, done=saved.judged), child, plateau, saved.used).run()
     finally:
         signal.signal(signal.SIGTERM, previous)
 

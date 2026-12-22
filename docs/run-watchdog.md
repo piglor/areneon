@@ -21,7 +21,11 @@ One JSON file per run, whole numbers only. Every key is required and there are n
   "forfeit_ppm": 20000,
   "collapse_generations": [1],
   "disk_used_permille": 900,
-  "max_unpushed_generations": 3
+  "max_unpushed_generations": 3,
+  "plateau_every": 25,
+  "plateau_games": 200,
+  "plateau_score_ppm": 520000,
+  "plateau_results": 2
 }
 ```
 
@@ -36,6 +40,11 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `forfeits` | More than `forfeit_ppm` of a generation's games were forfeits |
 | `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`). A warm-started run is noted, not stopped |
 | `collapse_unchecked` | That check could not be made |
+| `plateau` | Every `plateau_every` generations the newest pair plays its own pair from as many generations before; `plateau_results` scores in a row are under `plateau_score_ppm` (520000 is 52%) |
+
+The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
+number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
+that cannot be played is noted and never stops the run. `plateau_every` above `max_generations` turns it off.
 
 ## Start a run
 
