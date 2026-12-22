@@ -94,9 +94,10 @@ class Peaks:
     #: The ``inference_device`` value of a run whose config says ``generation.inference.device``
     #: (ADR-030 step 4, #1458): where its policy workers' batched passes ran.
     inference_device: dict[str, Any] | None = None
-    #: The ``tensor_audit`` value of a generation with natively played games (ADR-032 section 5.4).
+    #: The ``tensor_audit`` value of a native run's generation (ADR-032 section 5.4): ``checked`` is
+    #: 0 when every game went to Showdown.
     tensor_audit: dict[str, Any] | None = None
-    #: The ``sheet_blocks`` value of such a generation whose encoder reads the opponent sheet.
+    #: The ``sheet_blocks`` value of its committed attempt when the encoder reads opponent sheets.
     sheet_blocks: dict[str, Any] | None = None
 
 

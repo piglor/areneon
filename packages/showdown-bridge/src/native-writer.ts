@@ -125,7 +125,7 @@ export interface NativeAttemptResult {
   /** Per game, in plan order: the Episodes written, in seat order, and (`seats`) each one's decisions. */
   games: { plan_index: number; stored: StoredRef[]; seats?: WrittenSeat[] }[];
   audit: { checked: number; mismatched: number[] };
-  /** With `sheet`: the decisions whose opponent sheet block was built again from the written Episodes, and the wall-clock milliseconds that took. */
+  /** With `sheet`: the decisions whose opponent sheet block was built again from the written Episodes, and the wall-clock milliseconds that took, without the hash comparison. */
   sheets?: { recomputed: number; ms: number };
 }
 

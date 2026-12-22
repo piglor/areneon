@@ -446,7 +446,7 @@ On the wave path it is always on; the other native paths record no digest (`tens
 - **Comparison and fail closed.** The comparison is `auditNativeTensors` (unchanged): each audited decision's recorded digest against the recomputed one. A mismatch is a
   `NativeAuditError`: the attempt's files are removed, nothing of it reaches a stream, and the generation takes the existing canary path (backend mode `showdown`, replayed on
   Showdown). A failure of the port itself (process exit, a line that is not JSON, a refused query (the child's own text is not repeated), a request the service answers with another id) is an `AuditPortError`:
-  the writer discards the attempt's files and the error ends the generation (nothing is committed, no fallback); the summary's `tensor_audit` is `{mode, checked, mismatched, ms}`, `mismatched` 0 for a committed attempt.
+  the writer discards the attempt's files and the error ends the generation (nothing is committed, no fallback); the summary's `tensor_audit` is `{mode, checked, mismatched, ms}`, `mismatched` 0 for a committed attempt. The run metrics carry it when the audit was on, with `checked` 0 when every game went to Showdown.
 - **A full audit that checks nothing fails closed.** If native games were played in `full` mode and no decision was compared (no seat accepted, no decision recorded),
   `NativeAuditEmptyError` ends the generation and the attempt's files are removed. `auditNativeTensors` also refuses a record holding a decision the Episode has no observation
   for (it would never be compared). Every Policy seat of the wave records a digest (`wave.rs`, `encode.rs`); scripted seats record none and are not audited.

@@ -116,7 +116,7 @@ export interface NativeSummary {
   tensor_audit: { mode: AuditMode; checked: number; mismatched: number; ms: number };
   /**
    * The opponent sheet blocks of the committed attempt's native games: the pair's decisions played with one, those whose block the writers built again to
-   * compare it with the played one, and the wall-clock milliseconds that took. Null for a run whose encoder reads none. Outside every hash.
+   * compare it with the played one, and the wall-clock milliseconds building them took, without the comparison. Null for a run whose encoder reads none. Outside every hash.
    */
   sheet_blocks: { decisions: number; recomputed: number; ms: number } | null;
   native: NonNullable<GenerationResult["run_record"]["native"]>;

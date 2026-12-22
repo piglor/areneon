@@ -209,8 +209,8 @@ class Timing:
         #: Where a GPU-inference run's workers answered (ADR-030 step 4) when the player read their
         #: counts.
         self.inference_device: dict[str, Any] | None = None
-        #: What the native summary says of the tensor audit and of the opponent sheet blocks, for a
-        #: generation with natively played games that has them.
+        #: What a native run's summary says of the tensor audit and of the opponent sheet blocks
+        #: (``native_diagnostics``).
         self.tensor_audit: dict[str, Any] | None = None
         self.sheet_blocks: dict[str, Any] | None = None
 

@@ -183,8 +183,9 @@ def native_diagnostics(
 ) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
     """The run metrics' ``tensor_audit`` and ``sheet_blocks`` values of a native summary.
 
-    None for a generation without natively played games. An audit that was off compared nothing and
-    has no value; a run whose encoder reads no opponent sheet has no blocks.
+    None without a summary (a run with no native backend). An audit that was off has no value; one
+    that was on has a value with ``checked`` 0 when every game went to Showdown. The blocks are the
+    committed attempt's, and None when it has none.
     """
     if summary is None:
         return None, None

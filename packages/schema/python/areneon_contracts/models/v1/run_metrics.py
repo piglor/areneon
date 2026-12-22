@@ -103,7 +103,7 @@ class InferenceDevice(BaseModel):
 
 class SheetBlocks(BaseModel):
     """
-    The opponent sheet blocks of this generation's natively played games, for a run whose encoder reads them: decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again. Games played on Showdown are not counted. Absent for a generation with no native game or no block. A diagnostic outside every hash.
+    The opponent sheet blocks of the committed attempt's natively played games, for a run whose encoder reads them (a voided attempt's are not counted): decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again, without the hash comparison that follows. Games played on Showdown are not counted. Absent for a generation with no native game or no block. A diagnostic outside every hash.
     """
 
     model_config = ConfigDict(
@@ -116,7 +116,7 @@ class SheetBlocks(BaseModel):
 
 class TensorAudit(BaseModel):
     """
-    The tensor audit of this generation's natively played games (ADR-032 section 5.4): the writers rebuilt each audited decision's tensors from the written Episode and compared digests with the ones recorded at play time. mode is full (every decision; the first clean generations) or sampled; checked counts the decisions compared, mismatched those whose digest differed (a mismatch fails the attempt, so a committed generation records 0), and ms is the writers' wall-clock time spent auditing, reported apart because it is play cost. A diagnostic outside every hash.
+    The tensor audit of this generation's natively played games (ADR-032 section 5.4): the writers rebuilt each audited decision's tensors from the written Episode and compared digests with the ones recorded at play time. mode is full (every decision; the first clean generations) or sampled; checked counts the decisions compared, mismatched those whose digest differed (a mismatch fails the attempt, so a committed generation records 0), and ms is the writers' wall-clock time spent auditing, reported apart because it is play cost. A generation whose every game was played on Showdown has the record too, with checked 0. A diagnostic outside every hash.
     """
 
     model_config = ConfigDict(
