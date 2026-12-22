@@ -141,6 +141,15 @@ describe("the session loop", () => {
     expect(idle).toHaveLength(1);
   });
 
+  it("abandons the generation in play when the input ended because its driver died, and says nothing to nobody", async () => {
+    const out: string[] = [];
+    let asked = 0;
+    // The end of the input can be seen a moment before the driver is: it is looked for until the generation ends.
+    const orphaned = (): boolean => ++asked > 2;
+    expect(await runSession({ input: lines(...reqs(1)), print: (line) => out.push(line), play: () => new Promise<number>(() => undefined), orphaned })).toBe(1);
+    expect(out).toEqual([`{"format":"${GENERATION_SESSION_FORMAT}","kind":"session"}`]);
+  });
+
   it("lets a generation finish when the input ends while it plays, and holds a request sent ahead until its turn", async () => {
     const out: string[] = [];
     let release: () => void = () => undefined;
