@@ -501,7 +501,13 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     expect(written.corpora.find((c) => c.kind === "fresh")?.actor_mix).toEqual(["pending-first", found.policy_id, "random-legal", "uniform-all"].sort());
     // ... so another generation's pair, or no pair, is another corpus, for the shard (not resumed) and for the ledger.
     await expect(runCampaign(ledger("1"), ROOT, undefined, seams)).rejects.toThrow("another corpus");
-    await expect(runCampaign(["ledger", ...head, "--shards", join(d, "s.jsonl"), "--battles", "5", "--out", join(d, "l2.jsonl"), "--report", join(d, "r2.json"), "--fork-dir", fork.dir], ROOT, undefined, seams)).rejects.toThrow("another corpus");
+    await expect(runCampaign(["ledger", ...head, "--shards", join(d, "s.jsonl"), "--battles", "5", "--out", join(d, "l2.jsonl"), "--report", join(d, "r2.json"), "--fork-dir", fork.dir], ROOT, undefined, seams)).rejects.toThrow("holds a battle of a pair's campaign: it is of another corpus");
+    // One such line among scripted ones is enough, also when it is a scripted player's battle of the pair's campaign.
+    const mixed = join(d, "mixed.jsonl");
+    const plain = lines.map((b) => ({ ...b, source: { ...b.source, actor_mix: undefined } }));
+    writeFileSync(mixed, [lines[0], ...plain.slice(1)].map((b) => `${JSON.stringify(b)}\n`).join(""));
+    await expect(runCampaign(["ledger", ...head, "--shards", mixed, "--battles", "5", "--out", join(d, "l3.jsonl"), "--report", join(d, "r3.json"), "--fork-dir", fork.dir], ROOT, undefined, seams)).rejects.toThrow("holds a battle of a pair's campaign");
+    expect(existsSync(join(d, "l3.jsonl"))).toBe(false);
     // A shard of another generation's pair stops at the worker (it states generation 2's checkpoints) or at the resume check; it never extends this file.
     const before = readFileSync(join(d, "s.jsonl"), "utf8");
     await expect(runCampaign(["shard", ...head, ...pair("1"), "--shard", "0/1", "--battles", "5", "--out", join(d, "s.jsonl")], ROOT, undefined, seams)).rejects.toThrow();
