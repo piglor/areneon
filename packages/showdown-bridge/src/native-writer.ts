@@ -16,7 +16,7 @@ import type { Engine } from "./engine.ts";
 import type { VersionManifest } from "./formats.ts";
 import type { StoredRef, TrainingPool } from "./league-generation.ts";
 import { type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
-import { type AuditDigest, auditNativeTensors, writeNativeRows } from "./native-rows.ts";
+import { type AuditDigest, auditNativeTensors, playedSheetsEqual, writeNativeRows } from "./native-rows.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import type { ChunkLimits } from "./chunked-file.ts";
 import { decisionObservations, EpisodeError, readEpisodeObserved } from "./episode-io.ts";
@@ -28,7 +28,7 @@ import type { Player } from "./runner.ts";
 export class NativeAuditError extends Error {
   override name = "NativeAuditError";
   constructor() {
-    super("a recorded tensor digest differs from the recomputed one: the attempt fails");
+    super("what a decision was played with (its recorded tensor digest or opponent sheet hash) differs from the recomputation: the attempt fails");
   }
 }
 
@@ -91,8 +91,10 @@ export interface NativeWriterOptions {
   /**
    * The opponent sheet the run's pair reads: the blocks of every seat `seat` accepts are recomputed once from its verified Episode, under the
    * regime of that Episode's format (`formats`: the run's two, for a run with `sheet_regimes`). The audit's queries and the training examples both take them.
+   * With `hashed` (a native loop, which names each played block by its hash) every recomputed block of every game must be the played one byte for byte,
+   * whatever the audit mode; a difference is a `NativeAuditError`. Without it the seats played with blocks this process built.
    */
-  sheet?: { setup: SheetSetup; formats?: readonly string[]; seat: (side: string) => boolean };
+  sheet?: { setup: SheetSetup; formats?: readonly string[]; seat: (side: string) => boolean; hashed?: boolean };
   /**
    * With it, the training examples of every seat `seat` accepts are made here, from the Episode's one verification, and left as
    * `<spool_dir>/<hash>.jsonl` for the training pass to make its stream from (`StoredTrainingInput.spool`). `limits` bound a stream line as the pass does.
@@ -154,7 +156,10 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     const verified = await verifyPersisted(path, hash, options.pool.known_synthetic);
     const observed = verified.observations ?? (await decisionObservations(verified.episode));
     const sheets = options.sheet?.seat(sides[player]) === true ? episodeSheets(verified.episode, hash, options.sheet.setup, options.sheet.formats, observed) : undefined;
-    if (sheets !== undefined) seat.sheet = sheets.counts;
+    if (sheets !== undefined) {
+      seat.sheet = sheets.counts;
+      if (options.sheet?.hashed === true && !(await playedSheetsEqual(record, player, observed, sheets.blocks))) throw new NativeAuditError();
+    }
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
       await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, verified.episode, hash, options.features.dir, observed);
     }

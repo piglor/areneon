@@ -6,12 +6,14 @@
 // writers recompute from the written Episode, which holds only the player's own channel.
 import type { TrainingExample } from "@areneon/schema/types/v1/training-example.ts";
 import type { FeatureConfigs } from "./candidate-features.ts";
+import { type Json, jcs } from "./canonical-json.ts";
 import type { Engine } from "./engine.ts";
 import type { Episode } from "./episode.ts";
 import { decisionObservations } from "./episode-io.ts";
 import type { AnyCandidateFeatures } from "./feature-build.ts";
 import { writePlayRows } from "./feature-recompute.ts";
 import { NativeRecordError, type NativeGameRecord } from "./native-episode.ts";
+import { nodeSha256 } from "./player-channel.ts";
 import type { Player } from "./runner.ts";
 
 /** The rows of one seat's decisions by request number; a decision without rows (a pair with no feature set) is left out. */
@@ -46,6 +48,19 @@ export type AuditSheet = NonNullable<TrainingExample["opponent_sheet"]>;
 
 /** The writers' recomputation of a decision's tensor digest, over the seat's observation and (when the encoder reads one) its sheet block. */
 export type AuditDigest = (observation: Awaited<ReturnType<typeof decisionObservations>>[number], opponent_sheet?: AuditSheet) => Promise<string>;
+
+/**
+ * Whether every block recomputed from the written Episode is, byte for byte, the one its decision was played over: the record names
+ * each played block by the SHA-256 of its JCS. A decision the record does not hold, or holds with no such hash, is not equal.
+ */
+export async function playedSheetsEqual(record: NativeGameRecord, player: Player, observations: Awaited<ReturnType<typeof decisionObservations>>, sheets: readonly AuditSheet[]): Promise<boolean> {
+  const played = new Map(record.decisions.filter((d) => d.player === player).map((d) => [d.request_seq, d.sheet_sha256]));
+  if (observations.length !== sheets.length) return false;
+  for (const [index, { identity }] of observations.entries()) {
+    if (played.get(identity.request_seq) !== (await nodeSha256(new TextEncoder().encode(jcs(sheets[index] as unknown as Json))))) return false;
+  }
+  return true;
+}
 
 export interface TensorAudit {
   checked: number;
