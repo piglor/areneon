@@ -37,7 +37,7 @@ use crate::refusal::Refusal;
 use crate::view::View;
 
 /// The format of the derivation, as the reference states it.
-pub const FORMAT: &str = "history-facts/4";
+pub const FORMAT: &str = "history-facts/5";
 /// The longest Pokemon name (nickname) kept; 18 UTF-16 units are at most 54 bytes.
 pub const NAME_BYTES: usize = 64;
 /// The longest id (move, item, volatile) kept.
@@ -98,6 +98,10 @@ pub struct HistoryData<'a> {
     pub protect_breaker_moves: &'a [&'a str],
     pub volatile_not_copied: &'a [&'a str],
     pub shed_tail_copies: &'a [&'a str],
+    /// The moves the engine marks `smartTarget` (Dragon Darts): hit twice on two targets, they count one hit on each.
+    pub smart_target_moves: &'a [&'a str],
+    /// The moves that check their accuracy on each hit (Population Bomb) with the most hits they make.
+    pub multiaccuracy_moves: &'a [(&'a str, i64)],
 }
 
 /// The reference's refusal codes.
@@ -568,6 +572,10 @@ struct Action {
     nested: bool,
     self_target: bool,
     slot: Option<SlotMake>,
+    /// The move's id, and the positions (side, letter) this action hit, at most four distinct ones.
+    mv: Id,
+    targets: [(usize, usize); 4],
+    target_count: usize,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -869,6 +877,7 @@ impl<'a> HistoryReader<'a> {
                     action.misses += 1;
                 }
             }
+            "-hitcount" => self.hit_count(line)?,
             "-damage" => self.damage(line),
             "-boost" => self.stat(line.arg(0), true),
             "-unboost" => self.stat(line.arg(0), false),
@@ -1376,6 +1385,9 @@ impl<'a> HistoryReader<'a> {
             nested: false,
             self_target: target.is_some_and(|t| t.side == side && t.letter == Some(letter)),
             slot,
+            mv,
+            targets: [(0, 0); 4],
+            target_count: 0,
         });
         if called && !source_listed {
             if stalls {
@@ -1474,28 +1486,95 @@ impl<'a> HistoryReader<'a> {
     /// dealt number damage (the engine adds a move's hits once, after the move, when its last hit's result is a number).
     fn register_hit(&mut self, action: Action, side: usize, letter: usize, damaged: bool) {
         let seen = action.letter.map(|l| self.seen(action.side, l));
-        let Some(o) = self.occupant_mut(side, letter) else {
-            return;
-        };
-        if o.hit_action != action.serial {
-            o.hit_action = action.serial;
-            o.hit_base = o.times_attacked;
-            o.hit_count = 0;
-        }
-        o.hit_count += 1;
-        o.times_attacked = o.hit_base + if damaged { o.hit_count } else { 0 };
-        if !damaged {
-            return;
-        }
-        match seen {
-            None => o.attackers_unsettled = true,
-            Some(code) => {
-                if !o.attackers.as_slice().contains(&code) {
-                    // at most six distinct positions exist, so this cannot overflow
-                    let _ = o.attackers.push(Field::Moves, code);
+        {
+            let Some(o) = self.occupant_mut(side, letter) else {
+                return;
+            };
+            if o.hit_action != action.serial {
+                o.hit_action = action.serial;
+                o.hit_base = o.times_attacked;
+                o.hit_count = 0;
+            }
+            o.hit_count += 1;
+            o.times_attacked = o.hit_base + if damaged { o.hit_count } else { 0 };
+            if damaged {
+                match seen {
+                    None => o.attackers_unsettled = true,
+                    Some(code) => {
+                        if !o.attackers.as_slice().contains(&code) {
+                            // at most six distinct positions exist, so this cannot overflow
+                            let _ = o.attackers.push(Field::Moves, code);
+                        }
+                    }
                 }
             }
         }
+        self.note_target(action, side, letter);
+    }
+
+    /// A move marked `smartTarget` that hit two Pokemon counts its hit on each of them, a Substitute's too (the engine puts the
+    /// whole target list back after the hit loop and reads each target's own result, which is a number for a Substitute's).
+    fn note_target(&mut self, action: Action, side: usize, letter: usize) {
+        let smart = listed(self.data.smart_target_moves, action.mv.as_str());
+        let Some(current) = self.action.as_mut() else {
+            return;
+        };
+        if current.serial != action.serial {
+            return;
+        }
+        let position = (side, letter);
+        let count = current.target_count;
+        let known = current.targets.iter().take(count).any(|p| *p == position);
+        if !known {
+            if let Some(slot) = current.targets.get_mut(count) {
+                *slot = position;
+                current.target_count += 1;
+            }
+        }
+        let (targets, count) = (current.targets, current.target_count);
+        if !smart || count < 2 {
+            return;
+        }
+        for (s, l) in targets.iter().take(count).copied() {
+            if let Some(o) = self.occupant_mut(s, l) {
+                if o.hit_action == action.serial {
+                    o.times_attacked = o.hit_base + o.hit_count;
+                }
+            }
+        }
+    }
+
+    /// `-hitcount|TARGET|N`: a move that checks its accuracy on each hit and made fewer hits than it can ended at a failed check, after
+    /// the target list was put back whole, so the engine counts the hits it made even when the last one was a Substitute's.
+    fn hit_count(&mut self, line: &Parsed<'_>) -> Res {
+        let Some(action) = self.action else {
+            return Ok(());
+        };
+        let mv = action.mv.as_str();
+        let Some(&(_, hits)) = self.data.multiaccuracy_moves.iter().find(|(m, _)| *m == mv) else {
+            return Ok(());
+        };
+        let Some((side, letter)) = self.at(line.arg(0)) else {
+            return Ok(());
+        };
+        if self
+            .occupant(side, letter)
+            .is_none_or(|o| o.hit_action != action.serial)
+        {
+            return Ok(());
+        }
+        let made = line
+            .arg(1)
+            .and_then(js_number)
+            .and_then(js_integer)
+            .ok_or_else(malformed)?;
+        if made >= hits {
+            return Ok(());
+        }
+        if let Some(o) = self.occupant_mut(side, letter) {
+            o.times_attacked = o.hit_base + o.hit_count;
+        }
+        Ok(())
     }
 
     /// A hit a Substitute took (absorbed, or broken): a hit of the action and an effect on a target.
@@ -1663,6 +1742,9 @@ impl<'a> HistoryReader<'a> {
             nested: false,
             self_target: false,
             slot: None,
+            mv: Id::default(),
+            targets: [(0, 0); 4],
+            target_count: 0,
         });
         Ok(())
     }
@@ -2247,6 +2329,8 @@ mod tests {
             protect_breaker_moves: NONE,
             volatile_not_copied: NONE,
             shed_tail_copies: &["substitute"],
+            smart_target_moves: &["dragondarts"],
+            multiaccuracy_moves: &[("populationbomb", 10)],
         }
     }
 
@@ -2516,6 +2600,97 @@ mod tests {
             attacked_after(&["|-end|p2a: B|Substitute|[from] move: Tidy Up"])
                 .contains("\"times_attacked\":0")
         );
+    }
+
+    /// The `times_attacked` of the opposing Pokemon at `letter` after `mv` aimed at `p2a` with the lines `action`, then a turn.
+    fn counts(mv: &str, action: &[&str], letter: &str) -> i64 {
+        let line = std::format!("|move|p1a: A|{mv}|p2a: B");
+        let mut lines = std::vec![
+            "|switch|p1a: A|x",
+            "|switch|p1b: C|x",
+            "|switch|p2a: B|y",
+            "|switch|p2b: D|y",
+            "|turn|1",
+            line.as_str(),
+        ];
+        lines.extend_from_slice(action);
+        lines.extend_from_slice(&["|", "|upkeep", "|turn|2"]);
+        let facts: serde_json::Value = serde_json::from_str(&run(&lines).unwrap()).unwrap();
+        facts["opponent"]["active"][letter]["times_attacked"]
+            .as_i64()
+            .unwrap()
+    }
+
+    #[test]
+    fn a_smart_target_move_that_hit_two_pokemon_counts_one_hit_on_each() {
+        let sub_a = "|-activate|p2a: B|move: Substitute|[damage]";
+        let sub_b = "|-activate|p2b: D|move: Substitute|[damage]";
+        let dealt = "|-damage|p2a: B|60/100";
+        let anim = "|-anim|p1a: A|Dragon Darts|p2b: D";
+        for action in [
+            [dealt, anim, sub_b],
+            [sub_a, anim, sub_b],
+            [sub_a, anim, "|-end|p2b: D|Substitute"],
+        ] {
+            assert_eq!(counts("Dragon Darts", &action, "a"), 1);
+            assert_eq!(counts("Dragon Darts", &action, "b"), 1);
+        }
+        // one Pokemon hit twice, or a move that is not marked, counts as any move does
+        assert_eq!(counts("Dragon Darts", &[sub_a, sub_a], "a"), 0);
+        assert_eq!(counts("Dragon Darts", &[dealt, sub_a], "a"), 0);
+        assert_eq!(counts("Double Hit", &[dealt, sub_b], "a"), 1);
+        assert_eq!(counts("Double Hit", &[dealt, sub_b], "b"), 0);
+    }
+
+    #[test]
+    fn a_multiaccuracy_move_counts_the_hits_it_made_when_a_failed_check_ended_it() {
+        let sub = "|-activate|p2a: B|move: Substitute|[damage]";
+        let dealt = "|-damage|p2a: B|60/100";
+        let broken = "|-end|p2a: B|Substitute";
+        // ended after three hits: all three count, the last one a Substitute's too
+        assert_eq!(
+            counts(
+                "Population Bomb",
+                &[sub, sub, sub, "|-hitcount|p2a: B|3"],
+                "a"
+            ),
+            3
+        );
+        assert_eq!(
+            counts(
+                "Population Bomb",
+                &[sub, sub, broken, "|-hitcount|p2a: B|3"],
+                "a"
+            ),
+            3
+        );
+        // ran to its last hit: none when that hit was a Substitute's, every hit when it dealt damage
+        let every = std::vec![sub; 10];
+        let mut all = every.clone();
+        all.push("|-hitcount|p2a: B|10");
+        assert_eq!(counts("Population Bomb", &all, "a"), 0);
+        assert_eq!(
+            counts("Population Bomb", &[sub, dealt, "|-hitcount|p2a: B|2"], "a"),
+            2
+        );
+        assert_eq!(
+            counts("Double Hit", &[sub, sub, sub, "|-hitcount|p2a: B|3"], "a"),
+            0
+        );
+        // another target's count is left alone, and a count that is no number is refused
+        assert_eq!(
+            counts("Population Bomb", &[sub, "|-hitcount|p2b: D|1"], "a"),
+            0
+        );
+        let lines = [
+            "|switch|p1a: A|x",
+            "|switch|p2a: B|y",
+            "|turn|1",
+            "|move|p1a: A|Population Bomb|p2a: B",
+            sub,
+            "|-hitcount|p2a: B|many",
+        ];
+        assert_eq!(refused(&lines).2, "history-facts: malformed_line at line 5");
     }
 
     #[test]

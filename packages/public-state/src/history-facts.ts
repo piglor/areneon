@@ -25,8 +25,12 @@
 //   stalling uses (`-singleturn` of the user after its stalling move; `-fail` ends the chain; the volatile lasts
 //   the turn after a use), the counter starting at `counter_start`, multiplied by `counter_factor` on each further
 //   use until it reaches `counter_max`. A Baton Pass hands it over unless the volatile copy table says it is not copied.
-// - `times_attacked` is `timesAttacked`: one per `-damage` (no `[from]`) that a move
-//   action dealt to another Pokemon than its user (a hit a Substitute takes is no number damage, so it counts none). A `-transform` copies the target's count. The champions mod's
+// - `times_attacked` is `timesAttacked`: one per hit of a move action on another Pokemon than its user, a `-damage` (no `[from]`) or a hit a
+//   Substitute took (`-activate|...|move: Substitute|[damage]`, or its `-end`). The engine adds a move's hits once, after the move, when the result
+//   of the LAST hit on the target is number damage, so the total stands only while the latest hit dealt damage. Two cases make a Substitute's hit
+//   count: a move marked `smartTarget` (Dragon Darts) that hit two Pokemon counts one hit on each of them, and a move that checks its accuracy on
+//   each hit (`multiaccuracy`, Population Bomb) that ended at a failed check (`-hitcount` below its most hits) counts the hits it made. Both
+//   come from the engine's own move data, never from a move's name. A `-transform` copies the target's count. The champions mod's
 //   `clearVolatile` resets it when the Pokemon switches out and when it faints (`Battle.resolveFaints`), but a move adds the hits it dealt after its own `resolveFaints`
 //   (`spreadMoveHit`): a Pokemon that faints from a move's hit keeps that action's hits, one that faints from anything else keeps none, and nothing resets it again
 //   when it is revived (Revival Blessing sets no `timesAttacked`), so the revived Pokemon returns with it (to its slot at once, or at its next switch-in from the bench).
@@ -54,7 +58,7 @@
 // A line the module cannot place is a typed `HistoryFactsError`; the facts before it stand.
 
 /** The format of the derivation: bump when how a fact is computed from the lines changes. */
-export const HISTORY_FACTS_FORMAT = "history-facts/4";
+export const HISTORY_FACTS_FORMAT = "history-facts/5";
 
 export type HistoryPlayer = "p1" | "p2";
 
@@ -95,6 +99,10 @@ export interface HistoryFactsData {
   /** The volatiles a Baton Pass does not hand over (`volatile-copy`), and those a Shed Tail does. */
   readonly volatile_not_copied: readonly string[];
   readonly shed_tail_copies: readonly string[];
+  /** Ids of the moves the engine marks `smartTarget` (Dragon Darts): hit twice, once on each of two targets, they count one hit on each. Absent: none. */
+  readonly smart_target_moves?: readonly string[];
+  /** The moves the engine gives a `multiaccuracy` check per hit (Population Bomb) with the number of hits they make at most. Absent: none. */
+  readonly multiaccuracy_moves?: readonly { readonly move: string; readonly hits: number }[];
 }
 
 declare const OWN: unique symbol;
@@ -252,6 +260,10 @@ interface Action {
   selfTarget: boolean;
   /** A slot condition this action would start unless a `-fail` follows. */
   slot: { side: HistoryPlayer; letter: string; id: string; move: string } | null;
+  /** The move's id. */
+  move: string;
+  /** The Pokemon this action hit (damage or a Substitute), for the moves that count one hit on each of their targets. */
+  targets: Set<Occupant>;
 }
 
 const TAG = /^\[([A-Za-z_]+)\]\s?(.*)$/;
@@ -301,6 +313,8 @@ export class HistoryFactsReader {
   readonly #breakers: ReadonlySet<string>;
   readonly #notCopied: ReadonlySet<string>;
   readonly #shedTail: ReadonlySet<string>;
+  readonly #smartTarget: ReadonlySet<string>;
+  readonly #multiAccuracy: ReadonlyMap<string, number>;
   readonly #sides: Record<HistoryPlayer, SideState> = { p1: newSide(), p2: newSide() };
   /** The own move ids of the Pokemon in each own position, from the latest request (the position, not the nickname: an Illusion shows another name). */
   readonly #requestMoves = new Map<string, Set<string>>();
@@ -337,6 +351,8 @@ export class HistoryFactsReader {
     this.#breakers = new Set(data.protect_breaker_moves);
     this.#notCopied = new Set(data.volatile_not_copied);
     this.#shedTail = new Set(data.shed_tail_copies);
+    this.#smartTarget = new Set(data.smart_target_moves ?? []);
+    this.#multiAccuracy = new Map((data.multiaccuracy_moves ?? []).map((m) => [m.move, m.hits] as const));
   }
 
   /** Reads one line. Never throws: a refusal is kept for `facts()`. */
@@ -526,6 +542,7 @@ export class HistoryFactsReader {
       case "-fail": this.#fail(a[0]); break;
       case "-notarget": this.#fail(a[0]); break;
       case "-miss": if (this.#action !== null) this.#action.misses += 1; break;
+      case "-hitcount": this.#hitCount(a[0], a[1]); break;
       case "-immune": if (this.#action !== null) this.#action.misses += 1; break;
       case "-damage": this.#damage(line); break;
       case "-boost": this.#stat(a[0], true); break;
@@ -693,7 +710,7 @@ export class HistoryFactsReader {
       if (this.#stall.has(move)) this.#pending = { side, letter, move };
       return;
     }
-    this.#action = { side, letter, occupant, target: target !== null && target[2] !== undefined ? { side: target[1] as HistoryPlayer, letter: target[2] } : null, hit: false, misses: 0, selfEffect: false, other: false, delayed: false, nested: false, selfTarget: target !== null && target[1] === side && target[2] === letter, slot };
+    this.#action = { side, letter, occupant, target: target !== null && target[2] !== undefined ? { side: target[1] as HistoryPlayer, letter: target[2] } : null, hit: false, misses: 0, selfEffect: false, other: false, delayed: false, nested: false, selfTarget: target !== null && target[1] === side && target[2] === letter, slot, move, targets: new Set() };
     if (called && !this.#actionSources.has(toId(from))) {
       if (this.#stall.has(move)) this.#pending = { side, letter, move };
       return;
@@ -744,8 +761,8 @@ export class HistoryFactsReader {
   /**
    * A hit of the action's move on `target`. The engine adds the hits a move made to `timesAttacked` once, after the move, and only when the
    * result of the move's LAST hit on the target is number damage (`spreadMoveHit`; a hit a Substitute took, absorbed or broken, has no number).
-   * So every hit counts toward the total, and the total stands only while the latest hit dealt number damage. `attackedBy` takes the
-   * source of a hit that dealt number damage.
+   * So every hit counts toward the total, and the total stands only while the latest hit dealt number damage (`smartTarget` and `multiaccuracy`
+   * moves, see the header, count a Substitute's hit too). `attackedBy` takes the source of a hit that dealt number damage.
    */
   #hit(action: Action, target: { side: HistoryPlayer; letter: string; occupant: Occupant }, damaged: boolean): void {
     const occupant = target.occupant;
@@ -756,6 +773,10 @@ export class HistoryFactsReader {
     }
     occupant.hit_count += 1;
     occupant.times_attacked = occupant.hit_base + (damaged ? occupant.hit_count : 0);
+    // A move marked `smartTarget` that hit two Pokemon counts its hit on each of them, a Substitute's too: `hitStepMoveHitLoop` puts the
+    // whole target list back after the loop and reads the result of each target's own hit, which is a number for a Substitute's.
+    action.targets.add(occupant);
+    if (this.#smartTarget.has(action.move) && action.targets.size >= 2) for (const hit of action.targets) hit.times_attacked = hit.hit_base + hit.hit_count;
     if (!damaged) return;
     if (action.letter === "?") occupant.attackers_unsettled = true;
     else occupant.attackers.add(this.#seen(action.side, action.letter));
@@ -771,6 +792,22 @@ export class HistoryFactsReader {
     if (action === null || target === null || target.occupant === action.occupant || line.tags.has("from")) return;
     this.#hit(action, target, false);
     action.hit = true;
+  }
+
+  /**
+   * `-hitcount|TARGET|N`: a multi-hit move made N hits on its first target. A move that checks its accuracy on each hit (`multiaccuracy`) and made
+   * fewer hits than it can ended its sequence at a failed check, after the target list was put back whole, so the engine counts the N hits even when
+   * the last one was a Substitute's. A sequence that ran to its last hit left the Substitute's target out of that list and counts none.
+   */
+  #hitCount(text: string | undefined, count: string | undefined): void {
+    const action = this.#action;
+    const hits = action === null ? undefined : this.#multiAccuracy.get(action.move);
+    const target = this.#at(text);
+    if (action === null || hits === undefined || target === null || target.occupant.hit_action !== action) return;
+    const made = Number(count);
+    if (!Number.isInteger(made)) throw new HistoryFactsError("malformed_line", this.#index);
+    if (made >= hits) return;
+    target.occupant.times_attacked = target.occupant.hit_base + target.occupant.hit_count;
   }
 
   #stat(text: string | undefined, raise: boolean): void {
@@ -848,7 +885,7 @@ export class HistoryFactsReader {
     for (const side of ["p1", "p2"] as const) {
       for (const [letter, occupant] of this.#sides[side].active) if (occupant === slot.source) found = { side, letter };
     }
-    this.#action = { side: found.side, letter: found.letter, occupant: slot.source, target: null, hit: false, misses: 0, selfEffect: false, other: false, delayed: true, nested: false, selfTarget: false, slot: null };
+    this.#action = { side: found.side, letter: found.letter, occupant: slot.source, target: null, hit: false, misses: 0, selfEffect: false, other: false, delayed: true, nested: false, selfTarget: false, slot: null, move: "", targets: new Set() };
   }
 
   /** `-activate|TARGET|move: NAME` of a move that breaks Protect-like volatiles: the target's `stall` volatile is deleted. */

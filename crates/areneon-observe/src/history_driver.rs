@@ -42,6 +42,37 @@ impl OwnedData {
         Ok(data)
     }
 
+    /// A list of strings that the document may leave out (a format without such moves keeps its bytes).
+    fn optional_strings(&self, key: &str) -> Result<Vec<String>, String> {
+        if self.value.get(key).is_none() {
+            return Ok(Vec::new());
+        }
+        self.strings(key)
+    }
+
+    /// The moves that check their accuracy on each hit, with the most hits each makes; the document may leave the list out.
+    fn multiaccuracy(&self) -> Result<Vec<(String, i64)>, String> {
+        let Some(list) = self.value.get("multiaccuracy_moves") else {
+            return Ok(Vec::new());
+        };
+        let list = list
+            .as_array()
+            .ok_or("data: multiaccuracy_moves is not a list")?;
+        list.iter()
+            .map(|entry| {
+                let name = entry
+                    .get("move")
+                    .and_then(Value::as_str)
+                    .ok_or("data: a multiaccuracy move has no name")?;
+                let hits = entry
+                    .get("hits")
+                    .and_then(Value::as_i64)
+                    .ok_or("data: a multiaccuracy move has no hit count")?;
+                Ok((name.to_owned(), hits))
+            })
+            .collect()
+    }
+
     pub(crate) fn strings(&self, key: &str) -> Result<Vec<String>, String> {
         let list = self
             .value
@@ -90,6 +121,9 @@ impl OwnedData {
         let breakers = self.strings("protect_breaker_moves")?;
         let not_copied = self.strings("volatile_not_copied")?;
         let shed = self.strings("shed_tail_copies")?;
+        let smart = self.optional_strings("smart_target_moves")?;
+        let multi = self.multiaccuracy()?;
+        let multi_refs: Vec<(&str, i64)> = multi.iter().map(|(m, n)| (m.as_str(), *n)).collect();
         let conditions = self
             .value
             .get("slot_conditions")
@@ -153,6 +187,8 @@ impl OwnedData {
             protect_breaker_moves: &refs(&breakers),
             volatile_not_copied: &refs(&not_copied),
             shed_tail_copies: &refs(&shed),
+            smart_target_moves: &refs(&smart),
+            multiaccuracy_moves: &multi_refs,
         };
         Ok(f(&data))
     }
@@ -527,6 +563,27 @@ mod tests {
         let mut broken = good.clone();
         broken["stall_moves"] = serde_json::json!([1]);
         assert!(OwnedData::new(broken).is_err());
+        // the two hit-loop lists may be left out, and are refused when they have the wrong shape
+        let mut left_out = good.clone();
+        left_out
+            .as_object_mut()
+            .unwrap()
+            .remove("smart_target_moves");
+        left_out
+            .as_object_mut()
+            .unwrap()
+            .remove("multiaccuracy_moves");
+        assert!(OwnedData::new(left_out).is_ok());
+        for (key, edit) in [
+            ("smart_target_moves", serde_json::json!([1])),
+            ("multiaccuracy_moves", serde_json::json!(5)),
+            ("multiaccuracy_moves", serde_json::json!([{"hits": 3}])),
+            ("multiaccuracy_moves", serde_json::json!([{"move": "x"}])),
+        ] {
+            let mut broken = good.clone();
+            broken[key] = edit;
+            assert!(OwnedData::new(broken).is_err(), "{key}");
+        }
         let mut broken = good.clone();
         broken["stall_counter"] = serde_json::json!({"start": "x"});
         assert!(OwnedData::new(broken).is_err());

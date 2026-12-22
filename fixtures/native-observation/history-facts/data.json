@@ -133,5 +133,18 @@
  ],
  "shed_tail_copies": [
   "substitute"
+ ],
+ "smart_target_moves": [
+  "dragondarts"
+ ],
+ "multiaccuracy_moves": [
+  {
+   "move": "populationbomb",
+   "hits": 10
+  },
+  {
+   "move": "tripleaxel",
+   "hits": 3
+  }
  ]
 }

@@ -89,6 +89,19 @@
    "feint",
    "phantomforce"
   ],
+  "smart_target_moves": [
+   "dragondarts"
+  ],
+  "multiaccuracy_moves": [
+   {
+    "move": "populationbomb",
+    "hits": 10
+   },
+   {
+    "move": "tripleaxel",
+    "hits": 3
+   }
+  ],
   "stall_moves": [
    "banefulbunker",
    "detect",

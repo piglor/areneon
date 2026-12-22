@@ -44,6 +44,8 @@ const data: HistoryFactsData = {
   ],
   volatile_not_copied: ["torment"],
   shed_tail_copies: ["substitute"],
+  smart_target_moves: ["dragondarts"],
+  multiaccuracy_moves: [{ move: "populationbomb", hits: 10 }],
 };
 
 const HEAD = [
@@ -79,7 +81,7 @@ const code = (fn: () => unknown): string => {
 
 describe("identity and input", () => {
   it("has a format id and a file hash of its own, and leaves the reader's and the world facts' bytes alone", () => {
-    expect(HISTORY_FACTS_FORMAT).toBe("history-facts/4");
+    expect(HISTORY_FACTS_FORMAT).toBe("history-facts/5");
     expect(historyFactsSha256()).toBe(createHash("sha256").update(readFileSync(HISTORY_FACTS_PATH)).digest("hex"));
     expect(historyFactsSha256()).not.toBe(readerSha256());
     expect(historyFactsSha256()).not.toBe(worldFactsSha256());
@@ -96,7 +98,7 @@ describe("identity and input", () => {
     // facts come from `HistoryFactsData`. `stall` is the engine's condition id of the Baton Pass / Shed Tail copy table,
     // `recoil` and `confusion` are the `[from]` wire tokens of the engine's own damage sources, `slot` a wire word, `}` a fragment of the error-message template.
     const accepted = new Set([
-      "history-facts/4", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
+      "history-facts/5", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
       "historyfactserror", "|", "|split", "|split|", "unsettled", "ok", "failed",
       "unknown", "none", "", "request", "move", "cant", "switch", "drag", "faint", "turn", "upkeep", "replace", "swap", "win", "tie",
       "-damage", "-heal", "-boost", "-unboost", "-status", "-start", "-sidestart", "-fieldstart", "-weather", "-singleturn",
@@ -104,7 +106,7 @@ describe("identity and input", () => {
       "-clearpositiveboost", "-copyboost", "-swapboost", "-invertboost", "-cureteam", "-sethp", "-transform", "-formechange",
       "-prepare", "-mustrecharge", "-sideend", "-fieldend", "-end", "-enditem", "pending_slot", "?", "-fail", "-notarget", "-miss",
       "-immune", "-activate", "from", "string", "number", "baton pass", "shed tail", "slot", "of", "move: ", "|request|",
-      "stall", "recoil", "confusion", "damage", "}",
+      "stall", "recoil", "confusion", "damage", "-hitcount", "}",
     ]);
     const unexpected = literals.filter((l) => !accepted.has(l) && !l.includes("${"));
     expect(unexpected).toEqual([]);
@@ -331,6 +333,45 @@ describe("hits, hurt and attackers", () => {
       const result = (action: string[]): boolean | null => mon(run([...HEAD, ...TURN(1), `|move|p1a: Alpha|Earthquake|${foe}|[spread] p1b`, ...action, ...END, ...TURN(2)]), "own", "a").last_move_failed;
       expect(result([`|-immune|p2b: Delta`, absorbed])).toBe(false);
       expect(result([`|-immune|p2b: Delta`, `|-immune|${foe}`])).toBe(true);
+    });
+  });
+
+  describe("the moves whose Substitute hits count (the engine's smartTarget and multiaccuracy flags)", () => {
+    const foeA = "p2a: Gamma";
+    const foeB = "p2b: Delta";
+    const absorbed = (who: string): string => `|-activate|${who}|move: Substitute|[damage]`;
+    const dealt = (who: string): string => `|-damage|${who}|60/100`;
+    const counts = (move: string, action: string[], who: string): number =>
+      mon(run([...HEAD, ...TURN(1), `|move|p1a: Alpha|${move}|${foeA}`, ...action, ...END, ...TURN(2)]), "opponent", who === foeA ? "a" : "b").times_attacked;
+
+    it("a smart-target move that hit two Pokemon counts one hit on each, a Substitute's too", () => {
+      const both = (first: string, second: string): string[] => [first, `|-anim|p1a: Alpha|Dragon Darts|${foeB}`, second];
+      expect(counts("Dragon Darts", both(dealt(foeA), absorbed(foeB)), foeA)).toBe(1);
+      expect(counts("Dragon Darts", both(dealt(foeA), absorbed(foeB)), foeB)).toBe(1);
+      expect(counts("Dragon Darts", both(absorbed(foeA), absorbed(foeB)), foeA)).toBe(1);
+      expect(counts("Dragon Darts", both(absorbed(foeA), absorbed(foeB)), foeB)).toBe(1);
+      expect(counts("Dragon Darts", both(absorbed(foeA), `|-end|${foeB}|Substitute`), foeB)).toBe(1);
+    });
+    it("a smart-target move that hit one Pokemon twice counts a Substitute's hits as any move's, and a move not marked counts none", () => {
+      expect(counts("Dragon Darts", [absorbed(foeA), absorbed(foeA)], foeA)).toBe(0);
+      expect(counts("Dragon Darts", [dealt(foeA), absorbed(foeA)], foeA)).toBe(0);
+      expect(counts("Double Hit", [dealt(foeA), absorbed(foeB)], foeA)).toBe(1);
+      expect(counts("Double Hit", [dealt(foeA), absorbed(foeB)], foeB)).toBe(0);
+    });
+    it("a multiaccuracy move that ended at a failed check counts the hits it made, the last one a Substitute's too", () => {
+      const run3 = [absorbed(foeA), absorbed(foeA), absorbed(foeA)];
+      expect(counts("Population Bomb", [...run3, `|-hitcount|${foeA}|3`], foeA)).toBe(3);
+      expect(counts("Population Bomb", [absorbed(foeA), absorbed(foeA), `|-end|${foeA}|Substitute`, `|-hitcount|${foeA}|3`], foeA)).toBe(3);
+    });
+    it("a multiaccuracy move that ran to its last hit counts none when that hit was a Substitute's, and every hit when it dealt damage", () => {
+      const all = Array.from({ length: 10 }, () => absorbed(foeA));
+      expect(counts("Population Bomb", [...all, `|-hitcount|${foeA}|10`], foeA)).toBe(0);
+      expect(counts("Population Bomb", [absorbed(foeA), dealt(foeA), `|-hitcount|${foeA}|2`], foeA)).toBe(2);
+      expect(counts("Double Hit", [absorbed(foeA), absorbed(foeA), absorbed(foeA), `|-hitcount|${foeA}|3`], foeA)).toBe(0);
+    });
+    it("a -hitcount that is not a number or outside the move's own target is refused or left alone", () => {
+      expect(code(() => counts("Population Bomb", [absorbed(foeA), `|-hitcount|${foeA}|many`], foeA))).toBe("malformed_line");
+      expect(counts("Population Bomb", [absorbed(foeA), `|-hitcount|${foeB}|1`], foeA)).toBe(0);
     });
   });
 

@@ -1,6 +1,6 @@
 """The history facts of the reduced state (ADR-022 erratum E-22.5.2, slice H1).
 
-The Python mirror of `packages/public-state/src/history-facts.ts` (`history-facts/3`): the battle
+The Python mirror of `packages/public-state/src/history-facts.ts` (`history-facts/5`): the battle
 history the pinned engine reads from fields of its own (`activeMoveActions`, `stall`'s counter,
 `timesAttacked`, `hurtThisTurn`, `attackedBy`, `moveLastTurnResult`, `statsRaisedThisTurn`,
 `ateBerry`, `lastItem`, `moveSlots[].used`, `side.totalFainted`, `battle.lastMove`, the pending
@@ -24,7 +24,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-HISTORY_FACTS_FORMAT = "history-facts/4"
+HISTORY_FACTS_FORMAT = "history-facts/5"
+_SMART_TARGETS = 2  # the targets a `smartTarget` move hits, one hit on each
 UNSETTLED = "unsettled"
 
 _TAG = re.compile(r"^\[([A-Za-z_]+)\]\s?(.*)$")
@@ -165,6 +166,8 @@ class _Action:
     nested: bool = False
     self_target: bool = False
     slot: tuple[str, str, str] | None = None  # side, letter, condition id
+    move: str = ""
+    targets: list[_Occupant] = field(default_factory=list)  # the Pokemon this action hit
 
 
 class HistoryTracker:
@@ -189,6 +192,8 @@ class HistoryTracker:
         self._breakers = frozenset(data["protect_breaker_moves"])
         self._not_copied = frozenset(data["volatile_not_copied"])
         self._shed_tail = frozenset(data["shed_tail_copies"])
+        self._smart_target = frozenset(data.get("smart_target_moves", ()))
+        self._multi_accuracy = {m["move"]: m["hits"] for m in data.get("multiaccuracy_moves", ())}
         self._slot_conditions = list(data["slot_conditions"])
         self._sides: dict[str, _Side] = {"p1": _Side(), "p2": _Side()}
         self._request_moves: dict[str, set[str]] = {}
@@ -448,6 +453,7 @@ class HistoryTracker:
             "-fail": lambda line: self._fail(_arg(line, 0)),
             "-notarget": lambda line: self._fail(_arg(line, 0)),
             "-miss": self._miss,
+            "-hitcount": lambda line: self._hit_count(_arg(line, 0), _arg(line, 1)),
             "-immune": self._miss,
             "-damage": self._damage,
             "-boost": lambda line: self._stat(_arg(line, 0), True),
@@ -656,6 +662,7 @@ class HistoryTracker:
             and target.group(1) == side
             and target.group(2) == letter,
             slot=slot,
+            move=move,
         )
         if nested:
             if move in self._stall:
@@ -718,12 +725,32 @@ class HistoryTracker:
             occupant.hit_count = 0
         occupant.hit_count += 1
         occupant.times_attacked = occupant.hit_base + (occupant.hit_count if damaged else 0)
+        # A move marked `smartTarget` that hit two Pokemon counts a hit on each, a Substitute's too.
+        if not any(seen is occupant for seen in action.targets):
+            action.targets.append(occupant)
+        if action.move in self._smart_target and len(action.targets) >= _SMART_TARGETS:
+            for hit in action.targets:
+                hit.times_attacked = hit.hit_base + hit.hit_count
         if not damaged:
             return
         if action.letter == "?":
             occupant.attackers_unsettled = True
         else:
             occupant.attackers.add(self._seen(action.side, action.letter))
+
+    def _hit_count(self, text: str | None, count: str | None) -> None:
+        """A `-hitcount`: a move that checks its accuracy on each hit and made fewer hits than it
+        can ended at a failed check, so the engine counts the hits it made even when the last one
+        was a Substitute's (see the TS module)."""
+        action = self._action
+        hits = self._multi_accuracy.get(action.move) if action is not None else None
+        found = self._at(text)
+        if action is None or hits is None or found is None or found[2].hit_action is not action:
+            return
+        if _int(count) >= hits:
+            return
+        occupant = found[2]
+        occupant.times_attacked = occupant.hit_base + occupant.hit_count
 
     def _substitute_hit(self, text: str | None, line: _Line) -> None:
         """A hit a Substitute took: a hit of the action and an effect on a target."""

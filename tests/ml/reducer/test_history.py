@@ -43,6 +43,8 @@ DATA: dict[str, Any] = {
     ],
     "volatile_not_copied": ["torment"],
     "shed_tail_copies": ["substitute"],
+    "smart_target_moves": ["dragondarts"],
+    "multiaccuracy_moves": [{"move": "populationbomb", "hits": 10}],
 }
 HEAD = [
     "|player|p1|Ann|1|",
@@ -93,7 +95,7 @@ def protect(n: int, user: str = "p1a: Alpha") -> list[str]:
 
 def test_the_state_carries_the_facts_and_the_format() -> None:
     state = facts(HEAD)
-    assert state["history_facts_format"] == HISTORY_FACTS_FORMAT == "history-facts/4"
+    assert state["history_facts_format"] == HISTORY_FACTS_FORMAT == "history-facts/5"
     assert STATE_SCHEMA_VERSION == 3
     assert state["turn"] == 0
     assert state["field_last_move"] is None
@@ -418,6 +420,66 @@ def test_a_hit_a_substitute_took_is_an_effect_on_a_target() -> None:
 
     assert result(["|-immune|p2b: Delta", _ABSORBED]) is False
     assert result(["|-immune|p2b: Delta", f"|-immune|{_FOE}"]) is True
+
+
+_FOE_B = "p2b: Delta"
+
+
+def _absorbed(who: str) -> str:
+    return f"|-activate|{who}|move: Substitute|[damage]"
+
+
+def _dealt(who: str) -> str:
+    return f"|-damage|{who}|60/100"
+
+
+def _counts(move: str, action: list[str], who: str) -> int:
+    state = facts([*HEAD, *turn(1), f"|move|p1a: Alpha|{move}|{_FOE}", *action, *END, *turn(2)])
+    return int(mon(state, "opponent", "a" if who == _FOE else "b")["times_attacked"])
+
+
+def test_a_smart_target_move_that_hit_two_pokemon_counts_one_hit_on_each() -> None:
+    def both(first: str, second: str) -> list[str]:
+        return [first, f"|-anim|p1a: Alpha|Dragon Darts|{_FOE_B}", second]
+
+    for first, second in [
+        (_dealt(_FOE), _absorbed(_FOE_B)),
+        (_absorbed(_FOE), _absorbed(_FOE_B)),
+        (_absorbed(_FOE), f"|-end|{_FOE_B}|Substitute"),
+    ]:
+        assert _counts("Dragon Darts", both(first, second), _FOE) == 1
+        assert _counts("Dragon Darts", both(first, second), _FOE_B) == 1
+
+
+def test_a_smart_target_move_that_hit_one_pokemon_and_an_unmarked_move_count_as_any_move() -> None:
+    assert _counts("Dragon Darts", [_absorbed(_FOE), _absorbed(_FOE)], _FOE) == 0
+    assert _counts("Dragon Darts", [_dealt(_FOE), _absorbed(_FOE)], _FOE) == 0
+    assert _counts("Double Hit", [_dealt(_FOE), _absorbed(_FOE_B)], _FOE) == 1
+    assert _counts("Double Hit", [_dealt(_FOE), _absorbed(_FOE_B)], _FOE_B) == 0
+
+
+def test_a_multiaccuracy_move_that_ended_at_a_failed_check_counts_the_hits_it_made() -> None:
+    three = [_absorbed(_FOE)] * 3
+    assert _counts("Population Bomb", [*three, f"|-hitcount|{_FOE}|3"], _FOE) == 3
+    broken = [_absorbed(_FOE), _absorbed(_FOE), _BROKEN, f"|-hitcount|{_FOE}|3"]
+    assert _counts("Population Bomb", broken, _FOE) == 3
+
+
+def test_a_multiaccuracy_move_that_ran_to_its_last_hit_counts_by_its_last_hit() -> None:
+    every = [_absorbed(_FOE)] * 10
+    assert _counts("Population Bomb", [*every, f"|-hitcount|{_FOE}|10"], _FOE) == 0
+    assert (
+        _counts("Population Bomb", [_absorbed(_FOE), _dealt(_FOE), f"|-hitcount|{_FOE}|2"], _FOE)
+        == 2
+    )
+    three = [_absorbed(_FOE)] * 3
+    assert _counts("Double Hit", [*three, f"|-hitcount|{_FOE}|3"], _FOE) == 0
+
+
+def test_a_hit_count_that_is_no_number_is_refused_and_another_target_is_left_alone() -> None:
+    lines = [*HEAD, *turn(1), f"|move|p1a: Alpha|Population Bomb|{_FOE}", _absorbed(_FOE)]
+    assert facts([*lines, f"|-hitcount|{_FOE}|many"]) == {"refused": "malformed_line"}
+    assert _counts("Population Bomb", [_absorbed(_FOE), f"|-hitcount|{_FOE_B}|1"], _FOE) == 0
 
 
 def test_a_transform_copies_the_count_and_clears_the_moves_used() -> None:

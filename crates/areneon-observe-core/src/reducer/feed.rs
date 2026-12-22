@@ -2836,6 +2836,8 @@ mod tests {
         protect_breaker_moves: &[],
         volatile_not_copied: &[],
         shed_tail_copies: &[],
+        smart_target_moves: &[],
+        multiaccuracy_moves: &[],
     };
 
     /// A vocabulary of small lists; `conditions` is `None` for a version 1 table.

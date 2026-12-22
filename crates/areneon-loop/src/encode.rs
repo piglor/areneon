@@ -200,6 +200,14 @@ fn leak_history(h: &HistoryData<'_>) -> &'static HistoryData<'static> {
         protect_breaker_moves: leak_list(h.protect_breaker_moves),
         volatile_not_copied: leak_list(h.volatile_not_copied),
         shed_tail_copies: leak_list(h.shed_tail_copies),
+        smart_target_moves: leak_list(h.smart_target_moves),
+        multiaccuracy_moves: Box::leak(
+            h.multiaccuracy_moves
+                .iter()
+                .map(|(m, n)| (leak_str(m), *n))
+                .collect::<Vec<(&'static str, i64)>>()
+                .into_boxed_slice(),
+        ),
     }))
 }
 

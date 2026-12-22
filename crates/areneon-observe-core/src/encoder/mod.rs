@@ -2686,6 +2686,8 @@ mod tests {
             protect_breaker_moves: NO_IDS,
             volatile_not_copied: NO_IDS,
             shed_tail_copies: NO_IDS,
+            smart_target_moves: NO_IDS,
+            multiaccuracy_moves: &[],
         }
     }
 

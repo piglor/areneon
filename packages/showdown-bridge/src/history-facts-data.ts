@@ -194,10 +194,42 @@ export function protectBreakers(dir: string, table: FactsTable): string[] {
   return found(out.sort(), "Protect breaker", ids.size > 0);
 }
 
+/**
+ * The moves the engine marks `smartTarget` (Dragon Darts: its two hits go to two different targets) and the moves that check their accuracy on
+ * each hit (`multiaccuracy`, Population Bomb) with the most hits they make, restricted to the format's moves. Read from the pinned moves: a source
+ * that has such a move and none of them is in the format is no change, one whose `multiaccuracy` move has no fixed `multihit` count is refused.
+ */
+export function hitLoopMoves(dir: string, table: FactsTable): { smart: string[]; multiaccuracy: { move: string; hits: number }[] } {
+  const source = readFileSync(join(dir, "data", "moves.ts"), "utf8");
+  const ids = new Set(table.moves.map((m) => m.id));
+  const smart: string[] = [];
+  const multiaccuracy: { move: string; hits: number }[] = [];
+  let anySmart = false;
+  let anyMultiaccuracy = false;
+  for (const block of source.split(/\n\t(?=[a-z0-9]+: \{)/)) {
+    const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
+    if (id === undefined) continue;
+    const isSmart = /\n\t\tsmartTarget: true,/.test(block);
+    const isMulti = /\n\t\tmultiaccuracy: true,/.test(block);
+    anySmart ||= isSmart;
+    anyMultiaccuracy ||= isMulti;
+    if (!ids.has(id)) continue;
+    if (isSmart) smart.push(id);
+    if (isMulti) {
+      const hits = /\n\t\tmultihit: (\d+),/.exec(block)?.[1];
+      if (hits === undefined) throw new HistoryFactsDataError(`the multiaccuracy move ${id} has no fixed hit count in the engine source`);
+      multiaccuracy.push({ move: id, hits: Number(hits) });
+    }
+  }
+  if (!anySmart || !anyMultiaccuracy) throw new HistoryFactsDataError("no smartTarget or multiaccuracy move found in the engine source");
+  return { smart: smart.sort(), multiaccuracy: multiaccuracy.sort((a, b) => (a.move < b.move ? -1 : 1)) };
+}
+
 /** The history facts' data for an engine checkout, an engine-data table and a format. */
 export function readHistoryFactsData(table: FactsTable, formatId: string = GOLDEN_FORMAT, engineDir: string = process.env.SHOWDOWN_DIR || DEFAULT_SHOWDOWN_DIR): HistoryFactsData {
   const stall = stallMoves(engineDir, table);
   const copy = readVolatileCopy(JSON.parse(readFileSync(join(VOLATILE_COPY_DIR, volatileCopyFile(formatId)), "utf8")));
+  const loop = hitLoopMoves(engineDir, table);
   return {
     stall_moves: stall,
     ally_side_moves: allySideStallMoves(table, stall),
@@ -217,6 +249,8 @@ export function readHistoryFactsData(table: FactsTable, formatId: string = GOLDE
     protect_breaker_moves: protectBreakers(engineDir, table),
     volatile_not_copied: copy.not_copied,
     shed_tail_copies: copy.shed_tail_copies,
+    smart_target_moves: loop.smart,
+    multiaccuracy_moves: loop.multiaccuracy,
   };
 }
 
@@ -249,6 +283,9 @@ export interface HistoryFactsDataFile {
   slot_conditions: { id: string; moves: string[]; residual_turns: number }[];
   null_cant_reasons: string[];
   protect_breaker_moves: string[];
+  /** Present only when the format has such moves (a file of a format without them keeps its bytes). */
+  smart_target_moves?: string[];
+  multiaccuracy_moves?: { move: string; hits: number }[];
   /** SHA-256 of the JCS bytes of the other fields. */
   history_facts_data_hash: string;
 }
@@ -276,6 +313,8 @@ export function exportHistoryFactsData(commit: string, formatId: string, data: H
     slot_conditions: data.slot_conditions.map((c) => ({ id: c.id, moves: [...c.moves], residual_turns: c.residual_turns })),
     null_cant_reasons: [...data.null_cant_reasons],
     protect_breaker_moves: [...data.protect_breaker_moves],
+    ...((data.smart_target_moves ?? []).length > 0 ? { smart_target_moves: [...(data.smart_target_moves ?? [])] } : {}),
+    ...((data.multiaccuracy_moves ?? []).length > 0 ? { multiaccuracy_moves: (data.multiaccuracy_moves ?? []).map((m) => ({ move: m.move, hits: m.hits })) } : {}),
   };
   return { ...body, history_facts_data_hash: historyFactsDataHash(body) };
 }

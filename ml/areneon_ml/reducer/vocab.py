@@ -135,6 +135,10 @@ _HISTORY_KEYS = frozenset(
 )
 
 
+# Present only when the format has such moves (a table of a format without them keeps its bytes).
+_HISTORY_OPTIONAL_KEYS = frozenset({"smart_target_moves", "multiaccuracy_moves"})
+
+
 def read_history_facts(
     commit: str, format_id: str, data_dir: Path | None = None
 ) -> dict[str, Any] | None:
@@ -147,7 +151,11 @@ def read_history_facts(
     if not path.is_file():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) != _HISTORY_KEYS or data["schema_version"] != 1:
+    if (
+        not isinstance(data, dict)
+        or set(data) - _HISTORY_OPTIONAL_KEYS != _HISTORY_KEYS
+        or data["schema_version"] != 1
+    ):
         raise VocabularyError(f"{path.name} is not a history-facts table")
     body = {k: v for k, v in data.items() if k != "history_facts_data_hash"}
     if sha256_hex(jcs(body)) != data["history_facts_data_hash"]:

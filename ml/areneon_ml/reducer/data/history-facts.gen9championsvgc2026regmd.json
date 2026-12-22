@@ -87,5 +87,18 @@
     "feint",
     "phantomforce"
   ],
-  "history_facts_data_hash": "4ccdacbd8a6cc0261c22543afbf81608ea470f210a2541b6d31ba94cb4752e95"
+  "smart_target_moves": [
+    "dragondarts"
+  ],
+  "multiaccuracy_moves": [
+    {
+      "move": "populationbomb",
+      "hits": 10
+    },
+    {
+      "move": "tripleaxel",
+      "hits": 3
+    }
+  ],
+  "history_facts_data_hash": "0fbfda3a771f21eab232a2e9400caa1c8fd9fe37ed3e5f3953dbbbb4e56068e4"
 }
