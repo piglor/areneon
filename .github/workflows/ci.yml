@@ -31,7 +31,7 @@ env:
   NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-44618a3a-c661b677a5db
 
 jobs:
-  e2e:
+  ninjask:
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     permissions:
@@ -52,6 +52,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: 1.97.1
+          components: rustfmt, clippy
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: make ninjask
       - run: make native-loop-py-teams native-loop-py native-loop-worker && uv sync --locked
