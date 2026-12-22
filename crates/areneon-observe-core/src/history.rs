@@ -2825,16 +2825,13 @@ mod tests {
             keys.sort();
             keys
         };
-        assert_eq!(
-            held(&[]),
-            ["perish3", "protosynthesisatk", "stockpile1", "stockpile2"]
-        );
+        assert_eq!(held(&[]), ["perish", "protosynthesis", "stockpile"]);
         assert_eq!(
             held(&["|-end|p1a: A|Stockpile"]),
-            ["perish3", "protosynthesisatk"]
+            ["perish", "protosynthesis"]
         );
-        assert_eq!(held(&["|-end|p1a: A|Protosynthesis"]).len(), 3);
-        assert_eq!(held(&["|-end|p1b: C|Stockpile"]).len(), 4);
+        assert_eq!(held(&["|-end|p1a: A|Protosynthesis"]).len(), 2);
+        assert_eq!(held(&["|-end|p1b: C|Stockpile"]).len(), 3);
     }
 
     fn facts_json(lines: &[&str]) -> serde_json::Value {
@@ -2997,7 +2994,7 @@ mod tests {
     #[test]
     fn a_berry_thrown_at_a_substitute_or_a_miss_is_not_eaten_in_either_line_order() {
         let mut thrown = data();
-        thrown.item_use_source_ids = &["fling"];
+        thrown.item_use_source_ids = &["movefling"];
         thrown.eaten_berries = &["oranberry"];
         let fling = "|move|p1a: A|Fling|p2a: B";
         let berry = "|-enditem|p1a: A|Oran Berry|[from] move: Fling";
@@ -3318,6 +3315,17 @@ mod tests {
 
     #[test]
     fn capacities_overflow_with_a_typed_refusal() {
+        // letters only: a trailing number is a derived suffix and would fold the names into one volatile
+        let letters = |mut i: usize| -> std::string::String {
+            let mut out = std::string::String::new();
+            loop {
+                out.push(char::from(b'a' + (i % 26) as u8));
+                i /= 26;
+                if i == 0 {
+                    return out;
+                }
+            }
+        };
         let long = "n".repeat(NAME_BYTES + 1);
         let line = std::format!("|switch|p1a: {long}|x");
         let (class, at, message) = refused(&[&line]);
@@ -3330,7 +3338,7 @@ mod tests {
         let refs: std::vec::Vec<&str> = lines.iter().map(std::string::String::as_str).collect();
         assert_eq!(refused(&refs).0, "CapacityOverflow");
         let many: std::vec::Vec<std::string::String> = (0..=VOLATILES)
-            .map(|i| std::format!("|-start|p1a: P0|vol{i}"))
+            .map(|i| std::format!("|-start|p1a: P0|v{}", letters(i)))
             .collect();
         let mut with_switch: std::vec::Vec<&str> = std::vec!["|switch|p1a: P0|x"];
         with_switch.extend(many.iter().map(std::string::String::as_str));
