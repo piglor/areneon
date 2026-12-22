@@ -61,7 +61,7 @@ use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
 use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
 use crate::belief::slot::{BeliefError, SheetEntry, SlotEvidence};
-use crate::belief::solve::{OpponentMon, Outcome, Trapping, belief};
+use crate::belief::solve::{OpponentMon, Outcome, Trapping, belief_values};
 use crate::belief::trapping::TrapCandidate;
 use crate::belief::trapping::{OwnMon, ProbedCheck, TrapInput, TrapLevel, TrapMon, TrapProbe};
 use crate::routing::RoutingLedger;
@@ -1530,7 +1530,7 @@ impl SeatRows {
             })
             .collect();
         let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
-        let found = belief(
+        let found = belief_values(
             &setup.prior,
             &setup.vocabulary,
             &setup.config,

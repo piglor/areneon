@@ -19,7 +19,9 @@ use std::path::PathBuf;
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
 use areneon_loop::belief::sheet::{SHEET_K, closed_block, refusal_of, refused_block};
 use areneon_loop::belief::slot::{SheetEntry, SlotEvidence};
-use areneon_loop::belief::solve::{Marginal, OpponentMon, Outcome, SlotBelief, Trapping, belief};
+use areneon_loop::belief::solve::{
+    Marginal, OpponentMon, Outcome, SlotBelief, Trapping, belief, belief_values,
+};
 use areneon_loop::belief::trapping::{TrapCandidate, TrapCheck, TrapLevel, TrapMon};
 use areneon_loop::belief::vocab::BeliefVocabulary;
 use areneon_observe::jcs::canonicalize;
@@ -220,7 +222,11 @@ fn the_belief_is_the_recorded_one_on_random_evidence() {
                 assert_eq!(*check.asked.borrow(), recorded, "{name}: what was asked");
                 trapped += 1;
             }
-            let block = match &got {
+            // The block is built from the values alone, as the loop builds it.
+            let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
+            let values = belief_values(&prior, &vocabulary, &config, &mons, trapping);
+            assert_eq!(values.as_ref().err(), got.as_ref().err(), "{name}");
+            let block = match &values {
                 Ok(outcome) => closed_block(outcome, &mons, &hash, SHEET_K),
                 Err(e) => refused_block(&mons, refusal_of(*e).unwrap(), &hash),
             };

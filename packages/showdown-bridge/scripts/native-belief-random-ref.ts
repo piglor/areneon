@@ -22,7 +22,7 @@ import { parseArgs } from "node:util";
 import { type PublicMon, type PublicSheetMon, type PublicSide, shownSpecies } from "@areneon/public-state";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
-import { belief } from "../../opponent-model/src/belief.ts";
+import * as model from "../../opponent-model/src/belief.ts";
 import { digest } from "../../opponent-model/src/canonical.ts";
 import { BeliefError } from "../../opponent-model/src/error.ts";
 import { slotEvidence, trapEvidence } from "../../opponent-model/src/evidence.ts";
@@ -31,6 +31,9 @@ import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../oppo
 import type { TrapCandidate, TrapLevel } from "../../opponent-model/src/trapping.ts";
 import type { Marginal, SlotBelief } from "../../opponent-model/src/types.ts";
 
+const { belief } = model;
+/** The belief the block is built from, where the model has another function for it (`BASE` has not). */
+const values: typeof belief = (model as { beliefValues?: typeof belief }).beliefValues ?? belief;
 const BASE = "e91bceaf";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const OUT = join(root, "fixtures/native-loop/belief-random.json");
@@ -192,8 +195,9 @@ function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number
     count(sheet === null ? "closed" : "open");
     if (trap !== null) count("trapping check");
     try {
-      const found = belief({ prior, vocabulary, config, opponent, flags: [], trapping: trap?.check ?? null });
-      const block = opponentSheet(found, opponent, BLOCK_HASH, SHEET_K);
+      const input = { prior, vocabulary, config, opponent, flags: [], trapping: trap?.check ?? null };
+      const found = belief(input);
+      const block = opponentSheet(values(input), opponent, BLOCK_HASH, SHEET_K);
       const mixed = block.source.refusal !== undefined;
       count(mixed ? "disguise unsettled" : "a normal block");
       const first = found.assignments[0]?.slots ?? [];

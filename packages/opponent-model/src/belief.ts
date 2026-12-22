@@ -16,11 +16,11 @@ import { type DamageCounts, type DamageEvent, type DamageCheck, type DamageRules
 import { type SpeedCheck, type SpeedCounts, type SpeedEvent, type SpeedRules, applySpeed, emptySpeedCounts } from "./speed.ts";
 import { type SlotEvidence, slotEvidence, trapEvidence } from "./evidence.ts";
 import { type Dist, type Floor, OTHER_SPREAD, abilityDist, itemDist, only, parseSpreadKey, spreadDist, uniformDist, weightOf } from "./fields.ts";
-import { solveItemClause } from "./item-clause.ts";
 import { moveModel } from "./moves.ts";
+import { type MakeRatio, type SlotJoint, type SlotPlan, fieldMarginal, slotPlan, solveJoint, unreduced } from "./slot-plan.ts";
 import { type TrapSlot, trapExclusions } from "./trapping.ts";
-import { type Ratio, ONE, ZERO, add, div, greater, integerise, isZero, lcm, mul, ratio } from "./ratio.ts";
-import { BELIEF_FORMAT, type SlotSheet, type BeliefInput, type BeliefVocabulary, type Cell, type DisguiseAssignment, type FormeBelief, type Marginal, type OpponentBelief, type SlotBelief, type SlotMarginal } from "./types.ts";
+import { type Ratio, ONE, ZERO, add, div, greater, isZero, lcm, mul, ratio } from "./ratio.ts";
+import { BELIEF_FORMAT, type SlotSheet, type BeliefInput, type BeliefVocabulary, type DisguiseAssignment, type FormeBelief, type Marginal, type OpponentBelief, type SlotBelief, type SlotMarginal } from "./types.ts";
 
 type PriorSpecies = UsagePrior["species"][number];
 type PriorForme = PriorSpecies["formes"][number];
@@ -282,7 +282,7 @@ function marginalList<T extends string | null>(totals: ReadonlyMap<T, Ratio>): M
   return [...totals].filter(([, p]) => !isZero(p)).map(([id, p]) => ({ id, p })).sort((a, b) => compare(a.id, b.id));
 }
 
-const mode = <T extends string | null>(list: readonly Marginal<T>[]): T => list.reduce((best, m) => (greater(m.p, best.p) ? m : best)).id;
+const mode = <T extends string | null>(list: readonly Marginal<T>[]): T => list.reduce((best, m) => (m.p !== best.p && greater(m.p, best.p) ? m : best)).id;
 
 interface Chosen {
   readonly species: PriorSpecies;
@@ -351,67 +351,24 @@ function attribute(own: readonly SlotEvidence[], shown: readonly number[], targe
   return { evs, notes };
 }
 
-function solve(ctx: Context, chosen: readonly Chosen[], memo: Memo, known: ReadonlySet<string> | null, evs: readonly SlotEvidence[], extra: readonly (readonly string[])[], required: ReadonlySet<number>, picked: number, clause: boolean): Solved | null {
+function solve(ctx: Context, chosen: readonly Chosen[], memo: Memo, known: ReadonlySet<string> | null, evs: readonly SlotEvidence[], extra: readonly (readonly string[])[], required: ReadonlySet<number>, picked: number, clause: boolean, make: MakeRatio): Solved | null {
   const n = chosen.length;
   const got = evs.map((ev, i) => workOf(chosen, ctx, memo, known, i, ev));
   const works = got.map((g) => g.work);
 
-  // Each slot's cells on one integer scale, then the Item Clause DP over all slots.
-  let scale = 1n;
-  const cells = works.map((work) => {
-    const raw = work.flatMap((w) => [...w.items].map(([item, p]) => ({ forme: w.id, item, p: mul(w.weight, p) }))).filter((c) => !isZero(c.p));
-    const integers = integerise(raw.map((c) => c.p));
-    scale *= integers.scale;
-    return raw.map((c, k): Cell => ({ forme: c.forme, item: c.item, weight: integers.weights[k] as bigint }));
-  });
-  const itemIds = [...new Set(cells.flatMap((slot) => slot.flatMap((c) => (c.item === null ? [] : [c.item]))))].sort();
-  const weight = (slot: readonly Cell[], item: string | null): bigint => slot.filter((c) => c.item === item).reduce((s, c) => s + c.weight, 0n);
-  const solved = solveItemClause({ items: cells.map((slot) => itemIds.map((id) => weight(slot, id))), none: cells.map((slot) => weight(slot, null)) }, clause);
-  const Z = solved.normaliser;
-  if (Z === 0n) return null;
+  const plans = works.map(slotPlan);
+  const scale = plans.reduce((all, plan) => all * plan.scale, 1n);
+  const joint = solveJoint(plans, clause, make);
+  if (joint === null) return null;
+  const Z = joint.normaliser;
 
   const slots: SlotBelief[] = works.map((work, i) => {
-    const slotCells = cells[i] as Cell[];
-    const joint = (item: string | null): bigint => (item === null ? (solved.none[i] as bigint) : ((solved.items[i] as bigint[])[itemIds.indexOf(item)] as bigint));
-    // Items whose columns agree in every slot (the residual options) have equal joints: reduce each distinct joint once.
-    const reduced = new Map<bigint, Ratio>();
-    const overZ = (j: bigint): Ratio => {
-      let r = reduced.get(j);
-      if (r === undefined) reduced.set(j, (r = ratio(j, Z)));
-      return r;
-    };
-    const itemP = new Map<string | null, Ratio>([[null, overZ(joint(null))], ...itemIds.map((id): [string, Ratio] => [id, overZ(joint(id))])]);
-    // The weight of each item over the slot's cells: the cells of one item split its joint in proportion to their weights.
-    const itemWeight = new Map<string | null, bigint>();
-    for (const c of slotCells) itemWeight.set(c.item, (itemWeight.get(c.item) ?? 0n) + c.weight);
-
-    const formes: FormeBelief[] = work.map((w) => {
-      let p = ZERO;
-      // P(item) times the cell's share of the item's weight: the same fraction as joint * weight / (Z * item weight), in smaller gcds.
-      // Cells that agree in item probability, weight and item weight (the residual options) are one term counted n times.
-      const terms = new Map<string, { term: Ratio; n: bigint }>();
-      for (const c of slotCells) {
-        if (c.forme !== w.id) continue;
-        const total = itemWeight.get(c.item) as bigint;
-        const key = `${joint(c.item)}|${c.weight}|${total}`;
-        const seen = terms.get(key);
-        if (seen === undefined) terms.set(key, { term: mul(itemP.get(c.item) as Ratio, ratio(c.weight, total)), n: 1n });
-        else seen.n += 1n;
-      }
-      for (const { term, n } of terms.values()) p = add(p, n === 1n ? term : mul(term, { num: n, den: 1n }));
-      return { id: w.id, mega: w.mega, p, abilities: w.abilities, spreads: w.spreads, moves: w.moves };
-    }).filter((f) => !isZero(f.p));
-
-    const mix = <K extends string>(of: (f: FormeBelief) => ReadonlyMap<K, Ratio>): Map<K, Ratio> => {
-      const out = new Map<K, Ratio>();
-      for (const f of formes) for (const [id, q] of of(f)) out.set(id, add(out.get(id) ?? ZERO, mul(f.p, q)));
-      return out;
-    };
-    const share = (d: Dist<string>): Map<string, Ratio> => new Map(d.options.map((o) => [o.id, ratio(o.weight, d.total)]));
-    const abilities = marginalList(mix((f) => share(f.abilities)));
-    const spreads = marginalList(mix((f) => share(f.spreads)));
-    const moves = marginalList(mix((f) => new Map(f.moves.inclusion.map((m) => [m.id, m.p]))));
-    const items = marginalList(itemP);
+    const plan = plans[i] as SlotPlan;
+    const { items, formes: weights } = joint.slots[i] as SlotJoint;
+    const formes = work.map((w, k): FormeBelief => ({ id: w.id, mega: w.mega, p: make(weights[k] as bigint, Z), abilities: w.abilities, spreads: w.spreads, moves: w.moves })).filter((f) => !isZero(f.p));
+    const abilities = fieldMarginal(plan.abilities, weights, Z, make);
+    const spreads = fieldMarginal(plan.spreads, weights, Z, make);
+    const moves = fieldMarginal(plan.moves, weights, Z, make);
     const ev = evs[i] as SlotEvidence;
     const species = (chosen[i] as Chosen).species;
     const isSettled = required.has(i);
@@ -427,7 +384,7 @@ function solve(ctx: Context, chosen: readonly Chosen[], memo: Memo, known: Reado
       moves,
       spreads,
       mode: { forme: mode(formes.map((f) => ({ id: f.id, p: f.p }))), ability: mode(abilities), item: mode(items) },
-      cells: slotCells,
+      cells: plan.cells,
       ...sheetOf((chosen[i] as Chosen).sheet),
       constraints: [`species:${species.id}`, ...(ev.shown === null ? [] : [`forme:${ev.shown}`]), ...(ev.level === null ? [] : [`level:${ev.level}`]), ...(ev.gender === null ? [] : [`gender:${ev.gender}`]), ...(ev.mega ? [`mega:${ev.megaStone ?? "unknown"}`] : []), ...(isSettled ? ["settled"] : []), ...(extra[i] as readonly string[]), ...(got[i] as { notes: readonly string[] }).notes],
     };
@@ -461,6 +418,11 @@ const sheetOf = (sheet: PublicSheetMon | null): { sheet?: SlotSheet } => (sheet 
 function mixSlot(i: number, list: readonly DisguiseAssignment[]): SlotMarginal {
   const slotsOf = list.map((a) => a.slots[i] as SlotBelief);
   const first = slotsOf[0] as SlotBelief;
+  if (list.length === 1) {
+    // One assignment has probability 1: its own numbers.
+    const { formes, cells: _cells, ...own } = first;
+    return { ...own, formes: formes.map(({ id, mega, p }) => ({ id, mega, p })).sort((a, b) => compare(a.id, b.id)) };
+  }
   const fold = <K extends string | null>(pick: (s: SlotBelief) => readonly Marginal<K>[]): Marginal<K>[] => {
     const out = new Map<K, Ratio>();
     slotsOf.forEach((s, k) => {
@@ -530,7 +492,17 @@ export function slotSpecies(id: string, own: PriorSpecies | undefined, hidden: r
   return { id, denominator: Number(denominator), formes: formes.map((f) => ({ ...f, weight: Number(f.weight) })) as PriorSpecies["formes"] };
 }
 
-export function belief(input: BeliefInput): OpponentBelief {
+/** The belief at a request, every probability in lowest terms. */
+export const belief = (input: BeliefInput): OpponentBelief => believe(input, ratio);
+
+/**
+ * The same belief with fractions that need not be in lowest terms: every probability has the value `belief` gives it, and the
+ * integers of its fraction may be a common multiple. For a reader of values only, as the opponent sheet block is (it rounds,
+ * compares with zero and one, and sorts what it rounded); never for one that prints or hashes a fraction.
+ */
+export const beliefValues = (input: BeliefInput): OpponentBelief => believe(input, unreduced);
+
+function believe(input: BeliefInput, make: MakeRatio): OpponentBelief {
   const { prior, vocabulary, config, opponent, flags, trapping, damage, speed } = input;
   if (flags.length > 0) throw new BeliefError("reader_flagged", "the reader flagged a line of this channel");
   if (prior.format_id !== vocabulary.format_id || prior.engine_data_hash !== vocabulary.engine_data_hash) {
@@ -632,7 +604,7 @@ export function belief(input: BeliefInput): OpponentBelief {
   for (const target of targets) {
     const { evs, notes } = attribute(own, shown, target);
     try {
-      const result = solve(ctx, chosen, memo, known, evs, notes, new Set(target), picked, clause === 1);
+      const result = solve(ctx, chosen, memo, known, evs, notes, new Set(target), picked, clause === 1, make);
       if (result !== null) solved.push({ target, result, extra: notes });
     } catch (e) {
       // With one candidate the refusal is the belief's; among several, an assignment the evidence rules out is dropped.

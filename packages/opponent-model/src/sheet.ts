@@ -71,7 +71,10 @@ export const sheetRefusalOf = (error: unknown): SheetRefusalCode | null => {
 /** The finer reason of a refusal that becomes a refused block (`SHEET_DISAGREES` for the engine-sent sheet), else null. */
 export const sheetRefusalDetail = (error: unknown): string | null => (error instanceof BeliefError ? error.detail : null);
 
-/** round half up of `r * 10^6`, exact (`r` is non-negative). */
+/**
+ * round half up of `r * 10^6`, exact (`r` is non-negative): floor(r * 10^6 + 1/2). It is a function of the value of `r`: a common factor of
+ * `num` and `den` is one of both sides of the division below, so a fraction that is not in lowest terms rounds alike, a tie included.
+ */
 export const roundPpm = (r: Ratio): number => Number((2n * r.num * PPM + r.den) / (2n * r.den));
 
 /** SHA-256 of the JCS of the feature set's identity: the belief identity, the `k` values, the rounding rule and the builder format. */
@@ -84,8 +87,15 @@ const byPpm = <T extends string | null>(a: { id: T; v: number }, b: { id: T; v: 
 
 /** The entries of a field: rounded alone, zeros dropped, sorted, cut to `k`. */
 function top<T extends string | null>(marginals: readonly { id: T; p: Ratio }[], k: number): { id: T; v: number }[] {
+  // Options the belief weighs alike share one fraction: it is rounded once.
+  const rounded = new Map<Ratio, number>();
+  const ppm = (p: Ratio): number => {
+    let v = rounded.get(p);
+    if (v === undefined) rounded.set(p, (v = roundPpm(p)));
+    return v;
+  };
   return marginals
-    .map((m) => ({ id: m.id, v: roundPpm(m.p) }))
+    .map((m) => ({ id: m.id, v: ppm(m.p) }))
     .filter((m) => m.v > 0)
     .sort(byPpm)
     .slice(0, k);
