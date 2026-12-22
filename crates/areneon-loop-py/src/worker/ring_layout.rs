@@ -347,19 +347,24 @@ pub mod tests {
         let mut two = golden_params();
         two.strides.push(10);
         assert_eq!((one.format(), two.format()), (1, 2));
-        let (a, b) = (one.layout().unwrap(), two.layout().unwrap());
-        let (s, t) = (&a.sections[0], &b.sections[0]);
-        assert_eq!(s.tensor_offsets[..], t.tensor_offsets[..8]);
+        let (before, after) = (
+            one.layout().unwrap().sections[0].clone(),
+            two.layout().unwrap().sections[0].clone(),
+        );
+        assert_eq!(before.tensor_offsets[..], after.tensor_offsets[..8]);
         // three rows of two candidates, ten numbers each
-        assert_eq!(t.tensor_offsets[8], s.probs_offset);
-        assert_eq!(t.probs_offset, s.probs_offset + align(3 * 2 * 10 * 4));
+        assert_eq!(after.tensor_offsets[8], before.probs_offset);
+        assert_eq!(
+            after.probs_offset,
+            before.probs_offset + align(3 * 2 * 10 * 4)
+        );
         let image = two.static_image().unwrap();
         assert_eq!(image[8], 2);
         assert_eq!(image[176..180], 10_u32.to_le_bytes());
         assert_eq!(image[184..193], TENSOR_DTYPE);
-        let mut p = golden_params();
-        p.strides.pop();
-        assert!(p.layout().is_err());
+        let mut short = golden_params();
+        short.strides.pop();
+        assert!(short.layout().is_err());
     }
 
     #[test]
