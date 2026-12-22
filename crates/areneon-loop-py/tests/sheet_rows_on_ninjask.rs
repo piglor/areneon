@@ -8,9 +8,10 @@
 
 mod common;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use areneon_loop::encode::{EncodeError, RowArena, SeatRows};
+use areneon_loop::routing::{BATTLE_LEDGER_SUFFIX, ledger_path};
 use areneon_loop_py::core::{EncoderSetup, SetupError, row_encoder_on};
 use areneon_observe::encoder_driver::decision_kind;
 use areneon_observe::player_view::Regime;
@@ -47,23 +48,14 @@ fn setup(reference: &Value, format: &str, teams: &[Vec<Value>], with_sheet: bool
         }},
     });
     if with_sheet {
-        let prefix = format!("{format}.native-battle.routing.");
-        let mut ledgers: Vec<String> = std::fs::read_dir(root().join("config/backends"))
-            .unwrap()
-            .filter_map(|e| e.unwrap().file_name().into_string().ok())
-            .filter(|n| n.starts_with(&prefix))
-            .collect();
-        ledgers.sort();
-        let ledger = format!(
-            "config/backends/{}",
-            ledgers.pop().expect("a routing ledger")
-        );
+        // The live ledger's path under the root, as an encoder configuration names it.
+        let ledger = ledger_path(Path::new(""), format, BATTLE_LEDGER_SUFFIX);
         config["sheet"] = json!({
             "prior": format!("config/opponent-model/{format}/{}", reference["prior"].as_str().unwrap()),
             "vocabulary": format!("fixtures/showdown/{format}/team-vocabulary.json"),
             "belief_config": format!("config/opponent-model/{format}/{}", reference["config"].as_str().unwrap()),
             "features_hash": reference["block_hash"],
-            "routing_ledger": ledger,
+            "routing_ledger": ledger.to_str().unwrap(),
         });
     }
     EncoderSetup {
@@ -72,43 +64,6 @@ fn setup(reference: &Value, format: &str, teams: &[Vec<Value>], with_sheet: bool
         team_sets: serde_json::to_string(teams).unwrap(),
         candidate_budget: 4096,
     }
-}
-
-/// The closed corpus's requests with an own active at "0 fnt" (battle, seat, line), in corpus order: not served until the engine's
-/// scenario faint is in the pinned engine; the block is then built by the engine as the TypeScript check builds it.
-const FAINTED_OWN_ACTIVE: [&str; 9] = [
-    "b00 p2 line 205",
-    "b00 p2 line 224",
-    "b00 p2 line 243",
-    "b02 p2 line 230",
-    "b02 p2 line 241",
-    "b02 p2 line 253",
-    "b03 p2 line 229",
-    "b03 p2 line 244",
-    "b03 p2 line 257",
-];
-
-/// The requests the engine's check did not serve are exactly the pinned fainted own actives, each for the reason the engine cannot
-/// model the own side.
-fn assert_pinned(failed: &[String], served: usize) {
-    for f in failed {
-        assert!(
-            f.ends_with(": not served: the engine cannot model the own side of the trapping check"),
-            "{f}"
-        );
-    }
-    let unserved: Vec<&str> = failed
-        .iter()
-        .map(|f| f.split(':').next().unwrap_or(f))
-        .collect();
-    assert!(
-        unserved == FAINTED_OWN_ACTIVE,
-        "{} requests the engine's check did not serve (of {}), the known {} are the fainted own actives:\n{}",
-        failed.len(),
-        failed.len() + served,
-        FAINTED_OWN_ACTIVE.len(),
-        failed.join("\n")
-    );
 }
 
 #[test]
@@ -157,7 +112,7 @@ fn the_closed_corpus_is_served_by_the_engines_own_check_and_games_are_routed_by_
             row_encoder_on(&full, Regime::Closed, teams.len(), Some(&inputs.dex_path)).unwrap();
         assert!(encoder.serves_sheets());
         let mut arena = RowArena::new(&encoder, 1, MAX_CANDIDATES);
-        let (mut served, mut failed) = (0, Vec::new());
+        let (mut served, mut fainted_active, mut failed) = (0, 0, Vec::new());
         for (index, (id, file)) in battles.iter().enumerate() {
             for (seat, player) in ["p1", "p2"].into_iter().enumerate() {
                 let lines: Vec<String> = file["channels"][player]["lines"]
@@ -172,6 +127,12 @@ fn the_closed_corpus_is_served_by_the_engines_own_check_and_games_are_routed_by_
                         continue;
                     };
                     rows.sync(&lines[..=at]).unwrap();
+                    if rows
+                        .trap_input()
+                        .is_some_and(|input| input.own.iter().take(2).any(|mon| mon.fainted))
+                    {
+                        fainted_active += 1;
+                    }
                     match rows.encode(&encoder, kind, &[], &mut arena, 0, 0) {
                         Ok(_) => served += 1,
                         Err(EncodeError::Sheet(why)) => {
@@ -182,11 +143,18 @@ fn the_closed_corpus_is_served_by_the_engines_own_check_and_games_are_routed_by_
                 }
             }
         }
-        // The requests whose own active is at "0 fnt" cannot be served by the engine's check yet: the TypeScript check faints that
-        // Pokemon and judges its partner, which needs the engine's scenario faint (a later pin of the engine). The set is pinned:
-        // any other request that is not served, and any of these that is, fails.
-        assert_pinned(&failed, served);
-        assert!(served >= 100, "{served}");
+        // Every request is served, those with an own active at "0 fnt" among them: one that is not fails a whole native attempt.
+        assert!(
+            failed.is_empty(),
+            "{} requests not served (of {}):\n{}",
+            failed.len(),
+            failed.len() + served,
+            failed.join("\n")
+        );
+        assert!(
+            served >= 100 && fainted_active >= 1,
+            "{served} served, {fainted_active} with a fainted own active"
+        );
 
         // Routing: every pair of the pool is either guaranteed or names an entity the committed ledger does not admit.
         let (mut guaranteed, mut gaps) = (0, 0);

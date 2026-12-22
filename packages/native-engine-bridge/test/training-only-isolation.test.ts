@@ -20,7 +20,7 @@ export const EVALUATION_KINDS: Record<string, RegExp> = {
   progress: /progress/i,
   "head-to-head": /head-to-head|h2h|versus/i,
   "private-test": /private[-_]test/i,
-  "never-native": /hypothetical-preview|preview-solve|preview-payoff|prediction-quality|reducer-sweep/i,
+  "never-native": /hypothetical-preview|preview-solve|preview-payoff|prediction-quality|sheet-quality|reducer-sweep/i,
   "eval-dataset": /eval[-_]dataset/i,
   "best-response": /best[-_]response/i,
   scripted: /scripted/i,
@@ -84,6 +84,8 @@ export const ALLOWED_USERS = new Set([
   // The Colab profile tools: the release script packs and installs the CI-built module (it imports nothing of it); the profile helper names the wave service and the loop run to launch and to account their CPU by process role. Neither imports or calls the backend.
   "scripts/native_module_release.py",
   "scripts/native_profile.py",
+  // The run-host setup installs the CI-built module with the release script and checks that it loads; it plays nothing.
+  "scripts/run_host.py",
   "scripts/fetch-native-module.sh",
 ]);
 
