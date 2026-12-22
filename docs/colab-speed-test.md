@@ -5,7 +5,7 @@ on a rented Colab machine. Both arms run on the same machine in the same session
 processor is. Synthetic data only, from the public repository and its public Releases.
 
 The games are the mix a training run plays. Half of the self-play games have open team sheets and half closed ones, the
-network reads the opponent's sheet in both, and the baseline games are always closed: of a generation's 2,304 games, 768
+network reads the opponent's sheet in both, and the baseline games are always closed: of a generation's 768 games, 256
 are open. The native arm audits a sample of its decisions, as a long run does.
 
 Besides the opponent's sheet the network reads candidate matchups, recent history and history facts, in both arms and in
@@ -18,40 +18,51 @@ every setting of its plan, and this test plays one setting per arm.
 
 ## Running it
 
-1. Open the notebook from GitHub in Colab (File > Open notebook > GitHub, `piglor/areneon`, `notebooks/speed-test.ipynb`).
-2. Runtime > Change runtime type: **L4**, high RAM on.
+1. Open the notebook in Colab by the link you were given. It has the form
+   `https://colab.research.google.com/github/piglor/areneon/blob/COMMIT/notebooks/speed-test.ipynb`, with a commit in place
+   of `COMMIT`. Do not open it from a branch: the notebook there may be another version.
+2. Runtime > Change runtime type: **L4**, high RAM on. Another GPU is refused.
 3. Runtime > View resources: note your compute unit balance.
-4. Runtime > Run all. Allow Google Drive when asked. Keep the browser tab open.
+4. Runtime > Run all. Allow Google Drive when asked. Keep the browser tab open. It takes about 2 to 3 hours.
 5. When it ends, copy the block between `=== RESULT JSON BEGIN ===` and `=== RESULT JSON END ===` and send it back with
    the unit balance before and after.
 
+**If you see an error and no result block, end the runtime yourself** (Runtime > Disconnect and delete runtime), or it keeps
+costing units.
+
 To try the setup alone first, set `SMOKE_ONLY = True` in the first cell: install and smoke, about 30 minutes, nothing
 measured.
+
+`COMMIT` and `MODULE` in the first cell belong together: do not change them.
 
 | parameter | default | what it does |
 | --- | --- | --- |
 | `SMOKE_ONLY` | `False` | stop after the smoke |
 | `USE_DRIVE` | `True` | keep each finished run in `MyDrive/areneon-speed-test`, so a later session goes on |
-| `MAX_HOURS` | `3.0` | no new pair of runs starts when it would finish later than this |
+| `MAX_HOURS` | `3.0` | nothing starts that would finish later than this; one hour after it the runtime is ended, once Drive has the results |
 | `DISCONNECT_AT_END` | `True` | end the runtime once the result is in Drive, so it stops costing units |
 
 ## What it plays
 
-One native setting (2 threads, 3 workers) against one Showdown setting (4 game processes, the stronger baseline), in three
-pairs of runs. A run is one cold and one warm generation of 2,304 games. Both arms of a pair play
-the same games and every pair plays others, so the interval over the pairs covers the machine's noise and the choice of
+One native setting (2 threads, 3 workers) against one Showdown setting (4 game processes, the one that makes more decisions
+per core-hour), in three pairs of runs. A run is one cold and one warm generation of 768 games, a third of a training
+run's, so that three pairs fit into one session. What a generation costs whatever its size weighs more then, so in a real run
+the ratio may be higher or lower. Both arms of a pair play the same games and every pair plays others, so the interval over the pairs covers the machine's noise and the choice of
 games. The order inside a pair alternates, so a slow drift of the machine does not favour one arm.
 
 Before the pairs, two generations of the real training loop run on the same inference service, with the learner between
-them. They make the weights the arms play with and show what a training generation costs on this machine. After the pairs,
-if there is time, one more native run plays the first pair's games with 4 engine threads.
+them. They make the weights the arms play with and show what a training generation costs on this machine. After
+the first pair, one Showdown run plays that pair's games with 6 game processes: that is usually Showdown's fastest setting on
+the clock. After the pairs, if there is time, one more native run plays the first pair's games with 4 engine threads.
 
 | step | expected time |
 | --- | --- |
 | fetch, checks, install | 15 to 25 minutes |
 | smoke | 5 to 10 minutes |
-| two generations of the training loop | 20 to 40 minutes |
-| three pairs of runs | 25 to 45 minutes each |
+| two generations of the training loop | 20 to 35 minutes |
+| three pairs of runs | 20 to 30 minutes each |
+| the Showdown run with 6 processes | about 10 to 15 minutes |
+| **in all** | **about 2 to 3 hours** |
 
 These times are estimates; the first real run replaces them. If the machine is slow, the time limit leaves the third pair
 out and the result says so: two pairs give a ratio with a wide interval, one pair gives no interval.
@@ -63,13 +74,13 @@ Google publishes no fixed unit rate, so both figures here are estimates:
 - users report about 1.5 to 1.7 units an hour for an L4;
 - our own earlier L4 runs cost about 2 to 4 units for 30 to 45 minutes, which is 4 to 5 an hour.
 
-Budget up to 15 units for 3 hours. The balance before and after gives the real number. An A100 costs several times more an
-hour and helps little, because the test counts processor time.
+Budget up to 15 units for 3 hours. The balance before and after gives the real number. Another GPU is refused: it would
+cost more an hour, and its figures would not describe the setup the test is made for.
 
 ## Which machines it accepts
 
 It refuses to start, before installing anything, on fewer than 8 vCPUs, less than 24 GiB of memory or 40 GiB of free disk,
-no GPU, a GPU driver older than CUDA 12.6, or a wrong pin.
+no GPU or another one than an L4, a GPU driver older than CUDA 12.6, or a wrong pin.
 
 - **12 vCPUs or more** (what users report for a high-RAM L4): as planned.
 - **8 to 11 vCPUs**: the same settings run and give a valid ratio, with a caution. The Showdown arm keeps more cores busy
@@ -99,7 +110,11 @@ meanwhile, and check afterwards that it is disconnected.
 
 - `ratio`: native over Showdown, decisions per core-hour. The main number is `warm` (the warm generations); apart from it, `cold` (the first one) and
   `amortised` (a run of `amortised_generations` generations with its restarts). Each has the mean of the pairs and a 95%
-  interval (`low`, `high`) over the pairs.
+  interval (`low`, `high`) over the pairs. The interval does not cover another machine, other weights, another size of
+  generation, or the step from these generations to a run of `amortised_generations`.
+- `clock`: games per hour on the clock, with the cores that were busy, for the native arm, for Showdown with 4 and with 6
+  processes, and the native arm against the faster of the two. Fewer processor seconds per decision does not mean sooner
+  done: the native arm keeps few cores busy, so it can win on processor time and still be slower on the clock.
 - `routed_share_ppm`: the largest share of native games that Showdown played, in parts per million.
 - `arms`: per arm, over the warm generations, `decisions_per_core_hour` (with
   `cold_decisions_per_core_hour` apart), `cpu_ms_per_decision`, `cpu_ms_per_game`,

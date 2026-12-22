@@ -8,8 +8,6 @@ import contextlib
 import json
 import re
 import subprocess
-import sys
-import threading
 import traceback
 import types
 from pathlib import Path
@@ -126,9 +124,12 @@ def test_the_machine_and_the_pins_are_checked_before_anything_is_installed_or_pl
         "st.check_machine(",
         "st.gpu_index(",
         "st.check_pins(",
+        "st.require_gpu(",
+        "watchdog.start(",
         "st.install(",
         "np.machine_facts(",
         "st.smoke_config(",
+        "st.require_time(DEADLINE",
         "st.checkpoint_step(full",
         "st.play_pairs(full",
         "st.summarise(played, plan",
@@ -197,7 +198,7 @@ def test_the_result_is_printed_once_and_the_weights_are_deleted_in_the_last_cell
     text = "\n".join(_code())
     assert text.count("=== RESULT JSON BEGIN ===") == text.count("=== RESULT JSON END ===") == 1
     assert "np.delete_weights(" in _code()[-1]
-    assert _code()[-1].index("np.delete_weights(") < _code()[-1].index("runtime.unassign(")
+    assert _code()[-1].index("np.delete_weights(") < _code()[-1].index("files.download(")
 
 
 def test_the_notebook_and_its_page_are_usage_only_and_carry_no_key() -> None:
@@ -270,8 +271,7 @@ def test_every_step_after_a_failure_is_left_out_and_the_result_is_printed_anyway
             "SMOKE_ONLY" in source.splitlines()[1]
         )
     last = sources[-1]
-    assert last.index('store.save("result", result)') < last.index("runtime.unassign(")
-    assert last.index("runtime.unassign(") < last.index("raise RuntimeError(failures[0])")
+    assert last.index('store.save("result", result)') < last.index("drive.flush_and_unmount(")
 
 
 class Colab:
@@ -307,14 +307,7 @@ class Colab:
         self.did.append("end")
 
 
-def _run_last_cell(
-    tmp: Path, monkeypatch: pytest.MonkeyPatch, colab: Colab, **changed: Any
-) -> None:
-    module = types.ModuleType("google.colab")
-    module.drive = module.files = module.runtime = colab  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "google", types.ModuleType("google"))
-    monkeypatch.setitem(sys.modules, "google.colab", module)
-    monkeypatch.setattr(threading, "Timer", colab.timer)
+def _run_last_cell(tmp: Path, colab: Colab, **changed: Any) -> None:
 
     def no_sleep(_seconds: float) -> None:
         raise AssertionError("the cell waits, so the browser never gets the download")
@@ -327,7 +320,13 @@ def _run_last_cell(
         "DISCONNECT_AT_END": True,
         "failures": [],
         "plan": json.loads((ROOT / st.PLAN).read_text()),
-        "results": tmp / "drive",
+        "in_drive": True,
+        "drive": colab,
+        "files": colab,
+        "runtime": colab,
+        "end": colab.unassign,
+        "threading": types.SimpleNamespace(Timer=colab.timer),
+        "watchdog": types.SimpleNamespace(cancel=lambda: colab.did.append("watchdog off")),
         "store": st.Store(tmp / "drive/s"),
         "root": tmp,
         "st": st,
@@ -339,11 +338,11 @@ def _run_last_cell(
 
 
 def test_the_runtime_ends_after_drive_and_the_download_from_a_timer(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     colab = Colab()
-    _run_last_cell(tmp_path, monkeypatch, colab)
-    assert colab.did == ["timer 30", "flush 10", "download", "timer 3"]
+    _run_last_cell(tmp_path, colab)
+    assert colab.did == ["timer 30", "watchdog off", "flush 10", "download", "timer 3"]
     assert (tmp_path / "drive/s/result.json").is_file(), "saved before Drive is let go"
     [end] = colab.pending.values()
     end()
@@ -351,23 +350,23 @@ def test_the_runtime_ends_after_drive_and_the_download_from_a_timer(
 
 
 def test_a_drive_that_does_not_confirm_leaves_time_for_the_download(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     colab = Colab(flush=TimeoutError("slow"))
-    _run_last_cell(tmp_path, monkeypatch, colab, failures=["the runs: it broke"])
-    assert colab.did == ["timer 30", "flush 10", "download", "timer 20"]
+    _run_last_cell(tmp_path, colab, failures=["the runs: it broke"])
+    assert colab.did == ["timer 30", "watchdog off", "flush 10", "download", "timer 20"]
     assert "Drive did not confirm" in capsys.readouterr().out
 
 
 def test_a_runtime_that_holds_the_only_copy_is_not_ended(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
 ) -> None:
     colab = Colab()
-    local = {"results": tmp_path / "speed-test-results"}
-    _run_last_cell(tmp_path, monkeypatch, colab, **local)
+    local = {"in_drive": False}
+    _run_last_cell(tmp_path, colab, **local)
     assert colab.did == ["download"] and colab.pending == {}
     with pytest.raises(RuntimeError, match="it broke"):
-        _run_last_cell(tmp_path, monkeypatch, Colab(), failures=["it broke"], **local)
+        _run_last_cell(tmp_path, Colab(), failures=["it broke"], **local)
 
 
 def test_the_gpu_is_watched_only_while_the_work_runs(tmp_path: Path) -> None:
@@ -420,6 +419,52 @@ def test_the_notes_say_what_the_interval_covers_and_warn_of_stolen_time() -> Non
     assert "2 different machines" in hosts
     assert "4.5%" in steal and "pair 3, native-wave" in steal
     assert notes({"ratio": {"warm": {"pairs": 1}}, "pairs": pairs[:1]}, []) == []
+
+
+def _time_is_up(tmp: Path, colab: Colab, *, in_drive: bool, smoke_only: bool = False) -> None:
+    names = {
+        "MAX_HOURS": 3.0,
+        "SMOKE_ONLY": smoke_only,
+        "COMMIT": "c",
+        "in_drive": in_drive,
+        "store": st.Store(tmp),
+        "plan": json.loads((ROOT / st.PLAN).read_text()),
+        "st": st,
+        "np": np,
+        "drive": colab,
+        "end": colab.unassign,
+    }
+    _own("time_is_up", **names)()
+
+
+def test_the_last_resort_ends_the_runtime_only_after_drive_has_the_results(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    good = Colab()
+    _time_is_up(tmp_path, good, in_drive=True)
+    assert good.did == ["flush 10", "end"]
+    assert json.loads((tmp_path / "result.json").read_text())["stopped_by"] == "the time limit"
+    assert "COSTS UNITS" not in capsys.readouterr().out
+    for colab, in_drive in ((Colab(flush=TimeoutError("slow")), True), (Colab(), False)):
+        _time_is_up(tmp_path, colab, in_drive=in_drive)
+        assert "end" not in colab.did
+        out = capsys.readouterr().out
+        assert (
+            "RESULT SO FAR BEGIN" in out and "THE RUNTIME IS STILL RUNNING AND COSTS UNITS" in out
+        )
+    smoke = Colab()
+    _time_is_up(tmp_path, smoke, in_drive=False, smoke_only=True)
+    assert smoke.did == ["end"], "a smoke measured nothing that could be lost"
+
+
+def test_the_last_resort_is_an_hour_after_the_time_limit() -> None:
+    assert "threading.Timer((MAX_HOURS + 1) * 3600, time_is_up)" in _code()[1]
+
+
+def test_showdowns_best_setting_is_timed_right_after_the_first_pair() -> None:
+    runs = _code()[5]
+    first, more = runs.index("pairs=[1]"), runs.index("st.PROCESSES_RUN")
+    assert first < more < runs.index("st.play_pairs(full", more) < runs.index("st.THREADS_RUN")
 
 
 # ---- the runner and the workflow that proves the notebook ----

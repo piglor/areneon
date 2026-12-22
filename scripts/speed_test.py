@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import statistics
@@ -42,7 +43,7 @@ FORMAT = "speed-test/1"
 LABEL = "a measurement on this rented machine, not a window verdict, and not comparable with any other machine"
 #: The one run config of both arms, the smoke and the training loop. What the network reads is its encoder options.
 CONFIG = "config/training/colab-speed-test-inputs.json"
-PLAN = "config/throughput/colab-speed-test.json"
+PLAN = "config/throughput/colab-speed-test-inputs.json"
 
 #: What the native module is built from: a checkout may use the module of another commit exactly when these are equal.
 MODULE_SOURCES = ("crates", "vendor/ninjask")
@@ -56,15 +57,21 @@ ARMS = (NATIVE, SHOWDOWN)
 NATIVE_PROFILE = "config/native-play/colab-l4-v1.json"
 #: The settings of the extra native run: the same with more engine threads.
 MORE_THREADS_PROFILE = "config/native-play/colab-l4-4-threads-v1.json"
-#: The Showdown arm's one setting, the stronger one of the window's.
+#: The Showdown arm's setting in the pairs: the one that makes more decisions per core-hour.
 SHOWDOWN_PROCESSES = 4
+#: The setting of the extra Showdown run: more games per hour, for more processor time per decision.
+MORE_PROCESSES = 6
+#: What the time limit reserves before anything was timed here: the training loop's generations and one pair.
+TRAINING_SECONDS = 35 * 60
+PAIR_SECONDS = 30 * 60
 #: From this many vCPUs on, the Showdown arm's busy processes each have a physical core of their own.
 COMFORTABLE_VCPUS = 12
 #: More games routed to Showdown than this stops the test: the native arm would not be what is measured.
 MAX_ROUTED_SHARE = Fraction(1, 100)
 ATTEMPTS = 2
-#: The extra native run's name in the results.
+#: The extra runs' names in the results.
 THREADS_RUN = "extra-native-threads"
+PROCESSES_RUN = "extra-showdown-processes"
 MS_PER_HOUR = 3_600_000
 #: Two-sided 95% points of Student's t by degrees of freedom.
 T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306}
@@ -121,6 +128,26 @@ def check_machine(machine: Mapping[str, Any], limits: Limits) -> list[str]:
     return []
 
 
+def require_gpu(profile: Mapping[str, Any], gpu: str) -> None:
+    """Refuses another GPU than the one the native settings were made for. `gpu` is nvidia-smi's `name, memory` line."""
+    wanted, name = profile["machine"]["gpu_name"], gpu.strip().rpartition(",")[0]
+    if re.search(rf"\b{re.escape(wanted)}\b", name) is None:
+        raise Refused(
+            f"this runtime has the GPU {name}, and the test is made for an {wanted}: pick an {wanted} (Runtime > Change "
+            "runtime type). Another GPU costs more units an hour and its figures would not describe the same setup"
+        )
+
+
+def require_time(
+    deadline: float, seconds: float, what: str, clock: Callable[[], float] = time.monotonic
+) -> None:
+    """Refuses to start what would probably not finish by the time limit."""
+    if clock() + seconds > deadline:
+        raise Refused(
+            f"{what} would pass the time limit, so the test stops here. Run all again goes on from here"
+        )
+
+
 def gpu_index(run: base.Runner, *, smoke_only: bool) -> str:
     """The PyTorch wheel index for this machine's GPU; `cpu` for a smoke on a machine with none."""
     try:
@@ -137,12 +164,10 @@ def machine_notes(profile: Mapping[str, Any], cpus: int, gpu: str) -> list[str]:
     """How this machine differs from the one the native settings were made for: warnings, never a refusal. `gpu` is
     nvidia-smi's `name, memory.total` line without units; GPU memory within 10% is the same."""
     made = profile["machine"]
-    name, _, memory = gpu.strip().rpartition(",")
+    memory = gpu.strip().rpartition(",")[2]
     notes = []
     if cpus != made["logical_cpus"]:
         notes.append(f"{cpus} vCPUs, not {made['logical_cpus']}")
-    if made["gpu_name"].lower() not in name.lower():
-        notes.append(f"the GPU {name}, not an {made['gpu_name']}")
     if abs(int(memory) - made["gpu_memory_mib"]) * 10 > made["gpu_memory_mib"]:
         notes.append(f"{int(memory)} MiB of GPU memory, not {made['gpu_memory_mib']}")
     return [
@@ -662,12 +687,13 @@ def run_arm(
     arm: str,
     *,
     profile: str = NATIVE_PROFILE,
+    processes: int = SHOWDOWN_PROCESSES,
     name: str | None = None,
 ) -> dict[str, Any]:
     """One launcher call: its record and the machine's stolen time, or why it is void."""
     ctx, run_id = stage.ctx, name or run_name(pair, arm)
     threads = read_json(ctx.root / profile)["native_threads"]
-    setting = threads if arm == NATIVE else SHOWDOWN_PROCESSES
+    setting = threads if arm == NATIVE else processes
     spec = base.RunSpec(run_id, arm, setting, "A", 1, False)
     held = ["--native-profile", str(ctx.root / profile)] if stage.held else []
     stop_leftovers(ctx.root)
@@ -754,10 +780,21 @@ def arms_to_run(store: Store, pair: int, host: str) -> list[str]:
 Run = Callable[[Stage, int, str], dict[str, Any]]
 
 
-def play_run(stage: Stage, store: Store, pair: int, arm: str, host: str, run: Run) -> None:
-    """Plays one run and saves it; a void run is played once more, then stops the test."""
+def play_run(
+    stage: Stage,
+    store: Store,
+    pair: int,
+    arm: str,
+    host: str,
+    run: Run,
+    deadline: float,
+    clock: Callable[[], float],
+) -> None:
+    """Plays one run and saves it; a void run is played once more if the time allows, then stops the test."""
     name = run_name(pair, arm)
     for attempt in range(1, ATTEMPTS + 1):
+        if attempt > 1:
+            require_time(deadline, PAIR_SECONDS / 2, f"a second attempt at {name}", clock)
         done = {**run(stage, pair, arm), "host": host, "pair": pair}
         if arm == NATIVE and "record" in done:
             share = routed_share(done["record"])
@@ -783,55 +820,76 @@ def play_pairs(
     deadline: float = math.inf,
     clock: Callable[[], float] = time.monotonic,
     run: Run = run_arm,
+    pairs: Sequence[int] | None = None,
 ) -> None:
-    """Plays the plan's pairs until they are done or the next one would not finish by the deadline.
+    """Plays the plan's pairs (or only `pairs`) until they are done or the next one would not finish by the deadline.
 
-    The first pair played here always starts; the longest pair so far is the estimate for the ones after it.
+    The longest pair played here is the estimate for the ones after it; before there is one, `PAIR_SECONDS` is.
     """
     longest = 0.0
-    for pair in range(1, stage.plan["repeats"] + 1):
+    for pair in pairs or range(1, stage.plan["repeats"] + 1):
         arms = arms_to_run(store, pair, host)
         if not arms:
             print(f"pair {pair}: already finished")
             continue
         started = clock()
-        if longest and started + longest > deadline:
+        if started + (longest or PAIR_SECONDS) > deadline:
             print(f"pair {pair} is left out: it would pass the time limit. Run all again to add it")
             return
         for arm in arms:
-            play_run(stage, store, pair, arm, host, run)
+            play_run(stage, store, pair, arm, host, run, deadline, clock)
         longest = max(longest, clock() - started)
         ratio = next(p["warm"] for p in pairs_of(store, stage.plan) if p["pair"] == pair)
         print(f"pair {pair}: warm ratio {ratio:.2f}, {longest / 60:.0f} minutes", flush=True)
 
 
-def play_more_threads(
+#: The extra runs: the arm, how its launcher call differs from the pairs', and what they are called.
+EXTRAS: dict[str, tuple[str, dict[str, Any], str]] = {
+    PROCESSES_RUN: (
+        SHOWDOWN,
+        {"processes": MORE_PROCESSES},
+        f"the Showdown run with {MORE_PROCESSES} processes",
+    ),
+    THREADS_RUN: (NATIVE, {"profile": MORE_THREADS_PROFILE}, "the native run with more threads"),
+}
+
+
+def play_extra(
     stage: Stage,
     store: Store,
     host: str,
+    name: str,
     *,
     deadline: float = math.inf,
     clock: Callable[[], float] = time.monotonic,
     run: Callable[..., dict[str, Any]] = run_arm,
 ) -> None:
-    """One more native run, of the first pair's games on that pair's machine, with more engine threads.
+    """One extra run, of the first pair's games on that pair's machine, with another setting of its arm.
 
-    It is an extra: it is left out when it may pass the deadline or the first pair is another machine's, and a void one
-    is only reported. The first pair's native run is the estimate of its time.
+    It is left out when it may pass the deadline or the first pair is another machine's, and a void one is only
+    reported. The first pair's run of the same arm is the estimate of its time.
     """
+    arm, setting, label = EXTRAS[name]
     first = finished_pair(store, 1)
-    if store.load(THREADS_RUN) is not None or first is None:
+    if store.load(name) is not None or first is None:
         return
-    needed = sum(g["wall_ms"] for g in first[NATIVE]["record"]["generations"]) / 1000
-    if first[NATIVE]["host"] != host or clock() + needed > deadline:
-        print("the extra run with more threads is left out")
+    needed = sum(g["wall_ms"] for g in first[arm]["record"]["generations"]) / 1000
+    if first[arm]["host"] != host or clock() + needed > deadline:
+        print(f"{label} is left out")
         return
-    done = run(stage, 1, NATIVE, profile=MORE_THREADS_PROFILE, name=THREADS_RUN)
+    done = run(stage, 1, arm, name=name, **setting)
     if "void" in done:
-        print(f"the extra run with more threads is void: {done['void']}")
+        print(f"{label} is void: {done['void']}")
         return
-    store.save(THREADS_RUN, {**done, "host": host, "pair": 1})
-    print("the extra run with more threads: finished", flush=True)
+    store.save(name, {**done, "host": host, "pair": 1})
+    print(f"{label}: finished", flush=True)
+
+
+def extra_run(store: Store, name: str) -> dict[str, Any] | None:
+    """An extra run, when it was played on the first pair's machine."""
+    more, first = store.load(name), finished_pair(store, 1)
+    same = more is not None and first is not None and more["host"] == first[NATIVE]["host"]
+    return more if same else None
 
 
 # ---- the figures ----
@@ -924,12 +982,39 @@ def arm_figures(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 
 def thread_figures(store: Store) -> dict[str, Any] | None:
     """The native arm at both thread counts on the same games and machine; None without the extra run."""
-    more, first = store.load(THREADS_RUN), finished_pair(store, 1)
-    if more is None or first is None or more["host"] != first[NATIVE]["host"]:
+    more, first = extra_run(store, THREADS_RUN), finished_pair(store, 1)
+    if more is None or first is None:
         return None
     keys = ("decisions_per_core_hour", "games_per_hour", "mean_busy_cores")
     figures = [arm_figures([run]) for run in (first[NATIVE], more)]
     return {str(found["setting"]): {key: found[key] for key in keys} for found in figures}
+
+
+def clock_figures(store: Store, plan: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Games per hour on the clock: each arm as in the pairs, and Showdown with more processes. The native arm is held
+    against the faster of the two Showdown settings; None before a pair is finished."""
+    pairs = [finished_pair(store, p["pair"]) or {} for p in pairs_of(store, plan)]
+    if not pairs:
+        return None
+    more = extra_run(store, PROCESSES_RUN)
+    showdown = [arm_figures([pair[SHOWDOWN] for pair in pairs])]
+    showdown += [arm_figures([more])] if more is not None else []
+    native = arm_figures([pair[NATIVE] for pair in pairs])
+    best = max(showdown, key=lambda found: float(found["games_per_hour"]))
+
+    def row(found: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            key: found[key]
+            for key in ("setting", "games_per_hour", "mean_busy_cores", "decisions_per_core_hour")
+        }
+
+    return {
+        "native": row(native),
+        "showdown": [row(found) for found in showdown],
+        "native_over_best_showdown": round(native["games_per_hour"] / best["games_per_hour"], 2),
+        "best_showdown_setting": best["setting"],
+        "both_settings_played": more is not None,
+    }
 
 
 def audit_note(learner: Mapping[str, Any]) -> str | None:
@@ -945,14 +1030,16 @@ def audit_note(learner: Mapping[str, Any]) -> str | None:
         return None
     each = sum(a["ms"] for a in audits) / checked
     return (
-        f"The native arm was measured with the sampled audit, as a long run plays. A run's first five generations audit "
-        f"every decision: the digests took {each:.1f} ms for each decision here. Building a sheet block once more for an "
-        "audited decision is timed with the other blocks, so the audit costs slightly more than that."
+        "The native arm was measured with the sampled audit, as a long run plays. A run's first five generations audit every "
+        f"decision: the writers' digest times add up to {each:.1f} ms for each decision here. That sum counts waiting more "
+        "than once when writers share one digest process, so the audit's real cost can be lower. Building a sheet block once "
+        "more for an audited decision is timed with the other blocks."
     )
 
 
 def native_timers(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
-    """Seconds per warm native generation of the audit's digests and of building the played sheet blocks again."""
+    """Seconds per warm native generation, added up over the writers: the audit's digests, and building the played sheet
+    blocks again."""
     warm = [g for run in runs for g in run["record"]["generations"][1:]]
     if not warm:
         return None
@@ -960,9 +1047,20 @@ def native_timers(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
     return {
         "audit_digest_seconds": round(sum(g.get("audit_ms", 0) for g in warm) / per, 1),
         "sheet_rebuild_seconds": round(sum(g.get("audit_sheet_ms", 0) for g in warm) / per, 1),
-        "note": "The rebuild is a part of what the opponent's sheet costs. The blocks built during play and the larger "
+        "note": "The digest seconds add up over the writers and count waiting more than once when they share one process. "
+        "The rebuild is a part of what the opponent's sheet costs. The blocks built during play and the larger "
         "network input are not in it: the full sheet cost is not measured here, a session of its own measures it.",
     }
+
+
+def size_note(config: Mapping[str, Any]) -> str:
+    """The size of the generations played, and what a smaller one than a training run's does to the figures."""
+    generation = config["generation"]
+    games = generation["games"] + sum(b["games"] for b in generation["baseline_games"])
+    return (
+        f"Each generation has {games} games. A training run's has more, and what a generation costs whatever its size then "
+        "weighs less. That cost differs between the arms, so in a real run the ratio may be higher or lower than here."
+    )
 
 
 def input_facts(config: Mapping[str, Any]) -> dict[str, Any]:
@@ -1008,6 +1106,7 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
         "routed_share_ppm": max(routed, default=None),
         "pairs": pairs,
         "arms": {arm: arm_figures(runs) for arm, runs in by_arm.items() if runs},
+        "clock": clock_figures(store, plan),
         "native_threads": thread_figures(store),
         "native_timers": native_timers(by_arm[NATIVE]),
         "native_profile": profile_facts(by_arm[NATIVE]),
@@ -1040,17 +1139,60 @@ def profile_facts(runs: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return [facts for index, facts in enumerate(found) if facts not in found[:index]]
 
 
+NOT_COVERED = (
+    "The interval does not cover another machine, other weights, another size of generation, or the step to a run of "
+    "many generations."
+)
+
+
+def clock_lines(clock: Mapping[str, Any]) -> list[str]:
+    """Games per hour of each setting, and plainly which arm is faster on the clock."""
+    native, ratio = clock["native"], clock["native_over_best_showdown"]
+    lines = ["2. TIME ON THE CLOCK, on this machine:"]
+    lines.append(
+        f"   native, {native['setting']} threads: {native['games_per_hour']:,} games per hour, {native['mean_busy_cores']} "
+        "cores busy"
+    )
+    lines += [
+        f"   Showdown, {found['setting']} processes: {found['games_per_hour']:,} games per hour, "
+        f"{found['mean_busy_cores']} cores busy"
+        for found in clock["showdown"]
+    ]
+    best = f"Showdown with {clock['best_showdown_setting']} processes"
+    if ratio > 1:
+        lines.append(f"   The native arm is FASTER on the clock: {ratio} times {best}.")
+    elif ratio < 1:
+        lines.append(f"   The native arm is SLOWER on the clock: {ratio} times {best}.")
+    else:
+        lines.append(f"   The native arm is as fast on the clock as {best}.")
+    if not clock["both_settings_played"]:
+        lines.append(
+            f"   Showdown was not timed with {MORE_PROCESSES} processes here, where it is usually faster, so this flatters "
+            "the native arm."
+        )
+    return lines
+
+
 def headline(result: Mapping[str, Any]) -> str:
-    """The result in plain lines: the warm ratio first, as the main number, then the cold and the amortised one."""
+    """The result in plain lines: the processor time first, then the time on the clock, then what goes beyond them."""
     warm, cold, amortised = (result["ratio"][key] for key in ("warm", "cold", "amortised"))
     if not warm["pairs"]:
-        return "No pair finished, so there is no ratio yet."
+        return "No pair finished, so there is no result yet."
+    arms = {arm: result["arms"][arm]["decisions_per_core_hour"] for arm in ARMS}
     span = f", 95% interval {warm['low']} to {warm['high']}" if "low" in warm else ", no interval"
-    return (
-        f"The native arm makes {warm['ratio']} times the decisions per core-hour of the Showdown arm "
-        f"in warm generations ({warm['pairs']} of {result['plan']['pairs']} pairs{span}).\n"
-        f"Apart from that: {cold['ratio']} times in the cold first generation, {amortised['ratio']} times over a run of "
-        f"{result['amortised_generations']} generations.\nThis is {LABEL}."
+    return "\n".join(
+        [
+            "1. PROCESSOR TIME, decisions per CPU core-hour in warm generations:",
+            f"   native {arms[NATIVE]:,}, Showdown {arms[SHOWDOWN]:,}. The native arm makes {warm['ratio']} times as many "
+            f"({warm['pairs']} of {result['plan']['pairs']} pairs{span}).",
+            f"   {NOT_COVERED}"
+            if "low" in warm
+            else "   One pair says nothing about how much this varies.",
+            *clock_lines(result["clock"]),
+            f"Apart from that, in processor time: {cold['ratio']} times in the cold first generation, {amortised['ratio']} "
+            f"times over a run of {result['amortised_generations']} generations.",
+            f"This is {LABEL}.",
+        ]
     )
 
 
