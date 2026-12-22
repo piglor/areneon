@@ -159,6 +159,12 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     for (const name of names) await readEpisode(json(episodes, name), { known_synthetic: pool.known_synthetic, engine });
     // A sheet_regimes run's native games are played in both formats, each Episode under its own format's manifest.
     if (variant.regimes) expect(new Set(names.map((name) => json<{ provenance: { manifest: { format_id: string } } }>(episodes, name).provenance.manifest.format_id))).toEqual(new Set([FORMAT, OPEN_FORMAT]));
+    // Played by the native engine in each format, not only written in it: a run that routed every game of one format to Showdown would pass the line above.
+    if (variant.regimes) {
+      const formatOf = new Map(json<{ game: number; format_id?: string }[]>(work, "work", "play", "plan.json").map((entry) => [entry.game, entry.format_id]));
+      const native = json<{ games: { game: number; engine?: string }[] }>(work, "work", "play", "generation.json").games.filter((game) => game.engine === "native").map((game) => formatOf.get(game.game));
+      expect(new Set(native)).toEqual(new Set([FORMAT, OPEN_FORMAT]));
+    }
   }, 1_200_000);
 
   it.skipIf(!variant.regimes)("canary: a |showteam| line is in every open game's Episode and in no closed game's; with the opponent sheet, each example's block is of its game's regime", () => {

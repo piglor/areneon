@@ -77,27 +77,37 @@ function worker(): PolicyClient & { beginGame: () => Promise<void>; blocks: Map<
   };
 }
 
-/** The stand-in engine, whose records name for each decision the block its seat was asked with (what a native loop's tensor digest covers). */
-function backendOf(client: ReturnType<typeof worker>, tamper: boolean): NativeBackend {
+type Tamper = "digest" | "sheet" | "no-hash";
+
+/** The stand-in engine, whose records name for each decision the block its seat was asked with, as a native loop's do (its hash, and the digest of what was fed). */
+function backendOf(client: ReturnType<typeof worker>, tamper: Tamper | undefined): NativeBackend {
   const real = showdownBattleBackend(engine) as unknown as BattleBackend;
   const host = nativeHost({ engine, command: { bin: "x", prefix: [], dex: "x" }, backend_commit: BACKEND.backend_commit, format_id: ACTIVE_FORMAT, teams: pool.teams, max_turns: config.generation.max_turns, natural: () => real, forcedBackend: () => real });
   return {
     ...host,
+    sheet_hashes: true,
     async *play(entries, tools, context) {
       for await (const record of host.play(entries, tools, context)) {
         if (!("decisions" in record)) {
           yield record;
           continue;
         }
-        const decisions = record.choices.map(({ player, request_seq }) => ({ player, request_seq, rows: null, tensor_sha256: sha(client.blocks.get(`game-${record.plan_index}-${player}/${request_seq}`)) }));
-        if (tamper && decisions[0] !== undefined) decisions[0].tensor_sha256 = "0".repeat(64);
+        const decisions: NativeGameRecord["decisions"] = record.choices.map(({ player, request_seq }) => {
+          const block = sha(client.blocks.get(`game-${record.plan_index}-${player}/${request_seq}`));
+          return { player, request_seq, rows: null, tensor_sha256: block, sheet_sha256: block };
+        });
+        // The last game of the plan alone, which the sampled audit below does not read.
+        const touched = record.plan_index === 3 ? decisions[0] : undefined;
+        if (touched !== undefined && tamper === "digest") touched.tensor_sha256 = "0".repeat(64);
+        if (touched !== undefined && tamper === "sheet") touched.sheet_sha256 = "0".repeat(64);
+        if (touched !== undefined && tamper === "no-hash") delete touched.sheet_sha256;
         yield { ...record, decisions } as NativeGameRecord;
       }
     },
   };
 }
 
-async function play(name: string, tamper = false) {
+async function play(name: string, tamper?: Tamper, mode: Pick<NativeAuditInput, "mode" | "stride"> = { mode: "full" }) {
   const client = worker();
   const rescored: PolicyQueryInput[] = [];
   const batch1 = (): RescoreWorker => ({
@@ -110,7 +120,7 @@ async function play(name: string, tamper = false) {
     },
   });
   const counted: number[] = [];
-  const audit: NativeAuditInput = { mode: "full", digest: (_observation, opponent_sheet) => Promise.resolve(sha(opponent_sheet)) };
+  const audit: NativeAuditInput = { ...mode, digest: (_observation, opponent_sheet) => Promise.resolve(sha(opponent_sheet)) };
   const out = join(dir, name);
   const ran = await playNativeGeneration({
     options: { engine, config, generation: 1, policy_id: POLICY, client, pool, sheet: setup.setup, on_sheet_counts: (game) => void counted.push(game) },
@@ -223,9 +233,24 @@ describe("a native generation of a pair that reads the opponent sheet, half open
     await expect(rescoreAttempt(input(spool))).rejects.toThrow("block a sampled decision was played with is missing");
   }, 600_000);
 
-  it("negative control: one decision whose digest covers another block fails the audit, and no native game is committed", async () => {
-    const { ran } = await play("tampered", true);
-    expect(ran.summary.attempts[0]).toMatchObject({ canary_failed: true });
-    expect(ran.summary.native.native_games).toBe(0);
+  // The sampled audit reads the games at multiples of 2; the tampered game is 3, which it never compares.
+  const sampled = { mode: "sampled", stride: 2 } as const;
+
+  it("holds every recomputed block to the played one in a game the sampled audit does not read", async () => {
+    const clean = await play("sampled", undefined, sampled);
+    expect(clean.ran.summary.attempts).toHaveLength(1);
+    expect(readFileSync(join(clean.out, "stream.jsonl"), "utf8")).toBe(readFileSync(join(first.out, "stream.jsonl"), "utf8"));
+    // The same game's tensor digest is not read there: this is what the block's own hash is for.
+    expect((await play("sampled-digest", "digest", sampled)).ran.summary.native.native_games).toBe(3);
   }, 1_200_000);
+
+  it.each([["one decision's digest covers another block, full audit", "digest", undefined], ["one block is not the played one, sampled audit", "sheet", sampled], ["one decision names no block, sampled audit", "no-hash", sampled]] as const)(
+    "negative control: %s: the attempt is void and no native game is committed",
+    async (_name, tamper, mode) => {
+      const { ran } = await play(`tampered-${tamper}`, tamper, mode);
+      expect(ran.summary.attempts[0]).toMatchObject({ canary_failed: true });
+      expect(ran.summary.native.native_games).toBe(0);
+    },
+    1_200_000,
+  );
 });
