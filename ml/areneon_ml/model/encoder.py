@@ -1203,7 +1203,14 @@ class Encoder:
         if sent is None:
             raise EncodingError("the query has no opponent_sheet, which this encoder needs")
         source = sent["source"]
-        if source["hash"] != wanted.feature_set_hash:
+        # The option names the belief's feature set; an open-regime block (the engine's sheet with
+        # the belief's share brought) names it through the derived hash, as the worker's check does.
+        derived = (
+            sheet_of.engine_sheet_hash(wanted.feature_set_hash)
+            if source["kind"] == "engine-sheet"
+            else wanted.feature_set_hash
+        )
+        if source["hash"] != derived:
             raise EncodingError("the query's opponent_sheet is of another feature set")
         previewed = [m for m in state.opponent.roster if not m.phantom]
         if len(sent["slots"]) != len(previewed):

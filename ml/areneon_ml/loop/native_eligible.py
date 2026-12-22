@@ -2,9 +2,10 @@
 
 The batched native loop refuses the runs whose consumers need TypeScript belief, sheet or search
 code that the native observation path does not port. A run with ``sheet_regimes`` is eligible: its
-open-sheet games are played natively on the open format's export (the ``opponent_sheet`` encoder
-option stays refused). The reasons are rule sentences, never a value
-of the config. The TypeScript twin is ``nativeWaveRefusals``; both read
+open-sheet games are played natively on the open format's export. So is a run with the
+``opponent_sheet`` encoder option: the native rows build the block per request, and a game starts
+natively only when the native routing ledger guarantees its blocks. The reasons are rule sentences,
+never a value of the config. The TypeScript twin is ``nativeWaveRefusals``; both read
 ``fixtures/native-loop/native-eligible.json``.
 """
 
@@ -31,8 +32,6 @@ def native_wave_refusals(
     """Why a run cannot play ``native-wave``, in a fixed order; an empty list means it can."""
     why: list[str] = []
     options = _member(_member(_member(config, "model"), "encoder"), "options")
-    if _member(options, "opponent_sheet") is not _ABSENT:
-        why.append(f"the opponent_sheet encoder option{_TAIL}")
     named = _member(_member(options, "candidate_features"), "feature_set")
     if named is not _ABSENT and named not in NATIVE_FEATURE_SETS:
         why.append("the candidate feature set is not served natively (ADR-032 section 7)")
