@@ -203,18 +203,15 @@ pub struct TrapSlot {
     pub item: Option<String>,
 }
 
-/// `trapEvidence`: what the trapping constraint reads of one opponent Pokemon.
+/// `trapEvidence`: what the trapping constraint reads of one opponent Pokemon. `roster` gives the vocabulary's entry of a species.
 #[must_use]
-pub fn trap_slot(
+pub fn trap_slot<'r>(
     index: usize,
     mon: &TrapMon,
-    roster: &BTreeMap<&str, &RosterEntry>,
+    roster: impl Fn(&str) -> Option<&'r RosterEntry>,
     undisguised: bool,
 ) -> TrapSlot {
-    let entry = mon
-        .species
-        .as_deref()
-        .and_then(|species| roster.get(species));
+    let entry = mon.species.as_deref().and_then(roster);
     TrapSlot {
         index,
         active: mon.active,
@@ -497,28 +494,25 @@ mod tests {
             moves: vec![],
             required_item: Some("stone".to_owned()),
         };
-        let roster: BTreeMap<&str, &RosterEntry> = BTreeMap::from([("mega", &entry)]);
+        let roster = |id: &str| (id == "mega").then_some(&entry);
         let mon = |species: Option<&str>, own_ability: bool| TrapMon {
             active: true,
             species: species.map(str::to_owned),
             own_ability,
         };
-        let listed = trap_slot(2, &mon(Some("mega"), true), &roster, true);
+        let listed = trap_slot(2, &mon(Some("mega"), true), roster, true);
         assert_eq!(listed.index, 2);
         assert!(listed.eligible);
         assert_eq!(listed.abilities, Some(vec!["x".to_owned()]));
         assert_eq!(listed.item.as_deref(), Some("stone"));
         // A disguise mixture, a changed ability: not eligible. An unlisted or hidden species: no list.
-        assert!(!trap_slot(0, &mon(Some("mega"), true), &roster, false).eligible);
-        assert!(!trap_slot(0, &mon(Some("mega"), false), &roster, true).eligible);
+        assert!(!trap_slot(0, &mon(Some("mega"), true), roster, false).eligible);
+        assert!(!trap_slot(0, &mon(Some("mega"), false), roster, true).eligible);
         assert_eq!(
-            trap_slot(0, &mon(Some("zzz"), true), &roster, true).abilities,
+            trap_slot(0, &mon(Some("zzz"), true), roster, true).abilities,
             None
         );
-        assert_eq!(
-            trap_slot(0, &mon(None, true), &roster, true).abilities,
-            None
-        );
+        assert_eq!(trap_slot(0, &mon(None, true), roster, true).abilities, None);
     }
 
     struct Counting {
