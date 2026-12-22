@@ -144,8 +144,8 @@ export class WatchLog {
     return this.#newest;
   }
 
-  /** Store what the watchdog knows by now, if it is news. */
-  async push(): Promise<void> {
+  /** Store what the watchdog knows by now, if it is news; with `final`, also when it is only a few seconds more. */
+  async push(final = false): Promise<void> {
     const accepted = await sound(() => acceptedStops(this.#run));
     const found = await sound(() => currentWatch(this.#run));
     if (found === null) return;
@@ -159,7 +159,7 @@ export class WatchLog {
       await this.#add({ ...now, stops_accepted: count + 1, stop: count + 1 === accepted.length ? now.stop : undefined });
     }
     const next = { ...now, stops_accepted: accepted.length };
-    if (this.#newest === null || isNews(next, this.#newest)) await this.#add(next);
+    if (this.#newest === null || isNews(next, this.#newest) || (final && next.used_seconds > this.#newest.used_seconds)) await this.#add(next);
     if (this.#newest?.stop !== undefined) this.#say();
   }
 

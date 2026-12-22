@@ -36,6 +36,17 @@ export interface PushState {
   readonly generations: readonly ConfirmedGeneration[];
 }
 
+/** Written while a push follows its run, so that the watchdog can tell whether anything is taking the results away. */
+export const pushHeartbeatFile = (runDir: string): string => join(`${runDir}.push`, "heartbeat.json");
+
+/** `failing`: the last round's failure by its code, null when it went through. */
+export function writePushHeartbeat(runDir: string, failing: string | null): void {
+  const path = pushHeartbeatFile(runDir);
+  mkdirSync(`${runDir}.push`, { recursive: true });
+  writeFileSync(`${path}.partial`, JSON.stringify({ format: "run-push-heartbeat/1", heartbeat_unix: Math.floor(Date.now() / 1000), pid: process.pid, failing }));
+  renameSync(`${path}.partial`, path);
+}
+
 export const pushStateFile = (runDir: string): string => join(`${runDir}.push`, "state.json");
 
 export function readPushState(run: ArchivedRun): PushState | null {
@@ -107,11 +118,12 @@ export async function storedIndex(store: ObjectStore, runKey: string, generation
 }
 
 /** Put one generation, or confirm the archive that is already there. Returns the index read back from the bucket. */
-export async function pushGeneration(store: ObjectStore, run: ArchivedRun, generation: number, known: Known, segmentBytes = SEGMENT_BYTES): Promise<RunArchiveIndex> {
+export async function pushGeneration(store: ObjectStore, run: ArchivedRun, generation: number, known: Known, segmentBytes = SEGMENT_BYTES, beat: () => void = () => undefined): Promise<RunArchiveIndex> {
   let there = await storedIndex(store, run.runKey, generation);
   const sink = async (bytes: Uint8Array): Promise<void> => {
     const hash = sha256Of(bytes);
     await putPart(store, partKey(run.runKey, hash), bytes, hash);
+    beat();
     await keepRecords(run.dir); // an upload can outlast a generation: do not miss the next one's records
   };
   const index = await packGeneration(run, generation, known, there === null ? sink : undefined, segmentBytes);
@@ -134,6 +146,10 @@ export interface PushOptions {
   readonly recheck?: boolean;
   /** The number of the newest watch record in the bucket. */
   readonly watch?: number | null;
+  /** The run has ended: its newest generation does not wait for metrics that will not come. */
+  readonly final?: boolean;
+  /** Called after every part: an upload can be long. */
+  readonly beat?: () => void;
 }
 
 /**
@@ -148,9 +164,9 @@ export async function pushCommitted(store: ObjectStore, run: ArchivedRun, option
     const newest = newestGeneration(run.dir);
     const next = state === null ? 0 : state.confirmed_generation + 1;
     if (newest === null || next > newest) break;
-    if (next === newest && !existsSync(join(run.dir, "metrics", `${generationName(next)}.json`))) break;
+    if (next === newest && options.final !== true && !existsSync(join(run.dir, "metrics", `${generationName(next)}.json`))) break;
     const before = state?.generations ?? [];
-    const index = await pushGeneration(store, run, next, { previous: before.at(-1)?.index_hash ?? null, watch: options.watch ?? null }, options.segmentBytes);
+    const index = await pushGeneration(store, run, next, { previous: before.at(-1)?.index_hash ?? null, watch: options.watch ?? null }, options.segmentBytes, options.beat);
     state = { format: "run-push/1", run_key: run.runKey, confirmed_generation: next, generations: [...before, await confirmedBy(index)] };
     writePushState(run.dir, state);
     dropRecords(run.dir, next);

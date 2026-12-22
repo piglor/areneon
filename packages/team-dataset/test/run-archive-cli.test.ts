@@ -1,11 +1,12 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deleteIsDenied, type InMemoryObjectStore, ObjectStoreError, R2ObjectStore } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN, FakeR2, SECRETS } from "../../object-store/test/support.ts";
 import { deleteProbeKey, indexKey, watchKey } from "../src/run-archive.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
-import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, watchState } from "./run-archive-support.ts";
+import { pushHeartbeatFile } from "../src/run-archive-push.ts";
+import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, watchState } from "./run-archive-support.ts";
 
 let root: string;
 let store: InMemoryObjectStore;
@@ -24,6 +25,7 @@ const cli = (argv: string[], change: Partial<RunArchiveDeps> = {}): Promise<numb
     deleteIsDenied: () => Promise.resolve(true),
     provenance: () => undefined,
     sheetConfig: () => "",
+    alive: () => false,
     sleep: () => Promise.reject(new Error("no wait expected")),
     out: (line) => said.push(line),
     err: (line) => said.push(line),
@@ -75,6 +77,87 @@ describe("the results archive command", () => {
     expect(said[0]).toContain("run_busy");
   });
 
+  it("leaves a heartbeat while it follows, with what is failing", async () => {
+    const dir = makeRun(root, 1);
+    const beats: (string | null)[] = [];
+    const beat = (): void => void beats.push((JSON.parse(readFileSync(pushHeartbeatFile(dir), "utf8")) as { failing: string | null }).failing);
+    let rounds = 0;
+    const flaky = Object.assign(Object.create(store) as InMemoryObjectStore, {
+      list: (prefix: string) => store.list(prefix),
+      get: (key: string) => store.get(key),
+      putIfAbsent: (key: string, body: Uint8Array) => (beat(), rounds === 0 ? Promise.reject(new ObjectStoreError("denied")) : store.putIfAbsent(key, body)),
+    });
+    const sleep = (): Promise<void> => (beat(), (rounds += 1), Promise.resolve());
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "0"), { openStore: () => flaky, sleep })).toBe(0);
+    expect(beats.slice(0, 3)).toEqual([null, "denied", "denied"]);
+    const last = JSON.parse(readFileSync(pushHeartbeatFile(dir), "utf8")) as { heartbeat_unix: number; pid: number };
+    expect(Math.abs(last.heartbeat_unix - Date.now() / 1000)).toBeLessThan(60);
+    expect(last.pid).toBe(process.pid);
+  });
+
+  describe("release", () => {
+    const stopped = (generations: number): string => {
+      const dir = makeRun(root, generations);
+      put(`${dir}.watch`, "watch.json", watchState({ pid: 11, started: { pid: 12 }, judged_generation: 1 }));
+      put(`${dir}.watch`, "stop.json", stopRecord());
+      return dir;
+    };
+
+    it("stores what is left, the last seconds and a generation without metrics too, and lets the machine go", async () => {
+      const dir = stopped(2);
+      expect(await cli(args("push", dir))).toBe(0);
+      commit(dir, 2, { metrics: false });
+      put(`${dir}.watch`, "watch.json", watchState({ pid: 11, judged_generation: 1, used_seconds: 70 }));
+      expect(await cli(args("release", dir))).toBe(0);
+      expect(said.at(-1)).toBe(`{"run_key":"${RUN_KEY}","release":true,"losses":[]}`);
+      const newest = JSON.parse(Buffer.from((await store.get(watchKey(RUN_KEY, 1))) as Uint8Array).toString()) as { used_seconds: number; stop: object };
+      expect([newest.used_seconds, newest.stop !== undefined]).toEqual([70, true]);
+      expect(await store.head(indexKey(RUN_KEY, 2))).not.toBeNull();
+    });
+
+    it("refuses while the watchdog or the run is going", async () => {
+      const dir = stopped(1);
+      for (const pid of [11, 12]) expect(await cli(args("release", dir), { alive: (found) => found === pid })).toBe(1);
+      expect(said.every((line) => line.includes("run_going"))).toBe(true);
+      expect(store.writes).toEqual([]);
+      put(`${dir}.watch`, "watch.json", "{");
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said.at(-1)).toContain("watch_invalid");
+    });
+
+    it("names what would be lost, and gives the machine up only when told to go on", async () => {
+      const dir = stopped(1);
+      expect(await cli(args("push", dir))).toBe(0);
+      commit(dir, 1);
+      commit(dir, 2);
+      put(`${dir}.watch`, "watch.json", watchState({ judged_generation: 2 }));
+      const down = Object.assign(Object.create(store) as InMemoryObjectStore, { list: (prefix: string) => store.list(prefix), get: (key: string) => store.get(key), putIfAbsent: () => Promise.reject(new ObjectStoreError("denied")) });
+      said = [];
+      expect(await cli(args("release", dir), { openStore: () => down })).toBe(1);
+      expect(said).toEqual([
+        expect.stringContaining("lost with this machine: that the run was stopped, and the hours used (object store refused: the store refused the credentials"),
+        expect.stringContaining("lost with this machine: generations 1 to 2 (object store refused"),
+        expect.stringContaining("release_refused: keep the machine"),
+      ]);
+      expect(await cli(args("release", dir, "--anyway"), { openStore: () => down })).toBe(0);
+      expect((JSON.parse(said.at(-1) as string) as { losses: string[] }).losses).toHaveLength(2);
+    });
+
+    it("says so when no watchdog has left a state, or only the last hours and generation are missing", async () => {
+      const dir = makeRun(root, 1);
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said.some((line) => line.includes("the watchdog has left no state"))).toBe(true);
+      put(`${dir}.watch`, "watch.json", watchState());
+      commit(dir, 1);
+      writeFileSync(join(dir, "generations/g000001/episodes/a.json"), "changed");
+      const down = Object.assign(Object.create(store) as InMemoryObjectStore, { list: (prefix: string) => store.list(prefix), get: (key: string) => store.get(key), putIfAbsent: () => Promise.reject(new Error("secret detail")) });
+      said = [];
+      expect(await cli(args("release", dir), { openStore: () => down })).toBe(1);
+      expect(said[0]).toBe("run-archive: lost with this machine: the hours used since the last stored record (it could not be stored)");
+      expect(said[1]).toContain("lost with this machine: generation 1 (");
+    });
+  });
+
   it("ends following on a refusal", async () => {
     const dir = makeRun(root, 1);
     writeFileSync(join(dir, "generations/g000000/episodes/a.json"), "changed");
@@ -98,6 +181,8 @@ describe("the results archive command", () => {
 
   it.each([
     [["delete"]],
+    [["push", "--run-dir", "x", "--bucket", BUCKET, "--anyway"]],
+    [["release", "--run-dir", "x", "--bucket", BUCKET, "--follow", "--until-generation", "1"]],
     [["pull", "--bucket", BUCKET]],
     [["pull", "--bucket", BUCKET, "--run-key", "x", "--out", "y", "--force"]],
     [["push", "--bucket", BUCKET]],

@@ -33,7 +33,8 @@ node packages/team-dataset/scripts/run-archive.ts push --run-dir .tmp/runs/my-ru
 ```
 
 It ends when that generation is in the bucket, or when the watchdog has stopped the run and everything committed is
-there. A failed upload is reported and tried again; it never touches the run. Without `--follow` it pushes what is
+there. While it follows a run it writes `<run-dir>.push/heartbeat.json` with the time and what is failing, if anything.
+A failed upload is reported and tried again; it never touches the run. Without `--follow` it pushes what is
 committed now and ends. It can be stopped and started at any time.
 
 `<run-dir>.push/state.json` says how far the bucket goes (`confirmed_generation`): that generation and every one before
@@ -66,6 +67,27 @@ a run with imitation (`ppo.imitation`), whose teacher set is imported into `teac
 
 A generation of 2,304 games takes about 270 MB in the bucket and
 2.4 GB on disk; nearly all of the 270 MB is weights.
+
+## Giving up the machine
+
+When the run has ended, in this order:
+
+1. Ask whether the machine may go:
+
+   ```bash
+   node packages/team-dataset/scripts/run-archive.ts release --run-dir .tmp/runs/my-run --bucket <results bucket>
+   ```
+
+   It pushes what is left and then reads it back: the stop, every committed generation and the newest record of the
+   hours used. If anything is missing it says what would be lost and ends with exit code 1. Then keep the machine, look
+   at why the push fails (an expired credential, for example), and ask again. `--anyway` gives the machine up with the
+   losses it lists. The generation that was still being played is always lost.
+2. At home, pull the run and look at it.
+3. Destroy the machine and its disks at the provider, and look that no snapshot is left. **Nothing technical stops you
+   from doing this earlier**: the provider knows nothing of step 1.
+4. Revoke the machine's credential.
+
+A machine whose run has stopped goes on costing money until step 3.
 
 ## Getting a run back
 
