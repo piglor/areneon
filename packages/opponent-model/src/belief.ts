@@ -19,7 +19,7 @@ import { type Dist, type Floor, OTHER_SPREAD, abilityDist, itemDist, only, parse
 import { moveModel } from "./moves.ts";
 import { type MakeRatio, type SlotJoint, type SlotPlan, fieldMarginal, slotPlan, solveJoint, unreduced } from "./slot-plan.ts";
 import { type TrapSlot, trapExclusions } from "./trapping.ts";
-import { type Ratio, ONE, ZERO, add, div, greater, isZero, lcm, mul, ratio } from "./ratio.ts";
+import { type Ratio, ONE, ZERO, add, div, greater, isZero, lcm, mul, oncePer, ratio } from "./ratio.ts";
 import { BELIEF_FORMAT, type SlotSheet, type BeliefInput, type BeliefVocabulary, type DisguiseAssignment, type FormeBelief, type Marginal, type OpponentBelief, type SlotBelief, type SlotMarginal } from "./types.ts";
 
 type PriorSpecies = UsagePrior["species"][number];
@@ -216,9 +216,10 @@ function slotWork(species: PriorSpecies, shown: SlotEvidence, ctx: Context, slot
     const full: Dist<string | null> = stone !== null ? only<string | null>(stone) : itemDist(f.items.entries, f.items.no_item, f.items.residual, ctx.vocabulary.items, stones, floorOf(ctx, f.items.denominator));
     if (full.total === 0n) throw new BeliefError("empty_distribution", "a prior item list has no mass", slot);
     const items = new Map<string | null, Ratio>();
+    const shareOf = oncePer((weight) => ratio(weight, full.total));
     for (const o of full.options) {
       if (sheet !== null ? o.id !== sheet.item : itemUsable && o.id !== ev.item) continue;
-      items.set(o.id, ratio(o.weight, full.total));
+      items.set(o.id, shareOf(o.weight));
     }
     if (items.size === 0) continue;
 

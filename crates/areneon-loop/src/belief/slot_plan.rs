@@ -180,14 +180,10 @@ impl SlotPlan {
         let mut raw: Vec<(usize, &Option<String>)> = Vec::new();
         let mut weights: Vec<Ratio> = Vec::new();
         for (k, w) in work.iter().enumerate() {
-            // The items of a list with a residual have one share between them: their product is reduced once.
-            let mut last: Option<(&Ratio, Ratio)> = None;
+            // The items of a list mostly share a few shares: each product is reduced once.
+            let mut made: HashMap<&Ratio, Ratio> = HashMap::new();
             for (item, p) in &w.items {
-                let weight = match &last {
-                    Some((share, weight)) if *share == p => weight.clone(),
-                    _ => w.weight.mul(p),
-                };
-                last = Some((p, weight.clone()));
+                let weight = made.entry(p).or_insert_with(|| w.weight.mul(p)).clone();
                 if !weight.is_zero() {
                     raw.push((k, item));
                     weights.push(weight);

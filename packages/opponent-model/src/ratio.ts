@@ -115,6 +115,19 @@ export const sum = (values: readonly Ratio[]): Ratio => values.reduce(add, ZERO)
 
 /** Scale a list of ratios by the least common multiple of their denominators: integers in the same proportion. */
 export function integerise(values: readonly Ratio[]): { scale: bigint; weights: bigint[] } {
-  const scale = values.reduce((l, v) => lcm(l, v.den), 1n);
-  return { scale, weights: values.map((v) => v.num * (scale / v.den)) };
+  // Most values of a list share a few denominators.
+  const scale = [...new Set(values.map((v) => v.den))].reduce(lcm, 1n);
+  const times = oncePer((den) => scale / den);
+  return { scale, weights: values.map((v) => v.num * times(v.den)) };
+}
+
+/** A function of one or two integers that computes each argument once: the options of a list mostly share a few weights. */
+export function oncePer<V>(make: (a: bigint, b: bigint) => V): (a: bigint, b?: bigint) => V {
+  const made = new Map<string, V>();
+  return (a, b = 1n) => {
+    const key = `${a}/${b}`;
+    let value = made.get(key);
+    if (value === undefined) made.set(key, (value = make(a, b)));
+    return value;
+  };
 }
