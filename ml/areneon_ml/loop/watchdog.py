@@ -10,28 +10,49 @@ first of these:
 * ``non_finite_loss``, ``clip_fraction``, ``approx_kl``: the rules of
   :func:`areneon_ml.loop.health.stop_cause` (the last two for three generations in a row);
 * ``forfeits``: too many forfeits in one generation;
-* ``calibration``: the declared generation took too long against the prediction;
+* ``calibration``: the declared generation took too long against the prediction, or
+  ``calibration_unchecked``: that one and the next have no metrics to tell by;
 * ``collapse``: a fresh run's network has collapsed (:mod:`..inspector.checkpoint_health`; a
   warm-started run is only noted), or ``collapse_unchecked``: the check could not be made;
 * ``plateau``: the newest pair no longer beats its own pair of some generations before by enough,
-  several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU).
+  several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU);
+* ``unreadable_generation``: a file of a committed generation is missing or not what it should be.
 
 With ``--prune-keep N`` it also frees the disk of old generations' bulk files, never before the
 results bucket holds them (:mod:`areneon_ml.loop.prune`).
 
-A stop is SIGTERM to the child: the driver cleans up, and the generation in flight is dropped as
-after any kill, so what is left is whole committed generations. But for pruning the run directory
-is only read.
-What the watchdog writes is beside it, in ``<run-dir>.watch/``: ``watch.json`` (time used, the
-last generation judged) and, after a stop, ``stop.json`` (counts and the cause only). A run with a
-stop record is not started again until its owner has moved the record away.
+A stop is SIGTERM to the child's process group: the driver cleans up, and the generation in flight
+is dropped as after any kill, so what is left is whole committed generations. Whatever of the group
+is still there after that is killed.
 
-Exit codes: the run's own; 3 when the watchdog stopped it; 2 when it may not start.
+The run ends with its watchdog. The watchdog ignores SIGHUP and writes to files as well, so a
+dropped terminal ends neither; and the child runs through :mod:`areneon_ml.loop.tether`, which ends
+it when the watchdog is gone, however it went. A new start goes on from the last committed
+generation. It first waits for a run that is still ending, and ends one that lost its watchdog and
+its tether both; a run no watchdog started is never touched, the start is refused.
+
+A stop is on disk before anything is ended and before its generation counts as judged, so it is not
+forgotten when the watchdog dies in the middle of it.
+
+But for pruning the run directory is only read. What the watchdog writes is beside it, in
+``<run-dir>.watch/``:
+
+* ``watch.json``, every few seconds: the time (``heartbeat_unix``), the watchdog's process and the
+  run's process group, the time used, the last generation judged and whether the calibration was
+  checked;
+* ``watchdog.log`` and ``run.log``: what the watchdog says, and all output of the run;
+* ``stop.json``, after a stop: counts and the cause only. A run with a stop record is not started
+  again until its owner has moved the record away.
+
+Exit codes: the run's own; ``EXIT_STOPPED`` when the watchdog stopped it; ``EXIT_REFUSED`` when it
+may not start; 2 for a wrong command line.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
 import json
 import os
 import shutil
@@ -39,7 +60,7 @@ import signal
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -48,20 +69,29 @@ import torch
 
 from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_run
-from areneon_ml.loop import layout
+from areneon_ml.loop import layout, tether
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Child, Plateau, end_group
 from areneon_ml.loop.prune import PruneError, Pruner, confirmed_manifests
 from areneon_ml.loop.run_limits import PreflightError, RunLimits, Start, preflight, read_limits
 
-EXIT_REFUSED = 2
-EXIT_STOPPED = 3
+#: Apart from the run command's own codes, so that a supervisor can tell when not to start again.
+EXIT_STOPPED = 20
+EXIT_REFUSED = 21
 POLL_SECONDS = 15.0
 #: The driver's own cleanup is bounded; past this the whole process group is killed.
 GRACE_SECONDS = 120.0
+LOCK_POLL_SECONDS = 1.0
 WATCH = "watch.json"
 STOP = "stop.json"
+LOG = "watchdog.log"
+LOCK = ".lock"
+RUN_LOG = "run.log"
+#: Generations in a row without metrics before the calibration counts as impossible.
+MISSED_METRICS = 2
+#: What reading a file that is missing, cut or of another shape raises.
+UNREADABLE = (OSError, ValueError, KeyError, TypeError, AttributeError)
 
 
 def watch_dir(run_dir: Path) -> Path:
@@ -91,6 +121,9 @@ class Judge:
     check: Callable[[Path, int], Report] = check_run
     #: The last generation judged.
     done: int = 0
+    #: Whether the calibration generation's time was checked, and the metrics missed until then.
+    calibrated: bool = False
+    missed: int = 0
     notes: list[str] = field(default_factory=list)
 
     def newest(self) -> int:
@@ -110,7 +143,11 @@ class Judge:
             generation = self.done + 1
             if generation == newest and not metrics_path(self.run_dir, generation).exists():
                 return None
-            cause = self._cause(generation)
+            try:
+                cause = self._cause(generation)
+            except UNREADABLE as exc:
+                self.notes.append(f"generation {generation}: {type(exc).__name__} in its files")
+                cause = "unreadable_generation"
             self.done = generation
             if cause is not None:
                 return Stop(cause, generation)
@@ -124,6 +161,8 @@ class Judge:
             _finite_json(layout.generation_dir(self.run_dir, g) / "train-report.json")
             for g in range(generation, first - 1, -1)
         ]
+        if not all(isinstance(report["battle"], dict) for report in reports):
+            raise ValueError("a train report has no Battle part")
         found = Limits(limits.clip_ppm, limits.kl_ppm, limits.forfeit_ppm)
         cause = stop_cause(reports[0], reports[1:], [], "", found, judge_rows=False)
         if cause is not None:
@@ -131,23 +170,30 @@ class Judge:
         summary = _finite_json(folder / "generation.json")
         if summary["forfeits"] * MICRO > limits.forfeit_ppm * len(summary["games"]):
             return "forfeits"
-        if generation == limits.calibration_generation and self._slow(generation):
-            return "calibration"
+        if not self.calibrated and generation >= limits.calibration_generation:
+            slow = self._calibrate(generation)
+            if slow is not None:
+                return slow
         return self._collapse(generation) if generation in limits.collapse_generations else None
 
-    def _slow(self, generation: int) -> bool:
+    def _calibrate(self, generation: int) -> str | None:
+        """The time of the calibration generation, or of the next one when its metrics are lost."""
         path = metrics_path(self.run_dir, generation)
         if not path.exists():
+            self.missed += 1
             self.notes.append(f"generation {generation}: no metrics, so its time was not checked")
-            return False
+            return "calibration_unchecked" if self.missed >= MISSED_METRICS else None
+        self.calibrated = True
         took = sum(_finite_json(path)["phase_ms"].values())
-        return bool(took > self.limits.calibration_seconds * self.limits.calibration_permille)
+        slow = took > self.limits.calibration_seconds * self.limits.calibration_permille
+        return "calibration" if slow else None
 
     def _collapse(self, generation: int) -> str | None:
         try:
             report = self.check(self.run_dir, generation)
-        except HealthError as exc:
-            self.notes.append(f"generation {generation}: {exc}")
+        except (HealthError, RuntimeError, *UNREADABLE) as exc:
+            why = str(exc) if isinstance(exc, HealthError) else type(exc).__name__
+            self.notes.append(f"generation {generation}: {why}")
             return "collapse_unchecked"
         self.notes.extend(report.text().splitlines())
         return "collapse" if report.exit_code else None
@@ -156,7 +202,8 @@ class Judge:
 def unpushed_generations(run_dir: Path, newest: int) -> int:
     """How many of the generations 0 to ``newest`` the results push has not confirmed.
 
-    The push keeps ``<run-dir>.push/state.json``; without it nothing is confirmed.
+    The push keeps ``<run-dir>.push/state.json``; without it, or with one that cannot be read,
+    nothing is confirmed.
     """
     try:
         return newest + 1 - len(confirmed_manifests(run_dir))
@@ -193,6 +240,11 @@ class Watch:
 
     def _save(self) -> None:
         state = {
+            "calibrated": self.judge.calibrated,
+            "heartbeat_unix": int(time.time()),
+            "metrics_missed": self.judge.missed,
+            "pid": os.getpid(),
+            "run_group": self.child.pid,
             "judged_generation": self.judge.done,
             "limits_hash": self.judge.limits.hash,
             "plateau": self.plateau.results,
@@ -236,12 +288,16 @@ class Watch:
     def run(self) -> int:
         """Watch until the child ends or a limit is reached; returns the exit code."""
         try:
+            self._save()  # whose process group this is, before anything else can happen
             while True:
                 code = self.child.poll()
                 stop = self._find()  # once more after the child ended: its last generation
+                if stop is not None:
+                    self._record(stop)  # before the state that calls the generation judged
                 self._save()
                 if stop is not None:
-                    self._end(stop)
+                    self._reap()
+                    self.say(f"watchdog: the run ended after {stop.cause}")
                     return EXIT_STOPPED
                 if code is not None:
                     return code
@@ -249,8 +305,7 @@ class Watch:
         finally:
             self._reap()
 
-    def _end(self, stop: Stop) -> None:
-        self._reap()
+    def _record(self, stop: Stop) -> None:
         record = {
             "cause": stop.cause,
             "committed_generations": self.judge.newest(),
@@ -262,7 +317,7 @@ class Watch:
         layout.write_atomic(
             watch_dir(self.judge.run_dir) / STOP, json.dumps(record, sort_keys=True).encode()
         )
-        self.say(f"watchdog: stopped the run at generation {stop.generation}: {stop.cause}")
+        self.say(f"watchdog: stopping the run at generation {stop.generation}: {stop.cause}")
 
     def _reap(self) -> None:
         """End the child and an evaluation, each with everything it started."""
@@ -283,7 +338,17 @@ class Saved:
 
     used: float = 0.0
     judged: int = 0
+    calibrated: bool = False
+    missed: int = 0
     plateau: tuple[tuple[int, int], ...] = ()
+
+
+def _last_group(run_dir: Path) -> int | None:
+    """The process group of the last start's run, if the state can say so."""
+    try:
+        return int(_finite_json(watch_dir(run_dir) / WATCH)["run_group"])
+    except UNREADABLE:
+        return None
 
 
 def _saved(run_dir: Path, limits: RunLimits) -> Saved:
@@ -291,18 +356,158 @@ def _saved(run_dir: Path, limits: RunLimits) -> Saved:
     path = watch_dir(run_dir) / WATCH
     if not path.exists():
         return Saved()
-    state = _finite_json(path)
-    if state["limits_hash"] != limits.hash:
-        raise PreflightError(["limits_changed"])
-    return Saved(
-        float(state["used_seconds"]),
-        int(state["judged_generation"]),
-        tuple((int(g), int(score)) for g, score in state["plateau"]),
-    )
+    try:
+        state = _finite_json(path)
+        if state["limits_hash"] != limits.hash:
+            raise PreflightError(["limits_changed"])
+        return Saved(
+            float(state["used_seconds"]),
+            int(state["judged_generation"]),
+            bool(state["calibrated"]),
+            int(state["metrics_missed"]),
+            tuple((int(g), int(score)) for g, score in state["plateau"]),
+        )
+    except PreflightError:
+        raise
+    except UNREADABLE as exc:
+        raise PreflightError(["watch_state_invalid"]) from exc
+
+
+def _held(lock: Path) -> bool:
+    """Whether another process holds the lock file."""
+    if not lock.exists():
+        return False
+    with lock.open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+    return False
+
+
+def _members(group: int, run_dir: Path) -> list[int]:
+    """The live processes of a group whose command line names the run directory."""
+    found = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            state, _, process_group = (entry / "stat").read_text().rpartition(")")[2].split()[:3]
+            words = (entry / "cmdline").read_bytes().split(b"\0")
+        except (OSError, ValueError):
+            continue  # it ended meanwhile
+        if int(process_group) == group and state != "Z" and os.fsencode(run_dir) in words:
+            found.append(int(entry.name))
+    return found
+
+
+def _wait(holds: Callable[[], object], seconds: float) -> bool:
+    """Whether ``holds`` stops holding within ``seconds``."""
+    until = time.monotonic() + seconds
+    while holds():
+        if time.monotonic() >= until:
+            return False
+        time.sleep(LOCK_POLL_SECONDS)
+    return True
+
+
+def _end_the_last(run_dir: Path, group: int | None) -> bool:
+    """Make sure that no earlier start of the run still goes on; whether one had to be ended.
+
+    A run whose tether lives is ending by itself: wait for it. One that lost its watchdog and its
+    tether is ended here. A run that is no watchdog's is left alone, and the start refused.
+    """
+
+    def left() -> list[int]:
+        return [] if group is None else _members(group, run_dir)
+
+    ended = False
+    tethered = group in left()
+    if (
+        group is not None
+        and left()
+        and not (tethered and _wait(left, GRACE_SECONDS + POLL_SECONDS))
+    ):
+        ended = True
+        for number in (signal.SIGTERM, signal.SIGKILL):
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, number)
+            if _wait(left, GRACE_SECONDS):
+                break
+    if left() or _held(run_dir / ".lock"):
+        raise PreflightError(["run_in_progress"])
+    return ended
+
+
+@contextlib.contextmanager
+def _only_watchdog(run_dir: Path) -> Iterator[None]:
+    """Hold the watch directory: a second watchdog of the run is refused, not one that died."""
+    with (watch_dir(run_dir) / LOCK).open("a") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise PreflightError(["watchdog_running"]) from None
+        yield
+
+
+def _speaker(log: Path) -> Callable[[str], None]:
+    """Say a line in the log and on the terminal, if there still is one."""
+
+    def say(line: str) -> None:
+        with log.open("a", encoding="utf-8") as handle:
+            handle.write(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} {line}\n")
+        try:
+            print(line, flush=True)
+        except OSError:
+            _drop_terminal()
+
+    return say
+
+
+def _drop_terminal() -> None:
+    """Print to nowhere from now on: the terminal is gone, and the exit flushes stdout once more."""
+    nowhere = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(nowhere, sys.stdout.fileno())
+    os.close(nowhere)
 
 
 def _raise_exit(number: int, _frame: object) -> None:
     raise SystemExit(128 + number)
+
+
+def _watched(  # noqa: PLR0913, PLR0917
+    run_dir: Path,
+    judge: Judge,
+    plateau: Plateau,
+    pruner: Pruner | None,
+    saved: Saved,
+    started: Sequence[str],
+    env: Mapping[str, str],
+    say: Callable[[str], None],
+) -> int:
+    """Start the run and watch it to its end."""
+    torch.set_num_threads(1)  # the collapse check runs beside the play
+    judge.done, judge.calibrated, judge.missed = saved.judged, saved.calibrated, saved.missed
+    lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
+    before = {
+        signal.SIGHUP: signal.signal(signal.SIGHUP, signal.SIG_IGN),
+        signal.SIGTERM: signal.signal(signal.SIGTERM, _raise_exit),
+    }
+    try:
+        with (watch_dir(run_dir) / RUN_LOG).open("ab") as output:
+            child = subprocess.Popen(
+                [*lead, *started],
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=output,
+                env=dict(env),
+                start_new_session=True,
+            )
+        say(f"watchdog: the run's output goes to {watch_dir(run_dir) / RUN_LOG}")
+        return Watch(judge, child, plateau, saved.used, pruner=pruner, say=say).run()
+    finally:
+        for number, handler in before.items():
+            signal.signal(number, handler)
 
 
 def main(
@@ -334,7 +539,8 @@ def main(
         parser.error("--prune-keep is at least 1: a resume needs the newest generation whole")
     run_dir = args.run_dir.resolve()
     env = os.environ if environ is None else environ
-    try:
+
+    def checked() -> tuple[RunLimits, Saved]:
         limits = read_limits(args.limits)
         saved = _saved(run_dir, limits)
         preflight(
@@ -350,31 +556,33 @@ def main(
                 stopped=(watch_dir(run_dir) / STOP).exists(),
             )
         )
+        return limits, saved
+
+    try:
+        if args.check_only:
+            if _held(watch_dir(run_dir) / LOCK):
+                raise PreflightError(["watchdog_running"])
+            print(f"watchdog: the run may start under limits {checked()[0].hash}")
+            return 0
+        watch_dir(run_dir).mkdir(parents=True, exist_ok=True)
+        with _only_watchdog(run_dir):
+            say = _speaker(watch_dir(run_dir) / LOG)
+            # First, and also when this start is refused: no run goes on unwatched.
+            if _end_the_last(run_dir, _last_group(run_dir)):
+                say("watchdog: ended a run that no watchdog was watching")
+            limits, saved = checked()
+            named = ["--run-dir", str(run_dir), "--config", str(args.config)]
+            started = [*command, "run", *named, "--generations", str(args.generations), *rest]
+            judge = Judge(run_dir, limits)
+            plateau = Plateau(
+                run_dir, limits, watch_dir(run_dir), [*command], rest, env, [*saved.plateau]
+            )
+            pruner = None if args.prune_keep is None else Pruner(run_dir, args.prune_keep)
+            return _watched(run_dir, judge, plateau, pruner, saved, started, env, say)
     except PreflightError as exc:
         for line in str(exc).splitlines():
             print(f"watchdog: refused: {line}", file=sys.stderr)
         return EXIT_REFUSED
-    if args.check_only:
-        print(f"watchdog: the run may start under limits {limits.hash}")
-        return 0
-    torch.set_num_threads(1)  # the collapse check runs beside the play
-    watch_dir(run_dir).mkdir(parents=True, exist_ok=True)
-    named = ["--run-dir", str(run_dir), "--config", str(args.config)]
-    child = subprocess.Popen(
-        [*command, "run", *named, "--generations", str(args.generations), *rest],
-        env=dict(env),
-        start_new_session=True,
-    )
-    previous = signal.signal(signal.SIGTERM, _raise_exit)
-    try:
-        plateau = Plateau(
-            run_dir, limits, watch_dir(run_dir), [*command], rest, env, results=[*saved.plateau]
-        )
-        judge = Judge(run_dir, limits, done=saved.judged)
-        pruner = None if args.prune_keep is None else Pruner(run_dir, args.prune_keep)
-        return Watch(judge, child, plateau, saved.used, pruner=pruner).run()
-    finally:
-        signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == "__main__":

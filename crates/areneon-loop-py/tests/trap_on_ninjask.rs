@@ -126,6 +126,10 @@ impl TrapProbe for Kept<'_> {
         self.answers.borrow_mut().insert(key, found.clone());
         found
     }
+
+    fn unmodelled(&self, input: &TrapInput) -> bool {
+        self.probe.unmodelled(input)
+    }
 }
 
 fn on_a_worker(body: impl FnOnce() + Send + 'static) {
@@ -294,32 +298,102 @@ fn an_own_ability_changed_by_the_scenarios_start_is_declined_as_the_check_declin
     });
 }
 
-/// The probe with the own active 0 of every input marked fainted, as the request would show it.
-struct Fainted<'a>(&'a NinjaskTrap<'a>);
+/// A fainted own active is settled by the engine's own faint step and its living partner judged: held where a flag can show (a
+/// living Pokemon on the bench) and where none can (the bench is down too), so the answer is the engine's and not a constant.
+#[test]
+fn a_fainted_own_active_is_settled_and_its_partner_is_judged() {
+    use areneon_loop::belief::trapping::OwnMon;
 
-impl Fainted<'_> {
-    fn marked(input: &TrapInput) -> TrapInput {
-        let mut marked = input.clone();
-        marked.own[0].fainted = true;
-        marked
+    let Some(inputs) = common::inputs() else {
+        return;
+    };
+    on_a_worker(move || {
+        let format = read("config/regulation/active.json")["format_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let vocabulary = BeliefVocabulary::read(
+            &read(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
+        .unwrap();
+        let dex =
+            Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
+        let probe = NinjaskTrap::new(dex, &vocabulary);
+        let own = |name: &str, ability: &str, fainted: bool| OwnMon {
+            set: serde_json::json!({
+                "name": name, "species": name, "nature": "Serious", "level": 50,
+                "moves": ["Protect"],
+                "evs": {"hp": 0, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0},
+            }),
+            gender: Some("F".to_owned()),
+            item: String::new(),
+            ability: ability.to_owned(),
+            species: name.to_lowercase(),
+            fainted,
+        };
+        let input = |seat: usize, bench_down: bool| TrapInput {
+            seat,
+            own: vec![
+                own("Clefable", "magicguard", true),
+                own("Snorlax", "thickfat", false),
+                own("Umbreon", "synchronize", bench_down),
+            ],
+            indices: vec![1],
+            observed: vec![TrapLevel::No],
+        };
+        let trapper = TrapCandidate {
+            species: "gengarmega".to_owned(),
+            ability: "shadowtag".to_owned(),
+            item: Some("gengarite".to_owned()),
+        };
+        for seat in [0, 1] {
+            let (living, down) = (input(seat, false), input(seat, true));
+            assert!(!probe.unmodelled(&living) && !probe.unmodelled(&down));
+            assert_eq!(
+                probe.shows(&living, &trapper),
+                Some(vec![TrapLevel::Maybe]),
+                "seat {seat}"
+            );
+            assert_eq!(
+                probe.shows(&down, &trapper),
+                Some(vec![TrapLevel::No]),
+                "seat {seat}"
+            );
+            // The last own Pokemon down ends the game: there is no request to read.
+            let mut over = down.clone();
+            over.own[1].fainted = true;
+            assert_eq!(probe.shows(&over, &trapper), None, "seat {seat}");
+        }
+    });
+}
+
+/// The probe over an own side whose first Pokemon has a set that lacks what the scenario needs.
+struct Bare<'a>(&'a NinjaskTrap<'a>);
+
+impl Bare<'_> {
+    fn stripped(input: &TrapInput) -> TrapInput {
+        let mut bare = input.clone();
+        bare.own[0].set = serde_json::json!({"species": "x"});
+        bare
     }
 }
 
-impl TrapProbe for Fainted<'_> {
+impl TrapProbe for Bare<'_> {
     fn unmodelled(&self, input: &TrapInput) -> bool {
-        self.0.unmodelled(&Self::marked(input))
+        self.0.unmodelled(&Self::stripped(input))
     }
 
     fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>> {
-        self.0.shows(&Self::marked(input), candidate)
+        self.0.shows(&Self::stripped(input), candidate)
     }
 }
 
-/// Where the TypeScript check answers and the probe cannot, the block is not served: a fainted own active (the check faints it and
-/// judges the living partner) and an own Pokemon the probe cannot build both make the probe unmodelled, and a block under it is
-/// `Unserved` (never a block that shows less).
+/// Where the TypeScript check answers and the probe cannot, the block is not served: an own Pokemon the probe cannot build makes
+/// the own side unmodelled, and a block under it is `Unserved` (never a block that shows less). A side with a fainted active is
+/// modelled.
 #[test]
-fn a_fainted_active_or_an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is_unserved() {
+fn an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is_unserved() {
     use areneon_loop::encode::BlockError;
 
     let Some(inputs) = common::inputs() else {
@@ -352,7 +426,7 @@ fn a_fainted_active_or_an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is
         let dex =
             Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
         let engine = NinjaskTrap::new(dex, &vocabulary);
-        let fainted = Fainted(&engine);
+        let bare = Bare(&engine);
         let encoder = RowEncoder::load(
             &root(),
             Config::new(4, 4, 4, 6, 4, 500.0, 100.0).unwrap(),
@@ -382,13 +456,10 @@ fn a_fainted_active_or_an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is
                         continue;
                     };
                     checked += 1;
-                    assert!(fainted.unmodelled(&input), "{id} {player} line {line}");
-                    // An own Pokemon whose set lacks what the scenario needs is unmodelled as well.
-                    let mut bare = input.clone();
-                    bare.own[0].set = serde_json::json!({"species": "x"});
-                    assert!(engine.unmodelled(&bare));
+                    assert!(!engine.unmodelled(&input), "{id} {player} line {line}");
+                    assert!(bare.unmodelled(&input), "{id} {player} line {line}");
                     if matches!(
-                        rows.belief_sheet(&setup, Some(&fainted)),
+                        rows.belief_sheet(&setup, Some(&bare)),
                         Err(BlockError::Unserved(_))
                     ) {
                         unserved += 1;
