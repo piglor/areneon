@@ -141,6 +141,8 @@ export const ALLOWED = new Set([
   // The Colab profile helper installs and runs the CI-built module at the layout `make ninjask` makes (training play only), and the tests of it and of the release script.
   "scripts/native_profile.py",
   "tests/scripts/test_native_profile.py",
+  // The Colab speed test names the installed module's files in the seat's configuration (training play only).
+  "scripts/speed_test.py",
   "tests/scripts/test_native_module_release.py",
   // The CI scope map and its test name the `ninjask` CI job (a job name, not the engine): they build and import nothing.
   "scripts/ci_scope.py",
