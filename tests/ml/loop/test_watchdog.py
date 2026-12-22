@@ -389,7 +389,19 @@ from pathlib import Path
 
 args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 run = Path(args["--run-dir"])
-signal.signal(signal.SIGTERM, lambda *_: (run / "cleaned").touch() or sys.exit(143))
+if sys.argv[1] == "progress":
+    (run / "match.json").write_text(json.dumps(os.getpid()))
+    time.sleep(300)
+
+
+def clean_up(*_):
+    if (run.parent / "slow").exists():
+        time.sleep(3)
+    (run / "cleaned").touch()
+    sys.exit(143)
+
+
+signal.signal(signal.SIGTERM, clean_up)
 if (run.parent / "stubborn").exists():
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 print("the run speaks", flush=True)
@@ -689,7 +701,10 @@ def test_what_a_dead_run_left_alive_is_ended_or_refuses_the_start(
         assert "ended a run that no watchdog was watching" in capsys.readouterr().out
     else:
         assert code == watchdog.EXIT_REFUSED
-        assert "run_in_progress" in capsys.readouterr().err
+        err = capsys.readouterr().err
+        assert "run_in_progress" in err
+        group = state_of(host)["started"]["pid"]
+        assert f"process group {group} still has: {worker} (sleep)\n" in err
         assert alive(worker)
 
 
@@ -739,6 +754,28 @@ def test_a_run_ends_when_only_its_watchdog_is_killed_and_a_new_start_goes_on(
     after = json.loads((host / "run.watch" / watchdog.WATCH).read_text())
     assert after["judged_generation"] == before["judged_generation"] == 3
     assert after["heartbeat_unix"] >= before["heartbeat_unix"]
+
+
+def test_a_watchdog_that_dies_during_a_plateau_match_lets_the_run_clean_up(host: Path) -> None:
+    """Both tethers live: the match's is done at once, the run's driver needs three seconds."""
+    (host / "slow").touch()
+    limits(host, collapse_generations=[9], max_unpushed_generations=9, plateau_every=1)
+    match = host / "run/match.json"
+
+    def playing() -> bool:
+        return match.exists() and judged(host) == 3
+
+    with watching(host, playing, "none") as outside:
+        pids = [*json.loads((host / "run/pids.json").read_text()), json.loads(match.read_text())]
+        assert all(map(alive, pids))
+        os.kill(outside.pid, signal.SIGKILL)
+        wait_until(lambda: not alive(pids[-1]))
+        assert alive(pids[0])  # the match is gone and the driver still cleans up
+        wait_until(lambda: not any(map(alive, pids)))
+        assert (host / "run/cleaned").exists()
+        (host / "slow").unlink()
+        limits(host, collapse_generations=[9], max_unpushed_generations=9, plateau_every=1)
+        assert start(host, "--forfeit-at", "0") == 0
 
 
 def test_a_lost_terminal_ends_neither(host: Path, outside: subprocess.Popen[bytes]) -> None:

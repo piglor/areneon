@@ -28,6 +28,8 @@ LOOK_SECONDS = 1.0
 
 def marked(mark: str, proc: Path = Path("/proc")) -> list[int]:
     """The processes that carry a mark, those that have ended but are not reaped included."""
+    if not mark:
+        return []
     wanted = f"{MARK}={mark}".encode()
     found = []
     for entry in proc.iterdir():
@@ -46,6 +48,15 @@ def _ended(child: subprocess.Popen[bytes], seconds: float) -> bool:
     return True
 
 
+def _end_strays() -> None:
+    """End what carries this start's mark and has left its process group."""
+    with contextlib.suppress(OSError):
+        for pid in marked(os.environ.get(MARK, "")):
+            if pid != os.getpid():
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL)
+
+
 def run(parent: int, command: Sequence[str], grace: float = GRACE) -> int:
     """Run ``command`` while ``parent`` is this process's parent."""
     if os.getppid() != parent:
@@ -56,13 +67,12 @@ def run(parent: int, command: Sequence[str], grace: float = GRACE) -> int:
     while not _ended(child, LOOK_SECONDS):
         if os.getppid() == parent:
             continue
-        child.terminate()
-        _ended(child, grace)
-        for pid in marked(os.environ[MARK]) if MARK in os.environ else ():
-            if pid != os.getpid():
-                with contextlib.suppress(ProcessLookupError):
-                    os.kill(pid, signal.SIGKILL)
-        os.killpg(os.getpgid(0), signal.SIGKILL)  # what is left of the group, this process too
+        try:
+            child.terminate()
+            _ended(child, grace)
+            _end_strays()
+        finally:  # what is left of the group, this process too
+            os.killpg(os.getpgid(0), signal.SIGKILL)
     return child.returncode if child.returncode >= 0 else 128 - child.returncode
 
 

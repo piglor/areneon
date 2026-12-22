@@ -72,7 +72,7 @@ from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_run
 from areneon_ml.loop import layout, tether
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
-from areneon_ml.loop.left_behind import Started, named
+from areneon_ml.loop.left_behind import Started, match_mark, named
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Child, Plateau, end_group
 from areneon_ml.loop.prune import PruneError, Pruner, confirmed_manifests
@@ -427,9 +427,11 @@ def _end_the_last(run_dir: Path, last: Started | None) -> bool:
                     os.killpg(group, number)
             if _wait(left, GRACE_SECONDS):
                 break
-    other = last is not None and (last.unmarked() or named(last.pid, run_dir))
-    if left() or other or _held(run_dir / ".lock"):
-        raise PreflightError(["run_in_progress"])
+    if last is not None and (other := last.unmarked() or named(last.pid, run_dir)):
+        detail = f"process group {last.pid} still has: {', '.join(other)}"
+        raise PreflightError(["run_in_progress"], detail)
+    if left() or _held(run_dir / ".lock"):
+        raise PreflightError(["run_in_progress"], "a process still holds the run")
     return ended
 
 
@@ -485,7 +487,7 @@ def _watched(  # noqa: PLR0913, PLR0917
     lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
     mark = f"{os.getpid()}-{time.monotonic_ns()}"  # unique within a boot
     marked = {**env, tether.MARK: mark}
-    plateau.environ = marked
+    plateau.environ = {**env, tether.MARK: match_mark(mark)}
     before = {
         signal.SIGHUP: signal.signal(signal.SIGHUP, signal.SIG_IGN),
         signal.SIGTERM: signal.signal(signal.SIGTERM, _raise_exit),

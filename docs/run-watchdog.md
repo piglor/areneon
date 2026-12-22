@@ -93,6 +93,15 @@ What happens to the run:
   `run_in_progress`. A left-behind run is known by the boot, the start time of its process and a mark in its
   environment, never by a process number alone.
 
+When a start is refused as `run_in_progress` because of a play worker the last run left, the message names the process
+group and what is in it, for example `process group 4711 still has: 4803 (python)`. Look at it, and if it is of the old
+run, end the group and start again:
+
+```bash
+ps -o pid,lstart,args -g 4711     # what it is, and since when
+kill -- -4711                     # end the whole group; add -9 if it stays
+```
+
 A stop is written to disk before the run is ended, so a watchdog that dies while ending the run does not forget it: the
 next start is refused as `run_stopped`.
 

@@ -71,23 +71,33 @@ class Started:
     def tethered(self) -> bool:
         return self.boot == boot_id() and self._tether() is True
 
-    def unmarked(self) -> bool:
-        """Whether something lives in the run's group, marked or not.
+    def unmarked(self) -> list[str]:
+        """What lives in the run's group, marked or not, as ``<number> (<program>)``.
 
         A play worker is started with an empty environment, so it has no mark. A group number is
         not given away while the group has a member, but it could have been empty in between: not
         sure enough to end anything, and enough not to start beside it.
         """
         if self.boot != boot_id() or self._tether() is None:
-            return False
-        return any(True for _ in _members(self.pid))
+            return []
+        return [_name(entry) for entry in _members(self.pid)]
 
     def groups(self) -> set[int]:
         """The process groups with a live process of this start."""
         if self.boot != boot_id() or self._tether() is None:
             return set()
-        fields = map(_stat, marked(self.mark, PROC))
+        pids = [*marked(self.mark, PROC), *marked(match_mark(self.mark), PROC)]
+        fields = map(_stat, pids)
         return {int(found[_GROUP]) for found in fields if found is not None}
+
+
+def match_mark(mark: str) -> str:
+    """The mark of the plateau matches played beside a start.
+
+    Another one than the run's: a tether ends everything with its own mark, and the match's is done
+    long before the run's, which may still be cleaning up.
+    """
+    return f"{mark}-match"
 
 
 def _members(group: int) -> Iterator[Path]:
@@ -100,13 +110,22 @@ def _members(group: int) -> Iterator[Path]:
             yield entry
 
 
-def named(group: int, run_dir: Path) -> bool:
-    """Whether another live process of this group number names the run on its command line."""
+def _name(entry: Path) -> str:
+    """A process by its number and program: never its arguments."""
+    try:
+        return f"{entry.name} ({(entry / 'comm').read_text().strip()})"
+    except OSError:
+        return entry.name
+
+
+def named(group: int, run_dir: Path) -> list[str]:
+    """The other live processes of this group number that name the run on their command line."""
+    found = []
     for entry in _members(group):
         try:
             words = (entry / "cmdline").read_bytes().split(b"\0")
         except OSError:
             continue
         if os.fsencode(run_dir) in words:
-            return True
-    return False
+            found.append(_name(entry))
+    return found
