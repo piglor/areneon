@@ -518,7 +518,11 @@ def ended_by_signals() -> Iterator[None]:
     def leave(*_: object) -> None:
         raise CampaignError(UNFINISHED, "stopped")
 
-    wanted = {signal.SIGTERM: leave, signal.SIGINT: leave, signal.SIGHUP: signal.SIG_IGN}
+    wanted: dict[signal.Signals, Any] = {
+        signal.SIGTERM: leave,
+        signal.SIGINT: leave,
+        signal.SIGHUP: signal.SIG_IGN,
+    }
     before = {number: signal.signal(number, handler) for number, handler in wanted.items()}
     try:
         yield

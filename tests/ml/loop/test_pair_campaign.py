@@ -20,10 +20,12 @@ from typing import Any
 
 import pytest
 from areneon_contracts.contracts import jcs
+from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.loop import pair_campaign as module
 from areneon_ml.loop import pair_tests
 from areneon_ml.loop.native_check_rule import load_native_check_rule
 from areneon_ml.loop.pair_identity import PairIdentityError
+from areneon_ml.loop.run_limits import is_secret
 
 POLICY = "policy:" + "e" * 64
 IDENTITY = {"policy_id": POLICY, "run_config_hash": "c" * 64, "generation": 40}
@@ -151,7 +153,7 @@ def machine(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rule: dict[str, Any
         return GOOD["t1"]
 
     for name in list(os.environ):
-        if module.is_secret(name):
+        if is_secret(name):
             monkeypatch.delenv(name)
     monkeypatch.setattr(module, "pair_identity", lambda *_: IDENTITY)
     monkeypatch.setattr(pair_tests, "pair_identity", lambda *_: IDENTITY)
@@ -206,7 +208,7 @@ def test_the_commands_name_the_pair_the_pool_and_the_native_engine(machine: Mach
     shard = next(c for c in machine.calls() if c[-2] == "--pair-tests")
     options = dict(zip(shard[::2], shard[1::2], strict=True))
     assert options["--fork-commit"] == module.fork_commit()
-    assert options["--pool"] == f"dataset:{module.REPO / 'data'}"
+    assert options["--pool"] == f"dataset:{REPO / 'data'}"
     assert options["--pair-member"] == "m1"
     assert (options["--from"], options["--battles"]) == ("0", "64")
     assert options["--native-module"] == str(machine.root / "native/python")
@@ -425,7 +427,8 @@ def test_the_plan_counts_only_what_is_left(rule: dict[str, Any]) -> None:
     assert whole.test_hours == pytest.approx(1.25 * (7 * 4 / 2 + 16))
     assert whole.hours == pytest.approx(whole.test_hours + 1.25 * 16 / 2)
     left = module.plan_of(rule, played, 2, tested=True, done=12)
-    assert (left.test_hours, left.hours) == (0, pytest.approx(1.25 * 4 / 2))
+    assert left.test_hours == 0
+    assert left.hours == pytest.approx(1.25 * 4 / 2)
     with pytest.raises(module.CampaignError, match="sample is not complete"):
         module.plan_of(rule, {FIRST: played[FIRST]}, 2)
 
@@ -437,9 +440,9 @@ def test_the_machines_defaults(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) 
     assert module.installed_node(tmp_path) == "/n/bin/node"
     assert module.processes_of(tmp_path / "none", None) >= 1
     assert module.processes_of(tmp_path / "none", 3) == 3
-    monkeypatch.setattr(module.getpass, "getuser", lambda: "somebody")
+    monkeypatch.setattr("getpass.getuser", lambda: "somebody")
     assert b"somebody" in module.machine_words()
-    monkeypatch.setattr(module.getpass, "getuser", lambda: "ubuntu")
+    monkeypatch.setattr("getpass.getuser", lambda: "ubuntu")
     assert len(module.machine_words()) == 1
     with pytest.raises(module.CampaignError, match="does not name the native"):
         module.fork_commit(tmp_path)
