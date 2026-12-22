@@ -30,6 +30,7 @@ from typing import Any
 
 import torch
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_contracts.opponent_sheet import engine_sheet_hash
 
 from areneon_ml import stopwatch
 from areneon_ml.model import features as rows_of
@@ -1206,7 +1207,7 @@ class Encoder:
         # The option names the belief's feature set; an open-regime block (the engine's sheet with
         # the belief's share brought) names it through the derived hash, as the worker's check does.
         derived = (
-            sheet_of.engine_sheet_hash(wanted.feature_set_hash)
+            engine_sheet_hash(wanted.feature_set_hash)
             if source["kind"] == "engine-sheet"
             else wanted.feature_set_hash
         )
