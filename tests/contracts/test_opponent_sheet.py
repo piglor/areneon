@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from areneon_contracts.contracts import ContractError, validate
-from areneon_contracts.opponent_sheet import sheet_problem
+from areneon_contracts.opponent_sheet import engine_sheet_hash, sheet_problem
 from areneon_contracts.training import StreamChecker, TrainingStreamError
 
 SAMPLES = Path(__file__).resolve().parents[2] / "fixtures/contracts/v1"
@@ -101,6 +101,57 @@ def test_the_stream_reader_applies_the_rules_and_one_source_per_stream() -> None
     mixed.seen = mixed.known
     with pytest.raises(TrainingStreamError, match="same opponent sheet source"):
         mixed.finish()
+
+
+def _finish(*sources: tuple[str, str]) -> None:
+    """Reads one example of each (kind, hash) as a whole stream."""
+    checker = StreamChecker(load(SAMPLES / "training-set/valid/league.json"))
+    example = load(SAMPLES / "training-example/valid/battle-opponent-sheet.json")
+    for number, (kind, digest) in enumerate(sources, 1):
+        block = load(SAMPLES / f"opponent-sheet/valid/{kind}.json")
+        block["source"]["hash"] = digest
+        one = {**example, "opponent_sheet": block}
+        checker.line(number, json.dumps(one))
+    checker.seen = checker.known
+    checker.finish()
+
+
+BELIEF, OTHER = "a" * 64, "b" * 64
+
+
+def test_a_stream_of_both_regimes_carries_a_belief_and_the_open_source_derived_from_it() -> None:
+    _finish(("belief", BELIEF), ("engine-sheet", engine_sheet_hash(BELIEF)))
+    _finish(("belief", BELIEF), ("belief", BELIEF))
+    _finish(("engine-sheet", engine_sheet_hash(BELIEF)))
+
+
+@pytest.mark.parametrize(
+    "sources",
+    [
+        pytest.param(
+            [("belief", BELIEF), ("engine-sheet", engine_sheet_hash(OTHER))], id="another-belief"
+        ),
+        pytest.param([("belief", BELIEF), ("belief", OTHER)], id="two-beliefs"),
+        pytest.param(
+            [
+                ("belief", BELIEF),
+                ("belief", OTHER),
+                ("engine-sheet", engine_sheet_hash(BELIEF)),
+            ],
+            id="a-third-source",
+        ),
+        pytest.param(
+            [("engine-sheet", BELIEF), ("belief", engine_sheet_hash(BELIEF))], id="kinds-swapped"
+        ),
+        pytest.param(
+            [("revealed-only", BELIEF), ("engine-sheet", engine_sheet_hash(BELIEF))],
+            id="not-a-belief",
+        ),
+    ],
+)
+def test_a_stream_of_any_other_two_sources_is_refused(sources: list[tuple[str, str]]) -> None:
+    with pytest.raises(TrainingStreamError, match="same opponent sheet source"):
+        _finish(*sources)
 
 
 def _lead(block: dict[str, Any]) -> dict[str, Any]:
