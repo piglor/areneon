@@ -73,7 +73,7 @@ def test_another_machine_is_described_and_an_equal_one_is_not() -> None:
     assert machine_differences(ONE, Machine(48, "NVIDIA A100", 40960)) == [
         "48 logical CPUs, not 12",
         "the GPU NVIDIA A100, not a L4",
-        "40960 MiB of GPU memory, not 24576",
+        "40960 MiB of GPU memory, not 22528",
     ]
     assert machine_differences(ONE, Machine(12, None, None)) == ["no visible GPU, not a L4"]
 
