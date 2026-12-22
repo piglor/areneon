@@ -119,9 +119,8 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     }
     return { ...started, seen: below(started.child.pid as number) };
   };
-  /** A session whose driver is gone may finish the generation in play before it ends, so this waits minutes at most. */
   const goneSoon = async (seen: readonly Seen[]): Promise<void> => {
-    for (let round = 0; round < 3000 && alive(seen).length > 0; round++) await pause(100);
+    for (let round = 0; round < 300 && alive(seen).length > 0; round++) await pause(100);
     expect(alive(seen)).toEqual([]);
   };
   /** The reload gates of a run, in order: `<generation> <kind>`. */
