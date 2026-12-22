@@ -59,7 +59,9 @@ Add `--check-only` to check the start without starting. A start is refused, with
 - the limits file is incomplete, names another run, changed since the first start, or allows fewer generations;
 - the run key is still the placeholder, the lineage is private, the run is a population run, or the team dataset is not
   labelled `synthetic`;
-- a credential is on the command line or in the environment. A run reads local files only and needs none;
+- a credential is on the command line or in the environment: any variable whose name starts with `AWS_`, `R2_`,
+  `CLOUDFLARE_`, `CF_API`, `GH_TOKEN`, `GITHUB_TOKEN` or `HF_TOKEN`. A run reads local files only and needs none; start
+  it from a clean environment (`env -i PATH="$PATH" HOME="$HOME" ...`) if the shell has one;
 - the checkout has changed files, is not at the commit `scripts/setup-run-host.sh` installed, or an installed native
   file or the ledger is not the recorded one;
 - the watchdog stopped this run before.
