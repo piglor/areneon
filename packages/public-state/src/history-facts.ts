@@ -54,7 +54,7 @@
 // A line the module cannot place is a typed `HistoryFactsError`; the facts before it stand.
 
 /** The format of the derivation: bump when how a fact is computed from the lines changes. */
-export const HISTORY_FACTS_FORMAT = "history-facts/3";
+export const HISTORY_FACTS_FORMAT = "history-facts/4";
 
 export type HistoryPlayer = "p1" | "p2";
 
@@ -192,9 +192,8 @@ interface Occupant {
   /** The action that dealt the latest hit and the count before it: what a faint in that same action leaves (`Battle.resolveFaints` runs before the move adds its hits). */
   hit_action: Action | null;
   hit_base: number;
-  /** The hits the action's move made on this Pokemon so far (a Substitute's hits included) and whether the latest one dealt number damage. */
+  /** The hits the action's move made on this Pokemon so far (a Substitute's hits included). */
   hit_count: number;
-  hit_last_damage: boolean;
   hurt: boolean;
   attackers: Set<string>;
   /** A hit this turn came from a Pokemon the channel cannot place (a delayed attack whose user left play). */
@@ -612,7 +611,7 @@ export class HistoryFactsReader {
     const entry = side.roster.get(ref.name);
     const attacked = entry?.attacked ?? 0;
     if (entry !== undefined) entry.attacked = 0;
-    const occupant: Occupant = { name: ref.name, unknown: false, move_actions: 0, stall_count: 0, stall_turn: -1, times_attacked: attacked, hit_action: null, hit_base: 0, hit_count: 0, hit_last_damage: false, hurt: false, attackers: new Set(), attackers_unsettled: false, result: "none", last_failed: false, raised: false, lowered: false, used: new Set(), volatiles: new Map() };
+    const occupant: Occupant = { name: ref.name, unknown: false, move_actions: 0, stall_count: 0, stall_turn: -1, times_attacked: attacked, hit_action: null, hit_base: 0, hit_count: 0, hurt: false, attackers: new Set(), attackers_unsettled: false, result: "none", last_failed: false, raised: false, lowered: false, used: new Set(), volatiles: new Map() };
     // A Baton Pass hands over the volatiles the copy table says (the stall counter among them); a Shed Tail only its own list.
     const from = line.tags.get("from");
     if (out !== null && !out.unknown && (from === "Baton Pass" || from === "Shed Tail")) {
@@ -756,7 +755,6 @@ export class HistoryFactsReader {
       occupant.hit_count = 0;
     }
     occupant.hit_count += 1;
-    occupant.hit_last_damage = damaged;
     occupant.times_attacked = occupant.hit_base + (damaged ? occupant.hit_count : 0);
     if (!damaged) return;
     if (action.letter === "?") occupant.attackers_unsettled = true;

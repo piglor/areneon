@@ -1,5 +1,5 @@
 //! The history facts reader (ADR-033 section 3, step A2b): a port of `packages/public-state/src/history-facts.ts`
-//! (`history-facts/3`). One player's own channel goes in line by line; the facts the engine reads from battle history
+//! (`history-facts/4`). One player's own channel goes in line by line; the facts the engine reads from battle history
 //! that neither the public view nor the world facts track come out as the reference's JSON document.
 //!
 //! The reference is the definition; this is the third one. The names and the order of the steps follow it, a JS
@@ -37,7 +37,7 @@ use crate::refusal::Refusal;
 use crate::view::View;
 
 /// The format of the derivation, as the reference states it.
-pub const FORMAT: &str = "history-facts/3";
+pub const FORMAT: &str = "history-facts/4";
 /// The longest Pokemon name (nickname) kept; 18 UTF-16 units are at most 54 bytes.
 pub const NAME_BYTES: usize = 64;
 /// The longest id (move, item, volatile) kept.
@@ -483,6 +483,8 @@ struct Occupant {
     /// same action leaves (`Battle.faintMessages` runs before the move adds its hits).
     hit_action: u32,
     hit_base: u32,
+    /// The hits the action's move made on this Pokemon so far (a Substitute's included) and whether the latest dealt number damage.
+    hit_count: u32,
     hurt: bool,
     /// Attackers this turn: `3 * own + letter`, so that the numeric order is the reference's string order.
     attackers: FixedVec<u8, 6>,
@@ -877,6 +879,11 @@ impl<'a> HistoryReader<'a> {
             "-end" => {
                 self.volatile_end(line.arg(0), line.arg(1))?;
                 self.slot_lands(line.arg(0), line.arg(1))?;
+                if let Some(name) = line.arg(1).filter(|n| !n.starts_with("move: ")) {
+                    if listed(self.data.shed_tail_copies, effect_id(name)?.as_str()) {
+                        self.substitute_hit(line);
+                    }
+                }
             }
             "-activate" => self.activate(line)?,
             _ => {}
@@ -1116,6 +1123,7 @@ impl<'a> HistoryReader<'a> {
             times_attacked: attacked,
             hit_action: 0,
             hit_base: 0,
+            hit_count: 0,
             hurt: false,
             attackers: FixedVec::new(),
             attackers_unsettled: false,
@@ -1454,27 +1462,57 @@ impl<'a> HistoryReader<'a> {
         }
         if from.is_none() && !own {
             if let Some(action) = self.action {
-                let seen = action.letter.map(|l| self.seen(action.side, l));
-                if let Some(o) = self.occupant_mut(side, letter) {
-                    if o.hit_action != action.serial {
-                        o.hit_action = action.serial;
-                        o.hit_base = o.times_attacked;
-                    }
-                    o.times_attacked += 1;
-                    match seen {
-                        None => o.attackers_unsettled = true,
-                        Some(code) => {
-                            if !o.attackers.as_slice().contains(&code) {
-                                // at most six distinct positions exist, so this cannot overflow
-                                let _ = o.attackers.push(Field::Moves, code);
-                            }
-                        }
-                    }
-                }
+                self.register_hit(action, side, letter, true);
                 if let Some(a) = self.action.as_mut() {
                     a.hit = true;
                 }
             }
+        }
+    }
+
+    /// A hit of the action's move on a Pokemon. Every hit counts toward the total, which stands only while the latest hit
+    /// dealt number damage (the engine adds a move's hits once, after the move, when its last hit's result is a number).
+    fn register_hit(&mut self, action: Action, side: usize, letter: usize, damaged: bool) {
+        let seen = action.letter.map(|l| self.seen(action.side, l));
+        let Some(o) = self.occupant_mut(side, letter) else {
+            return;
+        };
+        if o.hit_action != action.serial {
+            o.hit_action = action.serial;
+            o.hit_base = o.times_attacked;
+            o.hit_count = 0;
+        }
+        o.hit_count += 1;
+        o.times_attacked = o.hit_base + if damaged { o.hit_count } else { 0 };
+        if !damaged {
+            return;
+        }
+        match seen {
+            None => o.attackers_unsettled = true,
+            Some(code) => {
+                if !o.attackers.as_slice().contains(&code) {
+                    // at most six distinct positions exist, so this cannot overflow
+                    let _ = o.attackers.push(Field::Moves, code);
+                }
+            }
+        }
+    }
+
+    /// A hit a Substitute took (absorbed, or broken): a hit of the action and an effect on a target.
+    fn substitute_hit(&mut self, line: &Parsed<'_>) {
+        let Some((side, letter)) = self.at(line.arg(0)) else {
+            return;
+        };
+        let target_uid = self.occupant(side, letter).map_or(0, |o| o.uid);
+        let Some(action) = self.action else {
+            return;
+        };
+        if action.occupant == target_uid || line.tag("from").is_some() {
+            return;
+        }
+        self.register_hit(action, side, letter, false);
+        if let Some(a) = self.action.as_mut() {
+            a.hit = true;
         }
     }
 
@@ -1630,6 +1668,9 @@ impl<'a> HistoryReader<'a> {
     }
 
     fn activate(&mut self, line: &Parsed<'_>) -> Res {
+        if line.tag("damage").is_some() {
+            self.substitute_hit(line);
+        }
         let Some(second) = line.arg(1).filter(|a| a.starts_with("move: ")) else {
             return Ok(());
         };
@@ -2205,7 +2246,7 @@ mod tests {
             null_cant_reasons: &["recharge"],
             protect_breaker_moves: NONE,
             volatile_not_copied: NONE,
-            shed_tail_copies: NONE,
+            shed_tail_copies: &["substitute"],
         }
     }
 
@@ -2435,6 +2476,73 @@ mod tests {
         ])
         .unwrap();
         assert!(failed.contains("\"stall_counter\":null"), "{failed}");
+    }
+
+    /// The Pokemon at `p2a` after a two-hit move whose lines are `action`, then a turn: its facts as JSON.
+    fn attacked_after(action: &[&str]) -> std::string::String {
+        let mut lines = std::vec![
+            "|switch|p1a: A|x",
+            "|switch|p1b: C|x",
+            "|switch|p2a: B|y",
+            "|switch|p2b: D|y",
+            "|turn|1",
+            "|move|p1a: A|Double Hit|p2a: B",
+        ];
+        lines.extend_from_slice(action);
+        lines.extend_from_slice(&["|", "|upkeep", "|turn|2"]);
+        run(&lines).unwrap()
+    }
+
+    #[test]
+    fn a_hit_a_substitute_takes_counts_when_the_last_hit_dealt_damage() {
+        let absorbed = "|-activate|p2a: B|move: Substitute|[damage]";
+        let broken = "|-end|p2a: B|Substitute";
+        let dealt = "|-damage|p2a: B|60/100";
+        let count = "|-hitcount|p2a: B|2";
+        for lines in [[broken, dealt, count], [absorbed, dealt, count]] {
+            assert!(attacked_after(&lines).contains("\"times_attacked\":2"));
+        }
+        // a Substitute's hit last: none, whatever the earlier hits dealt
+        for lines in [
+            std::vec![dealt, absorbed, count],
+            std::vec![absorbed, broken],
+            std::vec![absorbed],
+        ] {
+            assert!(attacked_after(&lines).contains("\"times_attacked\":0"));
+        }
+        // plain hits are unchanged, and a `[from]`-tagged end is no hit
+        assert!(attacked_after(&[dealt, dealt, count]).contains("\"times_attacked\":2"));
+        assert!(
+            attacked_after(&["|-end|p2a: B|Substitute|[from] move: Tidy Up"])
+                .contains("\"times_attacked\":0")
+        );
+    }
+
+    #[test]
+    fn a_hit_a_substitute_took_is_an_effect_on_a_target() {
+        let result = |action: &[&str]| {
+            let mut lines = std::vec![
+                "|switch|p1a: A|x",
+                "|switch|p1b: C|x",
+                "|switch|p2a: B|y",
+                "|switch|p2b: D|y",
+                "|turn|1",
+                "|move|p1a: A|Earthquake|p2a: B|[spread] p1b",
+            ];
+            lines.extend_from_slice(action);
+            lines.extend_from_slice(&["|", "|upkeep", "|turn|2"]);
+            run(&lines).unwrap()
+        };
+        assert!(
+            result(&[
+                "|-immune|p2b: D",
+                "|-activate|p2a: B|move: Substitute|[damage]"
+            ])
+            .contains("\"last_move_failed\":false")
+        );
+        assert!(
+            result(&["|-immune|p2b: D", "|-immune|p2a: B"]).contains("\"last_move_failed\":true")
+        );
     }
 
     #[test]
