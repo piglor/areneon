@@ -83,7 +83,7 @@ describe("the results archive command", () => {
     expect(said.at(-1)).toContain("push_running");
     unlock();
     // The first of two equal keys: no parser shows it, but it would be in the bucket.
-    writeFileSync(join(dir, "run-config.json"), JSON.stringify(tinyConfig()).replace("{", '{"lineage_id":"/home/ada",'));
+    writeFileSync(join(dir, "run-config.json"), `{"lineage_id":"/home/ada",${JSON.stringify(tinyConfig()).slice(1)}`);
     for (const command of ["check", "push"]) {
       expect(await cli(args(command, dir))).toBe(1);
       expect(said.at(-1)).toContain("record_personal");
