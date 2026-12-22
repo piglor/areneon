@@ -20,7 +20,7 @@ const log = (entry: unknown): void => {
   if (process.env.FAKE_SESSION_LOG !== undefined) appendFileSync(process.env.FAKE_SESSION_LOG, `${JSON.stringify(entry)}\n`);
 };
 const at = (name: string): number | undefined => (process.env[name] === undefined ? undefined : Number(process.env[name]));
-log({ argv: process.argv.slice(2), audit: process.env.ARENEON_NATIVE_AUDIT, rayon: process.env.RAYON_NUM_THREADS, service: process.env.ARENEON_WAVE_SERVICE_COMMAND, host: process.env.ARENEON_WAVE_HOST_COMMAND, auditCommand: process.env.ARENEON_AUDIT_COMMAND });
+log({ argv: process.argv.slice(2), audit: process.env.ARENEON_NATIVE_AUDIT, rayon: process.env.RAYON_NUM_THREADS, service: process.env.ARENEON_WAVE_SERVICE_COMMAND, host: process.env.ARENEON_WAVE_HOST_COMMAND, auditCommand: process.env.ARENEON_AUDIT_COMMAND, threads: process.env.ARENEON_NATIVE_THREADS });
 const phaseLog = process.env.ARENEON_PHASE_LOG;
 const phase = (text: string): void => {
   if (phaseLog !== undefined && phaseLog !== "") appendFileSync(phaseLog, text);
