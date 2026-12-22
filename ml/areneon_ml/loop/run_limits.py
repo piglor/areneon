@@ -205,7 +205,7 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     return codes
 
 
-def _is_secret(name: str) -> bool:
+def is_secret(name: str) -> bool:
     """Whether a variable or an option is named like one that holds a secret, in any case."""
     return SECRET_NAME.search(name.lstrip("-").replace("-", "_").upper()) is not None
 
@@ -215,9 +215,9 @@ def preflight(start: Start) -> None:
     codes = ["run_stopped"] if start.stopped else []
     # The name of every option and of every NAME=value: never a value.
     names = [word.partition("=")[0] for word in start.argv if word[:2] == "--" or "=" in word]
-    if any(map(_is_secret, names)):
+    if any(map(is_secret, names)):
         codes.append("credentials_on_command_line")
-    if any(value and _is_secret(name) for name, value in start.environ.items()):
+    if any(value and is_secret(name) for name, value in start.environ.items()):
         codes.append("credentials_in_environment")
     if start.generations > start.limits.max_generations:
         codes.append("limits_generations")
