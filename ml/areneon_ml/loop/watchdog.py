@@ -67,6 +67,7 @@ import torch
 from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_run
 from areneon_ml.loop import layout, tether
+from areneon_ml.loop.backend_events import OnShowdown, on_showdown, read_run_log
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
 from areneon_ml.loop.left_behind import Started, match_mark, named
 from areneon_ml.loop.metrics import metrics_path
@@ -231,6 +232,8 @@ class Watch:
     disk: Callable[[Path], int] = disk_used_permille
     kill: Callable[[int, int], None] = os.killpg
     say: Callable[[str], None] = print
+    #: What was last said of a run that left the native engine.
+    halted: OnShowdown | None = None
 
     def __post_init__(self) -> None:
         self.started = self.clock()
@@ -264,6 +267,7 @@ class Watch:
         if newest and unpushed_generations(judge.run_dir, newest) > limits.max_unpushed_generations:
             return Stop("backlog", newest)
         before = judge.done
+        self._engine()
         stop = judge.judge()
         if judge.done != before:
             hours = self.seconds() / 3600
@@ -275,6 +279,17 @@ class Watch:
         judge.notes.clear()
         self.plateau.notes.clear()
         return stop
+
+    def _engine(self) -> None:
+        """Say once when, and again whenever it changes, that the run plays on Showdown."""
+        try:
+            found = on_showdown(read_run_log(self.judge.run_dir))
+        except UNREADABLE as exc:  # the driver may be in the middle of an append
+            self.judge.notes.append(f"the backend event log: {type(exc).__name__}")
+            return
+        if found is not None and found != self.halted:
+            self.say(f"watchdog: WARNING: {found.text()}")
+        self.halted = found
 
     def run(self) -> int:
         """Watch until the child ends or a limit is reached; returns the exit code."""

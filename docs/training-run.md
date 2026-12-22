@@ -1606,6 +1606,12 @@ operational (no record or hash changes) and training, resume and `provenance` ne
 
 A run whose config declares `generation.backends` plays its generations through the attempt machine (ADR-032). A generation that does not commit (attempts exhausted, a failed discard, a canary halt) still leaves the events it wrote (ledger revocations, taints, a mode change to Showdown): the play script writes them to its `--native-summary` file (`aborted: true`, atomically: temporary file, fsync, rename) before it exits non-zero, and the driver appends them to the run log under the run lock. A resume appends any that a crash kept out of the log (`recover_aborted`); a summary file it cannot read is refused and left in place, never deleted. If the Node process dies before it writes the summary, the events are lost and a retry replays the same plan. `--journaled-heads FILE` (a JSON list of `{seq, hash}` chain heads the owner journaled outside the run) is required once the run log holds an owner `clear`, and is refused for a run that declares no backend.
 
+**A damage row that differs from Showdown's.** Each native generation computes the damage rows of a sample of its games again on Showdown. If one differs, the attempt is thrown away and the run plays on Showdown, which is much slower, until the owner decides. Every earlier generation that played natively is marked as well.
+
+- The watchdog prints a `WARNING` with the generation, the time, the reason and the marked generations. The run report has the same sentence at the top.
+- A pair that learned from a marked generation can't be adopted: `python -m areneon_ml.checkpoint adoptable --run-dir RUN --checkpoints PREVIEW BATTLE` refuses it, and the `provenance` export refuses the run, because an export has no place for the mark.
+- Only the owner lifts the mark, with a `clear` event after the cause is known.
+
 ### Running a native run (the owner's M-A command)
 
 A run that declares `generation.backends` plays each generation in one game process: leave `--game-processes` at 1 (the loop refuses any other number).

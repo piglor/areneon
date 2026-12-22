@@ -167,8 +167,10 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   /** The probe-rows shadow of an attempt, in this process: the sampled native games' Episodes against the pinned probe's rows. */
   const rowsShadow = async (attempt: number, dir: string, playedIds: readonly string[], written: NativeAttemptResult): Promise<ProbeRowsSeen> => {
     const idOfGame = new Map(plan.map((e) => [e.game, backend.id(e)]));
-    const sampled = new Set(rowsShadowSample(playedIds));
-    const episodes = written.games.filter((g) => sampled.has(idOfGame.get(g.plan_index) as string)).flatMap((g) => g.stored.filter((ref) => ref.behaviour_policy_id === options.policy_id || ref.behaviour_policy_id === input.routed_policy_id).map(({ hash }) => ({ hash, path: join(dir, "episodes", `${hash}.json`) })));
+    const own = (id: string): boolean => id === options.policy_id || id === input.routed_policy_id;
+    const decisions = new Map(written.games.map((g) => [idOfGame.get(g.plan_index) as string, (g.seats ?? []).filter((seat) => g.stored.some((ref) => ref.hash === seat.hash && own(ref.behaviour_policy_id))).reduce((n, seat) => n + seat.decisions.length, 0)]));
+    const sampled = new Set(rowsShadowSample(playedIds, (id) => decisions.get(id) ?? 0));
+    const episodes = written.games.filter((g) => sampled.has(idOfGame.get(g.plan_index) as string)).flatMap((g) => g.stored.filter((ref) => own(ref.behaviour_policy_id)).map(({ hash }) => ({ hash, path: join(dir, "episodes", `${hash}.json`) })));
     const compared = await compareSidecarRows({ engine: options.engine, configs: options.features as NonNullable<typeof options.features>, known_synthetic: pool.known_synthetic }, episodes, join(dir, "features"));
     const seen: ProbeRowsSeen = { attempt, games: sampled.size, ...compared };
     rowsSeen.push(seen);
@@ -242,7 +244,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         if (options.features !== undefined && kept.written !== undefined) {
           const seen = await rowsShadow(attempt, dir, shadowed.map((g) => g.id), kept.written);
           // The rows a native seat played with are not the pinned probe's: nothing of this attempt may reach a stream, as for a failed tensor audit.
-          if (seen.differences.length > 0) return { ...attemptPlay([]), canary_failed: true };
+          if (seen.differences.length > 0) return { ...attemptPlay([]), canary_failed: true, rows_differ: true };
         }
         // The tripwire: a sample of the policy decisions scored again at batch 1. A different action (or a sample that cannot be scored) voids the attempt, its files with it.
         let rescored: RescoreSeen | null = null;

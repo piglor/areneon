@@ -211,6 +211,19 @@ export function haltOnCanary(standing: Standing, where: At): Standing {
 }
 
 /**
+ * A feature row the native probe answered differs from the pinned probe's. No row of the run says which other rows the same defect
+ * reached, so every earlier generation with native games is tainted (one `taint` event, none when no generation is newly tainted) and
+ * native play stops at once, as for a canary. Stricter than a difference of the battle shadow, which revokes entities and plays on.
+ */
+export function haltOnRowsDifference(standing: Standing, where: At): Standing {
+  const played = standing.history.map((h) => h.generation).filter((g) => g < where.generation && !standing.tainted.includes(g));
+  const newly = sortedUnique(played);
+  if (newly.length === 0) return haltOnCanary(standing, where);
+  const events = append(standing.events, where, { kind: "taint", cause: "shadow_difference", generations: newly as [number, ...number[]] });
+  return haltOnCanary({ ...standing, events, tainted: sortedUnique([...standing.tainted, ...newly]) }, where);
+}
+
+/**
  * The owner clears tainted generations. `journaled` are the chain heads the owner journaled OUTSIDE the run: they must agree with
  * the log (`checkClearHeads`: a rollback or fork is refused) and the standing's current head must be among them, so a clear is
  * appended only to a chain whose head is anchored; the caller journals the new head (the clear's) before the next clear.

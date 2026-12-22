@@ -22,13 +22,14 @@ from __future__ import annotations
 
 import shutil
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import torch
+from areneon_contracts.backend_event import uncleared_taints
 from areneon_contracts.contracts import jcs, sha256_hex
 
 from areneon_ml import stopwatch
@@ -1058,15 +1059,43 @@ def provenance_graph(run_dir: Path) -> ProvenanceGraph:
         raise LoopError("the run directory holds no committed generation")
     if "members" in newest.manifest:
         found, registry = _population_inputs(run_dir, newest)
-        return ProvenanceGraph([record for record, _ in found], registry)
-    records = [
-        read_record(
-            layout.read_json(layout.generation_dir(run_dir, g) / "records" / f"{role}.json")
+        return ProvenanceGraph(
+            [record for record, _ in found], registry, _tainted_checkpoints(run_dir, found)
         )
+    paths = [
+        layout.generation_dir(run_dir, g) / "records" / f"{role}.json"
         for g in range(newest.generation + 1)
         for role in ROLES
     ]
-    return ProvenanceGraph(records, sources_registry(run_dir))
+    held = [(read_record(layout.read_json(path)), path) for path in paths]
+    return ProvenanceGraph(
+        [record for record, _ in held],
+        sources_registry(run_dir),
+        _tainted_checkpoints(run_dir, held),
+    )
+
+
+def _tainted_checkpoints(
+    run_dir: Path, held: Iterable[tuple[CheckpointRecord, Path]]
+) -> frozenset[str]:
+    """The checkpoints trained on the games of a tainted, uncleared generation of the run: those
+    whose record is in that generation's directory."""
+    folders = [layout.generation_dir(run_dir, g) for g in uncleared_taints(read_run_log(run_dir))]
+    return frozenset(
+        record.checkpoint_id
+        for record, path in held
+        if any(path.is_relative_to(folder) for folder in folders)
+    )
+
+
+def _refuse_tainted_export(run_dir: Path) -> None:
+    """The exported files have no place for a taint, so a run that has one is not exported."""
+    tainted = sorted(uncleared_taints(read_run_log(run_dir)))
+    if tainted:
+        raise LoopError(
+            f"generation {tainted[0]} is tainted and not cleared, which an export cannot say: "
+            "read the provenance from the run directory"
+        )
 
 
 def export_provenance(run_dir: Path, out_dir: Path) -> str:
@@ -1078,6 +1107,7 @@ def export_provenance(run_dir: Path, out_dir: Path) -> str:
     newest = layout.latest_complete(run_dir)
     if newest is None:
         raise LoopError("the run directory holds no committed generation")
+    _refuse_tainted_export(run_dir)
     if "members" in newest.manifest:
         found, sources = _population_inputs(run_dir, newest)  # each manifest verified once
         ProvenanceGraph([record for record, _ in found], sources)  # refuse a broken graph

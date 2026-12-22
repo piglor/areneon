@@ -171,6 +171,21 @@ describe("a generation played with the native backend", () => {
     expect(existsSync(join(out, "attempts"))).toBe(false);
   }, 600_000);
 
+  it("taints the earlier native generation too when a later one's rows differ", async () => {
+    const { config: featuredConfig, features, worker } = featured();
+    const play = (name: string, generation: number, standing: Standing, change: Record<string, unknown>) => {
+      const out = join(dir, name);
+      mkdirSync(out, { recursive: true });
+      return playNativeGeneration(input(out, standing, standIn(() => false), { options: { engine, config: featuredConfig, generation, policy_id: POLICY, client: worker, pool, features, ...change } }));
+    };
+    const first = await play("rows-first", 1, newStanding(ledger), {});
+    expect(first.standing.tainted).toEqual([]);
+    const second = await play("rows-second", 2, first.standing, { probe_batch: planted });
+    expect(second.summary.events.map((e) => [e.kind, e.cause, e.generations ?? e.backend_mode])).toEqual([["taint", "shadow_difference", [1]], ["mode", "canary_failure", "showdown"]]);
+    expect(second.standing.tainted).toEqual([1]);
+    expect(second.summary.native.native_games).toBe(0);
+  }, 600_000);
+
   it("discards a differing attempt whole and commits attempt 2, with the ledger event handed back", async () => {
     const out = join(dir, "rerun");
     mkdirSync(out, { recursive: true });

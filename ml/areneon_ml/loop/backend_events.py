@@ -19,6 +19,8 @@ from __future__ import annotations
 import fcntl
 import os
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -27,6 +29,7 @@ from areneon_contracts.backend_event import (
     read_backend_event_log,
     read_backend_events,
     reconcile,
+    uncleared_taints,
 )
 
 from areneon_ml.loop.layout import RunDirError, sync_dir, write_file
@@ -75,6 +78,49 @@ def read_run_log(run_dir: Path) -> list[dict[str, Any]]:
     if not path.exists():
         return []
     return read_backend_event_log(path.read_text(encoding="utf-8"))
+
+
+#: Why a run left the native engine, in words, by the cause of the event.
+WHY_SHOWDOWN = {
+    "canary_failure": "a check of the native games failed (a differing row or tensor)",
+    "consecutive_differences": "the native engine differed in two generations in a row",
+    "arm_single_difference": "the native engine differed once, in an experiment arm",
+    "operator_off": "the operator switched native play off",
+    "owner_decision": "the owner decided it",
+}
+
+
+@dataclass(frozen=True)
+class OnShowdown:
+    """A run that has a native engine and plays on Showdown."""
+
+    generation: int
+    at_unix: int
+    cause: str
+    #: The generations whose games may hold a wrong answer and that nobody has cleared.
+    tainted: tuple[int, ...]
+
+    def text(self) -> str:
+        when = datetime.fromtimestamp(self.at_unix, UTC).strftime("%Y-%m-%d %H:%M UTC")
+        marked = ", ".join(f"g{g}" for g in self.tainted) or "none"
+        return (
+            f"the run plays on Showdown, which is slow, since generation {self.generation} "
+            f"({when}): {WHY_SHOWDOWN[self.cause]}. Generations not to be trusted: {marked}"
+        )
+
+
+def on_showdown(events: Sequence[dict[str, Any]]) -> OnShowdown | None:
+    """Since when and why a run plays on Showdown; ``None`` while it plays natively. The first
+    event of the present stay counts, not a later one that says it again."""
+    since: dict[str, Any] | None = None
+    for event in events:
+        if event["kind"] == "mode":
+            stays = event["backend_mode"] == "showdown"
+            since = (since or event) if stays else None
+    if since is None:
+        return None
+    marked = tuple(sorted(uncleared_taints(events)))
+    return OnShowdown(since["generation"], since["at"], since["cause"], marked)
 
 
 def append_committed(run_dir: Path, generation_dir: Path) -> int:

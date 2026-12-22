@@ -98,6 +98,12 @@ def _parser() -> argparse.ArgumentParser:
         required=True,
         help="a ModelConfig JSON file: the model section of a TrainingRunConfig",
     )
+    adoptable = commands.add_parser(
+        "adoptable",
+        help="refuse a pair whose lineage holds an uncleared taint or a provisional native engine",
+    )
+    adoptable.add_argument("--run-dir", type=Path, required=True)
+    adoptable.add_argument("--checkpoints", nargs="+", required=True)
     classify = commands.add_parser("classify", help="C1: seen or held out")
     independent = commands.add_parser("independent", help="C6: independence of two checkpoints")
     for sub in (classify, independent):
@@ -145,6 +151,11 @@ def main(argv: list[str] | None = None) -> int:
                 "sources_hash": sources_hash,
                 "basis": basis,
             }
+        elif args.command == "adoptable":
+            args.records = args.sources = None
+            graph, sources_hash, basis = _graph(args)
+            graph.assert_adoptable(args.checkpoints)
+            result = {"adoptable": True, "sources_hash": sources_hash, "basis": basis}
         else:
             graph, sources_hash, basis = _graph(args)
             found_independence = graph.independent(args.a, args.b)

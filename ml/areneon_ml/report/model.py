@@ -43,6 +43,7 @@ from areneon_ml.inspector.readers import (
 )
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
+from areneon_ml.loop.backend_events import EVENT_LOG, OnShowdown, on_showdown, read_run_log
 from areneon_ml.loop.league import (
     LeagueRecordError,
     LeagueRunRecord,
@@ -337,6 +338,8 @@ class ReportModel:
     #: A population run's progress roots: generation -> the member (``m<k>``) whose frozen pair
     #: the generation's record evaluates (#1335); empty for a single-lineage run.
     progress_members: dict[int, str] = field(default_factory=dict)
+    #: A run with a native engine that plays on Showdown: since when and why; None otherwise.
+    on_showdown: OnShowdown | None = None
 
 
 def _json(path: Path) -> Any:
@@ -893,6 +896,7 @@ def read_report_model(
     progress = (
         {} if progress_dir is None else read_progress_root(progress_dir, config, shas, inputs, tie)
     )
+    halted = _on_showdown(run_dir, inputs)
     return ReportModel(
         config.run_key,
         config.lineage_id,
@@ -907,4 +911,17 @@ def read_report_model(
         inference_max_batch=config.generation.inference_max_batch,
         inference_device=config.generation.inference_device,
         progress_members=tie.found if tie is not None else {},
+        on_showdown=halted,
     )
+
+
+def _on_showdown(run_dir: Path, inputs: dict[str, str]) -> OnShowdown | None:
+    """Since when and why the run plays on Showdown, from its backend event log (if it has one)."""
+    path = run_dir / EVENT_LOG
+    if not path.exists():
+        return None
+    inputs[EVENT_LOG] = sha256_hex(path.read_bytes())
+    try:
+        return on_showdown(read_run_log(run_dir))
+    except ValueError as exc:
+        raise ReportError(f"{EVENT_LOG}: {exc}") from exc
