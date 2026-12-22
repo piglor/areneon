@@ -309,25 +309,27 @@ class Results:
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
-        self.lines = folder / "lines.jsonl"
         folder.mkdir(parents=True, exist_ok=True)
 
     def restore(self, local: Path) -> None:
         """Brings the lines of earlier sessions to this runtime, unless it already has as many."""
         local.parent.mkdir(parents=True, exist_ok=True)
-        stored = self.lines.stat().st_size if self.lines.is_file() else 0
+        kept = self.folder / local.name
+        stored = kept.stat().st_size if kept.is_file() else 0
         if stored > (local.stat().st_size if local.is_file() else 0):
-            shutil.copyfile(self.lines, local)
+            shutil.copyfile(kept, local)
 
     def keep(self, local: Path) -> None:
         """Copies the lines to the folder, whole or not at all."""
         if local.is_file():
-            partial = self.lines.with_name("lines.partial")
+            partial = self.folder / f"{local.name}.partial"
             shutil.copyfile(local, partial)
-            partial.replace(self.lines)
+            partial.replace(self.folder / local.name)
 
     def record_hours(self, session: str, hours: float, units_per_hour: float) -> None:
-        text = json.dumps({"hours": round(hours, 4), "units_per_hour": units_per_hour})
+        text = json.dumps(
+            {"session": session, "hours": round(hours, 4), "units_per_hour": units_per_hour}
+        )
         write_whole(self.folder / f"session-{session}.json", text)
 
     def sessions(self) -> list[dict[str, Any]]:
@@ -338,14 +340,16 @@ class Results:
         return math.fsum(s["hours"] * s["units_per_hour"] for s in self.sessions())
 
 
-def minutes_left(results: Results, max_hours: float, units_per_hour: float) -> float:
+def minutes_left(
+    results: Results, max_hours: float, units_per_hour: float, limit: float = UNIT_LIMIT
+) -> float:
     """How long this session may still play, from the time limit and the limit of units. Counts what `record_hours` has kept."""
-    if not 0 < units_per_hour <= UNIT_LIMIT:
+    if not 0 < units_per_hour <= limit:
         raise Refused("UNITS_PER_HOUR is what Runtime > View resources shows: a number above 0")
-    by_units = (UNIT_LIMIT - results.units()) / units_per_hour * 60
+    by_units = (limit - results.units()) / units_per_hour * 60
     if by_units <= 0:
         raise Refused(
-            f"the sessions so far count as {results.units():.0f} units, the limit of the experiment is {UNIT_LIMIT:.0f}. "
+            f"the sessions so far count as {results.units():.0f} units, the limit of the experiment is {limit:.0f}. "
             "Nothing more is played; ask before going on"
         )
     return min(max_hours * 60, by_units)
@@ -366,10 +370,14 @@ class Stage:
     out: Path
     processes: int
     machine: str
+    #: What the driver plays, and where the other pair of a match lies.
+    kind: str = "practice"
+    opponent_run_dir: Path | None = None
 
 
 def command(stage: Stage, minutes: float) -> list[str]:
-    options = {
+    options: dict[str, object] = {
+        "kind": stage.kind,
         "design": stage.design,
         "run-dir": stage.run_dir,
         "datasets": stage.datasets,
@@ -379,6 +387,8 @@ def command(stage: Stage, minutes: float) -> list[str]:
         "machine": stage.machine,
         "minutes": round(minutes, 2),
     }
+    if stage.opponent_run_dir is not None:
+        options["opponent-run-dir"] = stage.opponent_run_dir
     argv = [str(stage.node_bin / "node"), str(stage.code / SCRIPT)]
     return argv + [text for name, value in options.items() for text in (f"--{name}", str(value))]
 
@@ -473,7 +483,7 @@ SMOKE_DATASET = "fixtures-v1"
 SMOKE_PROCESSES = 2
 
 
-def smoke_policy_id(preview: str, battle: str, feature_set_hash: str) -> str:
+def sample_policy_id(preview: str, battle: str, feature_set_hash: str) -> str:
     body = {
         "battle": battle,
         "features": feature_set_hash,
@@ -487,11 +497,11 @@ def smoke_policy_id(preview: str, battle: str, feature_set_hash: str) -> str:
 
 
 def smoke_design(
-    design: Mapping[str, Any], teams: Sequence[str], dataset_hash: str, pair: Mapping[str, str]
+    design: Mapping[str, Any], teams: Sequence[str], found_hash: str, pair: Mapping[str, str]
 ) -> dict[str, Any]:
     """The design with one matchup of each half on the fixture teams, two rounds, and the tiny network."""
     halves = [
-        {**h, "dataset_id": SMOKE_DATASET, "dataset_hash": dataset_hash} for h in design["halves"]
+        {**h, "dataset_id": SMOKE_DATASET, "dataset_hash": found_hash} for h in design["halves"]
     ]
     matchups = [
         {"half": h["half"], "own": teams[2 * k], "foe": teams[2 * k + 1], "seat": f"p{k + 1}"}
@@ -509,12 +519,10 @@ def smoke_design(
     }
 
 
-def smoke_stage(
-    root: Path, code: Path, node_bin: Path, folder: Path, run: base.Runner = base.shell
-) -> Stage:
-    """Makes the tiny pair, its run config and the smoke's design. Needs no file of the owner's."""
-    design = read_json(root / DESIGN)
-    fmt = design["format_id"]
+def tiny_pair(
+    code: Path, folder: Path, design: Mapping[str, Any], run: base.Runner = base.shell
+) -> tuple[Path, dict[str, str]]:
+    """A run directory with a tiny random pair and its run config, and the pair's ids."""
     config = read_json(code / "config/training/public-gpu16.json")
     pair_features = {"feature_set": FEATURE_SET, "feature_set_hash": design["feature_set_hash"]}
     config["model"].update({"d_model": 32, "n_layers": 1, "n_heads": 2, "d_ff": 64})
@@ -523,38 +531,52 @@ def smoke_stage(
     run_dir = folder / "run"
     write_whole(run_dir / "run-config.json", json.dumps(config))
     write_whole(folder / "model.json", json.dumps(config["model"]))
-    engine_data = code / "fixtures/showdown" / fmt / "engine-data.json"
     made = {}
     for seed, role in enumerate(("preview", "battle"), 1):
-        argv = [
-            str(code / ".venv/bin/python"),
-            "-I",
-            "-m",
-            "areneon_ml.checkpoint",
-            "init",
+        argv = [str(code / ".venv/bin/python"), "-I", "-m", "areneon_ml.checkpoint", "init"]
+        argv += [
             "--role",
             role,
+            "--seed",
+            str(seed),
+            "--engine-data",
+            str(engine_data(code, design)),
         ]
-        argv += ["--seed", str(seed), "--engine-data", str(engine_data)]
         argv += ["--model-config", str(folder / "model.json"), "--run-dir", str(run_dir)]
         made[role] = json.loads(run(argv))
     ids = {role: value["checkpoint_id"] for role, value in made.items()}
-    pair = {
-        **ids,
-        "sample_policy_id": smoke_policy_id(
-            ids["preview"], ids["battle"], design["feature_set_hash"]
-        ),
-        "encoder_version": made["preview"]["encoder_version"],
-    }
-    datasets = code / "fixtures/teams" / fmt / "datasets"
+    policy = sample_policy_id(ids["preview"], ids["battle"], design["feature_set_hash"])
+    encoder = made["preview"]["encoder_version"]
+    return run_dir, {**ids, "sample_policy_id": policy, "encoder_version": encoder}
+
+
+def engine_data(code: Path, design: Mapping[str, Any]) -> Path:
+    return code / "fixtures/showdown" / str(design["format_id"]) / "engine-data.json"
+
+
+def dataset_hash(
+    code: Path, node_bin: Path, directory: Path, fmt: str, run: base.Runner = base.shell
+) -> str:
+    """The hash of a team dataset, computed by the project's own reader, which checks every team."""
     script = str(code / "packages/team-dataset/scripts/dataset-hash.ts")
-    argv = [str(node_bin / "node"), script, "--dir", str(datasets / SMOKE_DATASET), "--format", fmt]
-    dataset_hash = run(argv).strip()
+    argv = [str(node_bin / "node"), script, "--dir", str(directory), "--format", fmt]
+    return run(argv).strip()
+
+
+def smoke_stage(
+    root: Path, code: Path, node_bin: Path, folder: Path, run: base.Runner = base.shell
+) -> Stage:
+    """Makes the tiny pair, its run config and the smoke's design. Needs no file of the owner's."""
+    design = read_json(root / DESIGN)
+    fmt = design["format_id"]
+    run_dir, pair = tiny_pair(code, folder, design, run)
+    datasets = code / "fixtures/teams" / fmt / "datasets"
+    found = dataset_hash(code, node_bin, datasets / SMOKE_DATASET, fmt, run)
     lines = (datasets / SMOKE_DATASET / "teams-validation.jsonl").read_text().splitlines()
     records = [json.loads(line) for line in lines]
     teams = [r["canonical_team_hash"] for r in records if "Ability: Illusion" not in r["paste"]]
     path = folder / "design.json"
-    write_whole(path, json.dumps(smoke_design(design, teams, dataset_hash, pair)))
+    write_whole(path, json.dumps(smoke_design(design, teams, found, pair)))
     return Stage(
         code, node_bin, path, run_dir, datasets, folder / "lines.jsonl", SMOKE_PROCESSES, "smoke"
     )

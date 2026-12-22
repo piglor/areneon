@@ -126,15 +126,16 @@ def order_index(query: Mapping[str, Any]) -> dict[str, int]:
 
 def read_examples(
     encoder: Encoder, labels: Path, queries: Path, variant: str
-) -> tuple[list[Example], list[Example]]:
-    """The training matchups in playing order, and the kept-back ones. A failed game is left out."""
+) -> tuple[list[tuple[int, Example]], list[Example]]:
+    """The training matchups with their numbers, and the kept-back ones, in the matchups' order. A failed game is left out."""
     asked = {
         row["id"]: row["query"]
         for row in read_lines(queries)
         if row["id"].startswith(f"{variant}-")
     }
     rows = sorted(read_lines(labels), key=lambda row: int(row["id"].removeprefix("label-")))
-    parts: tuple[list[Example], list[Example]] = ([], [])
+    train: list[tuple[int, Example]] = []
+    kept: list[Example] = []
     for row in rows:
         query = asked[f"{variant}-{row['id'].removeprefix('label-')}"]
         index = order_index(query)
@@ -147,10 +148,12 @@ def read_examples(
         ]
         if played:
             orders, results = zip(*played, strict=True)
-            parts[row["kept_back"]].append(
-                Example(encoder.encode(encoder_input(query)), orders, results)
-            )
-    return parts
+            example = Example(encoder.encode(encoder_input(query)), orders, results)
+            if row["kept_back"]:
+                kept.append(example)
+            else:
+                train.append((int(row["id"].removeprefix("label-")), example))
+    return train, kept
 
 
 def to_device(batch: Batch, device: str) -> Batch:
@@ -275,9 +278,9 @@ def train_command(job: Mapping[str, Any]) -> dict[str, Any]:
     start = scale_scores(separate(pair["preview"], game), 1 / PLAY_SCALE)
     encoder = Encoder(game, start.config.encoder)
     train, kept = read_examples(encoder, Path(job["labels"]), Path(job["queries"]), job["variant"])
-    trained, report = fit(
-        start, train[: job.get("matchups", len(train))], kept, job["settings"], job["device"]
-    )
+    # A smaller share of the games: the first so many matchups, less their kept-back ones, which stay the same for every share.
+    used = [example for number, example in train if number < job.get("matchups", number + 1)]
+    trained, report = fit(start, used, kept, job["settings"], job["device"])
     export = Path(job["export_dir"])
     export.mkdir(parents=True, exist_ok=True)
     config = json.loads((run_dir / "run-config.json").read_text(encoding="utf-8"))
@@ -303,9 +306,10 @@ def score_command(job: Mapping[str, Any]) -> dict[str, Any]:
                 torch.sigmoid((logits[a] + logits[b]) / 2 / PLAY_SCALE + output.value[0])
                 for a, b in backs
             ]
-            out[row["id"]] = {"win": [float(c) for c in chances]}
-            if job.get("play", False):
-                out[row["id"]]["play"] = [float(p) for p in logits.softmax(-1)]
+            out[row["id"]] = {
+                "win": [float(c) for c in chances],
+                "play": [float(p) for p in logits.softmax(-1)],
+            }
     if set(out) != set(wanted):
         raise ValueError("a wanted query is not in the file")
     return out

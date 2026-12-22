@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "key": "preview-labels/1",
+  "format_id": "gen9championsvgc2026regmc",
+  "code_commit": "6e7d056620eff8b0ceb0ed58ed9ee00a5a6bfa8a",
+  "showdown_commit": "7244fe8e28fa8bc4d0809ae30d183c608b62bb2b",
+  "feature_set_hash": "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512",
+  "pair": {
+    "preview": "66195861eb55b8fe75945655de3fd33fdf02569f054def692da1fbd7384f8b59",
+    "battle": "6f4bd65b64c9671438173702b2129d297e756802a920d601dffd2118775c3ca4",
+    "sample_policy_id": "policy:a14d95b77bcf92b2e0aaaa545047f5b66fc68d76a0958df8155b4fa10b2af24d",
+    "encoder_version": "enc1:cbfa9c34e19edbab691d36b303e8b9446962bab4e5b602a4b1b8b261f47ef19a"
+  },
+  "halves": {
+    "uniform": "generator-matched",
+    "role-set": "role-sets"
+  },
+  "earlier_datasets": [
+    "train-v1",
+    "train-mix-v1",
+    "train-m2-m-v1",
+    "train-m2-mu-v1",
+    "eval-1254-v1",
+    "eval-m1-rs-v1",
+    "eval-1131-set1",
+    "eval-1131-set2",
+    "eval-m2-usage-v1"
+  ],
+  "inputs": {
+    "finished-plan.json": "93454066350378e7a7777520d1649b4040d26533db7adf984d0dbd738b3e15ed",
+    "finished-games.jsonl": "13625442f879bfeadde04cf67832ca661199b2aedbd76a00af5bc7e2234af88d",
+    "earlier-teams.txt": "b62788b9acd5b1f4c76d23c7a064c8c273760501953a9ea4a6d17b4da5037681"
+  },
+  "datasets": {
+    "label-uniform": {
+      "config": "generator.json",
+      "teams": 6600,
+      "dataset_hash": ""
+    },
+    "label-role-set": {
+      "config": "generator.role-sets-eval.json",
+      "teams": 6600,
+      "dataset_hash": ""
+    },
+    "match-uniform": {
+      "config": "generator.json",
+      "teams": 5500,
+      "dataset_hash": ""
+    },
+    "match-role-set": {
+      "config": "generator.role-sets-eval.json",
+      "teams": 5500,
+      "dataset_hash": ""
+    }
+  },
+  "labels": {
+    "matchups_per_half": 3000,
+    "kept_back_every": 10,
+    "choices": {
+      "network": 4,
+      "random": 4
+    }
+  },
+  "training": {
+    "settings": {
+      "learning_rate": 3e-05,
+      "matchups_per_step": 64,
+      "least_passes": 20,
+      "most_passes": 60,
+      "patience": 5,
+      "largest_gradient": 1.0
+    },
+    "networks": {
+      "full": {
+        "variant": "full",
+        "seed": 1
+      },
+      "full-2": {
+        "variant": "full",
+        "seed": 2
+      },
+      "blind": {
+        "variant": "blind",
+        "seed": 1
+      },
+      "shuffled": {
+        "variant": "shuffled",
+        "seed": 1
+      },
+      "full-1500": {
+        "variant": "full",
+        "seed": 1,
+        "matchups": 1500
+      },
+      "full-3000": {
+        "variant": "full",
+        "seed": 1,
+        "matchups": 3000
+      }
+    }
+  },
+  "matches": {
+    "g3": 1600,
+    "blind": 3400
+  }
+}
