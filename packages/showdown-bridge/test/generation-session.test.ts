@@ -147,7 +147,9 @@ describe("the session loop", () => {
     let asked = 0;
     // The end of the input can be seen a moment before the driver is: it is looked for until the generation ends.
     const orphaned = (): boolean => ++asked > 2;
-    expect(await runSession({ input: lines(...reqs(1)), print: (line) => out.push(line), play: () => new Promise<number>(() => undefined), orphaned })).toBe(1);
+    const left: number[] = [];
+    expect(await runSession({ input: lines(...reqs(1)), print: (line) => out.push(line), play: () => new Promise<number>(() => undefined), orphaned, leave: (code) => void left.push(code) })).toBe(1);
+    expect(left).toEqual([1]); // the process ends there, before anything of the run is closed
     expect(out).toEqual([`{"format":"${GENERATION_SESSION_FORMAT}","kind":"session"}`]);
   });
 

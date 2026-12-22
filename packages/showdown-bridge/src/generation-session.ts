@@ -98,8 +98,8 @@ async function whenOrphaned(orphaned: () => boolean, over: Promise<unknown>): Pr
 }
 
 /** Play the requests of `input` one after the other with `play` (which returns the generation's exit code); the process's exit code. */
-export async function runSession(options: { input: AsyncIterable<string>; print: (line: string) => void; play: (request: GenerationRequest) => Promise<number>; orphaned?: () => boolean }): Promise<number> {
-  const { print, play, orphaned = parentGone } = options;
+export async function runSession(options: { input: AsyncIterable<string>; print: (line: string) => void; play: (request: GenerationRequest) => Promise<number>; orphaned?: () => boolean; leave?: (code: number) => void }): Promise<number> {
+  const { print, play, orphaned = parentGone, leave = (code) => process.exit(code) } = options;
   const say = (value: Record<string, Json>): void => print(jcs(value));
   const lines = options.input[Symbol.asyncIterator]();
   recordStarted("play");
@@ -127,7 +127,8 @@ export async function runSession(options: { input: AsyncIterable<string>; print:
     const { generation } = message.request;
     if (outcome === ORPHANED) {
       playing.catch(() => undefined);
-      return 1;
+      leave(ORPHANED.code); // now: the generation goes on writing while a session is closed, and what the session started ends with it
+      return ORPHANED.code;
     }
     if (outcome.code === undefined) {
       playing.catch(() => undefined); // abandoned: the process ends with the session

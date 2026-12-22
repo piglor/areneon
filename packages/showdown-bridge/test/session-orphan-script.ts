@@ -25,5 +25,6 @@ if (process.argv[2] === "driver") {
     return 0;
   };
   process.exitCode = await runSession({ input: createInterface({ input: process.stdin }), print: console.log, play });
+  await new Promise((resolve) => setTimeout(resolve, 2000)); // a run that takes long to close: an orphan does not wait for it
   process.exit();
 }
