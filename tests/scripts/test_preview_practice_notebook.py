@@ -8,10 +8,12 @@ import json
 import re
 import subprocess
 import sys
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
-from types import ModuleType
-from typing import Any
+from types import ModuleType, SimpleNamespace
+from typing import Any, ClassVar
 
 import pytest
 
@@ -78,7 +80,7 @@ def test_everything_is_checked_before_the_install_and_the_weights_go_last() -> N
         "=== RESULT JSON BEGIN ===",
         "output.eval_js(ASK",
         "pp.forget(folder / pp.PACK_NAME)",
-        "runtime.unassign(",
+        "ending.cancel()\n        if not copied",
     ]
     positions = [text.index(call) for call in order]
     assert positions == sorted(positions)
@@ -88,8 +90,9 @@ def test_everything_is_checked_before_the_install_and_the_weights_go_last() -> N
 class _Colab:
     """Stands in for Colab: a mounted folder, no answer to the question, and a note of when the runtime was ended."""
 
-    def __init__(self, mounted: Path) -> None:
+    def __init__(self, mounted: Path, unmount_fails: bool = False) -> None:
         self.ended = 0
+        self.unmount_fails = unmount_fails
         self.downloads: list[str] = []
         self.modules = {
             name: ModuleType(f"google.colab.{name}")
@@ -102,27 +105,48 @@ class _Colab:
         self.modules["output"].__dict__["eval_js"] = lambda _js, timeout_sec: False
         self.modules["runtime"].__dict__["unassign"] = self._end
 
-    def _unmount(self) -> None:
-        raise OSError("Drive is gone")
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        package = ModuleType("google.colab")
+        package.__dict__.update(self.modules)
+        monkeypatch.setitem(sys.modules, "google", ModuleType("google"))
+        monkeypatch.setitem(sys.modules, "google.colab", package)
+
+    def _unmount(self, timeout_ms: int = 24 * 60 * 60 * 1000) -> None:
+        assert timeout_ms <= 10 * 60 * 1000  # Colab's own default is a day
+        if self.unmount_fails:
+            raise OSError("Drive is gone")
 
     def _end(self) -> None:
         self.ended += 1
 
 
-@pytest.mark.parametrize("broken", ["install", "play", "result", None])
+class _Timer:
+    """Stands in for `threading.Timer`: nothing runs until the test says that the time is over."""
+
+    made: ClassVar[list[_Timer]] = []
+
+    def __init__(self, seconds: float, call: Callable[[], None]) -> None:
+        self.seconds, self.call = seconds, call
+        self.started = self.cancelled = False
+        self.made.append(self)
+
+    def start(self) -> None:
+        self.started = True
+
+    def cancel(self) -> None:
+        self.cancelled = True
+
+
+@pytest.mark.parametrize("broken", ["install", "play", "result", "copy", "unmount", None])
 def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
     broken: str | None,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    colab = _Colab(tmp_path)
-    package = ModuleType("google.colab")
-    package.__dict__.update(colab.modules)
-    monkeypatch.setitem(sys.modules, "google", ModuleType("google"))
-    monkeypatch.setitem(sys.modules, "google.colab", package)
-    for name, module in colab.modules.items():
-        monkeypatch.setitem(sys.modules, f"google.colab.{name}", module)
+    colab = _Colab(tmp_path, unmount_fails=broken == "unmount")
+    waited: list[float] = []
+    colab.install(monkeypatch)
 
     def fail(*_args: Any, **_kw: Any) -> Any:
         raise RuntimeError(f"broken {broken}")
@@ -132,7 +156,15 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
     monkeypatch.setattr(pp, "place_driver", lambda *_a: None)
     monkeypatch.setattr(pp, "play", fail if broken == "play" else lambda *_a: False)
     monkeypatch.setattr(pa, "missing", fail if broken == "result" else lambda *_a: ["a game"])
-    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    monkeypatch.setattr(time, "sleep", waited.append)
+    monkeypatch.setattr(threading, "Timer", _Timer)
+    monkeypatch.setattr(_Timer, "made", [])
+    if broken == "copy":
+
+        def no_copy(*_args: Any) -> None:
+            raise OSError("Drive is full")
+
+        monkeypatch.setattr(pp.Results, "keep", no_copy)
     (tmp_path / "files").mkdir()
     lines = tmp_path / "lines.jsonl"
     lines.write_text('{"id":"a"}\n')
@@ -149,17 +181,36 @@ def test_whatever_fails_after_the_checks_is_said_and_the_runtime_still_ends(
     for source in _code()[2:]:
         exec(source, names)
     said = capsys.readouterr().out
-    assert colab.ended == 1
     assert not (tmp_path / "files").exists()  # the weights on this machine
     if broken is None:
-        assert "What went wrong" not in said and colab.downloads == []
-        assert "Not every game is played yet" in said
-    else:
+        assert "What went wrong" not in said and "Not every game is played yet" in said
+    elif broken in {"install", "play", "result"}:
         assert f"broken {broken}" in said and "What went wrong" in said
-        assert colab.downloads == [str(lines)]
+    # The cell never sleeps for long, and whatever hangs in it, a timer ends the runtime after 45 minutes.
+    assert (
+        max(waited, default=0) <= 30
+        and _Timer.made[0].seconds == 45 * 60
+        and _Timer.made[0].started
+    )
+    assert _Timer.made[0].cancelled
+    if broken in {"copy", "unmount"}:
+        # The newest games may not be in Drive. The browser gets the download only once the cell has ended, so the cell ends
+        # now with the runtime alive, and a timer ends the runtime.
+        assert colab.ended == 0 and colab.downloads == [str(lines)]
+        assert "Files panel" in said and str(lines) in said and "in 20 minutes" in said
+        [_, timer] = _Timer.made
+        assert timer.seconds == 20 * 60 and timer.started and not timer.cancelled
+        timer.call()
+    else:
+        assert colab.downloads == [] and len(_Timer.made) == 1
+    assert colab.ended == 1
+    if broken == "copy":
+        return
+    assert pp.Results(
+        tmp_path / "drive"
+    ).sessions()  # the hours are counted, after a failed install too
     if broken != "install":
         assert (tmp_path / "drive/lines.jsonl").read_text() == lines.read_text()
-        assert pp.Results(tmp_path / "drive").sessions()  # the hours are counted too
 
 
 def _uses(source: str) -> set[tuple[str, str]]:
@@ -194,6 +245,10 @@ def test_the_pages_are_usage_only_and_say_what_the_code_enforces() -> None:
     page = DOC.read_text()
     assert pp.PACK_COMMAND in page and pp.PACK_COMMAND in NOTEBOOK.read_text()
     assert f"{pp.MOST_FAILED_COPIES} copies in a row" in page
+    assert "stop a cell by hand" in NOTEBOOK.read_text() and "you stop a cell yourself" in page
+    assert not re.search(
+        r"\bmain (branch|checkout)|blob/main|`main`", page
+    )  # opened by a link with a commit
     for fact in (
         pp.DRIVE_FOLDER,
         pp.PACK_NAME,
@@ -227,3 +282,31 @@ def test_the_runner_replaces_parameters_and_refuses_an_unknown_one(tmp_path: Pat
     assert run_notebook(path, {"A": 4})["B"] == 5
     with pytest.raises(SystemExit, match="sets no C"):
         run_notebook(path, {"C": 1})
+
+
+def test_ending_the_runtime_is_tried_again_when_colab_does_not_answer(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    tree = ast.parse(_code()[-1])
+    [end] = [n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == "end"]
+    asked: list[int] = []
+
+    def unassign() -> None:
+        asked.append(1)
+        if len(asked) < 3:
+            raise RuntimeError("no answer")
+
+    waited: list[float] = []
+    monkeypatch.setattr(time, "sleep", waited.append)
+    names: dict[str, Any] = {"time": time, "runtime": SimpleNamespace(unassign=unassign)}
+    exec(compile(ast.Module([end], []), "end", "exec"), names)
+    names["end"]()
+    assert len(asked) == 3 and waited == [60, 60] and "no answer" in capsys.readouterr().out
+
+
+def test_a_rerun_stops_the_timer_that_would_end_the_runtime_under_it() -> None:
+    timer = _Timer(1, lambda: None)
+    source = _code()[1]
+    exec(source[: source.index("STARTED =")], {"ending": timer})
+    assert timer.cancelled
+    exec(source[: source.index("STARTED =")], {})  # the first run has none
