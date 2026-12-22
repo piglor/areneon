@@ -2,20 +2,23 @@
 // generation, and its pair plays the pair battles of a shard behind the real policy worker, with blocks of the source the run config names.
 // Showdown stands in for the native engine. Needs the project's Python environment (skipped without it, unless
 // ARENEON_REQUIRE_PYTHON_WORKER=1, which the typescript CI job sets).
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { ACTIVE_OPEN_FORMAT, activeFormatSample, type BeliefFeaturesFactory, goldenTeamVocabulary, resolveFormat, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { ACTIVE_OPEN_FORMAT, type Actor, activeFormatSample, type BeliefFeaturesFactory, goldenTeamVocabulary, resolveFormat, runBattle, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { readerSha256 } from "../../public-state/src/index.ts";
+import { interpretChannel, readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
-import { AUDIT_FILES, type CampaignBattle } from "../src/native-campaign.ts";
+import { freshSpec } from "../src/differential-battle.ts";
+import { AUDIT_FILES, type CampaignBattle, campaignSeed } from "../src/native-campaign.ts";
 import { pairWorker, readShard, runCampaign } from "../src/native-campaign-cli.ts";
+import { armPool } from "../src/native-engine-arm-cli.ts";
 import { readPairIdentity } from "../src/native-campaign-pair.ts";
 import { checkPairTestSources, readPairTests } from "../src/native-check-report.ts";
 import { passed, passingTests } from "./support/pair-tests.ts";
+import { commitFork } from "./support/fork-repo.ts";
 import { DATA, json, loop, PYTHON, ROOT, SOURCE } from "./support/progress-run.ts";
 import { engine, FORMAT } from "./support.ts";
 
@@ -63,10 +66,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       mkdirSync(dirname(join(fork, file)), { recursive: true });
       writeFileSync(join(fork, file), file);
     }
-    const git = (...args: string[]): string => execFileSync("git", ["-C", fork, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
-    git("init", "-q");
-    git("add", ".");
-    git("commit", "-q", "-m", "x");
+    const commit = commitFork(fork);
     /** The real belief's block with every field unknown, as the model gives one it refuses. */
     const refusing: BeliefFeaturesFactory = (context) => {
       const real = createBeliefFeatures(context);
@@ -81,7 +81,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       };
     };
     const native = (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never;
-    const head = ["--fork-commit", git("rev-parse", "HEAD"), "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--battles", "4", ...passed(readPairIdentity(run, 1, null, PYTHON, DATA).policy_id)];
+    const head = ["--fork-commit", commit, "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--battles", "4", ...passed(readPairIdentity(run, 1, null, PYTHON, DATA).policy_id)];
     const said: string[] = [];
     const ledger = (shard: string, ...more: string[]): Promise<unknown> => runCampaign(["ledger", ...head, ...more, "--shards", shard, "--out", `${shard}.ledger`, "--report", `${shard}.report`, "--fork-dir", fork], ROOT, undefined, { native, regression_limit: 1 });
     const [bad, good] = [join(dir, "bad.jsonl"), join(dir, "good.jsonl")];
@@ -133,6 +133,38 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(mixed.out.t3).toBeUndefined();
     expect(mixed.err).toContain("not of the range the rule keeps for these tests");
   }, 900_000);
+
+  it("the worker refuses a foe that has shown four moves and Struggle: an encoder with four move places never hides one", async () => {
+    // Battle 1 (random-legal, so no network decides it) of this commit's corpus: a foe runs out of usable moves late in the battle.
+    const pool = armPool(engine);
+    const spec = freshSpec(campaignSeed({ backend_commit: "19b".padStart(40, "0") }), pool, 1, FORMAT, 100);
+    const worker = await pairWorker(engine, run, PYTHON, undefined, readPairIdentity(run, 1, null, PYTHON, DATA));
+    const shown: string[][] = [];
+    const answers: string[] = [];
+    try {
+      await worker.beginGame();
+      const pair = worker.actors(pool.known_synthetic)(1, spec.seed, spec.teams as never, spec.format_id).p1;
+      let most = 0;
+      const p1: Actor = async (request, context) => {
+        const { frames } = interpretChannel("p1", [...(context?.channel ?? [])]);
+        const moves = (frames[frames.length - 1]?.state.opponent.roster ?? []).map((mon) => mon.moves_revealed).sort((a, b) => b.length - a.length)[0] ?? [];
+        // Asked when the most moves any foe has shown grows to four and to five.
+        if (moves.length > most && moves.length >= 4) {
+          shown.push([...moves]);
+          answers.push(await Promise.resolve(pair(request, context)).then(() => "answered", (error: Error) => error.message));
+        }
+        most = Math.max(most, moves.length);
+        return spec.actors.p1(request, context);
+      };
+      await runBattle({ engine, formatId: spec.format_id, seed: spec.seed, teams: spec.teams, actors: { p1, p2: spec.actors.p2 }, maxTurns: spec.max_turns });
+    } finally {
+      await worker.close();
+    }
+    expect(shown.map((moves) => moves.length)).toEqual([4, 5]);
+    expect(shown[1]?.at(-1)).toBe("struggle");
+    expect(answers[0]).toBe("answered");
+    expect(answers[1]).toContain("a Pokémon shows 5 moves, more than max_moves");
+  }, 300_000);
 
   it("refuses a run config whose sheet source this checkout does not compute, before a worker starts", async () => {
     const identity = readPairIdentity(run, 1, null, PYTHON, DATA);

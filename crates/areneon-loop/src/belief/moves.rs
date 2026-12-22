@@ -10,7 +10,7 @@
 // The DP and the Poisson design are written in the papers' notation (`e`, `w`, `m`, `k`).
 #![allow(clippy::many_single_char_names)]
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
@@ -164,10 +164,16 @@ pub fn move_model(
         .iter()
         .filter(|m| !forced_set.contains(m.id.as_str()) && m.a > BigInt::zero())
         .collect();
-    let odds: Vec<Ratio> = open
-        .iter()
-        .map(|m| Ratio::new(m.a.clone(), &m.b - &m.a))
-        .collect::<Option<_>>()?;
+    let mut known: HashMap<(&BigInt, &BigInt), Ratio> = HashMap::new();
+    let mut odds: Vec<Ratio> = Vec::with_capacity(open.len());
+    for m in &open {
+        let made = match known.get(&(&m.a, &m.b)) {
+            Some(made) => made.clone(),
+            None => Ratio::new(m.a.clone(), &m.b - &m.a)?,
+        };
+        known.insert((&m.a, &m.b), made.clone());
+        odds.push(made);
+    }
     let (_, weights) = integerise(&odds);
     let weight_of: BTreeMap<&str, &BigInt> = open
         .iter()
@@ -219,6 +225,18 @@ pub fn move_model(
         .iter()
         .filter_map(|m| weight_of.get(m.id.as_str()).map(|w| (*w).clone()))
         .collect();
+    // Moves of equal odds have equal inclusions: each distinct weight is worked out once.
+    let mut distinct: Vec<&BigInt> = Vec::new();
+    let mut seen: HashMap<&BigInt, usize> = HashMap::new();
+    let class_of: Vec<usize> = rest_weights
+        .iter()
+        .map(|w| {
+            *seen.entry(w).or_insert_with(|| {
+                distinct.push(w);
+                distinct.len() - 1
+            })
+        })
+        .collect();
     let target_weight = targets.iter().fold(BigInt::one(), |product, id| {
         weight_of
             .get(id.as_str())
@@ -256,14 +274,15 @@ pub fn move_model(
         .filter_map(|m| weight_of.get(m.id.as_str()).map(|w| (*w).clone()))
         .collect();
     let full = elementary(&open_weights, highest - forced.len());
+    // Per size: its weight, and the inclusion of a candidate of each distinct weight.
     let mut draws: Vec<(Ratio, Vec<Ratio>)> = Vec::new();
     for (size, prior) in &sizes {
         let r = size - forced.len();
         let t = targets.len();
         let e_rest = elementary(&rest_weights, r - t);
         let given = Ratio::new(&target_weight * &e_rest[r - t], full[r].clone())?;
-        let mut chosen = Vec::with_capacity(rest.len());
-        for w in &rest_weights {
+        let mut chosen = Vec::with_capacity(distinct.len());
+        for w in distinct.iter().copied() {
             if r - t == 0 {
                 chosen.push(Ratio::zero());
                 continue;
@@ -292,14 +311,17 @@ pub fn move_model(
         .into_iter()
         .map(|id| (id, Ratio::one()))
         .collect();
-    for (k, m) in rest.iter().enumerate() {
-        let mut p = Ratio::zero();
-        for (weight, chosen) in &draws {
-            let share = weight.div(&likelihood)?;
-            p = p.add(&share.mul(chosen.get(k)?));
+    let mut included = vec![Ratio::zero(); distinct.len()];
+    for (weight, chosen) in &draws {
+        let share = weight.div(&likelihood)?;
+        for (p, given) in included.iter_mut().zip(chosen) {
+            *p = p.add(&share.mul(given));
         }
+    }
+    for (m, class) in rest.iter().zip(&class_of) {
+        let p = included.get(*class)?;
         if !p.is_zero() {
-            inclusion.push((m.id.clone(), p));
+            inclusion.push((m.id.clone(), p.clone()));
         }
     }
     inclusion.sort_by(|a, b| a.0.cmp(&b.0));
