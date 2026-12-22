@@ -69,6 +69,9 @@ jobs:
           mkdir -p "$RUNNER_TEMP/runtime"
           cd "$RUNNER_TEMP/runtime"
           df -h . && nproc && free -g
+          # THROWAWAY (trial branch only): main memory while it runs, every 5 seconds
+          ( while sleep 5; do echo "$(date -u +%T) $(awk '/MemAvailable/{print int($2/1024)}' /proc/meminfo) $(pgrep -fc digest_service || true)"; done > "$RUNNER_TEMP/memory.log" ) &
+          watching=$!; trap 'kill $watching; echo "LOWEST MEMORY (time, MiB available, digest processes):"; sort -k2 -n "$RUNNER_TEMP/memory.log" | head -3; echo "MOST DIGEST PROCESSES:"; sort -k3 -n "$RUNNER_TEMP/memory.log" | tail -1' EXIT
           sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
             "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
