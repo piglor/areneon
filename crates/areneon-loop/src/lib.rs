@@ -30,6 +30,7 @@ pub mod policy_id;
 pub mod priors;
 pub mod record;
 pub mod replay;
+pub mod routing;
 pub mod sampler;
 pub mod seat_log;
 pub mod shadow;

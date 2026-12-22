@@ -14,7 +14,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use areneon_loop::encode::{EncodeError, RowEncoder};
+use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
+use areneon_loop::belief::trapping::{TrapCandidate, TrapInput, TrapLevel, TrapProbe};
+use areneon_loop::belief::vocab::BeliefVocabulary;
+use areneon_loop::encode::{EncodeError, RowEncoder, SheetServing};
 use areneon_loop::engine::{
     Candidate, Channel, Engine, EngineError, Outcome, Picked, Request, Role, Slot, Start, Tail,
 };
@@ -23,6 +27,7 @@ use areneon_loop::host::{Host, HostError, RowInfo, run_with_policy};
 use areneon_loop::plan::{PlanEntry, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, NullPolicy};
 use areneon_loop::record::NativeGameRecord;
+use areneon_loop::routing::RoutingLedger;
 use areneon_loop::sampler::Player;
 use areneon_loop::wave::{AttemptError, Config, RecordMode, SamplingMode, skip_cap};
 use areneon_observe::corpus::{self, Kind};
@@ -1096,5 +1101,211 @@ fn more_skips_than_the_cap_void_the_attempt() {
 fn the_cap_is_one_game_in_a_hundred_and_at_least_one() {
     for (planned, cap) in [(0, 1), (1, 1), (100, 1), (101, 2), (512, 6), (1000, 10)] {
         assert_eq!(skip_cap(planned), cap, "{planned} games");
+    }
+}
+
+// ---- per-game routing of the opponent sheet ----
+
+/// A probe that shows what the own request observed: it constrains nothing, and never declines.
+struct Echo;
+
+impl TrapProbe for Echo {
+    fn shows(&self, input: &TrapInput, _: &TrapCandidate) -> Option<Vec<TrapLevel>> {
+        Some(input.observed.clone())
+    }
+}
+
+fn read_json(path: &str) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(root().join(path)).unwrap()).unwrap()
+}
+
+/// The first battles of the belief corpus as recorded games (closed regime, both seats own).
+fn belief_games(count: usize) -> Vec<Recorded> {
+    let format = read_json("config/regulation/active.json")["format_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let reference = read_json("fixtures/native-loop/belief-blocks.json");
+    reference["battles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .take(count)
+        .map(|battle| {
+            let file = read_json(&format!(
+                "fixtures/showdown/{format}/random/{}.json",
+                battle["id"].as_str().unwrap()
+            ));
+            let seat = |s: &str| -> Vec<String> {
+                file["channels"][s]["lines"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|l| l.as_str().unwrap().to_owned())
+                    .collect()
+            };
+            let team = |s: &str| file["teams"][s].as_array().unwrap().clone();
+            Recorded {
+                lines: [seat("p1"), seat("p2")],
+                teams: [team("p1"), team("p2")],
+            }
+        })
+        .collect()
+}
+
+/// The committed native battle routing ledger of the active format (the one file of its name that holds the engine pin).
+fn ledger_file() -> PathBuf {
+    let active: Value = serde_json::from_str(
+        &std::fs::read_to_string(root().join("config/regulation/active.json")).unwrap(),
+    )
+    .unwrap();
+    let prefix = format!(
+        "{}.native-battle.routing.",
+        active["format_id"].as_str().unwrap()
+    );
+    let mut found: Vec<PathBuf> = std::fs::read_dir(root().join("config/backends"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".jsonl"))
+        })
+        .collect();
+    found.sort();
+    found.pop().expect("a committed routing ledger")
+}
+
+/// The real routing ledger with every entity admitted but `withheld`, which is unlisted.
+fn ledger_without(withheld: &str) -> RoutingLedger {
+    let text = std::fs::read_to_string(ledger_file()).unwrap();
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let row: Value = serde_json::from_str(line).unwrap();
+        if let Some(entity) = row.get("entity") {
+            if entity["id"] == withheld {
+                continue;
+            }
+            out.push(
+                serde_json::json!({"entity": {"admitted": true, "exercised": 1, "id": entity["id"]}})
+                    .to_string(),
+            );
+        } else if row.get("header").is_some() {
+            out.push(line.to_owned());
+        }
+    }
+    RoutingLedger::read(&out.join("\n")).unwrap()
+}
+
+/// A closed-regime encoder over the games' teams with the sheet belief and `ledger`.
+fn sheet_encoder(games: &[Recorded], ledger: RoutingLedger) -> RowEncoder {
+    let reference = read_json("fixtures/native-loop/belief-blocks.json");
+    let format = read_json("config/regulation/active.json")["format_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let setup = BeliefSetup {
+        prior: UsagePrior::read(&read_json(&format!(
+            "config/opponent-model/{format}/{}",
+            reference["prior"].as_str().unwrap()
+        )))
+        .unwrap(),
+        vocabulary: BeliefVocabulary::read(
+            &read_json(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read_json(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
+        .unwrap(),
+        config: BeliefConfig::read(&read_json(&format!(
+            "config/opponent-model/{format}/{}",
+            reference["config"].as_str().unwrap()
+        )))
+        .unwrap(),
+        features_hash: reference["block_hash"].as_str().unwrap().to_owned(),
+        k: SHEET_K,
+    };
+    let serving = SheetServing::new(setup, Box::new(Echo), ledger);
+    let mut config = encoder_config();
+    config.options.opponent_sheet =
+        areneon_observe_core::encoder::options::hash_of(reference["block_hash"].as_str().unwrap());
+    let teams = games
+        .iter()
+        .flat_map(|g| [g.teams[0].clone(), g.teams[1].clone()])
+        .collect();
+    RowEncoder::load(&root(), config, teams, Regime::Closed, 40_000)
+        .unwrap()
+        .with_sheets(serving)
+        .unwrap()
+}
+
+#[test]
+fn a_game_the_ledger_does_not_guarantee_fails_the_attempt_and_the_others_are_served() {
+    let mut games = belief_games(3);
+    // Game 1's own first Pokemon holds an item no other team of the pool holds, and the ledger does not list it.
+    let held: Vec<String> = games
+        .iter()
+        .flat_map(|g| g.teams.iter().flatten())
+        .filter_map(|set| set["item"].as_str().map(str::to_owned))
+        .collect();
+    let ledger_text = std::fs::read_to_string(ledger_file()).unwrap();
+    let id_of = |name: &str| {
+        name.chars()
+            .filter(char::is_ascii_alphanumeric)
+            .collect::<String>()
+            .to_lowercase()
+    };
+    let spare = ledger_text
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter_map(|row| row["entity"]["id"].as_str().map(str::to_owned))
+        .find(|id| {
+            id.strip_prefix("item:")
+                .is_some_and(|item| !held.iter().any(|h| id_of(h) == item))
+        })
+        .expect("an item no recorded team holds");
+    let item = spare.strip_prefix("item:").unwrap().to_owned();
+    games[1].teams[0][0]["item"] = Value::String(item);
+    let encoder = Arc::new(sheet_encoder(&games, ledger_without(&spare)));
+    let expected: Vec<u32> = (0..3)
+        .filter(|g| {
+            let (a, b) = (2 * *g as usize, 2 * *g as usize + 1);
+            !matches!(encoder.unadmitted(a, b), Ok(None))
+                || !matches!(encoder.unadmitted(b, a), Ok(None))
+        })
+        .collect();
+    assert!(
+        expected.contains(&1),
+        "{expected:?}: the withheld item gaps game 1"
+    );
+    assert!(expected.len() < 3, "{expected:?}: some game is guaranteed");
+    let cfg = config(encoder);
+    let games = Arc::new(games);
+    let guaranteed: Vec<u32> = (0..3).filter(|g| !expected.contains(g)).collect();
+    for slots in [1, 2, 3] {
+        // The games the ledger guarantees play as they do on a plan without the others.
+        let mut h = host_of(&cfg, &games, &guaranteed, slots).skipping();
+        let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
+        assert_eq!(
+            records.iter().map(|r| r.plan_index).collect::<Vec<_>>(),
+            guaranteed,
+            "slots {slots}"
+        );
+        assert!(h.skipped().is_empty(), "slots {slots}");
+        // A plan with a game the ledger does not guarantee fails the attempt loudly, with or without the skip opt-in: the
+        // game is never started natively and never dropped (a biased sample).
+        for skipping in [false, true] {
+            let mut h = host_of(&cfg, &games, &[0, 1, 2], slots);
+            if skipping {
+                h = h.skipping();
+            }
+            let error = run_with_policy(&mut h, &mut NullPolicy).unwrap_err();
+            assert!(
+                matches!(
+                    error,
+                    HostError::Attempt(AttemptError::Rows(EncodeError::Unrouted(_)))
+                ),
+                "{error:?}"
+            );
+            assert!(h.skipped().is_empty());
+        }
     }
 }

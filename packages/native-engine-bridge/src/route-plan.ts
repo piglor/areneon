@@ -11,6 +11,7 @@ import type { PokemonSet } from "@areneon/showdown-bridge";
 
 type TraceTeam = BattleTrace["teams"]["p1"];
 import { routeGame, type Standing } from "./standing.ts";
+import { SheetRouteError, type SheetRouteData, sheetEntities } from "./sheet-route.ts";
 
 /** The actor ids that have a native implementation, by prefix: the learned pair, `random-legal` and `actor-rule` (ADR-032 section 7). */
 export const NATIVE_ACTOR_PREFIXES: readonly string[] = ["actor-rule@", "policy:", "random-legal@"];
@@ -27,7 +28,7 @@ export interface PlanGame {
   actors: { p1: string; p2: string };
 }
 
-export type GameRoute = { game: number; route: "native" } | { game: number; route: "showdown"; reason: "mode" | "scripted_actor" | "entity" | "pair"; detail?: string };
+export type GameRoute = { game: number; route: "native" } | { game: number; route: "showdown"; reason: "mode" | "scripted_actor" | "entity" | "pair" | "sheet"; detail?: string };
 
 export interface RouteCounts {
   games: number;
@@ -53,6 +54,19 @@ export interface RoutePlanInput {
   pool_hash: string;
   /** The prefixes of the actors that play natively (default `NATIVE_ACTOR_PREFIXES`). */
   native_actors?: readonly string[];
+  /**
+   * Set when the encoder builds `opponent_sheet` blocks: the belief's data. A game of a learned seat also needs the engine entities that seat's blocks can ask
+   * about admitted (`sheetEntities`, the twin of the native rows' `unadmitted`), else it plays on Showdown in the same run; a species the data does not know
+   * routes it with reason `sheet`.
+   */
+  sheet?: SheetRouteData;
+  /**
+   * The learned seats' encoder reads `opponent_sheet` (the run's encoder options name it). Then `sheet` is required whenever a seat reads blocks:
+   * a plan is never routed unscreened (`RoutePlanError`).
+   */
+  opponent_sheet?: boolean;
+  /** The actor prefix of the seats that read blocks (default `policy:`). */
+  sheet_actors?: readonly string[];
 }
 
 const GENDERS: readonly string[] = ["", "M", "F", "N"];
@@ -68,7 +82,7 @@ export function gameEntities(p1: readonly PokemonSet[], p2: readonly PokemonSet[
   return routingEntities({ teams: { p1: p1.map(traceSet) as TraceTeam, p2: p2.map(traceSet) as TraceTeam } }, forms);
 }
 
-const KNOWN_REASONS: readonly string[] = ["mode", "scripted_actor", "entity", "pair"];
+const KNOWN_REASONS: readonly string[] = ["mode", "scripted_actor", "entity", "pair", "sheet"];
 
 /** Games on Showdown by reason and detail, sorted by reason then detail. Fails closed on a reason this router does not know (a count under an unnamed reason would hide a route). */
 export function detailCounts(routes: readonly GameRoute[]): RouteCounts["details"] {
@@ -88,6 +102,10 @@ export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts:
   if (input.standing.routing.routing_format === 1) {
     if (input.standing.ledger.corpora.find((c) => c.kind === "fresh")?.pool_hash !== input.pool_hash) throw new RoutePlanError("routing_format 1 reads listed pairs, whose evidence is about the pool the ledger's fresh corpus was drawn from: this run draws from another pool (use routing_format 2, or a ledger built on this pool)");
   }
+  const readers = input.sheet_actors ?? ["policy:"];
+  if (input.opponent_sheet === true && input.sheet === undefined && input.games.some((g) => [g.actors.p1, g.actors.p2].some((id) => readers.some((prefix) => id.startsWith(prefix))))) {
+    throw new RoutePlanError("the learned seats read opponent_sheet blocks, and the router has no belief data to screen their entities with: a plan is never routed unscreened");
+  }
   const seen = new Set<number>();
   const routes: GameRoute[] = [];
   for (const entry of input.games) {
@@ -97,10 +115,24 @@ export function routePlan(input: RoutePlanInput): { routes: GameRoute[]; counts:
     const p2 = input.teams[entry.teams.p2];
     if (p1 === undefined || p2 === undefined) throw new RoutePlanError("a team index is not in the pool");
     const foreign = [entry.actors.p1, entry.actors.p2].find((id) => !prefixes.some((prefix) => id.startsWith(prefix)));
-    const routed = routeGame(input.standing, gameEntities(p1, p2, input.forms));
+    const reading = (id: string): boolean => readers.some((prefix) => id.startsWith(prefix));
+    let blocks: string[] = [];
+    let unknown = false;
+    if (input.sheet !== undefined) {
+      try {
+        const seats = [entry.actors.p1, entry.actors.p2];
+        const own = [reading(seats[0] as string) ? sheetEntities(p1, p2, input.sheet) : [], reading(seats[1] as string) ? sheetEntities(p2, p1, input.sheet) : []];
+        blocks = own.flat();
+      } catch (error) {
+        if (!(error instanceof SheetRouteError)) throw error;
+        unknown = true;
+      }
+    }
+    const routed = routeGame(input.standing, [...gameEntities(p1, p2, input.forms), ...blocks]);
     const reason = routed.route === "native" ? null : routed.reason;
     if (reason === "mode") routes.push({ game: entry.game, route: "showdown", reason: "mode" });
     else if (foreign !== undefined) routes.push({ game: entry.game, route: "showdown", reason: "scripted_actor", detail: foreign });
+    else if (unknown) routes.push({ game: entry.game, route: "showdown", reason: "sheet", detail: "unknown_species" });
     else if (reason === null) routes.push({ game: entry.game, route: "native" });
     else if ("entity" in reason) routes.push({ game: entry.game, route: "showdown", reason: "entity", detail: reason.entity });
     else routes.push({ game: entry.game, route: "showdown", reason: "pair", detail: reason.pair.join("|") });

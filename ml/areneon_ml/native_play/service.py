@@ -1037,6 +1037,14 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     parser.add_argument("--slots", type=int, default=None, help="game slots of each worker")
     parser.add_argument("--regime", choices=["closed", "open"], default=None)
     parser.add_argument("--damage-aware-config", help="the damage-aware seat's configuration")
+    parser.add_argument(
+        "--sheet-config",
+        help=(
+            "a JSON file naming the sheet belief the workers build the opponent_sheet block from "
+            "(prior, vocabulary, belief_config, features_hash, routing_ledger); needed exactly "
+            "when the encoder has the opponent_sheet option"
+        ),
+    )
     parser.add_argument("--rinv-cache", default=os.environ.get("ARENEON_RINV_CACHE"))
     parser.add_argument(
         "--control",
@@ -1045,6 +1053,16 @@ def parse_args(argv: Sequence[str]) -> argparse.Namespace:
     )
     parser.add_argument("--parent-pid", type=int, help="with --control: the process to die with")
     return parser.parse_args(list(argv))
+
+
+def encoder_config_text(encoder: dict[str, Any], sheet_config: str | None) -> str:
+    """The encoder configuration file the workers read: the network's encoder, and under ``sheet``
+    the sheet belief of ``--sheet-config`` when there is one (a worker refuses the option without
+    it)."""
+    config = dict(encoder)
+    if sheet_config is not None:
+        config["sheet"] = json.loads(Path(sheet_config).read_text(encoding="utf-8"))
+    return json.dumps(config, sort_keys=True)
 
 
 def worker_arguments(args: argparse.Namespace, encoder_config: Path, root: str) -> list[str]:
@@ -1133,7 +1151,9 @@ def main(argv: Sequence[str], ports: Any = None, control_fds: tuple[int, int] = 
             service.ensure_environment(args, ports, directory)
         config = directory / ENCODER_CONFIG_FILE
         config.write_text(
-            json.dumps(service.networks["battle"].config.encoder.as_dict(), sort_keys=True),
+            encoder_config_text(
+                service.networks["battle"].config.encoder.as_dict(), args.sheet_config
+            ),
             encoding="utf-8",
         )
         with phase(PHASE_PROCESS, "spawn"):
