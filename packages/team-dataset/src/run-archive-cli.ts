@@ -107,7 +107,7 @@ async function pushOnce(store: ObjectStore, run: ArchivedRun, say: (line: string
 async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps: RunArchiveDeps): Promise<number | null> {
   const say = (line: string): void => deps.err(`run-archive: ${line}`);
   let watch: WatchLog | null = null;
-  let failing: string | null = null;
+  let failing: string | null = "not_checked_yet"; // until this push has seen that the bucket holds what the last one stored
   const beat = (): void => writePushHeartbeat(run.dir, failing);
   for (let recheck = true; ; ) {
     // Read before the push: a run that stops meanwhile gets one more round.

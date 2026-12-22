@@ -128,8 +128,10 @@ class Plateau:
 
     @property
     def needed(self) -> int:
-        """The oldest generation a match being played, or the next one, evaluates."""
-        return self.asked + (0 if self.playing else self.limits.plateau_every)
+        """The oldest generation that must not change: the anchor of the match being played, or the
+        next one a match evaluates. (An anchor may be pruned before its match, not during it.)"""
+        every = self.limits.plateau_every
+        return self.asked - every if self.playing else self.asked + every
 
     def _match(self, generation: int) -> str:
         return f"anchor-g{generation - self.limits.plateau_every}-sample"

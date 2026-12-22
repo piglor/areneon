@@ -7,8 +7,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.learner.config import oldest_labels
 from areneon_ml.loop import layout
-from areneon_ml.loop.prune import PruneError, Pruner, confirmed_manifests
+from areneon_ml.loop.prune import (
+    PruneError,
+    Pruner,
+    aggregated_generations,
+    confirmed_manifests,
+)
 
 BULK = ("stream.jsonl", "learner-1.safetensors", "episodes/a.json")
 KEPT = ("generation.json", "records/battle.json")
@@ -97,6 +103,32 @@ def test_a_generation_whose_hash_differs_from_its_index_is_never_deleted(run: Pa
 def test_the_newest_generation_is_always_kept(run: Path) -> None:
     with pytest.raises(PruneError):
         Pruner(run, 0)
+
+
+@pytest.mark.parametrize(
+    ("aggregate", "left"), [(1, [3]), (2, [3]), (3, [2, 3]), (9, [0, 1, 2, 3])]
+)
+def test_the_generations_whose_labels_the_next_one_trains_on_stay_whole(
+    run: Path, aggregate: int, left: list[int]
+) -> None:
+    state(run, 3)
+    config = run.with_name("config.json")
+    config.write_text(json.dumps({"ppo": {"search_distill": {"aggregate_generations": aggregate}}}))
+    Pruner(run, 1, aggregated_generations(config)).step(3, 4)
+    assert whole(run) == left
+    for generation in range(max(0, oldest_labels(4, aggregate)), 4):
+        layout.verify_generation(layout.generation_dir(run, generation), generation)
+
+
+def test_a_config_that_does_not_say_what_is_read_is_refused(tmp_path: Path) -> None:
+    config = tmp_path / "config.json"
+    for text in ("{}", '{"ppo": {}}', '{"ppo": {"search_distill": null}}'):
+        config.write_text(text)
+        assert aggregated_generations(config) == 1
+    for text in ("[]", "{", '{"ppo": {"search_distill": {}}}'):
+        config.write_text(text)
+        with pytest.raises(PruneError, match="does not say"):
+            aggregated_generations(config)
 
 
 @pytest.mark.parametrize(

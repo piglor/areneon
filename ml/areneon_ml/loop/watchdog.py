@@ -79,7 +79,12 @@ from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
 from areneon_ml.loop.left_behind import Started, match_mark, named
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Child, Plateau, end_group
-from areneon_ml.loop.prune import PruneError, Pruner, confirmed_manifests
+from areneon_ml.loop.prune import (
+    PruneError,
+    Pruner,
+    aggregated_generations,
+    confirmed_manifests,
+)
 from areneon_ml.loop.run_limits import PreflightError, RunLimits, Start, preflight, read_limits
 
 #: Apart from the run command's own codes, so that a supervisor can tell when not to start again.
@@ -307,16 +312,25 @@ class Watch:
             self.say(f"watchdog: {note}")
         judge.notes.clear()
         self.plateau.notes.clear()
-        if stop is None and self.pruner is not None:
-            # A generation not judged yet, or that a plateau match reads, stays whole.
-            try:
-                freed = self.pruner.step(newest, min(judge.done + 1, self.plateau.needed))
-            except PruneError as exc:
-                self.say(f"watchdog: pruning is over: {exc}")
-                self.pruner, freed = None, 0
-            if freed and self.pruner is not None:
-                self.say(f"watchdog: pruned to generation {self.pruner.next - 1}, {freed} bytes")
+        if stop is None:
+            self._prune(newest)
         return stop
+
+    def _prune(self, newest: int) -> None:
+        """Free the disk of what the bucket surely has: nothing while the push is silent or fails,
+        for then nobody has looked whether the bucket still holds what the push state says."""
+        if self.pruner is None or push_silence(self.judge.run_dir, time.time()) is not None:
+            return
+        # A generation not judged yet, or that a plateau match reads, stays whole.
+        try:
+            freed = self.pruner.step(newest, min(self.judge.done + 1, self.plateau.needed))
+        except (PruneError, OSError) as exc:
+            why = exc if isinstance(exc, PruneError) else f"a file could not be deleted ({exc})"
+            self.say(f"watchdog: pruning is over: {why}")
+            self.pruner = None
+            return
+        if freed:
+            self.say(f"watchdog: pruned to generation {self.pruner.next - 1}, {freed} bytes")
 
     def run(self) -> int:
         """Watch until the child ends or a limit is reached; returns the exit code."""
@@ -671,9 +685,11 @@ def main(
                 done=saved.plateau_done,
                 missed=saved.plateau_missed,
             )
-            pruner = None if args.prune_keep is None else Pruner(run_dir, args.prune_keep)
+            pruner = None
+            if args.prune_keep is not None:
+                pruner = Pruner(run_dir, args.prune_keep, aggregated_generations(args.config))
             return _watched(run_dir, judge, plateau, pruner, saved, started, env, say)
-    except PreflightError as exc:
+    except (PreflightError, PruneError) as exc:
         for line in str(exc).splitlines():
             print(f"watchdog: refused: {line}", file=sys.stderr)
         return EXIT_REFUSED

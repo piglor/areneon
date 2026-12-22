@@ -159,11 +159,22 @@ done' > /dev/null 2>&1 &
 
 ## Keeping the disk free
 
-A generation of 2,304 games takes about 2.4 GB, nearly all of it files no later generation reads. With
-`--prune-keep 2` the watchdog deletes those files (the training stream, the learner state's tensors and the Episodes)
-from every generation but the newest two, and only from generations the results bucket holds
-(`docs/run-results.md`): without a push nothing is ever deleted. A generation still to be judged, or that a plateau
-match reads, is kept. `run-archive.ts pull` brings everything back.
+A generation of 2,304 games takes about 2.4 GB, nearly all of it bulk files that later generations do not need. With
+`--prune-keep 2` the watchdog deletes them from every generation but the newest two:
+
+- `stream.jsonl`, the training stream;
+- `learner-<g>.safetensors`, the learner's state;
+- everything under `episodes/`.
+
+The manifest, the records, the reports, the metrics and the checkpoints stay. A generation is pruned only when the
+results bucket holds it and the push is running without a failure at that moment (`docs/run-results.md`): without a push
+nothing is ever deleted. A generation still to be judged, one that a plateau match reads, and those whose labels the
+next generation trains on (`ppo.search_distill`) are kept. If anything goes wrong the pruning ends, the log says so, and
+the run goes on.
+
+A pruned run on the machine still plays, resumes and is pushed. What verifies every generation whole refuses it there:
+`provenance`, adopting its checkpoints, and the delete from the bucket. For those, pull the run: `run-archive.ts pull`
+brings everything back.
 
 The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned.
 

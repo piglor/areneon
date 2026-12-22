@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.checkpoint_health import Alarm, HealthError, Report, RoleReport
-from areneon_ml.loop import layout, watchdog
+from areneon_ml.loop import layout, prune, watchdog
 from areneon_ml.loop.left_behind import Started
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Plateau
@@ -534,25 +534,57 @@ def test_old_bulk_files_go_only_once_the_bucket_holds_them(tmp_path: Path) -> No
         commit(run, g)
         layout.write_file(streams[g], b"x")
 
-    def left(**options: Any) -> list[int]:
+    def left(matches: int = 0, **options: Any) -> list[int]:
         found, _ = watch(tmp_path, FakeChild(ends_after=0), pruner=Pruner(run, 1), **options)
         match = FakeChild()
+        found.plateau.asked = matches
         found.plateau.kill = match.kill
         found.plateau._start = lambda generation: match  # type: ignore[method-assign]
         assert found.run() == 0
         return [g for g, path in enumerate(streams) if path.exists()]
 
+    def beat(**change: Any) -> None:
+        beating = {"heartbeat_unix": time.time(), "failing": None}
+        write(tmp_path / "run.push/heartbeat.json", beating | change)
+
     many = {"max_unpushed_generations": 9}
+    beat()
     assert left(limits=many) == [0, 1, 2, 3, 4]  # nothing is confirmed
     push_state(tmp_path, 1)
+    for silent in ({"failing": "not_checked_yet"}, {"heartbeat_unix": time.time() - 3600}):
+        beat(**silent)  # nobody looks whether the bucket still has them
+        assert left(limits=many) == [0, 1, 2, 3, 4]
+    (tmp_path / "run.push/heartbeat.json").unlink()
+    assert left(limits=many) == [0, 1, 2, 3, 4]
+    beat()
     assert left(limits=many) == [2, 3, 4]
     push_state(tmp_path, 4)
-    assert left(limits=many | {"plateau_every": 3}) == [3, 4]  # the match of generation 3 is on
+    # The match of generation 3 is on, against generation 2; nothing it reads changes meanwhile.
+    assert left(limits=many | {"plateau_every": 1}, matches=2) == [2, 3, 4]
     assert left(limits=many) == [4]  # the newest stays
+
+
+def test_a_file_that_cannot_be_deleted_ends_the_pruning_not_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = tmp_path / "run"
+    commit(run, 1)
+    push_state(tmp_path, 1)
+    write(tmp_path / "run.push/heartbeat.json", {"heartbeat_unix": time.time(), "failing": None})
+
+    def refuse(folder: Path) -> int:
+        raise PermissionError(1, "not permitted")
+
+    monkeypatch.setattr(prune, "prune_generation", refuse)
+    found, said = watch(tmp_path, FakeChild(ends_after=0), pruner=Pruner(run, 1))
+    assert found.run() == 0
+    assert said[-1].startswith("watchdog: pruning is over: a file could not be deleted (")
+    assert found.pruner is None
 
 
 def test_a_push_state_that_does_not_fit_ends_the_pruning_not_the_run(tmp_path: Path) -> None:
     run = tmp_path / "run"
+    write(tmp_path / "run.push/heartbeat.json", {"heartbeat_unix": time.time(), "failing": None})
     commit(run, 1)
     commit(run, 2)
     push_state(tmp_path, 2)

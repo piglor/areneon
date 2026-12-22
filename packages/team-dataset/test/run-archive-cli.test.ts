@@ -104,7 +104,7 @@ describe("the results archive command", () => {
     });
     const sleep = (): Promise<void> => (beat(), (rounds += 1), Promise.resolve());
     expect(await cli(args("push", dir, "--follow", "--until-generation", "0"), { openStore: () => flaky, sleep })).toBe(0);
-    expect(beats.slice(0, 3)).toEqual([null, "denied", "denied"]);
+    expect(beats.slice(0, 3)).toEqual(["not_checked_yet", "denied", "denied"]);
     const last = JSON.parse(readFileSync(pushHeartbeatFile(dir), "utf8")) as { heartbeat_unix: number; pid: number };
     expect(Math.abs(last.heartbeat_unix - Date.now() / 1000)).toBeLessThan(60);
     expect(last.pid).toBe(process.pid);
