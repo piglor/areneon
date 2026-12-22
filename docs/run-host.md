@@ -31,7 +31,8 @@ bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon \
 | `--without-gpu` | A host for Showdown-only runs with a CPU learner; needs `--without-native` |
 | `--check-only` | Check the machine and the Release, install nothing |
 
-Running it again on the same directory and commit is safe. Another commit needs another directory.
+Running it again on the same directory and commit is safe, also after an interruption. Another commit needs another
+directory. A directory with changed files or Python files the commit does not have is refused.
 
 The free disk it asks for is 30 GiB for the install plus 1.1 MB for each game of the plan, times 1.5.
 
