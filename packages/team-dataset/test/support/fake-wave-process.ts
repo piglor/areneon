@@ -1,9 +1,13 @@
 // A stand-in for the wave host process: reads the request line, answers by MODE (an environment variable): `ok` records and a done line, `crash` one record
 // then exit 3, `signal` kills itself, `garbage` a line that is not JSON, `unknown` a line with an unknown kind, `stderr` a line on stderr first, `hang` its pid on stderr, one record, then waits.
+// ARGV_LOG names a file its arguments are appended to (one JSON line), unless it was started with none (as a worker of the fake service).
+import { appendFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { parseWaveRequest } from "../../src/native-wave-request.ts";
 import { recordFor, stepsFor } from "./fake-wave-host.ts";
 
+const argv = process.argv.slice(2);
+if (process.env.ARGV_LOG !== undefined && argv.length > 0) appendFileSync(process.env.ARGV_LOG, `${JSON.stringify(argv)}\n`);
 const lines = createInterface({ input: process.stdin });
 const first = await new Promise<string>((resolve) => lines.once("line", resolve));
 lines.close();
