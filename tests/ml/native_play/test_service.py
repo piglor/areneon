@@ -619,6 +619,24 @@ def test_main_without_optional_arguments_gives_the_workers_only_the_root_and_the
     ]  # fmt: skip
 
 
+def test_the_sheet_belief_joins_the_encoder_configuration_only_when_given(tmp_path: Path) -> None:
+    sheet = {"prior": "p", "features_hash": "a" * 64}
+    named = tmp_path / "sheet.json"
+    named.write_text(json.dumps(sheet), encoding="utf-8")
+    plain = json.loads(service_module.encoder_config_text({"max_picks": 4}, None))
+    assert plain == {"max_picks": 4}
+    joined = json.loads(service_module.encoder_config_text({"max_picks": 4}, str(named)))
+    assert joined == {"max_picks": 4, "sheet": sheet}
+    args = service_module.parse_args(
+        ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    )
+    assert args.sheet_config is None
+    assert service_module.parse_args(
+        ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e",
+         "--sheet-config", str(named)]
+    ).sheet_config == str(named)  # fmt: skip
+
+
 def test_the_open_format_export_is_handed_to_every_worker(tmp_path: Path) -> None:
     base = ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
     args = service_module.parse_args(

@@ -150,10 +150,23 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   written (`mon_rows`, `n_own`, `preview`); the Python side pads into its bucket rows from that. A row is cleared and
   rewritten each time it is parked.
 - **Fail closed.** `RowEncoder::load` refuses an option set outside the native predicate (the encoder's own refusal:
-  `opponent_sheet`, `probe-damage/3`, unported options) and, for now, any `candidate_features` including
+  `probe-damage/3`, unported options) and, for now, any `candidate_features` including
   `probe-damage-belief/1` (`EncodeError::Features`): the `probe-outcome/1` rows come from the probe service (slice 5) and plug in beside the query
   here. A channel that does not end in the seat's request, one whose request differs in kind from the engine's, a line the validator or the reader refuses, a request the encoder cannot read, a missing team or an arena that is
   too small fails the attempt (`AttemptError::Rows`).
+- **The opponent sheet.** With the `opponent_sheet` option the rows carry the sheet block of each request, built from the seat's own channel
+  and its own team: the closed regime's belief block, or the open regime's engine-sent sheet with the belief's share brought. The encoder
+  configuration's `sheet` member names the files (relative to the data root) the blocks are built from: `prior`, `vocabulary`,
+  `belief_config`, `features_hash` and `routing_ledger` (the vocabulary's shown-species table is the `shown-species.json` beside it); the option names the belief's feature set hash (`features_hash`) in both regimes, and
+  the open regime's blocks name it through the derived engine-sheet hash, as the Python encoder and the worker check it. The own trapping check
+  is answered by the native engine. A game starts natively only when the routing ledger admits every engine entity its blocks can ask about
+  (both teams' entities and every forme the opponent's species can show): `RowEncoder::unadmitted` names the first one that is not. A game
+  that is not guaranteed is routed before the run: the generation's router applies the same screen (`routePlan` with the belief's data as `sheet`;
+  `sheetEntities` is the TypeScript twin of `RowEncoder::unadmitted`, held equal to it by `fixtures/native-loop/sheet-route.json`), so the game plays
+  on Showdown in the same run (counted under the reason `entity`, or `sheet` for a species the belief's data lacks). The host's own check is the
+  backstop: a game that reaches it unguaranteed fails the attempt with `EncodeError::Unrouted`, never started natively and never dropped. A request whose block still
+  cannot be served (a probe that cannot model the own side, or a sheet the builder does not serve) is `EncodeError::Sheet`, which fails the
+  attempt: the row is never encoded over a block that shows less, and no single game falls back on its own.
 - **The binding builds it (MC-2, #1538).** `encoder=(root, config_json, team_sets_json, candidate_budget)` on `Host`:
   `root` holds the committed engine data, `config_json` is the `EncoderConfig` (`volatile_buckets`, `condition_buckets`,
   `max_moves`, `max_team`, `max_picks`, `stat_scale`, `turn_scale`, optionally `options` as `read_options`; no other key),
@@ -305,7 +318,7 @@ drops in later. `packages/team-dataset/src`:
 - **`native-wave-parking.ts`**: a miss parks its slot for one cycle, below a live-slot threshold the half-wave blocks instead. The #1596
   batch-invariance test plays the same plan with no parking, random forced parking, a pre-warmed cache and every miss blocked, and requires
   byte-identical records and steps while the games end in different orders (negative control: the orders differ).
-- **`native-wave-eligible.ts`**: the run-level predicate (`opponent_sheet`, `probe-damage-belief/1` and any feature set the native path does not
+- **`native-wave-eligible.ts`**: the run-level predicate (`probe-damage-belief/1` and any feature set the native path does not
   serve, `search_labels`, a search candidate, a Team Preview solver) as rule sentences; `fixtures/native-loop/native-eligible.json`
   holds the cases both languages must agree on.
 

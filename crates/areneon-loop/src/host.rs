@@ -32,10 +32,10 @@ use std::fmt;
 use std::sync::Arc;
 
 use crate::damage_seat::GameReport;
-use crate::encode::{RowRef, RowTensor};
+use crate::encode::{EncodeError, RowRef, RowTensor};
 use crate::engine::{Engine, Role, Slot};
-use crate::plan::PlanEntry;
-use crate::policy::Policy;
+use crate::plan::{PlanEntry, SeatKind};
+use crate::policy::{Observer, Policy};
 use crate::record::NativeGameRecord;
 use crate::sampler::Player;
 use crate::wave::{AttemptError, Config, Half, Handle, RecordMode, Stats, infer_half, skip_cap};
@@ -222,6 +222,7 @@ pub struct Host<E: Engine> {
     records: Vec<NativeGameRecord>,
     /// The plan indices of the games skipped for a reader capacity refusal.
     skipped: Vec<u32>,
+    observer: Arc<dyn Observer>,
     /// The most games the attempt may skip; zero while skipping is off (every refusal then fails the attempt).
     skip_cap: usize,
     stats: Stats,
@@ -271,6 +272,7 @@ impl<E: Engine> Host<E> {
             ],
             records: Vec::new(),
             skipped: Vec::new(),
+            observer: cfg.observer.clone(),
             skip_cap: 0,
             stats: Stats::default(),
         })
@@ -297,6 +299,30 @@ impl<E: Engine> Host<E> {
         let mut skipped = self.skipped.clone();
         skipped.sort_unstable();
         skipped
+    }
+
+    /// Whether the game of `entry` may start natively: the first engine entity the ledger does not admit, if the game's blocks
+    /// need one. A game whose blocks cannot be guaranteed at all (a species the belief does not know) is unrouted as well.
+    fn screen(&self, entry: &PlanEntry) -> Result<Option<String>, EncodeError> {
+        let Some(rows) = self.observer.rows() else {
+            return Ok(None);
+        };
+        if !rows.serves_sheets() {
+            return Ok(None);
+        }
+        let [t1, t2] = entry.team_indices;
+        for (seat, own, foe) in [(0, t1, t2), (1, t2, t1)] {
+            if entry.seats[seat] != SeatKind::Policy {
+                continue;
+            }
+            match rows.unadmitted(own, foe) {
+                Ok(None) => {}
+                Ok(Some(entity)) => return Ok(Some(entity)),
+                Err(EncodeError::Unrouted(why)) => return Ok(Some(why)),
+                Err(other) => return Err(other),
+            }
+        }
+        Ok(None)
     }
 
     fn phase(&self, half: usize) -> Result<&Phase<E>, HostError> {
@@ -341,11 +367,16 @@ impl<E: Engine> Host<E> {
         };
         let mut starts = Vec::new();
         for slot in current.free_slots() {
-            let Some(entry) = self.plan.get(self.cursor) else {
+            let Some(entry) = self.plan.get(self.cursor).cloned() else {
                 break;
             };
             self.cursor += 1;
-            starts.push((slot, entry.clone()));
+            // A game the ledger does not guarantee is never started natively and never dropped: the attempt fails, and the
+            // driver plays it again on Showdown (a plan routes such games beforehand with `RowEncoder::unadmitted`).
+            if let Some(entity) = self.screen(&entry).map_err(AttemptError::Rows)? {
+                return Err(AttemptError::Rows(EncodeError::Unrouted(entity)).into());
+            }
+            starts.push((slot, entry));
         }
         if current.live() == 0 && starts.is_empty() {
             self.stats.merge(current.stats());
