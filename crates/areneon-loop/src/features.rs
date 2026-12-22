@@ -211,6 +211,13 @@ impl SeatFeatures {
         })
     }
 
+    /// The rows the seat was given so far under a set of the state on the field, and how many of them have no number, by cause: a game's
+    /// `feature_state`. Nothing is counted under another set.
+    #[must_use]
+    pub fn state_rows(&self) -> (usize, &BTreeMap<&'static str, usize>) {
+        (self.kept.state_rows, &self.kept.unpriced)
+    }
+
     /// The features of the request `lines` (the seat's whole channel so far) end in. A request that does not ask for a move has
     /// an object without rows, as in the reference. `candidates` are the request's choices in the engine's order, the pending ones too.
     ///
