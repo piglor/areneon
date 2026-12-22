@@ -158,13 +158,14 @@ describe("the field in the contract and beside the other engines", () => {
     expect(() => readMechanicsQuery(order)).toThrow("declared by a damage query only");
   });
 
-  it("is never sent to the native layer, and a ledger refuses it as a declared history", () => {
+  it("goes to the native layer as it stands, and a ledger judges it by the ability in force", () => {
     expect(declaresAbility(declared.query)).toBe(true);
     expect(declaresAbility(plain.query)).toBe(false);
     expect(nativeCase({ engine, config: mechanics, snapshot }, plain)).not.toBeNull();
-    expect(nativeCase({ engine, config: mechanics, snapshot }, declared)).toBeNull();
+    expect(nativeCase({ engine, config: mechanics, snapshot }, declared)?.query).toMatchObject({ attacker: expect.not.objectContaining({ ability: expect.anything() }), defender: { ability: "levitate" } });
     const facts = queryFacts(engine);
-    expect([facts.describe(plain).history, facts.describe(declared).history]).toEqual([false, true]);
+    expect([plain, declared].map((q) => facts.describe(q).mons[1]?.ability)).toEqual(["magicguard", "levitate"]);
+    expect([facts.describe(plain).history, facts.describe(declared).history]).toEqual([false, false]);
   });
 });
 
