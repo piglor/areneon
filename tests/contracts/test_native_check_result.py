@@ -32,7 +32,13 @@ READER_INVALID = {
     "difference-outside-the-range": "in the index range",
     "differences-not-listed": "must list the differing battles",
     "differences-unsorted": "sorted by index",
+    "differing-without-entities": "differing_entities must be sorted and unique",
+    "entities-unsorted": "differing_entities must be sorted and unique",
+    "entities-without-a-difference": "differing_entities must be sorted and unique",
+    "entity-in-more-battles-than-differ": "names differing battles of the result",
+    "entity-of-a-battle-that-does-not-differ": "names differing battles of the result",
     "extra-steps-in-the-declared-range": "above declared_last_index",
+    "first-difference-without-an-entity": "the first differing battle has a differing entity",
     "more-blocks-refused-than-read": "refuses no more than it read",
     "open-battles-without-a-format": "open battles name open_format_id",
     "range-descends": "must not descend",
@@ -87,6 +93,10 @@ def test_the_first_thousand_differences_are_listed_and_all_are_counted() -> None
         "classes": [{"id": "redirection", "steps": 3}],
         "unplayable": [],
         "differing_battles": battles,
+        "differing_entities": [
+            {"id": "ability:intimidate", "battles": 1, "first_index": battles - 1},
+            {"id": "species:incineroar", "battles": battles, "first_index": 0},
+        ],
         "differences": [
             {"index": index, "step": 0, "mode": "natural", "kind": "state", "seat": None}
             for index in range(MAX_LISTED_DIFFERENCES)

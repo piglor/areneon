@@ -66,6 +66,18 @@
     }
   ],
   "differing_battles": 1,
+  "differing_entities": [
+    {
+      "id": "ability:intimidate",
+      "battles": 1,
+      "first_index": 400003
+    },
+    {
+      "id": "species:incineroar",
+      "battles": 1,
+      "first_index": 400003
+    }
+  ],
   "differences": [
     {
       "index": 400003,

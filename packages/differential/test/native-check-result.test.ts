@@ -20,7 +20,13 @@ const READER_INVALID: Record<string, string> = {
   "difference-outside-the-range": "in the index range",
   "differences-not-listed": "must list the differing battles",
   "differences-unsorted": "sorted by index",
+  "differing-without-entities": "differing_entities must be sorted and unique",
+  "entities-unsorted": "differing_entities must be sorted and unique",
+  "entities-without-a-difference": "differing_entities must be sorted and unique",
+  "entity-in-more-battles-than-differ": "names differing battles of the result",
+  "entity-of-a-battle-that-does-not-differ": "names differing battles of the result",
   "extra-steps-in-the-declared-range": "above declared_last_index",
+  "first-difference-without-an-entity": "the first differing battle has a differing entity",
   "more-blocks-refused-than-read": "refuses no more than it read",
   "open-battles-without-a-format": "open battles name open_format_id",
   "range-descends": "must not descend",
@@ -56,10 +62,20 @@ describe("the result of the check with the run's own model", () => {
       classes: [{ id: "redirection", steps: 3 }],
       unplayable: [],
       differing_battles: battles,
+      differing_entities: [
+        { id: "ability:intimidate", battles: 1, first_index: battles - 1 },
+        { id: "species:incineroar", battles, first_index: 0 },
+      ],
       differences: Array.from({ length: listed }, (_, index) => ({ index, step: 0, mode: "natural", kind: "state", seat: null })),
     });
     expect(readNativeCheckResult(many(MAX_LISTED_DIFFERENCES)).differing_battles).toBe(battles);
     expect(() => readNativeCheckResult(many(MAX_LISTED_DIFFERENCES - 1))).toThrow("must list the differing battles");
+  });
+  it("takes an entity first seen above the listed differences only from a list that was cut", () => {
+    const result = load(`${DIR}/valid/differences.json`) as NativeCheckResult;
+    const [first, second] = result.differing_entities as NativeCheckResult["differing_entities"];
+    const late = { ...result, differing_entities: [{ ...first, first_index: 400_012 }, second] };
+    expect(() => readNativeCheckResult(late)).toThrow("names differing battles of the result");
   });
   it("reads one canonical line and nothing else", () => {
     const text = nativeCheckResultText(load(`${DIR}/valid/no-difference.json`));
