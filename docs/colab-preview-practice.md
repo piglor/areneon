@@ -7,8 +7,9 @@ network's own choice. Synthetic data only. What it plays and how the result is j
 
 Open the notebook in Colab by the link you were given. It has the form
 `https://colab.research.google.com/github/piglor/areneon/blob/COMMIT/notebooks/preview-practice.ipynb`, with a commit in place of
-`COMMIT`. Colab may warn that the notebook comes from GitHub. Pick an **L4** runtime (Runtime > Change runtime type), set `SMOKE_ONLY = True` in the first cell and choose Runtime > Run all. It installs everything and plays 52 games
-with a tiny random network. It needs no upload and no Drive. Expect about 25 minutes and 1 unit (up to 2 at the highest rate
+`COMMIT`. Colab may warn that the notebook comes from GitHub. Pick an **L4** runtime (Runtime > Change runtime type), set
+`SMOKE_ONLY = True` in the first cell and choose Runtime > Run all. It installs everything and plays 52 games with a tiny random
+network. It needs no upload and no Drive. Expect about 25 minutes and 1 unit (up to 2 at the highest rate
 we have seen). It ends with a result block that says `"smoke_only":true`; its numbers mean nothing. Then end the runtime
 yourself (Runtime > Disconnect and delete runtime).
 
@@ -25,7 +26,8 @@ uv run --no-sync python scripts/preview_practice.py pack
 ```
 
 Run it in your clone of the repository. It reads the training run from `.tmp/runs/l1/public-l1-lineage-001` and the evaluation
-teams from `.tmp/datasets`; `--run-dir` and `--datasets` name other places. It packs only the two checkpoints the design names, the run config and those datasets, each with its SHA-256, into
+teams from `.tmp/datasets`; `--run-dir` and `--datasets` name other places. It packs only the two checkpoints the design names, the
+run config and those datasets, each with its SHA-256, into
 `.tmp/preview-practice-weights.zip` (about 90 MB). It uploads nothing.
 
 Then make a folder `areneon-preview-practice` in your own Google Drive and upload the file there. Keep it private.
@@ -72,7 +74,8 @@ sudo env/bin/python PATH_TO_CLONE/tests/scripts/run_notebook.py PATH_TO_CLONE/no
   'FOLDER="/path/to/folder"' UNITS_PER_HOUR=0.1
 ```
 
-`PATH_TO_CLONE` is a clone at the commit of the link. The results go to that folder. `UNITS_PER_HOUR=0.1` keeps the count of Colab units out of the way. The same command goes on
+`PATH_TO_CLONE` is a clone at the commit of the link. The results go to that folder. `UNITS_PER_HOUR=0.1` keeps the count of Colab
+units out of the way. The same command goes on
 after a stop. Delete the packed file and the machine when you have the result.
 
 ## Which machines it accepts
@@ -92,10 +95,11 @@ few minutes are lost. No score is shown before every game is played.
 | a check in the first two cells | stops there with the reason | **keeps costing units until you end it** (Runtime > Disconnect and delete runtime) |
 | the install, a game process or the result step | prints the reason, makes a last copy to Drive, skips the rest | ends by itself |
 | one copy to Drive | says so, plays on and tries again two minutes later | goes on |
-| 15 copies in a row (half an hour), or the last copy | stops the games, tries the last copy for 5 more minutes, then offers the complete file as a download | waits 20 minutes for the download, then ends by itself |
+| 15 copies in a row (half an hour), or the last copy | stops the games, tries the last copy for 5 more minutes, then offers the complete file as a download | waits 20 minutes for the download, then ends by itself. **Check that it did,** or end it by hand |
 | you stop a cell yourself | makes a last copy; later cells do not run | **keeps costing units until you end it** |
 
-"Ends by itself" needs `DISCONNECT_AT_END = True`, the default. What was printed stays in the browser tab. Run all goes on from the
+Drive gets at most 10 minutes to finish at the end, and the last cell never keeps the runtime longer than 45 minutes. "Ends by
+itself" needs `DISCONNECT_AT_END = True`, the default. What was printed stays in the browser tab. Run all goes on from the
 finished games.
 
 A single game that cannot be played to its end does not stop the run. It is counted, and `docs/preview-practice-plan.md` says what it
