@@ -35,22 +35,22 @@
     "label-uniform": {
       "config": "generator.json",
       "teams": 6600,
-      "dataset_hash": ""
+      "dataset_hash": "4a7eaa29202ab950b679ffd75e33064d90df156e90996f06a56e99bb6e7fed82"
     },
     "label-role-set": {
       "config": "generator.role-sets-eval.json",
       "teams": 6600,
-      "dataset_hash": ""
+      "dataset_hash": "6e18c0f22ac7b4184c65921664515e63c436647a0c2423911c904ef7214ddc56"
     },
     "match-uniform": {
       "config": "generator.json",
       "teams": 5500,
-      "dataset_hash": ""
+      "dataset_hash": "891abcf90fe598b772ad4b136d421160300af54258d6279a39a88656acdf3f1b"
     },
     "match-role-set": {
       "config": "generator.role-sets-eval.json",
       "teams": 5500,
-      "dataset_hash": ""
+      "dataset_hash": "9e92b8b2c213cfb21d89de816059a412ac63d9fb44f68cd59544809bf40b8318"
     }
   },
   "labels": {
