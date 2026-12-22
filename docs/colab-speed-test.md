@@ -30,8 +30,9 @@ measured.
 ## What it plays
 
 One native setting (2 threads, 3 workers) against one Showdown setting (4 game processes, the stronger baseline), in three
-pairs of runs. A run is one cold and one warm generation of 2,304 games. Both arms play the same games, and the order inside
-a pair alternates, so a slow drift of the machine does not favour one arm.
+pairs of runs. A run is one cold and one warm generation of 2,304 games. Both arms of a pair play
+the same games and every pair plays others, so the interval over the pairs covers the machine's noise and the choice of
+games. The order inside a pair alternates, so a slow drift of the machine does not favour one arm.
 
 | step | expected time |
 | --- | --- |
@@ -73,12 +74,12 @@ are never stored in Drive, so a new machine makes them again. Without Drive, res
 
 ## What comes back
 
-- `ratio`: native over Showdown, decisions per core-hour, as `warm` (the warm generations), `cold` (the first one) and
+- `ratio`: native over Showdown, decisions per core-hour. The main number is `warm` (the warm generations); apart from it, `cold` (the first one) and
   `amortised` (a run of `amortised_generations` generations with its restarts). Each has the mean of the pairs and a 95%
-  interval (`low`, `high`) over the pairs. Every pair plays the same games, so the interval covers the machine's noise
-  only: in an earlier window the ratio also moved by about 4% from one generation's games to the next.
+  interval (`low`, `high`) over the pairs.
 - `routed_share_ppm`: the largest share of native games that Showdown played, in parts per million.
-- `arms`: per arm, over the warm generations, `decisions_per_core_hour`, `cpu_ms_per_decision`, `cpu_ms_per_game`,
+- `arms`: per arm, over the warm generations, `decisions_per_core_hour` (with
+  `cold_decisions_per_core_hour` apart), `cpu_ms_per_decision`, `cpu_ms_per_game`,
   `games_per_hour`, `mean_busy_cores` and `warm_role_cpu_ms` (CPU per generation by process role).
 - `learner`: seconds per generation of the learner's phases (`play`, `load`, `train`) on this GPU.
 - `machines`: processor, vCPUs, memory, GPU, driver; `runs`: every generation's counts and the machine's stolen time

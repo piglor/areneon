@@ -12,6 +12,7 @@ on:
       - config/throughput/colab-speed-test.json
       - config/training/colab-speed-test.json
       - notebooks/speed-test.ipynb
+      - packages/team-dataset/src/throughput/generation-launcher.ts
       - scripts/native_profile.py
       - scripts/speed_test.py
       - tests/scripts/run_notebook.py
