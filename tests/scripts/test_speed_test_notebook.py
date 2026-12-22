@@ -212,6 +212,84 @@ def test_the_page_states_the_limits_the_helper_enforces() -> None:
         assert needed in page and needed in NOTEBOOK.read_text(), needed
 
 
+# ---- what the notebook says beside the ratio ----
+
+
+def _own(name: str, **names: Any) -> Any:
+    """A function the notebook defines itself, with the names it reads."""
+    [node] = [
+        n
+        for source in _code()
+        for n in ast.parse(source).body
+        if isinstance(n, ast.FunctionDef) and n.name == name
+    ]
+    namespace: dict[str, Any] = dict(names)
+    exec(compile(ast.Module([node], []), name, "exec"), namespace)
+    return namespace[name]
+
+
+def test_the_gpu_use_is_read_from_nvidia_smis_lines() -> None:
+    use = _own("gpu_use")
+    assert use("10, 900\n[N/A], 5\n50, 1200\n") == {
+        "mean_percent": 30,
+        "max_percent": 50,
+        "max_memory_mib": 1200,
+    }
+    assert use("") == use("no devices were found") == {}
+
+
+def test_the_gpu_is_watched_only_while_the_work_runs(tmp_path: Path) -> None:
+    calls: list[str] = []
+
+    class Watch:
+        def __init__(self, argv: list[str], stdout: Any) -> None:
+            assert argv[0] == "nvidia-smi"
+            stdout.write("7, 100\n")
+            calls.append("start")
+
+        def terminate(self) -> None:
+            calls.append("stop")
+
+        def wait(self) -> None:
+            calls.append("ended")
+
+    class Process:
+        Popen = Watch
+
+    names = {"HERE": tmp_path, "subprocess": Process, "gpu_use": _own("gpu_use")}
+    watch = _own("with_gpu_use", no_gpu=False, **names)
+
+    def work() -> int:
+        calls.append("work")
+        return 5
+
+    done, gpu = watch(work)
+    assert (done, gpu["max_percent"], calls) == (5, 7, ["start", "work", "stop", "ended"])
+    calls.clear()
+    with pytest.raises(ZeroDivisionError):
+        watch(lambda: 1 // 0)
+    assert calls == ["start", "stop", "ended"]
+    assert _own("with_gpu_use", no_gpu=True, **names)(lambda: 5) == (5, {})
+
+
+def test_the_notes_say_what_the_interval_covers_and_warn_of_stolen_time() -> None:
+    notes = _own("notes_on", HIGH_STEAL_PERMILLE=20)
+    pairs = [{"host": "a"}, {"host": "a"}, {"host": "a"}]
+    result: dict[str, Any] = {
+        "ratio": {"warm": {"pairs": 3, "low": 9.0, "high": 11.0}},
+        "pairs": pairs,
+    }
+    quiet = {"pair": 1, "arm": "showdown", "steal_permille": 19}
+    [interval] = notes(result, [quiet])
+    assert "3 pairs" in interval and "choice of games" in interval
+    result["pairs"][2]["host"] = "b"
+    noisy = {"pair": 3, "arm": "native-wave", "steal_permille": 45}
+    [_, hosts, steal] = notes(result, [quiet, noisy])
+    assert "2 different machines" in hosts
+    assert "4.5%" in steal and "pair 3, native-wave" in steal
+    assert notes({"ratio": {"warm": {"pairs": 1}}, "pairs": pairs[:1]}, []) == []
+
+
 # ---- the runner and the workflow that proves the notebook ----
 
 

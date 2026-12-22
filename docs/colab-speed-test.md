@@ -81,6 +81,11 @@ are never stored in Drive, so a new machine makes them again. Without Drive, res
 - `arms`: per arm, over the warm generations, `decisions_per_core_hour` (with
   `cold_decisions_per_core_hour` apart), `cpu_ms_per_decision`, `cpu_ms_per_game`,
   `games_per_hour`, `mean_busy_cores` and `warm_role_cpu_ms` (CPU per generation by process role).
-- `learner`: seconds per generation of the learner's phases (`play`, `load`, `train`) on this GPU.
+- `learner`: seconds per generation of the learner's phases (`play`, `load`, `train`) on this GPU, and the GPU use while
+  the weights were made (`gpu`).
 - `machines`: processor, vCPUs, memory, GPU, driver; `runs`: every generation's counts and the machine's stolen time
-  (`steal_permille`); `void`: runs that were played again, with the reason.
+  (`steal_permille`) and GPU use during the run (`gpu`: mean and highest percent, highest memory);
+  `void`: runs that were played again, with the reason.
+- `notes`: what to know beside the ratio, also printed above the block: what the interval covers, whether the pairs come
+  from different machines, and a warning for any run in which other users of the machine took 2% or more of its processor
+  time.
