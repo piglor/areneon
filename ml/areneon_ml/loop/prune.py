@@ -5,7 +5,9 @@ which no later generation reads. :class:`Pruner` deletes them (``layout.prunable
 rule for which files; the manifest, the records, the reports and the checkpoints stay) from every
 generation that
 
-* the results push has confirmed in the bucket (``<run-dir>.push/state.json``), and
+* the results push has confirmed in the bucket: ``<run-dir>.push/state.json`` names its index and
+  the hash of the very manifest that is here (the push removes the file as soon as the bucket no
+  longer holds an index it names), and
 * is older than the newest ``keep`` committed ones: a resume verifies and reads the newest whole.
 
 Nothing is confirmed without that state file, so nothing is deleted.
@@ -24,21 +26,26 @@ class PruneError(ValueError):
     """The push state is not of this run, or a rule of the call is broken."""
 
 
-def confirmed_generation(run_dir: Path) -> int | None:
-    """The newest generation the push confirmed (and every one before it), None without a state."""
+def confirmed_manifests(run_dir: Path) -> list[str]:
+    """The manifest hash of every confirmed generation, from 0; empty without a push state."""
     state = run_dir.with_name(f"{run_dir.name}.push") / "state.json"
     if not state.exists():
-        return None
+        return []
     try:
         value = json.loads(state.read_text(encoding="utf-8"))
         run_key = layout.read_json(run_dir / layout.CONFIG)["seeds"]["run_key"]
-        confirmed = value["confirmed_generation"]
-        ok = value["format"] == "run-push/1" and value["run_key"] == run_key
+        found = [str(entry["manifest_sha256"]) for entry in value["generations"]]
+        ok = (
+            value["format"] == "run-push/1"
+            and value["run_key"] == run_key
+            and value["confirmed_generation"] == len(found) - 1
+            and all(entry["index_hash"] for entry in value["generations"])
+        )
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise PruneError("the push state cannot be read") from exc
-    if not ok or not isinstance(confirmed, int) or isinstance(confirmed, bool) or confirmed < 0:
+    if not ok:
         raise PruneError("the push state is not of this run")
-    return confirmed
+    return found
 
 
 def prune_generation(folder: Path) -> int:
@@ -65,12 +72,13 @@ class Pruner:
 
     def step(self, newest: int, needed: int) -> int:
         """Prune what may go; ``needed`` and later are still read. Returns the bytes freed."""
-        confirmed = confirmed_generation(self.run_dir)
-        if confirmed is None:
-            return 0
-        last = min(confirmed, newest - self.keep, needed - 1)
+        confirmed = confirmed_manifests(self.run_dir)
+        last = min(len(confirmed) - 1, newest - self.keep, needed - 1)
         freed = 0
         while self.next <= last:
-            freed += prune_generation(layout.generation_dir(self.run_dir, self.next))
+            folder = layout.generation_dir(self.run_dir, self.next)
+            if layout.sha256_file(folder / layout.MANIFEST) != confirmed[self.next]:
+                raise PruneError("the bucket holds another archive of a generation")
+            freed += prune_generation(folder)
             self.next += 1
         return freed

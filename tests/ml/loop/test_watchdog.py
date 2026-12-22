@@ -233,7 +233,17 @@ def test_a_full_disk_stops_and_a_child_that_ignores_sigterm_is_killed(tmp_path: 
 
 def push_state(tmp: Path, confirmed: int, run_key: str = "a-run") -> None:
     layout.write_json(tmp / "run" / layout.CONFIG, {"seeds": {"run_key": "a-run"}})
-    state = {"format": "run-push/1", "run_key": run_key, "confirmed_generation": confirmed}
+    entries = []
+    for g in range(confirmed + 1):
+        manifest = layout.generation_dir(tmp / "run", g) / layout.MANIFEST
+        write(manifest, g)
+        entries.append({"index_hash": "a", "manifest_sha256": layout.sha256_file(manifest)})
+    state = {
+        "format": "run-push/1",
+        "run_key": run_key,
+        "confirmed_generation": confirmed,
+        "generations": entries,
+    }
     write(tmp / "run.push" / "state.json", state)
 
 
@@ -394,6 +404,22 @@ def test_old_bulk_files_go_only_once_the_bucket_holds_them(tmp_path: Path) -> No
     push_state(tmp_path, 4)
     assert left(limits=many | {"plateau_every": 3}) == [3, 4]  # the match of generation 3 is on
     assert left(limits=many) == [4]  # the newest stays
+
+
+def test_a_push_state_that_does_not_fit_ends_the_pruning_not_the_run(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    commit(run, 1)
+    commit(run, 2)
+    push_state(tmp_path, 2)
+    write(layout.generation_dir(run, 0) / layout.MANIFEST, "changed since")
+    found, said = watch(tmp_path, FakeChild(ends_after=0), pruner=Pruner(run, 1))
+    assert found.run() == 0
+    assert said[-1] == (
+        "watchdog: pruning is over: the bucket holds another archive of a generation"
+    )
+    push_state(tmp_path, 2, run_key="b-run")
+    found, _ = watch(tmp_path, FakeChild(ends_after=0), limits={"max_unpushed_generations": 2})
+    assert found.run() == watchdog.EXIT_STOPPED  # another run's state confirms nothing
 
 
 def test_a_signal_to_the_watchdog_ends_it() -> None:

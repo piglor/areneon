@@ -52,7 +52,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Child, Plateau, end_group
-from areneon_ml.loop.prune import Pruner, confirmed_generation
+from areneon_ml.loop.prune import PruneError, Pruner, confirmed_manifests
 from areneon_ml.loop.run_limits import PreflightError, RunLimits, Start, preflight, read_limits
 
 EXIT_REFUSED = 2
@@ -158,8 +158,10 @@ def unpushed_generations(run_dir: Path, newest: int) -> int:
 
     The push keeps ``<run-dir>.push/state.json``; without it nothing is confirmed.
     """
-    confirmed = confirmed_generation(run_dir)
-    return newest + 1 if confirmed is None else newest - confirmed
+    try:
+        return newest + 1 - len(confirmed_manifests(run_dir))
+    except PruneError:
+        return newest + 1  # a state that says nothing sure confirms nothing
 
 
 def disk_used_permille(path: Path) -> int:
@@ -222,8 +224,12 @@ class Watch:
         self.plateau.notes.clear()
         if stop is None and self.pruner is not None:
             # A generation not judged yet, or that a plateau match reads, stays whole.
-            freed = self.pruner.step(newest, min(judge.done + 1, self.plateau.needed))
-            if freed:
+            try:
+                freed = self.pruner.step(newest, min(judge.done + 1, self.plateau.needed))
+            except PruneError as exc:
+                self.say(f"watchdog: pruning is over: {exc}")
+                self.pruner, freed = None, 0
+            if freed and self.pruner is not None:
                 self.say(f"watchdog: pruned to generation {self.pruner.next - 1}, {freed} bytes")
         return stop
 
