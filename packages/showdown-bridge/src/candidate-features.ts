@@ -44,13 +44,21 @@ import type { PlayerChannel } from "./observation.ts";
 import { type BatchRunner, batchOf, driveSync, type Gen, type ProbeRunner, pure } from "./probe-batch.ts";
 import { loadRulesSnapshot } from "./rules-load.ts";
 import type { RulesSnapshot } from "./rules.ts";
+import type { NoSetCause } from "./sheet-assumed-set.ts";
 import { sha256Hex } from "./rules.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
 
 /** The feature set this module builds (ADR-022 section 3). A change of what a row holds is a new id. */
 export const FEATURE_SET = "probe-damage/1";
 /** The ids a feature set identity can carry: `probe-damage/2` is built by `candidate-features-2.ts`. */
-export type FeatureSetId = typeof FEATURE_SET | "probe-damage/2" | typeof FEATURE_SET_3 | typeof FEATURE_SET_BELIEF | typeof FEATURE_SET_OUTCOME;
+export type FeatureSetId = typeof FEATURE_SET | "probe-damage/2" | typeof FEATURE_SET_3 | typeof FEATURE_SET_BELIEF | typeof FEATURE_SET_OUTCOME | typeof FEATURE_SET_SHEET;
+/**
+ * `probe-damage-sheet/1` (`candidate-features-sheet.ts`): `probe-damage/1`'s rows with an opposing active's set read from the opponent's
+ * engine-sent sheet in an open-sheet game, and exactly `probe-damage/1`'s rows in a closed one.
+ */
+export const FEATURE_SET_SHEET = "probe-damage-sheet/1";
+/** How a set is read from a sheet (`sheet-assumed-set.ts`). A change of the rule is another format, so another `feature_set_hash`. */
+export const SHEET_SET_FORMAT = "sheet-set/1";
 /**
  * `probe-outcome/1` (ADR-022 erratum E-22.5, `candidate-features-outcome.ts`): `probe-damage/2`'s five arrays recomputed with the
  * history facts of the player's own channel declared, plus `outcomes`, the engine's answer to "does this move work now" per
@@ -173,6 +181,8 @@ export interface CandidateFeatures {
 export interface FeatureMemo {
   results: ProbeMemo;
   counts: ProbeCounts & { probe_refusals: number };
+  /** `probe-damage-sheet/1` only: how often an opposing active's set was read from the sheet, and how often it had none, by cause (its rows are `unsupported`). */
+  sheet?: { built: number; without: Partial<Record<NoSetCause, number>> };
   /** `probe-damage-belief/1` only: this game's world counts (created by the first belief build). */
   belief?: BeliefFeatureCounts;
   /** `probe-outcome/1` only: outcome rows made without a query because the engine's data proves them (`skipped`) or folded into a sibling branch's answer (`folded`). */
@@ -203,6 +213,8 @@ export interface FeatureSetIdentity {
   world_facts_format?: string;
   world_facts_sha256?: string;
   outcome_config_hash?: string;
+  /** `probe-damage-sheet/1` only (likewise absent from the other sets' preimages): how a set is read from the opponent's sheet. */
+  sheet_set_format?: string;
 }
 
 export function featureSetIdentity(engine: Engine, configs: Pick<FeatureConfigs, "config" | "mechanics" | "snapshot" | "belief" | "belief_threats" | "outcome">, featureSet: FeatureSetId = FEATURE_SET): FeatureSetIdentity {
@@ -226,6 +238,7 @@ export function featureSetIdentity(engine: Engine, configs: Pick<FeatureConfigs,
     ...(featureSet === FEATURE_SET_3 && configs.belief_threats !== undefined
       ? { belief_threats_identity_hash: configs.belief_threats.port.identity_hash, belief_threats_per_foe: configs.belief_threats.per_foe, belief_threats_format: BELIEF_THREATS_FORMAT }
       : {}),
+    ...(featureSet === FEATURE_SET_SHEET ? { sheet_set_format: SHEET_SET_FORMAT } : {}),
     ...(featureSet === FEATURE_SET_OUTCOME && configs.outcome !== undefined
       ? { outcome_format: OUTCOME_FORMAT, history_facts_format: HISTORY_FACTS_FORMAT, history_facts_sha256: historyFactsSha256(), world_facts_format: WORLD_FACTS_FORMAT, world_facts_sha256: worldFactsSha256(), outcome_config_hash: outcomeConfigHash(configs.outcome.config) }
       : {}),
@@ -332,7 +345,7 @@ export function* damageRowsG(view: DamageView, state: PublicState, body: Record<
         const key = `${slot}/${part.index}/${foe.loc}/${part.mega}`;
         if (rows.has(key)) continue;
         const mine = (own[slot] as OwnSlot).fighter;
-        const values = yield* damageValuesOfG(view, () => view.damageResultG({ ...mine, mega: mine.mega || part.mega }, foe.fighter, id, state, true));
+        const values: DamageValues = foe.unbuildable === true ? { kind: "unsupported", reason: "query_kind" } : yield* damageValuesOfG(view, () => view.damageResultG({ ...mine, mega: mine.mega || part.mega }, foe.fighter, id, state, true));
         rows.set(key, { slot, move: part.index, target: foe.loc, mega: part.mega, ...values });
       }
     }
@@ -388,20 +401,33 @@ export function* candidateFeaturesG(
   memo: FeatureMemo = createFeatureMemo(),
 ): Gen<CandidateFeatures> {
   const snapshot = configs.snapshot ?? loadRulesSnapshot(engine.commit);
-  const identity = featureSetIdentity(engine, { ...configs, snapshot });
-  const out = (rows: FeatureRow[]): CandidateFeatures => ({ feature_set: FEATURE_SET, feature_set_hash: featureSetHash(identity), rows });
+  const hash = featureSetHash(featureSetIdentity(engine, { ...configs, snapshot }));
+  const rows = yield* requestRowsG(engine, { ...configs, snapshot }, channel, team, candidates, memo, (view, state) => view.foesOfG(state, (mon) => view.assumedForG(mon, state)));
+  return { feature_set: FEATURE_SET, feature_set_hash: hash, rows };
+}
+
+/** The damage rows of one decision, the opposing actives with their sets given by `foesOf` (asked at most once, and only when a row needs one). */
+export function* requestRowsG(
+  engine: Engine,
+  configs: FeatureConfigs & { snapshot: RulesSnapshot },
+  channel: PlayerChannel,
+  team: readonly Readonly<PokemonSet>[],
+  candidates: readonly Pick<Candidate, "choice" | "pending">[],
+  memo: FeatureMemo,
+  foesOf: (view: DamageView, state: PublicState) => Gen<Foe[]>,
+): Gen<FeatureRow[]> {
 
   const body = lastRequest(channel);
   // Only a move request has a damaging move to featurise; the others have no active entries to read.
-  if (body.teamPreview !== undefined || body.active === undefined) return out([]);
-  const { view, state } = openRequest(engine, configs, snapshot, channel, memo);
+  if (body.teamPreview !== undefined || body.active === undefined) return [];
+  const { view, state } = openRequest(engine, configs, configs.snapshot, channel, memo);
   return yield* refusingG(function* () {
     const own = view.ownSlots(body, state, team);
     let foes: Foe[] | null = null;
     const foesNow = function* (): Gen<Foe[]> {
-      return (foes ??= yield* view.foesOfG(state, (mon) => view.assumedForG(mon, state)));
+      return (foes ??= yield* foesOf(view, state));
     };
-    return out(yield* damageRowsG(view, state, body, own, foesNow, candidates));
+    return yield* damageRowsG(view, state, body, own, foesNow, candidates);
   });
 }
 

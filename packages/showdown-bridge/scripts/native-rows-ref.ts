@@ -6,7 +6,8 @@
 // table (mechanics, assumed-set rules, vocabulary, the queries' format) is the run's, that is the closed format's. The rows assume the
 // typical set of an opposing Pokemon there too: the `|showteam|` lines change none of them (test/native-rows-ref.test.ts).
 //
-// Usage: node packages/showdown-bridge/scripts/native-rows-ref.ts <out dir> [<battle file> ...]
+// Usage: node packages/showdown-bridge/scripts/native-rows-ref.ts <out dir> [--sheet-set] [<battle file> ...]
+// With `--sheet-set` the rows are those of `probe-damage-sheet/1` alone.
 //
 // Writes one JSON file per (battle file, seat) into <out dir>, nothing else, and nothing that is committed: the CI job that
 // runs the Rust gate makes the directory in $RUNNER_TEMP. A file holds
@@ -32,7 +33,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const FORMATS_DIR = "fixtures/showdown/";
 const FORMAT_DIR = `${FORMATS_DIR}${ACTIVE_FORMAT}/`;
 const OPEN_DIR = `${FORMATS_DIR}${ACTIVE_OPEN_FORMAT}/open-regime`;
-const SETS = ["probe-damage/1", "probe-damage/2"] as const;
+type SetId = "probe-damage/1" | "probe-damage/2" | "probe-damage-sheet/1";
+const SETS: readonly SetId[] = ["probe-damage/1", "probe-damage/2"];
+/** The set of the opponent's sheet, written alone (`--sheet-set`): the reference of the other sets stays as it is. */
+export const SHEET_SETS: readonly SetId[] = ["probe-damage-sheet/1"];
 const REQUEST = "|request|";
 
 export interface Recorded {
@@ -74,7 +78,7 @@ export interface BattleDocument {
 export const battleDocument = (file: string): BattleDocument => JSON.parse(readFileSync(join(root, file), "utf8")) as BattleDocument;
 
 /** The reference of one seat of `document`, played in `format`. `assume` replaces the assumed-set source (the tests' negative controls). */
-export async function rowsReference(file: string, seat: string, document: BattleDocument = battleDocument(file), format: string = formatOf(file), assume?: FeatureConfigs["assume"]): Promise<{ [key: string]: unknown }> {
+export async function rowsReference(file: string, seat: string, document: BattleDocument = battleDocument(file), format: string = formatOf(file), assume?: FeatureConfigs["assume"], sets: readonly SetId[] = SETS): Promise<{ [key: string]: unknown }> {
   const [{ loadEngine }, { goldenTeamVocabulary, GOLDEN_FORMAT }, { loadDamageAwareConfig }, { loadMechanicsConfig }, { loadRulesSnapshot }, features, { playerChannel }, { enumerateCandidates }, { decodeRequest }, { sheetRegimeOf }, { createFeatureMemo, featureSetHash, featureSetIdentity }, { probeMechanics }, { mechanicsQueryHash }, { MechanicsProbeError }, { legalityKey, legalityOutcome }] = await Promise.all([
     import("../src/engine.ts"),
     import("../src/golden.ts"),
@@ -116,7 +120,7 @@ export async function rowsReference(file: string, seat: string, document: Battle
   const configs = { vocabulary, config, mechanics, snapshot, data_class: "synthetic" as const, probe, ...(assume === undefined ? {} : { assume }) };
   const team_sheets = sheetRegimeOf(engine.commit, format);
   const hashes: { [set: string]: string } = {};
-  for (const set of SETS) hashes[set] = featureSetHash(featureSetIdentity(engine, configs, set));
+  for (const set of sets) hashes[set] = featureSetHash(featureSetIdentity(engine, configs, set));
   // The own sets the builders export: the engine's `exportPaste` of the one-set team, recorded as it is called.
   const pastes = new Map<string, { set: unknown; paste: string }>();
   const exported = engine.sim.Teams.export.bind(engine.sim.Teams);
@@ -160,7 +164,7 @@ export async function rowsReference(file: string, seat: string, document: Battle
       const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines: upTo }, team_sheets);
       requests.push({ index, candidates: candidates.map((c) => c.choice) });
       const value: { [set: string]: unknown } = {};
-      for (const set of SETS) value[set] = features.buildFeatures(spied, configs, channel, team as never, candidates, memo, set);
+      for (const set of sets) value[set] = features.buildFeatures(spied, configs, channel, team as never, candidates, memo, set);
       records.push({ index, value });
     } catch (error) {
       records.push({ index, refusal: { class: error instanceof Error ? error.name : "Error", message: error instanceof Error ? error.message : String(error), line: null } });
@@ -174,8 +178,10 @@ export async function rowsReference(file: string, seat: string, document: Battle
 }
 
 async function main(): Promise<void> {
-  const [out, ...only] = process.argv.slice(2);
-  if (out === undefined) throw new Error("usage: native-rows-ref.ts <out dir> [<battle file> ...]");
+  const args = process.argv.slice(2);
+  const sets = args.includes("--sheet-set") ? SHEET_SETS : SETS;
+  const [out, ...only] = args.filter((arg) => arg !== "--sheet-set");
+  if (out === undefined) throw new Error("usage: native-rows-ref.ts <out dir> [--sheet-set] [<battle file> ...]");
   const release = JSON.parse(readFileSync(join(root, "config/native-observation/bit-equality.json"), "utf8")) as Parameters<typeof corpusFiles>[0];
   const files = only.length > 0 ? only : [...corpusFiles(release), ...openSheetFiles()];
   mkdirSync(out, { recursive: true });
@@ -185,7 +191,7 @@ async function main(): Promise<void> {
     const document = battleDocument(file);
     const seats = Object.keys(document.channels ?? {}).sort();
     for (const seat of seats) {
-      const result = await rowsReference(file, seat, document);
+      const result = await rowsReference(file, seat, document, formatOf(file), undefined, sets);
       writeFileSync(join(out, referenceName(file, seat)), `${JSON.stringify(result)}\n`);
       written += 1;
     }

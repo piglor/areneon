@@ -92,6 +92,8 @@ export interface Foe {
    * active slot L - 1 (location 1 is slot `a`). Legacy convention (`damage-aware@v1` and `@v2`, bug-for-bug, #1180): the reverse.
    */
   loc: number;
+  /** `probe-damage-sheet/1` only: no set could be built from the opponent's sheet, so a row into this foe is `unsupported` and nothing is asked. */
+  unbuildable?: true;
 }
 
 /** The reader's state does not show an own Pokemon the request lists: the request plays the `actor-rule` candidate and is counted. */
