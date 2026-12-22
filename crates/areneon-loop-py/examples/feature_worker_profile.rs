@@ -16,6 +16,7 @@ use std::time::Instant;
 use areneon_loop::host::run_with_policy;
 use areneon_loop::policy::NullPolicy;
 use areneon_loop_py::core::{EncoderSetup, Setup};
+use areneon_loop_py::features_config::feature_serving;
 use member::root;
 use serde_json::json;
 
@@ -32,18 +33,21 @@ fn cpu_of(pid: &str) -> Option<(u32, f64)> {
     Some((parent, (ticks(11)? + ticks(12)?) / TICKS))
 }
 
-/// The CPU seconds of this process and of its living children.
-fn cpu() -> (f64, f64) {
+/// The CPU seconds of this process, of its pinned probes and of its validator.
+fn cpu() -> [f64; 3] {
     let own = cpu_of("self").map_or(0.0, |(_, seconds)| seconds);
-    let children = std::fs::read_dir("/proc")
-        .into_iter()
-        .flatten()
-        .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
-        .filter_map(|pid| cpu_of(&pid))
-        .filter(|(parent, _)| *parent == std::process::id())
-        .map(|(_, seconds)| seconds)
-        .sum();
-    (own, children)
+    let mut out = [own, 0.0, 0.0];
+    let entries = std::fs::read_dir("/proc").into_iter().flatten();
+    for pid in entries.filter_map(|entry| entry.ok()?.file_name().into_string().ok()) {
+        let Some((parent, seconds)) = cpu_of(&pid) else {
+            continue;
+        };
+        if parent == std::process::id() {
+            let line = std::fs::read_to_string(format!("/proc/{pid}/cmdline")).unwrap_or_default();
+            out[1 + usize::from(line.contains("legality-service"))] += seconds;
+        }
+    }
+    out
 }
 
 fn main() {
@@ -116,11 +120,17 @@ fn main() {
     let (before, started) = (cpu(), Instant::now());
     let (decisions, skipped) = run(count(games), 0);
     let (seconds, after) = (started.elapsed().as_secs_f64(), cpu());
-    let per = |cpu: f64| cpu * 1000.0 / decisions as f64;
+    let per = |at: usize| (after[at] - before[at]) * 1000.0 / decisions as f64;
     println!(
-        "{set} threads {threads} pinned {processes}: {decisions} decisions of {games} games ({skipped} skipped), {:.0} decisions/s, CPU ms/decision: worker {:.2}, services {:.2}",
+        "{set} threads {threads} pinned {processes}: {decisions} decisions of {games} games ({skipped} skipped), {:.0} decisions/s, CPU ms/decision: worker {:.2}, probe {:.2}, validator {:.2}",
         decisions as f64 / seconds,
-        per(after.0 - before.0),
-        per(after.1 - before.1),
+        per(0),
+        per(1),
+        per(2),
     );
+    // who answered the queries of all the games, the warm-up's included: the serving is the process's, found again by its configuration
+    if let Some(features) = config.get("features") {
+        let serving = feature_serving(&root(), features, set, HASH).expect("the serving");
+        println!("  {:?}", serving.counts());
+    }
 }
