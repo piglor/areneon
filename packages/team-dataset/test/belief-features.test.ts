@@ -126,6 +126,17 @@ describe("the memo", () => {
     expect(JSON.stringify(fresh().sheet(args))).toBe(JSON.stringify(second));
   });
 
+  it("counts how often a Pokemon's work was asked for and made: a change of one Pokemon is one new work", () => {
+    const counted = portOf();
+    const c = decisions.find((d) => d.input.flags.length === 0 && d.input.state.turn > 0) as (typeof decisions)[number];
+    counted.sheet({ opponent: c.input.state.opponent, flags: [] });
+    expect(counted.memo()).toEqual({ asked: 6, made: 6, held: 6 });
+    const moved = structuredClone(c.input.state.opponent);
+    (moved.roster[0] as (typeof moved.roster)[number]).level = 49;
+    counted.sheet({ opponent: moved, flags: [] });
+    expect(counted.memo()).toEqual({ asked: 12, made: 7, held: 7 });
+  });
+
   it("the key is the evidence projection: equal for equal evidence, different when evidence changes or a line was flagged", () => {
     const c = decisions.find((d) => d.input.flags.length === 0 && d.input.state.turn > 0) as (typeof decisions)[number];
     const o = c.input.state.opponent;

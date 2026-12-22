@@ -1,24 +1,25 @@
-// The reference of the belief over seeded random evidence, made with the belief as it was before it was made faster (the commit in
-// `BASE`): `belief` and `opponentSheet` of `@areneon/opponent-model` must keep giving these digests, and so must the native
+// The reference of the belief over seeded random evidence, first made with the belief as it was before it was made faster (the commit
+// in `BASE`): `belief` and `opponentSheet` of `@areneon/opponent-model` must keep giving these digests, and so must the native
 // belief (the loop crate, `tests/belief_random.rs`). To make the file again from the old code, check out `BASE`, copy this script
 // into it and run it there: it imports only what that commit has.
 //
 // A case starts from a team that could be real (formes, items under the Item Clause, abilities, moves), shows part of it the way
 // a battle does (moves, abilities and items revealed, items used up, knocked off or received, Mega Evolutions, Transform, fainted
-// and active Pokemon) and, one time in five, contradicts itself. Two groups, each named by its files so that a new regulation moves neither: a format with a generator-matched prior
-// (few kinds of item: most items weigh the same to every slot), and one with a usage prior (every item weighs
-// something else). Each case holds the evidence as `slotEvidence` gives it, what the trapping constraint reads of every foe, the
-// check's answers, and three SHA-256: `belief`, the exact ratios both languages have; `whole`, everything the TypeScript belief
-// holds (its cells, modes and constraints too, which only the sampler and the diagnostics read and the native belief has not);
-// and `block`.
+// and active Pokemon) and, one time in five, contradicts itself. Three groups: the live format with the prior its closed games read
+// (few kinds of item: most items weigh the same to every slot), the format of a usage prior (every item weighs something else), and
+// the live format with a prior of equal weights (exact ties). A new live regulation is new first and last groups: make the file again
+// then, with the belief of that day. Each case holds the evidence as `slotEvidence` gives it, what the trapping constraint reads of
+// every foe, the check's answers, and three SHA-256: `belief`, the exact ratios both languages have; `whole`, everything the
+// TypeScript belief holds (its cells, modes and constraints too, which only the sampler and the diagnostics read and the native
+// belief has not); and `block`.
 //
 // Usage: node packages/showdown-bridge/scripts/native-belief-random-ref.ts [--check | --stats]
 //   writes fixtures/native-loop/belief-random.json; --check fails when the committed file is not what this run gives.
 // More states, to compare two versions of the belief: node .../native-belief-random-ref.ts --out FILE --draw N --times T
 //   writes T times as many cases, of another draw N, to FILE; run it in both checkouts and compare the files.
 import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { type PublicMon, type PublicSheetMon, type PublicSide, shownSpecies } from "@areneon/public-state";
@@ -33,6 +34,7 @@ import type { Ratio } from "../../opponent-model/src/ratio.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
 import type { TrapCandidate, TrapLevel } from "../../opponent-model/src/trapping.ts";
 import type { Marginal, SlotBelief } from "../../opponent-model/src/types.ts";
+import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 
 type Belief = typeof model.belief;
 type Records = Pick<Parameters<Belief>[0], "prior" | "vocabulary" | "config">;
@@ -62,10 +64,30 @@ const FEW = 8;
 const json = <T>(...path: string[]): T => JSON.parse(readFileSync(join(root, ...path), "utf8")) as T;
 const { values: args } = parseArgs({ options: { check: { type: "boolean" }, stats: { type: "boolean" }, out: { type: "string" }, draw: { type: "string" }, times: { type: "string" } } });
 const TIMES = Number(args.times ?? 1);
-const GROUPS = [
-  { format: "gen9championsvgc2026regmd", prior: "generator-matched.mixture-r-v1.a2eddd7d.json", cases: 380, seed: 0x5eed0001n },
-  { format: "gen9championsvgc2026regmc", prior: "usage-prior.2026-09-1630.v2.27c735b6.json", cases: 80, seed: 0x5eed0002n },
-] as const;
+interface Group {
+  readonly format: string;
+  readonly prior: string;
+  readonly cases: number;
+  readonly seed: bigint;
+  readonly ties?: boolean;
+}
+const { format_id: LIVE } = json<{ format_id: string }>("config/regulation/active.json");
+/** The format a committed prior is of: the directory that holds it. */
+const formatOf = (file: string): string => {
+  const [format, ...more] = readdirSync(join(root, "config/opponent-model")).filter((dir) => existsSync(join(root, "config/opponent-model", dir, file)));
+  if (format === undefined || more.length > 0) throw new Error(`one format has the prior ${file}`);
+  return format;
+};
+const USAGE_PRIOR = "usage-prior.2026-09-1630.v2.27c735b6.json";
+/** The live format's prior of equal weights: the role-set table filled without the training mix. */
+const equalPrior = readdirSync(join(root, "config/opponent-model", LIVE)).filter((file) => file.startsWith("role-sets.fill-uniform-v1."));
+if (equalPrior.length !== 1) throw new Error("the live format has one role-sets prior of equal weights");
+const GROUPS: readonly Group[] = [
+  { format: LIVE, prior: basename(closedSheetFiles(root, LIVE).generator_prior_file), cases: 380, seed: 0x5eed0001n },
+  { format: formatOf(USAGE_PRIOR), prior: USAGE_PRIOR, cases: 80, seed: 0x5eed0002n },
+  // Exact ties: no floor, and two formes of a slot are often equally likely.
+  { format: LIVE, prior: equalPrior[0] as string, cases: 60, seed: 0x5eed0003n, ties: true },
+];
 
 type Species = UsagePrior["species"][number];
 const show = (r: Ratio): string => `${r.num}/${r.den}`;
@@ -73,7 +95,7 @@ const list = <T extends string | null>(m: readonly Marginal<T>[]): [T, string][]
 const slotOf = (s: SlotBelief): unknown => [s.species, s.settled, show(s.p_brought), s.formes.map((f) => [f.id, f.mega, show(f.p)]), list(s.abilities), list(s.items), list(s.moves), list(s.spreads)];
 const sha = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
-function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number]): { record: unknown; stats: Record<string, number> } {
+function group({ format, prior: priorName, cases, seed, ties = false }: Group): { record: unknown; stats: Record<string, number> } {
   const record = json<TeamVocabulary>("fixtures/showdown", format, "team-vocabulary.json");
   const vocabulary = { ...record, vocabulary_hash: json<{ vocabulary_hash: string }>("fixtures/showdown", format, "team-vocabulary.summary.json").vocabulary_hash, shown_species: shownSpecies(format) };
   const prior = json<UsagePrior>("config/opponent-model", format, priorName);
@@ -157,6 +179,28 @@ function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number
     return { mons, sheet: chance(30) ? sheet : null };
   }
 
+  /**
+   * A Pokemon shown as a species with a hidden forme (its formes come from two prior entries, so not in the order of their ids) among
+   * five that each show their Mega stone: nothing the others hold tells its formes apart, so equal weights stay exactly equal. A few
+   * of the five may also have evolved, or show a move or nothing.
+   */
+  function tied(): { mons: PublicMon[]; sheet: null } {
+    const shownAs = pick([...model.hiddenSpecies(prior, vocabulary.shown_species).keys()].filter((id) => roster.has(id)));
+    const megas = usable.flatMap((s) => (s.id === shownAs ? [] : s.formes.filter((f) => f.id !== s.id && entryOf(f.id).required_item !== undefined).slice(0, 1).map((f) => ({ s, f }))));
+    const five = new Set<(typeof megas)[number]>();
+    while (five.size < 5) five.add(pick(megas));
+    const mons = [...five].map(({ s, f }, at): PublicMon => {
+      const stone = entryOf(f.id).required_item as string;
+      const m = { ...mon(s), brought: at < 4 ? true : null };
+      if (chance(15)) return m;
+      Object.assign(m, chance(30) ? { mega: true, mega_stone: stone, species: f.id } : { item: stone, item_known: true });
+      if (chance(20)) m.moves_revealed = [pick(entryOf(f.id).moves)];
+      return m;
+    });
+    mons.splice(below(6), 0, { ...mon(usable[0] as Species), base_species: shownAs, species: shownAs });
+    return { mons, sheet: null };
+  }
+
   /** Something a real battle between legal teams would not show. */
   function contradict(mons: PublicMon[], sheet: PublicSheetMon[] | null): void {
     count("contradiction tried");
@@ -194,11 +238,11 @@ function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number
 
   const solvers = new Map([0, 10].map((floor) => [floor, solverOf({ prior, vocabulary, config: { schema_version: 1, identity_hiding_abilities: HIDING, max_legality_redraws: 32, max_disguise_assignments: 64, ...(floor === 0 ? {} : { support_floor_ppm: floor }) } })]));
   const out = Array.from({ length: cases * TIMES }, () => {
-    const { mons, sheet } = sample();
-    if (chance(20)) contradict(mons, sheet);
-    const floor = chance(75) ? 10 : 0;
+    const { mons, sheet } = ties ? tied() : sample();
+    if (!ties && chance(20)) contradict(mons, sheet);
+    const floor = ties || !chance(75) ? 0 : 10;
     const solver = solvers.get(floor) as Solver;
-    const trap = chance(50) ? trapping() : null;
+    const trap = !ties && chance(50) ? trapping() : null;
     const opponent = { roster: mons, ...(sheet === null ? {} : { sheet }) } as unknown as PublicSide;
     const head = {
       floor,
@@ -219,6 +263,8 @@ function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number
       const mixed = block.source.refusal !== undefined;
       count(mixed ? "disguise unsettled" : "a normal block");
       const first = found.assignments[0]?.slots ?? [];
+      const even = (list: readonly { readonly p: Ratio }[]): boolean => list.some((a, i) => list.some((b, j) => i < j && a.p.num === b.p.num && a.p.den === b.p.den && list.every((c) => c.p.num * a.p.den <= a.p.num * c.p.den)));
+      if (first.some((s) => even(s.formes))) count("two likeliest formes exactly equal");
       const items = new Set(first.flatMap((s) => s.cells.flatMap((c) => (c.item === null ? [] : [c.item]))));
       const kinds = new Set([...items].map((i) => first.map((s) => s.cells.filter((c) => c.item === i).reduce((sum, c) => sum + c.weight, 0n)).join())).size;
       count(kinds <= FEW ? "few kinds of item" : "many kinds of item");

@@ -1,10 +1,14 @@
 // The belief with fractions that need not be in lowest terms has the values of the one in lowest terms, and the block reads nothing else:
 // its rounding is a function of the value, exact ties included.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import { describe, expect, it, vi } from "vitest";
 import { belief, beliefValues, moveInclusions, opponentSheet, roundPpm } from "../src/index.ts";
 import { type Ratio, gcd, ratio } from "../src/ratio.ts";
-import { hidingConfig, input, prior } from "./support.ts";
+import { loadEngine } from "../../showdown-bridge/src/index.ts";
+import { ROOT, realVocabulary } from "./real.ts";
+import { config, hidingConfig, input, prior } from "./support.ts";
 
 const HASH = "a".repeat(64);
 const SWITCH = (letter: "a" | "b", name: string, species: string): string => `|switch|p2${letter}: ${name}|${species}, L50, M|100/100`;
@@ -90,5 +94,23 @@ describe("an unsettled disguise", () => {
     expect(slots).not.toHaveBeenCalled();
     expect(plain.slots).toBe(plain.slots);
     expect(plain.slots).toHaveLength(6);
+  });
+});
+
+describe("two formes that are exactly equally likely", () => {
+  it("the likeliest forme of the marginal is the first by id, that of the assignment the first of the prior", () => {
+    // Greninja at Team Preview, whose hidden forme comes from another prior entry, among five that show their Mega stones.
+    const equal = JSON.parse(readFileSync(join(ROOT, "config/opponent-model", realVocabulary.format_id, `role-sets.fill-uniform-v1.${loadEngine().commit.slice(0, 8)}.json`), "utf8")) as UsagePrior;
+    const stoneOf = new Map(realVocabulary.roster.flatMap((r) => (r.required_item === undefined ? [] : [[r.id, r.required_item] as const])));
+    const holders = equal.species.flatMap((s) => s.formes.filter((f) => s.id !== "greninja" && f.id !== s.id && stoneOf.has(f.id)).slice(0, 1).map((f) => ({ id: s.id, stone: stoneOf.get(f.id) as string }))).slice(0, 5);
+    const { opponent } = input();
+    const [blank] = opponent.roster;
+    const roster = [{ id: "greninja", stone: null }, ...holders].map(({ id, stone }) => ({ ...(blank as NonNullable<typeof blank>), base_species: id, species: id, item: stone, item_known: stone !== null }));
+    const found = belief({ prior: equal, vocabulary: realVocabulary, config, opponent: { ...opponent, roster }, flags: [] });
+    const half = ratio(1n, 2n);
+    expect(found.slots[0]?.formes).toEqual([{ id: "greninjabond", mega: false, p: half }, { id: "greninjamega", mega: true, p: half }]);
+    expect(found.slots[0]?.mode.forme).toBe("greninjabond");
+    expect(found.assignments[0]?.slots[0]?.formes.map((f) => f.id)).toEqual(["greninjamega", "greninjabond"]);
+    expect(found.assignments[0]?.slots[0]?.mode.forme).toBe("greninjamega");
   });
 });
