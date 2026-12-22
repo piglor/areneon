@@ -70,7 +70,8 @@ a run with imitation (`ppo.imitation`), whose teacher set is imported into `teac
 
 A generation of 2,304 games takes about 270 MB in the bucket and 2.4 GB on disk: 27 GB in the bucket for 100
 generations, which a pull downloads once. 170 MB of the 270 are the learner's state and 58 MB the two checkpoints.
-Every generation trains both networks, so the checkpoints are new ones each time and nothing is stored twice. Searching
+Every generation trains both networks, so the checkpoints are new ones each time and nothing is stored twice; the
+checkpoint of a network that is no longer trained would be stored again with every generation, about 29 MB each time. Searching
 a generation for names takes about 20 seconds.
 
 ## Giving up the machine

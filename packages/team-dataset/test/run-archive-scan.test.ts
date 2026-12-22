@@ -17,7 +17,7 @@ const says = (text: string, user = "ada"): string => code(() => checkText(text, 
 const ascii = (value: unknown): string => JSON.stringify(value).replace(/[^\x20-\x7e]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
 
 describe("searching a text for names", () => {
-  it.each(['{"p":"/home/bob/x"}', '{"p":"/mnt/c/Users/Bob/x"}', '{"p":"C:\\\\Users\\\\someone"}', '{"by":"ada"}', '{"p":"~/ADA-run"}', '{"ada":1}', '{"p":"ada_run"}'])("refuses %s", (text) => {
+  it.each(['{"p":"/home/bob/x"}', '{"p":"/mnt/c/Users/Bob/x"}', '{"p":"C:\\\\Users\\\\someone"}', '{"p":"/HOME/bob"}', '{"p":"c:\\\\users\\\\bob"}', '{"by":"ada"}', '{"p":"~/ADA-run"}', '{"ada":1}', '{"p":"ada_run"}'])("refuses %s", (text) => {
     expect(says(text)).toBe("record_personal");
   });
 
