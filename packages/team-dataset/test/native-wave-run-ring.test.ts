@@ -228,6 +228,28 @@ describe("runRingHost", () => {
     await gone(m);
   });
 
+  it("carries the service's stderr tail when its exit is seen before the rest of what it wrote", async () => {
+    const m = made("late-traceback-die-at-1");
+    const error = await codeOf(m.host.begin({ generation: 1, ...pair(1) }));
+    expect(error.code).toBe("service_died");
+    expect(error.message).toContain("RuntimeError: CUDA out of memory");
+    await gone(m);
+  });
+
+  it("refuses a call at once while it waits for the rest of what a dead service wrote", async () => {
+    const m = made("late-traceback-die-at-1");
+    const first = codeOf(m.host.begin({ generation: 1, ...pair(1) }));
+    // The service is gone, its traceback is not yet written: a call fails at once, for the run has no service.
+    const refused = await vi.waitFor(async () => {
+      const error = await codeOf((async () => { for await (const _ of m.host.wave.play(request(4, 2))) void _; })());
+      expect(error.code).toBe("service_died");
+      return error;
+    }, { timeout: 5000, interval: 20 });
+    expect(refused.code).toBe("service_died");
+    expect((await first).message).toContain("RuntimeError: CUDA out of memory");
+    await gone(m);
+  });
+
   it("fails closed when a worker dies in a wave, before it was asked and between generations", async () => {
     const m = made("worker-crash-at-2");
     await m.host.begin({ generation: 1, ...pair(1) });
