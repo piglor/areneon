@@ -31,9 +31,23 @@ import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../oppo
 import type { TrapCandidate, TrapLevel } from "../../opponent-model/src/trapping.ts";
 import type { Marginal, SlotBelief } from "../../opponent-model/src/types.ts";
 
-const { belief } = model;
-/** The belief the block is built from, where the model has another function for it (`BASE` has not). */
-const values: typeof belief = (model as { beliefValues?: typeof belief }).beliefValues ?? belief;
+type Belief = typeof model.belief;
+type Records = Pick<Parameters<Belief>[0], "prior" | "vocabulary" | "config">;
+type Request = Omit<Parameters<Belief>[0], keyof Records>;
+interface Solver {
+  belief(request: Request): ReturnType<Belief>;
+  values(request: Request): ReturnType<Belief>;
+}
+/**
+ * One solver for all cases of a config, so each case meets what the cases before it left in the solver. The whole belief comes from one that
+ * keeps next to nothing, the block from one that keeps everything. `BASE` has no solver: there both are `belief`.
+ */
+function solverOf(records: Records): Solver {
+  const make = (model as { createBeliefSolver?: (records: Records, limit?: number) => Solver }).createBeliefSolver;
+  if (make === undefined) return { belief: (request) => model.belief({ ...records, ...request }), values: (request) => model.belief({ ...records, ...request }) };
+  const [few, all] = [make(records, 3), make(records)];
+  return { belief: (request) => few.belief(request), values: (request) => all.values(request) };
+}
 const BASE = "e91bceaf";
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const OUT = join(root, "fixtures/native-loop/belief-random.json");
@@ -175,11 +189,12 @@ function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number
     };
   }
 
+  const solvers = new Map([0, 10].map((floor) => [floor, solverOf({ prior, vocabulary, config: { schema_version: 1, identity_hiding_abilities: HIDING, max_legality_redraws: 32, max_disguise_assignments: 64, ...(floor === 0 ? {} : { support_floor_ppm: floor }) } })]));
   const out = Array.from({ length: cases * TIMES }, () => {
     const { mons, sheet } = sample();
     if (chance(20)) contradict(mons, sheet);
     const floor = chance(75) ? 10 : 0;
-    const config = { schema_version: 1 as const, identity_hiding_abilities: HIDING, max_legality_redraws: 32, max_disguise_assignments: 64, ...(floor === 0 ? {} : { support_floor_ppm: floor }) };
+    const solver = solvers.get(floor) as Solver;
     const trap = chance(50) ? trapping() : null;
     const opponent = { roster: mons, ...(sheet === null ? {} : { sheet }) } as unknown as PublicSide;
     const head = {
@@ -195,9 +210,9 @@ function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number
     count(sheet === null ? "closed" : "open");
     if (trap !== null) count("trapping check");
     try {
-      const input = { prior, vocabulary, config, opponent, flags: [], trapping: trap?.check ?? null };
-      const found = belief(input);
-      const block = opponentSheet(values(input), opponent, BLOCK_HASH, SHEET_K);
+      const request = { opponent, flags: [], trapping: trap?.check ?? null };
+      const found = solver.belief(request);
+      const block = opponentSheet(solver.values(request), opponent, BLOCK_HASH, SHEET_K);
       const mixed = block.source.refusal !== undefined;
       count(mixed ? "disguise unsettled" : "a normal block");
       const first = found.assignments[0]?.slots ?? [];

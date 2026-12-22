@@ -4,7 +4,7 @@
 // (`createSampler`: `sample`, `sampleWorlds`) behind the `SetLegality` and `SpreadSampler` ports; and the
 // belief identity hash.
 
-export { belief, beliefValues, hiddenSpecies, slotSpecies } from "./belief.ts";
+export { type BeliefRequest, type BeliefSolver, belief, beliefValues, createBeliefSolver, hiddenSpecies, slotSpecies } from "./belief.ts";
 export { enumerate as enumerateAssignments, hasMatching, type Options as AssignmentOptions } from "./disguise.ts";
 export { applyDamage, applyJoint, emptyDamageCounts, type EvidenceCheck, type EvidenceEvent, type DamageCandidate, type DamageCheck, type DamageCounts, type DamageEvent, type DamageForme, type DamageRules } from "./damage.ts";
 export { BitStream, INDEX_PURPOSE, STREAM_BYTES, TEAM_INDEX_PURPOSE, TEAM_PURPOSE, WORLD_PURPOSE, blocksOf, teamStream, worldStream, type BlockSource } from "./draw.ts";
