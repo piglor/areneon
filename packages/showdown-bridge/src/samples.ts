@@ -803,6 +803,14 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       runSection(c, "generation").backends = [entry];
       if (arm !== undefined) c.experiment_arm = arm;
     });
+  // The probe beside the battle backend: `entries` with the candidate features, or without them.
+  const nativeProbe = { kind: "probe-native", backend_format: 1, backend_commit: "3b5315bc".padEnd(40, "0"), admission_hash: hexOf("b") };
+  const nativeBackendsWith = (entries: Record<string, unknown>[], features = true) =>
+    runConfigWith((c) => {
+      runSection(c, "generation").backends = entries;
+      if (features) runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/1", feature_set_hash: hexOf("c") } };
+    });
+  const nativeBattle = { ...nativeBackend, tier: "full" };
   // ADR-032 / E31.1: a generation of a run with a native battle backend; the counts of where its six games were played.
   const nativeRunConfigHash = await runConfigHash(nativeBackendWith(nativeBackend, true) as unknown as TrainingRunConfig);
   const nativeCounts = { native_games: 5, routed_games: 1, shadow_games: 2, divergences: 0, unadmitted_pair_games: 4, unadmitted_pair_sum: 310, shadow_unadmitted_games: 2 };
@@ -1185,6 +1193,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/sheet-regimes": sheetRegimesWith(() => undefined),
     "training-run-config/native-backend-arm": nativeBackendWith(nativeBackend, true),
     "training-run-config/native-backend-full": nativeBackendWith({ ...nativeBackend, tier: "full" }, undefined),
+    "training-run-config/native-backend-probe": nativeBackendsWith([nativeBattle, nativeProbe]),
     "training-run-config/native-backend-format-1": nativeBackendWith({ kind: "battle-native", backend_format: 1, backend_commit: "3b5315bc".padEnd(40, "0"), admission_hash: hexOf("a"), tier: "provisional" }, undefined),
     "checkpoint-record/game-manifests": recordWith((r) => (r.game_manifests = gameManifests)),
     "league-run-record/damage-aware-refusals": damageEntryWith((e) => (e.counts = { ...baselineCounts, probe_refusals: 4 })),
@@ -1332,6 +1341,10 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       games.baseline_games = [...(games.baseline_games as unknown[]), ...(games.baseline_games as unknown[])];
     }),
     "training-run-config/sheet-regimes-same-format": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).open_format = SAMPLE_FORMAT)),
+    "training-run-config/native-backend-probe-without-features": nativeBackendsWith([nativeBattle, nativeProbe], false),
+    "training-run-config/native-backend-probe-alone": nativeBackendsWith([nativeProbe]),
+    "training-run-config/native-backend-probe-first": nativeBackendsWith([nativeProbe, nativeBattle]),
+    "training-run-config/native-backend-two-battles": nativeBackendsWith([nativeBattle, { ...nativeBattle, admission_hash: hexOf("d") }]),
     "training-run-config/native-backend-provisional-format-2": nativeBackendWith(nativeBackend, undefined),
     "training-run-config/sheet-regimes-belief-source": sheetRegimesWith((c) => ((c.sheet_regimes as Record<string, unknown>).closed_sheet_source = "belief")),
     "training-run-config/sheet-regimes-opponent-sheet": sheetRegimesWith((c) => (runSection(runSection(c, "model"), "encoder").options = { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: hexOf("c") } })),
@@ -1650,6 +1663,9 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "checkpoint-record/simulators-unknown-tier": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], tier: "partial" }])),
     "checkpoint-record/simulators-unknown-routing-format": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], routing_format: 3 }])),
     "checkpoint-record/simulators-wrong-kind": recordWith((r) => (r.simulators = [{ ...nativeSimulators[0], kind: "jax" }])),
+    "training-run-config/native-backend-probe-tier": nativeBackendsWith([nativeBattle, { ...nativeProbe, tier: "full" }]),
+    "training-run-config/native-backend-unknown-kind": nativeBackendsWith([nativeBattle, { ...nativeProbe, kind: "damage-kernel" }]),
+    "training-run-config/native-backend-three": nativeBackendsWith([nativeBattle, nativeProbe, nativeProbe]),
     "training-run-config/native-backend-unknown-tier": nativeBackendWith({ ...nativeBackend, tier: "gold" }, true),
     "training-run-config/native-backend-no-tier": nativeBackendWith({ kind: "battle-native", backend_format: 1, backend_commit: "3b5315bc".padEnd(40, "0"), admission_hash: hexOf("a") }, true),
     "training-run-config/native-backend-unknown-routing-format": nativeBackendWith({ ...nativeBackend, routing_format: 3 }, true),

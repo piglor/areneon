@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use crate::features_config::feature_serving;
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
 use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
 use areneon_loop::belief::vocab::BeliefVocabulary;
@@ -396,7 +397,7 @@ fn scale(value: &Value, key: &str) -> Result<f64, SetupError> {
         .ok_or_else(|| SetupError::Encoder(format!("config {key} is a number")))
 }
 
-const CONFIG_KEYS: [&str; 9] = [
+const CONFIG_KEYS: [&str; 10] = [
     "volatile_buckets",
     "condition_buckets",
     "max_moves",
@@ -406,6 +407,7 @@ const CONFIG_KEYS: [&str; 9] = [
     "turn_scale",
     "options",
     "sheet",
+    "features",
 ];
 
 /// The members of the encoder configuration's `sheet`: the files, relative to the engine-data root, that the `opponent_sheet`
@@ -627,12 +629,37 @@ pub fn row_encoder_on(
         return Err(refuse("team sets are one team per team of the pool"));
     }
     let root = Path::new(&setup.root);
-    let sheet = serde_json::from_str::<Value>(&setup.config)
-        .ok()
-        .and_then(|v| v.get("sheet").cloned());
+    let member = serde_json::from_str::<Value>(&setup.config).unwrap_or_default();
+    let sheet = member.get("sheet").cloned();
+    let named = config.options.candidate_features.as_ref().map(|set| {
+        (
+            set.id.name(),
+            String::from_utf8_lossy(set.hash.as_slice()).into_owned(),
+        )
+    });
     let wants = config.options.opponent_sheet.is_some();
-    let encoder = RowEncoder::load(root, config, teams, regime, setup.candidate_budget)
+    let mut encoder = RowEncoder::load(root, config, teams, regime, setup.candidate_budget)
         .map_err(|e| encoder_error(&e))?;
+    match (named, member.get("features")) {
+        (None, None) => {}
+        (Some((set, hash)), Some(features)) => {
+            let serving =
+                feature_serving(root, features, set, &hash).map_err(SetupError::Encoder)?;
+            encoder = encoder
+                .with_features(serving)
+                .map_err(|e| encoder_error(&e))?;
+        }
+        (None, Some(_)) => {
+            return Err(refuse(
+                "config features needs the candidate_features option",
+            ));
+        }
+        (Some(_), None) => {
+            return Err(refuse(
+                "the candidate_features option needs the config's features",
+            ));
+        }
+    }
     match (wants, sheet, dex_path) {
         (false, None, _) => Ok(encoder),
         (false, Some(_), _) => Err(refuse("config sheet needs the opponent_sheet option")),

@@ -7,7 +7,8 @@
 //! * **Player perspective only.** The inputs are the seat's own channel, its own team and the candidates of its own request.
 //! * **An error is of the game, never of the run.** [`FeatureError`] says that this game can't have its rows here: the caller sends
 //!   the game to Showdown. No row is ever guessed or left out.
-//! * The opposing sets are the assumed ones, in every game. Another source is another feature set.
+//! * The opposing sets are the assumed ones, but for `probe-damage-sheet/1` in an open-sheet game: there they are the opponent's sheet,
+//!   read from the seat's own channel.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -16,11 +17,12 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use areneon_observe::cache::{LegalityCache, Limits, Source, Verdict};
 use areneon_observe::rows_driver::{
-    AssumedSets, Built, Exporter, Game, Kept, RowsEnv, SET_1, SeatRows, Sets,
+    AssumedSets, Built, Exporter, Game, Kept, RowsEnv, SET_1, SET_4, SET_SHEET, SeatRows, Sets,
 };
+use areneon_observe::sheet_sets::SheetSets;
 use areneon_observe_core::assumed::Data;
 use areneon_observe_core::public::PublicData;
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::damage_seat::{SharedSource, SharedTransport};
 use crate::native_port::{Admission, RouteCounts};
@@ -30,8 +32,8 @@ use crate::row_probe::{NativePool, RowProbe, add_counts};
 /// Why a request has no feature rows here.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FeatureError {
-    /// The builder refuses the request, as the reference does (its words). In the reference the seat forfeits.
-    Refused(String),
+    /// The builder refuses the request, as the reference does: the code of its refusal. The seat forfeits the game.
+    Refused(&'static str),
     /// A table, a service or the reader could not serve the request (a rule, never a value of the game).
     Failed(String),
 }
@@ -105,16 +107,21 @@ impl FeatureServing {
         feature_set_hash: String,
         services: RowServices,
     ) -> Result<Self, FeatureError> {
-        if feature_set != SET_1 {
-            return Err(FeatureError::Failed(
-                "no native builder makes this feature set".to_owned(),
-            ));
-        }
+        let sets = match feature_set {
+            SET_1 => Sets::One,
+            SET_4 => Sets::Four,
+            SET_SHEET => Sets::Sheet,
+            _ => {
+                return Err(FeatureError::Failed(
+                    "no native builder makes this feature set".to_owned(),
+                ));
+            }
+        };
         Ok(Self {
             tables: tables(root)?,
             services,
             set: feature_set.to_owned(),
-            sets: Sets::One,
+            sets,
             hashes: BTreeMap::from([(feature_set.to_owned(), feature_set_hash)]),
             counts: Mutex::new(RouteCounts::default()),
         })
@@ -127,6 +134,21 @@ impl FeatureServing {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The set's object for a request without a move to feature.
+    fn no_rows(&self) -> Value {
+        json!({
+            "feature_set": self.set,
+            "feature_set_hash": self.hashes.get(&self.set),
+            "rows": [],
+        })
+    }
+
+    /// The feature set served and its hash, as the encoder's option must name them.
+    #[must_use]
+    pub fn names(&self) -> (&str, Option<&str>) {
+        (&self.set, self.hashes.get(&self.set).map(String::as_str))
     }
 
     fn cache(&self) -> Result<LegalityCache, FeatureError> {
@@ -162,6 +184,8 @@ impl Exporter for Pastes<'_> {
 pub struct SeatFeatures {
     rows: SeatRows<'static>,
     kept: Kept,
+    /// The last request built, by its line, and its features: a wave may encode a row a second time.
+    built: Option<(usize, Value)>,
     /// The opposing sets' outcomes, and the own sets' pastes.
     assumed: LegalityCache,
     own: LegalityCache,
@@ -181,13 +205,14 @@ impl SeatFeatures {
         Ok(Self {
             rows,
             kept: Kept::default(),
+            built: None,
             assumed: serving.cache()?,
             own: serving.cache()?,
         })
     }
 
-    /// The features of the request `lines` (the seat's whole channel so far) end in, `None` when that request does not ask for a
-    /// move. `candidates` are the request's choices in the engine's order, the pending ones too.
+    /// The features of the request `lines` (the seat's whole channel so far) end in. A request that does not ask for a move has
+    /// an object without rows, as in the reference. `candidates` are the request's choices in the engine's order, the pending ones too.
     ///
     /// # Errors
     /// [`FeatureError`]: this game has no rows here, now or later.
@@ -197,11 +222,27 @@ impl SeatFeatures {
         lines: &[String],
         team: &[Value],
         candidates: Vec<String>,
-    ) -> Result<Option<Value>, FeatureError> {
+    ) -> Result<Value, FeatureError> {
         let last = lines
             .len()
             .checked_sub(1)
             .ok_or_else(|| FeatureError::Failed("the channel is empty".to_owned()))?;
+        if let Some((_, features)) = self.built.as_ref().filter(|(at, _)| *at == last) {
+            return Ok(features.clone());
+        }
+        let features = self.build(serving, last, lines, team, candidates)?;
+        self.built = Some((last, features.clone()));
+        Ok(features)
+    }
+
+    fn build(
+        &mut self,
+        serving: &FeatureServing,
+        last: usize,
+        lines: &[String],
+        team: &[Value],
+        candidates: Vec<String>,
+    ) -> Result<Value, FeatureError> {
         let services = &serving.services;
         let (mut foes, mut own) = (services.legality.clone(), services.legality.clone());
         let mut probe = RowProbe::new(
@@ -213,10 +254,13 @@ impl SeatFeatures {
             &mut Game {
                 env: &serving.tables.env,
                 sets: serving.sets,
-                foe_sets: &mut AssumedSets {
-                    data: serving.tables.assumed,
-                    cache: &mut self.assumed,
-                    source: &mut foes,
+                foe_sets: &mut SheetSets {
+                    assumed: AssumedSets {
+                        data: serving.tables.assumed,
+                        cache: &mut self.assumed,
+                        source: &mut foes,
+                    },
+                    env: &serving.tables.env,
                 },
                 probe: &mut probe,
                 exporter: &mut Pastes {
@@ -240,7 +284,7 @@ impl SeatFeatures {
         let Some(Built { index, features }) =
             built.map_err(|e| FeatureError::Failed(e.to_string()))?
         else {
-            return Ok(None);
+            return Ok(serving.no_rows());
         };
         // a move request the caller did not ask about would shift every later row onto another request
         if index != last {
@@ -249,8 +293,11 @@ impl SeatFeatures {
             ));
         }
         match features {
-            Ok(mut sets) => Ok(Some(sets[serving.set.as_str()].take())),
-            Err(refusal) => Err(FeatureError::Refused(refusal.message)),
+            Ok(mut sets) => Ok(sets[serving.set.as_str()].take()),
+            Err(refusal) => Err(refusal.build_code().map_or_else(
+                || FeatureError::Failed(refusal.message),
+                FeatureError::Refused,
+            )),
         }
     }
 }

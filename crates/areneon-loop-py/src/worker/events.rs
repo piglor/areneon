@@ -9,8 +9,8 @@ use std::io::Write;
 use std::path::Path;
 
 use areneon_loop::json::Json;
-use areneon_loop::record::NativeGameRecord;
-use areneon_loop::wave::Stats;
+use areneon_loop::record::{Forfeit, NativeGameRecord};
+use areneon_loop::wave::{Skip, SkipCause, Stats};
 use serde_json::Value;
 
 use super::request::WaveRequest;
@@ -66,8 +66,8 @@ fn int(n: u64) -> Result<Json, ContractError> {
 
 /// The attempt's records, held to the plan (every game once, none it did not ask for), with each record's dense team
 /// numbers (the host's pool is the request's teams in order) mapped back to the request's pool indices, sorted by
-/// plan index. A game the host skipped (`skipped`, plan indices) has no record and counts as accounted for: every game
-/// of the plan has a record or a skip, never both and never neither.
+/// plan index. A game the host skipped (`skipped`) or a seat forfeited (`forfeits`) has no record and counts as
+/// accounted for: every game of the plan has exactly one of the three.
 ///
 /// # Errors
 /// A record or a skip the plan did not ask for, or twice, or a game with neither; a record naming a team the request
@@ -75,14 +75,20 @@ fn int(n: u64) -> Result<Json, ContractError> {
 pub fn checked_records(
     request: &WaveRequest,
     records: Vec<NativeGameRecord>,
-    skipped: &[u32],
+    skipped: &[Skip],
+    forfeits: &[Forfeit],
 ) -> Result<Vec<Json>, ContractError> {
     let pool: Vec<u64> = request.teams.iter().map(|t| t.index).collect();
     let games: BTreeSet<u32> = request.entries.iter().map(|e| e.game).collect();
     let mut seen = BTreeSet::new();
-    for game in skipped {
-        if !games.contains(game) || !seen.insert(*game) {
+    for skip in skipped {
+        if !games.contains(&skip.plan_index) || !seen.insert(skip.plan_index) {
             return contract("the host skipped a game the plan did not ask for, or twice");
+        }
+    }
+    for lost in forfeits {
+        if !games.contains(&lost.plan_index) || !seen.insert(lost.plan_index) {
+            return contract("the host forfeited a game the plan did not ask for, or twice");
         }
     }
     let mut checked = Vec::new();
@@ -180,8 +186,10 @@ pub struct Report {
     pub stages: Json,
     /// Each damage-aware seat's report; empty unless a damage-aware seat played.
     pub seats: Vec<Json>,
-    /// The plan indices of the games the host skipped for a reader capacity refusal, ascending; empty for nearly every wave.
-    pub skipped: Vec<u32>,
+    /// The games the host skipped, in plan order; empty for nearly every wave.
+    pub skipped: Vec<Skip>,
+    /// The games a seat forfeited, in plan order; empty without a feature set.
+    pub forfeits: Vec<Forfeit>,
 }
 
 /// The counters with the games skipped for a reader capacity refusal added as `reader_capacity_skips`; unchanged when
@@ -205,8 +213,9 @@ fn any_stage(stages: &Json) -> bool {
     matches!(stages, Json::Obj(pairs) if pairs.iter().any(|(_, v)| *v != Json::Int(0)))
 }
 
-/// The stdout lines of a finished attempt: each record, then one `skipped` line for each game the host skipped for a
-/// reader capacity refusal, then `done` last (its `games` counts the records and the skips). `stats` and `stages` are in
+/// The stdout lines of a finished attempt: each record, then one `skipped` line for each game the host skipped,
+/// with its cause, and one `forfeit` line for each game a seat forfeited, then `done` last (its `games` counts all
+/// three). `stats` and `stages` are in
 /// `done` only when there are any, and `seat_reports` only when a damage-aware seat played, so every other wave keeps
 /// its bytes.
 #[must_use]
@@ -215,21 +224,28 @@ pub fn events_of(records: &[Json], report: Option<&Report>) -> Vec<String> {
         .iter()
         .map(|r| Json::obj([("kind", Json::str("record")), ("record", r.clone())]).jcs())
         .collect();
-    let skipped: &[u32] = report.map_or(&[], |r| r.skipped.as_slice());
-    lines.extend(skipped.iter().map(|game| {
-        Json::obj([
-            ("kind", Json::str("skipped")),
-            (
-                "skipped",
-                Json::obj([
-                    ("cause", Json::str("reader_capacity")),
-                    ("plan_index", Json::Int(i64::from(*game))),
-                ]),
-            ),
-        ])
-        .jcs()
+    let skipped: &[Skip] = report.map_or(&[], |r| r.skipped.as_slice());
+    lines.extend(skipped.iter().map(|skip| {
+        let mut said = vec![(
+            "plan_index".to_owned(),
+            Json::Int(i64::from(skip.plan_index)),
+        )];
+        match &skip.cause {
+            SkipCause::ReaderCapacity => {
+                said.push(("cause".to_owned(), Json::str("reader_capacity")));
+            }
+            SkipCause::FeatureRows(why) => {
+                said.push(("cause".to_owned(), Json::str("feature_rows")));
+                said.push(("detail".to_owned(), Json::str(why)));
+            }
+        }
+        Json::obj([("kind", Json::str("skipped")), ("skipped", Json::Obj(said))]).jcs()
     }));
-    let games = i64::try_from(records.len() + skipped.len()).unwrap_or(i64::MAX);
+    let forfeits: &[Forfeit] = report.map_or(&[], |r| r.forfeits.as_slice());
+    lines.extend(forfeits.iter().map(|lost| {
+        Json::obj([("kind", Json::str("forfeit")), ("forfeit", lost.to_json())]).jcs()
+    }));
+    let games = i64::try_from(records.len() + skipped.len() + forfeits.len()).unwrap_or(i64::MAX);
     let mut done = vec![
         ("kind".to_owned(), Json::str("done")),
         ("games".to_owned(), Json::Int(games)),
@@ -363,8 +379,13 @@ mod tests {
     fn records_are_mapped_back_to_the_pool_and_sorted() {
         let request = request();
         // the request's teams are 3 and 5: dense 1 is team 5
-        let out =
-            checked_records(&request, vec![record(1, [1, 0]), record(0, [0, 1])], &[]).unwrap();
+        let out = checked_records(
+            &request,
+            vec![record(1, [1, 0]), record(0, [0, 1])],
+            &[],
+            &[],
+        )
+        .unwrap();
         let games: Vec<String> = out.iter().map(Json::jcs).collect();
         assert!(
             games[0].contains(r#""plan_index":0"#)
@@ -376,21 +397,53 @@ mod tests {
     #[test]
     fn records_are_held_to_the_plan() {
         let request = request();
-        let rule = |records| checked_records(&request, records, &[]).unwrap_err().0;
+        let rule = |records| checked_records(&request, records, &[], &[]).unwrap_err().0;
         assert!(rule(vec![record(0, [0, 1]), record(0, [0, 1])]).contains("or twice"));
         assert!(rule(vec![record(7, [0, 1])]).contains("did not ask for"));
         assert!(rule(vec![record(0, [0, 9])]).contains("names a team"));
         assert!(rule(vec![record(0, [0, 1])]).contains("every game"));
     }
 
+    fn skips(games: &[u32]) -> Vec<Skip> {
+        let skip = |plan_index: &u32| Skip {
+            plan_index: *plan_index,
+            cause: SkipCause::ReaderCapacity,
+        };
+        games.iter().map(skip).collect()
+    }
+
     #[test]
     fn a_skipped_game_accounts_for_its_place_in_the_plan() {
         let request = request();
         // game 1 is skipped: game 0 alone is a record, and nothing else is missing
-        let out = checked_records(&request, vec![record(0, [0, 1])], &[1]).unwrap();
+        let out = checked_records(&request, vec![record(0, [0, 1])], &skips(&[1]), &[]).unwrap();
+        // a forfeited game is accounted for in the same way, and never beside a record or a skip
+        let lost = |plan_index| Forfeit {
+            plan_index,
+            loser: areneon_loop::sampler::Player::P1,
+            request_seq: 1,
+            code: "reader_flagged",
+            turns: 1,
+        };
+        let one = checked_records(&request, vec![record(0, [0, 1])], &[], &[lost(1)]).unwrap();
+        assert_eq!(one.len(), 1);
+        for (records, skipped, forfeits) in [
+            (vec![record(0, [0, 1])], skips(&[1]), vec![lost(1)]),
+            (
+                vec![record(0, [0, 1]), record(1, [1, 0])],
+                Vec::new(),
+                vec![lost(1)],
+            ),
+            (vec![record(0, [0, 1])], Vec::new(), vec![lost(9)]),
+        ] {
+            assert!(checked_records(&request, records, &skipped, &forfeits).is_err());
+        }
         assert_eq!(out.len(), 1);
-        let rule =
-            |records, skipped: &[u32]| checked_records(&request, records, skipped).unwrap_err().0;
+        let rule = |records, skipped: &[u32]| {
+            checked_records(&request, records, &skips(skipped), &[])
+                .unwrap_err()
+                .0
+        };
         assert!(rule(vec![record(0, [0, 1])], &[7]).contains("skipped a game the plan"));
         assert!(rule(vec![record(0, [0, 1])], &[1, 1]).contains("or twice"));
         assert!(rule(vec![record(0, [0, 1]), record(1, [1, 0])], &[1]).contains("skipped"));
@@ -416,19 +469,43 @@ mod tests {
             stats: counters,
             stages,
             seats: Vec::new(),
-            skipped: vec![1],
+            skipped: vec![
+                Skip {
+                    plan_index: 1,
+                    cause: SkipCause::ReaderCapacity,
+                },
+                Skip {
+                    plan_index: 3,
+                    cause: SkipCause::FeatureRows("a rule".to_owned()),
+                },
+            ],
+            forfeits: vec![Forfeit {
+                plan_index: 2,
+                loser: areneon_loop::sampler::Player::P2,
+                request_seq: 4,
+                code: "assumed_set",
+                turns: 3,
+            }],
         };
         let lines = events_of(&records, Some(&report));
-        assert_eq!(lines.len(), 3);
+        assert_eq!(lines.len(), 5);
         assert_eq!(lines[0], r#"{"kind":"record","record":{"plan_index":0}}"#);
         assert_eq!(
             lines[1],
             r#"{"kind":"skipped","skipped":{"cause":"reader_capacity","plan_index":1}}"#
         );
+        assert_eq!(
+            lines[2],
+            r#"{"kind":"skipped","skipped":{"cause":"feature_rows","detail":"a rule","plan_index":3}}"#
+        );
+        assert_eq!(
+            lines[3],
+            r#"{"forfeit":{"cause":"crash","detail":"no candidate features: assumed_set","loser":"p2","plan_index":2,"request_seq":4,"turns":3,"winner":"p1"},"kind":"forfeit"}"#
+        );
         assert!(
-            lines[2].starts_with(r#"{"games":2,"kind":"done""#),
+            lines[4].starts_with(r#"{"games":4,"kind":"done""#),
             "{}",
-            lines[2]
+            lines[4]
         );
     }
 
@@ -487,6 +564,7 @@ mod tests {
             stages,
             seats: vec![Json::obj([("seat", Json::str("p2"))])],
             skipped: Vec::new(),
+            forfeits: Vec::new(),
         };
         let lines = events_of(&records, Some(&report));
         assert_eq!(lines[0], r#"{"kind":"record","record":{"plan_index":0}}"#);
@@ -501,6 +579,7 @@ mod tests {
             stages: Json::Obj(vec![("engine_ns".to_owned(), Json::Int(0))]),
             seats: Vec::new(),
             skipped: Vec::new(),
+            forfeits: Vec::new(),
         };
         assert_eq!(
             events_of(&records, Some(&bare))[1],

@@ -24,7 +24,7 @@ use std::fmt;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
@@ -503,7 +503,9 @@ struct SharedMemo {
 /// a failed call is never remembered, nothing is approximated, and the memo is charged at most [`SHARED_MEMO_BUDGET`] bytes. The key omits the format and the pin on purpose: a `SharedTransport` is bound to one pinned service for its whole life, so every key is a query of that service.
 #[derive(Clone)]
 pub struct SharedTransport {
-    inner: Arc<Mutex<Box<dyn Transport + Send>>>,
+    inner: Arc<[Mutex<Box<dyn Transport + Send>>]>,
+    /// The transport a call waits for when all of them are busy, in turn.
+    turn: Arc<AtomicUsize>,
     memo: Arc<SharedMemo>,
     budget: usize,
 }
@@ -517,8 +519,20 @@ impl SharedTransport {
     /// A shared transport whose memo holds at most `budget` bytes.
     #[must_use]
     pub fn with_budget(transport: Box<dyn Transport + Send>, budget: usize) -> Self {
+        Self::pool(vec![transport], budget)
+    }
+
+    /// One memo in front of several transports to equal services: a call takes a free one, so as many calls run at once. Which one
+    /// answers changes nothing, as the answer is a function of the query. With none given, every call fails.
+    #[must_use]
+    pub fn over(transports: Vec<Box<dyn Transport + Send>>) -> Self {
+        Self::pool(transports, SHARED_MEMO_BUDGET)
+    }
+
+    fn pool(transports: Vec<Box<dyn Transport + Send>>, budget: usize) -> Self {
         Self {
-            inner: Arc::new(Mutex::new(transport)),
+            inner: transports.into_iter().map(Mutex::new).collect(),
+            turn: Arc::new(AtomicUsize::new(0)),
             memo: Arc::new(SharedMemo::default()),
             budget,
         }
@@ -550,7 +564,18 @@ impl Transport for SharedTransport {
         }
         self.memo.misses.fetch_add(1, Ordering::Relaxed);
         let answer = {
-            let mut guard = self.inner.lock().map_err(|_| poisoned())?;
+            let free = self.inner.iter().find_map(|one| one.try_lock().ok());
+            let mut guard = match free {
+                Some(guard) => guard,
+                None => {
+                    let turn = self.turn.fetch_add(1, Ordering::Relaxed);
+                    let one = self
+                        .inner
+                        .get(turn % self.inner.len().max(1))
+                        .ok_or_else(|| TransportError("no service is configured".to_owned()))?;
+                    one.lock().map_err(|_| poisoned())?
+                }
+            };
             guard.call(query)?
         };
         // charge the entry before it is inserted, so concurrent inserts cannot overshoot the cap together; give the charge back when
@@ -1361,5 +1386,49 @@ mod tests {
         assert_eq!(check_plan(true, &seated), Ok(()));
         assert_eq!(check_plan(false, &plain), Ok(()));
         assert_eq!(check_plan(false, &[]), Ok(()));
+    }
+
+    /// A service that answers once another call is being answered too.
+    struct Together(Arc<std::sync::Barrier>);
+
+    impl Transport for Together {
+        fn call(&mut self, query: &Value) -> Result<Value, TransportError> {
+            self.0.wait();
+            Ok(query.clone())
+        }
+    }
+
+    #[test]
+    fn several_services_behind_one_memo_answer_at_once_and_none_is_an_error() {
+        let both = Arc::new(std::sync::Barrier::new(2));
+        let shared = SharedTransport::over(
+            (0..2)
+                .map(|_| Box::new(Together(Arc::clone(&both))) as Box<dyn Transport + Send>)
+                .collect(),
+        );
+        // four different queries from two threads: with one service the first call would wait for ever
+        let threads: Vec<_> = (0..2)
+            .map(|n| {
+                let mut mine = shared.clone();
+                std::thread::spawn(move || {
+                    [n, n + 2].map(|q| mine.call(&serde_json::json!(q)).unwrap())
+                })
+            })
+            .collect();
+        for (n, thread) in threads.into_iter().enumerate() {
+            assert_eq!(
+                thread.join().unwrap(),
+                [n, n + 2].map(|q| serde_json::json!(q))
+            );
+        }
+        assert_eq!(shared.stats().misses, 4);
+        // the memo is one for all of them
+        assert!(shared.clone().call(&serde_json::json!(3)).is_ok());
+        assert_eq!(shared.stats().hits, 1);
+        let mut none = SharedTransport::over(Vec::new());
+        assert_eq!(
+            none.call(&serde_json::json!(1)).unwrap_err().0,
+            "no service is configured"
+        );
     }
 }

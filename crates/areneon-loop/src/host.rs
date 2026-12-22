@@ -36,9 +36,11 @@ use crate::encode::{EncodeError, RowRef, RowTensor};
 use crate::engine::{Engine, Role, Slot};
 use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy};
-use crate::record::NativeGameRecord;
+use crate::record::{Forfeit, NativeGameRecord};
 use crate::sampler::Player;
-use crate::wave::{AttemptError, Config, Half, Handle, RecordMode, Stats, infer_half, skip_cap};
+use crate::wave::{
+    AttemptError, Config, Half, Handle, RecordMode, Skip, Stats, infer_half, skip_cap,
+};
 
 /// The methods the extension may export, in the order of the host's loop. A source scan of this file requires
 /// the public methods of [`Host`] to be exactly these.
@@ -56,10 +58,10 @@ pub const EXPORTS: [&str; 11] = [
     "seat_reports",
 ];
 
-/// The methods of [`Host`] the Rust worker calls and the extension does not export: the opt-in to skipping a game whose
-/// reader refuses a line for capacity, and the plan indices skipped. A source scan holds the public methods to
+/// The methods of [`Host`] the Rust worker calls and the extension does not export: the opt-in to skipping a game that
+/// cannot be played on, and the games skipped and forfeited. A source scan holds the public methods to
 /// [`EXPORTS`] and these.
-pub const WORKER_ONLY: [&str; 2] = ["skipping", "skipped"];
+pub const WORKER_ONLY: [&str; 3] = ["skipping", "skipped", "forfeits"];
 
 /// Why a call on the host failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -220,8 +222,10 @@ pub struct Host<E: Engine> {
     halves: [Phase<E>; 2],
     buffers: [PageBuffer; 2],
     records: Vec<NativeGameRecord>,
-    /// The plan indices of the games skipped for a reader capacity refusal.
-    skipped: Vec<u32>,
+    /// The games skipped.
+    skipped: Vec<Skip>,
+    /// The games a seat forfeited.
+    forfeits: Vec<Forfeit>,
     observer: Arc<dyn Observer>,
     /// The most games the attempt may skip; zero while skipping is off (every refusal then fails the attempt).
     skip_cap: usize,
@@ -272,13 +276,14 @@ impl<E: Engine> Host<E> {
             ],
             records: Vec::new(),
             skipped: Vec::new(),
+            forfeits: Vec::new(),
             observer: cfg.observer.clone(),
             skip_cap: 0,
             stats: Stats::default(),
         })
     }
 
-    /// Let the attempt skip a game whose reader refuses a line for capacity: the game has no record and no rows, the
+    /// Let the attempt skip a game whose reader refuses a line for capacity or whose feature rows cannot be built: the game has no record and no rows, the
     /// next game of the plan takes its slot and [`Host::skipped`] names it. The skips are held to [`skip_cap`] of the
     /// plan's games; one more fails the attempt, and any other reader refusal still does. Call it before the first
     /// `advance`.
@@ -287,17 +292,26 @@ impl<E: Engine> Host<E> {
         self.skip_cap = skip_cap(self.plan.len());
         for phase in &mut self.halves {
             if let Phase::Idle(half) = phase {
-                half.allow_reader_skips();
+                half.allow_skips();
             }
         }
         self
     }
 
-    /// The plan indices of the games skipped so far, ascending.
+    /// The games a seat forfeited so far, in plan order: each has no record, and the next game of the plan took its slot. Only an
+    /// encoder with a feature set can have any, so a caller that seats one must read them.
     #[must_use]
-    pub fn skipped(&self) -> Vec<u32> {
+    pub fn forfeits(&self) -> Vec<Forfeit> {
+        let mut forfeits = self.forfeits.clone();
+        forfeits.sort_by_key(|f| f.plan_index);
+        forfeits
+    }
+
+    /// The games skipped so far, in plan order.
+    #[must_use]
+    pub fn skipped(&self) -> Vec<Skip> {
         let mut skipped = self.skipped.clone();
-        skipped.sort_unstable();
+        skipped.sort_by_key(|s| s.plan_index);
         skipped
     }
 
@@ -402,6 +416,7 @@ impl<E: Engine> Host<E> {
         let mut done = handle.wait()?;
         self.records.extend(done.take_finished());
         self.skipped.extend(done.take_skipped());
+        self.forfeits.extend(done.take_forfeits());
         if self.skipped.len() > self.skip_cap {
             return Err(AttemptError::SkipCap {
                 skipped: self.skipped.len(),

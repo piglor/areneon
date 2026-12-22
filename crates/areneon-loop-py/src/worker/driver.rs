@@ -16,7 +16,8 @@ use std::time::Instant;
 
 use areneon_loop::engine::Engine;
 use areneon_loop::host::{Host, HostError, RowInfo, Waited};
-use areneon_loop::record::NativeGameRecord;
+use areneon_loop::record::{Forfeit, NativeGameRecord};
+use areneon_loop::wave::Skip;
 
 use super::policy::{Batch, PolicyPort, PortError};
 
@@ -60,9 +61,10 @@ fn rule(phase: &'static str, message: &str) -> AttemptFailed {
 /// A finished attempt: the host's records in the order taken, and the work done.
 pub struct Played {
     pub records: Vec<NativeGameRecord>,
-    /// The plan indices of the games the host skipped for a reader capacity refusal, ascending (none unless the host
-    /// skips them).
-    pub skipped: Vec<u32>,
+    /// The games the host skipped, in plan order (none unless the host skips them).
+    pub skipped: Vec<Skip>,
+    /// The games a seat forfeited to a refusal of the feature builder, in plan order.
+    pub forfeits: Vec<Forfeit>,
     /// Policy rows answered.
     pub rows: u64,
     /// Nanoseconds spent in the policy port (the policy stage).
@@ -209,6 +211,7 @@ pub fn play<E: Engine>(
     Ok(Played {
         records,
         skipped: host.skipped(),
+        forfeits: host.forfeits(),
         rows,
         policy_ns,
     })
