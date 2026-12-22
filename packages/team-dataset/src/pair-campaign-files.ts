@@ -89,7 +89,7 @@ export function assertPairHealthReport(raw: unknown): void {
 }
 
 /** What a file of the campaign's list is, by where it lies. */
-export type PairCampaignPart = "shards" | "tests" | "results" | "health" | "evaluation" | "identity";
+export type PairCampaignPart = "shards" | "tests" | "results" | "health" | "evaluation" | "identity" | "state";
 const PART: readonly [PairCampaignPart, RegExp][] = [
   ["shards", /^shards\/shard-\d+\.jsonl$/],
   ["tests", /^tests\/shard-\d+\.jsonl$/],
@@ -97,6 +97,7 @@ const PART: readonly [PairCampaignPart, RegExp][] = [
   ["health", /^pair-tests\.health\.json$/],
   ["evaluation", /^progress\/g\d{6}\/progress\.json$/],
   ["identity", /^pair-identity\.json$/],
+  ["state", /^campaign\.json$/],
 ];
 
 /**

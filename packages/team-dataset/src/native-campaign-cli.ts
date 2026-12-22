@@ -27,7 +27,7 @@ import { type BeliefFeaturesFactory, type Engine, committedBattles, engineDataHa
 import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
-import { campaignEvidence, type PairCampaignPart } from "./pair-campaign-files.ts";
+import { campaignEvidence, type PairCampaignPart, readPairCampaignState } from "./pair-campaign-files.ts";
 import { checkOne, checkPairTestSources, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
 import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
@@ -243,7 +243,12 @@ function assertCampaignPassed(values: Values, shards: readonly string[], tests: 
     return;
   }
   const named = campaignEvidence(JSON.parse(readFileSync(list, "utf8")));
-  const given: Record<PairCampaignPart, readonly (string | undefined)[]> = { shards: pairs, tests, results: [values["pair-tests"]], health: [values["pair-tests-health"]], evaluation: [values["pair-tests-evaluation"]], identity: [values["pair-identity"]] };
+  // The list alone could be edited: the campaign's own state, which lies beside it, must be the one it names and say the same of this very pair.
+  const own = join(dirname(list), "campaign.json");
+  if (!existsSync(own)) throw new CampaignError("the campaign's own state (campaign.json) is not beside its list");
+  const state = readPairCampaignState(JSON.parse(readFileSync(own, "utf8")));
+  if (state.state !== "passed" || state.settings.policy_id !== source.actor_mix?.pair?.policy_id) throw new CampaignError("the campaign's own state is not that of a passed campaign of this pair");
+  const given: Record<PairCampaignPart, readonly (string | undefined)[]> = { shards: pairs, tests, results: [values["pair-tests"]], health: [values["pair-tests-health"]], evaluation: [values["pair-tests-evaluation"]], identity: [values["pair-identity"]], state: [own] };
   for (const [part, files] of Object.entries(given)) {
     for (const file of files) {
       if (file !== undefined && !named[part as PairCampaignPart].has(createHash("sha256").update(readFileSync(file)).digest("hex"))) throw new CampaignError(`a file given for the pair (${part}) is not one its campaign's list names`);
