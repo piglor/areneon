@@ -69,8 +69,9 @@ def test_a_group_number_and_a_path_are_seen_but_prove_nothing(
     assert named(child.pid, tmp_path)
     assert not named(child.pid, tmp_path / "other")
     assert not named(os.getpid() + 10_000_000, tmp_path)
-    words = Path(f"/proc/{os.getpid()}/cmdline").read_bytes().split(b"\0")
-    assert not named(os.getpgid(0), Path(os.fsdecode(words[0])))  # the one that asks
+    with monkeypatch.context() as asking:  # the one that asks is not another process
+        asking.setattr(os, "getpid", lambda: child.pid)
+        assert not named(child.pid, tmp_path)
     folder = tmp_path / "proc" / "7"  # a process that ends while it is looked at
     folder.mkdir(parents=True)
     (folder / "stat").write_text("7 (x) S 1 7 " + "0 " * 20)
