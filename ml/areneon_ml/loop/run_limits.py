@@ -58,8 +58,9 @@ REFUSALS = {
 class PreflightError(ValueError):
     """The run may not start; ``codes`` names every broken rule."""
 
-    def __init__(self, codes: Sequence[str]) -> None:
-        super().__init__("\n".join(f"{code}: {REFUSALS[code]}" for code in codes))
+    def __init__(self, codes: Sequence[str], detail: str = "") -> None:
+        lines = [f"{code}: {REFUSALS[code]}" for code in codes]
+        super().__init__("\n".join([*lines, detail] if detail else lines))
         self.codes = tuple(codes)
 
 
