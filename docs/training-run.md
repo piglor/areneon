@@ -1432,6 +1432,10 @@ Export the service's command first, a JSON list with the program and its fixed a
 export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","<repo>/ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/<format>.json","--root","<repo>","--engine-data","<repo>/fixtures/showdown/<format>/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
 ```
 
+For a run whose encoder reads the opponent sheet, the run writes `native/sheet-config.json` itself and adds it to the
+command (`--sheet-config`). A run with `sheet_regimes` also needs the open format's export: the run takes `<open format>.json`
+from the directory of `--dex` (`--open-dex` names another), and refuses to start without it.
+
 The profile's `--slots` is added; a command that names another number is refused. Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
 command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's
 command (`ARENEON_AUDIT_COMMAND`) is made from the run's own files unless you export one.

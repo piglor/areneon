@@ -89,8 +89,9 @@ from areneon_ml.loop.native_service import (
     ServiceCommandError,
     profiled_flags,
     service_command,
+    sheet_flags,
 )
-from areneon_ml.loop.play import NodePlayer, PlayError
+from areneon_ml.loop.play import SHEET_CONFIG, NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
 from areneon_ml.loop.teacher import import_teacher
@@ -1062,7 +1063,9 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
         )
     try:
         slots = None if profile is None else profile.service_slots
-        ProgramFiles(worker_program(service_command(os.environ, slots)), REPO).read()
+        command = service_command(os.environ, slots)
+        ProgramFiles(worker_program(command), REPO).read()
+        sheet_flags(raw, command, Path(SHEET_CONFIG))  # refuses what the play would only find out
     except ServiceCommandError as error:
         raise LoopError(str(error)) from error
 
