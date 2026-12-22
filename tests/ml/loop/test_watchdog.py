@@ -387,7 +387,8 @@ LOOP = """
 import json, os, signal, subprocess, sys, time
 from pathlib import Path
 
-args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+words = [word for word in sys.argv[2:] if word != "--allow-pruned"]
+args = dict(zip(words[::2], words[1::2]))
 run = Path(args["--run-dir"])
 if sys.argv[1] == "progress":
     (run / "match.json").write_text(json.dumps(os.getpid()))
