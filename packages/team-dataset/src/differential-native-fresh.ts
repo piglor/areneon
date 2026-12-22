@@ -38,12 +38,33 @@ export function parseFeatureSets(text: string | undefined): FeatureSetId[] {
   return CAMPAIGN_FEATURE_SETS.filter((set) => named.includes(set));
 }
 
-/** The spec of the fresh corpus of a backend version over `pool` holding the queries of `featureSets` (the original corpus's, id and all, for `probe-damage/2` alone). */
-export function freshCorpusSpec(backend: Parameters<typeof freshSeed>[0], pool: string, featureSets: readonly FeatureSetId[]): CorpusSpec {
+/** What a fresh corpus holds beside its feature sets; absent members leave its id as it always was. */
+export interface FreshScope {
+  /**
+   * The number of its first battle (default 0). The seed is bound to the backend version, so a second corpus of one version takes other
+   * battles of the same seed: a battle's teams and draws come from a hash of the seed and its number.
+   */
+  first?: number;
+  /**
+   * Entities a known error of the backend concerns (sorted): a query that names one is compared and reported, but is no evidence, so the
+   * ledger does not admit the entity and every reader sends its queries to the pinned probe.
+   */
+  left_out?: readonly string[];
+}
+
+/** The scope of `--first` (a battle number) with the entities of the probe's known errors left out. */
+export function parseScope(first: string | undefined, known: readonly { entity: string }[]): FreshScope {
+  const from = Number(first ?? "0");
+  if (!Number.isSafeInteger(from) || from < 0) throw new FreshCorpusError("--first is the number of a battle, from 0");
+  return { ...(from === 0 ? {} : { first: from }), ...(known.length === 0 ? {} : { left_out: known.map((error) => error.entity) }) };
+}
+
+/** The spec of the fresh corpus of a backend version over `pool` holding the queries of `featureSets` in `scope` (the original corpus's, id and all, for `probe-damage/2` alone in the whole scope). */
+export function freshCorpusSpec(backend: Parameters<typeof freshSeed>[0], pool: string, featureSets: readonly FeatureSetId[], scope: FreshScope = {}): CorpusSpec {
   if (featureSets.length === 0) throw new FreshCorpusError("a fresh corpus holds the queries of at least one feature set");
   const seed = freshSeed(backend);
-  const original = featureSets.length === ORIGINAL_FEATURE_SETS.length && featureSets.every((set, i) => set === ORIGINAL_FEATURE_SETS[i]);
-  const id = original ? freshCorpusId(backend) : `fresh-${sha256Jcs({ feature_sets: [...featureSets], purpose: "native-probe-fresh/2", seed }).slice(0, 16)}`;
+  const original = Object.keys(scope).length === 0 && featureSets.length === ORIGINAL_FEATURE_SETS.length && featureSets.every((set, i) => set === ORIGINAL_FEATURE_SETS[i]);
+  const id = original ? freshCorpusId(backend) : `fresh-${sha256Jcs({ ...(scope.first === undefined ? {} : { first: scope.first }), feature_sets: [...featureSets], ...(scope.left_out === undefined ? {} : { left_out: [...scope.left_out] }), purpose: "native-probe-fresh/2", seed }).slice(0, 16)}`;
   return { id, kind: "fresh", seed, pool };
 }
 

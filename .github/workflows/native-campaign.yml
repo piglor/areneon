@@ -12,6 +12,7 @@ name: Native campaign
 #           every shard K/S runs here, S need not be a multiple of 4, and no pair is named (a smoke or a scripted-only run).
 #   probe   the native-probe campaign: shards of the fresh corpus (`differential-native-admission.ts fresh`) on train-md-v1, then the
 #           ledger (`ledger`) from them, here.
+#   classes the native probe's class sweep alone (every move with every effect, about a million queries); the probe campaign runs it too.
 #   kernel  the damage kernel's campaign (`differential-kernel-admission.ts fresh`, then `ledger`), no native code.
 #
 # A plan job fixes the dispatched commit's SHA.
@@ -31,7 +32,7 @@ on:
         description: Which campaign
         required: true
         type: choice
-        options: [battle, probe, kernel]
+        options: [battle, probe, kernel, classes]
       shards:
         description: The shard count S (battle - a multiple of 4 with a pair, any count without one, the real run is 24; probe and kernel - the real run is 8)
         required: true
@@ -54,6 +55,16 @@ on:
         description: Probe - the feature sets whose queries the fresh corpus holds (a comma list; probe-damage/2 alone holds every query of probe-damage/1 and no move_outcome)
         required: false
         default: "probe-damage/2,probe-outcome/1"
+        type: string
+      first_battle:
+        description: Probe - the number of the fresh corpus's first battle (a second corpus of one probe version takes battles no earlier one played)
+        required: false
+        default: "0"
+        type: string
+      known_errors:
+        description: Probe and classes - the reviewed record of this probe version's known errors (config/native/probe-known-errors.v<n>.json, empty for none); their entities' queries are compared apart and are no evidence
+        required: false
+        default: ""
         type: string
       commit:
         description: Kernel - the version commit the corpus's seed derives from (default - the dispatched commit's SHA); its kernel inputs must equal that commit's
@@ -95,6 +106,8 @@ jobs:
           COUNT: ${{ inputs.count }}
           LEDGER_SIZE: ${{ inputs.ledger_size }}
           FEATURE_SETS: ${{ inputs.feature_sets }}
+          FIRST_BATTLE: ${{ inputs.first_battle }}
+          KNOWN_ERRORS: ${{ inputs.known_errors }}
           COMMIT: ${{ inputs.commit }}
           SHA: ${{ github.sha }}
           PAIR: ${{ inputs.pair_identity }}
@@ -106,6 +119,8 @@ jobs:
           [[ "$COUNT" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "count must be a positive integer" >&2; exit 1; }
           [[ "$LEDGER_SIZE" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "ledger_size must be a positive integer" >&2; exit 1; }
           [[ "$FEATURE_SETS" =~ ^[a-z0-9/-]+(,[a-z0-9/-]+)*$ ]] || { echo "feature_sets must be a comma list of feature set ids" >&2; exit 1; }
+          [[ "$FIRST_BATTLE" =~ ^[0-9]{1,9}$ ]] || { echo "first_battle must be a battle number" >&2; exit 1; }
+          [[ "$KNOWN_ERRORS" =~ ^(config/native/probe-known-errors[.]v[0-9]+[.]json)?$ ]] || { echo "known_errors must be a record config/native/probe-known-errors.v<n>.json" >&2; exit 1; }
           if [[ -z "$COMMIT" ]]; then COMMIT="$SHA"; fi
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "commit must be 40 lower-case hex digits" >&2; exit 1; }
           ids=()
@@ -121,7 +136,7 @@ jobs:
                 # The pair's mix is battle i mod 4 = 3: those shards are the owner's, run locally.
                 for ((k = 0; k < SHARDS; k++)); do (( k % 4 == 3 )) || ids+=("$k"); done
               fi ;;
-            probe | kernel)
+            probe | kernel | classes)
               for ((k = 0; k < SHARDS; k++)); do ids+=("$k"); done ;;
             *) echo "unknown campaign" >&2; exit 1 ;;
           esac
@@ -318,6 +333,8 @@ jobs:
           S: ${{ inputs.shards }}
           COUNT: ${{ inputs.count }}
           FEATURE_SETS: ${{ inputs.feature_sets }}
+          FIRST_BATTLE: ${{ inputs.first_battle }}
+          KNOWN_ERRORS: ${{ inputs.known_errors }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           PAIR: ${{ inputs.pair_identity }}
           DATASET_DIR: ${{ steps.data.outputs.dir }}
@@ -334,6 +351,11 @@ jobs:
             pair_args=(--pair-identity "$RUNNER_TEMP/pair-identity.json")
           fi
           free -g | head -2
+          # The class sweep (every move with every effect): no probe ledger is built without all its shards.
+          class_shard() {
+            node packages/team-dataset/scripts/differential-native-admission.ts classes --fork-commit "$fork" --shard "$1/$S" --known-errors "$KNOWN_ERRORS" \
+              --json "shards/classes-$1.json" > "logs/classes-$1.log" 2>&1
+          }
           run_one() {
             local k=$1
             case "$CAMPAIGN" in
@@ -346,7 +368,8 @@ jobs:
               probe)
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/differential-native-admission.ts fresh --fork-commit "$fork" --shard "$k/$S" --size "$COUNT" \
-                  --feature-sets "$FEATURE_SETS" --pool "dataset:$DATASET_DIR" --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" ;;
+                  --feature-sets "$FEATURE_SETS" --first "$FIRST_BATTLE" --known-errors "$KNOWN_ERRORS" --pool "dataset:$DATASET_DIR" --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" && class_shard "$k" ;;
+              classes) class_shard "$k" ;;
               kernel)
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/differential-kernel-admission.ts fresh --commit "$COMMIT" --shard "$k/$S" --size "$COUNT" \
@@ -387,6 +410,13 @@ jobs:
             console.log(`${lines} battles, ${bad} with a difference or unplayable`);
             if (bad > 0) process.exit(1);
           '
+      - name: no known error leaves a difference of the class sweep unexplained
+        if: ${{ inputs.campaign == 'classes' || inputs.campaign == 'probe' }}
+        run: |
+          set -euo pipefail
+          jq -c '{shard, compared, abstained, explained, unexplained: (.unexplained | length)}' shards/classes-*.json
+          jq -c '.unexplained[]' shards/classes-*.json | head -40
+          jq -e -s 'all(.[]; .unexplained == [])' shards/classes-*.json > /dev/null
       # Also when the run failed: a difference keeps its evidence.
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -412,7 +442,7 @@ jobs:
   # Probe and kernel: the ledger from the shards, here (no pair, so nothing needs the owner's machine). A difference stops the run.
   ledger:
     needs: [plan, native, shard]
-    if: ${{ !cancelled() && needs.shard.result == 'success' && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
+    if: ${{ !cancelled() && needs.shard.result == 'success' && inputs.campaign != 'classes' && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 300
     steps:
@@ -498,19 +528,23 @@ jobs:
           S: ${{ inputs.shards }}
           LEDGER_SIZE: ${{ inputs.ledger_size }}
           FEATURE_SETS: ${{ inputs.feature_sets }}
+          FIRST_BATTLE: ${{ inputs.first_battle }}
+          KNOWN_ERRORS: ${{ inputs.known_errors }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           COUNT: ${{ inputs.count }}
           DATASET_DIR: ${{ steps.data.outputs.dir }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$(find shards -type f | wc -l)" -eq "$S" ]] || { echo "the shard count is not $S" >&2; exit 1; }
+          [[ "$(find shards -type f -name 'shard-*' | wc -l)" -eq "$S" ]] || { echo "the shard count is not $S" >&2; exit 1; }
           list=""
           for ((k = 0; k < S; k++)); do
             [[ -s "shards/shard-$k.jsonl" ]] || { echo "shard $k is missing or empty" >&2; exit 1; }
             list="$list,shards/shard-$k.jsonl"
           done
           list="${list#,}"
+          classes=$(for ((k = 0; k < S; k++)); do printf ',shards/classes-%s.json' "$k"; done)
+          classes="${classes#,}"
           mkdir -p out
           if [[ "$CAMPAIGN" == battle ]]; then
             # A scripted-only corpus (no pair): the ledger's tier is provisional, whatever the count, so production routing refuses it.
@@ -523,7 +557,7 @@ jobs:
             export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
             fork=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
             node --max-old-space-size=9000 packages/team-dataset/scripts/differential-native-admission.ts ledger --fork-commit "$fork" --shards "$list" --size "$LEDGER_SIZE" \
-              --feature-sets "$FEATURE_SETS" --pool "dataset:$DATASET_DIR" --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
+              --feature-sets "$FEATURE_SETS" --first "$FIRST_BATTLE" --known-errors "$KNOWN_ERRORS" --classes "$classes" --pool "dataset:$DATASET_DIR" --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
           else
             node --max-old-space-size=9000 packages/team-dataset/scripts/differential-kernel-admission.ts ledger --commit "$COMMIT" --shards "$list" --size "$LEDGER_SIZE" \
               --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
@@ -546,9 +580,9 @@ jobs:
         run: |
           set -euo pipefail
           # A battle report has no count_mismatches (the corpus compares steps, not queries).
-          jq -e --arg campaign "${CAMPAIGN:-}" '(.fresh.differences == 0) and ($campaign == "battle" or .fresh.count_mismatches == 0) and (.revoked == 0)' out/report.json > /dev/null || {
+          jq -e --arg campaign "${CAMPAIGN:-}" '(.fresh.differences == 0) and ($campaign == "battle" or .fresh.count_mismatches == 0) and ($campaign != "probe" or (.left_out.unexplained == [])) and (.revoked == 0)' out/report.json > /dev/null || {
             jq -c '{differences: .fresh.differences, count_mismatches: .fresh.count_mismatches, revoked: .revoked}' out/report.json >&2
-            echo "the fresh corpus differs, or an entity is revoked (report.json in the ledger artifact)" >&2
+            echo "the fresh corpus differs, a query left out differs in a new way, or an entity is revoked (report.json in the ledger artifact)" >&2
             exit 1
           }
       - if: failure()

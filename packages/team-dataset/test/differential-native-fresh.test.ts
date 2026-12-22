@@ -10,7 +10,7 @@ import { COMMITTED_CORPORA, corpusBattles, DIFFERENTIAL_FEATURE_SETS, harnessCon
 import { newProfile } from "../src/differential-native-profile.ts";
 import { measureShare } from "../src/differential-native-share.ts";
 import { compareNoted, freshBattle, type NativeHarness, poolHash } from "../src/differential-native.ts";
-import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, freshSheets, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
+import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, freshSheets, parseScope, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { PoolSpecError } from "../src/native-engine-arm-cli.ts";
@@ -216,6 +216,20 @@ describe("a shard line records the pinned answer with its queue_read note, and t
     expect(() => readRecordedOracle({ ok: true })).toThrow(FreshCorpusError);
     expect(() => readRecordedOracle({ ok: false })).toThrow(FreshCorpusError);
     expect(() => readRecordedOracle(null)).toThrow(FreshCorpusError);
+  });
+});
+
+describe("the scope of a fresh corpus", () => {
+  it("names other battles and what is no evidence, and changes the corpus's id with each; without a scope the id is the old one", () => {
+    expect(parseScope(undefined, [])).toEqual({});
+    expect(parseScope("0", [])).toEqual({});
+    const scope = parseScope("1000000", [{ entity: "item:focusband" }, { entity: "species:kangaskhanmega" }]);
+    expect(scope).toEqual({ first: 1_000_000, left_out: ["item:focusband", "species:kangaskhanmega"] });
+    for (const first of ["-1", "x", "1.5"]) expect(() => parseScope(first, [])).toThrow(FreshCorpusError);
+    const id = (of: ReturnType<typeof parseScope>): string => freshCorpusSpec(backend, POOL, ["probe-damage/2"], of).id;
+    expect(id({})).toBe(freshCorpusId(backend));
+    expect(new Set([id({}), id(scope), id({ first: 1_000_000 }), id({ left_out: ["item:focusband"] })]).size).toBe(4);
+    expect(freshCorpusSpec(backend, POOL, ["probe-damage/2"], scope).seed).toBe(freshSeed(backend));
   });
 });
 
