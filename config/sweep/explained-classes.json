@@ -39,8 +39,8 @@
     },
     {
       "id": "unknown-still-then-fail",
-      "pattern": "^facts \\S+ \\d+: (\\S+ \\S+ move_actions: fact \\d+ engine \\d+|field_last_move: fact \"[a-z0-9]+\" engine \"[a-z0-9]+\"|\\S+ \\S+ moves_used: fact \\[.*\\] engine \\[.*\\])$",
-      "reason": "UNKNOWN cause. A `|move|MON|MOVE||[still]` followed by `-fail` (Snore with the user awake, Meteor Beam): the engine counts it differently from the reader (`activeMoveActions`, `lastMove`, the used moves). Seen in 3 battles in 3,000 (s011611, s011641 Aegislash/Snore; s012403 Ampharos/Meteor Beam). `[still]` alone cannot decide it (Self-Destruct and Protect carry it too). Accepted only up to its measured rate until a cause is found.",
+      "pattern": "^facts \\S+ \\d+: .* \\[explained: unknown-still-then-fail\\]$",
+      "reason": "UNKNOWN cause. A `|move|MON|MOVE||[still]` followed by `-fail` (Snore with the user awake, Meteor Beam): the engine counts it differently from the reader (`activeMoveActions`, `lastMove`, the used moves). Seen in 3 battles in 3,000 (s011611, s011641 Aegislash/Snore; s012403 Ampharos/Meteor Beam). `[still]` alone cannot decide it (Self-Destruct and Protect carry it too), so the test tags a difference only when a `[still]` move line is directly followed by that Pokemon's `-fail`. Accepted only up to its measured rate until a cause is found.",
       "max_battles_per_1000": 3
     },
     {

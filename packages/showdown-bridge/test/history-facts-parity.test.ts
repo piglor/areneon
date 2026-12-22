@@ -136,6 +136,15 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
  * that cause it are there: a difference of the same shape without them stays untagged and fails the sweep.
  */
 export function explainedBy(diff: string, lines: readonly string[]): string {
+  if (/ (?:move_actions|moves_used): fact /.test(diff) || diff.includes(": field_last_move: fact ")) {
+    // a `|move|MON|MOVE||[still]` directly followed by that Pokemon's `-fail` (the Pokemon is the one the difference names; a difference of the field's last move names none)
+    const named = /: (?:own|opponent)(?::[a-z])? ([^ ]+) /.exec(diff)?.[1];
+    const stillFail = lines.some((l, i) => {
+      const mover = /^\|move\|([^|]+)\|[^|]+\|\|\[still\]$/.exec(l)?.[1];
+      return mover !== undefined && (named === undefined || mover.endsWith(`: ${named}`)) && (lines[i + 1] ?? "").startsWith(`|-fail|${mover}`);
+    });
+    return stillFail ? " [explained: unknown-still-then-fail]" : "";
+  }
   const name = /: (?:own|opponent)(?::[a-z])? ([^ ]+) (?:last_item|ate_berry)\b/.exec(diff)?.[1];
   if (name === undefined) return "";
   const at = (l: string): boolean => l.includes(`: ${name}|`);
