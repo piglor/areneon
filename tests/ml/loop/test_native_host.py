@@ -141,7 +141,7 @@ def test_the_driver_holds_a_resumed_run_to_its_host(tmp_path: Path) -> None:
 
     loop(ENGINE)[0].run(1)
     refused, player = loop(WAVE_HOST)
-    with pytest.raises(LoopError, match="--switch-native-host"):
+    with pytest.raises(LoopError, match="--switch-play-host"):
         refused.run(2)
     assert player.requests == []
     loop(WAVE_HOST, switch=True)[0].run(2)

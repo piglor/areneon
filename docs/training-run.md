@@ -1394,7 +1394,7 @@ run always start one process per generation.
 
 A native run is held to its native host: `native/host.json` in the run directory names the host of its
 generations (`engine`, or `wave-host` with `--native-wave`), and a resume that asks for another one is refused. To
-change it on purpose, add `--switch-native-host`; the file then also names the first generation of the new host.
+change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
 
 A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
 process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`
