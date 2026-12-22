@@ -55,6 +55,16 @@ on:
         required: false
         default: "probe-damage/2,probe-outcome/1"
         type: string
+      first_battle:
+        description: Probe - the number of the fresh corpus's first battle (a second corpus of one probe version takes battles no earlier one played)
+        required: false
+        default: "0"
+        type: string
+      leave_out:
+        description: Probe - entities a known error of the probe concerns (a comma list of kind:id); their queries are compared and reported apart and are no evidence
+        required: false
+        default: ""
+        type: string
       commit:
         description: Kernel - the version commit the corpus's seed derives from (default - the dispatched commit's SHA); its kernel inputs must equal that commit's
         required: false
@@ -100,6 +110,8 @@ jobs:
           COUNT: ${{ inputs.count }}
           LEDGER_SIZE: ${{ inputs.ledger_size }}
           FEATURE_SETS: ${{ inputs.feature_sets }}
+          FIRST_BATTLE: ${{ inputs.first_battle }}
+          LEAVE_OUT: ${{ inputs.leave_out }}
           COMMIT: ${{ inputs.commit }}
           SHA: ${{ github.sha }}
           PAIR: ${{ inputs.pair_identity }}
@@ -112,6 +124,8 @@ jobs:
           [[ "$COUNT" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "count must be a positive integer" >&2; exit 1; }
           [[ "$LEDGER_SIZE" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "ledger_size must be a positive integer" >&2; exit 1; }
           [[ "$FEATURE_SETS" =~ ^[a-z0-9/-]+(,[a-z0-9/-]+)*$ ]] || { echo "feature_sets must be a comma list of feature set ids" >&2; exit 1; }
+          [[ "$FIRST_BATTLE" =~ ^[0-9]{1,9}$ ]] || { echo "first_battle must be a battle number" >&2; exit 1; }
+          [[ "$LEAVE_OUT" =~ ^([a-z]+:[a-z0-9]+(,[a-z]+:[a-z0-9]+)*)?$ ]] || { echo "leave_out must be a comma list of entities (kind:id)" >&2; exit 1; }
           if [[ -z "$COMMIT" ]]; then COMMIT="$SHA"; fi
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "commit must be 40 lower-case hex digits" >&2; exit 1; }
           ids=()
@@ -326,6 +340,8 @@ jobs:
           S: ${{ inputs.shards }}
           COUNT: ${{ inputs.count }}
           FEATURE_SETS: ${{ inputs.feature_sets }}
+          FIRST_BATTLE: ${{ inputs.first_battle }}
+          LEAVE_OUT: ${{ inputs.leave_out }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           PAIR: ${{ inputs.pair_identity }}
           PAIR_TESTS: ${{ inputs.pair_tests }}
@@ -356,7 +372,7 @@ jobs:
               probe)
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/differential-native-admission.ts fresh --fork-commit "$fork" --shard "$k/$S" --size "$COUNT" \
-                  --feature-sets "$FEATURE_SETS" --pool "dataset:$DATASET_DIR" --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" ;;
+                  --feature-sets "$FEATURE_SETS" --first "$FIRST_BATTLE" --leave-out "$LEAVE_OUT" --pool "dataset:$DATASET_DIR" --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" ;;
               kernel)
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/differential-kernel-admission.ts fresh --commit "$COMMIT" --shard "$k/$S" --size "$COUNT" \
@@ -508,6 +524,8 @@ jobs:
           S: ${{ inputs.shards }}
           LEDGER_SIZE: ${{ inputs.ledger_size }}
           FEATURE_SETS: ${{ inputs.feature_sets }}
+          FIRST_BATTLE: ${{ inputs.first_battle }}
+          LEAVE_OUT: ${{ inputs.leave_out }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           COUNT: ${{ inputs.count }}
           DATASET_DIR: ${{ steps.data.outputs.dir }}
@@ -533,7 +551,7 @@ jobs:
             export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
             fork=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
             node --max-old-space-size=9000 packages/team-dataset/scripts/differential-native-admission.ts ledger --fork-commit "$fork" --shards "$list" --size "$LEDGER_SIZE" \
-              --feature-sets "$FEATURE_SETS" --pool "dataset:$DATASET_DIR" --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
+              --feature-sets "$FEATURE_SETS" --first "$FIRST_BATTLE" --leave-out "$LEAVE_OUT" --pool "dataset:$DATASET_DIR" --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
           else
             node --max-old-space-size=9000 packages/team-dataset/scripts/differential-kernel-admission.ts ledger --commit "$COMMIT" --shards "$list" --size "$LEDGER_SIZE" \
               --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json

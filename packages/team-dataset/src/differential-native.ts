@@ -340,14 +340,14 @@ export { COMMITTED_CORPORA, MIN_FRESH_ITEMS, freshCorpusId, freshSeed };
 
 // ---------------------------------------------------------------- the sweeps
 
-interface Roster {
+export interface Roster {
   id: string;
   abilities: string[];
   moves: string[];
   required_item?: string;
 }
 
-interface NameDex {
+export interface NameDex {
   species: { get(id: string): { name: string; baseSpecies: string; id: string } };
   moves: { get(id: string): { name: string; category: string; priority: number; exists: boolean } };
   abilities: { get(id: string): { name: string } };
@@ -358,7 +358,7 @@ const SIDE = { aurora_veil: false, light_screen: false, reflect: false, tailwind
 const ZERO = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
 const STAT_POINTS = { hp: 11, atk: 11, def: 11, spa: 11, spd: 11, spe: 11 };
 
-function nameDex(engine: Engine, format: string): NameDex {
+export function nameDex(engine: Engine, format: string): NameDex {
   return (engine.sim.Dex as unknown as { mod(m: string): NameDex }).mod(engine.sim.Dex.formats.get(format).mod);
 }
 
