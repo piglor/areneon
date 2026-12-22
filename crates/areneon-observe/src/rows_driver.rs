@@ -1076,6 +1076,10 @@ impl Pass<'_> {
     fn damage_rows(&mut self, own: &[OwnSlot], parsed: &[Vec<Part>]) -> R<Vec<Value>> {
         let mut rows: BTreeMap<(usize, u64, i64, bool), Value> = BTreeMap::new();
         let mut deferred = false;
+        // Hundreds of joint candidates are made of a few parts: each part is read once, and each row asked for once in a pass. A
+        // query that is still to come has no row yet, so the rows alone cannot tell that it was asked for.
+        let mut read: BTreeSet<(usize, u64, Option<i64>, bool)> = BTreeSet::new();
+        let mut asked: BTreeSet<(usize, u64, i64, bool)> = BTreeSet::new();
         for parts in parsed {
             for (slot, part) in parts.iter().enumerate() {
                 let Part::Move {
@@ -1086,6 +1090,9 @@ impl Pass<'_> {
                 else {
                     continue;
                 };
+                if !read.insert((slot, index, aim, mega)) {
+                    continue;
+                }
                 let (id, kind) = self.request_move(slot, index)?;
                 let Some((category, _)) = self.env.moves.get(&id) else {
                     continue;
@@ -1113,7 +1120,7 @@ impl Pass<'_> {
                     .collect();
                 for loc in locs {
                     let key = (slot, index, loc, mega);
-                    if rows.contains_key(&key) {
+                    if !asked.insert(key) {
                         continue;
                     }
                     let mine = &own[slot].fighter;
