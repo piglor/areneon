@@ -209,17 +209,21 @@ SAMPLES = Path(__file__).resolve().parents[2] / "fixtures/contracts"
 HASHES: dict[str, str] = json.loads((SAMPLES / "hashes.json").read_text(encoding="utf-8"))
 DIR = "v1/backend-event"
 READER_INVALID = {
-    "cause-for-another-kind": "does not take that cause",
-    "clear-of-untainted": "tainted",
     "arm-single-difference-native": "switches to showdown",
     "arm-single-difference-on-ledger": "does not take that cause",
     "canary-failure-native": "switches to showdown",
     "canary-failure-on-ledger": "does not take that cause",
+    "cause-for-another-kind": "does not take that cause",
+    "check-of-a-mode-cause": "does not take that cause",
     "check-overdue-native": "switches to showdown",
     "check-overdue-on-ledger": "does not take that cause",
+    "check-without-its-state": "carries state_hash",
+    "clear-of-untainted": "tainted",
     "journal-without-owner-decision": "only an owner_decision names a journal",
     "ledger-without-hash": "carries admission_hash",
     "mode-native-on-showdown-cause": "switches to showdown",
+    "mode-with-a-state": "no other kind's field",
+    "recorded-on-mode": "does not take that cause",
     "taint-of-later-generation": "earlier generations only",
     "taint-unsorted": "sorted and unique",
 }

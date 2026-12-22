@@ -293,6 +293,49 @@
      "journal": 1
     }
    ]
+  },
+  {
+   "case": "what happened to the check stands between the other events",
+   "refused": "",
+   "events": [
+    {
+     "generation": 30,
+     "kind": "check",
+     "cause": "declared",
+     "state_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+     "generation": 30,
+     "kind": "check",
+     "cause": "dropped",
+     "state_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+     "generation": 31,
+     "kind": "check",
+     "cause": "declared",
+     "state_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+     "generation": 51,
+     "kind": "mode",
+     "cause": "check_overdue",
+     "backend_mode": "showdown"
+    },
+    {
+     "generation": 52,
+     "kind": "check",
+     "cause": "recorded",
+     "state_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+    },
+    {
+     "generation": 52,
+     "kind": "mode",
+     "cause": "owner_decision",
+     "backend_mode": "native",
+     "journal": 25152
+    }
+   ]
   }
  ]
 }
