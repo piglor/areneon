@@ -188,6 +188,21 @@ describe("a generation whose native games are played by a wave host", () => {
     await backend.close();
   }, 300_000);
 
+  it("commits a generation whose every game goes to Showdown, audited in full, without asking the host for anything", async () => {
+    const out = join(dir, "none-native");
+    mkdirSync(out, { recursive: true });
+    const { backend } = wave(() => false);
+    const asked: number[] = [];
+    const watched: NativeBackend = { ...backend, play: (entries, tools, ctx) => (asked.push(entries.length), backend.play(entries, tools, ctx)) };
+    const run = await playNativeGeneration({ ...input(out, newStanding(ledger), watched), route: () => new Set<number>(), audit: { mode: "full", digest: () => Promise.reject(new Error("no decision to audit")) } });
+    expect(asked).toEqual([]);
+    expect(run.summary.committed_attempt).toBe(1);
+    expect(run.summary.native).toMatchObject({ native_games: 0, routed_games: planGeneration(config, 1, poolShape(pool)).length });
+    expect(run.summary.history).toBeNull();
+    expect(existsSync(join(out, "generation.json"))).toBe(true);
+    await backend.close();
+  }, 300_000);
+
   describe("the tensor audit (ADR-032 section 5.4)", () => {
     // The recorded digest of a decision, and the audit's recomputation of it from the observation, are one function of the seat and the request.
     const H = (player: string, seq: number): string => createHash("sha256").update(`${player}:${seq}`).digest("hex");
