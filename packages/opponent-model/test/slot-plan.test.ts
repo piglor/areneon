@@ -6,6 +6,7 @@ import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import { describe, expect, it, vi } from "vitest";
 import { belief, beliefValues, moveInclusions, opponentSheet, roundPpm } from "../src/index.ts";
 import { type Ratio, gcd, ratio } from "../src/ratio.ts";
+import { loadEngine } from "../../showdown-bridge/src/index.ts";
 import { ROOT, realVocabulary } from "./real.ts";
 import { config, hidingConfig, input, prior } from "./support.ts";
 
@@ -99,7 +100,7 @@ describe("an unsettled disguise", () => {
 describe("two formes that are exactly equally likely", () => {
   it("the likeliest forme of the marginal is the first by id, that of the assignment the first of the prior", () => {
     // Greninja at Team Preview, whose hidden forme comes from another prior entry, among five that show their Mega stones.
-    const equal = JSON.parse(readFileSync(join(ROOT, "config/opponent-model/gen9championsvgc2026regmd/role-sets.fill-uniform-v1.a2eddd7d.json"), "utf8")) as UsagePrior;
+    const equal = JSON.parse(readFileSync(join(ROOT, "config/opponent-model", realVocabulary.format_id, `role-sets.fill-uniform-v1.${loadEngine().commit.slice(0, 8)}.json`), "utf8")) as UsagePrior;
     const stoneOf = new Map(realVocabulary.roster.flatMap((r) => (r.required_item === undefined ? [] : [[r.id, r.required_item] as const])));
     const holders = equal.species.flatMap((s) => s.formes.filter((f) => s.id !== "greninja" && f.id !== s.id && stoneOf.has(f.id)).slice(0, 1).map((f) => ({ id: s.id, stone: stoneOf.get(f.id) as string }))).slice(0, 5);
     const { opponent } = input();
