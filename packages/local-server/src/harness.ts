@@ -58,6 +58,11 @@ export class HarnessError extends Error {
   override name = "HarnessError";
 }
 
+/** The server's input log was still not a whole JSON file when the time to wait ran out (it is read while the server writes it). */
+export class IncompleteLogError extends HarnessError {
+  override name = "IncompleteLogError";
+}
+
 /** A recording whose reconnect is not the planned one: the battle is random, so the recorder may try again. */
 export class ReconnectNotPlannedError extends HarnessError {
   override name = "ReconnectNotPlannedError";
@@ -75,6 +80,17 @@ export interface ServerInputLog {
 export interface ReadLogOptions {
   /** How long to wait for the server to write the file (default 15 s). */
   timeoutMs?: number;
+  /** Test seam: called each time the file was found incomplete (the server is still writing it), before the read is tried again. */
+  onIncomplete?: () => void;
+}
+
+/** True when `text` stops short: it is empty, or its parse error is at its very end. A file that is whole and wrong fails elsewhere in the text. */
+function isTruncatedJson(text: string, error: unknown): boolean {
+  if (text.trim() === "") return true;
+  if (!(error instanceof SyntaxError)) return false;
+  if (/end of JSON input/.test(error.message)) return true;
+  const at = /at position (\d+)/.exec(error.message);
+  return at !== null && Number(at[1]) >= text.trimEnd().length;
 }
 
 /**
@@ -120,7 +136,19 @@ export async function readServerInputLog(
     await new Promise((done) => setTimeout(done, 50));
     path = findServerLog(dir, format, room);
   }
-  const data = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+  let data: Record<string, unknown>;
+  for (;;) {
+    const text = readFileSync(path, "utf8");
+    try {
+      data = JSON.parse(text) as Record<string, unknown>;
+      break;
+    } catch (error) {
+      if (!isTruncatedJson(text, error)) throw error;
+      if (Date.now() >= until) throw new IncompleteLogError(`the input log for ${room} was still incomplete when the wait ended`);
+      options.onIncomplete?.();
+      await new Promise((done) => setTimeout(done, 50));
+    }
+  }
   const { inputLog, winner, turns } = data;
   if (!Array.isArray(inputLog) || !inputLog.every((line) => typeof line === "string") || typeof turns !== "number") {
     throw new HarnessError(`${path} is not a server battle log`);

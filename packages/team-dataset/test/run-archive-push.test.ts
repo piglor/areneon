@@ -262,6 +262,22 @@ describe("what is never archived", () => {
     expect(store.keys().some((key) => key.includes("/generations/"))).toBe(false);
   });
 
+  it("a run with a file the archive has no place for, while every file it knows is kept", async () => {
+    const dir = makeRun(root, 1);
+    const kept = ["native/host.json", "warm-start/records/battle.json", "warm-start/records/preview.json"];
+    for (const path of kept) put(dir, path, "{}");
+    put(dir, "native/.summary-g000001.json", "{}"); // being written: not kept, not refused
+    const run = await openRun(dir);
+    const store = newStore();
+    await pushCommitted(store, run, small);
+    expect((await indexOf(store, 0)).files.map((file) => file.path)).toEqual(expect.arrayContaining(kept));
+    for (const path of ["teacher/x/stream.jsonl", "native/other.json", "notes.txt"]) {
+      put(dir, path, "x");
+      expect(await refusal(() => packGeneration(run, 0, null)), path).toBe("run_file_unknown");
+      rmSync(join(dir, path));
+    }
+  });
+
   it("a generation of another config, or a checkpoint that is not what its name says", async () => {
     const dir = makeRun(root, 1);
     const run = await openRun(dir);
