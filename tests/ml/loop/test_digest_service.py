@@ -13,10 +13,13 @@ from typing import Any
 import pytest
 from areneon_ml.loop import digest_service
 from areneon_ml.loop.digest_service import DigestRefused, DigestService
+from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.query_digest import query_digest
 from areneon_ml.regulation import active_format_sample
 
-from tests.ml.model.support import FORMAT_DIR, encoder, sample
+from tests.ml.model.support import FORMAT_DIR, encoder, game, sample
+from tests.ml.model.test_sheet import ON as SHEET_ENCODER
+from tests.ml.model.test_sheet import block as sheet_block
 
 
 def query_of(name: str) -> dict[str, Any]:
@@ -54,6 +57,50 @@ def test_the_queries_the_node_port_builds_digest_to_the_recorded_value() -> None
         assert service.digest(item["query"]) == item["digest"]
         # the full enumerated candidate list is encoded, not a prefix of it
         assert len(item["query"]["candidates"]) > 12
+
+
+def sheet_query() -> dict[str, Any]:
+    """The audit's query of a seat whose encoder (``SHEET_ENCODER``) reads the opponent sheet."""
+    query = query_of("battle")
+    return {**query, "opponent_sheet": sheet_block(query)}
+
+
+def test_the_opponent_sheet_is_part_of_the_digest_of_an_encoder_that_reads_it() -> None:
+    query = sheet_query()
+    reads = Encoder(game(), SHEET_ENCODER)
+    digest = DigestService(reads).digest(query)
+    assert digest == query_digest(reads.encode(query))
+    # another block is another digest: the audit sees what the network was fed
+    other = json.loads(json.dumps(query))
+    other["opponent_sheet"]["slots"][0]["item"] = {
+        "source": "unknown",
+        "entries": [],
+        "other_ppm": 0,
+    }
+    assert DigestService(reads).digest(other) != digest
+    # the block and the option come together or not at all
+    without = {k: v for k, v in query.items() if k != "opponent_sheet"}
+    with pytest.raises(DigestRefused, match="the encoder refused"):
+        DigestService(reads).digest(without)
+    with pytest.raises(DigestRefused, match="the encoder refused"):
+        DigestService(encoder()).digest(query)
+
+
+def test_an_opponent_sheet_that_is_no_players_view_is_refused() -> None:
+    query = sheet_query()
+    service = DigestService(Encoder(game(), SHEET_ENCODER))
+    block = query["opponent_sheet"]
+    oracle = sample("policy-query/valid/battle-opponent-sheet-oracle.json")["opponent_sheet"]
+    with pytest.raises(DigestRefused, match="hidden information"):
+        service.digest({**query, "opponent_sheet": oracle})
+    malformed: tuple[Any, ...] = (None, [], {**block, "team": []}, {"source": block["source"]})
+    for bad in malformed:
+        with pytest.raises(DigestRefused, match="not of its contract"):
+            service.digest({**query, "opponent_sheet": bad})
+    broken = json.loads(json.dumps(block))
+    broken["slots"][0]["item"] = {"source": "unknown", "entries": [], "other_ppm": 1}
+    with pytest.raises(DigestRefused, match="breaks a reader rule"):
+        service.digest({**query, "opponent_sheet": broken})
 
 
 def test_a_flipped_recorded_digest_differs_from_the_recomputation() -> None:
