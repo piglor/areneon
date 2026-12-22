@@ -19,6 +19,7 @@
 // (`run-archive: <code>: <fixed message>` on stderr), 2 a usage or credential
 // error. With --follow a store failure is reported and tried again.
 
+import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -118,6 +119,22 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
     await deps.sleep(POLL_MS);
   }
 }
+
+/**
+ * The loop's `provenance` export of a pulled run, by `python`. The checked run is data and the program is ours: it needs no credential, so it gets none. A run whose
+ * pair may not be adopted passes all the same: the loop marks its export as no evidence and says so, and what it says goes to `warn`.
+ */
+export const provenanceExport =
+  (env: NodeJS.ProcessEnv, warn: (text: string) => void): RunArchiveDeps["provenance"] =>
+  (python, runDir, outDir) => {
+    const ran = spawnSync(python, ["-m", "areneon_ml.loop", "provenance", "--run-dir", runDir, "--out", outDir, "--mark-refused"], {
+      env: Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("AWS_"))),
+      stdio: ["ignore", "ignore", "pipe"],
+      encoding: "utf8",
+    });
+    if (ran.stderr) warn(ran.stderr);
+    if (ran.status !== 0) throw new Error("the provenance export failed");
+  };
 
 /** Run the command; returns the exit code. */
 export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDeps): Promise<number> {

@@ -3,7 +3,8 @@ stand-in and whose revocation is the real call to Node.
 
 It plays two generations natively, declares and records a check that found a difference, starts the
 driver again for two more, and prints what the run then holds. The standing files the driver hands
-to the play script are kept, for the test to resume from.
+to the play script are kept, for the test to resume from. Without a result to record it stops after
+the two generations: ``run-archive-native.python.test.ts`` archives that run.
 """
 
 import json
@@ -175,6 +176,8 @@ def main() -> None:
         asked["entities"],
     )
     start(setup, 2)
+    if "result" not in asked:  # only the run is wanted: two native generations, nothing checked
+        return
     find_a_difference(setup, asked["result"])
     start(setup, 4)
     leagues = [
