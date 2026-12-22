@@ -4,8 +4,11 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { engineDataHash, frozenPairClient, goldenTeamVocabulary, loadEngine, loadRulesSnapshot, pairFeatureSetup, type PokemonSet, policyId, readEngineDataAny, readTrainingRunConfig, resolveFormat } from "./bridge.ts";
+import { engineDataHash, loadEngine, loadRulesSnapshot, type PokemonSet, policyId, readEngineDataAny, readTrainingRunConfig, resolveFormat } from "@areneon/showdown-bridge";
 import { readerSha256 } from "../../../public-state/src/index.ts";
+// Named by module: the older checkout this driver also runs in does not export these three from the package's index.
+import { goldenTeamVocabulary } from "../../../showdown-bridge/src/golden.ts";
+import { frozenPairClient, pairFeatureSetup } from "../../../showdown-bridge/src/progress-cli.ts";
 import { createOpponentTeams } from "../opponent-teams.ts";
 import { datasetValidationPool } from "../progress-pool.ts";
 import type { Chooser } from "./decision.ts";
