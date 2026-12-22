@@ -19,6 +19,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import Loop, LoopError
+from areneon_ml.loop.native_install import NativeInstallError
 from areneon_ml.loop.native_profile import Machine, read_profile
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayError
@@ -37,6 +38,21 @@ def config_file(tmp_path: Path) -> Path:
     path = tmp_path / "config.json"
     path.write_text(json.dumps(tiny_config().raw))
     return path
+
+
+@pytest.fixture(autouse=True)
+def install(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    """The checks of the installed native programs, recorded: the commands here name none."""
+    asked: list[tuple[str, Any]] = []
+    monkeypatch.setattr(
+        module,
+        "check_worker_build",
+        lambda _path, commit, *, required: asked.append((commit, required)),
+    )
+    monkeypatch.setattr(
+        module, "check_service_python", lambda command: asked.append(("python", command[0]))
+    )
+    return asked
 
 
 def fake_node(
@@ -790,3 +806,34 @@ def test_a_sigterm_handler_of_the_callers_is_kept_and_so_are_other_threads() -> 
         assert seen == [signal.SIG_DFL]
     finally:
         signal.signal(signal.SIGTERM, before)
+
+
+@pytest.mark.parametrize(
+    "case", [(ON_CPU, [False]), (SERVICE, [True, "python"])], ids=["cpu", "gpu"]
+)
+def test_the_installed_programs_are_checked_before_anything_plays(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    install: list[tuple[str, Any]],
+    case: tuple[str, list[Any]],
+) -> None:
+    command, asked = case
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    commit = json.loads(config.read_text())["generation"]["backends"][0]["backend_commit"]
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", command)
+    flags = ["--backend-ledger", str(ledger), "--native-wave", "--native-workers", "3"]
+    flags.append("--unmeasured-native-settings")
+    main(run(config, tmp_path / "r", 1, *flags))
+    assert install[0] == (commit, asked[0])
+    assert [name for name, _ in install[1:]] == asked[1:]
+
+    def refuse(*_: Any, **__: Any) -> None:
+        raise NativeInstallError("the game worker was built for engine commit 00000000")
+
+    monkeypatch.setattr(module, "check_worker_build", refuse)
+    built.clear()
+    assert main(run(config, tmp_path / "s", 1, *flags)) != 0
+    assert "was built for engine commit" in capsys.readouterr().err
+    assert built == []

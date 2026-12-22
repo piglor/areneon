@@ -73,6 +73,11 @@ from areneon_ml.loop.driver import Loop, LoopError, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_eligible import native_wave_refusals
+from areneon_ml.loop.native_install import (
+    NativeInstallError,
+    check_service_python,
+    check_worker_build,
+)
 from areneon_ml.loop.native_profile import (
     NativeProfile,
     ProfileError,
@@ -1097,9 +1102,13 @@ def _plays_on_a_gpu(args: argparse.Namespace, config: RunConfig) -> bool:
     command = os.environ.get(
         WAVE_HOST_COMMAND if args.native_workers is None else SERVICE_COMMAND, ""
     )
-    on_cpu = re.search(r'"--device(=|",\s*")cpu"', command) is not None
     # Without a command the run is refused for that, in its own words.
-    return config.device == "cuda" or (command != "" and not on_cpu)
+    return config.device == "cuda" or (command != "" and not _on_cpu(command))
+
+
+def _on_cpu(command: str) -> bool:
+    """Whether an inference host's command (its JSON text) keeps it off the GPU."""
+    return re.search(r'"--device(=|",\s*")cpu"', command) is not None
 
 
 def _start_of(profile: NativeProfile | None) -> Start | None:
@@ -1139,7 +1148,14 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
         command = service_command(os.environ, slots)
         ProgramFiles(worker_program(command), REPO).read()
         sheet_flags(raw, command, Path(SHEET_CONFIG))  # refuses what the play would only find out
-    except ServiceCommandError as error:
+        # A run without a native backend is refused for that, in its own words.
+        for backend in raw["generation"].get("backends", []):
+            on_gpu = not _on_cpu(json.dumps(command))
+            commit = backend["backend_commit"]
+            check_worker_build(worker_program(command), commit, required=on_gpu)
+            if on_gpu:
+                check_service_python(command)
+    except (ServiceCommandError, NativeInstallError) as error:
         raise LoopError(str(error)) from error
 
 

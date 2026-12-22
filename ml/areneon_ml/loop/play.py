@@ -259,7 +259,7 @@ class NodePlayer:
             raise PlayError(f"{script} failed (exit {child.returncode}): {stderr[-_STDERR_TAIL:]}")
         return stdout
 
-    def _guard(self, members: int) -> None:
+    def _guard(self, members: int, native: NativeRequest | None = None) -> None:
         if not self.memory_guard:
             return
         try:
@@ -270,6 +270,10 @@ class NodePlayer:
                 metrics_dir=self.run_dir / "metrics",
                 meminfo=self.meminfo,
                 gpu_workers=self._cuda_workers(),
+                # A session that is up has its service running.
+                service_workers=(
+                    None if native is None or self.slot.session is not None else native.workers
+                ),
             )
         except guard.MemoryGuardError as exc:
             raise PlayError(str(exc)) from None
@@ -314,7 +318,7 @@ class NodePlayer:
         return found
 
     def play(self, request: PlayRequest) -> None:
-        self._guard(1)
+        self._guard(1, request.native)
         self.resource_usage.clear()
         self.last_profile.clear()
         self.last_divergence.clear()

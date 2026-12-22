@@ -5,9 +5,11 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from areneon_ml.loop import memory_guard as guard
+from areneon_ml.loop.native_run import NativeRequest
 from areneon_ml.loop.play import (
     MemberPair,
     NodePlayer,
@@ -378,3 +380,51 @@ def test_a_cuda_run_is_guarded_with_the_cuda_estimate_and_its_rollback_with_the_
         request
     )
     assert out.exists()
+
+
+def test_a_service_about_to_start_is_counted_as_an_estimate(tmp_path: Path) -> None:
+    per_process = guard.estimate(tmp_path, 1, 1).per_process_bytes
+    room = guard.DRIVER_RESERVE_BYTES + guard.service_bytes(3) + 2 * per_process
+    meminfo = tmp_path / "meminfo"
+
+    def guarded(available: int, workers: int | None) -> None:
+        meminfo.write_text(f"MemAvailable: {available >> 10} kB\n")
+        guard.check(
+            game_processes=2,
+            policy_workers=1,
+            members=1,
+            metrics_dir=tmp_path,
+            meminfo=meminfo,
+            service_workers=workers,
+        )
+
+    guarded(room + 1024, 3)
+    guarded(room - guard.service_bytes(3) + 1024, None)
+    with pytest.raises(guard.MemoryGuardError) as refused:
+        guarded(room - (1 << 20), 3)
+    assert "an estimated 7168 MB for the inference service and its 3 game workers" in str(
+        refused.value
+    )
+    assert "largest --game-processes that fits is 1" in str(refused.value)
+
+
+def test_the_play_counts_the_service_until_its_session_is_up(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: list[int | None] = []
+    monkeypatch.setattr(guard, "check", lambda **given: seen.append(given["service_workers"]))
+    player = NodePlayer(
+        repo=tmp_path,
+        node="node",
+        worker_python="",
+        run_dir=tmp_path,
+        config_path=tmp_path,
+        engine_data=tmp_path,
+        encoder_version="",
+    )
+    native = NativeRequest(tmp_path, tmp_path, "policy:x", wave=True, workers=3)
+    player._guard(1, native)
+    player._guard(1)
+    player.slot.session = cast("Any", object())
+    player._guard(1, native)
+    assert seen == [3, None, None]

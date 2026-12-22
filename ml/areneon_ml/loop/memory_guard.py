@@ -40,6 +40,12 @@ DEFAULT_POLICY_WORKER_BYTES = 43 * GIB // 100
 DEFAULT_GPU_POLICY_WORKER_BYTES = 8 * GIB // 5
 #: Kept free for the driver, its learner and the load phase (observed driver RSS: 3.2 to 3.6 GB).
 DRIVER_RESERVE_BYTES = 4 * GIB
+#: The run's inference service and each of its game workers. ESTIMATES, not measurements, and high
+#: on purpose: the service holds a CUDA context like a CUDA policy worker (1.6 GB), two copies of
+#: each network while it reloads and its replay buffers; a worker holds the engine's tables and its
+#: game slots. A machine that is refused for them can pass ``--no-memory-guard``.
+SERVICE_BYTES = 4 * GIB
+SERVICE_WORKER_BYTES = 1 * GIB
 MEMINFO = Path("/proc/meminfo")
 
 
@@ -130,8 +136,13 @@ def estimate(
     return Estimate(game + worker * policy_workers * effective, peaks is not None)
 
 
-def largest_fit(available: int, per_process: int) -> int:
-    return max(0, (available - DRIVER_RESERVE_BYTES) // per_process)
+def service_bytes(workers: int | None) -> int:
+    """What the inference service and its game workers will take; 0 without one."""
+    return 0 if workers is None else SERVICE_BYTES + SERVICE_WORKER_BYTES * workers
+
+
+def largest_fit(available: int, per_process: int, service: int = 0) -> int:
+    return max(0, (available - DRIVER_RESERVE_BYTES - service) // per_process)
 
 
 def check(  # noqa: PLR0913
@@ -142,21 +153,32 @@ def check(  # noqa: PLR0913
     metrics_dir: Path,
     meminfo: Path = MEMINFO,
     gpu_workers: bool = False,
+    service_workers: int | None = None,
 ) -> None:
-    """Raise :class:`MemoryGuardError` when ``game_processes`` do not fit; else return."""
+    """Raise :class:`MemoryGuardError` when ``game_processes`` do not fit; else return.
+
+    ``service_workers``: the game workers of an inference service that is about to start. One that
+    is running already is in what the machine no longer has available."""
     available = available_bytes(meminfo)
     if available is None:
         return  # no /proc/meminfo (not Linux): nothing to compare with
     found = estimate(metrics_dir, policy_workers, members, game_processes, gpu_workers)
-    fit = largest_fit(available, found.per_process_bytes)
+    service = service_bytes(service_workers)
+    fit = largest_fit(available, found.per_process_bytes, service)
     if game_processes <= fit:
         return
     source = "measured in the last generation" if found.learned else "default"
     kind = "CUDA policy workers" if gpu_workers else "policy workers"
+    beside = (
+        ""
+        if service == 0
+        else f" and an estimated {service >> 20} MB for the inference service and its "
+        f"{service_workers} game workers"
+    )
     raise MemoryGuardError(
         f"memory guard: {game_processes} game processes x {found.per_process_bytes >> 20} MB "
         f"({source}; {policy_workers} {kind} x {members} members each) do not fit "
         f"{available >> 20} MB available (MemAvailable, less "
-        f"{DRIVER_RESERVE_BYTES >> 20} MB for the driver): the largest "
+        f"{DRIVER_RESERVE_BYTES >> 20} MB for the driver{beside}): the largest "
         f"--game-processes that fits is {fit}; lower it, or pass --no-memory-guard"
     )
