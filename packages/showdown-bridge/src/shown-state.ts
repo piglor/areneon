@@ -51,32 +51,53 @@ export function givenAbility(engine: Engine, formatId: string, mon: PublicMon, a
 export const abilityToDeclare = (given: string, shown: string | null, suppressed: boolean): string | undefined => (suppressed ? NO_ABILITY : shown !== null && shown !== given ? shown : undefined);
 
 export interface ShownAbility {
-  /** The ability in force as the battle shows it, or null when it shows none. */
+  /** The ability in force as the battle shows it, or null when it shows none; for a Mega Evolved Pokemon null is its form's. */
   inForce: string | null;
   /** The Pokemon's own ability as far as it was revealed, or null: a gained one is never taken for it. */
   own: string | null;
 }
 
 /**
- * An opposing Pokemon's ability, from the lines of the player's own channel. A gained ability (`-ability` with where it came from) holds until the
- * Pokemon enters the field again, where its own is back, or Mega Evolves. The shared reader keeps the gained one after that, so it is worked out here.
+ * An opposing Pokemon's ability, from the lines of the player's own channel.
+ *
+ * The shared reader keeps the last ability it read, so two things are worked out here. A Mega Evolution gives the form's ability: one shown before
+ * it is in force no more, and only one gained after it counts. A gained ability (`-ability` with where it came from) holds until the Pokemon enters
+ * the field again, where its own is back, or Mega Evolves; its own may be shown later, or by the line that replaces it.
  */
 export function foeAbility(lines: readonly string[], player: string, mon: PublicMon): ShownAbility {
-  if (!mon.ability_received || mon.name === null) return { inForce: mon.ability, own: mon.ability };
+  if (!mon.ability_received || mon.name === null) return { inForce: mon.mega ? null : mon.ability, own: mon.ability };
   const side = player === "p1" ? "p2" : "p1";
-  let [gained, first]: [string | null, number | null] = [null, null];
+  let gained: string | null = null;
+  let own: string | null | undefined; // undefined: nothing was gained yet, so the reader's is its own
+  let evolved = false;
+  const isOwn = (ability: string): void => { if (gained === null && !evolved) own = toId(ability); };
   for (const [at, line] of lines.entries()) {
-    const [, kind, who, what, ...tags] = line.split("|");
+    const [, kind, who, what, ...rest] = line.split("|");
     if (who === undefined || !who.startsWith(side) || who.slice(who.indexOf(": ") + 2) !== mon.name) continue;
     if (kind === "switch" || kind === "drag" || kind === "replace" || kind === "-mega") gained = null;
-    if (kind !== "-ability") continue;
-    const received = tags.some((tag) => tag.startsWith("[from]") || tag.startsWith("[of]"));
-    if (received) first ??= at;
-    // An ability that announces itself after it was gained (Intimidate, traced) is that ability still.
-    if (received || gained !== null) gained = toId(what as string);
+    if (kind === "-mega") evolved = true;
+    const from = rest.concat(what ?? "").find((part) => part.startsWith("[from] ability: "));
+    const received = rest.some((tag) => tag.startsWith("[from]") || tag.startsWith("[of]"));
+    if (kind === "-ability" && received) {
+      if (own === undefined) own = ownBefore(lines.slice(0, at), player, mon.name);
+      // Worry Seed's line names the ability it replaces.
+      const [replaced] = rest;
+      if (replaced !== undefined && !replaced.startsWith("[")) isOwn(replaced);
+      gained = toId(what as string);
+    } else if (own !== undefined && kind === "-ability") {
+      // While a gained ability is in force, one that announces itself is a gained one too (Intimidate, traced).
+      isOwn(what as string);
+      if (gained !== null) gained = toId(what as string);
+    } else if (own !== undefined && from !== undefined && !rest.some((tag) => tag.startsWith("[of]"))) {
+      isOwn(from.slice("[from] ability: ".length));
+    }
   }
+  return { inForce: gained ?? (evolved ? null : (own ?? null)), own: own ?? null };
+}
+
+/** The ability the shared reader shows for the opposing Pokemon after `lines`. */
+function ownBefore(lines: readonly string[], player: string, name: string): string | null {
   const reader = createInterpreter({ player });
-  for (const line of lines.slice(0, first ?? 0)) reader.feed(line);
-  const own = reader.snapshot().opponent.roster.find((one) => one.name === mon.name)?.ability ?? null;
-  return { inForce: gained ?? own, own };
+  for (const line of lines) reader.feed(line);
+  return reader.snapshot().opponent.roster.find((one) => one.name === name)?.ability ?? null;
 }

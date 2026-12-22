@@ -154,7 +154,8 @@ function checkThreatenedAnchor(config: TrainingRunConfig): void {
   }
 }
 
-/** Feature sets whose value head reads no candidate row (ADR-026 E2 decision 7): `/2` and `/3` pool the rows into the tokens. */
+/** Feature sets whose value head reads no candidate row (ADR-026 E2 decision 7): `/2` and `/3` pool the rows into the tokens. The sheet set's value
+ * reads none either, but it needs the `opponent_sheet` option, which search distillation refuses. */
 const VALUE_FREE_FEATURE_SETS: readonly string[] = ["probe-damage/1", "probe-damage/4", "probe-damage-belief/1"];
 
 /**
