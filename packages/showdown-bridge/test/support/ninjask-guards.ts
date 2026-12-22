@@ -145,6 +145,9 @@ export const ALLOWED = new Set([
   "scripts/speed_test.py",
   "tests/scripts/test_speed_test.py",
   "tests/scripts/test_native_module_release.py",
+  // The run-host setup installs the CI-built module at the same layout (training play only) and checks that it loads; its test is on stand-ins.
+  "scripts/run_host.py",
+  "tests/scripts/test_run_host.py",
   // The CI scope map and its test name the `ninjask` CI job (a job name, not the engine): they build and import nothing.
   "scripts/ci_scope.py",
   "tests/scripts/test_ci_job_scope.py",
