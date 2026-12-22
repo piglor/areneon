@@ -991,29 +991,29 @@ def thread_figures(store: Store) -> dict[str, Any] | None:
 
 
 def clock_figures(store: Store, plan: Mapping[str, Any]) -> dict[str, Any] | None:
-    """Games per hour on the clock: each arm as in the pairs, and Showdown with more processes. The native arm is held
-    against the faster of the two Showdown settings; None before a pair is finished."""
+    """Games per hour on the clock of every setting that was timed, and the faster native setting against the faster
+    Showdown one; None before a pair is finished. A setting of an extra run was timed once, on the first pair's games."""
     pairs = [finished_pair(store, p["pair"]) or {} for p in pairs_of(store, plan)]
     if not pairs:
         return None
-    more = extra_run(store, PROCESSES_RUN)
-    showdown = [arm_figures([pair[SHOWDOWN] for pair in pairs])]
-    showdown += [arm_figures([more])] if more is not None else []
-    native = arm_figures([pair[NATIVE] for pair in pairs])
-    best = max(showdown, key=lambda found: float(found["games_per_hour"]))
-
-    def row(found: Mapping[str, Any]) -> dict[str, Any]:
-        return {
-            key: found[key]
-            for key in ("setting", "games_per_hour", "mean_busy_cores", "decisions_per_core_hour")
-        }
-
+    rows: dict[str, list[dict[str, Any]]] = {}
+    for arm, name in ((NATIVE, THREADS_RUN), (SHOWDOWN, PROCESSES_RUN)):
+        more = extra_run(store, name)
+        timed = [[pair[arm] for pair in pairs]] + ([[more]] if more is not None else [])
+        keys = ("setting", "games_per_hour", "mean_busy_cores", "decisions_per_core_hour")
+        rows[arm] = [
+            {"runs": len(runs), "extra": index > 0} | {key: arm_figures(runs)[key] for key in keys}
+            for index, runs in enumerate(timed)
+        ]
+    best = {arm: max(rows[arm], key=lambda row: float(row["games_per_hour"])) for arm in ARMS}
     return {
-        "native": row(native),
-        "showdown": [row(found) for found in showdown],
-        "native_over_best_showdown": round(native["games_per_hour"] / best["games_per_hour"], 2),
-        "best_showdown_setting": best["setting"],
-        "both_settings_played": more is not None,
+        "native": rows[NATIVE],
+        "showdown": rows[SHOWDOWN],
+        "best_native_setting": best[NATIVE]["setting"],
+        "best_showdown_setting": best[SHOWDOWN]["setting"],
+        "best_native_over_best_showdown": round(
+            best[NATIVE]["games_per_hour"] / best[SHOWDOWN]["games_per_hour"], 2
+        ),
     }
 
 
@@ -1146,30 +1146,30 @@ NOT_COVERED = (
 
 
 def clock_lines(clock: Mapping[str, Any]) -> list[str]:
-    """Games per hour of each setting, and plainly which arm is faster on the clock."""
-    native, ratio = clock["native"], clock["native_over_best_showdown"]
+    """Games per hour of each setting, and plainly which arm is faster on the clock, each with its faster setting."""
+    ratio = clock["best_native_over_best_showdown"]
     lines = ["2. TIME ON THE CLOCK, on this machine:"]
-    lines.append(
-        f"   native, {native['setting']} threads: {native['games_per_hour']:,} games per hour, {native['mean_busy_cores']} "
-        "cores busy"
-    )
-    lines += [
-        f"   Showdown, {found['setting']} processes: {found['games_per_hour']:,} games per hour, "
-        f"{found['mean_busy_cores']} cores busy"
-        for found in clock["showdown"]
-    ]
+    for name, unit in (("native", "threads"), ("Showdown", "processes")):
+        lines += [
+            f"   {name}, {row['setting']} {unit}: {row['games_per_hour']:,} games per hour, {row['mean_busy_cores']} cores "
+            "busy" + (" (one run, on the first pair's games)" if row["extra"] else "")
+            for row in clock[name.lower()]
+        ]
     best = f"Showdown with {clock['best_showdown_setting']} processes"
+    native = f"The native arm with {clock['best_native_setting']} threads"
     if ratio > 1:
-        lines.append(f"   The native arm is FASTER on the clock: {ratio} times {best}.")
+        lines.append(f"   {native} is FASTER on the clock: {ratio} times {best}.")
     elif ratio < 1:
-        lines.append(f"   The native arm is SLOWER on the clock: {ratio} times {best}.")
+        lines.append(f"   {native} is SLOWER on the clock: {ratio} times {best}.")
     else:
-        lines.append(f"   The native arm is as fast on the clock as {best}.")
-    if not clock["both_settings_played"]:
+        lines.append(f"   {native} is as fast on the clock as {best}.")
+    if len(clock["showdown"]) == 1:
         lines.append(
-            f"   Showdown was not timed with {MORE_PROCESSES} processes here, where it is usually faster, so this flatters "
-            "the native arm."
+            f"   Showdown was not timed with {MORE_PROCESSES} processes, which is usually faster: "
+            + ("this flatters the native arm." if ratio > 1 else "it would be faster still.")
         )
+    if len(clock["native"]) == 1:
+        lines.append("   The native arm was not timed with more threads.")
     return lines
 
 

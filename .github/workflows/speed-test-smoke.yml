@@ -56,7 +56,7 @@ jobs:
           # both arms played open and closed games, and the same number of each
           jq -e '[.runs[].sheets] | length == 2 and .[0] == .[1] and all(.[0][]; .open > 0 and .closed > 0)' first.json
           # the training loop ran two generations on the service, and both extra runs were played
-          jq -e '([.learner[].generations[]] | length) == 2 and (.native_threads | length) == 2 and .clock.both_settings_played' first.json
+          jq -e '([.learner[].generations[]] | length) == 2 and (.native_threads | length) == 2 and ([.clock.native, .clock.showdown] | map(length) == [2, 2])' first.json
       - name: a rerun plays nothing again and gives the same runs
         run: |
           set -euo pipefail

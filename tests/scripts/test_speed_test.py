@@ -879,27 +879,46 @@ def faster_showdown(wall_ms: int) -> dict[str, Any]:
     return {**body, "setting": 6, "generations": rows}
 
 
-def test_the_clock_compares_the_native_arm_with_the_faster_showdown_setting(tmp_path: Path) -> None:
+def test_the_clock_compares_the_faster_setting_of_each_arm(tmp_path: Path) -> None:
     store, made = st.Store(tmp_path / "s"), stage(tmp_path)
     assert st.clock_figures(store, made.plan) is None
     Player().play(made, store, "h")
-    four = st.summarise(store, made.plan, "c")
-    assert four["clock"]["native_over_best_showdown"] == 1.0
-    text = st.headline(four)
-    assert "is as fast on the clock as Showdown with 4 processes" in text
-    assert "was not timed with 6 processes" in text
+    pairs_only = st.summarise(store, made.plan, "c")
+    assert pairs_only["clock"]["best_native_over_best_showdown"] == 1.0
+    text = st.headline(pairs_only)
+    assert "with 2 threads is as fast on the clock as Showdown with 4 processes" in text
+    assert "not timed with 6 processes" in text and "not timed with more threads" in text
     more = Extra(record=faster_showdown(100000))
     st.play_extra(made, store, "h", st.PROCESSES_RUN, run=more)
     assert more.calls == [(1, st.SHOWDOWN, {"processes": 6, "name": st.PROCESSES_RUN})]
+    four_threads = {**native(), "setting": 4}
+    four_threads["generations"] = [{**g, "wall_ms": 160000} for g in four_threads["generations"]]
+    st.play_extra(made, store, "h", st.THREADS_RUN, run=Extra(record=four_threads))
     clock = st.summarise(store, made.plan, "c")["clock"]
-    assert (clock["best_showdown_setting"], clock["native_over_best_showdown"]) == (6, 0.5)
+    assert (clock["best_native_setting"], clock["best_showdown_setting"]) == (4, 6)
+    assert clock["best_native_over_best_showdown"] == 0.62
+    assert [row["runs"] for row in clock["native"] + clock["showdown"]] == [3, 1, 3, 1]
     lines = st.clock_lines(clock)
+    once = "(one run, on the first pair's games)"
+    assert [line.endswith(once) for line in lines[1:5]] == [False, True, False, True]
     assert "native, 2 threads: 41,472 games per hour, 0.5 cores busy" in lines[1]
-    assert "Showdown, 6 processes: 82,944 games per hour, 12.0 cores busy" in lines[3]
-    assert "SLOWER on the clock: 0.5 times Showdown with 6 processes" in lines[4]
-    assert len(lines) == 5
-    fast = st.clock_lines({**clock, "native_over_best_showdown": 1.4})
-    assert "FASTER on the clock: 1.4 times" in fast[4]
+    assert "Showdown, 6 processes: 82,944 games per hour, 12.0 cores busy" in lines[4]
+    assert "with 4 threads is SLOWER on the clock: 0.62 times Showdown with 6" in lines[5]
+    assert len(lines) == 6
+
+
+def test_a_missing_showdown_setting_is_said_to_flatter_only_a_faster_native_arm(
+    tmp_path: Path,
+) -> None:
+    store, made = st.Store(tmp_path / "s"), stage(tmp_path)
+    Player().play(made, store, "h")
+    clock = st.clock_figures(store, made.plan)
+    assert clock is not None
+    faster = "\n".join(st.clock_lines({**clock, "best_native_over_best_showdown": 1.4}))
+    slower = "\n".join(st.clock_lines({**clock, "best_native_over_best_showdown": 0.7}))
+    assert "FASTER on the clock: 1.4 times" in faster and "flatters the native arm" in faster
+    assert "SLOWER" in slower and "it would be faster still" in slower
+    assert "flatters" not in slower
 
 
 def test_the_audits_cost_is_stated_from_the_full_generations_only() -> None:
