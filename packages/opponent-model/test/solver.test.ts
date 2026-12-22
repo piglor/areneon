@@ -72,7 +72,7 @@ describe("one solver over requests that differ in one thing", () => {
     expect([...alone.values()].filter((o) => o.startsWith("["))).not.toHaveLength(0);
   });
 
-  it.each([1, 7, 4096])("every pair in both orders gives what each gives alone (at most %i kept)", (limit) => {
+  it.each([1, 7, 1024])("every pair in both orders gives what each gives alone (at most %i kept)", (limit) => {
     for (const [first] of list) {
       const solver = createBeliefSolver(records, limit);
       const ask = (name: string): string => outcome(() => solver.belief(requests[name] as BeliefRequest));
