@@ -25,6 +25,10 @@ LIMITS: dict[str, Any] = {
     "collapse_generations": [1],
     "disk_used_permille": 900,
     "max_unpushed_generations": 3,
+    "plateau_every": 25,
+    "plateau_games": 200,
+    "plateau_score_ppm": 520_000,
+    "plateau_results": 2,
 }
 HEAD = "c" * 40
 LEDGER = "1" * 64
@@ -59,6 +63,7 @@ def test_the_limits_are_read_and_named_by_their_content(tmp_path: Path) -> None:
         {"collapse_generations": []},
         {"collapse_generations": [0]},
         {"collapse_generations": 1},
+        {"plateau_games": 201},
     ],
 )
 def test_a_limits_file_that_is_not_complete_whole_numbers_is_refused(
