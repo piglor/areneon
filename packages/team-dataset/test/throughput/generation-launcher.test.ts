@@ -475,6 +475,29 @@ describe("the real ports without timing", () => {
     expect(realPorts().mono()).toBeGreaterThanOrEqual(first);
   });
 
+  it("keeps killing, with a pause between rounds, while a member of the session is still listed, and stops when none is", async () => {
+    // The tree source lists the session's own process for one round (as if it had not yet died), then nothing: the rounds are counted, not timed.
+    let pid = 0;
+    let listings = 0;
+    const source = {
+      pids: (): number[] => (listings++ < 1 ? [pid] : []),
+      stat: (id: number) => ({ pid: id, comm: "sleep", state: "S", ppid: 1, pgrp: id, session: pid, utime: 0, stime: 0, cutime: 0, cstime: 0, threads: 1, starttime: 1, rssPages: 0 }),
+    } as unknown as Proc;
+    const session = realPorts(source, 5000).start("sleep", ["30"], { cwd: tempDir(), env: process.env });
+    pid = session.pid;
+    await expect(session.kill()).resolves.toBe(false);
+    expect(listings).toBeGreaterThanOrEqual(2);
+  });
+
+  it("ignores a write to a session that no longer reads its input", async () => {
+    // The session closes its input and says so on its output: the write that follows meets a closed pipe, and its error is the session's to explain.
+    const session = realPorts(undefined, 5000).start("sh", ["-c", "exec 0<&-; echo ready; sleep 30"], { cwd: tempDir(), env: process.env });
+    expect(await session.next()).toBe("ready");
+    session.send("a line\n");
+    await new Promise((done) => setImmediate(done));
+    await new Promise((done) => setImmediate(done));
+    await session.kill();
+  });
 });
 
 describe("kill() is bounded", () => {
