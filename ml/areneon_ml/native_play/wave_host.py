@@ -585,7 +585,7 @@ def rinv_probe(
         )
         step = max(1, len(mine) // cache.PROBE_PER_ROLE)
         encoder = Encoder(game, net.config.encoder)
-        probe += [encoder.encode(v) for v in mine[::step][: cache.PROBE_PER_ROLE]]
+        probe += [corpus.encode_view(encoder, v) for v in mine[::step][: cache.PROBE_PER_ROLE]]
     return fitting(probe, nets)
 
 

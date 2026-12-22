@@ -7,7 +7,7 @@ import { readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { UsageError } from "../../src/throughput/errors.ts";
 import { GenerationRefusal } from "../../src/throughput/generation-facts.ts";
-import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, type LaunchPorts, type LaunchOutcome, playGenerations, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
+import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, LAUNCHER_OPTIONS, type LaunchPorts, type LaunchOutcome, playGenerations, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
 import { evaluateGenerationWindow, type GenerationRun, readGenerationRuns, readWindowPlan, type WindowPlanV4 } from "../../src/throughput/mc-window.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 import type { StandingServer, StandingServerRequest } from "../../src/throughput/native-loop-arm.ts";
@@ -157,6 +157,21 @@ describe("the native run", () => {
     expect(first.rayon).toBe("2");
     expect(first.service).toBe(s.w.service);
     expect(JSON.parse(first.auditCommand)).toEqual(["/py", "-m", "areneon_ml.loop.digest_service", "--config", s.w.config, "--engine-data", "/e.json"]);
+  });
+
+  it("starts the session exactly as the training loop does (fixtures/native-loop/session-command.json; the loop's side is tests/ml/loop/test_native_service.py)", async () => {
+    const expected = JSON.parse(readFileSync(new URL("../../../../fixtures/native-loop/session-command.json", import.meta.url), "utf8")) as { run: { native_threads: number }; play_script: string; arguments: string[]; environment: Record<string, string | string[]> };
+    const s = setup("native-wave", String(expected.run.native_threads));
+    await runGenerationLauncher(s.argv(), s.io());
+    const first = s.log()[0] as { argv: string[]; auditCommand: string; rayon: string; threads: string; service: string };
+    const names = new Map([[s.w.config, "<config>"], [s.w.runDir, "<run-dir>"], ["/e.json", "<engine-data>"], ["/py", "<worker-python>"], ["enc1:abc", "<encoder-version>"]]);
+    const named = (list: string[]): string[] => list.map((item) => names.get(item) ?? item);
+    expect(named(first.argv)).toEqual(expected.arguments);
+    // The service command is the shell's own, unchanged, on both sides (the launcher refuses the fixture's: it names no seat configuration).
+    expect(first.service).toBe(s.w.service);
+    const { ARENEON_WAVE_SERVICE_COMMAND: _service, ...environment } = expected.environment;
+    expect({ ARENEON_AUDIT_COMMAND: named(JSON.parse(first.auditCommand) as string[]), ARENEON_NATIVE_THREADS: first.threads, RAYON_NUM_THREADS: first.rayon }).toEqual(environment);
+    expect(LAUNCHER_OPTIONS["play-script"].default).toBe(expected.play_script);
   });
 
   it("measures each generation from the tree around its request: the CPU delta of the tree, the wall time, the counts of its own files", async () => {
@@ -333,6 +348,14 @@ describe("playGenerations against a session that misbehaves", () => {
     expect(await run(spec({ FAKE_CLOSE_AT: "1" }))).toEqual({ status: "void", run_id: "x", reason: "the session closed its output and did not exit before generation 1 ended" });
   });
 
+  it("voids the same way when the standing server cannot be closed while the run is being voided", async () => {
+    let closes = 0;
+    const close = async (): Promise<void> => { closes++; throw new Error("close refused"); };
+    expect(await run(spec({ FAKE_HANG_AT: "1" }, { close }))).toEqual({ status: "void", run_id: "x", reason: "generation 1 did not finish within 1 s" });
+    expect(await run(spec({ FAKE_END_CODE: "3" }, { close }))).toEqual({ status: "void", run_id: "x", reason: "the session exited with code 3 after its last generation" });
+    expect(closes).toBe(2);
+  });
+
   it("voids a session that does not exit after its end request, or exits with a code", async () => {
     expect(await run(spec({ FAKE_NO_EXIT: "1", FAKE_AUDIT_MODE: "full" }, { timeout_ms: 800 }))).toMatchObject({ status: "void", reason: "the session did not exit within 1 s of its end request" });
     expect(await run(spec({ FAKE_END_CODE: "3" }))).toEqual({ status: "void", run_id: "x", reason: "the session exited with code 3 after its last generation" });
@@ -470,6 +493,37 @@ describe("a void run ends the whole session, not only its first process", () => 
     expect(result.outcome).toMatchObject({ status: "void", reason: "a process of the session was left behind when it exited" });
     await waitForPids(children);
     expect(pidsIn(children).map(alive)).toEqual([false, false]);
+  });
+});
+
+describe("the real ports without timing", () => {
+  it("reads the monotonic clock", () => {
+    const first = realPorts().mono();
+    expect(realPorts().mono()).toBeGreaterThanOrEqual(first);
+  });
+
+  it("keeps killing, with a pause between rounds, while a member of the session is still listed, and stops when none is", async () => {
+    // The tree source lists the session's own process for one round (as if it had not yet died), then nothing: the rounds are counted, not timed.
+    let pid = 0;
+    let listings = 0;
+    const source = {
+      pids: (): number[] => (listings++ < 1 ? [pid] : []),
+      stat: (id: number) => ({ pid: id, comm: "sleep", state: "S", ppid: 1, pgrp: id, session: pid, utime: 0, stime: 0, cutime: 0, cstime: 0, threads: 1, starttime: 1, rssPages: 0 }),
+    } as unknown as Proc;
+    const session = realPorts(source, 5000).start("sleep", ["30"], { cwd: tempDir(), env: process.env });
+    pid = session.pid;
+    await expect(session.kill()).resolves.toBe(false);
+    expect(listings).toBeGreaterThanOrEqual(2);
+  });
+
+  it("ignores a write to a session that no longer reads its input", async () => {
+    // The session closes its input and says so on its output: the write that follows meets a closed pipe, and its error is the session's to explain.
+    const session = realPorts(undefined, 5000).start("sh", ["-c", "exec 0<&-; echo ready; sleep 30"], { cwd: tempDir(), env: process.env });
+    expect(await session.next()).toBe("ready");
+    session.send("a line\n");
+    await new Promise((done) => setImmediate(done));
+    await new Promise((done) => setImmediate(done));
+    await session.kill();
   });
 });
 

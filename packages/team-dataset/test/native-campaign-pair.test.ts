@@ -123,7 +123,7 @@ describe("the learned-pair mix", () => {
   it("plays both seats of a pair battle through the client in sample mode with the run's play settings, one named game per seat", async () => {
     const client = standIn();
     const play = { temperature_ppm: 700000 };
-    const factory = pairActorFactory({ engine, formatId: FORMAT, client, policy_id: `policy:${"b".repeat(64)}`, play, known_synthetic: pool.known_synthetic });
+    const factory = pairActorFactory({ engine, client, policy_id: `policy:${"b".repeat(64)}`, play, known_synthetic: pool.known_synthetic });
     const trace = await traceOf(engine, freshSpec(campaignSeed({ backend_commit: COMMIT }), pool, 3, FORMAT, 30, PAIR_MIXES, factory));
     expect(trace.battle_id).toBe("fresh/pair/3");
     expect(trace.steps.length).toBeGreaterThan(2);
@@ -412,7 +412,7 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
     const seams = { native: stand as never, regression_limit: 2 };
     const out = (await runCampaign(["shard", ...head, ...pair("2"), "--shard", "0/1", "--battles", "5", "--out", join(d, "s.jsonl")], ROOT, undefined, seams)) as { written: number };
-    expect(out.written).toBe(5);
+    expect(out).toEqual({ written: 5 }); // a pair without the sheet: the result has no other key
     const lines = readShard(join(d, "s.jsonl")) as CampaignBattle[];
     expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first", "pair", "uniform-all"]);
     expect(lines.every((b) => JSON.stringify(b.source.actor_mix?.pair?.checkpoints) === JSON.stringify(found.checkpoints) && b.source.actor_mix?.pair?.policy_id === found.policy_id)).toBe(true);
@@ -433,11 +433,12 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     expect(readFileSync(join(d, "s.jsonl"), "utf8")).toBe(before);
   }, 600_000);
 
-  it("needs the generation, the member and the interpreter named, and none of them without the run directory", async () => {
+  it("needs the generation and the interpreter named, and a population's member, and none of them without the run directory", async () => {
     const base = ["shard", "--fork-commit", COMMIT, "--shard", "0/1", "--battles", "1", "--out", join(tmp(), "s.jsonl")];
     const seams = { native: (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never };
     await expect(runCampaign([...base, "--pair-run-dir", FIXTURE_RUN], ROOT, undefined, seams)).rejects.toThrow(CampaignUsageError);
     await expect(runCampaign([...base, "--pair-run-dir", FIXTURE_RUN, "--pair-member", "m0", "--pair-python", PYTHON], ROOT, undefined, seams)).rejects.toThrow("--pair-generation");
+    await expect(runCampaign([...base, "--pair-run-dir", FIXTURE_RUN, "--pair-generation", "2", "--pair-python", wrapper({})], ROOT, undefined, seams)).rejects.toThrow("a population: name the member");
     await expect(runCampaign([...base, "--pair-generation", "2"], ROOT, undefined, seams)).rejects.toThrow("go with --pair-run-dir");
   }, 120_000);
 });

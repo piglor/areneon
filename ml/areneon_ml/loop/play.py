@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from areneon_ml.device import GPU_DEVICE
 from areneon_ml.loop import memory_guard as guard
 from areneon_ml.loop.native_run import NativeRequest
+from areneon_ml.loop.native_service import PlayFiles, native_environment, native_flags
 
 if TYPE_CHECKING:  # play_session imports this module; it is imported where it is used
     from areneon_ml.loop.play_session import PlaySession, SessionGeneration
@@ -104,7 +105,7 @@ class SessionSlot:
 
     def __init__(self) -> None:
         self.session: PlaySession | None = None
-        self.shape: tuple[bool, bool, int | None] | None = None
+        self.shape: tuple[bool, tuple[str, ...]] | None = None
 
 
 def _session_request(request: PlayRequest) -> SessionGeneration:
@@ -212,6 +213,7 @@ class NodePlayer:
         *args: str,
         heap_mb: int | None = None,
         timeout_s: float | None = None,
+        env: Mapping[str, str] | None = None,
     ) -> str:
         cap = () if heap_mb is None else (f"--max-old-space-size={heap_mb}",)
         command = [self.node, *cap, str(self.repo / script), *args]
@@ -223,6 +225,7 @@ class NodePlayer:
                 stderr=subprocess.PIPE,
                 text=True,
                 stdin=subprocess.DEVNULL,
+                env=env,
             )
         except OSError as exc:
             raise PlayError(f"cannot start {self.node}: {exc}") from exc
@@ -338,25 +341,40 @@ class NodePlayer:
                     *("--native-state", str(request.native.state_path)),
                     *("--native-summary", str(request.native.summary_path)),
                     *("--routed-policy-id", request.native.routed_policy_id),
-                    *(("--native-wave",) if request.native.wave else ()),
-                    *(
-                        ("--native-routed", str(request.native.routed))
-                        if request.native.wave and request.native.routed is not None
-                        else ()
-                    ),
                 )
             ),
-            # Absent at one worker, so the default command line is the one it always was.
-            *(("--policy-workers", str(self.policy_workers)) if self.policy_workers != 1 else ()),
-            *(("--game-processes", str(self.game_processes)) if self.game_processes != 1 else ()),
+            *self._counts(request.native),
+            *native_flags(request.native),
             *(("--profile",) if self.profile else ()),
             *(("--batch-seam",) if self.batch_seam else ()),
             *self._starts(),
             *gpu,
             heap_mb=self.node_heap_mb,
             timeout_s=self.generation_timeout_s,
+            env=self._environment(request.native),
         )
         self._note(out)
+
+    def _counts(self, native: NativeRequest | None) -> tuple[str, ...]:
+        """The process counts. Absent at one, so the default command line is the one it always
+        was; a run on the inference service names both, as the window's launcher does."""
+        named = native is not None and native.workers is not None
+        return (
+            *(
+                ("--policy-workers", str(self.policy_workers))
+                if named or self.policy_workers != 1
+                else ()
+            ),
+            *(
+                ("--game-processes", str(self.game_processes))
+                if named or self.game_processes != 1
+                else ()
+            ),
+        )
+
+    def _environment(self, native: NativeRequest | None) -> dict[str, str] | None:
+        files = PlayFiles(self.config_path, self.engine_data, self.worker_python)
+        return native_environment(native, files, os.environ)
 
     def _note(self, out: str) -> None:
         """Keep what the play script reported about its processes (never an input to a file)."""
@@ -372,11 +390,7 @@ class NodePlayer:
         generation, and the driver stops (a new driver process starts a new session).
         """
         native = request.native
-        shape = (
-            native is not None,
-            native is not None and native.wave,
-            None if native is None else native.routed,
-        )
+        shape = (native is not None, native_flags(native))
         if self.slot.session is not None:
             if self.slot.shape != shape:
                 raise PlayError("the play session was started for other native flags")
@@ -384,14 +398,18 @@ class NodePlayer:
         from areneon_ml.loop.play_session import PlaySession  # noqa: PLC0415 (import cycle)
 
         start_wait = self.session_start_wait_s or self.generation_timeout_s or START_WAIT_S
-        session = PlaySession(self._session_command(request), self.generation_timeout_s, start_wait)
+        session = PlaySession(
+            self._session_command(request),
+            self.generation_timeout_s,
+            start_wait,
+            self._environment(native),
+        )
         session.start()
         self.slot.session, self.slot.shape = session, shape
         return session
 
     def _session_command(self, request: PlayRequest) -> list[str]:
         cap = () if self.node_heap_mb is None else (f"--max-old-space-size={self.node_heap_mb}",)
-        native = request.native
         return [
             self.node,
             *cap,
@@ -402,14 +420,8 @@ class NodePlayer:
             *("--engine-data", str(self.engine_data)),
             *("--encoder-version", self.encoder_version),
             *("--worker-python", self.worker_python),
-            *(("--native-wave",) if native is not None and native.wave else ()),
-            *(
-                ("--native-routed", str(native.routed))
-                if native is not None and native.wave and native.routed is not None
-                else ()
-            ),
-            *(("--policy-workers", str(self.policy_workers)) if self.policy_workers != 1 else ()),
-            *(("--game-processes", str(self.game_processes)) if self.game_processes != 1 else ()),
+            *self._counts(request.native),
+            *native_flags(request.native),
             *(("--profile",) if self.profile else ()),
             *(("--batch-seam",) if self.batch_seam else ()),
             *self._starts(),

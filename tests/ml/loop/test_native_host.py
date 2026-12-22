@@ -10,7 +10,14 @@ from typing import Any
 import pytest
 from areneon_ml.loop import layout
 from areneon_ml.loop.driver import LoopError
-from areneon_ml.loop.native_host import ENGINE, WAVE_HOST, bind_host
+from areneon_ml.loop.native_host import (
+    ENGINE,
+    SERVICE,
+    SERVICE_PER_GENERATION,
+    WAVE_HOST,
+    bind_host,
+    host_of,
+)
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError
 
 from tests.ml.loop.support import Killed, make_loop
@@ -19,6 +26,14 @@ from tests.ml.loop.test_native_run import NativePlayer
 
 def native(host: str, switch: bool = False) -> NativeRun:
     return NativeRun({}, {}, wave=host == WAVE_HOST, switch_host=switch)
+
+
+def test_the_flags_name_the_host() -> None:
+    assert host_of(NativeRun({}, {})) == ENGINE
+    assert host_of(NativeRun({}, {}, wave=True, per_generation=True)) == WAVE_HOST
+    assert host_of(NativeRun({}, {}, wave=True, workers=3)) == SERVICE
+    fresh = NativeRun({}, {}, wave=True, workers=3, per_generation=True)
+    assert host_of(fresh) == SERVICE_PER_GENERATION
 
 
 def record(run: Path) -> Any:

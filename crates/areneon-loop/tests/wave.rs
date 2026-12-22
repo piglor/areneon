@@ -146,6 +146,7 @@ fn reference_game(entry: &PlanEntry, sampling: SamplingMode) -> NativeGameRecord
                         player: seat,
                         request_seq: request.request_seq,
                         tensor_sha256: NULL_DIGEST.to_owned(),
+                        sheet_sha256: None,
                     });
                     let rows = [ReplayRow {
                         slot,
