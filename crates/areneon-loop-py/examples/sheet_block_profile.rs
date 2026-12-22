@@ -80,38 +80,9 @@ fn encoder(format: &str, prior: &str, regime: Regime, dex: &str, with_sheet: boo
     row_encoder_on(&setup, regime, 0, Some(dex)).unwrap_or_else(|e| panic!("{e}"))
 }
 
-/// Median, mean and 99th percentile, in microseconds.
-fn summary(mut ns: Vec<u128>) -> String {
-    if ns.is_empty() {
-        return "none".to_owned();
-    }
-    ns.sort_unstable();
-    let at = |permille: usize| ns[(ns.len() - 1) * permille / 1000] / 1000;
-    let mean = ns.iter().sum::<u128>() / ns.len() as u128 / 1000;
-    format!("median {} mean {mean} p99 {}", at(500), at(990))
-}
 
-/// The timings of one kind of request.
-#[derive(Default)]
-struct Kind {
-    refused: usize,
-    block: Vec<u128>,
-    bare: Vec<u128>,
-    read: Vec<u128>,
-}
-
-/// The kind of a request line that has a row: its position in [`KINDS`].
-const KINDS: [&str; 3] = ["move", "forced switch", "team preview"];
-
-fn kind_of(raw: &str) -> usize {
-    if raw.contains("\"teamPreview\":true") {
-        2
-    } else {
-        usize::from(raw.contains("\"forceSwitch\":"))
-    }
-}
-
-fn profile(name: &str, reference: &str, folder: &str, regime: Regime, dex: &str, repeats: usize) {
+/// Every request of the folder's games: the whole row, timed, and the SHA-256 over the blocks' hashes.
+fn bench(name: &str, reference: &str, folder: &str, regime: Regime, dex: &str, repeats: usize) {
     let active = read("config/regulation/active.json");
     let closed = active["format_id"].as_str().expect("a format id");
     let format = match regime {
@@ -121,60 +92,38 @@ fn profile(name: &str, reference: &str, folder: &str, regime: Regime, dex: &str,
     let reference = read(reference);
     let prior = reference["prior"].as_str().expect("a prior");
     let with = encoder(closed, prior, regime, dex, true);
-    let without = encoder(closed, prior, regime, dex, false);
     let mut arena = RowArena::new(&with, 1, MAX_CANDIDATES);
-    let mut bare = RowArena::new(&without, 1, MAX_CANDIDATES);
-    let mut kinds: [Kind; 3] = std::array::from_fn(|_| Kind::default());
-    for battle in reference["battles"].as_array().expect("battles") {
-        let id = battle["id"].as_str().expect("a battle id");
-        let file = read(&format!("fixtures/showdown/{format}/{folder}/{id}.json"));
-        for player in ["p1", "p2"] {
-            let team = file["teams"][player].as_array().expect("a team").clone();
-            let lines: Vec<String> = file["channels"][player]["lines"]
-                .as_array()
-                .expect("lines")
-                .iter()
-                .map(|l| l.as_str().expect("a line").to_owned())
-                .collect();
-            for _ in 0..repeats {
-                let mut a = SeatRows::open(&with, player, &team).expect("a seat");
-                let mut b = SeatRows::open(&without, player, &team).expect("a seat");
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join(format!("fixtures/showdown/{format}/{folder}")))
+        .expect("a folder").map(|e| e.expect("an entry").path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    files.sort();
+    for pass in 0..repeats {
+        let (mut ns, mut refused, mut hash) = (Vec::new(), 0, Sha256::new());
+        for path in &files {
+            let file: Value = serde_json::from_slice(&std::fs::read(path).expect("a file")).expect("json");
+            for player in ["p1", "p2"] {
+                let Some(team) = file["teams"][player].as_array().cloned() else { continue };
+                let Some(lines) = file["channels"][player]["lines"].as_array() else { continue };
+                let lines: Vec<String> = lines.iter().map(|l| l.as_str().expect("a line").to_owned()).collect();
+                let mut seat = SeatRows::open(&with, player, &team).expect("a seat");
                 for (at, raw) in lines.iter().enumerate() {
-                    let Some(kind) = decision_kind(raw) else {
-                        continue;
-                    };
+                    let Some(kind) = decision_kind(raw) else { continue };
+                    if seat.sync(&lines[..=at]).is_err() { break; }
                     let since = Instant::now();
-                    a.sync(&lines[..=at]).expect("the channel is read");
-                    let read = since.elapsed().as_nanos();
-                    b.sync(&lines[..=at]).expect("the channel is read");
-                    let since = Instant::now();
-                    let found = a.encode(&with, kind, &[], &mut arena, 0, 0);
+                    let found = seat.encode(&with, kind, &[], &mut arena, 0, 0);
                     let took = since.elapsed().as_nanos();
-                    let since = Instant::now();
-                    b.encode(&without, kind, &[], &mut bare, 0, 0)
-                        .expect("a row without the block");
-                    let plain = since.elapsed().as_nanos();
-                    let of = &mut kinds[kind_of(raw)];
-                    if found.is_err() {
-                        of.refused += 1;
-                        continue;
+                    match found {
+                        Ok(row) => { ns.push(took); hash.update(row.sheet_sha256.unwrap_or_default()); }
+                        Err(_) => refused += 1,
                     }
-                    of.block.push(took.saturating_sub(plain));
-                    of.bare.push(plain);
-                    of.read.push(read);
                 }
             }
         }
-    }
-    for (kind, of) in KINDS.iter().zip(kinds) {
-        println!(
-            "{name}, {kind}: {} rows, {} refused; us per decision: the block adds {}; the row without it {}; new lines read {}",
-            of.block.len(),
-            of.refused,
-            summary(of.block),
-            summary(of.bare),
-            summary(of.read),
-        );
+        ns.sort_unstable();
+        let at = |p: usize| ns[(ns.len() - 1) * p / 1000] / 1000;
+        let mean = ns.iter().sum::<u128>() / ns.len() as u128 / 1000;
+        let hex: String = hash.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
+        println!("{name} pass {pass}: n {} refused {refused} mean {mean} us p50 {} p90 {} p99 {} blocks {hex}", ns.len(), at(500), at(900), at(990));
     }
 }
 
@@ -191,7 +140,7 @@ fn main() {
         .stack_size(16 << 20)
         .spawn(move || {
             let of = |name: &str| format!("fixtures/native-loop/{name}.json");
-            profile(
+            bench(
                 "closed",
                 &of("belief-blocks"),
                 "random",
@@ -199,7 +148,7 @@ fn main() {
                 &closed,
                 repeats,
             );
-            profile(
+            bench(
                 "open",
                 &of("open-blocks"),
                 "open-regime",
