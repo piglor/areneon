@@ -45,7 +45,7 @@ export function runArchiveIndexSamples(): { valid: Cases; invalid: Cases; reader
   };
   const change = (edit: (copy: Rec) => void): Rec => mutated(second, edit);
   const path = (value: string): Rec => change((copy) => (copy.files[2].path = value));
-  const valid: Cases = { "run-archive-index/first-generation": first, "run-archive-index/native-generation": second };
+  const valid: Cases = { "run-archive-index/first-generation": first, "run-archive-index/later-generation": second };
   const invalid: Cases = {
     "run-archive-index/extra-field": change((copy) => (copy.note = "x")),
     "run-archive-index/next-version": change((copy) => (copy.schema_version = 2)),
