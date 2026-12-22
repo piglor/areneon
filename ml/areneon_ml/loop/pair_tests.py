@@ -59,7 +59,8 @@ class PairTestsError(ValueError):
 def health(
     run_dir: Path, generation: int, engine_data: Path | None, report_file: Path
 ) -> dict[str, Any]:
-    """The check's alarms; its report goes to ``report_file``, as its own command prints it."""
+    """The check's alarms; its report goes to ``report_file``, as its own command prints it but
+    with each alarm as its fixed word alone, so that the file holds no free text."""
     try:
         report = check_run(run_dir, generation, engine_data=engine_data)
     except HealthError as error:
@@ -67,7 +68,10 @@ def health(
     except ReducerError as error:  # its message holds a line of a stored game: not repeated
         raise PairTestsError("T1: a stored decision cannot be read by the check") from error
     alarms = {role.role: bool(role.alarms) for role in report.roles}
-    written = json.dumps(report.as_dict(), sort_keys=True).encode() + b"\n"
+    shown = report.as_dict()
+    for role in shown["roles"].values():
+        role["alarms"] = [alarm["check"] for alarm in role["alarms"]]
+    written = json.dumps(shown, sort_keys=True).encode() + b"\n"
     report_file.write_bytes(written)
     return {
         "preview_alarm": alarms["preview"],
