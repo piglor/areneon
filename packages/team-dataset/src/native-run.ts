@@ -73,10 +73,11 @@ export function defaultWaveHost(workers: number | undefined, pair: ServedPair, e
   return workers === undefined ? processWaveHost({ command: list[0] as string, args }) : ringWaveHost({ command: list[0] as string, args: [...args, ...rinvCacheArguments(list, env)], workers });
 }
 
+const names = (command: readonly string[], flag: string): boolean => command.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+
 /** The flags that name the generation's checkpoints, for a host command that may name them itself but only the same ones. */
 function pairArguments(name: string, command: readonly string[], pair: ServedPair): string[] {
-  const given = (flag: string): boolean => command.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
-  if (given("--seeded-config")) throw new NativeRunError(`${name} seeds its own weights (--seeded-config): a generation is played with its own checkpoints`);
+  if (names(command, "--seeded-config")) throw new NativeRunError(`${name} seeds its own weights (--seeded-config): a generation is played with its own checkpoints`);
   for (const role of ["preview", "battle"] as const) {
     const flag = `--${role}`;
     const named = command.flatMap((arg, index) => (arg === flag ? [command[index + 1]] : arg.startsWith(`${flag}=`) ? [arg.slice(flag.length + 1)] : []));
@@ -87,10 +88,13 @@ function pairArguments(name: string, command: readonly string[], pair: ServedPai
 
 /**
  * The run-lifetime host of a `--session` (`--service-lifetime run`): one inference service and `workers` Rust workers for the whole run, from the same service command
- * as `defaultWaveHost`, serving the checkpoints of `run_dir`. `begin` reloads it between generations and hands the runner the host to play the generation on.
+ * as `defaultWaveHost`, serving the checkpoints of `run_dir`. It is given
+ * every generation's pair, so a command that names any checkpoint, or seeds its own weights, is refused. `begin` reloads it between generations and hands the runner the host to play the generation on.
  */
 export function defaultRunHost(workers: number, run: { run_dir: string }, env: NodeJS.ProcessEnv = process.env): NativeRunHost {
   const list = commandList("ARENEON_WAVE_SERVICE_COMMAND", "inference service program");
+  const fixed = ["--preview", "--battle", "--seeded-config"].find((flag) => names(list, flag));
+  if (fixed !== undefined) throw new NativeRunError(`ARENEON_WAVE_SERVICE_COMMAND gives ${fixed}: the run's service is given each generation's own checkpoints`);
   const host = runRingHost({ command: list[0] as string, args: [...list.slice(1), ...rinvCacheArguments(list, env)], workers, run_dir: run.run_dir });
   return {
     warm: (first) => host.warm(first),
