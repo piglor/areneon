@@ -42,8 +42,13 @@
       "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
     },
     {
+      "path": "native/host.json",
+      "size": 10,
+      "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    {
       "path": "native/ledger-delta.json",
-      "size": 30,
+      "size": 20,
       "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
     },
     {
