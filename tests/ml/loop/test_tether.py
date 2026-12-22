@@ -35,8 +35,8 @@ def test_it_ends_a_command_that_ignores_sigterm_and_its_whole_group(
 ) -> None:
     """In this process, with a stand-in for the change of parent and for the last kill."""
     monkeypatch.setattr(tether, "LOOK_SECONDS", 0.5)
-    parents = iter([7, 7, 1])
-    monkeypatch.setattr(os, "getppid", lambda: next(parents))
+    parents = [7, 7, 1]
+    monkeypatch.setattr(os, "getppid", lambda: parents.pop(0) if len(parents) > 1 else 1)
     killed: list[int] = []
     children: list[subprocess.Popen[bytes]] = []
     start = subprocess.Popen
@@ -47,8 +47,22 @@ def test_it_ends_a_command_that_ignores_sigterm_and_its_whole_group(
 
     def killpg(group: int, sig: int) -> None:
         killed.append(sig)
-        children[0].kill()
+        kill(children[0].pid, signal.SIGKILL)
 
+    strayed: list[tuple[int, int]] = []
+    kill = os.kill
+    monkeypatch.setenv(tether.MARK, "here")
+    monkeypatch.setattr(
+        tether, "marked", lambda mark: [os.getpid(), 4242] if mark == "here" else []
+    )
+
+    def note(pid: int, sig: int) -> None:
+        if pid == 4242:
+            strayed.append((pid, sig))
+        else:
+            kill(pid, sig)
+
+    monkeypatch.setattr(os, "kill", note)
     monkeypatch.setattr(subprocess, "Popen", popen)
     monkeypatch.setattr(os, "killpg", killpg)
     before = signal.getsignal(signal.SIGTERM)
@@ -60,3 +74,4 @@ def test_it_ends_a_command_that_ignores_sigterm_and_its_whole_group(
     finally:
         signal.signal(signal.SIGTERM, before)
     assert killed == [signal.SIGKILL]
+    assert strayed == [(4242, signal.SIGKILL)]

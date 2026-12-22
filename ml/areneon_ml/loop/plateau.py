@@ -5,7 +5,8 @@ command: the validation pairs, both seats, in the training mode, one query at a 
 (so the same pair gives the same record again), at the lowest priority beside the run. When
 ``plateau_results`` results in a row are under ``plateau_score_ppm``, further generations no longer
 pay. The records are ordinary progress records of the run, in ``<run-dir>.plateau/``, and each
-look is logged there. An evaluation that fails is noted and gives no result: it never stops a run.
+look is logged there. A match that ends without a score that can be read is noted and counted; a
+second one in a row stops the run, because its plateau stop would never come.
 """
 
 from __future__ import annotations
@@ -25,6 +26,9 @@ from areneon_ml.loop import tether
 from areneon_ml.loop.run_limits import RunLimits
 
 OUTPUT = "plateau.json"
+LOG = "watchdog.log"
+#: Matches in a row without a score before the plateau counts as impossible to tell.
+MISSED_MATCHES = 2
 #: The options of the run command the evaluation takes over.
 SHARED = ("--engine-data", "--worker-python", "--node")
 
@@ -75,17 +79,23 @@ class Plateau:
     environ: Mapping[str, str]
     #: (generation, score in ppm), oldest first.
     results: list[tuple[int, int]] = field(default_factory=list)
+    #: The last generation whose match has ended, and the matches in a row without a score.
+    done: int = 0
+    missed: int = 0
     notes: list[str] = field(default_factory=list)
     playing: tuple[int, Child] | None = None
-    #: The last generation evaluated, with or without a result.
+    #: The last generation whose match was started.
     asked: int = 0
     kill: Callable[[int, int], None] = os.killpg
 
     def __post_init__(self) -> None:
-        self.asked = max((generation for generation, _ in self.results), default=0)
+        self.asked = self.done
 
-    def step(self, judged: int) -> int | None:
-        """Start or finish an evaluation; the generation at which the run has gone flat, or None."""
+    def as_dict(self) -> dict[str, object]:
+        return {"done": self.done, "missed": self.missed, "results": self.results}
+
+    def step(self, judged: int) -> tuple[str, int] | None:
+        """Start or finish a match; the cause and the generation of a stop, or None."""
         if self.playing is None:
             due = self.asked + self.limits.plateau_every
             if due <= judged:
@@ -98,10 +108,13 @@ class Plateau:
             return None
         end_group(child, 0.0, self.kill)  # whatever it left behind
         self.playing = None
+        self.done = generation
         score = self._score(generation) if code == 0 else None
         if score is None:
-            self.notes.append(f"generation {generation}: its plateau match could not be played")
-            return None
+            self.missed += 1
+            self.notes.append(f"generation {generation}: its plateau match gave no score ({code})")
+            return ("plateau_unchecked", generation) if self.missed >= MISSED_MATCHES else None
+        self.missed = 0
         self.results.append((generation, score))
         self.notes.append(
             f"generation {generation}: scores {score / 10_000:.1f}% against generation"
@@ -109,7 +122,9 @@ class Plateau:
         )
         last = self.results[-self.limits.plateau_results :]
         flat = all(result < self.limits.plateau_score_ppm for _, result in last)
-        return generation if flat and len(last) == self.limits.plateau_results else None
+        return (
+            ("plateau", generation) if flat and len(last) == self.limits.plateau_results else None
+        )
 
     @property
     def needed(self) -> int:
@@ -133,7 +148,7 @@ class Plateau:
         shared = shared_options(self.run_options)
         # Like the run, it ends when the watchdog is gone.
         lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
-        with (self.folder / OUTPUT).open("wb") as output:
+        with (self.folder / OUTPUT).open("wb") as output, (self.folder / LOG).open("ab") as log:
             return subprocess.Popen(
                 [
                     *lead,
@@ -143,7 +158,9 @@ class Plateau:
                     *options,
                     *shared,
                 ],
+                stdin=subprocess.DEVNULL,
                 stdout=output,
+                stderr=log,
                 env=dict(self.environ),
                 start_new_session=True,
             )

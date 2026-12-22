@@ -334,7 +334,7 @@ def test_a_run_that_has_gone_flat_is_stopped(tmp_path: Path) -> None:
     assert stop_record(tmp_path)["cause"] == "plateau"
     assert "watchdog: generation 1: scores 51.0% against generation 0" in said
     state = json.loads((tmp_path / "run.watch" / watchdog.WATCH).read_text())
-    assert state["plateau"] == [[1, 510_000]]
+    assert state["plateau"] == {"done": 1, "missed": 0, "results": [[1, 510_000]]}
 
 
 def test_a_plateau_stop_too_is_on_disk_before_anything_is_ended_or_saved(tmp_path: Path) -> None:
@@ -393,9 +393,10 @@ signal.signal(signal.SIGTERM, lambda *_: (run / "cleaned").touch() or sys.exit(1
 if (run.parent / "stubborn").exists():
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 print("the run speaks", flush=True)
-helper = subprocess.Popen(["sleep", "300"])
+helper = subprocess.Popen(["sleep", "300"], env={})  # as a play worker: without the mark
+detached = subprocess.Popen(["sleep", "300"], start_new_session=True)  # as a service
 run.mkdir(exist_ok=True)
-(run / "pids.json").write_text(json.dumps([os.getpid(), helper.pid]))
+(run / "pids.json").write_text(json.dumps([os.getpid(), helper.pid, detached.pid]))
 for g in range(1, int(args["--generations"]) + 1):
     folder = run / "generations" / f"g{g:06d}"
     if folder.exists():
@@ -479,11 +480,12 @@ def test_a_check_starts_nothing_and_a_credential_or_changed_limits_refuse(
 def test_a_later_start_goes_on_from_what_the_earlier_ones_used(host: Path) -> None:
     assert start(host, "--forfeit-at", "0") == 0
     path = host / "run.watch" / watchdog.WATCH
-    state = json.loads(path.read_text()) | {"used_seconds": 36_000, "plateau": [[25, 600_000]]}
+    plateau = {"done": 50, "missed": 1, "results": [[25, 600_000]]}
+    state = json.loads(path.read_text()) | {"used_seconds": 36_000, "plateau": plateau}
     path.write_text(json.dumps(state))
     assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
     assert json.loads((host / "run.watch/stop.json").read_text())["cause"] == "max_hours"
-    assert json.loads(path.read_text())["plateau"] == [[25, 600_000]]
+    assert json.loads(path.read_text())["plateau"] == plateau
 
 
 def test_old_bulk_files_go_only_once_the_bucket_holds_them(tmp_path: Path) -> None:
@@ -606,6 +608,9 @@ def watching(host: Path, ready: Callable[[], bool], forfeit_at: str) -> Iterator
         wait_until(ready)
         yield child
     finally:
+        for pid in json.loads((host / "run/pids.json").read_text()):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
         with contextlib.suppress(ProcessLookupError):
             os.killpg(state_of(host)["started"]["pid"], signal.SIGKILL)
         with contextlib.suppress(ProcessLookupError):
@@ -665,6 +670,27 @@ def test_a_run_that_lost_its_watchdog_and_its_tether_is_ended_by_the_next_start(
     assert not any(map(alive, pids))
     assert "ended a run that no watchdog was watching" in capsys.readouterr().out
     assert (host / "run/cleaned").exists()  # it was asked first
+
+
+@pytest.mark.parametrize("which", ["worker", "service"])
+def test_what_a_dead_run_left_alive_is_ended_or_refuses_the_start(
+    host: Path, outside: subprocess.Popen[bytes], capsys: pytest.CaptureFixture[str], which: str
+) -> None:
+    driver, worker, service = json.loads((host / "run/pids.json").read_text())
+    os.kill(outside.pid, signal.SIGSTOP)
+    gone = [driver, service if which == "worker" else worker]
+    for pid in (state_of(host)["started"]["pid"], *gone, outside.pid):
+        os.kill(pid, signal.SIGKILL)
+    outside.wait()
+    code = start(host, "--forfeit-at", "0")
+    if which == "service":  # it has the mark: surely the last run's
+        assert code == 0
+        assert not alive(service)
+        assert "ended a run that no watchdog was watching" in capsys.readouterr().out
+    else:
+        assert code == watchdog.EXIT_REFUSED
+        assert "run_in_progress" in capsys.readouterr().err
+        assert alive(worker)
 
 
 @pytest.mark.parametrize("change", [{"boot": "another"}, {"mark": "another"}, {"ticks": 1}])

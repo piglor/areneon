@@ -15,7 +15,8 @@ first of these:
 * ``collapse``: a fresh run's network has collapsed (:mod:`..inspector.checkpoint_health`; a
   warm-started run is only noted), or ``collapse_unchecked``: the check could not be made;
 * ``plateau``: the newest pair no longer beats its own pair of some generations before by enough,
-  several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU);
+  several times in a row (:mod:`areneon_ml.loop.plateau`, played beside the run on the CPU), or
+  ``plateau_unchecked``: two of those matches in a row gave no score;
 * ``unreadable_generation``: a file of a committed generation is missing or not what it should be.
 
 With ``--prune-keep N`` it also frees the disk of old generations' bulk files, never before the
@@ -71,7 +72,7 @@ from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.checkpoint_health import HealthError, Report, check_run
 from areneon_ml.loop import layout, tether
 from areneon_ml.loop.health import MICRO, STREAK, Limits, stop_cause
-from areneon_ml.loop.left_behind import MARK, Started, named
+from areneon_ml.loop.left_behind import Started, named
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.plateau import Child, Plateau, end_group
 from areneon_ml.loop.prune import PruneError, Pruner, confirmed_manifests
@@ -249,7 +250,7 @@ class Watch:
             "started": self.started_as.as_dict(),
             "judged_generation": self.judge.done,
             "limits_hash": self.judge.limits.hash,
-            "plateau": self.plateau.results,
+            "plateau": self.plateau.as_dict(),
             "used_seconds": int(self.seconds()),
         }
         layout.write_atomic(
@@ -271,7 +272,7 @@ class Watch:
             hours = self.seconds() / 3600
             self.say(f"watchdog: generation {judge.done} judged, {hours:.1f} h used")
         if stop is None and (flat := self.plateau.step(judge.done)) is not None:
-            stop = Stop("plateau", flat)
+            stop = Stop(*flat)
         for note in (*judge.notes, *self.plateau.notes):
             self.say(f"watchdog: {note}")
         judge.notes.clear()
@@ -325,6 +326,9 @@ class Watch:
         """End the child and an evaluation, each with everything it started."""
         self.plateau.end()
         end_group(self.child, GRACE_SECONDS, self.kill)
+        for group in self.started_as.groups():  # what left the run's group: a detached service
+            with contextlib.suppress(ProcessLookupError):
+                os.killpg(group, signal.SIGKILL)
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -343,6 +347,8 @@ class Saved:
     calibrated: bool = False
     missed: int = 0
     plateau: tuple[tuple[int, int], ...] = ()
+    plateau_done: int = 0
+    plateau_missed: int = 0
 
 
 def _last_start(run_dir: Path) -> Started | None:
@@ -367,7 +373,9 @@ def _saved(run_dir: Path, limits: RunLimits) -> Saved:
             int(state["judged_generation"]),
             bool(state["calibrated"]),
             int(state["metrics_missed"]),
-            tuple((int(g), int(score)) for g, score in state["plateau"]),
+            tuple((int(g), int(score)) for g, score in state["plateau"]["results"]),
+            int(state["plateau"]["done"]),
+            int(state["plateau"]["missed"]),
         )
     except PreflightError:
         raise
@@ -419,7 +427,7 @@ def _end_the_last(run_dir: Path, last: Started | None) -> bool:
                     os.killpg(group, number)
             if _wait(left, GRACE_SECONDS):
                 break
-    other = last is not None and named(last.pid, run_dir)
+    other = last is not None and (last.unmarked() or named(last.pid, run_dir))
     if left() or other or _held(run_dir / ".lock"):
         raise PreflightError(["run_in_progress"])
     return ended
@@ -476,7 +484,7 @@ def _watched(  # noqa: PLR0913, PLR0917
     judge.done, judge.calibrated, judge.missed = saved.judged, saved.calibrated, saved.missed
     lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
     mark = f"{os.getpid()}-{time.monotonic_ns()}"  # unique within a boot
-    marked = {**env, MARK: mark}
+    marked = {**env, tether.MARK: mark}
     plateau.environ = marked
     before = {
         signal.SIGHUP: signal.signal(signal.SIGHUP, signal.SIG_IGN),
@@ -565,7 +573,10 @@ def main(
             started = [*command, "run", *named, "--generations", str(args.generations), *rest]
             judge = Judge(run_dir, limits)
             plateau = Plateau(
-                run_dir, limits, watch_dir(run_dir), [*command], rest, env, [*saved.plateau]
+                *(run_dir, limits, watch_dir(run_dir), [*command], rest, env),
+                results=[*saved.plateau],
+                done=saved.plateau_done,
+                missed=saved.plateau_missed,
             )
             pruner = None if args.prune_keep is None else Pruner(run_dir, args.prune_keep)
             return _watched(run_dir, judge, plateau, pruner, saved, started, env, say)

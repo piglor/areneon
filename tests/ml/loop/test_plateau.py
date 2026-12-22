@@ -46,7 +46,7 @@ def plateau(tmp_path: Path) -> Plateau:
     )
 
 
-def play(plateau: Plateau, judged: int, score: Any) -> int | None:
+def play(plateau: Plateau, judged: int, score: Any) -> tuple[str, int] | None:
     """Start the match that is due at ``judged`` and wait for its result."""
     (plateau.folder / "score.json").write_text(json.dumps(score))
     assert plateau.step(judged) is None
@@ -77,16 +77,26 @@ def test_only_results_in_a_row_under_the_limit_stop_the_run(plateau: Plateau) ->
     assert play(plateau, 5, 519_999) is None
     assert play(plateau, 10, 520_000) is None
     assert play(plateau, 15, 400_000) is None
-    assert play(plateau, 20, 519_999) == 20
+    assert play(plateau, 20, 519_999) == ("plateau", 20)
 
 
-def test_a_match_that_fails_or_prints_something_else_gives_no_result(plateau: Plateau) -> None:
-    plateau.results = [(0, 400_000)]
-    assert play(plateau, 5, None) is None
-    assert play(plateau, 10, "not a number") is None
-    assert plateau.results == [(0, 400_000)]
-    assert plateau.notes[0] == "generation 5: its plateau match could not be played"
-    assert len(plateau.notes) == 2
+@pytest.mark.parametrize("score", [None, "not a number"])
+def test_two_matches_in_a_row_without_a_score_stop_the_run(plateau: Plateau, score: Any) -> None:
+    assert play(plateau, 5, score) is None  # it failed, or printed something else
+    assert plateau.as_dict() == {"done": 5, "missed": 1, "results": []}
+    assert plateau.notes[0].startswith("generation 5: its plateau match gave no score (")
+    assert play(plateau, 10, 600_000) is None
+    assert plateau.missed == 0  # not in a row
+    assert play(plateau, 15, score) is None
+    assert play(plateau, 20, score) == ("plateau_unchecked", 20)
+
+
+def test_what_a_match_says_on_stderr_is_in_the_log(plateau: Plateau) -> None:
+    script = plateau.folder / "progress.py"
+    script.write_text('import sys; print("why", file=sys.stderr); sys.exit(sys.stdin.read() != "")')
+    assert play(plateau, 5, 1) is None
+    assert (plateau.folder / "watchdog.log").read_text() == "why\n"
+    assert "gave no score (0)" in plateau.notes[0]
 
 
 def test_the_run_goes_on_while_a_match_is_played_and_its_end_ends_the_match(
@@ -106,7 +116,10 @@ def test_the_run_goes_on_while_a_match_is_played_and_its_end_ends_the_match(
 
 def test_a_later_start_goes_on_after_the_last_result(plateau: Plateau) -> None:
     again = Plateau(
-        plateau.run_dir, plateau.limits, plateau.folder, plateau.command, [], {}, [(5, 1), (10, 1)]
+        *(plateau.run_dir, plateau.limits, plateau.folder, plateau.command, [], {}),
+        results=[(5, 1)],
+        done=10,
+        missed=1,
     )
     assert again.asked == 10
 
