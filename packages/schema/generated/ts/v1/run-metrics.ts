@@ -47,6 +47,7 @@ export interface RunMetrics {
    */
   threads: number;
   tensor_audit?: TensorAudit;
+  sheet_blocks?: SheetBlocks;
 }
 /**
  * Wall-clock milliseconds per phase of the generation, 0 for a phase the generation does not have. play: the simulator side (its battles and its own files). load: reading the generation's files and encoding the trajectories. train: the learner's epochs. write: the driver's own files (train report, learner state, records, team set) and the checkpoint store. seal: fsync of the partial directory, the manifest and the commit rename.
@@ -219,7 +220,7 @@ export interface InferenceDevice {
   forced: boolean;
 }
 /**
- * The tensor audit of this generation's natively played games (ADR-032 section 5.4): the writers rebuilt each audited decision's tensors from the written Episode and compared digests with the ones recorded at play time. mode is full (every decision; the first clean generations) or sampled; checked counts the decisions compared, mismatched those whose digest differed (a mismatch fails the attempt, so a committed generation records 0), and ms is the writers' wall-clock time spent auditing, reported apart because it is play cost. A diagnostic outside every hash.
+ * The tensor audit of this generation's natively played games (ADR-032 section 5.4): the writers rebuilt each audited decision's tensors from the written Episode and compared digests with the ones recorded at play time. mode is full (every decision; the first clean generations) or sampled; checked counts the decisions compared, mismatched those whose digest differed (a mismatch fails the attempt, so a committed generation records 0), and ms is the writers' wall-clock time spent auditing, reported apart because it is play cost. A generation whose every game was played on Showdown has the record too, with checked 0. A diagnostic outside every hash.
  *
  * This interface was referenced by `RunMetrics`'s JSON-Schema
  * via the `definition` "TensorAudit".
@@ -228,5 +229,16 @@ export interface TensorAudit {
   mode: "full" | "sampled";
   checked: Count;
   mismatched: Count;
+  ms: Count;
+}
+/**
+ * The opponent sheet blocks of the committed attempt's natively played games, for a run whose encoder reads them (a voided attempt's are not counted): decisions counts the pair's decisions played with a block, recomputed those whose block the writers built again from the written Episode to compare it with the played one, and ms is the wall-clock time spent building them again, without the hash comparison that follows; the blocks that the floor of a sampled tensor audit builds once more are in ms and not counted twice. Games played on Showdown are not counted. Absent for a generation with no native game or no block. A diagnostic outside every hash.
+ *
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "SheetBlocks".
+ */
+export interface SheetBlocks {
+  decisions: Count;
+  recomputed: Count;
   ms: Count;
 }

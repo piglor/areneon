@@ -15,12 +15,15 @@ from areneon_contracts.backend_admission import admission_hash, backend_admissio
 from areneon_contracts.contracts import jcs
 from areneon_ml.learner.__main__ import main as learner_main
 from areneon_ml.loop import __main__ as module
+from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import EXIT_PLAY, EXIT_REFUSED, main
+from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import Loop, LoopError
+from areneon_ml.loop.native_profile import Machine, read_profile
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayError
 
-from tests.ml.learner.support import tiny_config
+from tests.ml.learner.support import edited_config, tiny_config
 from tests.ml.loop.support import FakePlayer
 from tests.ml.loop.test_population import FakePopulationPlayer, population_config
 from tests.ml.model.support import FORMAT_DIR
@@ -551,7 +554,8 @@ def test_a_native_wave_run_starts_with_its_choice_of_routed_processes(
     assert made[-1][5] is True
 
 
-SERVICE = json.dumps(["python", "-m", "areneon_ml.native_play.service"])
+SERVICE = json.dumps(["p", "-m", "areneon_ml.native_play.service", "--worker-bin", str(DATA)])
+ON_CPU = json.dumps([*json.loads(SERVICE), "--device", "cpu"])
 
 
 def test_the_service_flags_reach_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -564,21 +568,22 @@ def test_the_service_flags_reach_the_run(tmp_path: Path, monkeypatch: pytest.Mon
         return NativeRun(*args)
 
     monkeypatch.setattr(module, "NativeRun", record)
-    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", ON_CPU)
     flags = ("--backend-ledger", str(ledger), "--native-wave", "--native-workers", "3")
     main(run(config, tmp_path / "r", 1, *flags, "--native-threads", "2"))
     main(run(config, tmp_path / "s", 1, *flags, "--per-generation-process"))
-    assert [args[6:] for args in made] == [(3, 2, False), (3, None, True)]
+    assert [args[6:9] for args in made] == [(3, 2, False), (3, None, True)]
+    assert {args[9] for args in made} == {ProgramFiles(DATA, ROOT)}
     assert len(built) == 2
 
 
 @pytest.mark.parametrize(
     "refused",
     [
-        (("--native-workers", "3"), SERVICE, "--native-workers is for a --native-wave run"),
-        (("--native-threads", "3"), SERVICE, "--native-threads is for a --native-wave run"),
-        (("--native-wave", "--native-workers", "0"), SERVICE, "from 1 to 999"),
-        (("--native-wave", "--native-threads", "1025"), SERVICE, "from 1 to 1024"),
+        (("--native-workers", "3"), ON_CPU, "--native-workers is for a --native-wave run"),
+        (("--native-threads", "3"), ON_CPU, "--native-threads is for a --native-wave run"),
+        (("--native-wave", "--native-workers", "0"), ON_CPU, "from 1 to 999"),
+        (("--native-wave", "--native-threads", "1025"), ON_CPU, "from 1 to 1024"),
         (("--native-wave", "--native-workers", "3"), "", "needs ARENEON_WAVE_SERVICE_COMMAND"),
     ],
 )
@@ -608,6 +613,132 @@ def test_the_service_is_refused_for_a_run_whose_policy_workers_are_on_the_gpu() 
     raw = {"generation": {"inference": {"max_batch": 2, "device": "cuda"}}}
     with pytest.raises(LoopError, match=r"generation\.inference names a device"):
         module._check_native_wave(args, raw)
+
+
+PROFILE = ROOT / "config/native-play/colab-l4-v1.json"
+
+
+def test_a_profile_takes_the_place_of_the_typed_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    made: list[Any] = []
+
+    def record(*args: Any) -> NativeRun:
+        made.append(args)
+        return NativeRun(*args)
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    monkeypatch.setenv("OMP_NUM_THREADS", "2")
+    monkeypatch.setattr(module, "read_machine", lambda: Machine(48, None, None))
+    flags = ("--backend-ledger", str(ledger), "--native-profile", str(PROFILE))
+    main(run(config, tmp_path / "r", 1, *flags))
+    assert (made[0][3], made[0][6:8]) == (True, (3, 2))
+    assert made[0][10] == read_profile(PROFILE)
+    # What this start is on goes into the run's record too, not only on the error output.
+    start = made[0][12]
+    assert start.machine.logical_cpus >= 1
+    assert start.environment["OMP_NUM_THREADS"] == "2"
+    assert set(start.service.files) == {"interpreter", "--worker-bin"}
+    assert start.service.files["--worker-bin"] == layout.sha256_file(DATA)
+    assert built[0]["policy_workers"] == 1
+    # The machine of a test is not the profile's: said, and not refused.
+    assert "WARNING: the native profile colab-l4-v1 was made for another machine" in (
+        capsys.readouterr().err
+    )
+    main(run(config, tmp_path / "s", 1, *flags, "--native-workers", "3", "--switch-native-profile"))
+    assert made[1][11] is True
+
+
+@pytest.mark.parametrize(
+    ("flags", "rule"),
+    [
+        (("--native-profile", str(PROFILE), "--native-workers", "2"), "colab-l4-v1 says 3"),
+        (("--native-profile", str(PROFILE), "--native-threads", "4"), "colab-l4-v1 says 2"),
+        (("--native-profile", str(PROFILE), "--policy-workers", "4"), "colab-l4-v1 says 1"),
+        (("--native-profile", str(PROFILE), "--unmeasured-native-settings"), "without --native-pr"),
+        (("--native-profile", "/absent.json"), "cannot be read"),
+        (("--switch-native-profile",), "for a run on the inference service"),
+    ],
+)
+def test_a_profile_and_what_contradicts_it_are_refused_together(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flags: tuple[str, ...],
+    rule: str,
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    assert main(run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger), *flags)) != 0
+    assert rule in capsys.readouterr().err
+    assert built == []
+
+
+def test_a_run_on_a_gpu_does_not_play_natively_on_settings_typed_by_hand(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def settings(config: Any, *flags: str) -> Any:
+        base = ["run", "--config", "c", "--run-dir", "r", "--engine-data", "e"]
+        args = module._parser().parse_args(
+            [*base, "--generations", "1", "--backend-ledger", "l", *flags]
+        )
+        return module._native_settings(args, config)
+
+    gpu = edited_config(lambda raw: raw["learner"].update(device="cuda"))
+    typed = ("--native-wave", "--native-workers", "3")
+    # The learner is on a GPU, or only the inference service is (it takes one unless told not to).
+    for config, command in ((gpu, ON_CPU), (tiny_config(), SERVICE)):
+        monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", command)
+        with pytest.raises(LoopError, match="--unmeasured-native-settings"):
+            settings(config, *typed)
+        assert settings(config, *typed, "--unmeasured-native-settings") is None
+    monkeypatch.setenv("ARENEON_WAVE_HOST_COMMAND", json.dumps(["p", "--device=cpu"]))
+    assert settings(tiny_config(), "--native-wave") is None
+    monkeypatch.setenv("ARENEON_WAVE_HOST_COMMAND", json.dumps(["p"]))
+    with pytest.raises(LoopError, match="--unmeasured-native-settings"):
+        settings(tiny_config(), "--native-wave")
+    assert settings(gpu, "--native-profile", str(PROFILE)) == read_profile(PROFILE)
+    assert settings(gpu) is None  # a run that plays on Showdown needs none
+
+
+def test_a_profile_is_held_against_what_was_typed_even_where_it_is_the_default(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    two = tmp_path / "two.json"
+    two.write_text(json.dumps({**json.loads(PROFILE.read_text()), "policy_workers": 2}))
+    flags = ("--backend-ledger", str(ledger), "--native-profile", str(two))
+    assert main(run(config, tmp_path / "r", 1, *flags, "--policy-workers", "1")) != 0
+    assert "--policy-workers 1: the native profile colab-l4-v1 says 2" in capsys.readouterr().err
+    assert built == []
+    main(run(config, tmp_path / "s", 1, *flags))
+    assert built[0]["policy_workers"] == 2
+
+
+def test_a_profile_refuses_what_its_measurement_never_saw(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    flags = ("--backend-ledger", str(ledger), "--native-profile", str(PROFILE))
+    seat = tmp_path / "seat.json"
+    seat.write_text(json.dumps({"shadow_rate_ppm": 1_000_000, "shadow_seed": "1"}))
+    for command, more, rule in (
+        (json.loads(SERVICE), ["--per-generation-process"], "keeps one play session"),
+        ([*json.loads(SERVICE), "--rows", "1"], [], "gives --rows"),
+        ([*json.loads(SERVICE), "--slots", "512", "--slot", "64"], [], "gives --slot:"),
+        ([*json.loads(SERVICE), "--damage-aware-config", str(seat)], [], "1000000 ppm"),
+    ):
+        monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", json.dumps(command))
+        assert main(run(config, tmp_path / "r", 1, *flags, *more)) != 0
+        assert rule in capsys.readouterr().err
+    assert built == []
 
 
 def test_the_play_session_is_the_default_and_its_start_limit_is_a_flag(

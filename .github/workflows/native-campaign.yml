@@ -50,6 +50,11 @@ on:
         required: true
         default: "200000"
         type: string
+      feature_sets:
+        description: Probe - the feature sets whose queries the fresh corpus holds (a comma list; probe-damage/2 alone holds every query of probe-damage/1 and no move_outcome)
+        required: false
+        default: "probe-damage/2,probe-outcome/1"
+        type: string
       commit:
         description: Kernel - the version commit the corpus's seed derives from (default - the dispatched commit's SHA); its kernel inputs must equal that commit's
         required: false
@@ -57,6 +62,11 @@ on:
         type: string
       pair_identity:
         description: Battle - the pair's identity JSON (what areneon_ml.loop.pair_identity prints; hashes only); empty runs every shard with the 3 scripted mixes
+        required: false
+        default: ""
+        type: string
+      pair_tests:
+        description: Battle with a pair - the pair's passed tests (what areneon_ml.loop.pair_tests writes; figures, hashes and the policy id only); the campaign does not start without them
         required: false
         default: ""
         type: string
@@ -89,9 +99,11 @@ jobs:
           GROUPS_IN: ${{ inputs.groups }}
           COUNT: ${{ inputs.count }}
           LEDGER_SIZE: ${{ inputs.ledger_size }}
+          FEATURE_SETS: ${{ inputs.feature_sets }}
           COMMIT: ${{ inputs.commit }}
           SHA: ${{ github.sha }}
           PAIR: ${{ inputs.pair_identity }}
+          PAIR_TESTS: ${{ inputs.pair_tests }}
         shell: bash
         run: |
           set -euo pipefail
@@ -99,6 +111,7 @@ jobs:
           [[ "$GROUPS_IN" =~ ^[1-9][0-9]?$ ]] && (( GROUPS_IN <= 10 )) || { echo "groups must be an integer from 1 to 10 (CI is shared)" >&2; exit 1; }
           [[ "$COUNT" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "count must be a positive integer" >&2; exit 1; }
           [[ "$LEDGER_SIZE" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "ledger_size must be a positive integer" >&2; exit 1; }
+          [[ "$FEATURE_SETS" =~ ^[a-z0-9/-]+(,[a-z0-9/-]+)*$ ]] || { echo "feature_sets must be a comma list of feature set ids" >&2; exit 1; }
           if [[ -z "$COMMIT" ]]; then COMMIT="$SHA"; fi
           [[ "$COMMIT" =~ ^[0-9a-f]{40}$ ]] || { echo "commit must be 40 lower-case hex digits" >&2; exit 1; }
           ids=()
@@ -109,6 +122,8 @@ jobs:
                 for ((k = 0; k < SHARDS; k++)); do ids+=("$k"); done
               else
                 (( SHARDS % 4 == 0 )) || { echo "battle shards must be a multiple of 4 (the mixes)" >&2; exit 1; }
+                # The shard command judges them by the versioned rule; here only that they are there, of the document's kind and of this pair.
+                [[ -n "$PAIR_TESTS" ]] && echo "$PAIR_TESTS" | jq -e --argjson pair "$PAIR" '(type == "object") and (.format == "pair-tests/1") and (.policy_id == $pair.policy_id) and ((keys - ["format","policy_id","t1","t2","t3"]) == [])' > /dev/null || { echo "a campaign with a pair needs pair_tests: the passed tests of this pair" >&2; exit 1; }
                 # Hashes and names only: exactly the keys areneon_ml.loop.pair_identity prints, no more, and no string that is an absolute, home, parent-relative, drive or backslash path.
                 echo "$PAIR" | jq -e '(type == "object") and (.mode == "sample") and ((keys - ["lineage_id","run_config_hash","generation","member","checkpoints","encoder_version","features_hash","play","policy_id","mode","sheet_hash"]) == []) and ([.. | strings | select(test("^[/~.]|[\\\\]|^[A-Za-z]:|[.][.]"))] == []) and (.checkpoints | type == "object" and ((keys - ["preview","battle"]) == [])) and (.play == null or (.play | type == "object" and ((keys - ["temperature_ppm"]) == []))) and (.policy_id | test("^policy:[0-9a-f]{64}$")) and (.checkpoints.battle | test("^[0-9a-f]{64}$")) and (.checkpoints.preview | test("^[0-9a-f]{64}$")) and ((has("sheet_hash") | not) or (.sheet_hash | type == "string" and test("^[0-9a-f]{64}$")))' > /dev/null || { echo "pair_identity is not a pair identity" >&2; exit 1; }
                 # The pair's mix is battle i mod 4 = 3: those shards are the owner's, run locally.
@@ -310,8 +325,10 @@ jobs:
           SHARDS: ${{ matrix.shards }}
           S: ${{ inputs.shards }}
           COUNT: ${{ inputs.count }}
+          FEATURE_SETS: ${{ inputs.feature_sets }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           PAIR: ${{ inputs.pair_identity }}
+          PAIR_TESTS: ${{ inputs.pair_tests }}
           DATASET_DIR: ${{ steps.data.outputs.dir }}
         shell: bash
         run: |
@@ -323,7 +340,8 @@ jobs:
           pair_args=()
           if [[ "$CAMPAIGN" == battle && -n "$PAIR" ]]; then
             printf '%s\n' "$PAIR" > "$RUNNER_TEMP/pair-identity.json"
-            pair_args=(--pair-identity "$RUNNER_TEMP/pair-identity.json")
+            printf '%s\n' "$PAIR_TESTS" > "$RUNNER_TEMP/pair-tests.json"
+            pair_args=(--pair-identity "$RUNNER_TEMP/pair-identity.json" --pair-tests "$RUNNER_TEMP/pair-tests.json")
           fi
           free -g | head -2
           run_one() {
@@ -338,7 +356,7 @@ jobs:
               probe)
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/differential-native-admission.ts fresh --fork-commit "$fork" --shard "$k/$S" --size "$COUNT" \
-                  --pool "dataset:$DATASET_DIR" --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" ;;
+                  --feature-sets "$FEATURE_SETS" --pool "dataset:$DATASET_DIR" --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" ;;
               kernel)
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/differential-kernel-admission.ts fresh --commit "$COMMIT" --shard "$k/$S" --size "$COUNT" \
@@ -489,6 +507,7 @@ jobs:
           CAMPAIGN: ${{ inputs.campaign }}
           S: ${{ inputs.shards }}
           LEDGER_SIZE: ${{ inputs.ledger_size }}
+          FEATURE_SETS: ${{ inputs.feature_sets }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           COUNT: ${{ inputs.count }}
           DATASET_DIR: ${{ steps.data.outputs.dir }}
@@ -514,7 +533,7 @@ jobs:
             export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
             fork=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
             node --max-old-space-size=9000 packages/team-dataset/scripts/differential-native-admission.ts ledger --fork-commit "$fork" --shards "$list" --size "$LEDGER_SIZE" \
-              --pool "dataset:$DATASET_DIR" --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
+              --feature-sets "$FEATURE_SETS" --pool "dataset:$DATASET_DIR" --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
           else
             node --max-old-space-size=9000 packages/team-dataset/scripts/differential-kernel-admission.ts ledger --commit "$COMMIT" --shards "$list" --size "$LEDGER_SIZE" \
               --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
