@@ -1354,9 +1354,10 @@ field is refused (exit 2). For each request it prints the lines the one-shot com
 `{"kind":"generation_end","generation":2,"code":0}`. A generation that ends with a code other than 0
 ends the session with that code: start a new process. `{"kind":"end"}` ends the session at once (a
 generation still playing is abandoned and reports code 1); the end of stdin ends it after the generation
-in play. A generation played in a session writes the same files, byte for byte, as a fresh one-shot
-process for the same checkpoints and plan. `--service-lifetime play` (the default) starts the native
-service for each generation; `run` is refused until a run-lifetime host factory exists.
+in play, or at once when it ended because the process that started the session died. A generation played in a
+session writes the same files, byte for byte, as a fresh one-shot process for the same checkpoints and plan. A
+native session with `--native-workers` keeps one inference service for all its generations;
+`--service-lifetime play` starts one for each generation instead.
 
 Every generation directory (a session's and the one-shot command's, Showdown and native) holds
 `served-weights.json`: `{"battle":{"id":ID},"format":"served-weights/1","preview":{"id":ID}}`, the
@@ -1364,7 +1365,7 @@ checkpoints the generation was played with. A checkpoint id is the SHA-256 of it
 reads each file from `RUN/checkpoints/<id>.safetensors` and refuses (the generation fails before any game)
 a missing file or bytes that hash to another id, so the id proves the bytes. A role may also carry
 `served_weights_digest`, the digest of the parameters a long-lived inference service served; it is absent
-when the service is started for each generation (`--service-lifetime play`, the only one there is), and a
+when the service is started for each generation (`--service-lifetime play`), and a
 record without it keeps its bytes. The file is in the generation's file list and therefore in its
 `manifest.json` hash.
 
