@@ -2,19 +2,19 @@
 //! distribution over its forme, ability, item, spread and move set, coupled across slots only by the Item Clause and the
 //! brought set. Exact arithmetic throughout.
 //!
-//! Served here: a channel with no engine-sent sheet and no damage or speed evidence; the own request's trapping flags are an
-//! optional input ([`Trapping`]). A disguise mixture
-//! (an identity-hiding member unsettled while a position is shown) is [`Outcome::Mixture`]: the assignments and their
-//! weights, which the opponent sheet block does not serve (it is left to Showdown).
+//! Served here: a channel with no damage or speed evidence; the own request's trapping flags are an optional input
+//! ([`Trapping`]), and so is the opponent's engine-sent team sheet ([`OpponentMon::sheet`], the open regime: the sheet is held as
+//! hard evidence). A disguise mixture (an identity-hiding member unsettled while a position is shown) is
+//! [`Outcome::Mixture`]: the assignments and their weights, which the opponent sheet block refuses (`disguise_unsettled`).
 //!
 //! # What the caller refuses first
 //!
-//! [`belief`] takes only what the closed regime may give it: the preview entries and the evidence of each ([`OpponentMon`]
-//! has no field for a sheet or a reader flag), and the own request's trapping check. The caller MUST therefore, before calling
-//! it, refuse (with the TypeScript belief's own outcome, never by calling this function)
+//! [`belief`] takes only what the player's own channel gives: the preview entries, the evidence of each and the engine-sent
+//! sheet entry of each ([`OpponentMon`] has no field for a reader flag), and the own request's trapping check. The caller MUST
+//! therefore, before calling it, refuse (with the TypeScript belief's own outcome, never by calling this function)
 //!
 //! * a channel the reader flagged a line of (`reader_flagged`), and
-//! * an opponent half that carries an engine-sent sheet (the open regime has its own builder).
+//! * a sheet that does not list one Pokemon per previewed slot (the open regime's block builder refuses it first).
 //!
 //! `tests/belief_cases.rs` pins the input type to exactly these fields.
 
@@ -30,7 +30,7 @@ use super::fields::Dist;
 use super::item_clause::{ClauseWeights, solve_item_clause};
 use super::prior::{BeliefConfig, Forme, Species, UsagePrior};
 use super::ratio::{Ratio, integerise, lcm};
-use super::slot::{BeliefError, Context, FormeWork, SlotEvidence, slot_work};
+use super::slot::{BeliefError, Context, FormeWork, SheetEntry, SlotEvidence, slot_work};
 use super::trapping::{TrapCheck, TrapMon, TrapSlot, trap_exclusions, trap_slot};
 use super::vocab::BeliefVocabulary;
 
@@ -44,6 +44,9 @@ pub struct OpponentMon {
     /// An Illusion twin the reader holds.
     pub phantom: bool,
     pub evidence: SlotEvidence,
+    /// The entry of the opponent's engine-sent team sheet for this slot (the open regime), `None` in the closed regime. Either
+    /// every slot has one or none has: the caller refuses a sheet that does not list the previewed team.
+    pub sheet: Option<SheetEntry>,
 }
 
 /// The own request's trapping flags as the belief reads them: the engine's check and, per preview slot, what the reader holds of
@@ -419,13 +422,20 @@ pub fn belief(
         let id = own.map_or(mon.base_species.as_str(), |s| s.id.as_str());
         let hidden = hidden_by.get(id).map(Vec::as_slice).unwrap_or_default();
         let species = slot_species(id, own, hidden)?;
-        let hides = std::iter::once(species.id.as_str())
-            .chain(species.formes.iter().map(|f| f.id.as_str()))
-            .any(|id| {
-                ctx.roster
-                    .get(id)
-                    .is_some_and(|r| r.abilities.iter().any(|a| hiding.contains(a.as_str())))
-            });
+        let hides = match &mon.sheet {
+            // With a sheet the ability the Pokemon was built with decides whether it can hide its identity.
+            Some(sheet) => {
+                check_entry(&species, sheet, &ctx, vocabulary)?;
+                hiding.contains(sheet.ability.as_str())
+            }
+            None => std::iter::once(species.id.as_str())
+                .chain(species.formes.iter().map(|f| f.id.as_str()))
+                .any(|id| {
+                    ctx.roster
+                        .get(id)
+                        .is_some_and(|r| r.abilities.iter().any(|a| hiding.contains(a.as_str())))
+                }),
+        };
         chosen.push((species, hides));
     }
 
@@ -476,7 +486,14 @@ pub fn belief(
 
     let mut memo = Memo::default();
     let work_of = |memo: &mut Memo, i: usize, ev: &SlotEvidence| {
-        memo.work(species[i], &ctx, known.as_ref(), i, ev, traps[i].as_ref())
+        memo.work(
+            (species[i], mons[i].sheet.as_ref()),
+            &ctx,
+            known.as_ref(),
+            i,
+            ev,
+            traps[i].as_ref(),
+        )
     };
 
     // Which slot each shown position may belong to: itself, or an unsettled hiding member, when the evidence can sit there.
@@ -570,6 +587,29 @@ pub fn belief(
     Ok(Outcome::Mixture(assignments))
 }
 
+/// The sheet entry of a slot must be of the slot's species, of an item and a nature of the format.
+fn check_entry(
+    species: &Species,
+    sheet: &SheetEntry,
+    ctx: &Context<'_>,
+    vocabulary: &BeliefVocabulary,
+) -> Result<(), BeliefError> {
+    let named = sheet.species == species.id || species.formes.iter().any(|f| f.id == sheet.species);
+    let item = sheet
+        .item
+        .as_ref()
+        .is_none_or(|i| ctx.items.contains(i.as_str()));
+    let nature = match (&sheet.nature, &vocabulary.natures) {
+        (Some(n), Some(natures)) => natures.contains(n),
+        _ => true,
+    };
+    if named && item && nature {
+        Ok(())
+    } else {
+        Err(BeliefError::EvidenceHasNoSupport)
+    }
+}
+
 /// The evidence of every slot when the shown positions `shown` are assigned to the slots `target` (aligned): the shown forme
 /// stays with the position; the moves, item, ability, Transform and Mega evidence go to the assigned slot.
 fn attribute(own: &[SlotEvidence], shown: &[usize], target: &[usize]) -> Vec<SlotEvidence> {
@@ -619,13 +659,14 @@ struct Memo {
 impl Memo {
     fn work(
         &mut self,
-        species: &Species,
+        who: (&Species, Option<&SheetEntry>),
         ctx: &Context<'_>,
         known: Option<&BTreeSet<String>>,
         i: usize,
         ev: &SlotEvidence,
         trap: Option<&BTreeSet<String>>,
     ) -> Shared {
+        let (species, sheet) = who;
         let key = (
             i,
             SlotEvidence {
@@ -636,7 +677,7 @@ impl Memo {
         if let Some(hit) = self.map.get(&key) {
             return hit.clone();
         }
-        let made = slot_work(species, ev, ctx, known, trap).map(Rc::new);
+        let made = slot_work(species, ev, ctx, known, trap, sheet).map(Rc::new);
         self.map.insert(key, made.clone());
         made
     }

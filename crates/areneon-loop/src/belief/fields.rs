@@ -8,6 +8,7 @@ use num_bigint::BigInt;
 use num_traits::{One, Zero};
 
 use super::prior::{Spread, Weighted};
+use super::ratio::Ratio;
 
 /// A weight of an option.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -237,4 +238,39 @@ pub fn spread_dist(entries: &[Spread], residual: i64, floor: Option<Floor>) -> D
         total: total_of(&options),
         options,
     }
+}
+
+/// A spread list given the nature the engine-sent sheet names (`natureSpreads`): the named spreads of that nature and the "other
+/// spread" entry (its nature is the sheet's), with the probability of the nature under the list.
+///
+/// The "other" entry holds ONE nature of `natures` (1 when the vocabulary lists none), so against the named spreads it counts for
+/// `1 / natures` of its weight: the named weights are scaled by `natures` to stay integers, which makes the returned weights the
+/// posterior's and `share` their sum over `total * natures`. The share is zero when nothing is left.
+#[must_use]
+pub fn nature_spreads(
+    listed: &Dist<String>,
+    nature: &str,
+    natures: usize,
+) -> (Dist<String>, Ratio) {
+    let scale = BigInt::from(natures);
+    let options: Vec<Opt<String>> = listed
+        .options
+        .iter()
+        .filter_map(|o| {
+            if o.id == OTHER_SPREAD {
+                Some(o.clone())
+            } else if super::sheet::nature_of(&o.id) == Some(nature) {
+                Some(Opt {
+                    id: o.id.clone(),
+                    weight: &o.weight * &scale,
+                })
+            } else {
+                None
+            }
+        })
+        .collect();
+    let total = total_of(&options);
+    // A listed total of zero leaves no total either (the numerator is a part of it), so the share is zero there too.
+    let share = Ratio::new(total.clone(), &listed.total * &scale).unwrap_or_else(Ratio::zero);
+    (Dist { total, options }, share)
 }

@@ -19,7 +19,7 @@ Tests: `fixtures/native-loop/sampler-vectors.json` (written by `tests/ml/native/
 (needs `python3`; `ARENEON_REQUIRE_PYTHON=1` makes its absence a failure).
 
 Gates: `make rust` (fmt, clippy `-D warnings`, `cargo llvm-cov` at least 90% lines) and `make rust-deny`; the `rust` CI
-job runs both with checksum-pinned binaries. The root workspace excludes `vendor/`: the vendored Ninjask fork is its own
+job runs both with checksum-pinned binaries, sharded over runners (`scripts/rust_cover.py`: the heaviest test binaries have a shard each, and the `rust` job merges the shards' line coverage and enforces the 90% floors in total and per file). The root workspace excludes `vendor/`: the vendored Ninjask fork is its own
 package with its own lock and toolchain (`make ninjask`).
 
 ## L2: the wave scheduler on a fake engine (`wave`, `engine`, `policy`, `plan`, `record`, `fake`)
