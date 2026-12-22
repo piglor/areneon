@@ -67,7 +67,7 @@ def plan(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         "LEDGER_SIZE": "100",
         "FEATURE_SETS": "probe-damage/2,probe-outcome/1",
         "FIRST_BATTLE": "0",
-        "LEAVE_OUT": "",
+        "KNOWN_ERRORS": "",
         "COMMIT": "",
         "SHA": "0" * 40,
         "PAIR": "",
@@ -288,12 +288,30 @@ def test_the_plan_refuses_feature_sets_that_are_not_a_list_of_ids(sets: str) -> 
 @needs_tools
 @pytest.mark.parametrize(
     ("name", "value"),
-    [("FIRST_BATTLE", "-1"), ("FIRST_BATTLE", "1e6"), ("LEAVE_OUT", "x"), ("LEAVE_OUT", "$(id)")],
+    [
+        ("FIRST_BATTLE", "-1"),
+        ("FIRST_BATTLE", "1e6"),
+        ("KNOWN_ERRORS", "x"),
+        ("KNOWN_ERRORS", "$(id)"),
+    ],
 )
 def test_the_plan_refuses_a_scope_that_is_no_number_or_no_entities(name: str, value: str) -> None:
     done = plan({"CAMPAIGN": "probe", "SHARDS": "8", "GROUPS_IN": "8", name: value})
     assert done.returncode != 0
     assert name.lower() in done.stderr
+
+
+@needs_tools
+def test_the_class_sweep_has_its_shards_and_no_ledger_is_built_without_them() -> None:
+    record = "config/native/probe-known-errors.v1.json"
+    asked = {"CAMPAIGN": "classes", "SHARDS": "8", "GROUPS_IN": "8", "KNOWN_ERRORS": record}
+    done = plan(asked)
+    assert done.returncode == 0, done.stderr
+    jobs = doc()["jobs"]
+    runs = [s["run"] for s in jobs["shard"]["steps"] if "run" in s]
+    assert any('--out "shards/shard-$k.jsonl"' in r and '&& class_shard "$k"' in r for r in runs)
+    assert any('--classes "$classes"' in s.get("run", "") for s in jobs["ledger"]["steps"])
+    assert "inputs.campaign != 'classes'" in jobs["ledger"]["if"]
 
 
 def test_the_probe_shards_and_ledger_take_the_same_feature_sets() -> None:
@@ -308,6 +326,6 @@ def test_the_probe_shards_and_ledger_take_the_same_feature_sets() -> None:
     for s in using:
         assert s["env"]["FEATURE_SETS"] == "${{ inputs.feature_sets }}"
         # The same battles, and the same entities kept out of the evidence.
-        assert '--first "$FIRST_BATTLE" --leave-out "$LEAVE_OUT"' in s["run"]
+        assert '--first "$FIRST_BATTLE" --known-errors "$KNOWN_ERRORS"' in s["run"]
         assert s["env"]["FIRST_BATTLE"] == "${{ inputs.first_battle }}"
-        assert s["env"]["LEAVE_OUT"] == "${{ inputs.leave_out }}"
+        assert s["env"]["KNOWN_ERRORS"] == "${{ inputs.known_errors }}"
