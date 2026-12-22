@@ -533,12 +533,26 @@ fn a_missing_answer_is_an_error_never_a_row() {
     panic!("no reference file has an answer");
 }
 
+/// The refusal the reference's stream ends in: its line, class and words.
+fn reference_refusal(file: &Value) -> Option<(usize, String, String)> {
+    if unenumerated(file).is_some() {
+        return None;
+    }
+    let last = file["records"].as_array().unwrap().last()?;
+    let refusal = last.get("refusal")?;
+    Some((
+        usize::try_from(last["index"].as_u64().unwrap()).unwrap(),
+        refusal["class"].as_str().unwrap().to_owned(),
+        refusal["message"].as_str().unwrap().to_owned(),
+    ))
+}
+
 /// One set alone, its channel read forward request by request, gives the reference's object of that set and asks no other query.
 #[test]
 fn one_set_read_forward_equals_the_reference_and_asks_less() {
     let Some(dir) = reference_dir() else { return };
     let env = RowsEnv::load(&root()).unwrap();
-    let (mut compared, mut asked_1, mut asked_both) = (0, 0, 0);
+    let (mut compared, mut refusals, mut asked_1, mut asked_both) = (0, 0, 0, 0);
     for fixture in fixtures(&dir) {
         let want = reference_values(&fixture.file);
         let table: BTreeSet<String> = replies(&fixture.file).into_keys().collect();
@@ -551,8 +565,26 @@ fn one_set_read_forward_equals_the_reference_and_asks_less() {
                 |game, seat, lines, team| step_by_step(&env, game, seat, lines, team),
             )
             .unwrap_or_else(|e| panic!("{} {name}: {e}", fixture.name));
-            // Where the reference's stream ends in a refusal, the set that did not cause it may go on.
-            assert!(got.len() >= want.len(), "{} {name}: too few", fixture.name);
+            // A stream that ends in a refusal ends in the same one for a set alone. Every refusal of the corpora is of the state,
+            // which both sets read; one of a single set would need the reference's word on the other set and fails here.
+            let refusal = reference_refusal(&fixture.file);
+            assert_eq!(
+                got.len(),
+                want.len() + usize::from(refusal.is_some()),
+                "{} {name}: another number of requests",
+                fixture.name
+            );
+            if let Some((index, class, message)) = refusal {
+                let last = got.last().unwrap();
+                let have = last.features.as_ref().unwrap_err();
+                assert_eq!(
+                    (last.index, have.class.as_str(), have.message.as_str()),
+                    (index, class.as_str(), message.as_str()),
+                    "{} {name}: another refusal",
+                    fixture.name
+                );
+                refusals += 1;
+            }
             for (built, (index, value)) in got.iter().zip(&want) {
                 let expected = serde_json::json!({name: value[name]});
                 assert_eq!(built.index, *index, "{} {name}", fixture.name);
@@ -579,8 +611,11 @@ fn one_set_read_forward_equals_the_reference_and_asks_less() {
             }
         }
     }
-    println!("rows gate, one set: {compared} objects; /1 asks {asked_1} of {asked_both} queries");
+    println!(
+        "rows gate, one set: {compared} objects and {refusals} refusals; /1 asks {asked_1} of {asked_both} queries"
+    );
     assert!(compared > 0);
+    assert!(refusals > 0, "no refusal was compared for a set alone");
     assert!(asked_1 < asked_both / 2, "/1 alone asks /2's queries");
 }
 
@@ -659,4 +694,86 @@ fn a_seat_reads_one_growing_channel_of_a_known_player() {
         },
     )
     .unwrap();
+}
+
+/// The source is asked for one whole answer per request, whatever the rounds and the sets.
+#[test]
+fn a_request_takes_its_opposing_sets_once() {
+    let Some(dir) = reference_dir() else { return };
+    let env = RowsEnv::load(&root()).unwrap();
+    let mut answers = 0;
+    for fixture in fixtures(&dir).iter().take(20) {
+        let mut given = 0;
+        let (built, _) = run_with(
+            &env,
+            &fixture.file,
+            Sets::Both,
+            &mut |_| given += 1,
+            |game, seat, lines, team| step_by_step(&env, game, seat, lines, team),
+        )
+        .unwrap();
+        assert!(given <= built.len(), "{}: asked again", fixture.name);
+        answers += given;
+    }
+    assert!(answers > 0);
+}
+
+/// A call that failed may have read its request already: the reader says so instead of going on behind it.
+#[test]
+fn a_reader_that_failed_reads_no_further() {
+    let Some(dir) = reference_dir() else { return };
+    let env = RowsEnv::load(&root()).unwrap();
+    let mut fixture = fixtures(&dir)
+        .into_iter()
+        .find(|f| !f.file["answers"].as_array().unwrap().is_empty())
+        .unwrap();
+    fixture.file["answers"].as_array_mut().unwrap().remove(0);
+    run_with(
+        &env,
+        &fixture.file,
+        Sets::Both,
+        &mut |_| {},
+        |game, seat, lines, team| {
+            env.public.with(|data| {
+                let mut rows = SeatRows::new(seat, data).unwrap();
+                let error = loop {
+                    match rows.next_request(game, lines, team) {
+                        Ok(built) => assert!(built.is_some(), "a missing answer is an error"),
+                        Err(error) => break error.to_string(),
+                    }
+                };
+                assert!(error.contains("no recorded answer"), "{error}");
+                for _ in 0..2 {
+                    let again = rows.next_request(game, lines, team).unwrap_err();
+                    assert!(again.to_string().contains("failed before"), "{again}");
+                }
+            });
+            Ok(())
+        },
+    )
+    .unwrap();
+}
+
+/// An own species the exported table lacks is an error: the reference reads its base species from the engine.
+#[test]
+fn an_own_species_the_table_lacks_is_an_error() {
+    let Some(dir) = reference_dir() else { return };
+    let env = RowsEnv::load(&root()).unwrap();
+    let fixture = fixtures(&dir)
+        .into_iter()
+        .find(|f| !reference_values(&f.file).is_empty())
+        .unwrap();
+    let error = run_with(
+        &env,
+        &fixture.file,
+        Sets::One,
+        &mut |_| {},
+        |game, seat, lines, team| {
+            let mut team = team.to_vec();
+            team[0]["species"] = Value::from("Florges-Blue");
+            step_by_step(&env, game, seat, lines, &team)
+        },
+    )
+    .unwrap_err();
+    assert!(error.contains("not in the exported table"), "{error}");
 }

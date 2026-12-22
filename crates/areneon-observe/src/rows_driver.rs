@@ -15,7 +15,9 @@
 //! own team, the reader's state and the engine's exported tables ([`RowsEnv`]); the legality of an assumed set is the
 //! `LegalityCache`'s, through the assumed-set machine. The queries are built as the reference builds them (closed objects,
 //! not run through the contract schema: their keys and value types are fixed here). Where the languages differ the driver
-//! refuses, as the assumed sets do (an item or species the exported tables lack), never guesses.
+//! refuses, as the assumed sets do, never guesses: an own species the exported tables lack (a cosmetic forme, whose base species
+//! the reference reads from the engine) is an error. An item id the engine does not know keeps its id as its name in the reference,
+//! and here too; the item table holds every item of the engine.
 //!
 //! Known limits (documented, refused rather than approximated): only move requests are featured (Team Preview, a forced switch
 //! and a wait have no rows in the reference either), a request the reference cannot classify is skipped, and the production
@@ -183,6 +185,9 @@ pub struct FoeFacts {
 
 /// Where the sets of the opposing actives come from. A build depends on its source only through this answer, so another source needs no
 /// other builder. What a source reads is part of the feature set's identity: a run that changes its source changes its feature set.
+///
+/// A source is a pure function of the request and of `blocked`'s answers: the same request always has the same sets. The builder asks
+/// until it has one whole answer and uses that one for every row and every feature set of the request.
 pub trait FoeSets {
     /// One entry per living active of `request`. `blocked` asks the probe whether a set can have the status shown.
     ///
@@ -476,6 +481,8 @@ struct Pass<'a> {
     actives: &'a [(char, MonFacts)],
     index: usize,
     foe_sets: &'a mut dyn FoeSets,
+    /// The source's answer for this request, once it has given one: shared by the rounds and the feature sets.
+    given: &'a mut Option<Vec<FoeSet>>,
     exporter: &'a mut dyn Exporter,
     pastes: &'a mut HashMap<String, String>,
     /// The queries this pass reached that the memo lacks, in the order reached.
@@ -706,6 +713,13 @@ impl Pass<'_> {
         let ident = text_of(mon.get("ident").unwrap_or(&Value::Null), "ident")?;
         let from = ident.find(": ").map_or(1, |at| at + 2);
         let name = ident.get(from..).unwrap_or("");
+        let known = |set: &Value| {
+            let species = set["species"].as_str().unwrap_or("");
+            env.bases.contains_key(&to_id(species))
+        };
+        if !team.iter().all(known) {
+            return fatal("an own species is not in the exported table");
+        }
         let matches: Vec<&Value> = team
             .iter()
             .filter(|set| {
@@ -862,6 +876,9 @@ impl Pass<'_> {
 
     /// The sets of the opposing actives from the build's source, its declared-status questions asked of the probe.
     fn sets_of_foes(&mut self) -> R<Vec<FoeSet>> {
+        if let Some(sets) = &*self.given {
+            return Ok(sets.clone());
+        }
         let env = self.env;
         let memo = self.memo;
         let state = self.state;
@@ -898,7 +915,10 @@ impl Pass<'_> {
             index: self.index,
         };
         match self.foe_sets.sets(&request, &mut oracle) {
-            Ok(sets) => Ok(sets),
+            Ok(sets) => {
+                *self.given = Some(sets.clone());
+                Ok(sets)
+            }
             Err(AssumedError::Oracle(why)) if why == PENDING => Err(Stop::Pending),
             Err(AssumedError::Oracle(why)) if why == "probe" => Err(Stop::Probe),
             Err(AssumedError::Oracle(why)) if why == "refused" => {
@@ -1767,6 +1787,7 @@ impl Game<'_> {
         };
         let hash_1 = hash_of(SET_1, self.sets != Sets::Two)?;
         let hash_2 = hash_of(SET_2, self.sets != Sets::One)?;
+        let mut given = None;
         for _ in 0..MAX_ROUNDS {
             let mut pass = Pass {
                 env: self.env,
@@ -1777,6 +1798,7 @@ impl Game<'_> {
                 actives,
                 index,
                 foe_sets: &mut *self.foe_sets,
+                given: &mut given,
                 exporter: &mut *self.exporter,
                 pastes: &mut self.kept.pastes,
                 pending: Vec::new(),
@@ -1862,6 +1884,8 @@ pub struct SeatRows<'p> {
     fed: usize,
     /// The line of the last request read, of any kind.
     previous: Option<usize>,
+    /// A call failed: what was read is no longer known to be whole.
+    failed: bool,
 }
 
 impl<'p> SeatRows<'p> {
@@ -1884,6 +1908,7 @@ impl<'p> SeatRows<'p> {
             seat,
             fed: 0,
             previous: None,
+            failed: false,
         })
     }
 
@@ -1892,8 +1917,25 @@ impl<'p> SeatRows<'p> {
     ///
     /// # Errors
     /// [`RowsError`]: a channel shorter than what was read, a line the public reader refuses, a missing table or answer, a probe that
-    /// cannot answer. The reader is then of no further use, and the caller falls back to the references.
+    /// cannot answer. The request may already count as read, so every later call is an error too: the caller falls back to the
+    /// references for the rest of the game.
     pub fn next_request(
+        &mut self,
+        game: &mut Game<'_>,
+        lines: &[String],
+        team: &[Value],
+    ) -> Result<Option<Built>, RowsError> {
+        if self.failed {
+            return Err(RowsError::Reader(
+                "the seat's reader failed before and reads no further".to_owned(),
+            ));
+        }
+        let built = self.read_on(game, lines, team);
+        self.failed = built.is_err();
+        built
+    }
+
+    fn read_on(
         &mut self,
         game: &mut Game<'_>,
         lines: &[String],
