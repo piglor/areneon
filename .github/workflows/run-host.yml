@@ -70,7 +70,8 @@ jobs:
             max_generations: 1, calibration_generation: 1, calibration_seconds: 600, calibration_permille: 1300, clip_ppm: 1000000,
             kl_ppm: 1000000, forfeit_ppm: 1000000, collapse_generations: [1], disk_used_permille: 990, max_unpushed_generations: 2}' > .tmp/limits.json
           .venv/bin/python -m areneon_ml.loop.watchdog --limits .tmp/limits.json --config .tmp/smoke.json --run-dir .tmp/smoke-run --generations 1 \
-            --engine-data "fixtures/showdown/$format/engine-data.json" --worker-python .venv/bin/python --node node
+            --engine-data "fixtures/showdown/$format/engine-data.json" --worker-python .venv/bin/python --node node ||
+            { cat .tmp/smoke-run.watch/run.log; exit 1; }
           test -f .tmp/smoke-run/generations/g000001/manifest.json
           jq -e '.judged_generation == 1' .tmp/smoke-run.watch/watch.json
           test ! -e .tmp/smoke-run.watch/stop.json

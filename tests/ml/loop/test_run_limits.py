@@ -100,7 +100,7 @@ def start(tmp_path: Path) -> rl.Start:
         config=write(tmp_path / "config.json", CONFIG),
         generations=50,
         argv=["--config", "x", "--engine-data", "y"],
-        environ={"PATH": "/bin", "AWS_SESSION_TOKEN": ""},
+        environ={"PATH": "/bin", "AWS_SESSION_TOKEN": "", "AWS_REGION": "x", "AWS_PROFILE": "y"},
         repo=tmp_path,
         head=HEAD,
         dirty=False,
@@ -131,6 +131,8 @@ def test_a_valid_start_passes_with_and_without_a_native_engine(start: rl.Start) 
         ({"argv": ["AWS_SECRET_ACCESS_KEY=x"]}, "credentials_on_command_line"),
         ({"environ": {"AWS_ACCESS_KEY_ID": "x"}}, "credentials_in_environment"),
         ({"environ": {"GH_TOKEN": "x"}}, "credentials_in_environment"),
+        ({"environ": {"SOME_API_KEY": "x"}}, "credentials_in_environment"),
+        ({"environ": {"DB_PASSWORD": "x"}}, "credentials_in_environment"),
         ({"config": Path("/nowhere")}, "config_unreadable"),
         ({"head": "d" * 40}, "host_other_commit"),
         ({"dirty": True}, "tree_dirty"),
@@ -179,6 +181,9 @@ def test_the_host_must_be_the_installed_one(start: rl.Start) -> None:
     assert codes(start) == ("native_changed",)
     worker.unlink()
     assert codes(start) == ("native_changed",)
+    old = {"ledger_hash": LEDGER, "sha256": {"worker": "x"}}  # by an earlier version
+    write(start.repo / rl.INSTALLED, {"commit": HEAD, "native": old})
+    assert codes(start) == ("host_not_installed",)
     (start.repo / rl.INSTALLED).unlink()
     assert codes(start) == ("host_not_installed",)
 
