@@ -90,7 +90,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   let persistent: string;
   let service: string;
 
-  const start = (runDir: string, ...extra: string[]): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
+  const start = (runDir: string, extra: readonly string[] = [], command = service): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
     const child = spawn(
       python as string,
       [
@@ -98,14 +98,14 @@ describe.skipIf(!available)("the training loop on one inference service for the 
         "--worker-python", python as string, "--backend-ledger", ledgerPath as string, "--native-wave", "--native-workers", String(WORKERS), "--native-threads", "2", ...extra,
       ],
       // A cache of the run's own: its events say which gate each generation took.
-      { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: service, ARENEON_RINV_CACHE: `${runDir}-cache` }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
+      { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: command, ARENEON_RINV_CACHE: `${runDir}-cache` }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
     );
     let stderr = "";
     child.stderr?.on("data", (chunk: Buffer) => (stderr = `${stderr}${chunk.toString()}`.slice(-8000)));
     return { child, ended: new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal, stderr }))) };
   };
   const run = async (runDir: string, ...extra: string[]): Promise<void> => {
-    const { code, stderr } = await start(runDir, ...extra).ended;
+    const { code, stderr } = await start(runDir, extra).ended;
     expect(code, stderr).toBe(0);
   };
   /** Starts a run and waits until its second generation is in play on the service; the processes of the driver then. */
@@ -124,11 +124,13 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(alive(seen)).toEqual([]);
   };
   /** The reload gates of a run, in order: `<generation> <kind>`. */
-  const gates = (runDir: string): string[] =>
+  const gateEvents = (runDir: string): { generation: number; gate: string; passed: boolean; pid: number }[] =>
     [...filesOf(`${runDir}-cache`).values()]
       .flatMap((file) => file.toString("utf8").split("\n"))
       .filter((line) => line.includes('"reload_gate"'))
-      .map((line) => JSON.parse(line) as { generation: number; gate: string; passed: boolean })
+      .map((line) => JSON.parse(line) as { generation: number; gate: string; passed: boolean; pid: number });
+  const gates = (runDir: string): string[] =>
+    gateEvents(runDir)
       .map((event) => `${event.generation} ${event.gate}${event.passed ? "" : " failed"}`);
 
   /** Holds a run to the persistent one, but for the three files that say which service played. */
@@ -201,6 +203,8 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     }
     expect(new Set(served.map((found) => found.battle.id)).size).toBe(GENERATIONS); // the learner moved the weights each time
     expect(gates(persistent)).toEqual(["1 full", "2 probe", "3 probe"]);
+    // One process gave all three: the service outlived the learner's phases between them.
+    expect(new Set(gateEvents(persistent).map((event) => event.pid)).size).toBe(1);
     expect(json(persistent, "native", "host.json")).toEqual({ format: "native-host/1", hosts: [{ from_generation: 1, host: "service" }] });
   });
 
@@ -224,6 +228,22 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     await run(killed);
     sameRun(killed);
     expect(gates(killed).slice(before)).toEqual(["2 full", "3 probe"]);
+  }, 1_800_000);
+
+  it("plays nothing with a program that is not the worker, and leaves no process behind", async () => {
+    const wrong = join(dir, "wrong-worker");
+    const command = JSON.stringify((JSON.parse(service) as string[]).map((item) => (item === worker ? "/bin/true" : item)));
+    const { child, ended } = start(wrong, [], command);
+    const seen = new Map<number, Seen>();
+    while (child.exitCode === null && child.signalCode === null) {
+      for (const found of below(child.pid as number)) seen.set(found.pid, found);
+      await pause(200);
+    }
+    const { code, stderr } = await ended;
+    expect(code, stderr).toBe(4);
+    expect([...seen.values()].some(isService)).toBe(true);
+    await goneSoon([...seen.values()]);
+    expect(existsSync(join(wrong, "generations", gen(1)))).toBe(false);
   }, 1_800_000);
 
   it("fails the generation when the service dies, leaves no process behind, and plays it again on a new start", async () => {
