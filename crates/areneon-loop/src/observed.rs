@@ -48,6 +48,11 @@ fn engine_data_file() -> Result<String, ObservedError> {
     active::engine_data_file().map_err(ObservedError::Data)
 }
 
+/// The cosmetic formes the engine data has no row for (forme id to the id of its base species' row).
+fn cosmetic_forms_file() -> Result<String, ObservedError> {
+    active::fixture_file("cosmetic-forms.json").map_err(ObservedError::Data)
+}
+
 /// The committed volatile-copy table the public-state wrapper adds to the reader's data.
 fn volatile_copy_file() -> Result<String, ObservedError> {
     Ok(format!(
@@ -252,6 +257,26 @@ impl SeatTables {
                 return Err(ObservedError::Data("a species entry is bad".to_owned()));
             };
             species.insert(id.to_owned(), (name.to_owned(), base.to_owned()));
+        }
+        // A cosmetic forme is looked up as a row of its base species: it adds no engine-data row.
+        let forms = read_json(root, &cosmetic_forms_file()?)?;
+        let forms = forms["forms"].as_object().ok_or_else(|| {
+            ObservedError::Data("the cosmetic forms are not an object".to_owned())
+        })?;
+        for (form, row) in forms {
+            let row = row
+                .as_str()
+                .filter(|row| species.contains_key(*row))
+                .ok_or_else(|| {
+                    ObservedError::Data("a cosmetic forme has no base species row".to_owned())
+                })?
+                .to_owned();
+            if species.contains_key(form) {
+                return Err(ObservedError::Data(
+                    "a cosmetic forme is a species of the engine data".to_owned(),
+                ));
+            }
+            species.insert(form.clone(), (form.clone(), row));
         }
         let terrains = engine["terrains"]
             .as_array()
@@ -1171,6 +1196,19 @@ mod tests {
         assert!(tables.status_move("protect") && !tables.damaging("protect"));
         assert!(!tables.damaging("nosuchmove") && !tables.status_move("nosuchmove"));
         assert_eq!(tables.base_species_name("Nosuchmon"), "Nosuchmon");
+    }
+
+    #[test]
+    fn a_cosmetic_forme_is_named_by_its_base_species() {
+        let tables = tables();
+        // the engine prints the base species' name in the ident of such a Pokemon without a nickname
+        assert_eq!(tables.base_species_name("Florges-Blue"), "Florges");
+        assert_eq!(tables.base_species_name("Furfrou-La Reine"), "Furfrou");
+        assert_eq!(
+            tables.base_species_name("Alcremie-Salted-Cream"),
+            "Alcremie"
+        );
+        assert_eq!(tables.base_species_name("Florges"), "Florges");
     }
 
     #[test]
