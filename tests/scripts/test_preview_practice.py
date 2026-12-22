@@ -1,0 +1,349 @@
+"""The helper of the Team Preview practice notebook."""
+
+# ruff: noqa: E501, PT018
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import zipfile
+from collections.abc import Sequence
+from pathlib import Path
+from typing import Any
+
+import pytest
+from areneon_ml.loop.records import policy_id
+
+from scripts import native_profile as base
+from scripts import preview_practice as pp
+
+ROOT = Path(__file__).resolve().parents[2]
+Json = dict[str, Any]
+
+
+@pytest.fixture
+def run_files(tmp_path: Path) -> tuple[Json, Path, Path]:
+    """A run directory and datasets with made-up bytes, and the design that names them."""
+    run, datasets = tmp_path / "run", tmp_path / "datasets"
+    (run / "checkpoints").mkdir(parents=True)
+    pair = {}
+    for role in ("preview", "battle"):
+        data = f"weights of {role}".encode()
+        pair[role] = hashlib.sha256(data).hexdigest()
+        (run / pp.checkpoint_name(pair[role])).write_bytes(data)
+    (run / "checkpoints/other.safetensors").write_bytes(b"not packed")
+    (run / "run-config.json").write_text("{}")
+    for name in ("eval-a", "eval-b"):
+        (datasets / name).mkdir(parents=True)
+        (datasets / name / "manifest.json").write_text('{"data_class": "synthetic"}')
+        (datasets / name / "records.jsonl").write_text(name)
+    halves = [{"half": h, "dataset_id": f"eval-{h}"} for h in ("a", "b")]
+    return {"pair": pair, "halves": halves}, run, datasets
+
+
+def test_the_file_goes_to_the_runtime_whole_and_holds_only_what_is_needed(
+    run_files: tuple[Json, Path, Path], tmp_path: Path
+) -> None:
+    design, run, datasets = run_files
+    hashes = pp.pack(design, run, datasets, tmp_path / "out/pack.zip")
+    assert sorted(hashes) == sorted(
+        [
+            "run-config.json",
+            *(pp.checkpoint_name(design["pair"][r]) for r in ("preview", "battle")),
+            *(f"datasets/eval-{h}/{f}" for h in "ab" for f in ("manifest.json", "records.jsonl")),
+        ]
+    )
+    to = pp.unpack(design, tmp_path / "out/pack.zip", tmp_path / "files")
+    assert (to / "datasets/eval-b/records.jsonl").read_text() == "eval-b"
+    assert (to / pp.checkpoint_name(design["pair"]["battle"])).read_bytes() == b"weights of battle"
+    assert not (to / "checkpoints/other.safetensors").exists()
+    pp.forget(to)
+    pp.forget(tmp_path / "out/pack.zip")
+    pp.forget(tmp_path / "out/pack.zip")  # a second time is no error
+    assert not to.exists() and not (tmp_path / "out/pack.zip").exists()
+
+
+def test_pack_refuses_a_wrong_network_a_private_folder_and_a_dataset_not_marked_synthetic(
+    run_files: tuple[Json, Path, Path], tmp_path: Path
+) -> None:
+    design, run, datasets = run_files
+    out = tmp_path / "pack.zip"
+    with pytest.raises(pp.Refused, match="private folder"):
+        pp.pack(design, tmp_path / "private-data/run", datasets, out)
+    (datasets / "eval-b/manifest.json").write_text('{"data_class": "private"}')
+    with pytest.raises(pp.Refused, match="eval-b is not a synthetic"):
+        pp.pack(design, run, datasets, out)
+    (datasets / "eval-b/manifest.json").write_text('{"data_class": "synthetic"}')
+    (run / pp.checkpoint_name(design["pair"]["battle"])).write_bytes(b"changed")
+    with pytest.raises(pp.Refused, match="battle checkpoint"):
+        pp.pack(design, run, datasets, out)
+    assert not out.exists()
+
+
+def test_a_missing_cut_changed_or_foreign_upload_is_refused_in_plain_words(
+    run_files: tuple[Json, Path, Path], tmp_path: Path
+) -> None:
+    design, run, datasets = run_files
+    out, to = tmp_path / "pack.zip", tmp_path / "files"
+    with pytest.raises(pp.Refused, match="not in the Drive folder"):
+        pp.unpack(design, out, to)
+    pp.pack(design, run, datasets, out)
+    whole = out.read_bytes()
+    out.write_bytes(whole[: len(whole) // 2])
+    with pytest.raises(pp.Refused, match="cut short"):
+        pp.unpack(design, out, to)
+
+    def rewrite(files: dict[str, bytes], listed: dict[str, str]) -> None:
+        with zipfile.ZipFile(out, "w") as archive:
+            archive.writestr(pp.MANIFEST, json.dumps({"files": listed}))
+            for name, data in files.items():
+                archive.writestr(name, data)
+
+    digest = hashlib.sha256(b"x").hexdigest()
+    rewrite({"a": b"x", "b": b"x"}, {"a": digest})
+    with pytest.raises(pp.Refused, match="other files"):
+        pp.unpack(design, out, to)
+    rewrite({"../a": b"x"}, {"../a": digest})
+    with pytest.raises(pp.Refused, match="outside its folder"):
+        pp.unpack(design, out, to)
+    rewrite({"a": b"y"}, {"a": digest})
+    with pytest.raises(pp.Refused, match="does not match its hash"):
+        pp.unpack(design, out, to)
+    rewrite({"a": b"x"}, {"a": digest})
+    with pytest.raises(pp.Refused, match="preview checkpoint is missing"):
+        pp.unpack(design, out, to)
+
+
+def test_the_pack_command_says_what_to_do_next(
+    run_files: tuple[Json, Path, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    design, run, datasets = run_files
+    monkeypatch.setattr(
+        pp,
+        "read_json",
+        lambda p: design if p.name == "preview-practice.json" else json.loads(p.read_text()),
+    )
+    argv = [
+        "pack",
+        "--run-dir",
+        str(run),
+        "--datasets",
+        str(datasets),
+        "--out",
+        str(tmp_path / "p.zip"),
+    ]
+    assert pp.main(argv) == 0
+    said = capsys.readouterr().out
+    assert pp.sha256_file(tmp_path / "p.zip") in said and pp.DRIVE_FOLDER in said
+    assert pp.main([*argv[:2], str(tmp_path / "none"), *argv[3:]]) == 1
+    assert "not packed" in capsys.readouterr().err
+
+
+def test_the_machine_is_checked_and_filled() -> None:
+    machine = {"vcpus": 12, "ram_gib": 52.0, "disk_free_gib": 200.0}
+    assert pp.check_machine(machine, pp.FULL_LIMITS) == []
+    assert pp.process_count(machine) == 12
+    assert pp.process_count({**machine, "ram_gib": 20.0}) == 10
+    assert pp.process_count({**machine, "ram_gib": 2.0}) == 1
+    assert "takes longer" in pp.check_machine({**machine, "vcpus": 8}, pp.FULL_LIMITS)[0]
+    with pytest.raises(pp.Refused, match=r"vCPUs.*memory.*free disk.*Pick an L4"):
+        pp.check_machine({"vcpus": 2, "ram_gib": 12, "disk_free_gib": 3}, pp.FULL_LIMITS)
+    read = pp.read_machine(ROOT)
+    assert read["vcpus"] >= 1 and read["ram_gib"] > 0
+
+
+def test_a_machine_keeps_its_name(tmp_path: Path) -> None:
+    name = pp.machine_name(tmp_path / "name")
+    assert pp.machine_name(tmp_path / "name") == name and len(name) == 12
+
+
+def test_the_older_checkout_is_held_to_the_designs_commits(tmp_path: Path) -> None:
+    design = pp.read_json(ROOT / pp.DESIGN)
+    calls: list[list[str]] = []
+
+    def run(argv: Sequence[str]) -> str:
+        calls.append(list(argv))
+        return f"{design['code_commit']}\n{design['showdown_commit']}\n"
+
+    code = tmp_path / "code"
+    assert pp.fetch_code(design, code, "https://example.test/x", run) == code
+    assert calls[0] == ["git", "init", "-q", str(code)]
+    (code / ".git").mkdir()
+    calls.clear()
+    pp.fetch_code(design, code, "https://example.test/x", run)
+    assert calls[0][3] == "fetch"  # an existing one is reused
+    with pytest.raises(pp.Refused, match="not at the design's commit"):
+        pp.fetch_code({**design, "showdown_commit": "0" * 40}, code, "u", run)
+
+
+def test_the_install_runs_once_and_the_driver_is_the_only_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(base, "install_node", lambda *_a: tmp_path / "node/bin")
+    ran: list[str] = []
+    code = tmp_path / "code"
+
+    def run_step(step: base.Step) -> str:
+        ran.append(step.name)
+        return ""
+
+    for _ in range(2):
+        assert pp.install(code, run_step) == tmp_path / "node/bin"
+    assert (
+        len(ran) == len(pp.install_steps(code, tmp_path)) and ran[-1] == "the pinned Showdown build"
+    )
+    (code / "packages/team-dataset/scripts").mkdir(parents=True)
+    for _ in range(2):
+        pp.place_driver(ROOT, code)
+    placed = {str(p.relative_to(code)) for p in code.rglob("*.ts")}
+    assert placed == {
+        pp.SCRIPT,
+        *(str(p.relative_to(ROOT)) for p in (ROOT / pp.SOURCES).glob("*.ts")),
+    }
+
+
+def test_the_results_folder_changes_with_the_design_and_the_driver(tmp_path: Path) -> None:
+    (tmp_path / pp.DESIGN).parent.mkdir(parents=True)
+    (tmp_path / pp.SOURCES).mkdir(parents=True)
+    names = set()
+    for design, driver in (("a", "a"), ("b", "a"), ("a", "b")):
+        (tmp_path / pp.DESIGN).write_text(design)
+        (tmp_path / pp.SOURCES / "run.ts").write_text(driver)
+        names.add(pp.identity(tmp_path))
+    assert len(names) == 3
+
+
+def test_a_later_session_gets_the_lines_back_and_never_loses_newer_ones(tmp_path: Path) -> None:
+    results, local = pp.Results(tmp_path / "drive"), tmp_path / "here/lines.jsonl"
+    results.keep(local)  # nothing yet
+    results.restore(local)
+    assert not local.exists()
+    local.write_text("one\n")
+    results.keep(local)
+    local.write_text("one\ntwo\n")
+    results.restore(local)
+    assert local.read_text() == "one\ntwo\n"
+    local.unlink()
+    results.restore(local)
+    assert local.read_text() == "one\n"
+
+
+def test_the_hours_of_every_session_count_towards_the_limit_of_units(tmp_path: Path) -> None:
+    results = pp.Results(tmp_path)
+    assert pp.minutes_left(results, 10, 5) == 600
+    results.record_hours("a", 4, 5)
+    results.record_hours("a", 6, 5)  # the same session, later
+    results.record_hours("b", 2, 2.5)
+    assert results.units() == 35 and len(results.sessions()) == 2
+    assert pp.minutes_left(results, 10, 5) == 180
+    assert pp.minutes_left(results, 1, 5) == 60
+    with pytest.raises(pp.Refused, match="View resources"):
+        pp.minutes_left(results, 10, 0)
+    results.record_hours("c", 3, 5)
+    with pytest.raises(pp.Refused, match="Nothing more is played"):
+        pp.minutes_left(results, 10, 5)
+
+
+def _stage(tmp_path: Path, script: str) -> pp.Stage:
+    """A stage whose node is a small Python program."""
+    node_bin = tmp_path / "bin"
+    node_bin.mkdir()
+    node = node_bin / "node"
+    node.write_text(f"#!{sys.executable}\n{script}")
+    node.chmod(0o755)
+    paths = {name: tmp_path / name for name in ("design", "run_dir", "datasets", "out")}
+    return pp.Stage(code=tmp_path, node_bin=node_bin, processes=3, machine="a box", **paths)
+
+
+def test_the_driver_is_started_with_the_stage_and_its_lines_are_kept_as_it_runs(
+    tmp_path: Path,
+) -> None:
+    stage = _stage(
+        tmp_path,
+        "import json, sys, time\nopen('argv', 'w').write(json.dumps(sys.argv[1:]))\ntime.sleep(0.4)\n",
+    )
+    ticks: list[int] = []
+    assert pp.play(stage, 12.345, lambda: ticks.append(1), every=0.1)
+    assert len(ticks) >= 2
+    argv = json.loads((tmp_path / "argv").read_text())
+    options = dict(zip(argv[1::2], argv[2::2], strict=True))
+    assert options["--minutes"] in {"12.35", "12.34"} and options["--processes"] == "3"
+    wrapper = Path(options["--python"]).read_text()
+    assert "OMP_NUM_THREADS=1" in wrapper and str(tmp_path / ".venv/bin/python") in wrapper
+
+
+def test_a_stop_is_not_an_end_and_an_error_is_said(tmp_path: Path) -> None:
+    ticks: list[int] = []
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    assert not pp.play(_stage(tmp_path / "a", "raise SystemExit(75)"), 1, lambda: ticks.append(1))
+    with pytest.raises(pp.Refused, match=r"error \(1\).*are kept"):
+        pp.play(_stage(tmp_path / "b", "raise SystemExit(1)"), 1, lambda: ticks.append(1))
+    assert len(ticks) == 2
+
+
+def test_an_interrupted_cell_ends_the_driver_and_keeps_its_lines(tmp_path: Path) -> None:
+    stage = _stage(
+        tmp_path, "import os, time\nopen('pid', 'w').write(str(os.getpid()))\ntime.sleep(60)\n"
+    )
+    ticks: list[int] = []
+
+    def tick() -> None:
+        ticks.append(1)
+        if len(ticks) == 1:
+            raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        pp.play(stage, 1, tick, every=1)
+    assert len(ticks) == 2
+    with pytest.raises(ProcessLookupError):
+        os.kill(int((tmp_path / "pid").read_text()), 0)
+
+
+def test_the_smoke_makes_its_own_network_and_teams(tmp_path: Path) -> None:
+    design = pp.read_json(ROOT / pp.DESIGN)
+    fmt = design["format_id"]
+    code = tmp_path / "code"
+    (code / "config/training").mkdir(parents=True)
+    (code / "config/training/public-gpu16.json").write_text(
+        json.dumps({"model": {"encoder": {}}, "generation": {}})
+    )
+    teams = code / "fixtures/teams" / fmt / "datasets/fixtures-v1"
+    teams.mkdir(parents=True)
+    records = [
+        {"canonical_team_hash": f"t{k}", "paste": "Ability: Illusion" if k == 1 else ""}
+        for k in range(6)
+    ]
+    (teams / "teams-validation.jsonl").write_text("\n".join(map(json.dumps, records)))
+
+    def run(argv: Sequence[str]) -> str:
+        if "--role" in argv:
+            role = argv[argv.index("--role") + 1]
+            return json.dumps({"checkpoint_id": f"id-{role}", "encoder_version": "enc"})
+        return "datasethash\n"
+
+    stage = pp.smoke_stage(ROOT, code, tmp_path / "node", tmp_path / "smoke", run)
+    made = pp.read_json(stage.design)
+    assert [(m["own"], m["foe"], m["seat"]) for m in made["matchups"]] == [
+        ("t0", "t2", "p1"),
+        ("t3", "t4", "p2"),
+    ]
+    assert made["pair"]["preview"] == "id-preview" and made["key"] != design["key"]
+    assert made["halves"][1]["dataset_hash"] == "datasethash"
+    config = pp.read_json(stage.run_dir / "run-config.json")
+    assert (
+        config["model"]["encoder"]["options"]["candidate_features"]["feature_set_hash"]
+        == design["feature_set_hash"]
+    )
+
+
+def test_the_policy_id_is_computed_as_the_project_does() -> None:
+    design = pp.read_json(ROOT / pp.DESIGN)
+    pair, features = design["pair"], design["feature_set_hash"]
+    mine = pp.smoke_policy_id(pair["preview"], pair["battle"], features)
+    assert mine == pair["sample_policy_id"]
+    assert mine == policy_id(pair["preview"], pair["battle"], features=features)
