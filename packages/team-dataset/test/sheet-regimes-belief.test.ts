@@ -331,12 +331,12 @@ describe("a tiny mixed-regime generation with the belief as the closed source", 
     expect(report.requests.all.n).toBe(report.requests.open.n + report.requests.closed.n);
     for (const p of [report.requests.open, report.requests.closed, report.requests.all]) expect(p.median_ms).toBeLessThanOrEqual(p.p99_ms);
     expect(report.load.without_ms).toBeGreaterThan(0);
-    expect(report.load.with_ms).toBeGreaterThan(0);
+    // the loader reads the saved blocks: building them again takes longer by far
+    expect(report.load.saved.ms).toBeGreaterThan(0);
+    expect(report.load.rebuilt.ms).toBeGreaterThan(report.load.saved.ms);
     expect(report.load.examples).toBeGreaterThan(0);
     expect(report.caps).toEqual(SHEET_COST_CAPS);
-    expect(report.verdict.p99_within_cap).toBe(report.requests.all.p99_ms <= 200);
-    expect(report.verdict.load_within_cap).toBe(report.load.extra_pct <= 25);
-    expect(report.verdict.within_caps).toBe(report.verdict.p99_within_cap && report.verdict.load_within_cap);
+    expect(report.within_caps).toEqual({ p99: report.requests.all.p99_ms <= 200, load_saved: report.load.saved.extra_pct <= 25, load_rebuilt: report.load.rebuilt.extra_pct <= 25 });
     expect(report.belief_features_hash).toBe(features_hash);
   }, 1_200_000);
 

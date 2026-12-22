@@ -9,21 +9,25 @@
 //    closed-only run the closed one).
 //  - The per-request figures time `sheetForChannel` over every decision of the generation's own Episodes (one builder per Episode, as
 //    the loader has, one belief port for the whole pass, so the port's memo works as it does in a generation); the load figures time
-//    `loadTrainingSet` over the same Episodes without and with the sheet (a fresh belief port every repeat, so no repeat profits from
-//    a warm memo), `R` repeats each (median), alternating. The Episodes are the first M of the generation's sorted files, spread evenly.
+//    `loadTrainingSet` over the same Episodes in three ways: without the sheet, with the blocks the games saved while they were played
+//    (what a run does) and with every block rebuilt (what a run does for a game whose saved blocks are missing; a fresh belief port every
+//    repeat, so no repeat profits from a warm memo), `R` repeats each (median), the order changing with the repeat. The Episodes are the first M of the generation's
+//    sorted files, spread evenly.
 //  - One thread. The figures are a measurement of one machine at one moment, printed with its model, cores and load: run it on an
 //    idle machine. It prints one JSON line with the verdict against the caps.
-import { readdirSync, readFileSync } from "node:fs";
-import { cpus, loadavg } from "node:os";
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { cpus, loadavg, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { type Engine, type Episode, decisionObservations, interimPoolSource, loadEngine, readTrainingRunConfig, resolveFormat, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type Episode, decisionObservations, episodeHash, interimPoolSource, loadEngine, readTrainingRunConfig, resolveFormat, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { createSheetBuilder, sheetForChannel, type SheetSetup } from "../../showdown-bridge/src/belief-features.ts";
 import { GOLDEN_FORMAT, goldenTeamVocabulary } from "../../showdown-bridge/src/golden.ts";
 import type { TrainingPool } from "../../showdown-bridge/src/league-generation.ts";
 import { loadMechanicsConfig } from "../../showdown-bridge/src/mechanics-config.ts";
 import { checkScenario } from "../../showdown-bridge/src/mechanics-scenario.ts";
+import { nodeSha256 } from "../../showdown-bridge/src/player-channel.ts";
+import { readSheetBlocks, writePlaySheets } from "../../showdown-bridge/src/sheet-recompute.ts";
 import type { SheetRegime } from "../../showdown-bridge/src/sheet-regimes.ts";
 import { sheetRegimeOf } from "../../showdown-bridge/src/team-sheet-binding.ts";
 import { loadTrainingSet } from "../../showdown-bridge/src/training-loader.ts";
@@ -62,15 +66,21 @@ export interface SheetCostInput {
   readonly repeats?: number;
 }
 
+export interface LoadCost {
+  readonly ms: number;
+  readonly extra_pct: number;
+}
+
 export interface SheetCostReport {
   readonly machine: { readonly model: string | undefined; readonly logical_cpus: number; readonly loadavg_at_start: number[] };
   readonly pin: string;
   readonly belief_features_hash: string;
   readonly episodes: number;
   readonly requests: { readonly open: Percentiles; readonly closed: Percentiles; readonly all: Percentiles };
-  readonly load: { readonly repeats: number; readonly examples: number; readonly without_ms: number; readonly with_ms: number; readonly extra_pct: number };
+  /** `saved`: with the blocks saved at play time, as a run loads; `rebuilt`: with every block built again. */
+  readonly load: { readonly repeats: number; readonly examples: number; readonly without_ms: number; readonly saved: LoadCost; readonly rebuilt: LoadCost };
   readonly caps: typeof SHEET_COST_CAPS;
-  readonly verdict: { readonly p99_within_cap: boolean; readonly load_within_cap: boolean; readonly within_caps: boolean };
+  readonly within_caps: { readonly p99: boolean; readonly load_saved: boolean; readonly load_rebuilt: boolean };
 }
 
 const now = (): number => Number(process.hrtime.bigint()) / 1e6;
@@ -85,49 +95,62 @@ export async function measureSheetCost(input: SheetCostInput): Promise<SheetCost
   const loadInput = { episodes: own, evaluation_manifests: [], known_synthetic, behaviour_policy_id: policy_id, ...(formats === undefined ? {} : { formats }) };
   const start = { model: cpus()[0]?.model, logical_cpus: cpus().length, loadavg_at_start: loadavg().map((x) => Math.round(x * 100) / 100) };
 
-  // The cost of one request: the block of every decision, by the regime of the Episode's format.
   const setup = input.makeSetup();
-  const timed: Record<SheetRegime, number[]> = { open: [], closed: [] };
-  for (const episode of own) {
-    const { showdown_commit, format_id } = episode.provenance.manifest;
-    const regime: SheetRegime = formats === undefined ? "closed" : sheetRegimeOf(showdown_commit, format_id);
-    const builder = createSheetBuilder(setup, regime);
-    for (const observation of await decisionObservations(episode)) {
-      const t0 = now();
-      sheetForChannel(builder, { player: observation.player, lines: observation.log, team: episode.team.team });
-      timed[regime].push(now() - t0);
+  const source = setup.port.features_hash;
+  const saved = mkdtempSync(join(tmpdir(), "sheet-cost-"));
+  try {
+    // The cost of one request: the block of every decision, by the regime of the Episode's format. The blocks are saved as a game process saves them.
+    const timed: Record<SheetRegime, number[]> = { open: [], closed: [] };
+    for (const episode of own) {
+      const { showdown_commit, format_id } = episode.provenance.manifest;
+      const regime: SheetRegime = formats === undefined ? "closed" : sheetRegimeOf(showdown_commit, format_id);
+      const builder = createSheetBuilder(setup, regime);
+      const played = new Map<number, ReturnType<typeof sheetForChannel>>();
+      for (const observation of await decisionObservations(episode)) {
+        const t0 = now();
+        const block = sheetForChannel(builder, { player: observation.player, lines: observation.log, team: episode.team.team });
+        timed[regime].push(now() - t0);
+        played.set(observation.identity.request_seq, block);
+      }
+      if (!(await writePlaySheets(source, episode, await episodeHash(episode, nodeSha256), played, saved))) throw new Error("an Episode's blocks could not be saved: they do not cover its decisions");
     }
-  }
 
-  // The load phase: the same Episodes without the sheet and with it (a fresh port each time).
-  const without: number[] = [];
-  const withSheet: number[] = [];
-  let examples = 0;
-  for (let repeat = 0; repeat < repeats; repeat++) {
-    let t0 = now();
+    // The load phase, the same Episodes three ways, in turn.
+    const arms = { without: [] as number[], saved: [] as number[], rebuilt: [] as number[] };
+    let examples = 0;
+    const names = ["without", "saved", "rebuilt"] as const;
+    // Untimed first: the process's first load is slower than the later ones. Then the order moves on by one in every repeat.
     await loadTrainingSet(loadInput);
-    without.push(now() - t0);
-    const fresh = input.makeSetup();
-    t0 = now();
-    examples = (await loadTrainingSet({ ...loadInput, sheet: fresh })).set.examples;
-    withSheet.push(now() - t0);
+    for (let repeat = 0; repeat < repeats; repeat++) {
+      const sheets = { without: undefined, saved: { ...input.makeSetup(), precomputed: readSheetBlocks(source, saved) }, rebuilt: input.makeSetup() };
+      for (const arm of names.map((_, i) => names[(i + repeat) % names.length] as (typeof names)[number])) {
+        const sheet = sheets[arm];
+        const t0 = now();
+        examples = (await loadTrainingSet({ ...loadInput, ...(sheet === undefined ? {} : { sheet }) })).set.examples;
+        arms[arm].push(now() - t0);
+      }
+    }
+    const without_ms = median(arms.without);
+    const cost = (list: readonly number[]): LoadCost => ({ ms: median(list), extra_pct: Math.round(10_000 * (median(list) / without_ms - 1)) / 100 });
+    const load = { repeats, examples, without_ms, saved: cost(arms.saved), rebuilt: cost(arms.rebuilt) };
+    const all = percentiles([...timed.open, ...timed.closed]);
+    return {
+      machine: start,
+      pin: engine.commit,
+      belief_features_hash: source,
+      episodes: own.length,
+      requests: { open: percentiles(timed.open), closed: percentiles(timed.closed), all },
+      load,
+      caps: SHEET_COST_CAPS,
+      within_caps: {
+        p99: all.p99_ms <= SHEET_COST_CAPS.p99_ms,
+        load_saved: load.saved.extra_pct <= SHEET_COST_CAPS.extra_load_pct,
+        load_rebuilt: load.rebuilt.extra_pct <= SHEET_COST_CAPS.extra_load_pct,
+      },
+    };
+  } finally {
+    rmSync(saved, { recursive: true, force: true });
   }
-  const without_ms = median(without);
-  const with_ms = median(withSheet);
-  const extra_pct = Math.round(10_000 * (with_ms / without_ms - 1)) / 100;
-  const all = percentiles([...timed.open, ...timed.closed]);
-  const p99_within_cap = all.p99_ms <= SHEET_COST_CAPS.p99_ms;
-  const load_within_cap = extra_pct <= SHEET_COST_CAPS.extra_load_pct;
-  return {
-    machine: start,
-    pin: engine.commit,
-    belief_features_hash: setup.port.features_hash,
-    episodes: own.length,
-    requests: { open: percentiles(timed.open), closed: percentiles(timed.closed), all },
-    load: { repeats, examples, without_ms, with_ms, extra_pct },
-    caps: SHEET_COST_CAPS,
-    verdict: { p99_within_cap, load_within_cap, within_caps: p99_within_cap && load_within_cap },
-  };
 }
 
 /** The command: reads a stored generation, measures it and prints one JSON line. */
