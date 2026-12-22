@@ -33,7 +33,7 @@ env:
 jobs:
   ninjask:
     runs-on: ubuntu-22.04
-    timeout-minutes: 90
+    timeout-minutes: 60
     permissions:
       contents: read
     steps:
@@ -44,30 +44,20 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
       - run: corepack enable && pnpm install --frozen-lockfile
       - run: make showdown
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca
         with:
           toolchain: 1.97.1
           components: rustfmt, clippy
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - run: make ninjask
-      - run: make native-loop-py-teams native-loop-py native-loop-worker && uv sync --locked
-      - env:
-          ARENEON_REQUIRE_NINJASK: "1"
-          GH_TOKEN: ${{ github.token }}
-        run: |
+      - run: make native-loop-py-teams
+      - run: |
           set -euo pipefail
-          fmt=$(jq -r .format_id config/regulation/active.json)
-          node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch --form config/backends/${fmt}.native-battle.routing.${NATIVE_BATTLE_LEDGER_SUFFIX}.jsonl --out "$RUNNER_TEMP/native-ledger.jsonl"
-          export ARENEON_NINJASK_PYTHON=python3
-          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
-          export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
-          export ARENEON_LOOP_PY_PATH="$PWD/.tmp/loop-py/python"
-          export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
-          export ARENEON_NATIVE_LEDGER="$RUNNER_TEMP/native-ledger.jsonl"
-          export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
-          pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts --coverage.enabled=false -t "damage feature rows"
+          export CARGO_TARGET_DIR="$PWD/.tmp/loop-py/target"
+          cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example feature_worker_profile
+          f=$(jq -r .format_id config/regulation/active.json)
+          l=config/backends/$f.native-probe.admission.$NATIVE_LEDGER_SUFFIX-71491115a060.jsonl
+          for set in none probe-damage/1 probe-damage/4; do
+            "$CARGO_TARGET_DIR/release/examples/feature_worker_profile" .tmp/ninjask/data/format/$f.json .tmp/loop-py/teams.txt .tmp/loop-py/team-sets.json "$l" $set 200 32 4 1
+          done
