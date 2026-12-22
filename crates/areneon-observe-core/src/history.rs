@@ -3066,7 +3066,8 @@ mod tests {
             ];
             lines.extend_from_slice(action);
             let facts: serde_json::Value = serde_json::from_str(&run(&lines).unwrap()).unwrap();
-            serde_json::to_string(&facts["opponent"]["active"][letter]["attackers_this_turn"]).unwrap()
+            serde_json::to_string(&facts["opponent"]["active"][letter]["attackers_this_turn"])
+                .unwrap()
         };
         let sub_a = "|-activate|p2a: B|move: Substitute|[damage]";
         let sub_b = "|-activate|p2b: D|move: Substitute|[damage]";
