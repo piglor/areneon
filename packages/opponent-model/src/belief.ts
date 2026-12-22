@@ -18,7 +18,7 @@ import { type SpeedCheck, type SpeedCounts, type SpeedEvent, type SpeedRules, ap
 import { type SlotEvidence, slotEvidence, trapEvidence } from "./evidence.ts";
 import { type Dist, type Floor, OTHER_SPREAD, abilityDist, itemDist, only, parseSpreadKey, spreadDist, uniformDist, weightOf } from "./fields.ts";
 import { moveModel } from "./moves.ts";
-import { Recent } from "./recent.ts";
+import { type MemoCounts, Recent } from "./recent.ts";
 import { type MakeRatio, type SlotJoint, type SlotPlan, cellsOf, fieldMarginal, slotPlan, solveJoint, unreduced } from "./slot-plan.ts";
 import { type TrapSlot, trapExclusions } from "./trapping.ts";
 import { type Ratio, ONE, ZERO, add, div, greater, isZero, lcm, mul, oncePer, ratio } from "./ratio.ts";
@@ -551,6 +551,8 @@ export interface BeliefSolver {
    * compares with zero and one, and sorts what it rounded); never for one that prints or hashes a fraction.
    */
   values(request: BeliefRequest): OpponentBelief;
+  /** How often a Pokemon's work was asked for and made (a diagnostic). */
+  memo(): MemoCounts;
 }
 
 /** A solver over records that do not change while it lives, keeping at most `limit` slots' works. */
@@ -571,7 +573,7 @@ export function createBeliefSolver({ prior, vocabulary, config }: Pick<BeliefInp
     moves: () => (moves ??= new Set(vocabulary.roster.flatMap((r) => r.moves))),
     kept: new Recent(limit),
   };
-  return { belief: (request) => believe(ctx, request, ratio), values: (request) => believe(ctx, request, unreduced) };
+  return { belief: (request) => believe(ctx, request, ratio), values: (request) => believe(ctx, request, unreduced), memo: () => ctx.kept.counts() };
 }
 
 /** The belief at one request (`BeliefSolver.belief`). */

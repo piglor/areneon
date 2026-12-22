@@ -183,7 +183,7 @@ fn move_field(marginals: &[(&str, &Ratio)], k: usize, revealed: &[String]) -> Va
         .collect();
     let revealed = revealed.iter().map(String::as_str);
     let mut seen: Vec<&str> = revealed.filter(|m| placed.contains(m)).collect();
-    seen.sort();
+    seen.sort_unstable();
     seen.dedup();
     let known = seen.len().min(4);
     json!({

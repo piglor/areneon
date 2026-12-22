@@ -12,7 +12,7 @@ describe("the most recently used results", () => {
     const ask = (key: string): string => recent.of(key, () => (made.push(key), key.toUpperCase()));
     expect(["a", "b", "a", "c", "a", "b"].map(ask)).toEqual(["A", "B", "A", "C", "A", "B"]);
     expect(made).toEqual(["a", "b", "c", "b"]);
-    expect(recent.size).toBe(2);
+    expect(recent.counts()).toEqual({ asked: 6, made: 4, held: 2 });
   });
 });
 
@@ -77,6 +77,9 @@ describe("one solver over requests that differ in one thing", () => {
       const solver = createBeliefSolver(records, limit);
       const ask = (name: string): string => outcome(() => solver.belief(requests[name] as BeliefRequest));
       for (const [second] of list) for (const name of [first, second]) expect(ask(name), `${first}, ${second}`).toBe(alone.get(name));
+      const { asked, made, held } = solver.memo();
+      expect(held).toBeLessThanOrEqual(limit);
+      expect(made).toBeLessThanOrEqual(asked);
     }
   });
 });
