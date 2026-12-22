@@ -215,6 +215,14 @@ fn leak_history(h: &HistoryData<'_>) -> &'static HistoryData<'static> {
                 .collect::<Vec<(&'static str, i64)>>()
                 .into_boxed_slice(),
         ),
+        protocol_starts: leak_list(h.protocol_starts),
+        volatile_overwrites: Box::leak(
+            h.volatile_overwrites
+                .iter()
+                .map(|(m, ids)| (leak_str(m), leak_list(ids)))
+                .collect::<Vec<(&'static str, &'static [&'static str])>>()
+                .into_boxed_slice(),
+        ),
     }))
 }
 

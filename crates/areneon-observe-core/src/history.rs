@@ -56,6 +56,8 @@ pub const SLOT_CONDITIONS: usize = 4;
 pub const TAGS: usize = 8;
 /// Side-condition stall guards in one turn.
 pub const GUARDS: usize = 8;
+/// How many volatile starts one run of lines between action boundaries keeps (a move that removes volatiles copies at most four).
+const FRESH: usize = 32;
 
 pub(crate) type Name = FixedStr<NAME_BYTES>;
 pub(crate) type Id = FixedStr<ID_BYTES>;
@@ -104,6 +106,10 @@ pub struct HistoryData<'a> {
     pub multiaccuracy_moves: &'a [(&'a str, i64)],
     /// The field conditions the engine announces only as `-fieldactivate`, with their duration in turns: the reducer's field reads them.
     pub field_activations: &'a [(&'a str, i64)],
+    /// The ids a `-start` line prints that are no volatile of the engine (the type messages, an ability's count): never kept in `volatile_started`.
+    pub protocol_starts: &'a [&'a str],
+    /// The moves that take some volatiles off their user and copy the target's (Psych Up): the removal prints no line.
+    pub volatile_overwrites: &'a [(&'a str, &'a [&'a str])],
 }
 
 /// The reference's refusal codes.
@@ -282,6 +288,13 @@ fn strip_derived(id: &str) -> &str {
         }
     }
     id
+}
+
+/// `Number(args[2]) === 0`: a boost line whose change is 0 (a stat at its limit).
+fn zero_amount(line: &Parsed<'_>) -> bool {
+    line.arg(2)
+        .map_or(f64::NAN, |a| js_number(a).unwrap_or(f64::NAN))
+        == 0.0
 }
 
 pub(crate) fn effect_id(text: &str) -> Res<Id> {
@@ -587,6 +600,10 @@ struct Action {
     nested: bool,
     self_target: bool,
     slot: Option<SlotMake>,
+    /// A Substitute took a hit of this action.
+    absorbed: bool,
+    /// The roster entry (side, name) a thrown berry has been eaten by, with its `ate` before: a Substitute's absorbing or a miss in the action takes it back.
+    eat: Option<(usize, Name, bool)>,
     /// The move's id, and the positions (side, letter) this action hit, at most four distinct ones.
     mv: Id,
     targets: [(usize, usize); 4],
@@ -621,6 +638,9 @@ pub struct HistoryReader<'a> {
     sides: [SideState; 2],
     request_moves: [Option<FixedVec<Id, MOVES>>; LETTERS],
     guards: FixedVec<Guard, GUARDS>,
+    /// The volatiles a `-start` gave since the last action boundary, as (occupant uid, key): a move that removes volatiles keeps the ones it has just copied.
+    /// At most `FRESH` are kept (a longer run of `-start` lines is not a run a copying move is in).
+    fresh: FixedVec<(u32, Id), FRESH>,
     last_letter: FixedVec<LastLetter, { 2 * ROSTER }>,
     turn: i64,
     fed: usize,
@@ -669,6 +689,7 @@ impl<'a> HistoryReader<'a> {
             sides: [SideState::new(), SideState::new()],
             request_moves: [None; LETTERS],
             guards: FixedVec::new(),
+            fresh: FixedVec::new(),
             last_letter: FixedVec::new(),
             turn: 0,
             fed: 0,
@@ -861,8 +882,15 @@ impl<'a> HistoryReader<'a> {
     fn line(&mut self, line: &Parsed<'_>) -> Res {
         let just_cant = self.last_cant.take();
         self.resolve_stall(line)?;
-        if ACTION_END.contains(&line.kind) && self.action.is_some() && !self.nested_move(line)? {
-            self.end_action()?;
+        // A blocking ability's `cant` (it has an `[of]`) is part of the move it stops: that action is still open when it comes.
+        if ACTION_END.contains(&line.kind)
+            && !(line.kind == "cant" && line.tag("of").is_some())
+            && !self.nested_move(line)?
+        {
+            if self.action.is_some() {
+                self.end_action()?;
+            }
+            self.fresh.clear();
         }
         match line.kind {
             "request" => {} // a request line fed as text: no moves (the caller parses the JSON)
@@ -885,17 +913,19 @@ impl<'a> HistoryReader<'a> {
             "replace" => self.replace(line.arg(0))?,
             "faint" => self.faint(line.arg(0))?,
             "move" => self.move_line(line, just_cant)?,
-            "cant" => self.cant(line.arg(0), line.arg(1)),
+            "cant" => self.cant(line),
             "-fail" | "-notarget" => self.fail(line.arg(0)),
             "-miss" | "-immune" => {
                 if let Some(action) = self.action.as_mut() {
                     action.misses += 1;
                 }
+                self.uneat();
             }
             "-hitcount" => self.hit_count(line)?,
             "-damage" => self.damage(line),
-            "-boost" => self.stat(line.arg(0), true),
-            "-unboost" => self.stat(line.arg(0), false),
+            "-boost" => self.stat(line, true),
+            "-unboost" => self.stat(line, false),
+            "-copyboost" => self.copy_boost(line)?,
             "-enditem" => self.end_item(line)?,
             "-item" => self.item(line)?,
             "-transform" => self.transform(line.arg(0), line.arg(1))?,
@@ -919,11 +949,7 @@ impl<'a> HistoryReader<'a> {
     }
 
     fn effect(&mut self, line: &Parsed<'_>) {
-        let zero = (line.kind == "-boost" || line.kind == "-unboost")
-            && line
-                .arg(2)
-                .map_or(f64::NAN, |a| js_number(a).unwrap_or(f64::NAN))
-                == 0.0;
+        let zero = (line.kind == "-boost" || line.kind == "-unboost") && zero_amount(line);
         let own_line = self.self_line(line.arg(0));
         if let Some(action) = self.action.as_mut() {
             if !zero && action.self_target && own_line {
@@ -1400,6 +1426,8 @@ impl<'a> HistoryReader<'a> {
             nested: false,
             self_target: target.is_some_and(|t| t.side == side && t.letter == Some(letter)),
             slot,
+            absorbed: false,
+            eat: None,
             mv,
             targets: [(0, 0); 4],
             target_count: 0,
@@ -1440,7 +1468,22 @@ impl<'a> HistoryReader<'a> {
         Ok(())
     }
 
-    fn cant(&mut self, text: Option<&str>, reason: Option<&str>) {
+    fn cant(&mut self, line: &Parsed<'_>) {
+        // A blocking ability (Damp, Armor Tail, Dazzling, Queenly Majesty) prints the holder first and the Pokemon whose move it stopped as `[of]`: the move
+        // that was blocked is that Pokemon's, still open as its action, which failed. Any other `cant` names the Pokemon that could not act.
+        if let Some(of) = line.tag("of") {
+            if let Some((side, letter)) = self.at(Some(of)) {
+                let uid = self.occupant(side, letter).map(|o| o.uid);
+                if uid.is_some() && self.action.is_some_and(|a| Some(a.occupant) == uid) {
+                    if let Some(o) = self.occupant_mut(side, letter) {
+                        o.result = Outcome::Failed;
+                    }
+                    self.action = None;
+                }
+            }
+            return;
+        }
+        let (text, reason) = (line.arg(0), line.arg(1));
         let Some((side, letter)) = self.at(text) else {
             return;
         };
@@ -1620,8 +1663,12 @@ impl<'a> HistoryReader<'a> {
         }
     }
 
-    fn stat(&mut self, text: Option<&str>, raise: bool) {
-        let Some((side, letter)) = self.at(text) else {
+    fn stat(&mut self, line: &Parsed<'_>, raise: bool) {
+        // A stat at its limit prints a change of 0: the engine sets the flags only for a change.
+        if zero_amount(line) {
+            return;
+        }
+        let Some((side, letter)) = self.at(line.arg(0)) else {
             return;
         };
         if let Some(o) = self.occupant_mut(side, letter) {
@@ -1670,9 +1717,16 @@ impl<'a> HistoryReader<'a> {
                 if let (Some(_), false, Some((tside, tletter))) = (from, gem, target) {
                     if listed(self.data.eaten_berries, item.as_str()) {
                         let name = self.occupant(tside, tletter).map(|o| o.name);
-                        if let Some(name) = name {
+                        // It is eaten when the throw lands (the target's `onHit`): a Substitute's absorbing or a miss, before or after this
+                        // line, takes it back.
+                        let open = self.action.is_some_and(|a| !a.absorbed && a.misses == 0);
+                        if let (Some(name), true) = (name, open) {
                             if let Some(entry) = self.roster_mut(tside, name.as_str()) {
+                                let was = entry.ate;
                                 entry.ate = true;
+                                if let Some(a) = self.action.as_mut() {
+                                    a.eat = Some((tside, name, was));
+                                }
                             }
                         }
                     }
@@ -1767,6 +1821,8 @@ impl<'a> HistoryReader<'a> {
             nested: false,
             self_target: false,
             slot: None,
+            absorbed: false,
+            eat: None,
             mv: Id::default(),
             targets: [(0, 0); 4],
             target_count: 0,
@@ -1776,6 +1832,11 @@ impl<'a> HistoryReader<'a> {
 
     fn activate(&mut self, line: &Parsed<'_>) -> Res {
         if line.tag("damage").is_some() {
+            // A Substitute took the hit: nothing the move's `onHit` does reaches the target (a thrown berry is not eaten).
+            if let Some(a) = self.action.as_mut() {
+                a.absorbed = true;
+            }
+            self.uneat();
             self.substitute_hit(line);
         }
         let Some(second) = line.arg(1).filter(|a| a.starts_with("move: ")) else {
@@ -1794,23 +1855,83 @@ impl<'a> HistoryReader<'a> {
         Ok(())
     }
 
+    /// A thrown berry the action's target did not eat after all.
+    fn uneat(&mut self) {
+        let Some((side, name, was)) = self.action.and_then(|a| a.eat) else {
+            return;
+        };
+        if let Some(a) = self.action.as_mut() {
+            a.eat = None;
+        }
+        if let Some(entry) = self.roster_mut(side, name.as_str()) {
+            entry.ate = was;
+        }
+    }
+
     fn volatile_start(&mut self, text: Option<&str>, name: Option<&str>) -> Res {
         let found = self.at(text);
         let id = effect_id(name.unwrap_or(""))?;
         if id.is_empty() {
             return Err(malformed());
         }
+        // One engine volatile prints under several derived names (`stockpile1`, `stockpile2`, `perish3`..`perish0`): it is one entry, kept under the name
+        // without the number. What the engine does not call a volatile is kept out: the type messages and an ability's count (`protocol_starts`), and the
+        // condition a move puts on the target's slot (Future Sight), which ends with its own line for the target, never for the user.
+        let key = to_id(strip_derived(id.as_str()))?;
+        let slot_move = self
+            .data
+            .slot_conditions
+            .iter()
+            .any(|c| listed(c.moves, id.as_str()));
+        if listed(self.data.protocol_starts, key.as_str()) || slot_move {
+            return Ok(());
+        }
         let started = Volatile {
-            id,
+            id: key,
             started_turn: self.turn,
             after_residual: self.residual_ran(),
         };
         if let Some((side, letter)) = found {
             if let Some(o) = self.occupant_mut(side, letter) {
-                if !o.volatiles.as_slice().iter().any(|v| v.id == id) {
+                let uid = o.uid;
+                let held = o.volatiles.as_slice().iter().any(|v| v.id == key);
+                if !held {
                     o.volatiles.push(Field::Volatiles, started)?;
                 }
+                let _ = self.fresh.push(Field::Volatiles, (uid, key));
             }
+        }
+        Ok(())
+    }
+
+    /// `-copyboost|USER|TARGET|[from] move: NAME` of a move that removes some of its user's volatiles and copies the target's: the ones it did not just
+    /// copy are gone, with no line.
+    fn copy_boost(&mut self, line: &Parsed<'_>) -> Res {
+        let Some(from) = line.tag("from") else {
+            return Ok(());
+        };
+        let name = effect_id(from)?;
+        let data = self.data;
+        let Some(&(_, removed)) = data
+            .volatile_overwrites
+            .iter()
+            .find(|(m, _)| *m == name.as_str())
+        else {
+            return Ok(());
+        };
+        let Some((side, letter)) = self.at(line.arg(0)) else {
+            return Ok(());
+        };
+        let fresh = self.fresh;
+        if let Some(o) = self.occupant_mut(side, letter) {
+            let uid = o.uid;
+            o.volatiles.remove_where(|v| {
+                listed(removed, v.id.as_str())
+                    && !fresh
+                        .as_slice()
+                        .iter()
+                        .any(|(u, k)| *u == uid && *k == v.id)
+            });
         }
         Ok(())
     }
@@ -2360,13 +2481,18 @@ mod tests {
             smart_target_moves: &["dragondarts"],
             multiaccuracy_moves: &[("populationbomb", 10)],
             field_activations: &[("fairylock", 2)],
+            protocol_starts: &["fallen", "typeadd", "typechange"],
+            volatile_overwrites: &[("psychup", &["dragoncheer", "focusenergy"])],
         }
     }
 
     /// The facts after `lines` for p1 (as a JSON text), or the refusal.
     fn run(lines: &[&str]) -> Result<std::string::String, Refusal> {
-        let data = data();
-        let mut reader = HistoryReader::new(0, &data).unwrap();
+        run_with(&data(), lines)
+    }
+
+    fn run_with(data: &HistoryData<'_>, lines: &[&str]) -> Result<std::string::String, Refusal> {
+        let mut reader = HistoryReader::new(0, data).unwrap();
         for line in lines {
             reader.feed(line);
         }
@@ -2686,6 +2812,192 @@ mod tests {
         );
         assert_eq!(held(&["|-end|p1a: A|Protosynthesis"]).len(), 3);
         assert_eq!(held(&["|-end|p1b: C|Stockpile"]).len(), 4);
+    }
+
+    fn facts_json(lines: &[&str]) -> serde_json::Value {
+        serde_json::from_str(&run(lines).unwrap()).unwrap()
+    }
+
+    fn volatile_keys(
+        facts: &serde_json::Value,
+        letter: &str,
+    ) -> std::vec::Vec<std::string::String> {
+        let mut keys: std::vec::Vec<std::string::String> =
+            facts["own"]["active"][letter]["volatile_started"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect();
+        keys.sort();
+        keys
+    }
+
+    const HEAD: [&str; 5] = [
+        "|switch|p1a: A|x",
+        "|switch|p1b: C|x",
+        "|switch|p2a: B|y",
+        "|switch|p2b: D|y",
+        "|turn|1",
+    ];
+
+    fn with_head(extra: &[&'static str]) -> std::vec::Vec<&'static str> {
+        let mut lines = std::vec::Vec::from(HEAD);
+        lines.extend_from_slice(extra);
+        lines
+    }
+
+    #[test]
+    fn a_numbered_volatile_is_one_entry_with_its_first_start() {
+        let facts = facts_json(&with_head(&[
+            "|-start|p1a: A|perish3",
+            "|upkeep",
+            "|turn|2",
+            "|-start|p1a: A|perish2",
+            "|-start|p1a: A|perish0",
+        ]));
+        assert_eq!(volatile_keys(&facts, "a"), ["perish"]);
+        assert_eq!(
+            facts["own"]["active"]["a"]["volatile_started"]["perish"]["started_turn"],
+            1
+        );
+    }
+
+    #[test]
+    fn what_the_engine_does_not_call_a_volatile_is_kept_out() {
+        let lines = with_head(&[
+            "|-start|p1a: A|typechange|Fire",
+            "|-start|p1a: A|typeadd|Ghost",
+            "|-start|p1a: A|fallen3|[silent]",
+            "|-start|p1b: C|move: Wish",
+            "|move|p1b: C|Wish|p1b: C",
+            "|-start|p1b: C|move: Taunt",
+        ]);
+        let facts = facts_json(&lines);
+        assert!(volatile_keys(&facts, "a").is_empty());
+        // `wish` is a move that starts a slot condition: the line is the condition's, not a volatile of the user
+        assert_eq!(volatile_keys(&facts, "b"), ["taunt"]);
+    }
+
+    #[test]
+    fn a_move_that_removes_volatiles_takes_them_off_its_user_unless_it_just_copied_them() {
+        let held = [
+            "|-start|p1a: A|move: Focus Energy",
+            "|-start|p1a: A|move: Dragon Cheer",
+            "|upkeep",
+            "|turn|2",
+        ];
+        let psych = "|move|p1a: A|Psych Up|p2a: B";
+        let copy = "|-copyboost|p1a: A|p2a: B|[from] move: Psych Up";
+        let run_after = |extra: &[&'static str]| {
+            let mut lines = std::vec::Vec::from(held);
+            lines.extend_from_slice(extra);
+            volatile_keys(&facts_json(&with_head(&lines)), "a")
+        };
+        assert!(run_after(&[psych, copy]).is_empty());
+        assert_eq!(
+            run_after(&[psych, "|-start|p1a: A|move: Focus Energy|[silent]", copy]),
+            ["focusenergy"]
+        );
+        assert_eq!(
+            run_after(&["|-start|p1a: A|move: Taunt", psych, copy]),
+            ["taunt"]
+        );
+        assert_eq!(
+            run_after(&[
+                "|move|p1a: A|Skill Swap|p2a: B",
+                "|-copyboost|p1a: A|p2a: B|[from] move: Skill Swap"
+            ]),
+            ["dragoncheer", "focusenergy"]
+        );
+        assert_eq!(run_after(&["|-copyboost|p1a: A|p2a: B"]).len(), 2);
+        assert_eq!(
+            run_after(&["|-copyboost|p1a: A|p2a: B|[from] move"]).len(),
+            2
+        );
+        assert_eq!(
+            run_after(&["|-copyboost|p1c: Z|p2a: B|[from] move: Psych Up"]).len(),
+            2
+        );
+    }
+
+    #[test]
+    fn a_blocking_abilitys_cant_is_the_failure_of_the_move_it_stopped() {
+        let blocked = with_head(&[
+            "|move|p2a: B|Self-Destruct||[still]",
+            "|cant|p1b: C|ability: Damp|Self-Destruct|[of] p2a: B",
+            "|upkeep",
+            "|turn|2",
+        ]);
+        let facts = facts_json(&blocked);
+        assert_eq!(facts["own"]["active"]["b"]["move_actions"], 0);
+        assert_eq!(facts["own"]["active"]["b"]["last_move_failed"], false);
+        assert_eq!(facts["opponent"]["active"]["a"]["move_actions"], 1);
+        assert_eq!(facts["opponent"]["active"]["a"]["last_move_failed"], true);
+        // the blocked Pokemon is not the open action's: nothing is closed
+        let other = facts_json(&with_head(&[
+            "|move|p2a: B|Tackle|p1a: A",
+            "|cant|p1b: C|ability: Damp|Self-Destruct|[of] p2b: D",
+        ]));
+        assert_eq!(other["opponent"]["active"]["a"]["move_actions"], 1);
+        let unknown = facts_json(&with_head(&["|cant|p1b: C|ability: Damp|X|[of] p3a: Z"]));
+        assert_eq!(unknown["own"]["active"]["b"]["move_actions"], 0);
+        let own = facts_json(&with_head(&["|cant|p1b: C|par", "|upkeep", "|turn|2"]));
+        assert_eq!(own["own"]["active"]["b"]["move_actions"], 1);
+        assert_eq!(own["own"]["active"]["b"]["last_move_failed"], true);
+    }
+
+    #[test]
+    fn a_change_of_zero_sets_neither_stat_flag() {
+        let facts = facts_json(&with_head(&[
+            "|-boost|p1a: A|evasion|0",
+            "|-unboost|p1b: C|def|0",
+        ]));
+        assert_eq!(facts["own"]["active"]["a"]["stats_raised_this_turn"], false);
+        assert_eq!(
+            facts["own"]["active"]["b"]["stats_lowered_this_turn"],
+            false
+        );
+        let both = facts_json(&with_head(&[
+            "|-boost|p1a: A|atk|1",
+            "|-boost|p1a: A|def|0",
+        ]));
+        assert_eq!(both["own"]["active"]["a"]["stats_raised_this_turn"], true);
+    }
+
+    #[test]
+    fn a_berry_thrown_at_a_substitute_or_a_miss_is_not_eaten_in_either_line_order() {
+        let mut thrown = data();
+        thrown.item_use_source_ids = &["fling"];
+        thrown.eaten_berries = &["oranberry"];
+        let fling = "|move|p1a: A|Fling|p2a: B";
+        let berry = "|-enditem|p1a: A|Oran Berry|[from] move: Fling";
+        let absorbed = "|-activate|p2a: B|move: Substitute|[damage]";
+        let ate = |extra: &[&'static str]| -> bool {
+            let facts: serde_json::Value =
+                serde_json::from_str(&run_with(&thrown, &with_head(extra)).unwrap()).unwrap();
+            facts["opponent"]["roster"]["B"]["ate_berry"]
+                .as_bool()
+                .unwrap()
+        };
+        assert!(ate(&[fling, berry]));
+        assert!(!ate(&[fling, absorbed, berry]));
+        assert!(!ate(&[fling, berry, absorbed]));
+        assert!(!ate(&[fling, "|-miss|p1a: A|p2a: B", berry]));
+        assert!(!ate(&[fling, berry, "|-immune|p2a: B"]));
+        assert!(ate(&[
+            "|-enditem|p2a: B|Oran Berry|[eat]",
+            fling,
+            absorbed,
+            berry
+        ]));
+        assert!(ate(&[
+            fling,
+            berry,
+            "|",
+            "|move|p1b: C|Tackle|p2a: B",
+            "|-miss|p1b: C|p2a: B"
+        ]));
     }
 
     #[test]

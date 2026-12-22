@@ -1,6 +1,6 @@
 {
  "engine_data_sha256": "34e8b77bd3c16728781d81845dee38612ee62d2edec18b612d47747729e9ae31",
- "reducer_view_data_sha256": "80fe5178f6675205deba3dfdb671cf40b395d01f46fbdfadcccfb5c3266bbc47",
+ "reducer_view_data_sha256": "2678a37754ac62c82ca9b97e854e08b35d443187f0176a2fdbe51ff653a34698",
  "encoder_format": 2,
  "config": {
   "volatile_buckets": 4,

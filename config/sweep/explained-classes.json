@@ -1,0 +1,15 @@
+{
+  "data_class": "synthetic",
+  "classes": [
+    {
+      "id": "endure-at-one-hp",
+      "pattern": "^facts \\S+ \\d+: \\S+ \\S+ hurt_this_turn: fact true engine false \\[explained: endure-at-one-hp\\]$",
+      "reason": "A Pokemon at 1 HP under Endure takes a hit of 0 damage: the engine's own damage step sets hurtThisTurn only for a damage other than 0 (sim/battle.ts spreadDamage), while the lines still print the damage line with the unchanged health. The difference is shown only on the opponent's side, where the health is a percentage and a hit of 0 cannot be told from a hit that left the percentage as it was."
+    },
+    {
+      "id": "guard-up-mid-turn",
+      "pattern": "^reducer \\S+: \\{.*\\[explained: guard-up-mid-turn\\]$",
+      "reason": "A request that comes in the middle of a turn (a forced switch after Eject Button, U-turn and the like) while a side-wide guard (Quick Guard, Wide Guard) is up: the engine's state has the side condition, the channel carries only the `-singleturn` line of the Pokemon, which the reducer keeps for its stall logic and does not put among the side's conditions. Open until the reducer reads the guard as a side condition for the rest of the turn."
+    }
+  ]
+}

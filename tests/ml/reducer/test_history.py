@@ -45,6 +45,8 @@ DATA: dict[str, Any] = {
     "shed_tail_copies": ["substitute"],
     "smart_target_moves": ["dragondarts"],
     "multiaccuracy_moves": [{"move": "populationbomb", "hits": 10}],
+    "protocol_starts": ["fallen", "typeadd", "typechange"],
+    "volatile_overwrites": [{"move": "psychup", "volatiles": ["dragoncheer", "focusenergy"]}],
 }
 HEAD = [
     "|player|p1|Ann|1|",
@@ -821,10 +823,8 @@ def test_faints_the_last_move_pending_slots_and_volatiles() -> None:
     assert mon(vol, "own", "a")["volatile_started"] == {
         "taunt": {"started_turn": 1, "after_residual": False}
     }
-    assert mon(vol, "own", "b")["volatile_started"]["typechange"] == {
-        "started_turn": 2,
-        "after_residual": False,
-    }
+    # the type message is protocol text, no volatile of the engine
+    assert mon(vol, "own", "b")["volatile_started"] == {}
     assert facts([*HEAD, "|-start|p1a: Alpha|"]) == {"refused": "malformed_line"}
 
 
@@ -839,14 +839,10 @@ def test_an_end_line_ends_every_numbered_or_stat_suffixed_form_of_a_volatile() -
         "|-start|p1a: Alpha|perish3",
         "|-start|p1b: Beta|stockpile1",
     ]
-    assert sorted(mon(facts(stock), "own", "a")["volatile_started"]) == [
-        "perish3",
-        "stockpile1",
-        "stockpile2",
-    ]
+    assert sorted(mon(facts(stock), "own", "a")["volatile_started"]) == ["perish", "stockpile"]
     ended = facts([*stock, "|-end|p1a: Alpha|Stockpile"])
-    assert sorted(mon(ended, "own", "a")["volatile_started"]) == ["perish3"]
-    assert sorted(mon(ended, "own", "b")["volatile_started"]) == ["stockpile1"]
+    assert sorted(mon(ended, "own", "a")["volatile_started"]) == ["perish"]
+    assert sorted(mon(ended, "own", "b")["volatile_started"]) == ["stockpile"]
     stat = facts([*HEAD, "|-start|p1a: Alpha|protosynthesisatk", "|-end|p1a: Alpha|Protosynthesis"])
     assert mon(stat, "own", "a")["volatile_started"] == {}
     assert (
@@ -854,6 +850,117 @@ def test_an_end_line_ends_every_numbered_or_stat_suffixed_form_of_a_volatile() -
     )
     twice = facts([*HEAD, "|-start|p1a: Alpha|move: Taunt", "|-start|p1a: Alpha|move: Taunt"])
     assert mon(twice, "own", "a")["volatile_started"]["taunt"]["after_residual"] is True
+
+
+def test_a_numbered_volatile_is_one_entry_with_its_first_start() -> None:
+    state = facts(
+        [
+            *HEAD,
+            *turn(1),
+            "|-start|p1a: Alpha|perish3",
+            *END,
+            *turn(2),
+            "|-start|p1a: Alpha|perish2",
+            "|-start|p1a: Alpha|perish1",
+            "|-start|p1a: Alpha|perish0",
+        ]
+    )
+    assert mon(state, "own", "a")["volatile_started"] == {
+        "perish": {"started_turn": 1, "after_residual": False}
+    }
+
+
+def test_what_the_engine_does_not_call_a_volatile_is_kept_out() -> None:
+    lines = [
+        *HEAD,
+        *turn(1),
+        "|-start|p1a: Alpha|typechange|Fire",
+        "|-start|p1a: Alpha|typeadd|Ghost",
+        "|-start|p1a: Alpha|fallen3|[silent]",
+        "|move|p1b: Beta|Future Sight|p2a: Gamma",
+        "|-start|p1b: Beta|move: Future Sight",
+        "|-start|p1b: Beta|move: Taunt",
+        *END,
+    ]
+    assert mon(facts(lines), "own", "a")["volatile_started"] == {}
+    assert sorted(mon(facts(lines), "own", "b")["volatile_started"]) == ["taunt"]
+    # the target's slot condition ends with its own line, which names the target
+    landed = [*lines, *turn(2), *END, *turn(3), "|-end|p2a: Gamma|move: Future Sight"]
+    assert sorted(mon(facts(landed), "own", "b")["volatile_started"]) == ["taunt"]
+
+
+def test_a_move_that_removes_volatiles_takes_them_off_its_user_unless_it_just_copied_them() -> None:
+    held = [
+        *HEAD,
+        *turn(1),
+        "|-start|p1a: Alpha|move: Focus Energy",
+        "|-start|p1a: Alpha|move: Dragon Cheer",
+        *END,
+        *turn(2),
+    ]
+    psych = ["|move|p1a: Alpha|Psych Up|p2a: Gamma"]
+    copy = "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Psych Up"
+    assert mon(facts([*held, *psych, copy]), "own", "a")["volatile_started"] == {}
+    kept = facts([*held, *psych, "|-start|p1a: Alpha|move: Focus Energy|[silent]", copy])
+    assert sorted(mon(kept, "own", "a")["volatile_started"]) == ["focusenergy"]
+    other = facts([*held, "|-start|p1a: Alpha|move: Taunt", *psych, copy])
+    assert sorted(mon(other, "own", "a")["volatile_started"]) == ["taunt"]
+    swap = [
+        "|move|p1a: Alpha|Skill Swap|p2a: Gamma",
+        "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Skill Swap",
+    ]
+    assert sorted(mon(facts([*held, *swap]), "own", "a")["volatile_started"]) == [
+        "dragoncheer",
+        "focusenergy",
+    ]
+    assert facts([*held, "|-copyboost|p1a: Alpha|p2a: Gamma"])["turn"] == 2
+
+
+def test_a_blocking_abilitys_cant_is_the_failure_of_the_move_it_stopped() -> None:
+    blocked = [
+        *HEAD,
+        *turn(1),
+        "|move|p2a: Gamma|Self-Destruct||[still]",
+        "|cant|p1b: Beta|ability: Damp|Self-Destruct|[of] p2a: Gamma",
+        *END,
+        *turn(2),
+    ]
+    state = facts(blocked)
+    assert mon(state, "own", "b")["move_actions"] == 0
+    assert mon(state, "own", "b")["last_move_failed"] is False
+    assert mon(state, "opponent", "a")["move_actions"] == 1
+    assert mon(state, "opponent", "a")["last_move_failed"] is True
+    own = facts([*HEAD, *turn(1), "|cant|p1b: Beta|par", *END, *turn(2)])
+    assert mon(own, "own", "b")["move_actions"] == 1
+    assert mon(own, "own", "b")["last_move_failed"] is True
+
+
+def test_a_berry_thrown_at_a_substitute_or_a_miss_is_not_eaten_in_either_line_order() -> None:
+    fling = "|move|p1a: Alpha|Fling|p2a: Gamma"
+    berry = "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"
+    absorbed = "|-activate|p2a: Gamma|move: Substitute|[damage]"
+    for lines in (
+        [fling, absorbed, berry],
+        [fling, berry, absorbed],
+        [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry],
+        [fling, berry, "|-immune|p2a: Gamma"],
+    ):
+        assert roster(lines, "opponent", "Gamma") == {"ate_berry": False, "last_item": None}
+        assert roster(lines) == {"ate_berry": False, "last_item": "oranberry"}
+    eaten = roster(
+        ["|-enditem|p2a: Gamma|Oran Berry|[eat]", fling, absorbed, berry], "opponent", "Gamma"
+    )
+    assert eaten["ate_berry"] is True
+    later = [fling, berry, "|", "|move|p1b: Beta|Tackle|p2a: Gamma", "|-miss|p1b: Beta|p2a: Gamma"]
+    assert roster(later, "opponent", "Gamma")["ate_berry"] is True
+
+
+def test_a_change_of_zero_sets_neither_stat_flag() -> None:
+    state = facts([*HEAD, *turn(1), "|-boost|p1a: Alpha|evasion|0", "|-unboost|p1b: Beta|def|0"])
+    assert mon(state, "own", "a")["stats_raised_this_turn"] is False
+    assert mon(state, "own", "b")["stats_lowered_this_turn"] is False
+    both = facts([*HEAD, *turn(1), "|-boost|p1a: Alpha|atk|1", "|-boost|p1a: Alpha|def|0"])
+    assert mon(both, "own", "a")["stats_raised_this_turn"] is True
 
 
 def test_an_illusion_makes_the_position_unknown_until_it_leaves() -> None:

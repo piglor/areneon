@@ -20,8 +20,11 @@ interface RawDex {
   items: { get(name: string): { megaStone?: Record<string, string> } };
 }
 
-/** A teams drawer: `team()` draws six legal sets, `next()` is its seeded generator (a mulberry-style step on `seed`). */
-export function teamDrawer(engine: Engine, seed: number): { team(): PokemonSet[]; next(): number } {
+/**
+ * A teams drawer: `team()` draws six legal sets, `next()` is its seeded generator (a mulberry-style step on `seed`). With `distinctSpecies` no
+ * species is drawn twice in a team (the committed random corpus does not set it: its draws stay as they were).
+ */
+export function teamDrawer(engine: Engine, seed: number, distinctSpecies = false): { team(): PokemonSet[]; next(): number } {
   let state = seed;
   const next = (): number => {
     state = (state + 0x6d2b79f5) >>> 0;
@@ -68,9 +71,18 @@ export function teamDrawer(engine: Engine, seed: number): { team(): PokemonSet[]
     }
   }
 
+  /** A set whose species is none of `taken`'s (only when `distinctSpecies`). */
+  function freshSet(taken: PokemonSet[]): PokemonSet {
+    for (;;) {
+      const set = randomSet();
+      if (!distinctSpecies || !taken.some((t) => t.species === set.species)) return set;
+    }
+  }
+
   function team(): PokemonSet[] {
     for (let attempt = 0; attempt < 2000; attempt++) {
-      const drawn = Array.from({ length: 6 }, randomSet);
+      const drawn: PokemonSet[] = [];
+      for (let i = 0; i < 6; i++) drawn.push(freshSet(drawn));
       for (let repair = 0; repair < 40; repair++) {
         const problems = validator.validateTeam(drawn);
         if (!problems || problems.length === 0) return drawn;
@@ -78,7 +90,7 @@ export function teamDrawer(engine: Engine, seed: number): { team(): PokemonSet[]
         let changed = false;
         drawn.forEach((set, i) => {
           if (problems.some((p) => p.includes(set.species))) {
-            drawn[i] = randomSet();
+            drawn[i] = freshSet(drawn.filter((_, j) => j !== i));
             changed = true;
           }
         });

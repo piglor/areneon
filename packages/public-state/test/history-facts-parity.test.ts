@@ -37,6 +37,11 @@ export function committedHistoryData(): HistoryFactsData {
     null_cant_reasons: file.null_cant_reasons,
     protect_breaker_moves: file.protect_breaker_moves,
     slot_conditions: file.slot_conditions,
+    smart_target_moves: file.smart_target_moves,
+    multiaccuracy_moves: file.multiaccuracy_moves,
+    field_activations: file.field_activations,
+    protocol_starts: file.protocol_starts,
+    volatile_overwrites: file.volatile_overwrites,
     volatile_not_copied: copy.not_copied,
     shed_tail_copies: copy.shed_tail_copies,
   };

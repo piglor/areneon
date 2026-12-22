@@ -46,6 +46,8 @@ const data: HistoryFactsData = {
   shed_tail_copies: ["substitute"],
   smart_target_moves: ["dragondarts"],
   multiaccuracy_moves: [{ move: "populationbomb", hits: 10 }],
+  protocol_starts: ["fallen", "typeadd", "typechange"],
+  volatile_overwrites: [{ move: "psychup", volatiles: ["dragoncheer", "focusenergy"] }],
 };
 
 const HEAD = [
@@ -446,6 +448,24 @@ describe("the last move's result", () => {
   });
 });
 
+describe("a blocking ability's cant", () => {
+  const blocked = [...HEAD, ...TURN(1), "|move|p2a: Gamma|Self-Destruct||[still]", "|cant|p1b: Beta|ability: Damp|Self-Destruct|[of] p2a: Gamma", ...END, ...TURN(2)];
+
+  it("is the failure of the Pokemon whose move it stopped, not an action of the holder", () => {
+    const facts = run(blocked);
+    expect(mon(facts, "own", "b").move_actions).toBe(0);
+    expect(mon(facts, "own", "b").last_move_failed).toBe(false);
+    expect(mon(facts, "opponent", "a").move_actions).toBe(1);
+    expect(mon(facts, "opponent", "a").last_move_failed).toBe(true);
+  });
+
+  it("leaves a cant that names the Pokemon itself as it was", () => {
+    const facts = run([...HEAD, ...TURN(1), "|cant|p1b: Beta|par", ...END, ...TURN(2)]);
+    expect(mon(facts, "own", "b").move_actions).toBe(1);
+    expect(mon(facts, "own", "b").last_move_failed).toBe(true);
+  });
+});
+
 describe("stat changes this turn", () => {
   it("flags a boost and an unboost, resets at a turn but not at turn 1, and at a switch", () => {
     const facts = run([...HEAD, "|-unboost|p1a: Alpha|atk|1", ...TURN(1), "|-boost|p1b: Beta|spe|1"]);
@@ -456,6 +476,14 @@ describe("stat changes this turn", () => {
     const out = run([...HEAD, "|-unboost|p1a: Alpha|atk|1", "|switch|p1a: Alpha|Alpha, L50|100/100"]);
     expect(mon(out, "own", "a").stats_lowered_this_turn).toBe(false);
     expect(run([...HEAD, "|-boost|p2: Nobody|atk|1"]).turn).toBe(0);
+  });
+
+  it("a change of 0 (a stat at its limit) sets neither flag", () => {
+    const facts = run([...HEAD, ...TURN(1), "|-boost|p1a: Alpha|evasion|0", "|-unboost|p1b: Beta|def|0"]);
+    expect(mon(facts, "own", "a").stats_raised_this_turn).toBe(false);
+    expect(mon(facts, "own", "b").stats_lowered_this_turn).toBe(false);
+    const both = run([...HEAD, ...TURN(1), "|-boost|p1a: Alpha|atk|1", "|-boost|p1a: Alpha|def|0"]);
+    expect(mon(both, "own", "a").stats_raised_this_turn).toBe(true);
   });
 });
 
@@ -480,6 +508,19 @@ describe("berries and the last item", () => {
     expect(roster(["|move|p1a: Alpha|Fling|p2a: Gamma", "|-enditem|p1a: Alpha|Leppa Berry|[from] move: Fling"], "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
     expect(roster(["|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"], "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
     expect(roster(["|move|p1a: Alpha|Fling|p2: Fainted", "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling"], "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
+  });
+
+  it("a berry thrown at a Substitute or at a target that is missed is not eaten, whichever line comes first", () => {
+    const fling = "|move|p1a: Alpha|Fling|p2a: Gamma";
+    const berry = "|-enditem|p1a: Alpha|Oran Berry|[from] move: Fling";
+    const absorbed = "|-activate|p2a: Gamma|move: Substitute|[damage]";
+    for (const lines of [[fling, absorbed, berry], [fling, berry, absorbed], [fling, "|-miss|p1a: Alpha|p2a: Gamma", berry], [fling, berry, "|-immune|p2a: Gamma"]]) {
+      expect(roster(lines, "opponent", "Gamma")).toEqual({ ate_berry: false, last_item: null });
+      expect(roster(lines)).toEqual({ ate_berry: false, last_item: "oranberry" });
+    }
+    // a Pokemon that had eaten one before keeps that, and the next throw that lands is eaten
+    expect(roster([`|-enditem|p2a: Gamma|Oran Berry|[eat]`, fling, absorbed, berry], "opponent", "Gamma")?.ate_berry).toBe(true);
+    expect(roster([fling, berry, "|", "|move|p1b: Beta|Tackle|p2a: Gamma", "|-miss|p1b: Beta|p2a: Gamma"], "opponent", "Gamma")?.ate_berry).toBe(true);
   });
 
   it("Recycle and Harvest give the item back (the last item is cleared); Pickup takes an unnamed Pokemon's", () => {
@@ -574,7 +615,8 @@ describe("faints, the field's last move, pending slots and volatiles", () => {
   it("dates volatiles from their start line and forgets them at the end", () => {
     const facts = run([...HEAD, ...TURN(1), "|-start|p1a: Alpha|move: Taunt", ...END, ...TURN(2), "|-start|p1a: Alpha|confusion", "|-end|p1a: Alpha|confusion", "|-start|p1b: Beta|typechange|Fire"]);
     expect(mon(facts, "own", "a").volatile_started).toEqual({ taunt: { started_turn: 1, after_residual: false } });
-    expect(mon(facts, "own", "b").volatile_started.typechange).toEqual({ started_turn: 2, after_residual: false });
+    // the type message is protocol text, no volatile of the engine
+    expect(mon(facts, "own", "b").volatile_started).toEqual({});
     expect(code(() => run([...HEAD, "|-start|p1a: Alpha|"]))).toBe("malformed_line");
     expect(run([...HEAD, "|-start|p1c: Nobody|confusion", "|-end|p1c: Nobody|confusion"]).turn).toBe(0);
     expect(mon(run([...HEAD, "|-start|p1a: Alpha|move: Taunt", "|-start|p1a: Alpha|move: Taunt"]), "own", "a").volatile_started.taunt?.after_residual).toBe(true);
@@ -582,12 +624,41 @@ describe("faints, the field's last move, pending slots and volatiles", () => {
 
   it("ends every numbered or stat-suffixed form of a volatile at its end line", () => {
     const stock = [...HEAD, ...TURN(1), "|-start|p1a: Alpha|stockpile1", ...END, ...TURN(2), "|-start|p1a: Alpha|stockpile2", "|-start|p1a: Alpha|perish3", "|-start|p1b: Beta|stockpile1"];
-    expect(Object.keys(mon(run(stock), "own", "a").volatile_started)).toEqual(["perish3", "stockpile1", "stockpile2"]);
+    expect(Object.keys(mon(run(stock), "own", "a").volatile_started)).toEqual(["perish", "stockpile"]);
     const ended = run([...stock, "|-end|p1a: Alpha|Stockpile"]);
-    expect(Object.keys(mon(ended, "own", "a").volatile_started)).toEqual(["perish3"]);
-    expect(Object.keys(mon(ended, "own", "b").volatile_started)).toEqual(["stockpile1"]);
+    expect(Object.keys(mon(ended, "own", "a").volatile_started)).toEqual(["perish"]);
+    expect(Object.keys(mon(ended, "own", "b").volatile_started)).toEqual(["stockpile"]);
     const stat = run([...HEAD, "|-start|p1a: Alpha|protosynthesisatk", "|-end|p1a: Alpha|Protosynthesis"]);
     expect(mon(stat, "own", "a").volatile_started).toEqual({});
+  });
+
+  it("keeps a numbered volatile under one name, with its first start", () => {
+    const facts = run([...HEAD, ...TURN(1), "|-start|p1a: Alpha|perish3", ...END, ...TURN(2), "|-start|p1a: Alpha|perish2", "|-start|p1a: Alpha|perish1", "|-start|p1a: Alpha|perish0"]);
+    expect(mon(facts, "own", "a").volatile_started).toEqual({ perish: { started_turn: 1, after_residual: false } });
+  });
+
+  it("keeps out what the engine does not call a volatile: the type messages, an ability's count and a slot condition's start", () => {
+    const lines = [...HEAD, ...TURN(1), "|-start|p1a: Alpha|typechange|Fire", "|-start|p1a: Alpha|typeadd|Ghost", "|-start|p1a: Alpha|fallen3|[silent]", "|move|p1b: Beta|Future Sight|p2a: Gamma", "|-start|p1b: Beta|move: Future Sight", "|-start|p1b: Beta|move: Taunt", ...END];
+    expect(mon(run(lines), "own", "a").volatile_started).toEqual({});
+    expect(Object.keys(mon(run(lines), "own", "b").volatile_started)).toEqual(["taunt"]);
+    // the target's slot condition ends with its own line, which names the target
+    expect(Object.keys(mon(run([...lines, ...TURN(2), ...END, ...TURN(3), "|-end|p2a: Gamma|move: Future Sight"]), "own", "b").volatile_started)).toEqual(["taunt"]);
+  });
+
+  it("a move that removes volatiles takes them off its user unless it has just copied them", () => {
+    const held = [...HEAD, ...TURN(1), "|-start|p1a: Alpha|move: Focus Energy", "|-start|p1a: Alpha|move: Dragon Cheer", ...END, ...TURN(2)];
+    // copying nothing: both are gone, with no line of their own
+    const none = run([...held, "|move|p1a: Alpha|Psych Up|p2a: Gamma", "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Psych Up"]);
+    expect(mon(none, "own", "a").volatile_started).toEqual({});
+    // copying one of them back: that one stays (the silent start comes before the copy line)
+    const copied = run([...held, "|move|p1a: Alpha|Psych Up|p2a: Gamma", "|-start|p1a: Alpha|move: Focus Energy|[silent]", "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Psych Up"]);
+    expect(Object.keys(mon(copied, "own", "a").volatile_started)).toEqual(["focusenergy"]);
+    // another volatile is not the move's to remove, and the same line from a move that is not listed removes nothing
+    const other = run([...held, "|-start|p1a: Alpha|move: Taunt", "|move|p1a: Alpha|Psych Up|p2a: Gamma", "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Psych Up"]);
+    expect(Object.keys(mon(other, "own", "a").volatile_started)).toEqual(["taunt"]);
+    const unlisted = run([...held, "|move|p1a: Alpha|Skill Swap|p2a: Gamma", "|-copyboost|p1a: Alpha|p2a: Gamma|[from] move: Skill Swap"]);
+    expect(Object.keys(mon(unlisted, "own", "a").volatile_started)).toEqual(["dragoncheer", "focusenergy"]);
+    expect(run([...held, "|-copyboost|p1a: Alpha|p2a: Gamma"]).turn).toBe(2);
   });
 });
 

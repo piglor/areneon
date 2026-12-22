@@ -6,8 +6,26 @@ import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { projectionBattle, SPEC_V2_PATH } from "../src/projection-points.ts";
 import { RANDOM_MAX_TURNS } from "../src/random-corpus.ts";
 import { randomLegalActor } from "../src/random-legal.ts";
+import { goldenHistoryFactsData } from "../src/history-facts-data.ts";
 import { sweepSpecs } from "../src/random-sweep.ts";
 import { Child, CORPUS_TIMEOUT_MS, pointFrame, skipProjection } from "./support/projection-corpus.ts";
+
+const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+/**
+ * A request in the middle of a turn (a forced switch after Eject Button or U-turn) while a side-wide guard is up: the engine has the guard as
+ * a side condition for the rest of the turn, the channel carries only the Pokemon's `-singleturn` line. Only a difference in the side's
+ * fields, in such a request, is tagged as that known class (`config/sweep/explained-classes.json`); any other stays untagged and fails.
+ */
+function guardUpMidTurn(log: readonly string[], differences: Record<string, { column?: string | null }>): boolean {
+  const guards = new Set(goldenHistoryFactsData().ally_side_moves);
+  const sinceTurn = log.slice(Math.max(0, log.map((l) => l.startsWith("|turn|")).lastIndexOf(true)));
+  const guarded = sinceTurn.some((l) => {
+    const m = /^\|-singleturn\|[^|]*\|(?:move: )?(.+)$/.exec(l);
+    return m !== null && guards.has(toId(m[1] as string));
+  });
+  return guarded && Object.values(differences).every((d) => /^(own|opp)\w*_side_\d+$/.test(d.column ?? ""));
+}
 
 // The reducer half of the sweep over fresh random battles (the facts half is in `history-facts-parity.test.ts`; CI:
 // `.github/workflows/sweep-random.yml`): at every request of both seats the state the Python reducer and encoder build from the seat's own
@@ -52,7 +70,11 @@ describe.skipIf(skipProjection || process.env.ARENEON_SWEEP_COUNT === undefined)
             if (holdsIllusionUser) illusionRefusals += 1;
             else lines.push(`reducer ${id}: refused ${reply.code ?? "none"}`);
           }
-          else if (reply.status !== "equal") lines.push(`reducer ${id}: ${JSON.stringify(reply.differences)}`);
+          else if (reply.status !== "equal") {
+            const log = battle.channels[decision.seat].slice(0, point.cut[decision.seat]);
+            const tag = guardUpMidTurn(log, reply.differences as Record<string, { column?: string | null }>) ? " [explained: guard-up-mid-turn]" : "";
+            lines.push(`reducer ${id}: ${JSON.stringify(reply.differences)}${tag}`);
+          }
           else if (reply.canary?.engine !== true || !reply.canary.tensors) lines.push(`reducer ${id}: canary ${JSON.stringify(reply.canary)}`);
         }
       }
@@ -63,6 +85,7 @@ describe.skipIf(skipProjection || process.env.ARENEON_SWEEP_COUNT === undefined)
     }
     if (process.env.ARENEON_SWEEP_OUT !== undefined) appendFileSync(process.env.ARENEON_SWEEP_OUT, lines.map((l) => `${l}\n`).join(""));
     console.log(`sweep ${from}+${count}: ${decisions} requests, ${illusionRefusals} Illusion refusals, ${lines.length} differences or refusals, first:\n${lines.slice(0, 20).join("\n")}`);
-    expect(lines).toEqual([]);
+    // with an output file the merge job reads the differences and decides (`scripts/sweep_explained.py`)
+    if (process.env.ARENEON_SWEEP_OUT === undefined) expect(lines).toEqual([]);
   }, CORPUS_TIMEOUT_MS * 2);
 });

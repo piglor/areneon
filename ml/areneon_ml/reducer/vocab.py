@@ -137,7 +137,13 @@ _HISTORY_KEYS = frozenset(
 
 # Present only when the format has such moves (a table of a format without them keeps its bytes).
 _HISTORY_OPTIONAL_KEYS = frozenset(
-    {"smart_target_moves", "multiaccuracy_moves", "field_activations"}
+    {
+        "smart_target_moves",
+        "multiaccuracy_moves",
+        "field_activations",
+        "protocol_starts",
+        "volatile_overwrites",
+    }
 )
 
 

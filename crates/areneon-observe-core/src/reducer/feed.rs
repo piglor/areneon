@@ -2901,6 +2901,8 @@ mod tests {
         smart_target_moves: &[],
         multiaccuracy_moves: &[],
         field_activations: &[("fairylock", 2)],
+        protocol_starts: &[],
+        volatile_overwrites: &[],
     };
 
     /// A vocabulary of small lists; `conditions` is `None` for a version 1 table.

@@ -105,6 +105,10 @@ export interface HistoryFactsData {
   readonly multiaccuracy_moves?: readonly { readonly move: string; readonly hits: number }[];
   /** The field conditions the engine announces only as `-fieldactivate`, with their duration in turns: the reducer's field, not these facts, reads them. */
   readonly field_activations?: readonly { readonly id: string; readonly duration: number }[];
+  /** The ids a `-start` line prints that are no volatile of the engine (the two type messages, Supreme Overlord's count): never kept in `volatile_started`. Absent: none. */
+  readonly protocol_starts?: readonly string[];
+  /** The moves that remove some volatiles of their user and copy the target's (Psych Up's crit-stage volatiles): the removal prints no line. Absent: none. */
+  readonly volatile_overwrites?: readonly { readonly move: string; readonly volatiles: readonly string[] }[];
 }
 
 declare const OWN: unique symbol;
@@ -262,6 +266,10 @@ interface Action {
   selfTarget: boolean;
   /** A slot condition this action would start unless a `-fail` follows. */
   slot: { side: HistoryPlayer; letter: string; id: string; move: string } | null;
+  /** A Substitute absorbed a hit of this action. */
+  absorbed: boolean;
+  /** The roster entries a thrown berry has been eaten by, with their `ate` before: a Substitute's absorbing or a miss in the action takes it back. */
+  eats: { entry: { ate: boolean }; was: boolean }[];
   /** The move's id. */
   move: string;
   /** The Pokemon this action hit (damage or a Substitute), for the moves that count one hit on each of their targets. */
@@ -333,6 +341,11 @@ export class HistoryFactsReader {
   #lastCant: Occupant | null = null;
   #pending: { side: HistoryPlayer; letter: string; move: string } | null = null;
   #failure: HistoryFactsError | null = null;
+  readonly #protocolStarts: Set<string>;
+  readonly #futureMoves: Set<string>;
+  readonly #overwrites: Map<string, readonly string[]>;
+  /** The volatiles a `-start` line gave in the open run of lines (an action), as `occupant → keys`: a move that removes volatiles keeps the ones it has just copied. */
+  #fresh = new Map<Occupant, Set<string>>();
 
   constructor(player: HistoryPlayer, data: HistoryFactsData) {
     this.#player = player;
@@ -355,6 +368,10 @@ export class HistoryFactsReader {
     this.#shedTail = new Set(data.shed_tail_copies);
     this.#smartTarget = new Set(data.smart_target_moves ?? []);
     this.#multiAccuracy = new Map((data.multiaccuracy_moves ?? []).map((m) => [m.move, m.hits] as const));
+    this.#protocolStarts = new Set(data.protocol_starts ?? []);
+    // A move that starts a slot condition (Future Sight, Doom Desire) prints `-start|USER|move: NAME` for the condition on the target's slot: it is no volatile of the user.
+    this.#futureMoves = new Set(data.slot_conditions.flatMap((c) => c.moves));
+    this.#overwrites = new Map((data.volatile_overwrites ?? []).map((o) => [o.move, o.volatiles] as const));
   }
 
   /** Reads one line. Never throws: a refusal is kept for `facts()`. */
@@ -521,7 +538,11 @@ export class HistoryFactsReader {
     const justCant = this.#lastCant;
     this.#lastCant = null;
     this.#resolveStall(line);
-    if (ACTION_END.has(line.kind) && this.#action !== null && !this.#nestedMove(line)) this.#endAction();
+    // A blocking ability's `cant` (it has an `[of]`) is part of the move it stops: that action is still open when it comes.
+    if (ACTION_END.has(line.kind) && !this.#nestedMove(line) && !(line.kind === "cant" && line.tags.has("of"))) {
+      if (this.#action !== null) this.#endAction();
+      this.#fresh.clear();
+    }
     const a = line.args;
     switch (line.kind) {
       case "request": this.#request(a[0]); break;
@@ -540,15 +561,16 @@ export class HistoryFactsReader {
       case "replace": this.#replace(a[0]); break;
       case "faint": this.#faint(a[0]); break;
       case "move": this.#move(line, justCant); break;
-      case "cant": this.#cant(a[0], a[1]); break;
+      case "cant": this.#cant(a[0], a[1], line); break;
       case "-fail": this.#fail(a[0]); break;
       case "-notarget": this.#fail(a[0]); break;
-      case "-miss": if (this.#action !== null) this.#action.misses += 1; break;
+      case "-miss": this.#missed(); break;
       case "-hitcount": this.#hitCount(a[0], a[1]); break;
-      case "-immune": if (this.#action !== null) this.#action.misses += 1; break;
+      case "-immune": this.#missed(); break;
       case "-damage": this.#damage(line); break;
-      case "-boost": this.#stat(a[0], true); break;
-      case "-unboost": this.#stat(a[0], false); break;
+      case "-boost": this.#stat(a[0], true, a[2]); break;
+      case "-unboost": this.#stat(a[0], false, a[2]); break;
+      case "-copyboost": this.#copyBoost(a[0], line); break;
       case "-enditem": this.#endItem(line); break;
       case "-item": this.#item(line); break;
       case "-transform": this.#transform(a[0], a[1]); break;
@@ -560,11 +582,32 @@ export class HistoryFactsReader {
         break;
       case "-activate":
         this.#activate(line);
-        if (line.tags.has(ABSORBED_TAG)) this.#substituteHit(a[0], line);
+        if (line.tags.has(ABSORBED_TAG)) {
+          // A Substitute took the hit: nothing the move's `onHit` does reaches the target (a thrown berry is not eaten).
+          if (this.#action !== null) {
+            this.#action.absorbed = true;
+            this.#uneat(this.#action);
+          }
+          this.#substituteHit(a[0], line);
+        }
         break;
       default: break;
     }
     if (this.#action !== null && EFFECT.has(line.kind) && line.kind !== "-damage") this.#effect(line);
+  }
+
+  /** `-miss` or `-immune`: the action's move did not land. */
+  #missed(): void {
+    const action = this.#action;
+    if (action === null) return;
+    action.misses += 1;
+    this.#uneat(action);
+  }
+
+  /** A thrown berry the action's target did not eat after all. */
+  #uneat(action: Action): void {
+    for (const { entry, was } of action.eats) entry.ate = was;
+    action.eats.length = 0;
   }
 
   /** An effect line inside an action: on the user of a self-targeted move it is that move's success, anywhere else it is left unsettled. */
@@ -712,7 +755,7 @@ export class HistoryFactsReader {
       if (this.#stall.has(move)) this.#pending = { side, letter, move };
       return;
     }
-    this.#action = { side, letter, occupant, target: target !== null && target[2] !== undefined ? { side: target[1] as HistoryPlayer, letter: target[2] } : null, hit: false, misses: 0, selfEffect: false, other: false, delayed: false, nested: false, selfTarget: target !== null && target[1] === side && target[2] === letter, slot, move, targets: new Set() };
+    this.#action = { side, letter, occupant, target: target !== null && target[2] !== undefined ? { side: target[1] as HistoryPlayer, letter: target[2] } : null, hit: false, misses: 0, absorbed: false, eats: [], selfEffect: false, other: false, delayed: false, nested: false, selfTarget: target !== null && target[1] === side && target[2] === letter, slot, move, targets: new Set() };
     if (called && !this.#actionSources.has(toId(from))) {
       if (this.#stall.has(move)) this.#pending = { side, letter, move };
       return;
@@ -725,7 +768,19 @@ export class HistoryFactsReader {
   }
 
   /** A `|cant|` ends the action (BeforeMove failed): it counts as a move action that failed, and no move line follows. */
-  #cant(text: string | undefined, reason: string | undefined): void {
+  #cant(text: string | undefined, reason: string | undefined, line: Line): void {
+    // A blocking ability (Damp, Armor Tail, Dazzling, Queenly Majesty) prints the holder first and the Pokemon whose move it stopped as `[of]`: the move that
+    // was blocked is that Pokemon's, still open as its action, which failed. Any other `cant` names the Pokemon that could not act.
+    const of = line.tags.get("of");
+    if (of !== undefined) {
+      const mover = this.#at(of);
+      const action = this.#action;
+      if (mover !== null && action !== null && action.occupant === mover.occupant) {
+        mover.occupant.result = "failed";
+        this.#action = null;
+      }
+      return;
+    }
     const found = this.#at(text);
     if (found === null) return;
     found.occupant.move_actions += 1;
@@ -822,7 +877,9 @@ export class HistoryFactsReader {
     this.#attacker(action, target.occupant);
   }
 
-  #stat(text: string | undefined, raise: boolean): void {
+  #stat(text: string | undefined, raise: boolean, amount: string | undefined): void {
+    // A stat at its limit prints a change of 0: the engine sets the flags only for a change.
+    if (Number(amount) === 0) return;
     const found = this.#at(text);
     if (found === null) return;
     if (raise) found.occupant.raised = true;
@@ -852,7 +909,12 @@ export class HistoryFactsReader {
       if (from !== undefined && !this.#gem.has(from) && target !== null && target !== undefined && this.#berries.has(item)) {
         const eater = this.#sides[target.side].active.get(target.letter);
         const roster = eater === undefined || eater === null ? undefined : this.#sides[target.side].roster.get(eater.name);
-        if (roster !== undefined) roster.ate = true;
+        // It is eaten when the throw lands (the target's `onHit`): a Substitute's absorbing or a miss, before or after this line, takes it back.
+        const action = this.#action as Action;
+        if (roster !== undefined && !action.absorbed && action.misses === 0) {
+          action.eats.push({ entry: roster, was: roster.ate });
+          roster.ate = true;
+        }
       }
     }
   }
@@ -897,7 +959,7 @@ export class HistoryFactsReader {
     for (const side of ["p1", "p2"] as const) {
       for (const [letter, occupant] of this.#sides[side].active) if (occupant === slot.source) found = { side, letter };
     }
-    this.#action = { side: found.side, letter: found.letter, occupant: slot.source, target: null, hit: false, misses: 0, selfEffect: false, other: false, delayed: true, nested: false, selfTarget: false, slot: null, move: "", targets: new Set() };
+    this.#action = { side: found.side, letter: found.letter, occupant: slot.source, target: null, hit: false, misses: 0, absorbed: false, eats: [], selfEffect: false, other: false, delayed: true, nested: false, selfTarget: false, slot: null, move: "", targets: new Set() };
   }
 
   /** `-activate|TARGET|move: NAME` of a move that breaks Protect-like volatiles: the target's `stall` volatile is deleted. */
@@ -914,7 +976,26 @@ export class HistoryFactsReader {
     const found = this.#at(text);
     const id = effectId(name ?? "");
     if (id === "") throw new HistoryFactsError("malformed_line", this.#index);
-    if (found !== null && !found.occupant.volatiles.has(id)) found.occupant.volatiles.set(id, { started_turn: this.#turn, after_residual: this.#residualRan() });
+    if (found === null) return;
+    // One engine volatile prints under several derived names (`stockpile1`, `stockpile2`, `perish3`..`perish0`): it is one entry, kept under the name without the number.
+    const key = id.replace(DERIVED_SUFFIX, "");
+    // What the engine does not call a volatile is kept out: the type messages and an ability's count (`protocol_starts`), and the condition a move puts on the
+    // target's slot (Future Sight), which ends with its own line for the target, never for the user.
+    if (this.#protocolStarts.has(key) || this.#futureMoves.has(id)) return;
+    let fresh = this.#fresh.get(found.occupant);
+    if (fresh === undefined) this.#fresh.set(found.occupant, (fresh = new Set()));
+    fresh.add(key);
+    if (!found.occupant.volatiles.has(key)) found.occupant.volatiles.set(key, { started_turn: this.#turn, after_residual: this.#residualRan() });
+  }
+
+  /** `-copyboost|USER|TARGET|[from] move: NAME` of a move that removes some of its user's volatiles and copies the target's: the ones it did not just copy are gone, with no line. */
+  #copyBoost(text: string | undefined, line: Line): void {
+    const from = line.tags.get("from");
+    const removed = from === undefined ? undefined : this.#overwrites.get(effectId(from));
+    const found = this.#at(text);
+    if (removed === undefined || found === null) return;
+    const fresh = this.#fresh.get(found.occupant);
+    for (const id of removed) if (fresh?.has(id) !== true) found.occupant.volatiles.delete(id);
   }
 
   #volatileEnd(text: string | undefined, name: string | undefined): void {

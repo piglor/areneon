@@ -2689,6 +2689,8 @@ mod tests {
             smart_target_moves: NO_IDS,
             multiaccuracy_moves: &[],
             field_activations: &[],
+            protocol_starts: &[],
+            volatile_overwrites: &[],
         }
     }
 

@@ -1,6 +1,6 @@
 // Fresh random battles for the sweep that compares the reader's facts and the reducer's state with the live engine at every request
 // (`test/history-facts-parity.test.ts`, `test/sweep-random.python.test.ts`): battle `n` has its own seed, actor seeds and teams, drawn from
-// `n` alone, so a shard of any range gives the same battles as one run of all of them.
+// `n` alone (a team has no species twice), so a shard of any range gives the same battles as one run of all of them.
 import type { Engine } from "./engine.ts";
 import type { RandomBattleSpec } from "./random-corpus.ts";
 import { teamDrawer } from "./random-teams.ts";
@@ -13,7 +13,7 @@ export function sweepSpecs(engine: Engine, from: number, count: number): RandomB
   const specs: RandomBattleSpec[] = [];
   for (let i = from; i < from + count; i++) {
     const n = SWEEP_BASE + i;
-    const drawer = teamDrawer(engine, (n * 2654435761) >>> 0);
+    const drawer = teamDrawer(engine, (n * 2654435761) >>> 0, true);
     specs.push({
       id: `s${String(i).padStart(6, "0")}`,
       seed: `sodium,${n.toString(16).padStart(32, "0")}`,

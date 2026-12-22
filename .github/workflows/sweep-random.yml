@@ -4,7 +4,7 @@ name: sweep-random
 # the encoder reads them) are compared with the live engine's own fields. Battle n has its own seeds and teams (`src/random-sweep.ts`), so the
 # shards (`battles` each, `shards` of them) tile the range. Manual (`gh workflow run sweep-random.yml --ref <branch>`), or by pushing a branch
 # named `sweep/...` (a workflow that is new on a branch cannot be dispatched until it is on the default branch). Nothing is committed or
-# published: the artifact `sweep-random` holds every difference, one per line, and the run fails after the upload if there is any.
+# published: the artifact `sweep-random` holds every difference, one per line, and the run fails after the upload if one is not an explained class.
 run-name: sweep-random @ ${{ github.ref_name }}
 
 on:
@@ -13,6 +13,9 @@ on:
       battles:
         description: battles per shard
         default: "100"
+      first:
+        description: index of the first battle (a new range is new battles; the earlier runs read 0 to 2999)
+        default: "10000"
   push:
     branches: ["sweep/**"]
   pull_request:
@@ -88,11 +91,12 @@ jobs:
         shell: bash
         env:
           BATTLES: ${{ inputs.battles || '100' }}
+          FIRST: ${{ inputs.first || '10000' }}
           SHARD: ${{ matrix.shard }}
         run: |
           set -uo pipefail
           mkdir -p "$RUNNER_TEMP/out"
-          export ARENEON_SWEEP_COUNT="$BATTLES" ARENEON_SWEEP_FROM="$((SHARD * BATTLES))" ARENEON_SWEEP_OUT="$RUNNER_TEMP/out/shard-$SHARD.txt" ARENEON_SWEEP_COUNTS="$RUNNER_TEMP/out/counts-$SHARD.txt"
+          export ARENEON_SWEEP_COUNT="$BATTLES" ARENEON_SWEEP_FROM="$((FIRST + SHARD * BATTLES))" ARENEON_SWEEP_OUT="$RUNNER_TEMP/out/shard-$SHARD.txt" ARENEON_SWEEP_COUNTS="$RUNNER_TEMP/out/counts-$SHARD.txt"
           : > "$ARENEON_SWEEP_OUT"; : > "$ARENEON_SWEEP_COUNTS"
           status=0
           pnpm exec vitest run packages/showdown-bridge/test/history-facts-parity.test.ts -t "fresh random battles" --coverage.enabled=false || status=1
@@ -112,9 +116,11 @@ jobs:
           cp "$RUNNER_TEMP/sweep-config.ts" ./sweep-config.ts
           node sweep-config.ts || status=1
           : > "$RUNNER_TEMP/out/refusals-$SHARD.txt"
+          # the active format's directory (the engine data of the reducer's version-2 table)
+          FORMAT_DIR="fixtures/showdown/$(uv run python -c 'from areneon_ml.regulation import active_regulation; print(active_regulation()["format_id"])')"
           for mix in random-legal uniform-all pending-first; do
             node packages/team-dataset/scripts/reducer-sweep.ts --config sweep.json --mix "$mix" --start "$((SHARD * 34))" --battles 34 --out "sweep-$mix.jsonl" || status=1
-            uv run python scripts/reducer_sweep.py --engine-data fixtures/showdown/gen9championsvgc2026regmd/engine-data-2.json "sweep-$mix.jsonl" 2>&1 | sed "s/^/$mix /" >> "$RUNNER_TEMP/out/refusals-$SHARD.txt"
+            uv run python scripts/reducer_sweep.py --engine-data "$FORMAT_DIR/engine-data-2.json" "sweep-$mix.jsonl" 2>&1 | sed "s/^/$mix /" >> "$RUNNER_TEMP/out/refusals-$SHARD.txt"
             test "${PIPESTATUS[0]}" -eq 0 || status=1
           done
           # a test that could not run at all leaves no lines: the run fails on its exit status, the lines are the evidence
@@ -133,6 +139,14 @@ jobs:
     timeout-minutes: 30
     name: merge
     steps:
+      # The explained classes (`config/sweep/explained-classes.json`) and the script that reads them.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            scripts/sweep_explained.py
+            config/sweep
+          sparse-checkout-cone-mode: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: sweep-part-*
@@ -167,4 +181,5 @@ jobs:
           set -euo pipefail
           test "$(ls "$RUNNER_TEMP"/parts/status-*.txt | wc -l)" -eq 30
           ! grep -qv '^0$' out/status.txt
-          test ! -s out/differences.txt
+          # every difference must be one of the explained classes, each with its reason in the file: an unlisted one fails the run
+          python3 scripts/sweep_explained.py out/differences.txt | tee -a out/summary.txt

@@ -152,5 +152,21 @@
    "id": "fairylock",
    "duration": 2
   }
+ ],
+ "protocol_starts": [
+  "fallen",
+  "typeadd",
+  "typechange"
+ ],
+ "volatile_overwrites": [
+  {
+   "move": "psychup",
+   "volatiles": [
+    "dragoncheer",
+    "focusenergy",
+    "gmaxchistrike",
+    "laserfocus"
+   ]
+  }
  ]
 }

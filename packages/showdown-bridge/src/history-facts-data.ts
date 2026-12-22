@@ -257,6 +257,45 @@ export function fieldActivations(dir: string, table: FactsTable): { id: string; 
   return out.sort((a, b) => (a.id < b.id ? -1 : 1));
 }
 
+/**
+ * The ids a `-start` line prints that name no volatile of the engine: the two type messages (`typechange`, `typeadd`: `this.add('-start', X, 'typechange', TYPE)`
+ * with no `addVolatile`, the Pokemon's `types` and `addedType` hold the state) and Supreme Overlord's count (`-start|X|fallenN`, the ability's own state). The
+ * reducers keep the same words as protocol text; each is found in the pinned source, and a source that has lost one is refused.
+ */
+export function protocolStarts(dir: string): string[] {
+  const read = (...path: string[]): string => readFileSync(join(dir, ...path), "utf8");
+  const moves = read("data", "moves.ts");
+  const abilities = read("data", "abilities.ts");
+  const out: string[] = [];
+  for (const id of ["typechange", "typeadd"]) {
+    if (!new RegExp(`this\\.add\\('-start', [a-z]+, '${id}'`).test(moves)) throw new HistoryFactsDataError(`no '-start' of ${id} found in the engine source`);
+    out.push(id);
+  }
+  if (!/this\.add\('-start', pokemon, `fallen\$\{fallen\}`/.test(abilities)) throw new HistoryFactsDataError("no '-start' of fallenN found in the engine source");
+  out.push("fallen");
+  return out.sort();
+}
+
+/**
+ * The moves that take some volatiles off their user and copy the target's (`const volatilesToCopy = [...]` followed by `source.removeVolatile`: Psych Up and
+ * the crit-stage volatiles), restricted to the format's moves. The removal prints no line. A source with no such move is refused.
+ */
+export function volatileOverwrites(dir: string, table: FactsTable): { move: string; volatiles: string[] }[] {
+  const source = readFileSync(join(dir, "data", "moves.ts"), "utf8");
+  const ids = new Set(table.moves.map((m) => m.id));
+  const out: { move: string; volatiles: string[] }[] = [];
+  let any = false;
+  for (const block of source.split(/\n\t(?=[a-z0-9]+: \{)/)) {
+    const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
+    const list = /const volatilesToCopy = \[([^\]]*)\];/.exec(block)?.[1];
+    if (id === undefined || list === undefined || !/source\.removeVolatile\(volatile\)/.test(block)) continue;
+    any = true;
+    if (ids.has(id)) out.push({ move: id, volatiles: [...list.matchAll(/'([a-z0-9]+)'/g)].map((m) => m[1] as string).sort() });
+  }
+  if (!any) throw new HistoryFactsDataError("no move that removes and copies volatiles found in the engine source");
+  return out.sort((a, b) => (a.move < b.move ? -1 : 1));
+}
+
 /** The history facts' data for an engine checkout, an engine-data table and a format. */
 export function readHistoryFactsData(table: FactsTable, formatId: string = GOLDEN_FORMAT, engineDir: string = process.env.SHOWDOWN_DIR || DEFAULT_SHOWDOWN_DIR): HistoryFactsData {
   const stall = stallMoves(engineDir, table);
@@ -284,6 +323,8 @@ export function readHistoryFactsData(table: FactsTable, formatId: string = GOLDE
     smart_target_moves: loop.smart,
     multiaccuracy_moves: loop.multiaccuracy,
     field_activations: fieldActivations(engineDir, table),
+    protocol_starts: protocolStarts(engineDir),
+    volatile_overwrites: volatileOverwrites(engineDir, table),
   };
 }
 
@@ -320,6 +361,8 @@ export interface HistoryFactsDataFile {
   smart_target_moves?: string[];
   multiaccuracy_moves?: { move: string; hits: number }[];
   field_activations?: { id: string; duration: number }[];
+  protocol_starts?: string[];
+  volatile_overwrites?: { move: string; volatiles: string[] }[];
   /** SHA-256 of the JCS bytes of the other fields. */
   history_facts_data_hash: string;
 }
@@ -349,6 +392,8 @@ export function exportHistoryFactsData(commit: string, formatId: string, data: H
     protect_breaker_moves: [...data.protect_breaker_moves],
     ...((data.smart_target_moves ?? []).length > 0 ? { smart_target_moves: [...(data.smart_target_moves ?? [])] } : {}),
     ...((data.multiaccuracy_moves ?? []).length > 0 ? { multiaccuracy_moves: (data.multiaccuracy_moves ?? []).map((m) => ({ move: m.move, hits: m.hits })) } : {}),
+    ...((data.protocol_starts ?? []).length > 0 ? { protocol_starts: [...(data.protocol_starts ?? [])] } : {}),
+    ...((data.volatile_overwrites ?? []).length > 0 ? { volatile_overwrites: (data.volatile_overwrites ?? []).map((o) => ({ move: o.move, volatiles: [...o.volatiles] })) } : {}),
   ...((data.field_activations ?? []).length > 0 ? { field_activations: (data.field_activations ?? []).map((a) => ({ id: a.id, duration: a.duration })) } : {}),
   };
   return { ...body, history_facts_data_hash: historyFactsDataHash(body) };

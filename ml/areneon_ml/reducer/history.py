@@ -168,6 +168,10 @@ class _Action:
     nested: bool = False
     self_target: bool = False
     slot: tuple[str, str, str] | None = None  # side, letter, condition id
+    absorbed: bool = False  # a Substitute took a hit of this action
+    # the roster entries a thrown berry has been eaten by, with their `ate` before: a Substitute's
+    # absorbing or a miss in the action takes it back
+    eats: list[tuple[_Roster, bool]] = field(default_factory=list)
     move: str = ""
     targets: list[_Occupant] = field(default_factory=list)  # the Pokemon this action hit
 
@@ -196,7 +200,17 @@ class HistoryTracker:
         self._shed_tail = frozenset(data["shed_tail_copies"])
         self._smart_target = frozenset(data.get("smart_target_moves", ()))
         self._multi_accuracy = {m["move"]: m["hits"] for m in data.get("multiaccuracy_moves", ())}
+        self._protocol_starts = frozenset(data.get("protocol_starts", ()))
+        self._overwrites = {
+            o["move"]: frozenset(o["volatiles"]) for o in data.get("volatile_overwrites", ())
+        }
+        # the volatiles a `-start` gave since the last action boundary, as (occupant, key): a move
+        # that removes volatiles keeps the ones it has just copied
+        self._fresh: list[tuple[_Occupant, str]] = []
         self._slot_conditions = list(data["slot_conditions"])
+        # a move that starts a slot condition (Future Sight, Doom Desire) prints `-start|USER|move:
+        # NAME` for the condition on the target's slot: it is no volatile of the user
+        self._future_moves = frozenset(m for c in self._slot_conditions for m in c["moves"])
         self._sides: dict[str, _Side] = {"p1": _Side(), "p2": _Side()}
         self._request_moves: dict[str, set[str]] = {}
         self._guards: set[str] = set()
@@ -430,8 +444,16 @@ class HistoryTracker:
         just_cant = self._last_cant
         self._last_cant = None
         self._resolve_stall(line)
-        if line.kind in _ACTION_END and self._action is not None and not self._nested_move(line):
-            self._end_action()
+        # a blocking ability's `cant` (it has an `[of]`) is part of the move it stops: that action
+        # is still open when it comes
+        if (
+            line.kind in _ACTION_END
+            and not self._nested_move(line)
+            and not (line.kind == "cant" and "of" in line.tags)
+        ):
+            if self._action is not None:
+                self._end_action()
+            self._fresh.clear()
         if line.kind == "move":
             self._move(line, just_cant)
         else:
@@ -451,15 +473,16 @@ class HistoryTracker:
             "swap": lambda line: self._swap(_arg(line, 0), _arg(line, 1)),
             "replace": lambda line: self._replace(_arg(line, 0)),
             "faint": lambda line: self._faint(_arg(line, 0)),
-            "cant": lambda line: self._cant(_arg(line, 0), _arg(line, 1)),
+            "cant": self._cant,
             "-fail": lambda line: self._fail(_arg(line, 0)),
             "-notarget": lambda line: self._fail(_arg(line, 0)),
             "-miss": self._miss,
             "-hitcount": lambda line: self._hit_count(_arg(line, 0), _arg(line, 1)),
             "-immune": self._miss,
             "-damage": self._damage,
-            "-boost": lambda line: self._stat(_arg(line, 0), True),
-            "-unboost": lambda line: self._stat(_arg(line, 0), False),
+            "-boost": lambda line: self._stat(line, True),
+            "-unboost": lambda line: self._stat(line, False),
+            "-copyboost": self._copy_boost,
             "-enditem": self._end_item,
             "-item": self._item,
             "-transform": lambda line: self._transform(_arg(line, 0), _arg(line, 1)),
@@ -479,6 +502,14 @@ class HistoryTracker:
     def _miss(self, line: _Line) -> None:
         if self._action is not None:
             self._action.misses += 1
+            self._uneat(self._action)
+
+    @staticmethod
+    def _uneat(action: _Action) -> None:
+        """A thrown berry the action's target did not eat after all."""
+        for roster, was in action.eats:
+            roster.ate = was
+        action.eats.clear()
 
     def _end_line(self, line: _Line) -> None:
         self._volatile_end(_arg(line, 0), _arg(line, 1))
@@ -683,7 +714,20 @@ class HistoryTracker:
         if move in self._stall:
             self._pending = (side, letter, move)
 
-    def _cant(self, text: str | None, reason: str | None) -> None:
+    def _cant(self, line: _Line) -> None:
+        # A blocking ability (Damp, Armor Tail, Dazzling, Queenly Majesty) prints the holder first
+        # and the Pokemon whose move it stopped as `[of]`: the move that was blocked is that
+        # Pokemon's, still open as its action, which failed. Any other `cant` names the Pokemon
+        # that could not act.
+        of = line.tags.get("of")
+        if of is not None:
+            mover = self._at(of)
+            action = self._action
+            if mover is not None and action is not None and action.occupant is mover[2]:
+                mover[2].result = "failed"
+                self._action = None
+            return
+        text, reason = _arg(line, 0), _arg(line, 1)
         found = self._at(text)
         if found is None:
             return
@@ -769,8 +813,11 @@ class HistoryTracker:
         self._hit(action, target, False)
         action.hit = True
 
-    def _stat(self, text: str | None, raise_: bool) -> None:
-        found = self._at(text)
+    def _stat(self, line: _Line, raise_: bool) -> None:
+        # A stat at its limit prints a change of 0: the engine sets the flags only for a change.
+        if _number(line.args, 2) == 0:
+            return
+        found = self._at(_arg(line, 0))
         if found is None:
             return
         if raise_:
@@ -810,7 +857,16 @@ class HistoryTracker:
                 roster = (
                     None if eater_occ is None else self._sides[target[0]].roster.get(eater_occ.name)
                 )
-                if roster is not None:
+                # it is eaten when the throw lands (the target's `onHit`): a Substitute's absorbing
+                # or a miss, before or after this line, takes it back
+                action = self._action
+                if (
+                    roster is not None
+                    and action is not None
+                    and not action.absorbed
+                    and action.misses == 0
+                ):
+                    action.eats.append((roster, roster.ate))
                     roster.ate = True
 
     def _item(self, line: _Line) -> None:
@@ -861,6 +917,11 @@ class HistoryTracker:
 
     def _activate(self, line: _Line) -> None:
         if "damage" in line.tags:
+            # A Substitute took the hit: nothing the move's `onHit` does reaches the target (a
+            # thrown berry is not eaten).
+            if self._action is not None:
+                self._action.absorbed = True
+                self._uneat(self._action)
             self._substitute_hit(line.args[0] if line.args else None, line)
         effect = line.args[1] if len(line.args) > 1 else ""
         if not effect.startswith("move: ") or _effect_id(effect) not in self._breakers:
@@ -875,11 +936,34 @@ class HistoryTracker:
         volatile = _effect_id(name or "")
         if volatile == "":
             raise _Refusal("malformed_line")
-        if found is not None and volatile not in found[2].volatiles:
-            found[2].volatiles[volatile] = {
+        if found is None:
+            return
+        # One engine volatile prints under several derived names (`stockpile1`, `stockpile2`,
+        # `perish3`..`perish0`): it is one entry, kept under the name without the number. What the
+        # engine does not call a volatile is kept out: the type messages and an ability's count
+        # (`protocol_starts`), and the condition a move puts on the target's slot (Future Sight),
+        # which ends with its own line for the target, never for the user.
+        key = _DERIVED_SUFFIX.sub("", volatile)
+        if key in self._protocol_starts or volatile in self._future_moves:
+            return
+        self._fresh.append((found[2], key))
+        if key not in found[2].volatiles:
+            found[2].volatiles[key] = {
                 "started_turn": self._turn,
                 "after_residual": self._residual_ran(),
             }
+
+    def _copy_boost(self, line: _Line) -> None:
+        """`-copyboost|USER|TARGET|[from] move: NAME` of a move that removes some of its user's
+        volatiles and copies the target's: the ones it did not just copy are gone, with no line."""
+        origin = line.tags.get("from")
+        removed = None if origin is None else self._overwrites.get(_effect_id(origin))
+        found = self._at(_arg(line, 0))
+        if removed is None or found is None:
+            return
+        fresh = {key for occupant, key in self._fresh if occupant is found[2]}
+        for key in removed - fresh:
+            found[2].volatiles.pop(key, None)
 
     def _volatile_end(self, text: str | None, name: str | None) -> None:
         found = self._at(text)

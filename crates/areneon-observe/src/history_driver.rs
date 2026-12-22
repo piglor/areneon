@@ -55,6 +55,35 @@ impl OwnedData {
         self.counted("multiaccuracy_moves", "move", "hits")
     }
 
+    /// The moves that take volatiles off their user (`{move, volatiles}` entries); the document may leave the list out.
+    fn overwrites(&self) -> Result<Vec<(String, Vec<String>)>, String> {
+        let Some(list) = self.value.get("volatile_overwrites") else {
+            return Ok(Vec::new());
+        };
+        list.as_array()
+            .ok_or("data: volatile_overwrites is not a list")?
+            .iter()
+            .map(|entry| {
+                let name = entry
+                    .get("move")
+                    .and_then(Value::as_str)
+                    .ok_or("data: an entry of volatile_overwrites has no move")?;
+                let ids = entry
+                    .get("volatiles")
+                    .and_then(Value::as_array)
+                    .ok_or("data: an entry of volatile_overwrites has no volatiles")?
+                    .iter()
+                    .map(|v| {
+                        v.as_str()
+                            .map(str::to_owned)
+                            .ok_or("data: a volatile of volatile_overwrites is not a string")
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok((name.to_owned(), ids))
+            })
+            .collect()
+    }
+
     /// A list of `{name_key, count_key}` entries that the document may leave out (a format without them keeps its bytes).
     fn counted(
         &self,
@@ -134,6 +163,14 @@ impl OwnedData {
         let smart = self.optional_strings("smart_target_moves")?;
         let multi = self.multiaccuracy()?;
         let multi_refs: Vec<(&str, i64)> = multi.iter().map(|(m, n)| (m.as_str(), *n)).collect();
+        let protocol = self.optional_strings("protocol_starts")?;
+        let overwrites = self.overwrites()?;
+        let overwrite_lists: Vec<Vec<&str>> = overwrites.iter().map(|(_, ids)| refs(ids)).collect();
+        let overwrite_refs: Vec<(&str, &[&str])> = overwrites
+            .iter()
+            .zip(&overwrite_lists)
+            .map(|((m, _), ids)| (m.as_str(), ids.as_slice()))
+            .collect();
         let fields = self.counted("field_activations", "id", "duration")?;
         let field_refs: Vec<(&str, i64)> = fields.iter().map(|(m, n)| (m.as_str(), *n)).collect();
         let conditions = self
@@ -202,6 +239,8 @@ impl OwnedData {
             smart_target_moves: &refs(&smart),
             multiaccuracy_moves: &multi_refs,
             field_activations: &field_refs,
+            protocol_starts: &refs(&protocol),
+            volatile_overwrites: &overwrite_refs,
         };
         Ok(f(&data))
     }
@@ -590,12 +629,28 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("field_activations");
+        left_out.as_object_mut().unwrap().remove("protocol_starts");
+        left_out
+            .as_object_mut()
+            .unwrap()
+            .remove("volatile_overwrites");
         assert!(OwnedData::new(left_out).is_ok());
         for (key, edit) in [
             ("smart_target_moves", serde_json::json!([1])),
             ("multiaccuracy_moves", serde_json::json!(5)),
             ("multiaccuracy_moves", serde_json::json!([{"hits": 3}])),
             ("multiaccuracy_moves", serde_json::json!([{"move": "x"}])),
+            ("protocol_starts", serde_json::json!([1])),
+            ("volatile_overwrites", serde_json::json!({})),
+            (
+                "volatile_overwrites",
+                serde_json::json!([{"volatiles": []}]),
+            ),
+            ("volatile_overwrites", serde_json::json!([{"move": "x"}])),
+            (
+                "volatile_overwrites",
+                serde_json::json!([{"move": "x", "volatiles": [1]}]),
+            ),
             ("field_activations", serde_json::json!({})),
             ("field_activations", serde_json::json!([{"id": "x"}])),
             ("field_activations", serde_json::json!([{"duration": 2}])),
