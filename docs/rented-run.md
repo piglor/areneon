@@ -285,11 +285,10 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
   tail -f ".tmp/campaign-$RUN.log"       # Ctrl-C ends only the looking
   ```
 
-  It is finished when the log says `DONE`. When it says that it is not finished, or the machine restarted, give the same command
-  again: it goes on. When the pair did not pass or the engines differ, more hours do not help; go on with step 10.
-- [ ] Store it, and ask `release` once more for this run, with the two commands of step 8. `release` refuses while a campaign is
-  going on or not finished. One that did not pass is never finished: keep its `campaign.json` and logs by hand if you want them,
-  and give `--anyway` after reading that nothing else is on the list.
+  When the log says that it is not finished, or the machine restarted, give the same command again: it goes on. When the pair
+  did not pass or the engines differ, more hours do not help. That is a result as well, and it is stored like any other.
+- [ ] Store it, and ask `release` once more for this run, with the two commands of step 8. `release` refuses while the campaign
+  is playing. If it could still go on and you want to end it here, add `--give-up-campaign`: what there is stays in the bucket.
 
 ## 10. Pull slim copies, at home
 

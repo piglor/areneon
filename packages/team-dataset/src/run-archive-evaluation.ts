@@ -28,9 +28,9 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
-import { ARCHIVED_RUN_CONFIG, isSafeRelativePath, jcs, type Json, readProgressEvaluationRecordV2, readProgressGameRecord, readTrainingRunConfig, type RunArchiveIndex } from "@areneon/showdown-bridge";
+import { ARCHIVED_RUN_CONFIG, campaignCanGoOn, isSafeRelativePath, jcs, type Json, readProgressEvaluationRecordV2, readProgressGameRecord, readTrainingRunConfig, type RunArchiveIndex, type RunCampaignFiles } from "@areneon/showdown-bridge";
 import { type ArchivedRun, EVALUATION_ROOT, evaluationKey, evaluationsPrefix, parse, partKey, RunArchiveError, SEGMENT_BYTES, sha256Of, walk } from "./run-archive.ts";
-import { CAMPAIGN, campaignCheck, campaignFiles, type CampaignPorts } from "./run-archive-campaign.ts";
+import { CAMPAIGN, campaignCheck, campaignFiles, campaignGrewFrom, type CampaignPorts, campaignState } from "./run-archive-campaign.ts";
 import { checkSources, packFiles, type Source } from "./run-archive-pack.ts";
 import { lockFile, putPart } from "./run-archive-push.ts";
 
@@ -41,8 +41,11 @@ export interface EvaluationIndex extends Pick<RunArchiveIndex, "files" | "parts"
   readonly sequence: number;
   /** SHA-256 of the copy before this one; null for the first. */
   readonly previous: string | null;
+  /** How the battle campaign ended; there only for one. */
+  readonly state?: RunCampaignFiles["state"];
 }
 
+const CAMPAIGN_STATES: ReadonlySet<string> = new Set<RunCampaignFiles["state"]>(["passed", "difference", "unplayable", "tests_failed", "rule_not_met", "hours_used", "stopped"]);
 const LOOKS = ".looks.jsonl";
 const GENERATION = /^g[0-9]{6}$/;
 const HASH = /^[0-9a-f]{64}$/;
@@ -157,7 +160,8 @@ function readIndex(bytes: Uint8Array | null, runKey: string, root: string, seque
     const { files, parts, segment_size: segment } = index;
     const inRoot = (path: string): boolean => path === root + LOOKS || (path.startsWith(`${root}/`) && isSafeRelativePath(path));
     const sound =
-      hasKeys(index, "files,format,parts,previous,root,run_config_hash,run_key,segment_size,sequence") &&
+      hasKeys(index, `files,format,parts,previous,root,run_config_hash,run_key,segment_size,sequence${root === CAMPAIGN ? ",state" : ""}`) &&
+      (root !== CAMPAIGN || CAMPAIGN_STATES.has(index.state as string)) &&
       Buffer.from(bytesOf(index)).equals(Buffer.from(bytes)) &&
       index.format === "run-evaluation/1" && index.run_key === runKey && index.root === root && index.sequence === sequence && index.previous === previous &&
       HASH.test(index.run_config_hash) && isCount(segment) && segment > 0 &&
@@ -197,6 +201,12 @@ export function evaluationIsHere(runDir: string, index: EvaluationIndex): boolea
   });
 }
 
+/** Whether what is beside the run may be stored after this copy: all of it is still there, or it is a campaign that went on. */
+function goesOnFrom(runDir: string, last: EvaluationIndex): boolean {
+  if (last.state === undefined || !campaignCanGoOn({ state: last.state })) return evaluationIsHere(runDir, last);
+  return campaignGrewFrom(last.files, (path) => (existsSync(evaluationPath(runDir, path)) ? readFileSync(evaluationPath(runDir, path)) : null));
+}
+
 /** Nothing is known of the teams: every campaign is refused. */
 const NO_CAMPAIGN: CampaignPorts = { teams: () => new Set(), readers: {} };
 
@@ -216,7 +226,7 @@ export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root:
     }
     checkSynthetic(run, root, sources, verified, campaign);
     const last = (await storedEvaluations(store, run.runKey)).find((index) => index.root === root) ?? null;
-    if (last !== null && (last.run_config_hash !== run.configHash || !evaluationIsHere(run.dir, last))) throw new RunArchiveError("evaluation_changed");
+    if (last !== null && (last.run_config_hash !== run.configHash || !goesOnFrom(run.dir, last))) throw new RunArchiveError("evaluation_changed");
     const { files } = await packFiles(run.dir, sources, undefined, segmentBytes);
     if (last !== null && jcs(files as unknown as Json) === jcs(last.files as unknown as Json)) return last.sequence;
     checkSources(run.dir, sources);
@@ -224,7 +234,7 @@ export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root:
     const packed = await packFiles(run.dir, sources, sink, segmentBytes);
     const sequence = (last?.sequence ?? -1) + 1;
     const previous = last === null ? null : sha256Of(bytesOf(last));
-    const index: EvaluationIndex = { format: "run-evaluation/1", run_key: run.runKey, run_config_hash: run.configHash, root, sequence, previous, segment_size: segmentBytes, ...packed };
+    const index: EvaluationIndex = { format: "run-evaluation/1", run_key: run.runKey, run_config_hash: run.configHash, root, sequence, previous, ...(root === CAMPAIGN ? { state: campaignState(evaluationPath(run.dir, root)) as RunCampaignFiles["state"] } : {}), segment_size: segmentBytes, ...packed };
     const key = evaluationKey(run.runKey, root, sequence);
     try {
       await store.putIfAbsent(key, bytesOf(index));

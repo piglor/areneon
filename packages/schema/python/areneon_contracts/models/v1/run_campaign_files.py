@@ -32,7 +32,7 @@ class CampaignFile(BaseModel):
 
 class RunCampaignFiles(BaseModel):
     """
-    The files a finished battle campaign of a run's frozen pair left in `<run>.campaign/`: `files.json` there, written last by the campaign command when everything is complete, and read by the command that stores the campaign in the results bucket. A folder without it is not finished. Written as JCS bytes. The reader also checks what the contract profile cannot say: safe relative paths, sorted and unique (also ignoring case), no path both a file and a directory, sorted and unique dataset hashes, and that neither the list itself, the lock nor a log is listed.
+    The files a battle campaign of a run's frozen pair left in `<run>.campaign/` when it ended, however it ended: `files.json` there, written last by the campaign command and removed by it before a campaign goes on. The command that stores the campaign in the results bucket reads it. A folder without it is being played or was cut off. Written as JCS bytes. The reader also checks what the contract profile cannot say: safe relative paths, sorted and unique (also ignoring case), no path both a file and a directory, sorted and unique dataset hashes, and that neither the list itself, the lock nor a log is listed. Only a campaign that passed is evidence for a ledger (`assertCampaignEvidence`).
     """
 
     model_config = ConfigDict(
@@ -54,6 +54,18 @@ class RunCampaignFiles(BaseModel):
     generation: Annotated[StrictInt, Field(ge=0, le=999999)]
     """
     The generation the pair was frozen at.
+    """
+    state: Literal[
+        "passed",
+        "difference",
+        "unplayable",
+        "tests_failed",
+        "rule_not_met",
+        "hours_used",
+        "stopped",
+    ]
+    """
+    How the campaign ended. `passed`: complete, every test and every battle. `difference`: the two engines differ in a battle. `unplayable`: a battle could not be played. `tests_failed`: the pair did not pass one of its tests. `rule_not_met`: every battle was played without a difference, but the rule's counts of battles, steps or refused sheet blocks are not met. These five are final. `hours_used` (the limit) and `stopped` (ended from outside, or by a failed process) can go on.
     """
     dataset_hashes: Annotated[list[DatasetHash], Field(max_length=16, min_length=1)]
     """

@@ -5,13 +5,14 @@
 //       the machine: put every committed generation that is not in the bucket yet; with --follow, keep going as the
 //       run commits more, until generation N is there or the watchdog has stopped the run
 //   run-archive.ts push-evaluations --run-dir DIR --bucket NAME [--evaluation-dataset DIR]...
-//       the machine: put the finished evaluations and the finished battle campaign beside the run in the bucket (release does it too, with the
+//       the machine: put the finished evaluations and the battle campaign, however it ended, beside the run in the bucket (release does it too, with the
 //       same option); a team dataset other than the run's own must be given, and is read to see that it is synthetic
 //   run-archive.ts check --run-dir DIR --bucket NAME
 //       the machine: the credential can list this run's results and may not delete
-//   run-archive.ts release --run-dir DIR --bucket NAME [--anyway]
+//   run-archive.ts release --run-dir DIR --bucket NAME [--anyway] [--give-up-campaign]
 //       the machine, after the run: push what is left and say whether the machine may be given up; refused, with what
-//       would be lost, until everything is stored and read back, or until --anyway
+//       would be lost, until everything is stored and read back, or until --anyway;
+//       a battle campaign that could still go on is given up only with --give-up-campaign
 //   run-archive.ts pull --run-key KEY --out DIR --bucket NAME [--python FILE] [--read-only | --slim] [--to-generation N]
 //       the owner, or a new machine: rebuild the whole run in a fresh directory, verify it and leave a receipt; with
 //       --read-only only to look at it (the watchdog refuses to start it), with --slim also without the bulk files; with --to-generation to go back to an older generation
@@ -71,6 +72,7 @@ const OPTIONS = {
   follow: { type: "boolean" },
   "until-generation": { type: "string" },
   anyway: { type: "boolean" },
+  "give-up-campaign": { type: "boolean" },
   "evaluation-dataset": { type: "string", multiple: true },
 } as const;
 const PULL_OPTIONS = { "run-key": { type: "string" }, out: { type: "string" }, bucket: { type: "string" }, python: { type: "string", default: ".venv/bin/python" }, "read-only": { type: "boolean" }, slim: { type: "boolean" }, "to-generation": { type: "string" } } as const;
@@ -90,14 +92,14 @@ function pullOptions(argv: readonly string[]): { runKey: string; out: string; py
   return { runKey, out, python, readOnly: readOnly === true, slim: slim === true, ...(to === undefined ? {} : { toGeneration: Number(to) }) };
 }
 
-function options(argv: readonly string[], releasing: boolean): { dir: string; bucket: string; until: number | null; anyway: boolean; datasets: string[] } {
+function options(argv: readonly string[], releasing: boolean): { dir: string; bucket: string; until: number | null; anyway: boolean; giveUp: boolean; datasets: string[] } {
   const values = parsed(() => parseArgs({ args: [...argv], options: OPTIONS, strict: true, allowPositionals: false }).values);
-  const { "run-dir": dir, bucket, follow, "until-generation": until, anyway, "evaluation-dataset": datasets } = values;
-  if (releasing ? follow === true || until !== undefined : anyway === true) throw new UsageError("--anyway is for release, --follow and --until-generation are for push");
+  const { "run-dir": dir, bucket, follow, "until-generation": until, anyway, "give-up-campaign": giveUp, "evaluation-dataset": datasets } = values;
+  if (releasing ? follow === true || until !== undefined : anyway === true || giveUp === true) throw new UsageError("--anyway and --give-up-campaign are for release, --follow and --until-generation are for push");
   if (dir === undefined || bucket === undefined) throw new UsageError("--run-dir and --bucket are required");
   if ((follow === true) !== (until !== undefined)) throw new UsageError("--follow and --until-generation go together");
   if (until !== undefined && !GENERATION.test(until)) throw new UsageError("--until-generation is a generation number");
-  return { dir: resolve(dir), bucket, until: until === undefined ? null : Number(until), anyway: anyway === true, datasets: datasets ?? [] };
+  return { dir: resolve(dir), bucket, until: until === undefined ? null : Number(until), anyway: anyway === true, giveUp: giveUp === true, datasets: datasets ?? [] };
 }
 
 const report = (error: unknown, deps: RunArchiveDeps): void => {
@@ -162,7 +164,7 @@ const campaignPorts = (dir: string, deps: RunArchiveDeps): CampaignPorts => ({ t
  * Whether the machine may be given up; with `anyway`, what goes with it. An expired credential is a likely reason to ask, so
  * a store failure is no refusal: it is tried once more, and then nothing is stored with a credential that was not checked.
  */
-async function release(store: ObjectStore, run: ArchivedRun, anyway: boolean, verified: readonly string[], check: () => Promise<number>, deps: RunArchiveDeps): Promise<number> {
+async function release(store: ObjectStore, run: ArchivedRun, { anyway, giveUp }: { anyway: boolean; giveUp: boolean }, verified: readonly string[], check: () => Promise<number>, deps: RunArchiveDeps): Promise<number> {
   const say = (line: string): void => deps.err(`run-archive: ${line}`);
   const failed = async (): Promise<ObjectStoreError | null> => {
     try {
@@ -181,13 +183,17 @@ async function release(store: ObjectStore, run: ArchivedRun, anyway: boolean, ve
       await deps.sleep(POLL_MS);
       unusable = await failed();
     }
-    const losses = await releaseLosses({ store, run, unusable, verified, campaign: campaignPorts(run.dir, deps), alive: deps.alive, say });
+    const { losses, unfinishedCampaign } = await releaseLosses({ store, run, unusable, verified, campaign: campaignPorts(run.dir, deps), alive: deps.alive, say });
     for (const loss of losses) say(`not known to be in the bucket, so lost with this machine: ${loss}`);
+    if (unfinishedCampaign !== null && !giveUp) {
+      say(`campaign_unfinished: the battle campaign beside the run can still go on; ${unfinishedCampaign === "stored" ? "what there is was to be stored (a loss named above says if not)" : "it was cut off without its list, so nothing of it is stored: start its command once more"}. Go on with it, or give it up with --give-up-campaign`);
+      return 1;
+    }
     if (losses.length > 0 && !anyway) {
       say("release_refused: keep the machine, start the push again and ask once more; --anyway gives it up with these losses");
       return 1;
     }
-    deps.out(JSON.stringify({ run_key: run.runKey, release: true, losses }));
+    deps.out(JSON.stringify({ run_key: run.runKey, release: true, losses, ...(unfinishedCampaign === null ? {} : { campaign_given_up: true }) }));
     return 0;
   } finally {
     unlock();
@@ -211,7 +217,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       deps.out(JSON.stringify({ run_key: runKey, generations: receipt.index_hashes.length, objects: receipt.objects.length, slim: receipt.slim }));
       return 0;
     }
-    const { dir, until, anyway, datasets } = options(rest, command === "release");
+    const { dir, until, anyway, giveUp, datasets } = options(rest, command === "release");
     if (datasets.length > 0 && command !== "release" && command !== "push-evaluations") throw new UsageError("--evaluation-dataset is for release and push-evaluations");
     if (command !== "push" && until !== null) throw new UsageError("--follow is for push");
     const run = await openRun(dir);
@@ -223,7 +229,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       if (!(await deps.deleteIsDenied(settings, deleteProbeKey(run.runKey)))) throw new RunArchiveError("delete_allowed");
       return generations;
     };
-    if (command === "release") return await release(store, run, anyway, verifiedDatasets(dir, datasets, deps), check, deps);
+    if (command === "release") return await release(store, run, { anyway, giveUp }, verifiedDatasets(dir, datasets, deps), check, deps);
     const generations = await check();
     if (command === "check") {
       deps.out(JSON.stringify({ run_key: run.runKey, generations, delete_denied: true }));

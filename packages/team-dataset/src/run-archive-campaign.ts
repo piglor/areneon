@@ -1,7 +1,10 @@
 // The battle campaign of a run's frozen pair, in `<run>.campaign/`: which of its
 // files are kept in the results bucket, and the proof that they are of this run
-// and of synthetic teams. The campaign command writes `files.json` last, so a
-// folder without it is not finished.
+// and of synthetic teams. The campaign command writes `files.json` at every end,
+// with how it ended; a folder without it is being played or was cut off. A
+// campaign that failed is kept like one that passed: a difference between the
+// engines is a result. One that can still go on is kept as far as it is, and
+// again when it has more; its shards only grow meanwhile.
 //
 // The proof is by content, never by a label: every battle names both its teams
 // by hash, and each must be one of the run's own verified synthetic dataset;
@@ -15,7 +18,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { isUnlistedCampaignFile, jcs, type Json, readRunCampaignFiles, runCampaignFilesBytes, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { isUnlistedCampaignFile, jcs, type Json, readRunCampaignFiles, type RunCampaignFiles, runCampaignFilesBytes, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { type ArchivedRun, RunArchiveError, sha256Of, walk } from "./run-archive.ts";
 import type { Source } from "./run-archive-pack.ts";
 
@@ -42,6 +45,25 @@ export function campaignFiles(at: string): Source[] {
   const same = Buffer.from(runCampaignFilesBytes(list)).equals(bytes) && jcs(there.sort() as Json) === jcs(list.files.map((file) => file.path));
   if (!same || list.files.some(({ path, size, sha256 }) => jcs({ size, sha256 }) !== jcs(hashOf(path)))) throw new RunArchiveError("evaluation_changed");
   return [...list.files.map((file) => file.path), "files.json"].map((path) => ({ path: `${CAMPAIGN}/${path}`, file: join(at, path) }));
+}
+
+/** How a campaign beside a run ended, or null when it has no list: it goes on, was cut off, or its list cannot be read. */
+export function campaignState(at: string): RunCampaignFiles["state"] | null {
+  try {
+    return readRunCampaignFiles(JSON.parse(readFileSync(join(at, "files.json"), "utf8"))).state;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether the files of an earlier copy that could go on are still what the campaign grew from: every shard begins with the old one, and the pair is the same. */
+export function campaignGrewFrom(files: readonly { path: string; size: number; sha256: string }[], read: (path: string) => Buffer | null): boolean {
+  return files.every(({ path, size, sha256 }) => {
+    const isPair = path === `${CAMPAIGN}/pair-identity.json`;
+    if (!isPair && !path.endsWith(".jsonl")) return true;
+    const bytes = read(path);
+    return bytes !== null && sha256Of(isPair ? bytes : bytes.subarray(0, size)) === sha256;
+  });
 }
 
 type Rec = Readonly<Record<string, unknown>>;

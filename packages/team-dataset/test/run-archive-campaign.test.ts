@@ -62,7 +62,7 @@ function finish(change: Rec = {}): void {
   rmSync(join(at, "files.json"), { force: true });
   const paths = walk(at, ".").map((path) => path.slice(2)).filter((path) => path !== ".lock" && !path.startsWith("logs/")).sort();
   const files = paths.map((path) => ({ path, size: readFileSync(join(at, path)).byteLength, sha256: sha256Of(readFileSync(join(at, path))) }));
-  put(at, "files.json", jcs({ schema_version: 1, data_class: "synthetic", run_key: RUN_KEY, run_config_hash: CONFIG_HASH, generation: 0, dataset_hashes: [DATASET_HASH], files, ...change } as unknown as Json));
+  put(at, "files.json", jcs({ schema_version: 1, data_class: "synthetic", run_key: RUN_KEY, run_config_hash: CONFIG_HASH, generation: 0, state: "passed", dataset_hashes: [DATASET_HASH], files, ...change } as unknown as Json));
 }
 /** A finished campaign; `files` replaces or adds. */
 function campaign(files: Record<string, string> = {}, change: Rec = {}): void {
@@ -124,6 +124,43 @@ describe("storing the battle campaign of a run's pair", () => {
     expect(store.writes).toEqual([]);
   });
 
+  it.each(["difference", "unplayable", "tests_failed", "rule_not_met"])("stores a campaign that ended with %s, and nothing may change after it", async (state) => {
+    campaign({}, { state });
+    rmSync(join(at, "pair-tests.json")); // a test that was not passed leaves no results
+    finish({ state });
+    expect(await push()).toBe(0);
+    const [stored] = await storedEvaluations(store, RUN_KEY);
+    expect(stored?.state).toBe(state);
+    put(at, "shards/shard-0.jsonl", lines(BATTLE, UNPLAYABLE, BATTLE));
+    finish({ state: "passed" });
+    expect(await code()).toBe("evaluation_changed");
+  });
+
+  it.each(["hours_used", "stopped"])("stores a campaign that ended with %s as far as it is, and again when it went on", async (state) => {
+    campaign({}, { state });
+    expect(await push()).toBe(0);
+    put(at, "shards/shard-0.jsonl", lines(BATTLE, UNPLAYABLE, BATTLE));
+    put(at, "shards/shard-1.jsonl", lines(BATTLE));
+    put(at, "campaign.json", JSON.stringify(changed(STATE, { used_ms: 99 })));
+    rmSync(join(at, "files.json"));
+    expect(await code()).toBe("evaluation_unfinished"); // it goes on
+    for (const [path, content] of [["shards/shard-0.jsonl", lines(UNPLAYABLE, BATTLE)], ["pair-identity.json", `${JSON.stringify(IDENTITY)}\n`]] as const) {
+      const before = readFileSync(join(at, path), "utf8");
+      put(at, path, content); // not what was stored, and more
+      finish();
+      expect(await code(), path).toBe("evaluation_changed");
+      put(at, path, before);
+    }
+    const tests = readFileSync(join(at, "tests/shard-0.jsonl"), "utf8");
+    removeDir(join(at, "tests"));
+    finish();
+    expect(await code()).toBe("evaluation_changed"); // battles that were stored are gone
+    put(at, "tests/shard-0.jsonl", tests);
+    finish();
+    expect(await push()).toBe(1);
+    expect((await storedEvaluations(store, RUN_KEY))[0]?.state).toBe("passed");
+  });
+
   const mix = SOURCE.actor_mix as Rec;
   const shard = (row: Rec): Record<string, string> => ({ "shards/shard-0.jsonl": lines(row) });
   const unplayable = (change: Rec): Record<string, string> => shard(changed(UNPLAYABLE, { unplayable: changed(UNPLAYABLE.unplayable as Rec, change) }));
@@ -149,7 +186,6 @@ describe("storing the battle campaign of a run's pair", () => {
     ["test results of another pair", { "pair-tests.json": JSON.stringify(changed(PAIR_TESTS, { policy_id: "x" })) }],
     ["test results with a field nobody knows", { "pair-tests.json": JSON.stringify(changed(PAIR_TESTS, { t1: { ...(PAIR_TESTS.t1 as Rec), note: "x" } })) }],
     ["a settings file its reader refuses", { "campaign.json": JSON.stringify(changed(STATE, { team: "x" })) }],
-    ["a campaign that is not complete", { "campaign.json": JSON.stringify(changed(STATE, { complete: false })) }],
     ["a health report with an alarm's words", { "pair-tests.health.json": JSON.stringify(changed(HEALTH, { roles: { preview: ROLE, battle: changed(ROLE, { alarms: ["x"] }) } })) }],
     ["a file nobody has a reader for", { "notes.json": "{}" }],
     ["a file whose name is a property of every object", { "constructor": "{}" }],
@@ -182,27 +218,77 @@ describe("storing the battle campaign of a run's pair", () => {
     expect(store.writes).toEqual([]);
   });
 
-  it("is stored by the command and asked for by release, on the teams of the run's own dataset", async () => {
-    campaign();
-    put(`${dir}.watch`, "watch.json", watchState());
-    const said: string[] = [];
+  describe("release", () => {
+    let said: string[];
+    let teams: Set<string>;
     const unwanted = (): never => {
       throw new Error("not used here");
     };
-    const asked: unknown[] = [];
-    let teams = new Set<string>();
-    const cli = (command: string): Promise<number> =>
-      runArchiveCli([command, "--run-dir", dir, "--bucket", BUCKET], {
+    const cli = (command: string, ...more: string[]): Promise<number> => {
+      said = [];
+      return runArchiveCli([command, "--run-dir", dir, "--bucket", BUCKET, ...more], {
         env: ENV_TOKEN, openStore: () => store, deleteIsDenied: () => Promise.resolve(true), provenance: unwanted, sheetConfig: unwanted, alive: () => false, sleep: unwanted, syntheticDataset: unwanted,
-        syntheticTeams: (config) => (asked.push(config.team_dataset?.dataset_hash), teams), out: (line) => said.push(line), err: (line) => said.push(line),
+        syntheticTeams: (config) => (config.team_dataset?.dataset_hash === DATASET_HASH ? teams : new Set()), out: (line) => said.push(line), err: (line) => said.push(line),
       });
-    expect(await cli("release")).toBe(1); // the dataset does not hold the teams
-    expect(said.join("\n")).toContain("so lost with this machine: the evaluation results in campaign (run archive refused: an evaluation is not proven");
-    teams = new Set(TEAMS);
-    expect(await cli("push-evaluations")).toBe(0);
-    expect(said.at(-1)).toContain('"evaluations":{"campaign":0}');
-    expect(await cli("release")).toBe(0);
-    expect(new Set(asked)).toEqual(new Set([DATASET_HASH]));
+    };
+    const NOT_STORED = "so lost with this machine: the evaluation results in campaign (run archive refused: an evaluation is not proven";
+    beforeEach(() => {
+      put(`${dir}.watch`, "watch.json", watchState());
+      teams = new Set(TEAMS);
+    });
+
+    it("stores a campaign itself, takes one that failed, and refuses while it cannot be proven synthetic", async () => {
+      campaign({}, { state: "difference" });
+      teams = new Set();
+      expect(await cli("release")).toBe(1);
+      expect(said.join("\n")).toContain(NOT_STORED);
+      expect(await cli("release", "--give-up-campaign")).toBe(1); // it is not unfinished: that flag is not for this
+      teams = new Set(TEAMS);
+      expect(await cli("release")).toBe(0);
+      expect(said.at(-1)).toContain('"losses":[]}');
+      expect((await storedEvaluations(store, RUN_KEY))[0]?.state).toBe("difference");
+      expect(await cli("push-evaluations")).toBe(0);
+      expect(said.at(-1)).toContain('"evaluations":{"campaign":0}');
+    });
+
+    it.each(["hours_used", "stopped"])("gives up a campaign that ended with %s only by its own flag, and stores what there is", async (state) => {
+      campaign({}, { state });
+      for (const flags of [[], ["--anyway"]]) {
+        expect(await cli("release", ...flags)).toBe(1);
+        expect(said.at(-1)).toContain("campaign_unfinished");
+      }
+      expect((await storedEvaluations(store, RUN_KEY))[0]?.state).toBe(state);
+      expect(await cli("release", "--give-up-campaign")).toBe(0);
+      expect(said.at(-1)).toContain('"losses":[],"campaign_given_up":true');
+    });
+
+    it("needs both flags when what there is could not be stored either", async () => {
+      campaign({}, { state: "stopped" });
+      teams = new Set();
+      expect(await cli("release", "--give-up-campaign")).toBe(1);
+      expect(said.join("\n")).toContain(NOT_STORED);
+      expect(await cli("release", "--anyway")).toBe(1);
+      expect(await cli("release", "--anyway", "--give-up-campaign")).toBe(0);
+    });
+
+    it("gives up one that was cut off without its list only by the flag, and says that nothing of it is stored", async () => {
+      campaign();
+      rmSync(join(at, "files.json"));
+      expect(await cli("release", "--anyway")).toBe(1);
+      expect(said.at(-1)).toContain("nothing of it is stored");
+      expect(await cli("release", "--give-up-campaign")).toBe(0);
+      expect(await storedEvaluations(store, RUN_KEY)).toEqual([]);
+    });
+
+    it("never lets the machine go while a campaign is playing, whatever the flags", async () => {
+      campaign({}, { state: "stopped" });
+      const unlock = lockFile(join(at, ".lock")) as () => void;
+      expect(await cli("release", "--anyway", "--give-up-campaign")).toBe(1);
+      expect(said.at(-1)).toContain("evaluation_running");
+      expect(store.writes).toEqual([]);
+      unlock();
+      expect(await cli("push", "--give-up-campaign")).toBe(2);
+    });
   });
 
   it("knows the campaign's fixed words, and accepts the optional parts of a line in every form", async () => {

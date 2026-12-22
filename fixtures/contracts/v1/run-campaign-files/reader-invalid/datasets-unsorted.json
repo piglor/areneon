@@ -4,6 +4,7 @@
   "run_key": "tiny-run",
   "run_config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "generation": 40,
+  "state": "passed",
   "dataset_hashes": [
     "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"

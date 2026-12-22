@@ -1,6 +1,7 @@
-// The RunCampaignFiles contract: what a finished battle campaign of a run's
-// frozen pair left beside the run (`<run>.campaign/files.json`). The campaign
-// command writes it last; the results archive reads it. The schema says the
+// The RunCampaignFiles contract: what a battle campaign of a run's frozen pair
+// left beside the run when it ended, and how it ended
+// (`<run>.campaign/files.json`). The campaign command writes it last; the results
+// archive reads it, and whoever makes a ledger from the battles. The schema says the
 // shape, the reader the rules it cannot say. Messages never quote a path.
 
 import { ajvFor } from "@areneon/schema/ajv";
@@ -33,6 +34,14 @@ export function readRunCampaignFiles(value: unknown): RunCampaignFiles {
   if (paths.some(isUnlistedCampaignFile)) fail("the list itself, the lock and the logs are not listed");
   if (list.dataset_hashes.some((hash, at) => at > 0 && hash <= (list.dataset_hashes[at - 1] as string))) fail("dataset hashes must be sorted, each once");
   return list;
+}
+
+/** Whether the same command can go on with the campaign: its files may still grow. */
+export const campaignCanGoOn = (list: Pick<RunCampaignFiles, "state">): boolean => list.state === "hours_used" || list.state === "stopped";
+
+/** Refuse every campaign as evidence but one that passed: what failed or was stopped is kept to be looked at, never to admit an engine. */
+export function assertCampaignEvidence(list: Pick<RunCampaignFiles, "state">): void {
+  if (list.state !== "passed") fail("only a campaign that passed is evidence for a ledger");
 }
 
 /** The bytes the list is stored as: its JCS form. */

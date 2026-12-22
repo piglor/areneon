@@ -14,6 +14,7 @@ export function runCampaignFilesSamples(): { valid: Cases; invalid: Cases; reade
     run_key: "tiny-run",
     run_config_hash: "a".repeat(64),
     generation: 40,
+    state: "passed",
     dataset_hashes: ["b".repeat(64), "c".repeat(64)],
     files: [file("campaign.json", 512, "1"), file("pair-identity.json", 300, "2"), file("pair-tests.json", 900, "3"), file("progress/g000040/progress.json", 40_960, "4"), file("shards/shard-000.jsonl", 245_000_000, "5"), file("tests/shard-000.jsonl", 60_000_000, "6")],
   };
@@ -26,6 +27,7 @@ export function runCampaignFilesSamples(): { valid: Cases; invalid: Cases; reade
   return {
     valid: {
       "run-campaign-files/finished": base,
+      ...Object.fromEntries(["difference", "unplayable", "tests_failed", "rule_not_met", "hours_used", "stopped"].map((state) => [`run-campaign-files/state-${state.replaceAll("_", "-")}`, change((copy) => (copy.state = state))])),
       "run-campaign-files/one-file": change((copy) => ((copy.files = [file("campaign.json", 0, "1")]), (copy.dataset_hashes = ["b".repeat(64)]))),
     },
     invalid: {
@@ -34,6 +36,8 @@ export function runCampaignFilesSamples(): { valid: Cases; invalid: Cases; reade
       "run-campaign-files/next-version": change((copy) => (copy.schema_version = 2)),
       "run-campaign-files/not-synthetic": change((copy) => (copy.data_class = "public")),
       "run-campaign-files/missing-generation": change((copy) => delete copy.generation),
+      "run-campaign-files/missing-state": change((copy) => delete copy.state),
+      "run-campaign-files/unknown-state": change((copy) => (copy.state = "complete")),
       "run-campaign-files/negative-generation": change((copy) => (copy.generation = -1)),
       "run-campaign-files/run-name-empty": change((copy) => (copy.run_key = "")),
       "run-campaign-files/short-config-hash": change((copy) => (copy.run_config_hash = "a".repeat(63))),

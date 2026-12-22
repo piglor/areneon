@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { isUnlistedCampaignFile, readRunCampaignFiles, RunCampaignFilesError, runCampaignFilesBytes } from "../src/index.ts";
+import { assertCampaignEvidence, campaignCanGoOn, isUnlistedCampaignFile, readRunCampaignFiles, RunCampaignFilesError, runCampaignFilesBytes } from "../src/index.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 
 const dir = (kind: string): string => join(SAMPLES_DIR, `v1/run-campaign-files/${kind}`);
@@ -46,6 +46,17 @@ describe("the RunCampaignFiles reader", () => {
       expect(read, name).toThrow(message);
       expect(read, name).not.toThrow(/campaign\.json|shards|play/);
     }
+  });
+
+  it("takes only a campaign that passed as evidence, and knows which can go on", () => {
+    const states = names("valid").map((name) => readRunCampaignFiles(load("valid", name)));
+    expect(new Set(states.map((list) => list.state)).size).toBe(7);
+    for (const list of states) {
+      if (list.state === "passed") expect(() => assertCampaignEvidence(list)).not.toThrow();
+      else expect(() => assertCampaignEvidence(list), list.state).toThrow("only a campaign that passed");
+      expect(campaignCanGoOn(list), list.state).toBe(["hours_used", "stopped"].includes(list.state));
+    }
+    expect(() => assertCampaignEvidence({} as never)).toThrow(RunCampaignFilesError);
   });
 
   it("knows what may be in the folder without being listed", () => {
