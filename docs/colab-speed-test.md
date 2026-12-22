@@ -80,9 +80,9 @@ cost more an hour, and its figures would not describe the setup the test is made
 ## Which machines it accepts
 
 It refuses to start, before installing anything, on fewer than 8 vCPUs, less than 28 GiB of memory, less than
-22 GiB of it free, less than 40 GiB of free disk,
-no GPU or another one than an L4, a GPU driver older than CUDA 12.6, or a wrong pin. A
-refused runtime ends by itself after a minute, because nothing was measured on it yet; open the link again with the right one.
+22 GiB of it free, less than 40 GiB of free disk, no GPU or another one than an L4, a GPU driver older than CUDA 12.6, a
+wrong pin, or when a file of the install cannot be downloaded. A refused runtime ends by itself after a minute, because
+nothing was measured on it yet; open the link again with the right one.
 
 - **12 vCPUs or more** (what users report for a high-RAM L4): as planned.
 - **8 to 11 vCPUs**: the same settings run and give a valid ratio, with a caution. The Showdown arm keeps more cores busy

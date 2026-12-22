@@ -10,6 +10,10 @@ import re
 import subprocess
 import traceback
 import types
+import urllib.error
+import urllib.request
+from email.message import Message
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any
 
@@ -125,6 +129,7 @@ def test_the_machine_and_the_pins_are_checked_before_anything_is_installed_or_pl
         "st.gpu_index(",
         "st.require_gpu(",
         "st.check_pins(",
+        "downloads())",
         "watchdog.start(",
         "st.install(",
         "np.machine_facts(",
@@ -461,17 +466,12 @@ def test_the_last_resort_ends_the_runtime_only_after_drive_has_the_results(
     assert smoke.did == ["end"], "a smoke measured nothing that could be lost"
 
 
-def _refused_machine(tmp: Path, colab: Colab | None, **changed: Any) -> None:
-    """Runs the machine checks of the second cell on a machine that is refused."""
-    [checks] = [
-        n
-        for n in ast.parse(_code()[1]).body
-        if isinstance(n, ast.Try) and "check_machine" in ast.unparse(n)
-    ]
-    names = {
+def _checks(tmp: Path, colab: Colab | None, **changed: Any) -> None:
+    """Runs the checks of the second cell (machine, pins, downloads) in the names it gives them."""
+    names: dict[str, Any] = {
         "st": st,
         "np": np,
-        "machine": {"vcpus": 2, "ram_gib": 12, "ram_available_gib": 9, "disk_free_gib": 90},
+        "machine": {"vcpus": 12, "ram_gib": 50, "ram_available_gib": 48, "disk_free_gib": 90},
         "SMOKE_ONLY": False,
         "DISCONNECT_AT_END": True,
         "HERE": tmp,
@@ -480,23 +480,164 @@ def _refused_machine(tmp: Path, colab: Colab | None, **changed: Any) -> None:
         "threading": None if colab is None else types.SimpleNamespace(Timer=colab.timer),
         **changed,
     }
-    with pytest.raises(st.Refused, match="vCPUs"):
-        exec(compile(ast.Module([checks], []), "the machine checks", "exec"), names)
+    names.setdefault("refuse", _own("refuse", **names))
+    [checks] = [
+        n
+        for n in ast.parse(_code()[1]).body
+        if isinstance(n, ast.Try) and "check_machine" in ast.unparse(n)
+    ]
+    exec(compile(ast.Module([checks], []), "the checks", "exec"), names)
+
+
+SMALL = {"vcpus": 2, "ram_gib": 12, "ram_available_gib": 9, "disk_free_gib": 90}
 
 
 def test_a_refused_machine_ends_itself_unless_it_holds_results(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    fresh = Colab()
-    _refused_machine(tmp_path, fresh)
+    fresh, kept = Colab(), Colab()
+    (tmp_path / "speed-test-results/empty").mkdir(parents=True)
+    with pytest.raises(st.Refused, match="vCPUs"):
+        _checks(tmp_path, fresh, machine=SMALL)
     assert fresh.did == ["timer 1"]
     assert "ends by itself in a minute" in capsys.readouterr().out
-    kept = Colab()
-    _refused_machine(tmp_path, kept, DISCONNECT_AT_END=False)
-    _refused_machine(tmp_path, None)
-    (tmp_path / "speed-test-results").mkdir()
-    _refused_machine(tmp_path, kept)
-    assert kept.did == [] and "THIS MACHINE IS REFUSED" in capsys.readouterr().out
+    with pytest.raises(st.Refused):
+        _checks(tmp_path, kept, machine=SMALL, DISCONNECT_AT_END=False)
+    with pytest.raises(st.Refused):
+        _checks(tmp_path, None, machine=SMALL)
+    (tmp_path / "speed-test-results/empty/pair1-native.json").write_text("{}")
+    with pytest.raises(st.Refused):
+        _checks(tmp_path, kept, machine=SMALL)
+    assert kept.did == [] and "THE TEST CANNOT RUN" in capsys.readouterr().out
+
+
+def test_a_missing_download_stops_before_the_install(tmp_path: Path) -> None:
+    helper = types.SimpleNamespace(
+        **{name: getattr(st, name) for name in ("check_machine", "FULL_LIMITS", "Refused")},
+        read_json=st.read_json,
+        NATIVE_PROFILE=st.NATIVE_PROFILE,
+        require_gpu=st.require_gpu,
+        gpu_index=lambda *_a, **_k: "cu130",
+        fetch_commit=lambda *_a: None,
+        check_pins=lambda *_a: {},
+    )
+    shell = types.SimpleNamespace(shell=lambda _argv: "NVIDIA L4, 23034\n", Refused=st.Refused)
+    given: dict[str, Any] = {
+        "st": helper,
+        "np": shell,
+        "root": ROOT,
+        "COMMIT": "c",
+        "MODULE": "m",
+        "downloads": lambda: ["a/one", "a/two"],
+    }
+    colab = Colab()
+    _checks(tmp_path, colab, **given, problem_of=lambda _url: None)
+    assert colab.did == []
+    with pytest.raises(st.Refused, match="a download is missing: two is not there"):
+        _checks(
+            tmp_path,
+            colab,
+            **given,
+            problem_of=lambda url: "two is not there" if url == "a/two" else None,
+        )
+    assert colab.did == ["timer 1"]
+
+
+def test_a_download_is_asked_for_and_not_taken() -> None:
+    answers: list[Any] = []
+    asked: list[tuple[str, str]] = []
+    slept: list[float] = []
+
+    def urlopen(request: Any, timeout: int) -> Any:
+        assert timeout
+        asked.append((request.get_method(), request.full_url))
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return types.SimpleNamespace(close=lambda: None)
+
+    def http(code: int) -> Exception:
+        return urllib.error.HTTPError("https://x/f.gz", code, "no", Message(), None)
+
+    network = types.SimpleNamespace(
+        error=urllib.error,
+        request=types.SimpleNamespace(Request=urllib.request.Request, urlopen=urlopen),
+    )
+    problem_of = _own(
+        "problem_of",
+        urllib=network,
+        HTTPStatus=HTTPStatus,
+        time=types.SimpleNamespace(sleep=slept.append),
+    )
+    answers[:] = [None]
+    assert problem_of("https://x/f.gz") is None and asked == [("HEAD", "https://x/f.gz")]
+    answers[:] = [http(404)]
+    assert problem_of("https://x/f.gz") == "f.gz is not there (HTTP 404)"
+    answers[:] = [http(503), TimeoutError("slow"), None]
+    assert problem_of("https://x/f.gz") is None, "a passing trouble is asked again"
+    answers[:] = [TimeoutError("slow")] * 3
+    assert problem_of("https://x/f.gz") == "f.gz cannot be reached (slow)"
+    assert answers == []
+
+
+def test_every_download_of_the_install_is_checked() -> None:
+    config = json.loads((ROOT / st.CONFIG).read_text())
+    ledger = config["generation"]["backends"][0]["admission_hash"]
+    urls = _own(
+        "downloads",
+        REPO="o/r",
+        MODULE="7" * 40,
+        pins={"ledger": ledger},
+        index="cu130",
+        root=ROOT,
+        np=np,
+        st=st,
+    )()
+    form = np.ledger_form(ROOT, ledger[:12])
+    assert form.is_file()
+    names = [url.rsplit("/", 1)[1] for url in urls]
+    assert names == [
+        f"native-module-{'7' * 12}.tar.gz",
+        f"native-module-{'7' * 12}.manifest.json",
+        f"{config['format_id']}.native-battle.admission-{ledger[:12]}.jsonl.gz",
+        np.DATASET_ASSET,
+        "seat-record.json",
+        "torch-2.14.1%2Bcu130-cp312-cp312-manylinux_2_28_x86_64.whl",
+    ]
+    assert all(url.startswith("https://github.com/o/r/releases/download/") for url in urls[:5])
+
+
+@pytest.mark.parametrize("commit", ["abc", "main; echo x", "d" * 40])
+def test_a_wrong_commit_is_a_plain_sentence_and_nothing_runs_from_it(
+    commit: str, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = _code()[1]
+    start, stop = source.index("fetch = ("), source.index('os.chdir("areneon")')
+    ran: list[str] = []
+
+    def run(command: str, **_how: Any) -> Any:
+        ran.append(command)
+        return types.SimpleNamespace(returncode=128)
+
+    colab = Colab()
+    names: dict[str, Any] = {
+        "COMMIT": commit,
+        "MODULE": "7" * 40,
+        "REPO": "o/r",
+        "HERE": tmp_path,
+        "runtime": colab,
+        "DISCONNECT_AT_END": True,
+        "end": colab.unassign,
+        "threading": types.SimpleNamespace(Timer=colab.timer),
+        "re": re,
+        "subprocess": types.SimpleNamespace(run=run),
+    }
+    names["refuse"] = _own("refuse", **names)
+    with pytest.raises(RuntimeError, match="the pinned commit could not be fetched"):
+        exec(compile(source[start:stop], "the fetch", "exec"), names)
+    out = capsys.readouterr().out
+    assert "are not to be changed" in out and "open the notebook again by the link" in out
+    assert colab.did == ["timer 1"] and len(ran) == (1 if len(commit) == 40 else 0)
 
 
 def test_the_last_resort_is_an_hour_after_the_time_limit() -> None:
