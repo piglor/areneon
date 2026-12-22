@@ -25,7 +25,8 @@ PRECISIONS = ("fp32", "tf32", "bf16")
 #: The sweeps of every setting, each a superset of the one before.
 SWEEP_PROFILES = ("quick", "standard", "full")
 #: ``graphs``: CUDA graphs off and on at the production setting, and the larger minibatches.
-PROFILES = (*SWEEP_PROFILES, "graphs")
+#: ``production``: the M-D run as it trains, the micro-batches with CUDA graphs on.
+PROFILES = (*SWEEP_PROFILES, "graphs", "production")
 #: The production micro-batch (the whole minibatch of 256 in one chunk), the ``graphs`` baseline.
 PRODUCTION_MICRO_BATCH = 256
 #: Speed-only minibatch overrides of the ``graphs`` profile, each run as one micro-batch. A
@@ -89,11 +90,20 @@ def build_cases(profile: str, loaders: Sequence[int]) -> list[Case]:
     (micro-batch 256, cache, fp32) with CUDA graphs off (the baseline), on for the micro-batch
     steps alone and on for the steps and the scoring passes, then each of ``GRAPH_MINIBATCHES``
     as one micro-batch, graphs off and on.
+    ``production``: the same network under the M-D training settings (``profile_recipe``), which
+    draw no teacher examples: micro-batch 256 with CUDA graphs off (the baseline) and on, then 128
+    and 64 with graphs on, for cards with less memory.
     """
     if profile not in PROFILES:
         raise ValueError(f"the profile is one of {PROFILES}, not {profile!r}")
     workers = _checked_loaders(loaders)
     top = max(workers)
+    if profile == "production":
+        whole, *smaller = sorted(MICRO_BATCHES[:3], reverse=True)
+        return [
+            Case(size, 1, False, "fp32", graphed, None, PRODUCTION_MODEL)
+            for size, graphed in ((whole, False), (whole, True), *((s, True) for s in smaller))
+        ]
     if profile == "graphs":
         production = PRODUCTION_MICRO_BATCH
         return [
@@ -130,12 +140,13 @@ def equivalence_pairs(profile: str) -> list[tuple[str, str]]:
     """Variant pairs (``MICRO`` or ``MICRO@PRECISION``) whose one update is compared: the batch
     sizes against the baseline and each precision against fp32. ``graphs``: the eager production
     update against itself (whether the device repeats an update to the bit at all), then against
-    the CUDA graph replay (``+graphs``)."""
+    the CUDA graph replay (``+graphs``); ``production`` adds the smallest micro-batch."""
     if profile not in PROFILES:
         raise ValueError(f"the profile is one of {PROFILES}, not {profile!r}")
-    if profile == "graphs":
+    if profile in ("graphs", "production"):
         size = str(PRODUCTION_MICRO_BATCH)
-        return [(size, size), (size, f"{size}+graphs")]
+        pairs = [(size, size), (size, f"{size}+graphs")]
+        return pairs if profile == "graphs" else [*pairs, (size, "64")]
     if profile == "quick":
         return [("64", "256"), ("64", "64@bf16")]
     return [("64", "256"), ("64", "512"), ("64", "64@bf16"), ("64", "64@tf32")]
@@ -143,7 +154,13 @@ def equivalence_pairs(profile: str) -> list[tuple[str, str]]:
 
 def profile_model(profile: str | None) -> str | None:
     """The model a profile measures whatever the run's model (``None``: the run's own)."""
-    return PRODUCTION_MODEL if profile == "graphs" else None
+    return PRODUCTION_MODEL if profile in ("graphs", "production") else None
+
+
+def profile_recipe(profile: str | None) -> str:
+    """The training settings a profile measures: ``md`` (the M-D run's: a fresh network, no anchor
+    and no teacher) or ``lineage`` (the M-C lineage's: shared trunk, anchor, teacher)."""
+    return "md" if profile == "production" else "lineage"
 
 
 def _row(entry: dict[str, Any]) -> dict[str, Any]:
@@ -151,6 +168,7 @@ def _row(entry: dict[str, Any]) -> dict[str, Any]:
     return {
         "case": entry["case"],
         "status": entry["status"],
+        "recipe": entry.get("recipe"),
         "model": entry.get("model"),
         "micro_batch": entry.get("micro_batch"),
         "load_processes": entry.get("load_processes"),
