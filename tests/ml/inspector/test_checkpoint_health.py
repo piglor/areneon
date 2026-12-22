@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,13 @@ from areneon_ml.inspector import checkpoint_health as health
 from areneon_ml.inspector.checkpoint_health import HealthError, Thresholds
 from areneon_ml.loop import layout
 from areneon_ml.model.encoder import Encoder
-from areneon_ml.model.network import PolicyNetwork, init_network
+from areneon_ml.model.network import (
+    ModelConfig,
+    PolicyNetwork,
+    init_network,
+    shared_trunk_of,
+    tie_trunk,
+)
 from areneon_ml.regulation import ACTIVE_FORMAT
 from areneon_ml.worker.view import encoder_input
 
@@ -95,17 +102,35 @@ def lively(net: PolicyNetwork) -> PolicyNetwork:
     return net
 
 
-def write_run(root: Path, *, collapsed: bool, warm: bool = False, previews: int = 40) -> Path:
-    """A run directory of generation 0 (seeded networks) and 1 (the same, or collapsed)."""
+def write_run(  # noqa: PLR0913
+    root: Path,
+    *,
+    collapsed: bool,
+    warm: bool = False,
+    previews: int = 40,
+    damage: str | None = None,
+    model: ModelConfig = TINY_MODEL,
+) -> Path:
+    """A run directory of generation 0 (seeded networks) and 1 (the same, collapsed or damaged).
+
+    ``damage`` puts a NaN into generation 1's Preview network: into a block (``"trunk"``) or into
+    the value head (``"value"``)."""
     run = root / "run"
     (run / "checkpoints").mkdir(parents=True)
     layout.write_json(run / layout.CONFIG, {"warm_start": {"battle": "0" * 64} if warm else None})
     for generation in (0, 1):
-        for role in health.ROLES:
-            net = init_network(role, game(), TINY_MODEL, seed=len(role) + 10)
-            net = lively(net)
-            if generation == 1 and collapsed and role == "preview":
-                net = collapse(net)
+        nets = {
+            role: lively(init_network(role, game(), model, seed=len(role) + 10))
+            for role in health.ROLES
+        }
+        if shared_trunk_of(model):
+            tie_trunk(nets["battle"], nets["preview"])
+        if generation == 1 and collapsed:
+            collapse(nets["preview"])
+        hit = {"trunk": "blocks.0.ff.0.weight", "value": "value.2.bias"}.get(damage or "")
+        if generation == 1 and hit is not None:
+            dict(nets["preview"].named_parameters())[hit].data.view(-1)[0] = float("nan")
+        for role, net in nets.items():
             data = checkpoint_bytes(net, game())
             ident = checkpoint_id(data)
             (run / "checkpoints" / f"{ident}.safetensors").write_bytes(data)
@@ -204,11 +229,11 @@ def test_the_result_is_the_same_for_the_same_seed_and_changes_with_another(
 
 def test_the_sample_is_a_seeded_subset_in_stream_order(tmp_path: Path) -> None:
     stream = layout.generation_dir(write_run(tmp_path, collapsed=False), 1) / "stream.jsonl"
-    a = health.read_decisions(stream, "preview", 1024, 8, 1)
-    assert a == health.read_decisions(stream, "preview", 1024, 8, 1)
+    a = health.read_decisions(stream, "preview", 8, 1)
+    assert a == health.read_decisions(stream, "preview", 8, 1)
     assert len(a) == 8
-    assert len(health.read_decisions(stream, "preview", 10, 99, 1)) == 10
-    assert len(health.read_decisions(stream, "battle", 1024, 99, 1)) == len(battle_decisions())
+    assert len(health.read_decisions(stream, "preview", 99, 1)) == 40
+    assert len(health.read_decisions(stream, "battle", 99, 1)) == len(battle_decisions())
 
 
 # -- the swaps -----------------------------------------------------------------------------------
@@ -292,14 +317,14 @@ def test_bad_input_fails_with_a_typed_error(tmp_path: Path) -> None:
     with pytest.raises(HealthError, match="engine-data"):
         health.check_run(run, 1, engine_data=tmp_path / "nothing.json")
     with pytest.raises(HealthError, match="cannot be read"):
-        health.read_decisions(tmp_path / "missing.jsonl", "preview", 8, 8, 0)
+        health.read_decisions(tmp_path / "missing.jsonl", "preview", 8, 0)
     stream.write_text('{"observation":{"kind":"preview"}\n', encoding="utf-8")
     with pytest.raises(HealthError, match="not JSON"):
-        health.read_decisions(stream, "preview", 8, 8, 0)
+        health.read_decisions(stream, "preview", 8, 0)
     other = '{"observation":{"kind":"battle","x":{"kind":"preview"}}}\n[{"kind":"preview"}]\n'
     stream.write_text(other, encoding="utf-8")
     with pytest.raises(HealthError, match="fewer than two preview"):
-        health.read_decisions(stream, "preview", 8, 8, 0)
+        health.read_decisions(stream, "preview", 8, 0)
 
 
 def test_a_stored_decision_that_cannot_be_encoded_is_refused(tmp_path: Path) -> None:
@@ -386,3 +411,101 @@ def test_a_swap_that_changes_the_number_of_candidates_is_refused() -> None:
     long = health.Scored((torch.zeros(5),), torch.zeros(1), torch.zeros(1, 3))
     with pytest.raises(HealthError, match="number of candidates"):
         health.sensitivity(short, long)
+
+
+# -- a network that diverged ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("damage", ["trunk", "value"])
+def test_a_network_with_a_nan_weight_alarms_and_exits_one(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], damage: str
+) -> None:
+    run = write_run(tmp_path, collapsed=False, damage=damage)
+    report = check(run)
+    assert "non_finite" in {a.check for a in report.alarms}
+    assert {a.role for a in report.alarms} == {"preview"}
+    assert report.exit_code == health.EXIT_ALARM
+    args = ["--run-dir", str(run), "--generation", "1", "--json"]
+    assert health.main(args) == health.EXIT_ALARM
+    out = capsys.readouterr().out
+
+    def refuse(constant: str) -> None:
+        raise AssertionError(f"{constant} is not JSON")
+
+    printed = json.loads(out, parse_constant=refuse)
+    assert printed["status"] == "alarm"
+    assert any(a["check"] == "non_finite" for a in printed["roles"]["preview"]["alarms"])
+    assert "non-finite" in report.text()
+
+
+def test_the_healthy_twin_of_a_damaged_run_does_not_alarm(tmp_path: Path) -> None:
+    assert check(write_run(tmp_path, collapsed=False)).alarms == ()
+
+
+def test_a_non_finite_start_value_alarms_too() -> None:
+    found = health.alarms_of("preview", 0.5, float("nan"), 0.5, Thresholds())
+    assert [a.check for a in found] == ["non_finite"]
+
+
+# -- a generation 0 that is gone -----------------------------------------------------------------
+
+
+def test_a_missing_generation_zero_skips_only_the_comparison_with_it(tmp_path: Path) -> None:
+    run = write_run(tmp_path, collapsed=True)
+    shutil.rmtree(layout.generation_dir(run, 0))
+    report = check(run)
+    preview = roles(report)["preview"]
+    assert preview.start_spread is None
+    assert preview.start_skipped is True
+    assert {a.check for a in preview.alarms} == {"state_spread", "value_sd"}
+    assert "generation 0 is not available" in report.text()
+    assert report.exit_code == health.EXIT_ALARM
+    assert roles(report)["battle"].start_skipped is True
+
+
+# -- the sample covers the whole stream ----------------------------------------------------------
+
+
+def test_the_sample_spans_the_whole_stream_without_loading_it(tmp_path: Path) -> None:
+    stream = tmp_path / "stream.jsonl"
+    lines = []
+    for n in range(3000):
+        kind = "preview" if n % 3 == 0 else "battle"
+        lines.append(json.dumps({"observation": {"kind": kind}, "n": n}, separators=(",", ":")))
+    stream.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    picked = health.read_decisions(stream, "battle", 64, 5)
+    numbers = [d["n"] for d in picked]
+    assert numbers == sorted(numbers)
+    assert len(set(numbers)) == 64
+    assert all(n % 3 != 0 for n in numbers)
+    assert max(numbers) > 2000
+    assert min(numbers) < 1000
+    assert picked == health.read_decisions(stream, "battle", 64, 5)
+    assert picked != health.read_decisions(stream, "battle", 64, 6)
+
+
+# -- messages state a rule, never a value --------------------------------------------------------
+
+
+def test_an_encoding_refusal_names_the_type_and_never_the_value(tmp_path: Path) -> None:
+    run = write_run(tmp_path, collapsed=False)
+    stream = layout.generation_dir(run, 1) / "stream.jsonl"
+    secret = "SENTINEL-VALUE"
+    bad = {"observation": {"kind": "battle", secret: 1}, "candidates": []}
+    stream.write_text((json.dumps(bad, separators=(",", ":")) + "\n") * 4, encoding="utf-8")
+    with pytest.raises(HealthError) as caught:
+        health.check_run(run, 1, size=2)
+    assert secret not in str(caught.value)
+    assert str(caught.value).endswith("cannot be encoded (KeyError)")
+
+
+# -- a shared trunk ------------------------------------------------------------------------------
+
+
+def test_a_shared_trunk_run_is_checked_like_any_other(tmp_path: Path) -> None:
+    shared = ModelConfig.from_dict({**TINY_MODEL.as_dict(), "options": {"shared_trunk": True}})
+    assert shared_trunk_of(shared)
+    healthy = check(write_run(tmp_path / "a", collapsed=False, model=shared))
+    assert healthy.alarms == ()
+    broken = check(write_run(tmp_path / "b", collapsed=True, model=shared))
+    assert {a.role for a in broken.alarms} == {"preview", "battle"}  # one trunk collapsed

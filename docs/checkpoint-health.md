@@ -29,13 +29,14 @@ run; `2` the run, generation or stored decisions cannot be checked (the message 
 ## What it measures
 
 For each role, Battle and Preview, it scores a sample of 256 stored decisions: a seeded sample of
-the first 1024 stored decisions of that role in the generation's stream, so the same seed on the
-same run scores the same decisions. Only the stored own-channel observation is used.
+the whole stream (one pass, a reservoir, so the stream is never held in memory), so the same seed
+on the same run scores the same decisions. Only the stored own-channel observation is used.
 
 | Measure | Meaning | Alarm |
 | --- | --- | --- |
-| State spread | Mean distance of the state token from the mean state token, over the mean state token norm, after the last block | below 0.03, or below a quarter of the same role's generation 0 value |
+| State spread | Mean distance of the state token from the mean state token, over the mean state token norm, after the last block, before the final norm | below 0.03, or below a quarter of the same role's generation 0 value |
 | Value standard deviation | Standard deviation of the value head over the sample | below 0.005 |
+| Finite values | The state spread, the value, the logits and the generation 0 spread are all finite numbers | any NaN or infinity (`non_finite`): the network has diverged |
 
 For Preview only, as information with no alarm, it also swaps six Pokémon between decisions and
 reports how far the policy moves, as the mean total variation of the candidate distribution and
@@ -46,6 +47,12 @@ as the share of the logit spread that changes:
 
 A network that has stopped reading the opponent shows a total variation near 0 for the opponent
 swap while the own swap stays clearly above it.
+
+The spread is measured on the output of the last transformer block, before the final layer norm.
+A run with `shared_trunk` is checked role by role like any other: its two roles share one trunk,
+so a collapsed trunk alarms in both. If generation 0's checkpoints have been pruned, only the
+comparison with generation 0 is left out, the report says so, and the other checks still run.
+In `--json` output a non-finite number is `null`.
 
 ## Thresholds
 

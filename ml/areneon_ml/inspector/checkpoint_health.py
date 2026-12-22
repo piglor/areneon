@@ -27,6 +27,7 @@ from __future__ import annotations
 import argparse
 import copy
 import json
+import math
 import random
 import sys
 from collections.abc import Sequence
@@ -48,10 +49,8 @@ from areneon_ml.worker.view import encoder_input
 
 ROLES = ("battle", "preview")
 
-#: Decisions scored per role, and how many stored decisions of a role the sample is drawn from
-#: (the first ones of the generation's stream, so a large stream is never read whole).
+#: Decisions scored per role, drawn from the whole stream by one reservoir pass.
 SAMPLE_SIZE = 256
-SAMPLE_POOL = 1024
 DEFAULT_SEED = 0
 #: Decisions per forward pass.
 BATCH_SIZE = 32
@@ -95,6 +94,11 @@ class Sensitivity:
     logit_share: float
 
 
+def _number(value: float) -> float | None:
+    """A float for JSON: a NaN or infinity is not JSON, so it is reported as null."""
+    return value if math.isfinite(value) else None
+
+
 @dataclass(frozen=True)
 class RoleReport:
     role: str
@@ -105,6 +109,8 @@ class RoleReport:
     opponent_swap: Sensitivity | None
     own_swap: Sensitivity | None
     alarms: tuple[Alarm, ...]
+    #: Generation 0's checkpoint was not available, so its comparison was left out.
+    start_skipped: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,10 +130,13 @@ class Report:
         return EXIT_ALARM if self.alarms and not self.warm_started else EXIT_OK
 
     def as_dict(self) -> dict[str, Any]:
-        def sens(value: Sensitivity | None) -> dict[str, float] | None:
+        def sens(value: Sensitivity | None) -> dict[str, float | None] | None:
             if value is None:
                 return None
-            return {"total_variation": value.total_variation, "logit_share": value.logit_share}
+            return {
+                "total_variation": _number(value.total_variation),
+                "logit_share": _number(value.logit_share),
+            }
 
         return {
             "generation": self.generation,
@@ -137,9 +146,10 @@ class Report:
             "roles": {
                 r.role: {
                     "decisions": r.decisions,
-                    "state_spread": r.state_spread,
-                    "start_spread": r.start_spread,
-                    "value_sd": r.value_sd,
+                    "state_spread": _number(r.state_spread),
+                    "start_spread": None if r.start_spread is None else _number(r.start_spread),
+                    "start_skipped": r.start_skipped,
+                    "value_sd": _number(r.value_sd),
                     "opponent_swap": sens(r.opponent_swap),
                     "own_swap": sens(r.own_swap),
                     "alarms": [{"check": a.check, "message": a.message} for a in r.alarms],
@@ -158,6 +168,8 @@ class Report:
                 f"{r.role}: {r.decisions} decisions, state spread {r.state_spread:.4f}{start},"
                 f" value sd {r.value_sd:.4f}"
             )
+            if r.start_skipped:
+                lines.append("  generation 0 is not available: its comparison was skipped")
             for name, value in (("opponent", r.opponent_swap), ("own", r.own_swap)):
                 if value is not None:
                     lines.append(
@@ -173,30 +185,40 @@ class Report:
 # -- the stored decisions ------------------------------------------------------------------------
 
 
-def read_decisions(path: Path, role: str, pool: int, size: int, seed: int) -> list[dict[str, Any]]:
-    """A seeded sample of ``size`` of the first ``pool`` stored decisions of ``role``."""
+def read_decisions(path: Path, role: str, size: int, seed: int) -> list[dict[str, Any]]:
+    """A seeded sample of ``size`` stored decisions of ``role`` from the whole stream.
+
+    One pass with a reservoir (Algorithm R): only the ``size`` kept lines are held, and only those
+    are parsed. The result is in stream order.
+    """
     marker = f'"kind":"{role}"'.encode()
-    found: list[dict[str, Any]] = []
+    rng = random.Random(seed)
+    kept: list[tuple[int, bytes]] = []
+    seen = 0
     try:
         with path.open("rb") as stream:
             for raw in stream:
                 if marker not in raw:
                     continue
-                try:
-                    line = json.loads(raw)
-                except ValueError as exc:
-                    raise HealthError(f"{path.name}: a stored decision is not JSON") from exc
-                observation = line.get("observation") if isinstance(line, dict) else None
-                if isinstance(observation, dict) and observation.get("kind") == role:
-                    found.append(line)
-                if len(found) >= pool:
-                    break
+                if len(kept) < size:
+                    kept.append((seen, raw))
+                elif (slot := rng.randrange(seen + 1)) < size:
+                    kept[slot] = (seen, raw)
+                seen += 1
     except OSError as exc:
         raise HealthError(f"the generation's stream {path.name} cannot be read") from exc
+    found: list[dict[str, Any]] = []
+    for _, raw in sorted(kept):
+        try:
+            line = json.loads(raw)
+        except ValueError as exc:
+            raise HealthError(f"{path.name}: a stored decision is not JSON") from exc
+        observation = line.get("observation") if isinstance(line, dict) else None
+        if isinstance(observation, dict) and observation.get("kind") == role:
+            found.append(line)
     if len(found) < MIN_DECISIONS:
         raise HealthError(f"the stream holds fewer than two {role} decisions")
-    chosen = sorted(random.Random(seed).sample(range(len(found)), min(size, len(found))))
-    return [found[i] for i in chosen]
+    return found
 
 
 def _foe_side(decision: dict[str, Any]) -> str:
@@ -297,10 +319,25 @@ def sensitivity(base: Scored, other: Scored) -> Sensitivity:
     return Sensitivity(float(torch.stack(total).mean()), share)
 
 
-def alarms_of(
-    role: str, spread: float, start: float | None, value_sd: float, limits: Thresholds
+def alarms_of(  # noqa: PLR0913, PLR0917
+    role: str,
+    spread: float,
+    start: float | None,
+    value_sd: float,
+    limits: Thresholds,
+    logits_finite: bool = True,
 ) -> tuple[Alarm, ...]:
     found = []
+    # A diverged network gives NaN or infinity, and every comparison with one is false.
+    measures = [spread, value_sd] if start is None else [spread, start, value_sd]
+    if not logits_finite or not all(math.isfinite(m) for m in measures):
+        found.append(
+            Alarm(
+                role,
+                "non_finite",
+                "the network gives non-finite values (NaN or infinity): it has diverged",
+            )
+        )
     if spread < limits.spread_floor:
         found.append(
             Alarm(
@@ -362,7 +399,7 @@ def _encode(encoder: Encoder, decisions: Sequence[dict[str, Any]]) -> list[Encod
     try:
         return [encoder.encode(encoder_input(d)) for d in decisions]
     except (EncodingError, KeyError, TypeError, ValueError) as exc:
-        raise HealthError(f"a stored decision cannot be encoded: {exc}") from exc
+        raise HealthError(f"a stored decision cannot be encoded ({type(exc).__name__})") from exc
 
 
 def _warm_started(run_dir: Path) -> bool:
@@ -389,11 +426,16 @@ def check_role(  # noqa: PLR0913, PLR0917
     scored = score(net, _encode(encoder, decisions))
     spread = state_spread(scored.state)
     start: float | None = None
+    skipped = False
     if generation > 0:
-        first = _checkpoint(run_dir, 0, role, game)
-        start = state_spread(
-            score(first, _encode(Encoder(game, first.config.encoder), decisions)).state
-        )
+        try:
+            first = _checkpoint(run_dir, 0, role, game)
+        except HealthError:
+            skipped = True  # pruned or unreadable: only the comparison with it is left out
+        else:
+            start = state_spread(
+                score(first, _encode(Encoder(game, first.config.encoder), decisions)).state
+            )
     value_sd = float(scored.value.std())
     opponent = own = None
     if role == "preview":
@@ -414,7 +456,15 @@ def check_role(  # noqa: PLR0913, PLR0917
         value_sd,
         opponent,
         own,
-        alarms_of(role, spread, start, value_sd, limits),
+        alarms_of(
+            role,
+            spread,
+            start,
+            value_sd,
+            limits,
+            all(bool(torch.isfinite(row).all()) for row in scored.logits),
+        ),
+        skipped,
     )
 
 
@@ -449,7 +499,7 @@ def check_run(  # noqa: PLR0913
             generation,
             role,
             game,
-            read_decisions(stream, role, SAMPLE_POOL, size, seed),
+            read_decisions(stream, role, size, seed),
             limits or Thresholds(),
         )
         for role in ROLES
