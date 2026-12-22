@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 import { type Json, jcs } from "../src/canonical-json.ts";
 import { exportEngineData } from "../src/engine-data.ts";
 import { loadEngine } from "../src/engine.ts";
@@ -18,7 +19,7 @@ const engine = loadEngine();
 const table = exportEngineData(engine, GOLDEN_FORMAT);
 const vocabulary = readTeamVocabulary(JSON.parse(readFileSync(join(GOLDEN_DIR, TEAM_VOCABULARY_FILE), "utf8")), table);
 const roleSets = readRoleSetTable(JSON.parse(readFileSync(join(GOLDEN_DIR, ROLE_SETS_FILE), "utf8")), vocabulary);
-const fillBytes = readFileSync(join(OPPONENT, "generator-matched.uniform-v1.27c735b6.json"), "utf8");
+const fillBytes = readFileSync(join(OPPONENT, "generator-matched.uniform-v1.a2eddd7d.json"), "utf8");
 const fill = readUsagePrior(JSON.parse(fillBytes), vocabulary);
 const shows = megaPreviewSpecies(engine, vocabulary, table);
 const derive = (over: Partial<Parameters<typeof deriveRoleSetsPrior>[0]> = {}) => deriveRoleSetsPrior({ vocabulary, table: roleSets, fill, shows_as: shows, ...over });
@@ -36,11 +37,18 @@ describe("the role-sets prior of the committed table (ADR-025 section 2)", () =>
   });
 
   it("is committed as reviewed data and rebuilt from the table and the fill byte for byte", () => {
-    const bytes = readFileSync(join(OPPONENT, "role-sets.fill-uniform-v1.27c735b6.json"), "utf8");
+    const bytes = readFileSync(join(OPPONENT, "role-sets.fill-uniform-v1.a2eddd7d.json"), "utf8");
     expect(bytes).toBe(`${jcs(prior as unknown as Json)}\n`);
     expect(usagePriorHash(JSON.parse(bytes))).toBe(usagePriorHash(prior));
     // The fill is the committed generator-matched record, itself rebuilt by its own test.
     expect(fillBytes).toBe(`${jcs(fill as unknown as Json)}\n`);
+  });
+
+  it("the closed-sheet role-sets prior is rebuilt byte for byte from the table and the closed-sheet prior as its fill", () => {
+    const closedFill = readUsagePrior(JSON.parse(readFileSync(closedSheetFiles(ROOT, GOLDEN_FORMAT).generator_prior_file, "utf8")), vocabulary);
+    const closed = derive({ fill: closedFill });
+    expect(readFileSync(closedSheetFiles(ROOT, GOLDEN_FORMAT).role_sets_prior_file, "utf8")).toBe(`${jcs(closed as unknown as Json)}\n`);
+    expect(closed.source).toEqual({ kind: "role-sets", role_set_table_hash: roleSetTableHash(roleSets), fill_prior_hash: usagePriorHash(closedFill) });
   });
 
   it("holds every table entry once, grouped under the species it shows as, weighted by its roles", () => {

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "format_id": "gen9championsvgc2026regmdbo3",
+  "regulation": "M-D",
+  "game_type": "doubles",
+  "season": { "start": "2026-12-02T02:00Z", "end": "2027-03-03T01:59Z" },
+  "team_sheets": "open",
+  "forbidden_rules": []
+}

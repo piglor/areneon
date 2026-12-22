@@ -38,15 +38,16 @@
  ],
  "toxic_stage_max": 15,
  "action_sources": [
-  "ability: Dancer",
   "move: Round"
  ],
  "partial_trap_moves": [
   "bind",
   "firespin",
   "infestation",
+  "magmastorm",
   "sandtomb",
   "snaptrap",
+  "thundercage",
   "whirlpool",
   "wrap"
  ],

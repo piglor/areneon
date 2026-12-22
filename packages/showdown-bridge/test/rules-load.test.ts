@@ -43,7 +43,7 @@ describe("loadRulesSnapshot", () => {
     expect(snapshot.formats.gen9championsvgc2026regmc?.forbidden_rules.map((f) => f.rule)).toEqual([
       "forceopenteamsheets",
     ]);
-    expect(Object.keys(snapshot.regulations)).toEqual(["M-C"]);
+    expect(Object.keys(snapshot.regulations)).toEqual(["M-C", "M-D"]);
     expect(Object.keys(snapshot.gaps).length).toBeGreaterThan(0);
     expect(Object.values(snapshot.gaps).every((gap) => gap.status !== "verified")).toBe(true);
     expect(snapshot.gaps["best-of-series"]?.status).toBe("unsupported");
@@ -83,6 +83,8 @@ describe("loadRulesSnapshot", () => {
       (d) => {
         rmSync(join(d, FORMAT));
         rmSync(join(d, "formats/gen9championsvgc2026regmcbo3.json"));
+        rmSync(join(d, "formats/gen9championsvgc2026regmd.json"));
+        rmSync(join(d, "formats/gen9championsvgc2026regmdbo3.json"));
       },
       /no format records/,
     ],

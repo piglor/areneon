@@ -15,10 +15,11 @@ import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native
 import { COMMIT, HAVE_NATIVE, nativeCommand, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "../../native-engine-bridge/test/support.ts";
 import { NativeGenerationAborted, playNativeGeneration } from "../src/native-generation.ts";
 import { nativeHost, type NativeBackend } from "../src/native-host.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
-const raw = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown> };
+const raw = activeFormatSample(JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown> };
 const backends = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/native-backend-full.json"), "utf8")).generation.backends;
 const config = readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends } });
 const POLICY = `policy:${"c".repeat(64)}`;
@@ -201,7 +202,8 @@ describe("a generation played with the native backend", () => {
     let asked = 0;
     const failing = client();
     const ask = failing.ask.bind(failing);
-    failing.ask = (battle, query) => (++asked === 3 ? Promise.reject(new Error("the worker died")) : ask(battle, query));
+    // The routed Showdown games play beside the native ones now, so the failing query is the third of a native (even) game, whatever the interleaving.
+    failing.ask = (battle, query) => (Number(battle.split("-")[1]) % 2 === 0 && ++asked === 3 ? Promise.reject(new Error("the worker died")) : ask(battle, query));
     const run = await playNativeGeneration(input(out, newStanding(ledger), standIn(() => false), { options: { engine, config, generation: 1, policy_id: POLICY, client: failing, pool } }));
     expect(run.summary.committed_attempt).toBe(1);
     const generation = JSON.parse(readFileSync(join(out, "generation.json"), "utf8")) as { forfeits: number; forfeit_causes: Record<string, number>; games: { outcome: string; forfeit?: { cause: string } }[] };

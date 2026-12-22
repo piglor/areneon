@@ -1,6 +1,6 @@
 // Record the TS `damage-aware@v3` actor's decisions on committed corpora as the native port's regression set (ADR-032 L4b, #1588).
 //
-//   node packages/showdown-bridge/scripts/damage-aware-regression.ts [--per-corpus 12] [--max-turns 30] [--max-decisions N] [--out FILE] [--branches]
+//   node packages/showdown-bridge/scripts/damage-aware-regression.ts [--per-corpus 34] [--max-turns 30] [--max-decisions N] [--out FILE] [--branches]
 // `--branches` records the fault-injected games instead (`recordBranches`: probe refusals, failed assumed sets, flagged lines, a mirror match).
 //
 // For each battle of each corpus (random-play, unavailable, search-fidelity) the actor plays one seat (alternating) against
@@ -34,7 +34,7 @@ const result = await record({
   config: loadDamageAwareConfig("v3", vocabulary),
   mechanics: loadMechanicsConfig(GOLDEN_FORMAT),
   snapshot: loadRulesSnapshot(engine.commit),
-  perCorpus: flag("per-corpus", 12),
+  perCorpus: flag("per-corpus", 34),
   maxTurns: flag("max-turns", 30),
   maxDecisions: flag("max-decisions", Number.MAX_SAFE_INTEGER),
 });

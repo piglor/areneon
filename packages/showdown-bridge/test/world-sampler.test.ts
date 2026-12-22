@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, expectTypeOf, it } from "vitest";
-import type { PublicFlag, PublicSide } from "@areneon/public-state";
+import { type PublicFlag, type PublicSide, shownSpecies } from "@areneon/public-state";
 import { assumedHp, type WorldSetLike } from "../src/damage-aware-assumed-set.ts";
 import type { WorldLike } from "../src/damage-aware-worlds.ts";
 import type { Engine, PokemonSet } from "../src/engine.ts";
@@ -137,7 +137,10 @@ describe("the mapping of a world onto the builder's input", () => {
         same += 1;
       } else if (a.refusal.code === "state_unwritten" || a.refusal.code === "reader_flagged") expect(b.kind === "refused" && b.refusal.code, c.id).toBe(a.refusal.code);
     }
-    expect(same).toBeGreaterThanOrEqual(700);
+    // 479 of 1124 requests at the M-D corpus (main's code on the frozen M-C corpus builds 870 of 1380). The drop is the corpus: a
+    // changed ability or item stays changed for the rest of a battle, and six of its 40 battles hold a Trace user (one of the M-C
+    // corpus's), so 191 requests refuse as a changed ability (11 in M-C) and the rest of each such battle with them.
+    expect(same).toBeGreaterThanOrEqual(450);
   });
 
   it("refuses a brought slot with no set and a set outside the vocabulary as a defect", () => {
@@ -157,6 +160,16 @@ describe("the mapping of a world onto the builder's input", () => {
     expect(member?.roster_index).toBe(3);
     expect(toId(member?.set.species ?? "")).toBe(baseId);
     expect(base.abilities.map((a) => engine.sim.Dex.mod(engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod).abilities.get(a).name)).toContain(member?.set.ability);
+  });
+
+  it("names a hidden forme by its own species and ability: a slot shown as Greninja that draws Greninja-Bond", () => {
+    const shown = shownSpecies(GOLDEN_FORMAT);
+    const [hidden, as] = Object.entries(shown).find(([id, base]) => vocabulary.roster.some((r) => r.id === id) && vocabulary.roster.some((r) => r.id === base)) as [string, string];
+    const entry = vocabulary.roster.find((r) => r.id === hidden) as (typeof vocabulary.roster)[number];
+    const set: WorldSetLike = { species: as, forme: hidden, item: null, ability: entry.abilities[0] as string, nature: vocabulary.natures[0]?.id as string, stat_points: { hp: 1, atk: 0, def: 0, spa: 0, spd: 0, spe: 0 }, moves: [entry.moves[0] as string], level: 50, gender: null };
+    const [member] = mapWorld({ engine, vocabulary }, GOLDEN_FORMAT, { slots: [{ index: 2, brought: true, set }] });
+    expect(toId(member?.set.species ?? "")).toBe(hidden);
+    expect(toId(member?.set.ability ?? "")).toBe(entry.abilities[0]);
   });
 });
 

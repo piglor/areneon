@@ -426,6 +426,11 @@ export interface StoredTrainingInput extends Omit<TrainingInput, "episodes"> {
    * without is read and checked as always.
    */
   spool?: string;
+  /**
+   * The bodies a native writer kept in memory (`NativeWriterOptions.train.memory`), by Episode hash: the same lines its spool file holds, as the writer
+   * made them from the verified Episode. An Episode listed here is taken from it, before its spool file is looked for.
+   */
+  spooled?: ReadonlyMap<string, Spooled>;
 }
 
 /**
@@ -535,7 +540,7 @@ export type TrainSetup = Pick<TrainingInput, "known_synthetic" | "behaviour_poli
  * (`verified`: what `readEpisodeObserved` built from its persisted bytes). The per-Episode checks of the training pass are made here, before
  * anything is written; the generation-wide ones stay in the pass. The file appears whole or not at all.
  */
-export async function spoolExamples(verified: { episode: Episode; observations: readonly Observation[] | undefined }, hash: string, setup: TrainSetup, limits: ChunkLimits, path: string): Promise<void> {
+export async function spoolExamples(verified: { episode: Episode; observations: readonly Observation[] | undefined }, hash: string, setup: TrainSetup, limits: ChunkLimits, path: string): Promise<Spooled> {
   const { episode, observations } = verified;
   checkTrainingEpisode(episode, hash, setup.behaviour_policy_id, setup.routed_behaviour_policy_id);
   const regime = checkRegime(episode, hash, setup.formats);
@@ -549,6 +554,7 @@ export async function spoolExamples(verified: { episode: Episode; observations: 
   const tmp = `${path}.tmp`;
   writeFileSync(tmp, `${jcs({ format: SPOOL_FORMAT, episode_hash: hash, setup: spoolSetupDigest(setup), lines: lines.length, chars: body.length } as unknown as Json)}\n${body}`);
   renameSync(tmp, path);
+  return new Spooled(body, lines.length);
 }
 
 function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, engine }: TrainingInput): EpisodeFeed {
@@ -569,7 +575,7 @@ function memoryFeed({ episodes, known_synthetic, behaviour_policy_id, routed_beh
   };
 }
 
-function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, spool, features, sheet, formats, engine }: StoredTrainingInput): EpisodeFeed {
+function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behaviour_policy_id, spool, spooled: inMemory, features, sheet, formats, engine }: StoredTrainingInput): EpisodeFeed {
   const digest = spoolSetupDigest({ behaviour_policy_id, routed_behaviour_policy_id, features, sheet, formats });
   return async function* (evaluated) {
     const seen = new Set<string>();
@@ -581,6 +587,11 @@ function fileFeed({ episodes, known_synthetic, behaviour_policy_id, routed_behav
     if (seen.size === 0) throw new TrainingLoaderError("no Episode to load");
     const order = episodes.map((stored, index) => ({ ...stored, index })).sort((a, b) => (a.hash < b.hash ? -1 : 1));
     for (const { hash, path, index } of order) {
+      const held = inMemory?.get(hash);
+      if (held !== undefined) {
+        yield [hash, held];
+        continue;
+      }
       const spooled = spool === undefined ? undefined : readSpoolBody(join(spool, `${hash}.jsonl`), hash, digest);
       if (spooled !== undefined) {
         yield [hash, new Spooled(spooled.text, spooled.lines)];

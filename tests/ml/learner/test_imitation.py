@@ -133,8 +133,8 @@ def test_the_schema_refuses_the_rest(name: str) -> None:
 def test_the_teacher_stream_is_read_into_battle_steps_only(tmp_path: Path) -> None:
     config = imitating()
     steps = teacher_steps(config, tmp_path)
-    assert len(steps) == 55  # the 55 battle decisions of the default stream; Previews are skipped
-    assert all(isinstance(s, Step) for s in steps.fetch(range(55)))
+    assert len(steps) == 46  # the 46 battle decisions of the default stream; Previews are skipped
+    assert all(isinstance(s, Step) for s in steps.fetch(range(46)))
 
 
 @pytest.mark.parametrize(
@@ -305,7 +305,7 @@ def test_an_update_reports_the_battle_role_only_and_the_cross_entropy_falls(tmp_
     config = imitating(coef=20_000_000, share=1_000_000)
     _, report = trained(config, tmp_path)
     battle = report.as_dict()["battle"]
-    assert battle["imitation_steps"] == 55  # share 1.0 of the 55 battle steps, 55 available
+    assert battle["imitation_steps"] == 46  # share 1.0 of the 46 battle steps, 46 available
     assert battle["imitation_coef_micro"] == 20_000_000
     assert battle["imitation_ce_after"] < battle["imitation_ce_before"]
     assert 0 <= battle["imitation_top1_ppm"] <= 1_000_000
@@ -315,7 +315,7 @@ def test_an_update_reports_the_battle_role_only_and_the_cross_entropy_falls(tmp_
 def test_k_follows_the_share(tmp_path: Path) -> None:
     config = imitating(share=250_000)
     _, report = trained(config, tmp_path)
-    assert report.as_dict()["battle"]["imitation_steps"] == 13  # floor(0.25 * 55)
+    assert report.as_dict()["battle"]["imitation_steps"] == 11  # floor(0.25 * 46)
 
 
 def test_the_term_is_off_in_the_value_warmup(tmp_path: Path) -> None:
@@ -480,7 +480,7 @@ def test_a_fetched_step_has_the_tensors_the_whole_stream_read_gives_it(tmp_path:
         for s in t.steps
     ]
     assert len(whole) == len(source)
-    picked = [54, 0, 17, 17]  # any order, a repeat too
+    picked = [len(source) - 1, 0, 17, 17]  # any order, a repeat too
     for got, index in zip(source.fetch(picked), picked, strict=True):
         assert got.chosen == whole[index].chosen
         assert got.query.tensors().keys() == whole[index].query.tensors().keys()
@@ -508,7 +508,7 @@ def test_encoded_steps_are_not_retained_across_updates(tmp_path: Path) -> None:
     student = learner(config)
     student.train(trajs(config), None, Watching())
     gc.collect()
-    assert len(seen) == 55
+    assert len(seen) == 46
     assert all(ref() is None for ref in seen)
     assert not any(isinstance(v, Step) for v in vars(inner).values())
 
@@ -559,7 +559,7 @@ def test_a_parallel_fetch_is_the_serial_fetch_in_the_same_order(
 ) -> None:
     monkeypatch.setattr(imitation, "MIN_FETCH_PER_WORKER", 1)
     source = teacher_steps(imitating(), tmp_path)
-    picked = [54, 0, 17, 17, 3, 40, 41, 9]  # any order, a repeat too
+    picked = [len(source) - 1, 0, 17, 17, 3, 40, 41, 9]  # any order, a repeat too
     serial = source.fetch(picked)
     source.processes = workers
     same_steps(source.fetch(picked), serial)

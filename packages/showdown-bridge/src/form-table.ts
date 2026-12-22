@@ -1,6 +1,6 @@
 // What a Pokemon can turn into during a battle, read from the pinned engine's own data (ADR-031 erratum E31-1): the Mega forme a
 // held stone makes (the item's `megaStone` map), the abilities whose handlers change the holder's forme in battle (an ability whose
-// handler source calls the engine's forme-change method, and the moves that do the same), each species's battle-only formes (`battleOnly`) and the abilities of
+// handler source calls the engine's forme-change method, and the moves that do the same), each species's battle-only formes (`battleOnly`, those whose required ability or move changes formes) and the abilities of
 // every forme named. No item, ability or species name is written here. An item (that is no Mega stone) whose handlers change the
 // forme would need its own rule, so the export refuses such an engine instead of leaving the entity out. The structure is the
 // differential core's `FormTable`; the composition root joins the two (the bridge does not import the core).
@@ -31,6 +31,8 @@ interface RawSpecies {
   requiredItems?: string[];
   isMega?: boolean;
   battleOnly?: string | string[];
+  requiredAbility?: string;
+  requiredMove?: string;
   abilities: Record<string, string>;
 }
 type RawEntry = { id: string; megaStone?: Record<string, string> } & Record<string, unknown>;
@@ -151,6 +153,10 @@ export function exportFormTable(engine: Engine, formatId: string): FormTable {
   const battleFormes = new Map<string, string[]>();
   for (const forme of species) {
     if (forme.battleOnly === undefined || forme.isMega === true) continue;
+    // A battle forme the engine ties to an ability or a move is reached only if that ability's or move's handlers change formes in this
+    // engine (gen 9's Battle Bond boosts and never makes Greninja-Ash): a forme nothing can enter is no reach.
+    if (forme.requiredAbility !== undefined && !changers.includes(toId(forme.requiredAbility))) continue;
+    if (forme.requiredMove !== undefined && !moveChangers.includes(toId(forme.requiredMove))) continue;
     for (const base of Array.isArray(forme.battleOnly) ? forme.battleOnly : [forme.battleOnly]) battleFormes.set(toId(base), [...(battleFormes.get(toId(base)) ?? []), forme.id]);
   }
   const named = new Set<string>([...Object.values(reached).flat().filter((t) => t.startsWith("species:")).map((t) => t.slice("species:".length)), ...Object.values(itemFormes).flatMap((m) => Object.values(m)), ...[...battleFormes.values()].flat()]);

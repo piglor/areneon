@@ -9,8 +9,13 @@ use sha2::{Digest, Sha256};
 
 use crate::harness::Job;
 
-/// The format directory of every corpus.
-pub const FORMAT: &str = "gen9championsvgc2026regmc";
+/// The format directory of every corpus: the active format's.
+///
+/// # Errors
+/// The active regulation record is malformed.
+pub fn format() -> Result<&'static str, CorpusError> {
+    crate::active::format_id().map_err(CorpusError::Io)
+}
 
 /// How a corpus is read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,7 +173,8 @@ fn wanted(spec: &Spec, name: &str) -> bool {
 /// # Errors
 /// [`CorpusError`] when a directory is missing or a corpus is empty.
 pub fn list(root: &Path) -> Result<Vec<CorpusFile>, CorpusError> {
-    let base = Path::new("fixtures/showdown").join(FORMAT);
+    let format = format()?;
+    let base = Path::new("fixtures/showdown").join(format);
     let mut out = Vec::new();
     for spec in CORPORA {
         let mut names: Vec<String> = if spec.kind == Kind::Pairs {
@@ -193,9 +199,9 @@ pub fn list(root: &Path) -> Result<Vec<CorpusFile>, CorpusError> {
         }
         for name in names {
             let relative = if spec.dir.is_empty() {
-                format!("fixtures/showdown/{FORMAT}/{name}")
+                format!("fixtures/showdown/{format}/{name}")
             } else {
-                format!("fixtures/showdown/{FORMAT}/{}/{name}", spec.dir)
+                format!("fixtures/showdown/{format}/{}/{name}", spec.dir)
             };
             let sha256 = file_sha256(&root.join(&relative))?;
             out.push(CorpusFile {
@@ -439,7 +445,7 @@ mod tests {
         let scratch = std::env::temp_dir().join(format!("observe-corpus-{}", std::process::id()));
         let _ = fs::remove_dir_all(&scratch);
         assert!(matches!(list(&scratch), Err(CorpusError::Io(_))));
-        let base = scratch.join("fixtures/showdown").join(FORMAT);
+        let base = scratch.join("fixtures/showdown").join(format().unwrap());
         for spec in CORPORA.iter().filter(|s| s.kind != Kind::Pairs) {
             fs::create_dir_all(base.join(spec.dir)).unwrap();
         }

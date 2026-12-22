@@ -9,13 +9,14 @@
 //   writes fixtures/native-loop/belief-cases.json, or with --check fails when the committed file is not what this run gives.
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { PublicMon, PublicSheetMon, PublicSide } from "@areneon/public-state";
+import { type PublicMon, type PublicSheetMon, type PublicSide, shownSpecies } from "@areneon/public-state";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
+import { closedSheetFiles } from "../src/closed-sheet-prior.ts";
 import { BeliefError } from "../../opponent-model/src/error.ts";
-import { belief } from "../../opponent-model/src/belief.ts";
+import { belief, hiddenSpecies } from "../../opponent-model/src/belief.ts";
 import { digest } from "../../opponent-model/src/canonical.ts";
 import { slotEvidence } from "../../opponent-model/src/evidence.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
@@ -28,8 +29,8 @@ const active = JSON.parse(readFileSync(join(root, "config/regulation/active.json
 const FORMAT = active.format_id;
 const vocabularyFile = JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.json"), "utf8")) as TeamVocabulary;
 const vocabularyHash = (JSON.parse(readFileSync(join(root, "fixtures/showdown", FORMAT, "team-vocabulary.summary.json"), "utf8")) as { vocabulary_hash: string }).vocabulary_hash;
-const vocabulary = { ...vocabularyFile, vocabulary_hash: vocabularyHash };
-const PRIOR_NAME = "usage-prior.2026-09-1630.v2.27c735b6.json";
+const vocabulary = { ...vocabularyFile, vocabulary_hash: vocabularyHash, shown_species: shownSpecies(FORMAT) };
+const PRIOR_NAME = basename(closedSheetFiles(root, FORMAT).generator_prior_file);
 export const PRIOR = PRIOR_NAME;
 const prior = JSON.parse(readFileSync(join(root, "config/opponent-model", FORMAT, PRIOR_NAME), "utf8")) as UsagePrior;
 
@@ -178,9 +179,9 @@ function sheeted(): { mons: Evidence[]; sheets: PublicSheetMon[] } {
   return { mons, sheets };
 }
 
-function caseOf(mons: Evidence[], sheets: readonly PublicSheetMon[] | null): unknown {
-  const floor = pick([0, 0, 10]);
-  const hiding = chance(50) ? HIDING : [];
+function caseOf(mons: Evidence[], sheets: readonly PublicSheetMon[] | null, fixed?: { floor: number; hiding: string[] }): unknown {
+  const floor = fixed === undefined ? pick([0, 0, 10]) : fixed.floor;
+  const hiding = fixed === undefined ? (chance(50) ? HIDING : []) : fixed.hiding;
   const config = { schema_version: 1, identity_hiding_abilities: hiding, max_legality_redraws: 32, max_disguise_assignments: 64, ...(floor === 0 ? {} : { support_floor_ppm: floor }) };
   const publicMons = mons.map(mon);
   const evidence = publicMons.map((m) => slotEvidence(m));
@@ -209,8 +210,34 @@ function caseOf(mons: Evidence[], sheets: readonly PublicSheetMon[] | null): unk
   }
 }
 
+/**
+ * The hidden-forme cases, after the seeded ones so those keep their draws: for every prior species the engine announces as
+ * another prior species, a preview slot shown as that species unseen, in play with no reveal, and in play with the hidden forme's
+ * first ability, beside five other species of the seeded draw. No species is named: the pairs come from the engine's table.
+ */
+function hiddenCases(): unknown[] {
+  const out: unknown[] = [];
+  for (const [shownId, hidden] of hiddenSpecies(prior, vocabulary.shown_species)) {
+    const shown = usable.find((s) => s.id === shownId);
+    if (shown === undefined) continue;
+    for (const h of hidden) {
+      const ability = roster.get(h.id)?.abilities[0] ?? null;
+      let others: Evidence[] = [];
+      while (others.length < 5) others = sample().filter((m) => m.base_species !== shownId && !hidden.some((x) => x.id === m.base_species)).slice(0, 5);
+      const at = (settled: boolean, revealed: string | null): Evidence => ({
+        base_species: shownId,
+        species: shownId,
+        evidence: { name: null, shown: shownId, level: 50, gender: null, settled, item: null, ability: revealed, moves: [], transformed: false, mega: false, megaStone: null },
+      });
+      for (const slot of [at(false, null), at(true, null), at(true, ability)]) out.push(caseOf([slot, ...others], null, { floor: 0, hiding: [] }));
+    }
+  }
+  return out;
+}
+
 export function build(): unknown {
-  const cases = Array.from({ length: 100 }, () => caseOf(sample(), null));
+  const closed = Array.from({ length: 100 }, () => caseOf(sample(), null));
+  const cases = [...closed, ...hiddenCases()];
   // After the closed cases, so their draws (and bytes) are what they were.
   const sheet_cases = Array.from({ length: 150 }, () => {
     const { mons, sheets } = sheeted();

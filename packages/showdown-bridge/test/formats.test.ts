@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, ACTIVE_REGULATION } from "../src/active-regulation.ts";
 import {
   formatRulesHash,
   loadEngine,
@@ -25,19 +25,19 @@ const withFormats = (formats: RulesSnapshot["formats"]): RulesSnapshot => ({
 });
 
 describe("resolveFormat", () => {
-  it("resolves Reg M-C Bo1 doubles to a version manifest", () => {
+  it("resolves the active regulation's Bo1 doubles to a version manifest", () => {
     const resolved = resolveFormat(engine, ACTIVE_FORMAT);
     expect(resolved.rules).toEqual({
       schema_version: 1,
       format_id: ACTIVE_FORMAT,
-      regulation: "M-C",
+      regulation: ACTIVE_REGULATION,
       game_type: "doubles",
       forbidden_rules: ["forceopenteamsheets"],
     });
     expect(resolved.manifest).toEqual({
       showdown_commit: engine.commit,
       format_id: ACTIVE_FORMAT,
-      regulation: "M-C",
+      regulation: ACTIVE_REGULATION,
       ruleset_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
       format_rules_hash: formatRulesHash(resolved.rules),
     });
@@ -80,13 +80,13 @@ describe("resolveFormat", () => {
       expect(resolved.rules).toEqual({
         schema_version: 1,
         format_id: ACTIVE_OPEN_FORMAT,
-        regulation: "M-C",
+        regulation: ACTIVE_REGULATION,
         game_type: "doubles",
         forbidden_rules: [],
         team_sheets: "open",
       });
       expect(resolved.manifest.format_rules_hash).toBe(formatRulesHash(resolved.rules));
-      expect(resolved.manifest.format_rules_hash).toBe("aff5366139b1132115e3b91971c23a59fe4557309473c3232ca53c828d66d1c6");
+      expect(resolved.manifest.format_rules_hash).toBe("50cf7eff2e8298ce88bcbefbfbedcce9724642c1fd6dc43766f7ecfc2b51340f");
       expect(resolved.manifest.ruleset_hash).not.toBe(resolveFormat(engine, ACTIVE_FORMAT).manifest.ruleset_hash);
     });
 
@@ -95,7 +95,7 @@ describe("resolveFormat", () => {
       const rules = resolveFormat(engine, ACTIVE_FORMAT).rules;
       expect("team_sheets" in rules).toBe(false);
       // Pinned from before the field existed (the hash committed Episodes carry).
-      expect(formatRulesHash(rules)).toBe("549cd2aa97324be093c567324676d46a5eff19d6b0c9d8491c483dab746d5dcc");
+      expect(formatRulesHash(rules)).toBe("2c9a14b3d52d46e786b1f30f3b7cc7d0cc5de2b717ff8bac15c29ad214201e7a");
       expect(formatRulesHash(resolveFormat(engine, ACTIVE_FORMAT, withFormats({ [ACTIVE_FORMAT]: { ...mc, team_sheets: "closed" } })).rules)).toBe(
         formatRulesHash(rules),
       );

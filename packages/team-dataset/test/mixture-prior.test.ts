@@ -27,7 +27,7 @@ import { Proposal } from "../src/proposal.ts";
 import { roleSetsSource } from "../src/role-set-proposal.ts";
 import { type SpreadChoice, UsageSampler, usageSource } from "../src/usage-proposal.ts";
 import { drawSeed, engineRng } from "../src/stream.ts";
-import { engine, FORMAT, KEY, table, vocabulary } from "./support.ts";
+import { engine, FORMAT, KEY, table, vocabulary } from "./support-mc.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const COMMIT = "26a1256302bdf1fecbac68b322624e7608b72352";

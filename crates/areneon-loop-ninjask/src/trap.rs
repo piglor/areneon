@@ -177,7 +177,11 @@ impl TrapProbe for NinjaskTrap<'_> {
         } else {
             [&foes, &own]
         };
-        let mut battle = Battle::from_sets(Arc::clone(&self.dex), teams, ["p1", "p2"], SEED);
+        // A team the engine does not simulate is refused by `from_sets`: the scenario is then unmodelled.
+        let Ok(mut battle) = Battle::from_sets(Arc::clone(&self.dex), teams, ["p1", "p2"], SEED)
+        else {
+            return None;
+        };
         for side in 0..2 {
             let size = battle.sides[side].mons.len();
             battle.choose_team(side, (0..size).collect());

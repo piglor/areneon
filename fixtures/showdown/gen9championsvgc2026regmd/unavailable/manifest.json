@@ -1,0 +1,18 @@
+{
+  "provenance": "synthetic: see b*.json; teams of the committed fixtures-v1 dataset, found by capture-unavailable-corpus.ts",
+  "format": "gen9championsvgc2026regmd",
+  "battles": [
+    {
+      "id": "b00",
+      "seed": "sodium,0000000000000000000000000000505e",
+      "turns": 28,
+      "winner": "p2"
+    },
+    {
+      "id": "b01",
+      "seed": "sodium,0000000000000000000000000000509c",
+      "turns": 11,
+      "winner": "p1"
+    }
+  ]
+}

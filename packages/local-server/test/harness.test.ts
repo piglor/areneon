@@ -357,7 +357,19 @@ describe.each(COMMITTED)("the committed fixture $recording.file", ({ recording, 
 });
 
 describe("schema versions", () => {
-  const raw = stored(RECORDINGS[0]?.file as string);
+  // The recorder writes version 3 (a list of connections per seat); the version 2 form of a recording with one
+  // connection per seat is that list's only entry, which is what the fixtures recorded before reconnects hold.
+  const recorded = stored(RECORDINGS[0]?.file as string) as unknown as {
+    schema_version: number;
+    frames: Record<string, string[][]>;
+    channels: Record<string, unknown[]>;
+  };
+  const raw = {
+    ...recorded,
+    schema_version: 2,
+    frames: Object.fromEntries(Object.entries(recorded.frames).map(([seat, list]) => [seat, list[0]])),
+    channels: Object.fromEntries(Object.entries(recorded.channels).map(([seat, list]) => [seat, list[0]])),
+  } as unknown as ReturnType<typeof stored>;
 
   it("keeps the fixtures recorded before reconnects as they are: version 2, one connection per seat", () => {
     expect(raw.schema_version).toBe(2);

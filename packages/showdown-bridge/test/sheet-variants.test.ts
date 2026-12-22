@@ -19,7 +19,11 @@ const snapshot = loadRulesSnapshot(engine.commit);
 describe("checkSheetVariants on the pinned engine (ADR-027 section 4)", () => {
   it("passes for the committed pair", () => {
     expect(() => checkSheetVariants(engine, CLOSED, OPEN)).not.toThrow();
-    expect(sheetVariantPairs(snapshot)).toEqual([{ closed: CLOSED, open: OPEN }]);
+    expect(sheetVariantPairs(snapshot)).toEqual([
+      { closed: "gen9championsvgc2026regmc", open: "gen9championsvgc2026regmcbo3" }, // the snapshot still lists the frozen M-C pair
+      { closed: CLOSED, open: OPEN },
+    ]);
+    for (const { closed, open } of sheetVariantPairs(snapshot)) expect(() => checkSheetVariants(engine, closed, open)).not.toThrow();
   });
 
   // The ticket's rule set, recomputed from the engine's tables with no help from the module.

@@ -147,7 +147,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
     active = active_regulation(ACTIVE_REGULATION_FILE)
-    next_format = args.next_format or active["format_id"][:-1] + "d"
+    current = active["format_id"]
+    next_format = args.next_format or current[:-1] + chr(ord(current[-1]) + 1)
     files = tracked_files()
     sites = literal_sites(files, active)
     paths = keyed_paths(files, active, next_regulation(active, next_format))

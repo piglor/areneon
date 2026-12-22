@@ -110,8 +110,60 @@ def unattributed(opponent: dict[str, Any], lines: list[str], opponent_id: str) -
     return found
 
 
-def leaks(opponent: dict[str, Any], secret_ids: set[str]) -> list[str]:
-    """What in the opponent half of a state is an exact value or an unrevealed id."""
+def _percent_of(token: str) -> int:
+    """The percentage a public condition token (``82/100``, ``15/100 slp``, ``0 fnt``) states."""
+    return int(token.split(maxsplit=1)[0].split("/", maxsplit=1)[0])
+
+
+def public_hp_taken(lines: list[str], opponent_id: str) -> dict[str, tuple[int, int]]:
+    """Per opponent Pokemon, the percentage points of damage the channel's own public lines show
+    in the previous turn and in the current one.
+
+    A sum of public percentages can pass 100 when the Pokemon healed in between (Rest), so a value
+    above 100 in ``hp_taken_*`` is not by itself an exact-unit leak: it is one only when no public
+    sequence of ``|-damage|`` and ``|-heal|`` lines gives it."""
+    health: dict[str, int] = {}
+    taken: dict[str, list[int]] = {}
+    turn = 0
+    for line in lines:
+        parts = line.split("|")
+        kind = parts[1] if len(parts) > 1 else ""
+        if kind == "turn":
+            turn += 1
+            continue
+        if kind in ("switch", "drag", "replace") and len(parts) > 4:
+            ident, condition = parts[2], parts[4]
+        elif kind in ("-damage", "-heal", "-sethp") and len(parts) > 3:
+            ident, condition = parts[2], parts[3]
+        else:
+            continue
+        if not ident.startswith(opponent_id) or ": " not in ident:
+            continue
+        name = ident.split(": ", 1)[1]
+        now = _percent_of(condition)
+        before = health.get(name, now)
+        if kind == "-damage" and now < before:
+            taken.setdefault(name, [])
+            buckets = taken[name]
+            buckets.extend([0] * (turn + 1 - len(buckets)))
+            buckets[turn] += before - now
+        health[name] = now
+    result = {}
+    for name, buckets in taken.items():
+        buckets.extend([0] * (turn + 1 - len(buckets)))
+        result[name] = (buckets[turn - 1] if turn >= 1 else 0, buckets[turn])
+    return result
+
+
+def leaks(
+    opponent: dict[str, Any],
+    secret_ids: set[str],
+    public_taken: dict[str, tuple[int, int]] | None = None,
+) -> list[str]:
+    """What in the opponent half of a state is an exact value or an unrevealed id.
+
+    ``public_taken`` (from :func:`public_hp_taken`) names the ``hp_taken_*`` values the channel's
+    public lines give; only those are left out of the integer scan."""
     found = []
     for mon in opponent["roster"]:
         if mon["stats"] is not None or mon["moves_own"] is not None or mon["pp"]:
@@ -124,5 +176,12 @@ def leaks(opponent: dict[str, Any], secret_ids: set[str]) -> list[str]:
     for mon in scanned["roster"]:
         for key in [k for k in mon.get("recent", {}) if k.startswith("hp_dealt")]:
             del mon["recent"][key]
+        public = (public_taken or {}).get(mon["name"])
+        if public is not None:
+            for key, value in zip(
+                ("hp_taken_last_turn", "hp_taken_this_turn"), public, strict=True
+            ):
+                if mon.get("recent", {}).get(key) == value:
+                    del mon["recent"][key]
     found.extend(f"integer {n}" for n in integers(scanned) if n > PERCENT)
     return found

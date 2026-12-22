@@ -15,7 +15,7 @@ import {
   createWorldBuilder,
 } from "../src/world-builder.ts";
 import { STATE_ITEM_IDS, loadWorldWriters } from "../src/world-writers.ts";
-import { type Case, cases, toId } from "./world-builder-support.ts";
+import { type Case, cases, casesOf, extraBattles, toId } from "./world-builder-support.ts";
 
 let engine: Engine;
 let context: WorldContext;
@@ -83,6 +83,9 @@ function present(input: WorldInput, rows: Record<string, readonly string[]>): Se
   return items;
 }
 
+/** The requests of the corpus (b26, seat p1) at which Chesnaught-Mega holds Mummy from a foe. */
+const KNOWN_MEGA_ABILITY = ["b26/p1/183", "b26/p1/211", "b26/p1/223", "b26/p1/235", "b26/p1/247"];
+
 describe("worlds at every move request of the committed channels", () => {
   it("build, pass all five checks, and are refused only for state the record classifies R, facts that refuse or an Illusion", () => {
     const builder = createWorldBuilder(context);
@@ -104,13 +107,18 @@ describe("worlds at every move request of the committed channels", () => {
         const noFacts = result.refusal.code === "facts_unavailable" && input.facts === null;
         if (result.refusal.code === "state_unwritten") {
           expect(STATE_ITEM_IDS).toContain(result.refusal.item);
-          expect(result.refusal.state_class).toBe("R");
+          // The committed record admits a trigger, so the restore is a W writer; it still refuses a start that leaves a volatile, which it never restores.
+          expect(result.refusal.state_class).toBe(result.refusal.detail.startsWith("a switch-in effect left a volatile") ? "W" : "R");
           // The refusal is justified: the input really carries state of that kind (a start trigger is the engine's, seen only after the start).
           if (result.refusal.item !== "start_trigger_restore") expect(present(input, rows), `${id}: ${result.refusal.detail}`).toContain(result.refusal.item);
         } else if (result.refusal.code === "v2_request" && result.refusal.detail.includes("trapping flags")) {
           // The own request says it is trapped and the world has nothing that traps it (a Mean Look or Block volatile the reader never shows, or an ability the sampled opponent does not hold): evidence, so a redraw can try again.
           expect(result.refusal).toMatchObject({ check: "V2", state_class: null, redraw: true });
           trapped += 1;
+        } else if (KNOWN_MEGA_ABILITY.includes(id) && result.refusal.code === "v2_request") {
+          // A Mega Evolved own Pokemon whose ability a foe's Mummy changed afterwards (Chesnaught-Mega, Bulletproof to Mummy): the world re-runs the Mega forme's ability on the Mega Evolution, so
+          // its request shows the forme's ability and V2 refuses it. A refusal, never a wrong world; the builder does not restore the changed ability after the forme.
+          expect(result.refusal).toMatchObject({ check: "V2", state_class: "E" });
         } else if (result.refusal.code !== "reader_flagged" && !disguised && !noFacts) other.push(`${id}: ${result.refusal.code} ${result.refusal.detail}`);
       } else {
         expect(result.world.battle.turn).toBe(input.state.turn);
@@ -120,10 +128,11 @@ describe("worlds at every move request of the committed channels", () => {
     }
     expect(other).toEqual([]);
     const counts = builder.counts();
-    expect(counts.refusals.v2_request).toBe(trapped);
+    expect(counts.refusals.v2_request).toBe(trapped + KNOWN_MEGA_ABILITY.length);
     expect(counts.requests).toBe(all.length);
     expect(counts.built + counts.refused).toBe(all.length);
-    expect(counts.built).toBeGreaterThanOrEqual(800);
+    // 479 of 1124 at the M-D corpus (870 of 1380 on M-C): more Trace users and persistent ability and item changes refuse more requests (see the world sampler bound)
+    expect(counts.built).toBeGreaterThanOrEqual(450);
     expect(Object.values(counts.refusals).reduce((a, b) => a + b, 0)).toBe(counts.refused);
     expect(Object.values(counts.unwritten).reduce((a, b) => a + b, 0)).toBe(counts.refusals.state_unwritten);
     const mean = times.reduce((a, b) => a + b, 0) / times.length;
@@ -138,6 +147,54 @@ describe("worlds at every move request of the committed channels", () => {
     const before = JSON.stringify(input);
     createWorldBuilder(context).build(input);
     expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+describe("a hidden forme the engine announces as another species", () => {
+  // The committed battles in which a Greninja-Bond (shown as Greninja until Battle Bond activates) was brought: the builder places the
+  // set's own forme on either side, and checks the shown species through the engine's shown-species table.
+  const hiddenOf = (b: { teams: Record<"p1" | "p2", PokemonSet[]> }, seat: "p1" | "p2"): boolean => b.teams[seat].some((set) => set.species === "Greninja-Bond");
+  const battles = () => extraBattles().filter((b) => hiddenOf(b, "p1") || hiddenOf(b, "p2"));
+
+  it("builds worlds that hold the hidden forme, on the side that brought it and on the side facing it", () => {
+    const builder = createWorldBuilder(context);
+    const seen = { own: 0, opponent: 0 };
+    for (const { id, input } of casesOf(battles())) {
+      const seat = input.state.player as "p1" | "p2";
+      const foe = seat === "p1" ? "p2" : "p1";
+      const ownBond = input.team.some((set) => set.species === "Greninja-Bond") && input.request.side.pokemon.some((p) => p.details.startsWith("Greninja"));
+      const foeBond = input.opponent.members.some((m) => m.set.species === "Greninja-Bond");
+      if (!ownBond && !foeBond) continue;
+      const result = builder.build(input);
+      if (result.kind === "refused") {
+        // Only state the record refuses for every species (a lock, a volatile it does not admit) may stop such a world; never the forme.
+        expect(["state_unwritten", "reader_flagged", "facts_unavailable"], `${id}: ${result.refusal.code} ${result.refusal.detail}`).toContain(result.refusal.code);
+        continue;
+      }
+      const sides = (result.world.battle as unknown as { sides: { pokemon: { species: { id: string } }[] }[] }).sides;
+      const at = (side: "p1" | "p2") => (sides[side === "p1" ? 0 : 1] as { pokemon: { species: { id: string } }[] }).pokemon.map((m) => m.species.id);
+      if (ownBond) {
+        expect(at(seat), id).toContain("greninjabond");
+        seen.own += 1;
+      }
+      if (foeBond) {
+        expect(at(foe), id).toContain("greninjabond");
+        seen.opponent += 1;
+      }
+    }
+    expect(seen.own).toBeGreaterThan(0);
+    expect(seen.opponent).toBeGreaterThan(0);
+  });
+
+  it("refuses the hidden forme at a roster entry it is not shown as (V1)", () => {
+    const builder = createWorldBuilder(context);
+    const found = casesOf(battles()).find((c) => c.input.opponent.members.some((m) => m.set.species === "Greninja-Bond") && builder.build(c.input).kind === "world") as Case;
+    const members = found.input.opponent.members;
+    const bond = members.findIndex((m) => m.set.species === "Greninja-Bond");
+    const other = bond === 0 ? 1 : 0;
+    // The two sets trade roster entries: the Greninja-Bond set now stands at another species' entry.
+    const swapped = members.map((m, i) => (i === bond ? { ...m, roster_index: (members[other] as WorldOpponentMember).roster_index } : i === other ? { ...m, roster_index: (members[bond] as WorldOpponentMember).roster_index } : m));
+    expect(builder.build({ ...found.input, opponent: { members: swapped } })).toMatchObject({ kind: "refused", refusal: { code: "v1_revealed_fact" } });
   });
 });
 

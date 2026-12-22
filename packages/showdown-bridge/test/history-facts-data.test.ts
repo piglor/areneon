@@ -39,8 +39,9 @@ const data = goldenHistoryFactsData();
 describe("the history facts' data of the pinned engine", () => {
   it("reads the rules the facts need from the engine's own source", () => {
     expect(data.stall_counter).toEqual({ start: 3, factor: 3, max: 729 });
-    expect(data.action_sources).toEqual(["ability: Dancer", "move: Round"]);
-    expect(data.external_action_sources).toEqual(["ability: Dancer"]);
+    // the M-D format has no Dancer, so the one source of an action outside the player's own choice is gone
+    expect(data.action_sources).toEqual(["move: Round"]);
+    expect(data.external_action_sources).toEqual([]);
     expect(data.item_use_sources).toEqual(["move: Fling"]);
     expect(data.eat_tags).toEqual(["eat", "weaken"]);
     expect(data.steal_eat_tags).toEqual(["stealeat"]);
@@ -120,6 +121,8 @@ describe("a source that no longer has the shape the reader expects is a typed fa
     expect(() => protectBreakers(doctored("breakers", "data/moves.ts", /breaksProtect: true/g, "breaksProtect: false"), table)).toThrow(empty);
     expect(() => stealEatTags(doctored("steal", "data/moves.ts", /'\[move\] (Bug Bite|Pluck)'/g, "'[moved] $1'"))).toThrow(empty);
     expect(() => gemTags(doctored("gem", "sim/pokemon.ts", /`\[move\] \$\{this\.battle\.activeMove!\.name\}`/g, "`[moved] x`"))).toThrow(empty);
+    // a table without the source's abilities has no external source of its own, and that is not a changed shape
+    expect(externalActionSources(DEFAULT_SHOWDOWN_DIR, { ...table, abilities: table.abilities.filter((a) => a.id === "static") })).toEqual([]);
     // the one live extraction of each stays untouched
     expect(gemTags(DEFAULT_SHOWDOWN_DIR)).toEqual(["gem"]);
   });

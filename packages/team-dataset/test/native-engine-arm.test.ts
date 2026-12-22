@@ -4,10 +4,12 @@ import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { nativeBattleBackend } from "@areneon/native-engine-bridge";
-import { ACTIVE_FORMAT, readArmReport, loadEngine, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { freshSeed, readRoutingForm, routingView } from "@areneon/differential";
+import { routingEntities } from "@areneon/differential/battle";
+import { NATIVE_BATTLE_FORMAT, nativeBattleBackend, routeEntities } from "@areneon/native-engine-bridge";
+import { ACTIVE_FORMAT, GOLDEN_FORMAT, loadEngine, nativeLedgerPath, PINNED_SHOWDOWN_COMMIT, readArmReport, readFormTable, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
-import { ArmUsageError, armPool, NATIVE_THREADS_DEFAULT, runEngineArm } from "../src/native-engine-arm-cli.ts";
+import { ArmUsageError, armPool, armPoolDetail, NATIVE_THREADS_DEFAULT, runEngineArm } from "../src/native-engine-arm-cli.ts";
 import { engineArmReport, type GameResult, planHash, plannedGame, playOnBackend, playShowdownGame } from "../src/native-engine-arm.ts";
 
 import { PYTHON_MESSAGE, PYTHON_OK } from "../../native-engine-bridge/test/support.ts";
@@ -26,6 +28,14 @@ let pool: ReturnType<typeof armPool>;
 beforeAll(() => {
   pool = armPool(engine);
 }, 120_000);
+
+describe("the pool", () => {
+  it("is read for the active format, not the run-config sample's own", () => {
+    const detail = armPoolDetail(engine);
+    expect(detail.pool.hashes.length).toBeGreaterThan(0);
+    expect(detail.dataset_hash).toMatch(/^[0-9a-f]{64}$/);
+  });
+});
 
 describe("the plan", () => {
   it("is a function of (seed, index) alone, draws teams from the pool and differs per index and seed", () => {
@@ -154,13 +164,34 @@ it("has the built module when it is required", () => {
   }, 600_000);
   it("is run by the command with the native flags, and plays what the Showdown command plays", async () => {
     const dir = out2();
-    await runEngineArm(["--engine", "native", "--games", "3", "--concurrency", "2", "--report", join(dir, "r.json"), "--native-python", PY as string, "--native-data", DATA as string, "--native-module", MODULE as string, "--fork-commit", COMMIT], ROOT);
+    const start = String(nativeStart(3));
+    await runEngineArm(["--engine", "native", "--games", "3", "--start", start, "--concurrency", "2", "--report", join(dir, "r.json"), "--native-python", PY as string, "--native-data", DATA as string, "--native-module", MODULE as string, "--fork-commit", COMMIT], ROOT);
     const report = readArmReport(JSON.parse(readFileSync(join(dir, "r.json"), "utf8")));
     expect(report).toMatchObject({ arm: { id: "native-engine" }, counts: { games: 3, games_on_showdown: 0 } });
     expect(report.stages[0]?.name).toBe("native_server_wait");
-    const sd = await runEngineArm(["--engine", "showdown", "--games", "3", "--fork-commit", COMMIT, "--report", join(dir, "sd.json")], ROOT);
-    const nat = await runEngineArm(["--engine", "native", "--games", "3", "--concurrency", "2", "--report", join(dir, "n2.json"), "--native-python", PY as string, "--native-data", DATA as string, "--native-module", MODULE as string, "--fork-commit", COMMIT], ROOT);
+    const sd = await runEngineArm(["--engine", "showdown", "--games", "3", "--start", start, "--fork-commit", COMMIT, "--report", join(dir, "sd.json")], ROOT);
+    const nat = await runEngineArm(["--engine", "native", "--games", "3", "--start", start, "--concurrency", "2", "--report", join(dir, "n2.json"), "--native-python", PY as string, "--native-data", DATA as string, "--native-module", MODULE as string, "--fork-commit", COMMIT], ROOT);
     expect(nat.results).toEqual(sd.results);
   }, 600_000);
 });
+/**
+ * The first plan index from which `count` games in a row route native, as production routes them: the plan's games run through the
+ * committed routing form of the live pins' battle ledger and the engine's form table, and a game with an entity the ledger does not admit
+ * (the native engine refuses some of the pool's teams) stays on Showdown, so both arms play the games that go native. The share of
+ * routed games in the first 100 stays above a floor, so the pick cannot quietly shrink to nothing.
+ */
+function nativeStart(count: number): number {
+  const root = (path: string) => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
+  const forms = readFormTable(JSON.parse(readFileSync(root(`fixtures/showdown/${FORMAT}/form-table.json`), "utf8")), { showdown_commit: PINNED_SHOWDOWN_COMMIT, format_id: GOLDEN_FORMAT });
+  const view = routingView(readRoutingForm(readFileSync(root(nativeLedgerPath(FORMAT, "battle-form")), "utf8"), { showdown_commit: PINNED_SHOWDOWN_COMMIT }));
+  const seed = freshSeed({ backend_commit: COMMIT, backend_format: NATIVE_BATTLE_FORMAT });
+  const native = Array.from({ length: 100 }, (_, i) => {
+    const game = plannedGame(seed, pool, i);
+    return routeEntities(view, "native", routingEntities({ teams: { p1: game.teams.p1, p2: game.teams.p2 } } as never, forms)).route === "native";
+  });
+  expect(native.filter(Boolean).length, "the games of the plan that route native").toBeGreaterThanOrEqual(50);
+  const first = native.findIndex((_, i) => native.slice(i, i + count).length === count && native.slice(i, i + count).every(Boolean));
+  expect(first, `${count} native-routed games in a row`).toBeGreaterThanOrEqual(0);
+  return first;
+}
 const out2 = (): string => mkdtempSync(join(tmpdir(), "engine-arm-native-"));

@@ -1,0 +1,91 @@
+{
+  "schema_version": 1,
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "format_id": "gen9championsvgc2026regmd",
+  "stall_counter": {
+    "start": 3,
+    "factor": 3,
+    "max": 729
+  },
+  "action_sources": [
+    "move: Round"
+  ],
+  "external_action_sources": [],
+  "item_use_sources": [
+    "move: Fling"
+  ],
+  "eat_tags": [
+    "eat",
+    "weaken"
+  ],
+  "steal_eat_tags": [
+    "stealeat"
+  ],
+  "gem_tags": [
+    "gem"
+  ],
+  "last_item_restorers": [
+    "ability: Harvest",
+    "move: Recycle"
+  ],
+  "last_item_takers": [
+    "ability: Pickup"
+  ],
+  "eaten_berries": [
+    "aspearberry",
+    "babiriberry",
+    "chartiberry",
+    "cheriberry",
+    "chestoberry",
+    "chilanberry",
+    "chopleberry",
+    "cobaberry",
+    "colburberry",
+    "habanberry",
+    "kasibberry",
+    "kebiaberry",
+    "leppaberry",
+    "lumberry",
+    "occaberry",
+    "oranberry",
+    "passhoberry",
+    "payapaberry",
+    "pechaberry",
+    "persimberry",
+    "rawstberry",
+    "rindoberry",
+    "roseliberry",
+    "shucaberry",
+    "sitrusberry",
+    "tangaberry",
+    "wacanberry",
+    "yacheberry"
+  ],
+  "direct_end_items": [
+    "airballoon"
+  ],
+  "slot_conditions": [
+    {
+      "id": "futuremove",
+      "moves": [
+        "futuresight"
+      ],
+      "residual_turns": 3
+    },
+    {
+      "id": "wish",
+      "moves": [
+        "wish"
+      ],
+      "residual_turns": 2
+    }
+  ],
+  "null_cant_reasons": [
+    "recharge"
+  ],
+  "protect_breaker_moves": [
+    "feint",
+    "phantomforce"
+  ],
+  "history_facts_data_hash": "4ccdacbd8a6cc0261c22543afbf81608ea470f210a2541b6d31ba94cb4752e95"
+}

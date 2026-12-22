@@ -81,6 +81,24 @@ class Item(RootModel[StrictStr]):
     ]
 
 
+class OwnDeclined(BaseModel):
+    """
+    Optional (a minor change within v1; absent keeps every byte and hash of the config, and the probe then states every own Pokemon). Ability and item ids of the player's own Pokemon that the probe cannot state because their effect reads the turn order or a counter the probe does not declare (Analytic, Stakeout, Supreme Overlord, Metronome): a hit by or on an own Pokemon that holds one gives no constraint on the foe's candidate. An ability that reads the own Pokemon's exact hit points is not listed, the probe states those.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    abilities: Annotated[list[Ability], Field(max_length=64)]
+    """
+    Ability ids of the team vocabulary, sorted and unique.
+    """
+    items: Annotated[list[Item], Field(max_length=64)]
+    """
+    Item ids of the team vocabulary, sorted and unique.
+    """
+
+
 class Unmodelled(BaseModel):
     """
     Candidate items and abilities whose damage effect depends on state the probe does not declare (turn order, a counter): a candidate that holds one is not checked, it constrains nothing.
@@ -96,6 +114,10 @@ class Unmodelled(BaseModel):
     items: Annotated[list[Item], Field(max_length=64)]
     """
     Item ids of the team vocabulary, sorted and unique.
+    """
+    own_declined: OwnDeclined | MISSING = MISSING
+    """
+    Optional (a minor change within v1; absent keeps every byte and hash of the config, and the probe then states every own Pokemon). Ability and item ids of the player's own Pokemon that the probe cannot state because their effect reads the turn order or a counter the probe does not declare (Analytic, Stakeout, Supreme Overlord, Metronome): a hit by or on an own Pokemon that holds one gives no constraint on the foe's candidate. An ability that reads the own Pokemon's exact hit points is not listed, the probe states those.
     """
 
 

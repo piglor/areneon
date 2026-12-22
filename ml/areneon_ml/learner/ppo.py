@@ -201,7 +201,9 @@ class Targets:
 class LossWeights:
     clip: float
     value_coef: float
-    entropy_coef: float
+    #: A float, or (under ``cuda_graphs``) a float32 device scalar of the same value, so a
+    #: scheduled coefficient is an input of the captured step rather than part of it.
+    entropy_coef: float | torch.Tensor
 
 
 @dataclass(frozen=True)

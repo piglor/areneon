@@ -275,9 +275,9 @@ describe("generate refuses inputs that do not belong together", () => {
 
   it("reports progress as it draws", () => {
     const seen: number[] = [];
-    generate(input({ progressEvery: 500, onProgress: ({ draws }) => seen.push(draws) }));
+    generate(input({ progressEvery: 25, onProgress: ({ draws }) => seen.push(draws) }));
     expect(seen.length).toBeGreaterThan(0);
-    expect(seen.every((n) => n % 500 === 0)).toBe(true);
+    expect(seen.every((n) => n % 25 === 0)).toBe(true);
   });
 
   it("the committed config is the one the tests shrink", () => {

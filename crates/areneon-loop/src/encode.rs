@@ -56,12 +56,12 @@ use crate::engine::Request;
 use crate::policy::{NULL_DIGEST, Observer};
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
+use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
 use crate::belief::sheet::{BeliefSetup, closed_block, refusal_of, refused_block};
 use crate::belief::slot::{BeliefError, SheetEntry, SlotEvidence};
 use crate::belief::solve::{OpponentMon, Outcome, Trapping, belief};
 use crate::belief::trapping::{OwnMon, ProbedCheck, TrapInput, TrapLevel, TrapMon, TrapProbe};
-use crate::sheet_open::{EngineSheet, SheetBuildError, engine_sheet_of};
 
 const REQUEST: &str = "|request|";
 /// Why a configuration with `opponent_sheet` is refused when the row encoder is built.
@@ -1370,8 +1370,8 @@ impl SeatRows {
         let request: Value =
             serde_json::from_str(self.last.as_deref()?.strip_prefix(REQUEST)?).ok()?;
         let (state, sides) = self.reducer.view();
-        // A terrain counts as a field condition: the bridge's reader files a terrain the engine data does not name under
-        // `field_conditions`, and its check gives no information then (the open-regime corpus holds Misty Terrain turns).
+        // The bridge's check reads a terrain as a field condition (its reader is not given the terrain ids), so it declines under
+        // either: the reducer keeps a terrain apart from the field conditions.
         if !state.field_conditions.is_empty() || state.terrain.is_some() {
             return None;
         }

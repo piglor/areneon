@@ -228,7 +228,7 @@ pub fn build(root: &Path, git: &dyn Git, declared: &Declared) -> Result<Value, I
     let mut document = json!({
         "schema_version": 1,
         "adr": "ADR-033",
-        "format": corpus::FORMAT,
+        "format": corpus::format().map_err(|e| IdentityError::Corpus(e.to_string()))?,
         "corpora": corpora,
         "feature_sets": ["probe-damage/1", "probe-damage/2"],
         "showdown_pin": git.run(&["rev-parse", "HEAD:vendor/pokemon-showdown"])?,

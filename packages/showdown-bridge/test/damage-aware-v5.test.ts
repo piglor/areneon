@@ -149,7 +149,7 @@ interface Scene {
   success: Record<string, number>;
 }
 
-function sceneProbe(scene: Scene): (context: MechanicsContext, query: ParsedMechanicsQuery) => ProbeOutcome {
+function sceneProbe(scene: Scene, asked?: Set<string>): (context: MechanicsContext, query: ParsedMechanicsQuery) => ProbeOutcome {
   return (context, query) => {
     const q = query.query;
     if (q.kind === "damage") {
@@ -163,6 +163,7 @@ function sceneProbe(scene: Scene): (context: MechanicsContext, query: ParsedMech
       return stubProbe({ override: { speed_order: { kind: "computed", answer: { kind: "speed_order", order_basis: "turn_start", actions, groups } } as never } })(context, query);
     }
     if (q.kind === "move_outcome") {
+      asked?.add((q.actions[0] as { move: string }).move);
       const s = scene.success[(q.actions[0] as { move: string }).move] ?? 1_000_000;
       const precondition = s === 0 ? "fails" : s === 1_000_000 ? "passes" : "chance";
       return stubProbe({ override: { move_outcome: { kind: "computed", answer: { kind: "move_outcome", precondition, precondition_ppm: s, hit_ppm: 1_000_000 } } as never } })(context, query);
@@ -201,8 +202,8 @@ const sceneFor = (c: Captured, foeMoves: string[], change: Partial<Scene> = {}):
   ...change,
 });
 
-const run = (c: Captured, scene: Scene, config = v5): { choice: string; actor: DamageAwareActor } => {
-  const actor = damageAwareActor(options(config, { probe: sceneProbe(scene) }));
+const run = (c: Captured, scene: Scene, config = v5, asked?: Set<string>): { choice: string; actor: DamageAwareActor } => {
+  const actor = damageAwareActor(options(config, { probe: sceneProbe(scene, asked) }));
   return { choice: actor(c.request, c.context) as string, actor };
 };
 const legalOf = (c: Captured): string[] => (c.request.legal as NonNullable<Captured["request"]["legal"]>).choices;
@@ -229,8 +230,10 @@ describe("choosing with the engine's success chance (a stand-in probe with known
   it("never plays a candidate with a part that cannot work in any branch while another candidate exists", () => {
     let excluded = 0;
     for (const { c, foeMoves } of scenes()) {
-      const normal = run(c, sceneFor(c, foeMoves)).choice;
-      const used = moveIds(c, normal);
+      // a move the actor never asks the engine about (a weather move) has no success chance to zero: it is left out
+      const asked = new Set<string>();
+      const normal = run(c, sceneFor(c, foeMoves), v5, asked).choice;
+      const used = moveIds(c, normal).filter((id) => asked.has(id));
       if (used.length === 0) continue;
       const scene = sceneFor(c, foeMoves, { success: Object.fromEntries(used.map((id) => [id, 0])) });
       const { choice, actor } = run(c, scene);
@@ -273,11 +276,16 @@ describe("choosing with the engine's success chance (a stand-in probe with known
       // nothing deals damage and nothing threatens: every candidate totals 0
       const success = Object.fromEntries(bodyOf(c).active.flatMap((a) => a.moves.map((m) => [m.id, 100_000 + ((m.id.length * 137_003 + m.id.charCodeAt(0) * 7_919) % 800_000)])));
       const scene: Scene = { rolls: {}, safe: [], foeFirst: false, success };
-      const chance = (choice: string): number => parseJointChoice(choice).reduce((sum, part, slot) => sum + (part.kind === "move" ? (success[(bodyOf(c).active[slot] as Body["active"][number]).moves[part.index - 1]?.id ?? ""] ?? 1_000_000) : 1_000_000), 0);
+      // a move the actor never asks the engine about (a weather move) is as certain as a switch
+      const asked = new Set<string>();
+      const { choice, actor } = run(c, scene, v5, asked);
+      const chance = (choice: string): number => parseJointChoice(choice).reduce((sum, part, slot) => {
+        const id = part.kind === "move" ? (bodyOf(c).active[slot] as Body["active"][number]).moves[part.index - 1]?.id ?? "" : "";
+        return sum + (part.kind === "move" && asked.has(id) ? (success[id] ?? 1_000_000) : 1_000_000);
+      }, 0);
       const legal = legalOf(c);
       const top = Math.max(...legal.map(chance));
       const expected = legal.find((choice) => chance(choice) === top) as string;
-      const { choice, actor } = run(c, scene);
       expect(choice, `request ${c.request.request_seq}`).toBe(expected);
       if (expected !== actorRule(c.request.legal as never)) {
         differs++;
@@ -495,7 +503,7 @@ describe("hidden-information invariance and determinism (the real probe)", () =>
   it("negative control: an actor handed the opponent's real sets makes different choices at such a request, so the comparison has teeth", async () => {
     let differing = 0;
     let compared = 0;
-    for (const battle of corpus.slice(0, 3)) {
+    for (const battle of corpus.slice(0, 6)) {
       const other = mutated(battle.teams.p2);
       const cheating = (real: PokemonSet[]) => (mon: PublicMon): AssumedSet => {
         const set = structuredClone(real.find((candidate) => [mon.species, mon.base_species].includes(toId(candidate.species)))) as PokemonSet;

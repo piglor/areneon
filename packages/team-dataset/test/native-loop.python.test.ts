@@ -5,7 +5,7 @@
 // Needs the built module (`scripts/fetch-native-module.sh`: ARENEON_NINJASK_PYTHON (3.12), ARENEON_NINJASK_DATA, ARENEON_NINJASK_PYTHONPATH),
 // the project's Python environment, and the full root ledger the repository's routing form names: fetch it with
 //   node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-//     --form config/backends/gen9championsvgc2026regmc.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl --out .tmp/native-ledger.jsonl
+//     --form config/backends/<format>.native-battle.routing.a2eddd7d-44618a3a.jsonl --out .tmp/native-ledger.jsonl
 // (or point ARENEON_NATIVE_LEDGER at it). Skipped without them; required under ARENEON_REQUIRE_NINJASK=1.
 import { createHash } from "node:crypto";
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
@@ -24,6 +24,7 @@ import { HAVE_NATIVE, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "../../native-e
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetTeamPool } from "../src/loop-pool.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
@@ -98,7 +99,7 @@ describe.skipIf(!ready && !REQUIRED)("the native backend through the real loop",
     const engine = loadEngine();
     const ledger = readAdmissionLines(readFileSync(LEDGER, "utf8"), { showdown_commit: engine.commit });
     const source = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-    const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown>; seeds: Record<string, unknown> };
+    const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown>; seeds: Record<string, unknown> };
     const base = {
       ...tiny,
       seeds: { ...tiny.seeds, run_key: "native-loop-e2e" },

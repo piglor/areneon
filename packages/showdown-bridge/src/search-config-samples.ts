@@ -13,7 +13,7 @@ function mutated(value: unknown, change: (copy: any) => void): Record<string, un
 }
 
 export function searchConfigSamples(formatId: string): { valid: Cases; invalid: Cases; readerInvalid: Cases } {
-  const base = loadSearchConfig(formatId);
+  const base = loadSearchConfig(formatId, "rerank-1.v1.27c735b6");
   const change = (fn: (copy: any) => void) => mutated(base, fn);
   const label = loadSearchConfig(formatId, "rerank-1-label.v1.27c735b6");
   const labelChange = (fn: (copy: any) => void) => mutated(label, fn);

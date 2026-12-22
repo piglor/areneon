@@ -146,9 +146,10 @@ fn ninjask_answers_the_trapping_check_as_showdown_does() {
         let reference = read("fixtures/native-loop/belief-blocks.json");
         let active = read("config/regulation/active.json");
         let format = active["format_id"].as_str().unwrap();
-        let vocabulary = BeliefVocabulary::read(&read(&format!(
-            "fixtures/showdown/{format}/team-vocabulary.json"
-        )))
+        let vocabulary = BeliefVocabulary::read(
+            &read(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
         .unwrap();
         let setup = BeliefSetup {
             prior: UsagePrior::read(&read(&format!(
@@ -254,9 +255,10 @@ fn an_own_ability_changed_by_the_scenarios_start_is_declined_as_the_check_declin
             .as_str()
             .unwrap()
             .to_owned();
-        let vocabulary = BeliefVocabulary::read(&read(&format!(
-            "fixtures/showdown/{format}/team-vocabulary.json"
-        )))
+        let vocabulary = BeliefVocabulary::read(
+            &read(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
         .unwrap();
         let dex =
             Arc::new(Dex::from_json(&std::fs::read_to_string(&inputs.dex_path).unwrap()).unwrap());
@@ -327,9 +329,10 @@ fn a_fainted_active_or_an_unbuildable_own_pokemon_is_unmodelled_and_the_block_is
         let reference = read("fixtures/native-loop/belief-blocks.json");
         let active = read("config/regulation/active.json");
         let format = active["format_id"].as_str().unwrap();
-        let vocabulary = BeliefVocabulary::read(&read(&format!(
-            "fixtures/showdown/{format}/team-vocabulary.json"
-        )))
+        let vocabulary = BeliefVocabulary::read(
+            &read(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
         .unwrap();
         let setup = BeliefSetup {
             prior: UsagePrior::read(&read(&format!(

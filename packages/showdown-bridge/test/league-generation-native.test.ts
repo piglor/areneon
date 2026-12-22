@@ -1,6 +1,7 @@
 // The native play seam of a generation (ADR-032 section 7, N7 S7e): games the route names are played by the native backend port and
 // written as Episodes by the native writer; every other game of the generation is played as it always was. With the seam absent,
 // or routing nothing, every entry is the one today's path writes.
+import { activeFormatSample } from "../src/active-sample.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +16,7 @@ import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import { ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
 
 const engine: Engine = loadEngine();
-const sample = (name: string): unknown => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8"));
+const sample = (name: string): unknown => activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as Record<string, unknown>);
 const config = readTrainingRunConfig(sample("tiny"));
 const POLICY = `policy:${"c".repeat(64)}`;
 const ROUTED = `policy:${"d".repeat(64)}`;

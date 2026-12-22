@@ -53,9 +53,10 @@ fn setup(reference: &Value) -> BeliefSetup {
             reference["prior"].as_str().unwrap()
         )))
         .unwrap(),
-        vocabulary: BeliefVocabulary::read(&read(&format!(
-            "fixtures/showdown/{format}/team-vocabulary.json"
-        )))
+        vocabulary: BeliefVocabulary::read(
+            &read(&format!("fixtures/showdown/{format}/team-vocabulary.json")),
+            &read(&format!("fixtures/showdown/{format}/shown-species.json")),
+        )
         .unwrap(),
         config: BeliefConfig::read(&read(&format!(
             "config/opponent-model/{format}/{}",

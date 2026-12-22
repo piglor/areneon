@@ -17,11 +17,12 @@ import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetTeamPool } from "../src/loop-pool.ts";
 import { playSweepBattle } from "../src/reducer-sweep.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "generator-matched.uniform-v1.27c735b6.json"), "utf8"));
-const raw = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "generator-matched.uniform-v1.a2eddd7d.json"), "utf8"));
+const raw = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 (raw.generation as Record<string, unknown>).excluded_abilities = ["Illusion"];
 raw.team_dataset = { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) };
 const config = readTrainingRunConfig(raw);
@@ -30,10 +31,14 @@ describe("the belief on generator teams", () => {
   it("exists at every request and holds the real team and brought set possible", { timeout: 300_000 }, async () => {
     const pool = datasetTeamPool(engine, config);
     let requests = 0;
+    const hidden: number[] = [];
     for (let index = 0; index < 12; index++) {
       const mix = index < 8 ? "random-legal" : "uniform-all";
       const battle = await playSweepBattle(engine, FORMAT, pool, { run_key: "generator-belief", mix, index, max_turns: 100 });
       expect(battle.failure).toBeUndefined();
+      // A Greninja-Bond is announced as Greninja (the engine shows it as its base species until Battle Bond activates): the belief
+      // admits it through the engine's shown-species table, so the seat facing one is sound like every other.
+      if ((["p1", "p2"] as const).some((seat) => (battle.teams[seat] as unknown as Set6[]).some((set) => set.species === "Greninja-Bond"))) hidden.push(index);
       const game: Game = { id: `g${index}`, teams: battle.teams as unknown as Record<"p1" | "p2", Set6[]>, channels: battle.channels };
       for (const point of points(game)) {
         const where = `${game.id} ${point.seat} request ${point.request}`;
@@ -51,5 +56,7 @@ describe("the belief on generator teams", () => {
       }
     }
     expect(requests).toBeGreaterThan(200);
+    // The games with a hidden forme on a team are checked like the rest (the sweep still holds one).
+    expect(hidden).toEqual([6]);
   });
 });

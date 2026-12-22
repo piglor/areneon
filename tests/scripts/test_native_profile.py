@@ -336,11 +336,11 @@ def dataset_tarball(extra: str | None = None, kind: bytes = tarfile.REGTYPE) -> 
         gzip.GzipFile(fileobj=buf, mode="wb", mtime=0) as gz,
         tarfile.open(fileobj=gz, mode="w") as tar,
     ):
-        d = tarfile.TarInfo("train-v1")
+        d = tarfile.TarInfo("train-md-v1")
         d.type = tarfile.DIRTYPE
         d.mode = 0o755
         tar.addfile(d)
-        for name in ["train-v1/manifest.json", *([extra] if extra else [])]:
+        for name in ["train-md-v1/manifest.json", *([extra] if extra else [])]:
             info = tarfile.TarInfo(name)
             info.type = kind if name == extra else tarfile.REGTYPE
             if info.type == tarfile.REGTYPE:
@@ -376,7 +376,7 @@ def test_a_dataset_with_the_wrong_hash_or_a_link_is_refused(
     base, _ = serve(tmp_path / "a", dataset_tarball())
     with pytest.raises(np.Refused, match="does not match its pinned SHA-256"):
         np.fetch_dataset(tmp_path / "d1", "o/r", base=base)
-    data = dataset_tarball("train-v1/link", tarfile.SYMTYPE)
+    data = dataset_tarball("train-md-v1/link", tarfile.SYMTYPE)
     monkeypatch.setattr(np, "DATASET_TARBALL_SHA256", hashlib.sha256(data).hexdigest())
     base, _ = serve(tmp_path / "b", data)
     with pytest.raises(np.Refused, match="unexpected entry"):

@@ -17,7 +17,7 @@ const { loadMechanicsConfig } = await import("../src/mechanics-config.ts");
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const FIXTURES = join(ROOT, "fixtures", "showdown", GOLDEN_FORMAT);
 const vocabulary = JSON.parse(readFileSync(join(FIXTURES, "team-vocabulary.json"), "utf8"));
-const belief = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", GOLDEN_FORMAT, "belief.damage-v1.json"), "utf8")), vocabulary);
+const belief = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", GOLDEN_FORMAT, "belief.damage-v2.json"), "utf8")), vocabulary);
 const lines = (JSON.parse(readFileSync(join(FIXTURES, "channels", "p2.json"), "utf8")) as { channel: { lines: string[] } }).channel.lines;
 const team = JSON.parse(readFileSync(join(FIXTURES, "synthetic-team.json"), "utf8"));
 

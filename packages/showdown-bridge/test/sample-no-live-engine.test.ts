@@ -65,7 +65,7 @@ const { DEFAULT_SHOWDOWN_DIR, EngineError, loadEngine } = await import("../src/e
 const { EpisodeError, readEpisode } = await import("../src/episode-io.ts");
 const { GOLDEN_DIR, goldenBattle, goldenTeamVocabulary, syntheticFixtureHashes, syntheticTeam, TEAMS_DIR } = await import("../src/golden.ts");
 const { pinnedEngine } = await import("../src/own-team-stats.ts");
-const { loadSampleEngine, SAMPLE_ENGINE_DIR, SAMPLE_SHOWDOWN_COMMIT } = await import("../src/sample-engine.ts");
+const { loadSampleEngine, SAMPLE_ENGINE_DIR, sampleShowdownCommit } = await import("../src/sample-engine.ts");
 const { sampleSyntheticFixtureHashes, sampleSyntheticTeam } = await import("../src/sample-inputs.ts");
 const { contractSamples, SAMPLES_DIR } = await import("../src/samples.ts");
 
@@ -82,9 +82,9 @@ describe("the contract samples with the live engine unavailable", () => {
   });
 
   it("negative control: the allowlist refuses any engine but the frozen build at the sample commit", () => {
-    expect(() => loadEngine(DEFAULT_SHOWDOWN_DIR, SAMPLE_SHOWDOWN_COMMIT)).toThrow(/blocked/);
+    expect(() => loadEngine(DEFAULT_SHOWDOWN_DIR, sampleShowdownCommit())).toThrow(/blocked/);
     expect(() => loadEngine(SAMPLE_ENGINE_DIR, "0".repeat(40))).toThrow(/blocked/);
-    expect(() => loadEngine(`${SAMPLE_ENGINE_DIR}-other`, SAMPLE_SHOWDOWN_COMMIT)).toThrow(/blocked/);
+    expect(() => loadEngine(`${SAMPLE_ENGINE_DIR}-other`, sampleShowdownCommit())).toThrow(/blocked/);
     expect(() => loadEngine(SAMPLE_ENGINE_DIR)).toThrow(/blocked/);
   });
 

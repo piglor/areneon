@@ -9,9 +9,10 @@ import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it, vi } from "vitest";
 import { classes, ledgerOf } from "../../native-engine-bridge/test/shadow-support.ts";
 import { firstReplayDifference, type WaveEvent, type WaveHost, WaveHostError, waveBackend } from "../src/native-wave-host.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
-const config = readTrainingRunConfig(JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixtures/contracts/v1/training-run-config/valid/tiny.json", import.meta.url)), "utf8")) as object);
+const config = readTrainingRunConfig(activeFormatSample(JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixtures/contracts/v1/training-run-config/valid/tiny.json", import.meta.url)), "utf8"))) as object);
 const pool = trainingTeamPool(engine, config.generation.excluded_abilities);
 const first: Actor = (request) => actorRule({ choices: request.legal?.choices ?? [], pending: request.legal?.pending ?? [] });
 const showdown = (): BattleBackend => showdownBattleBackend(engine) as unknown as BattleBackend;

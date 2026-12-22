@@ -1,7 +1,7 @@
 // The BattleTrace share of the sample corpus (ADR-008 section 2, ADR-030 groundwork G2): small traces built by hand on the
 // golden team (the recorder's own traces are long; its tests hold them to the contract). Reader-invalid traces pass the schema
 // and break one rule of the core's reader each (`@areneon/differential`'s `readBattleTrace`, whose tests read these files).
-import { SAMPLE_SHOWDOWN_COMMIT } from "./sample-engine.ts";
+import { sampleShowdownCommit } from "./sample-engine.ts";
 import { GOLDEN_SEED } from "./golden.ts";
 import { SAMPLE_FORMAT, sampleSyntheticTeam } from "./sample-inputs.ts";
 import { teamHash } from "./team-class.ts";
@@ -19,7 +19,7 @@ function minimal(): Record<string, unknown> {
     schema_version: 1,
     data_class: "synthetic",
     trace_format: 1,
-    showdown_commit: SAMPLE_SHOWDOWN_COMMIT,
+    showdown_commit: sampleShowdownCommit(),
     format_id: SAMPLE_FORMAT,
     battle_id: "sample/minimal",
     seed: GOLDEN_SEED,

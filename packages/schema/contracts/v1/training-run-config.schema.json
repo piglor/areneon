@@ -1203,6 +1203,10 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 256
+        },
+        "cuda_graphs": {
+          "description": "Optional (a minor change within v1): true replays the learner's micro-batch steps and no-gradient scoring passes as CUDA graphs, bit-identical to the eager path. It needs device cuda and is refused with a population (the population learner runs on the host). Absent: eager.",
+          "const": true
         }
       }
     },

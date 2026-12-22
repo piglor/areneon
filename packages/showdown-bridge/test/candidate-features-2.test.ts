@@ -71,7 +71,8 @@ const configs = (change: Partial<FeatureConfigs> = {}): FeatureConfigs => ({ voc
 
 let captured: Captured[] = [];
 beforeAll(async () => {
-  captured = [...(await capture(corpus[0] as never)), ...(await capture(corpus[1] as never)), ...(await capture(corpus[3] as never))];
+  captured = [...(await capture(corpus[0] as never)), ...(await capture(corpus[1] as never)), ...(await capture(corpus[3] as never)), ...(await capture(corpus[15] as never))];
+  // the last one: a battle with a Mega Evolution and a foe that has a random-target move in its pool (the first three have none)
 }, 120_000); // seeded real battles on the pinned engine: seconds on a loaded machine
 
 // ---------------------------------------------------------------- helpers
@@ -361,7 +362,8 @@ describe("priorities", () => {
 
 describe("threats", () => {
   it("has a row per revealed damaging move that reaches an opposing Pokemon, for single, spread and random targets", () => {
-    const { c, foe } = foeCase(3, () => true, 2);
+    // a foe whose pool holds a move of each target kind (not every species has a random-target move)
+    const { c, foe } = foeCase(3, () => true, 2, (f) => ["normal", "allAdjacentFoes", "randomNormal"].every((target) => vocabulary.roster.some((r) => r.id === f.species && r.moves.some((id) => damaging(target)(dex.moves.get(id))))));
     const single = poolMove(foe.species, damaging("normal"), foe.revealed);
     const spread = poolMove(foe.species, damaging("allAdjacentFoes"), foe.revealed);
     const random = poolMove(foe.species, damaging("randomNormal"), foe.revealed);

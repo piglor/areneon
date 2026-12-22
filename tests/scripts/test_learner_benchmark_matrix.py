@@ -27,7 +27,7 @@ def test_a_case_names_itself_from_its_four_settings() -> None:
     assert m.Case(64, 4, False, "fp32").name == "mb64-lp4-nocache-fp32"
 
 
-@pytest.mark.parametrize("profile", m.PROFILES)
+@pytest.mark.parametrize("profile", m.SWEEP_PROFILES)
 def test_every_profile_starts_at_the_baseline_and_has_unique_cases(profile: str) -> None:
     cases = m.build_cases(profile, (1, 2, 4))
     assert cases[0] == m.Case(64, 4, False, "fp32"), "the baseline is the first case"
@@ -38,7 +38,7 @@ def test_every_profile_starts_at_the_baseline_and_has_unique_cases(profile: str)
 
 
 def test_the_profiles_grow_and_the_full_one_is_the_whole_product() -> None:
-    quick, standard, full = (len(m.build_cases(p, (1, 2, 4))) for p in m.PROFILES)
+    quick, standard, full = (len(m.build_cases(p, (1, 2, 4))) for p in m.SWEEP_PROFILES)
     assert quick < standard < full
     cases = m.build_cases("full", (1, 2, 4))
     fp32 = {
@@ -46,6 +46,49 @@ def test_the_profiles_grow_and_the_full_one_is_the_whole_product() -> None:
     }
     assert len(fp32) == 4 * 3 * 2
     assert {c.precision for c in cases} == {"fp32", "tf32", "bf16"}
+
+
+def test_a_case_names_its_graphs_and_its_minibatch() -> None:
+    assert m.Case(256, 4, True, "fp32", True).name == "mb256-lp4-cache-fp32-graphs"
+    steps_only = m.Case(256, 4, True, "fp32", True, graph_scoring=False)
+    assert steps_only.name == "mb256-lp4-cache-fp32-stepgraphs"
+    assert m.Case(512, 4, True, "fp32", False, 512).name == "mb512-lp4-cache-fp32-minibatch512"
+    assert (
+        m.Case(1024, 4, True, "fp32", True, 1024).name
+        == "mb1024-lp4-cache-fp32-minibatch1024-graphs"
+    )
+
+
+def test_the_graphs_profile_is_the_production_setting_graphs_off_then_on() -> None:
+    cases = m.build_cases("graphs", (1, 2, 4))
+    production = m.PRODUCTION_MODEL
+    assert cases[0] == m.Case(256, 4, True, "fp32", False, None, production), "graphs off first"
+    # the steps alone, then the steps and the scoring passes: what the scoring capture adds
+    assert cases[1] == m.Case(256, 4, True, "fp32", True, None, production, graph_scoring=False)
+    assert cases[1].name == "mb256-lp4-cache-fp32-production-md-stepgraphs"
+    assert cases[2] == m.Case(256, 4, True, "fp32", True, None, production)
+    assert cases[2].name == "mb256-lp4-cache-fp32-production-md-graphs"
+    assert {c.model for c in cases} == {"production-md"}
+    assert m.profile_model("graphs") == "production-md"
+    assert all(m.profile_model(p) is None for p in m.SWEEP_PROFILES)
+    assert all(c.graph_scoring for c in cases[2:])
+    assert [(c.micro_batch, c.minibatch, c.cuda_graphs) for c in cases[3:]] == [
+        (512, 512, False),
+        (512, 512, True),
+        (1024, 1024, False),
+        (1024, 1024, True),
+    ]
+    assert {(c.teacher_cache, c.precision, c.load_processes) for c in cases} == {(True, "fp32", 4)}
+    # the sweeps never override the production minibatch nor turn graphs on
+    for profile in m.SWEEP_PROFILES:
+        assert all(
+            c.minibatch is None and not c.cuda_graphs and c.model is None
+            for c in m.build_cases(profile, (1, 4))
+        )
+
+
+def test_the_graphs_pairs_compare_eager_with_itself_then_with_the_replay() -> None:
+    assert m.equivalence_pairs("graphs") == [("256", "256"), ("256", "256+graphs")]
 
 
 def test_the_loader_counts_given_are_the_ones_used() -> None:
@@ -82,6 +125,10 @@ def entry(case: m.Case, **overrides: Any) -> dict[str, Any]:
         "load_processes": case.load_processes,
         "teacher_cache": case.teacher_cache,
         "precision": case.precision,
+        "cuda_graphs": case.cuda_graphs,
+        "graph_stats": None,
+        "minibatch_size": case.minibatch or 256,
+        "optimiser_steps_per_iteration": 72,
         "median_seconds": 10.0,
         "samples_per_second": 1000.0,
         "peak_memory_bytes": 3 << 30,
@@ -108,7 +155,8 @@ def record() -> dict[str, Any]:
             {
                 "pair": "64,256",
                 "variants": [{"micro_batch": 64}, {"micro_batch": 256}],
-                "parameters": {"relative_max": 1e-4},
+                "parameters": {"relative_max": 1e-4, "max_abs_element": 1e-6},
+                "bit_identical": False,
                 "policy_between_variants": {"kl_mean": 1e-6, "kl_max": 1e-5, "top1_agreement": 1.0},
                 "policy_start_to_end": {"first": {"kl_mean": 1e-3}},
                 "value_mse_between_variants": 1e-7,
@@ -130,6 +178,10 @@ def test_the_summary_ranks_against_the_baseline_and_keeps_every_status() -> None
     assert rows["mb256-lp4-cache-bf16"]["decisions_per_second"] == 2000.0
     assert rows["mb256-lp4-cache-bf16"]["peak_memory_gib"] == 3.0
     assert rows["mb256-lp4-cache-bf16"]["phase_share"] == {"backward": 0.5, "other": 0.5}
+    assert rows["mb256-lp4-cache-bf16"]["minibatch_size"] == 256
+    assert rows["mb256-lp4-cache-bf16"]["optimiser_steps_per_iteration"] == 72
+    assert rows["mb256-lp4-cache-bf16"]["cuda_graphs"] is False
+    assert rows["mb256-lp4-cache-bf16"]["graph_stats"] is None
     assert rows["mb512-lp4-cache-fp32"]["status"] == "out_of_memory"
     assert rows["mb512-lp4-cache-fp32"]["speedup_vs_baseline"] is None
     assert summary["best"]["case"] == "mb256-lp4-cache-bf16"
@@ -143,6 +195,8 @@ def test_the_summary_carries_the_equivalence_metrics_or_says_why_not() -> None:
     found = {e["pair"]: e for e in m.summarise(record())["equivalence"]}
     kept = found["64,256"]
     assert kept["status"] == "ok"
+    assert kept["bit_identical"] is False
+    assert kept["parameter_max_abs_element"] == 1e-6
     assert kept["parameter_relative_max"] == 1e-4
     assert kept["policy_kl_mean"] == 1e-6
     assert kept["policy_kl_max"] == 1e-5

@@ -6,17 +6,18 @@
 
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { createSetLegality, type RoleSetTable, readRoleSetTable, readUsagePrior, teamVocabularyHash } from "@areneon/showdown-bridge";
+import { createSetLegality, type RoleSetTable, readRoleSetTable, readUsagePrior } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
+import { beliefView } from "../src/search-worlds.ts";
 import { interpretChannel } from "../../public-state/src/index.ts";
 import { BeliefError, belief, createSampler, type OpponentBelief, type WorldSet } from "../../opponent-model/src/index.ts";
 import { generatorSpreadSampler } from "../src/spread-sampler.ts";
 import { config, engine, FORMAT, table, vocabulary } from "./support.ts";
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
-const prior = readUsagePrior(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "role-sets.fill-uniform-v1.27c735b6.json"), "utf8")), vocabulary);
+const prior = readUsagePrior(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "role-sets.fill-uniform-v1.a2eddd7d.json"), "utf8")), vocabulary);
 const roleSets: RoleSetTable = readRoleSetTable(JSON.parse(readFileSync(join(ROOT, "fixtures", "showdown", FORMAT, "role-sets.json"), "utf8")), vocabulary);
-const view = { ...vocabulary, vocabulary_hash: teamVocabularyHash(vocabulary) };
+const view = beliefView(vocabulary);
 const beliefConfig = { schema_version: 1 as const, identity_hiding_abilities: [], max_legality_redraws: 32, max_disguise_assignments: 64 };
 
 // A Mega-bearing species with one base role and two Mega roles (venusaur), one with one Mega role (gallade, two base roles),

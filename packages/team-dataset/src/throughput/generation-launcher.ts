@@ -27,7 +27,7 @@ import { GenerationRefusal, generationChecks, readGenerationFacts, readLastCommi
 import { type GenerationReport, type GenerationRun, readWindowPlan } from "./mc-window.ts";
 import { type StandingServer, type StandingServerRequest, startStandingServer } from "./native-loop-arm.ts";
 import { Proc, sessionPids, stableTreeCpuMs, ticksToMs } from "./procfs.ts";
-import { type PhaseCost, PhaseLogReader, roleDelta, rolesOf, STANDING_ROLE, type Startup, sumPhases, treeCpuByRole } from "./startup.ts";
+import { type PhaseCost, PhaseLogReader, roleDelta, RoleSampler, rolesOf, STANDING_ROLE, type Startup, sumPhases } from "./startup.ts";
 import { parsePlayOutput, poolOf, type RunCommand, resolveIds } from "./showdown-arm.ts";
 import { routedPolicyIdOf } from "./loop-play.ts";
 import { auditCommandOf, parseHostCommand, parseServiceCommand, waveReport } from "./wave-launcher.ts";
@@ -82,6 +82,8 @@ export interface LaunchPorts {
   mono(): number;
   /** The session tree's CPU by process role (`treeCpuByRole`), read at each boundary for the run's start-up breakdown only; absent, the run has no `roles`. */
   roles?(pid: number): Record<string, number> | null;
+  /** Starts looking at the session tree now and then, so a child that ends between two boundaries keeps its own role in `roles`; returns what stops it. Absent, only the boundaries look. */
+  watch?(pid: number): () => void;
 }
 
 /** The promise's value, or null when it has not settled within `ms` (the timer is cleared, so it never holds the process up). */
@@ -94,10 +96,14 @@ async function within<T>(promise: Promise<T>, ms: number): Promise<T | null> {
   }
 }
 
+/** How often the real ports look at the session tree between two boundaries, in ms. */
+const WATCH_MS = 1000;
+
 const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
 /** The real ports (`killWaitMs`: how long `kill` waits for the session's output to close once its processes are gone): a spawned detached process, the real /proc and `performance.now`. */
-export function realPorts(proc: Proc = new Proc(), killWaitMs = 10_000): LaunchPorts {
+export function realPorts(proc: Proc = new Proc(), killWaitMs = 10_000, watchMs = WATCH_MS): LaunchPorts {
+  let sampler = new RoleSampler();
   return {
     start: (command, args, options) => {
       const child = spawn(command, [...args], { cwd: options.cwd, env: options.env, stdio: ["pipe", "pipe", "inherit"], detached: true });
@@ -146,7 +152,13 @@ export function realPorts(proc: Proc = new Proc(), killWaitMs = 10_000): LaunchP
       return ticksToMs(stat.cutime + stat.cstime);
     },
     mono: () => performance.now(),
-    roles: (pid) => treeCpuByRole(proc, pid),
+    roles: (pid) => sampler.read(proc, pid),
+    watch: (pid) => {
+      sampler = new RoleSampler();
+      const timer = setInterval(() => sampler.observe(proc, pid), watchMs);
+      timer.unref();
+      return () => clearInterval(timer);
+    },
   };
 }
 
@@ -235,6 +247,15 @@ export async function playGenerations(spec: SessionSpec, ports: LaunchPorts): Pr
   } catch (error) {
     return { status: "void", run_id: spec.run_id, reason: `the session could not be started: ${(error as Error).message}` };
   }
+  const stopWatching = ports.watch?.(session.pid);
+  try {
+    return await playStarted(spec, ports, session, reapedBefore);
+  } finally {
+    stopWatching?.();
+  }
+}
+
+async function playStarted(spec: SessionSpec, ports: LaunchPorts, session: SessionHandle, reapedBefore: number): Promise<LaunchOutcome> {
   const voided = async (reason: string): Promise<LaunchOutcome> => {
     const timedOut = await session.kill();
     await spec.close?.().catch(() => undefined);

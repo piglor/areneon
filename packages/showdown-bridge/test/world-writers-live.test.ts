@@ -74,7 +74,8 @@ function same(world: any, live: any, seat: number, where: string, extra: string[
           tick(id);
           expect(wm.volatiles[id].duration, `${at}: ${id} duration`).toBe(lm.volatiles[id].duration);
           if (id === "stall") expect(wm.volatiles[id].counter, `${at}: stall counter`).toBe(lm.volatiles[id].counter);
-          if (id === "choicelock") expect(wm.volatiles[id].move, `${at}: lock move`).toBe(lm.volatiles[id].move);
+          // A Pokemon whose item the engine ignores (Magic Room, Embargo, Klutz) keeps the lock it first made while it plays other moves: the log then shows the move it played last, not the one the lock still names.
+          if (id === "choicelock" && !lm.ignoringItem()) expect(wm.volatiles[id].move, `${at}: lock move`).toBe(lm.volatiles[id].move);
         }
       }
       if (lm.volatiles.stall && lm.volatiles.stall.counter > 3) tick("stall counter > 3");

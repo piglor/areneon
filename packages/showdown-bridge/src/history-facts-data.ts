@@ -41,7 +41,8 @@ export function stallCounter(dir: string): HistoryFactsData["stall_counter"] {
 export function externalActionSources(dir: string, table: FactsTable): string[] {
   const actions = readFileSync(join(dir, "sim", "battle-actions.ts"), "utf8");
   const external = new Set([...actions.matchAll(/this\.runMove\([^)]*sourceEffect: this\.dex\.abilities\.get\('([a-z0-9]+)'\), externalMove: true/g)].map((match) => match[1]));
-  return found(table.abilities.filter((ability) => external.has(ability.id)).map((ability) => `ability: ${ability.name}`).sort(), "external action source", table.abilities.length > 0);
+  // The format's table may hold none of the source's abilities (Dancer is no ability of the Champions mod): only a source with no match at all means its shape changed.
+  return found(table.abilities.filter((ability) => external.has(ability.id)).map((ability) => `ability: ${ability.name}`).sort(), "external action source", external.size === 0 && table.abilities.length > 0);
 }
 
 /** The `[from] move: M` texts of the `-enditem` lines that set the user's `lastItem` (Fling's condition does it for the thrower). */

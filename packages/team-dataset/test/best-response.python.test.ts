@@ -16,6 +16,7 @@ import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regener
 import { createOpponentTeams } from "../src/opponent-teams.ts";
 import { datasetTrainingHashes, datasetValidationPool } from "../src/progress-pool.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
@@ -39,7 +40,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "areneon-best-response-"));
     runDir = join(dir, "run");
-    const tiny = json<Record<string, unknown>>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json");
+    const tiny = activeFormatSample(json<Record<string, unknown>>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"));
     configFile = join(dir, "config.json");
     writeFileSync(configFile, JSON.stringify({ ...tiny, generation: { ...(tiny.generation as object), max_turns: 30 }, team_dataset: { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) } }));
     loop("run", "--config", configFile, "--run-dir", runDir, "--engine-data", DATA, "--generations", "1", "--node", process.execPath, "--worker-python", PYTHON);
