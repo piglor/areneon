@@ -27,9 +27,8 @@ PLACEHOLDER = "CHANGE-ME"
 #: Names of variables that hold a secret. A run reads local files only, so it needs none: the upload
 #: of its results is another process with its own environment. ``AWS_REGION`` and the like are fine.
 SECRET_NAME = re.compile(
-    r"(^|_)(SECRETS?|TOKENS?|PASSWORD|PASSWD|CREDENTIALS?|ACCESS_KEY|API_KEY|PRIVATE_KEY)(_|$)"
+    r"(^|_)(SECRETS?|TOKENS?|PASSWORD|PASSWD|CREDENTIALS?|ACCESS_KEY|API_?KEY|PRIVATE_KEY)(_|$)"
 )
-SECRET_FLAGS = ("access-key", "secret", "session-token", "token", "credential", "password")
 
 REFUSALS = {
     "limits_invalid": "the limits file is not a complete run-limits/1 file of whole numbers",
@@ -50,7 +49,8 @@ REFUSALS = {
     "native_changed": "an installed native file or the ledger is not the one the setup recorded",
     "ledger_other": "the run config declares another ledger than the installed one",
     "watch_state_invalid": "the watchdog's own state of this run cannot be read",
-    "run_in_progress": "another process is still running this run",
+    "watchdog_running": "another watchdog is watching this run",
+    "run_in_progress": "another process runs this run, and it is not one a watchdog left behind",
     "run_stopped": "the watchdog stopped this run; read its stop record before starting it again",
 }
 
@@ -194,15 +194,16 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
 
 
 def _is_secret(name: str) -> bool:
-    return SECRET_NAME.search(name) is not None
+    """Whether a variable or an option is named like one that holds a secret, in any case."""
+    return SECRET_NAME.search(name.lstrip("-").replace("-", "_").upper()) is not None
 
 
 def preflight(start: Start) -> None:
     """Raise :class:`PreflightError` with every rule the start breaks."""
     codes = ["run_stopped"] if start.stopped else []
-    words = [word.lstrip("-").lower().replace("_", "-") for word in start.argv if word[:2] == "--"]
-    assigned = [word.partition("=")[0] for word in start.argv if "=" in word]
-    if any(w.startswith(SECRET_FLAGS) for w in words) or any(map(_is_secret, assigned)):
+    # The name of every option and of every NAME=value: never a value.
+    names = [word.partition("=")[0] for word in start.argv if word[:2] == "--" or "=" in word]
+    if any(map(_is_secret, names)):
         codes.append("credentials_on_command_line")
     if any(value and _is_secret(name) for name, value in start.environ.items()):
         codes.append("credentials_in_environment")

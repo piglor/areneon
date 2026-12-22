@@ -60,7 +60,7 @@ Add `--check-only` to check the start without starting. A start is refused, with
   none. `AWS_REGION` and the like are fine;
 - the checkout has changed files, is not at the commit `scripts/setup-run-host.sh` installed, or an installed native
   file or the ledger is not the recorded one;
-- the watchdog stopped this run before, or another process is still running it.
+- the watchdog stopped this run before, another watchdog is watching it, or a process no watchdog started is running it.
 
 The start looks at the dataset's label only. Its hash against the run config is checked by the game process, which
 reads the whole dataset before the first game and fails the run when it is another one; for a run whose inputs came
@@ -71,13 +71,21 @@ The run's own output goes to `<run-dir>.watch/run.log`, and what the watchdog sa
 
 ## When the watchdog itself goes
 
-A run never goes on unwatched:
+What happens to the run:
 
 - **The ssh link drops.** Nothing happens: the watchdog and the run go on without a terminal.
 - **The watchdog dies** (killed, out of memory). The run notices within a second or so and ends: it is asked to, and
   after two minutes killed. The committed generations are whole.
 - **It is started again** with the same command. It waits for the old run to end, then goes on from the last committed
   generation, with the hours already used.
+- **The watchdog and the small process between it and the run die together.** Then the run does go on unwatched, until
+  the next start. That start finds it, ends it (asked first, then killed), says so, and goes on from the last committed
+  generation. It does this also when the start itself is then refused. Under systemd this case does not arise: the whole
+  service is ended with its main process.
+- **A run started by hand**, without a watchdog, is never ended: the start is refused as `run_in_progress`.
+
+A stop is written to disk before the run is ended, so a watchdog that dies while ending the run does not forget it: the
+next start is refused as `run_stopped`.
 
 `<run-dir>.watch/watch.json` is written about every 15 seconds and holds the time (`heartbeat_unix`). If it is older
 than five minutes, the watchdog is gone or stuck:
@@ -105,7 +113,7 @@ WorkingDirectory=%h/areneon
 ExecStart=%h/areneon/ml/gpu-env/.venv/bin/python -m areneon_ml.loop.watchdog --limits limits.json <the options above>
 Restart=on-failure
 RestartSec=30
-RestartPreventExitStatus=2 20 21
+RestartPreventExitStatus=2 3 20 21
 TimeoutStopSec=300
 
 [Install]
@@ -118,15 +126,15 @@ systemctl --user enable --now areneon-run
 systemctl --user status areneon-run
 ```
 
-Exit codes 20 (stopped on a limit), 21 (start refused) and 2 (wrong command line) are never tried again; five failures
-within an hour end the attempts. A service has a clean environment, so no credential of your shell reaches the run.
+Exit codes 20 (stopped on a limit), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config or
+files) are never tried again; five failures within an hour end the attempts. A service has a clean environment, so no credential of your shell reaches the run.
 
 A container without systemd can use a loop in its place:
 
 ```bash
 nohup setsid bash -c 'for try in 1 2 3 4 5; do
   <the watchdog command>; code=$?
-  case $code in 0|2|20|21) exit $code ;; esac
+  case $code in 0|2|3|20|21) exit $code ;; esac
   sleep 30
 done' > /dev/null 2>&1 &
 ```

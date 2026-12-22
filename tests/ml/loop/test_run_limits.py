@@ -99,7 +99,7 @@ def start(tmp_path: Path) -> rl.Start:
         limits=limits(tmp_path),
         config=write(tmp_path / "config.json", CONFIG),
         generations=50,
-        argv=["--config", "x", "--engine-data", "y"],
+        argv=["--config", "x", "--engine-data=a-token-file", "--tokenizer", "secret-name"],
         environ={"PATH": "/bin", "AWS_SESSION_TOKEN": "", "AWS_REGION": "x", "AWS_PROFILE": "y"},
         repo=tmp_path,
         head=HEAD,
@@ -129,6 +129,11 @@ def test_a_valid_start_passes_with_and_without_a_native_engine(start: rl.Start) 
         ({"generations": 51}, "limits_generations"),
         ({"argv": ["--secret-access-key=x"]}, "credentials_on_command_line"),
         ({"argv": ["AWS_SECRET_ACCESS_KEY=x"]}, "credentials_on_command_line"),
+        ({"argv": ["--api-token=x"]}, "credentials_on_command_line"),
+        ({"argv": ["--r2-secret", "x"]}, "credentials_on_command_line"),
+        ({"argv": ["--My_Api-Key=x"]}, "credentials_on_command_line"),
+        ({"argv": ["aws_session_token=x"]}, "credentials_on_command_line"),
+        ({"environ": {"r2_secret": "x"}}, "credentials_in_environment"),
         ({"environ": {"AWS_ACCESS_KEY_ID": "x"}}, "credentials_in_environment"),
         ({"environ": {"GH_TOKEN": "x"}}, "credentials_in_environment"),
         ({"environ": {"SOME_API_KEY": "x"}}, "credentials_in_environment"),
@@ -189,8 +194,17 @@ def test_the_host_must_be_the_installed_one(start: rl.Start) -> None:
 
 
 def test_every_broken_rule_is_named_and_no_value_is_shown(start: rl.Start) -> None:
-    broken = replace(start, environ={"AWS_SECRET_ACCESS_KEY": "canary-value"}, dirty=True)
+    broken = replace(
+        start,
+        environ={"AWS_SECRET_ACCESS_KEY": "canary-value"},
+        argv=["--api-token=canary-value"],
+        dirty=True,
+    )
     with pytest.raises(rl.PreflightError) as caught:
         rl.preflight(broken)
-    assert caught.value.codes == ("credentials_in_environment", "tree_dirty")
+    assert caught.value.codes == (
+        "credentials_on_command_line",
+        "credentials_in_environment",
+        "tree_dirty",
+    )
     assert "canary-value" not in str(caught.value)
