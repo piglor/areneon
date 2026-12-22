@@ -1079,7 +1079,8 @@ mod tests {
                 .contains("not the ring's tensor")
         );
         assert!(
-            message(quick(Mode::Normal, golden()).policy.ready(&tensors[..7])).contains("the ring's tensors")
+            message(quick(Mode::Normal, golden()).policy.ready(&tensors[..7]))
+                .contains("the ring's tensors")
         );
         // an infer before the ring was opened
         let mut unopened = quick(Mode::Normal, golden());
