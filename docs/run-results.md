@@ -46,12 +46,16 @@ Under `results/<run_key>/`, every object written once:
 
 - `generations/g000012.json`, the index of a generation, written last. It lists every file with its size and SHA-256,
   the parts, and the hash of the index before it.
+- `watch/000003.json`: what the watchdog knew, the hours used and the stop included. A new one is written when
+  something changes and at least every 15 minutes of the run; the newest one holds.
 - `parts/<sha256>`: the generation's files joined in path order, cut every 128 MiB and compressed with zstd.
 
 An archive holds the generation's directory, the checkpoints it names, the run config, the generation's metrics and
-native summary, the native event log up to it, the records of a warm start, and every JSON record in the run's
-`native/` directory as it was then. A run directory with any other file (an imported teacher set, for example) is
-refused as `run_file_unknown`, because a rebuilt run would lack it.
+native summary, the records of a warm start, and the native event log and every JSON record in the run's `native/`
+directory as they were then.
+
+A run directory with any other file is refused as `run_file_unknown`, because a rebuilt run would lack it. This includes
+a run with imitation (`ppo.imitation`), whose teacher set is imported into `teacher/`: such a run cannot be archived yet.
 
 A generation of 2,304 games takes about 270 MB in the bucket and
 2.4 GB on disk; nearly all of the 270 MB is weights.

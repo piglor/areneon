@@ -3,6 +3,7 @@
 //
 //   parts/<sha256>              one piece of a generation, compressed with zstd, named by its stored bytes
 //   generations/g000012.json    the generation's RunArchiveIndex, written last
+//   watch/000003.json           a RunWatchRecord: the hours used and the stop, if any; the newest one holds
 //
 // This module holds what the machine that writes and the one that reads share:
 // the keys, the layout given to the object store client (these keys and nothing
@@ -13,6 +14,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, existsSync, lstatSync, openSync, readdirSync, readFileSync, readSync } from "node:fs";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { constants, zstdCompressSync } from "node:zlib";
 import { MAX_OBJECT_BYTES, type ObjectLayout } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, generationName, isArchivedRunFile, isGrowingRunFile, readTrainingRunConfig, type RunArchiveIndex, runConfigHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
@@ -26,6 +28,8 @@ export const RUN_ARCHIVE_REFUSALS = [
   "generation_invalid",
   "generation_changed",
   "generation_gap",
+  "run_busy",
+  "watch_invalid",
   "part_mismatch",
   "index_invalid",
   "index_mismatch",
@@ -43,6 +47,8 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   generation_invalid: "a committed generation is incomplete or holds something other than plain files",
   generation_changed: "a committed generation's files are not the ones its manifest or a checkpoint's name states",
   generation_gap: "the generations are not without a gap from 0",
+  run_busy: "the run's records were changing while they were read; try again",
+  watch_invalid: "the watchdog's state of this run, or a stored record of it, cannot be read or is not this run's",
   part_mismatch: "a stored part is not the bytes its name states",
   index_invalid: "a stored index is not a valid RunArchiveIndex of its generation",
   index_mismatch: "the bucket holds another archive of this generation",
@@ -66,6 +72,7 @@ export const ZSTD_LEVEL = 3;
 
 const RUN_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH = /^[0-9a-f]{64}$/;
+const WATCH_NAME = /^[0-9]{6}\.json$/;
 const INDEX_NAME = /^g([0-9]{6})\.json$/;
 
 export const resultsPrefix = (runKey: string): string => {
@@ -74,18 +81,21 @@ export const resultsPrefix = (runKey: string): string => {
 };
 export const partsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}parts/`;
 export const indexesPrefix = (runKey: string): string => `${resultsPrefix(runKey)}generations/`;
+export const watchPrefix = (runKey: string): string => `${resultsPrefix(runKey)}watch/`;
+export const watchKey = (runKey: string, sequence: number): string => `${watchPrefix(runKey)}${String(sequence).padStart(6, "0")}.json`;
 export const partKey = (runKey: string, hash: string): string => `${partsPrefix(runKey)}${hash}`;
 export const indexKey = (runKey: string, generation: number): string => `${indexesPrefix(runKey)}${generationName(generation)}.json`;
 /** A key no archive ever holds: what the check of the machine's credential asks to delete. */
 export const deleteProbeKey = (runKey: string): string => `${resultsPrefix(runKey)}delete-probe`;
 
-/** What a run's archive admits through the shared client: its parts and indexes, two listing prefixes, no overwrite. */
+/** What a run's archive admits through the shared client: its parts, indexes and watch records, their listing prefixes, no overwrite. */
 export function runArchiveLayout(runKey: string): ObjectLayout {
   const parts = partsPrefix(runKey);
   const indexes = indexesPrefix(runKey);
+  const watch = watchPrefix(runKey);
   return {
-    allowsKey: (key) => (key.startsWith(parts) && HASH.test(key.slice(parts.length))) || (key.startsWith(indexes) && INDEX_NAME.test(key.slice(indexes.length))),
-    allowsListPrefix: (prefix) => prefix === parts || prefix === indexes,
+    allowsKey: (key) => (key.startsWith(watch) && WATCH_NAME.test(key.slice(watch.length))) || (key.startsWith(parts) && HASH.test(key.slice(parts.length))) || (key.startsWith(indexes) && INDEX_NAME.test(key.slice(indexes.length))),
+    allowsListPrefix: (prefix) => prefix === parts || prefix === indexes || prefix === watch,
     overwriteKey: null,
   };
 }
@@ -141,14 +151,41 @@ export function runFiles(dir: string): string[] {
   return visible;
 }
 
-/** A file of the run that changes as it goes on, read at once; null when it was taken away meanwhile. */
-function growingFile(path: string): Uint8Array | null {
-  try {
-    return readFileSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
+const EVENT_LOG = "backend-events.jsonl";
+/** While this is there, the loop is in the middle of changing a record and the event log together. */
+const BEING_CHANGED = "native/.own-model-check-next.json";
+
+/** The run's changing files, by path; null when one was taken away while they were read. */
+function readGrowing(dir: string): Map<string, Buffer> | null {
+  if (existsSync(join(dir, BEING_CHANGED))) return null;
+  const found = new Map<string, Buffer>();
+  for (const path of runFiles(dir).filter(isGrowingRunFile)) {
+    try {
+      const bytes = readFileSync(join(dir, path));
+      // A last line without its end is an append that a crash or this moment cut: the loop drops it as well.
+      found.set(path, path === EVENT_LOG ? bytes.subarray(0, bytes.lastIndexOf(10) + 1) : bytes);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw error;
+    }
   }
+  return found;
+}
+
+/**
+ * The run's changing files as they were at one moment. They depend on each other (the event log names the hash of a
+ * record), so they are taken together, and only when two readings in a row agree.
+ */
+export async function growingFiles(dir: string, read = readGrowing, pause: () => Promise<unknown> = () => sleep(100)): Promise<Map<string, Buffer>> {
+  let last = read(dir);
+  for (let attempt = 0; attempt < 20; attempt += 1) {
+    const before = last;
+    const next = read(dir);
+    if (before !== null && next !== null && before.size === next.size && [...next].every(([path, bytes]) => before.get(path)?.equals(bytes) === true)) return next;
+    last = next;
+    await pause();
+  }
+  throw new RunArchiveError("run_busy");
 }
 
 /** The newest committed generation, or null before there is one; the directories must run from 0 without a gap. */
@@ -176,44 +213,19 @@ function walk(dir: string, prefix: string): string[] {
   });
 }
 
-/**
- * The run's event log as it belongs to a generation: whole while that is the newest one, else up to the generation's
- * own events, so a run rebuilt up to it never holds an event of a generation it lacks. A torn last line is left out.
- */
-function eventLog(dir: string, generation: number, whole: boolean): { text: string; events: number } | null {
-  const path = join(dir, "backend-events.jsonl");
-  if (!existsSync(path)) return null;
-  const lines = readFileSync(path, "utf8").split("\n").slice(0, -1);
-  const later = whole ? -1 : lines.findIndex((line) => (JSON.parse(line) as { generation: number }).generation > generation);
-  const kept = later === -1 ? lines : lines.slice(0, later);
-  return { text: kept.map((line) => `${line}\n`).join(""), events: kept.length };
-}
-
 interface GenerationManifest {
   readonly files: Readonly<Record<string, string>>;
   readonly checkpoints: Readonly<Record<string, string>>;
 }
 
-function generationFiles(run: ArchivedRun, generation: number): { sources: Source[]; manifest: GenerationManifest } {
+async function generationFiles(run: ArchivedRun, generation: number): Promise<{ sources: Source[]; manifest: GenerationManifest }> {
   const own = `generations/${generationName(generation)}`;
   const manifest = parse(join(run.dir, own, "manifest.json")) as GenerationManifest & { run_config_hash: string };
   if (manifest.run_config_hash !== run.configHash) throw new RunArchiveError("generation_changed");
   const sources: Source[] = walk(run.dir, own).map((path) => ({ path }));
   for (const id of new Set(Object.values(manifest.checkpoints))) sources.push({ path: `checkpoints/${id}.safetensors` });
-  const log = eventLog(run.dir, generation, newestGeneration(run.dir) === generation);
-  if (log !== null) sources.push({ path: "backend-events.jsonl", bytes: Buffer.from(log.text) });
-  for (const path of runFiles(run.dir)) {
-    if (path === "backend-events.jsonl" || !isArchivedRunFile(path, generation)) continue;
-    if (!isGrowingRunFile(path)) {
-      sources.push({ path });
-      continue;
-    }
-    const bytes = growingFile(join(run.dir, path));
-    if (bytes === null) continue;
-    // The ledger's delta names the event it follows: it is kept only with that event.
-    const follows = path === "native/ledger-delta.json" ? (JSON.parse(Buffer.from(bytes).toString()) as { after_seq: number }).after_seq : 0;
-    if (follows <= (log?.events ?? 0)) sources.push({ path, bytes });
-  }
+  for (const path of runFiles(run.dir)) if (isArchivedRunFile(path, generation) && !isGrowingRunFile(path)) sources.push({ path });
+  for (const [path, bytes] of await growingFiles(run.dir)) sources.push({ path, bytes });
   return { sources: sources.sort((a, b) => (a.path < b.path ? -1 : 1)), manifest };
 }
 
@@ -228,7 +240,7 @@ export async function packGeneration(run: ArchivedRun, generation: number, previ
   let sources: Source[];
   let manifest: GenerationManifest;
   try {
-    ({ sources, manifest } = generationFiles(run, generation));
+    ({ sources, manifest } = await generationFiles(run, generation));
   } catch (error) {
     throw error instanceof RunArchiveError ? error : new RunArchiveError("generation_invalid");
   }

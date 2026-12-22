@@ -22,6 +22,7 @@ import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
 import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
 import { pushCommitted } from "./run-archive-push.ts";
+import { pushWatch } from "./run-archive-watch.ts";
 
 export interface RunArchiveDeps {
   readonly env: Readonly<Record<string, string | undefined>>;
@@ -72,11 +73,15 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
     // Read before the push: a run that stops meanwhile gets one more round.
     const stopped = existsSync(join(`${run.dir}.watch`, "stop.json"));
     try {
+      await pushWatch(store, run); // small, and a stop or the hours used must not wait for a generation
       const confirmed = await pushCommitted(store, run, { say, recheck });
       recheck = false;
-      if ((confirmed ?? -1) >= until || (stopped && confirmed === newestGeneration(run.dir))) return confirmed;
+      if ((confirmed ?? -1) >= until || (stopped && confirmed === newestGeneration(run.dir))) {
+        await pushWatch(store, run);
+        return confirmed;
+      }
     } catch (error) {
-      if (!(error instanceof ObjectStoreError)) throw error;
+      if (!(error instanceof ObjectStoreError || (error instanceof RunArchiveError && error.code === "run_busy"))) throw error;
       report(error, deps);
     }
     await deps.sleep(POLL_MS);
@@ -102,6 +107,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       return 0;
     }
     const say = (line: string): void => deps.err(`run-archive: ${line}`);
+    if (until === null) await pushWatch(store, run);
     const confirmed = until === null ? await pushCommitted(store, run, { say, recheck: true }) : await follow(store, run, until, deps);
     deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
     return 0;

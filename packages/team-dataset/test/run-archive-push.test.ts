@@ -81,18 +81,33 @@ describe("the archive of one generation", () => {
   });
 });
 
-describe("the event log of a run", () => {
-  it("is cut to the generation's own events once a newer one is there, and whole for the newest", async () => {
+describe("the changing files of a run", () => {
+  it("are archived together as they stand, but for a line that is still being written", async () => {
     const dir = makeRun(root, 2);
-    writeFileSync(join(dir, "backend-events.jsonl"), `${event(0)}${event(1)}${event(2)}{"torn`);
-    put(dir, "native/ledger-delta.json", '{"after_seq":3}');
+    writeFileSync(join(dir, "backend-events.jsonl"), `${event(0)}${event(2)}{"torn`);
+    put(dir, "native/own-model-check.json", "{}");
     const store = newStore();
     await pushCommitted(store, await openRun(dir), small);
-    const [first, second] = [await unpacked(store, 0), await unpacked(store, 1)];
-    expect(first.get("backend-events.jsonl")?.toString()).toBe(event(0));
-    expect(first.has("native/ledger-delta.json")).toBe(false);
-    expect(second.get("backend-events.jsonl")?.toString()).toBe(`${event(0)}${event(1)}${event(2)}`);
-    expect(second.has("native/ledger-delta.json")).toBe(true);
+    for (const generation of [0, 1]) {
+      const files = await unpacked(store, generation);
+      expect(files.get("backend-events.jsonl")?.toString()).toBe(event(0) + event(2));
+      expect(files.has("native/own-model-check.json")).toBe(true);
+    }
+  });
+
+  it("are read until two readings agree, and never while the loop is changing them", async () => {
+    const dir = makeRun(root, 1);
+    writeFileSync(join(dir, "backend-events.jsonl"), event(0));
+    let reads = 0;
+    const at = (text: string): Map<string, Buffer> => new Map([["backend-events.jsonl", Buffer.from(text)]]);
+    const answers = [at("a"), null, at("b"), at("c"), at("c")];
+    const found = await growingFiles(dir, () => answers[reads++] as Map<string, Buffer> | null, () => Promise.resolve());
+    expect([...found.values()].map(String)).toEqual(["c"]);
+    expect(reads).toBe(5);
+    put(dir, "native/.own-model-check-next.json", "{}");
+    expect(await refusal(() => growingFiles(dir, undefined, () => Promise.resolve()))).toBe("run_busy");
+    rmSync(join(dir, "native/.own-model-check-next.json"));
+    expect((await growingFiles(dir)).get("backend-events.jsonl")?.toString()).toBe(event(0));
   });
 
   it("does not stop a second look at an archive when it has grown since", async () => {

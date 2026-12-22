@@ -1,9 +1,9 @@
-import { writeFileSync } from "node:fs";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deleteIsDenied, type InMemoryObjectStore, ObjectStoreError, R2ObjectStore } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN, FakeR2, SECRETS } from "../../object-store/test/support.ts";
-import { deleteProbeKey, indexKey } from "../src/run-archive.ts";
+import { deleteProbeKey, indexKey, watchKey } from "../src/run-archive.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
 import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir } from "./run-archive-support.ts";
 
@@ -56,9 +56,21 @@ describe("the results archive command", () => {
 
   it("stops following when the watchdog has stopped the run and everything is in the bucket", async () => {
     const dir = makeRun(root, 2);
-    put(`${dir}.watch`, "stop.json", "{}");
+    const state = { calibrated: false, judged_generation: 1, limits_hash: "b".repeat(64), metrics_missed: 0, plateau: { done: 0, missed: 0, results: [] }, used_seconds: 60 };
+    put(`${dir}.watch`, "watch.json", JSON.stringify(state));
+    put(`${dir}.watch`, "stop.json", JSON.stringify({ cause: "forfeits", generation: 1, committed_generations: 1, used_seconds: 60 }));
     expect(await cli(args("push", dir, "--follow", "--until-generation", "50"))).toBe(0);
     expect(said.at(-1)).toContain('"confirmed_generation":1');
+    const record = JSON.parse(Buffer.from((await store.get(watchKey(RUN_KEY, 0))) as Uint8Array).toString()) as { stop: object };
+    expect(record.stop).toEqual({ cause: "forfeits", generation: 1, committed_generations: 1, used_seconds: 60 });
+  });
+
+  it("tries again while the run's records are being changed", async () => {
+    const dir = makeRun(root, 1);
+    put(dir, "native/.own-model-check-next.json", "{}");
+    const sleep = (): Promise<void> => Promise.resolve(rmSync(join(dir, "native/.own-model-check-next.json")));
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "0"), { sleep })).toBe(0);
+    expect(said[0]).toContain("run_busy");
   });
 
   it("ends following on a refusal", async () => {
