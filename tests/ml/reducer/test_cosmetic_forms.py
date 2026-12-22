@@ -135,3 +135,23 @@ def test_an_opposing_forme_in_team_preview_and_after_a_switch(forme: str) -> Non
     assert foe.base_species == VOCAB.base_species(foe.species)
     assert foe.base_species == forme.split("-", maxsplit=1)[0].lower()
     assert foe.name == forme.split("-", maxsplit=1)[0]
+
+
+def test_no_native_routing_ledger_admits_a_cosmetic_forme() -> None:
+    """The native engine serves only the entities a routing ledger lists, so a game that holds one
+    of these formes is routed to Showdown, not played natively, until the native readers know
+    them."""
+    ledgers = sorted(
+        (FORMAT_DIR.parents[2] / "config" / "backends").glob(
+            f"{FORMAT_DIR.name}.native-battle.routing*.jsonl"
+        )
+    )
+    assert ledgers
+    for ledger in ledgers:
+        listed = {
+            json.loads(line)["entity"]["id"]
+            for line in ledger.read_text().splitlines()
+            if line.startswith('{"entity"')
+        }
+        assert listed
+        assert not {f"species:{forme}" for forme in FORMES} & listed, ledger.name
