@@ -31,7 +31,7 @@ env:
   NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-44618a3a-c661b677a5db
 
 jobs:
-  profile:
+  ninjask:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -71,6 +71,12 @@ jobs:
           o="$(node -p "require('./config/regulation/active.json').open_format_id")"
           args=(".tmp/ninjask/data/format/$c.json" ".tmp/ninjask/data/format/$o.json" 2)
           "$bin" "${args[@]}" | tee "$out/profile.txt"
+          cp "$bin" "$RUNNER_TEMP/old"
+          # The new Item Clause on the same runner, old and new in turn.
+          cp .spike/item_clause.rs crates/areneon-loop/src/belief/item_clause.rs
+          cargo build --release --manifest-path crates/areneon-loop-py/Cargo.toml --example sheet_block_profile
+          for turn in 1 2; do for which in "$RUNNER_TEMP/old" "$bin"; do echo "## $which"; "$which" "${args[@]}" | grep -E '^==|^us|solve|block_total'; done; done | tee "$out/old-new.txt"
+          bin="$RUNNER_TEMP/old"
           if sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 && sudo sysctl -q kernel.perf_event_paranoid=-1; then
             perf record -q -F 499 -g -o "$out/perf.data" -- "$bin" "${args[@]}" >/dev/null || true
             perf report -i "$out/perf.data" --no-children --sort symbol -g none --stdio 2>/dev/null | head -60 | tee "$out/perf.txt" || true
