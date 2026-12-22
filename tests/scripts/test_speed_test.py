@@ -115,9 +115,6 @@ def test_the_service_command_is_one_the_training_loop_accepts_with_a_settings_fi
     at = command.index("--slots")
     with pytest.raises(ServiceCommandError, match="--run-dir"):
         profiled_flags([*command[:at], "--run-dir", "/r", *command[at:]])
-    cpu = json.loads(stage(tmp_path, cpu=True).ctx.env["ARENEON_WAVE_SERVICE_COMMAND"])
-    with pytest.raises(ServiceCommandError, match="--device"):
-        profiled_flags(cpu)
 
 
 def test_a_seat_configuration_shadows_as_the_settings_file_says(tmp_path: Path) -> None:
@@ -160,20 +157,26 @@ def test_the_config_is_the_public_one_for_the_live_ledger_with_the_low_learning_
 # ---- the machine ----
 
 
-GOOD = {"vcpus": 12, "ram_gib": 52.9, "disk_free_gib": 180.0, "cpu": "x"}
+GOOD = {"vcpus": 12, "ram_gib": 52.9, "ram_available_gib": 50.0, "disk_free_gib": 180.0, "cpu": "x"}
 
 
 def test_this_machine_is_read(tmp_path: Path) -> None:
     machine = st.read_machine(tmp_path)
-    assert machine["vcpus"] >= 1 and machine["ram_gib"] > 0 and machine["disk_free_gib"] >= 0
+    assert machine["vcpus"] >= 1 and machine["disk_free_gib"] >= 0
+    assert 0 < machine["ram_available_gib"] <= machine["ram_gib"]
 
 
 def test_a_machine_under_a_limit_is_refused_and_every_limit_is_named() -> None:
     assert st.check_machine(GOOD, st.FULL_LIMITS) == []
-    small = {"vcpus": 2, "ram_gib": 12.7, "disk_free_gib": 5.0}
+    small = {"vcpus": 2, "ram_gib": 12.7, "ram_available_gib": 9.0, "disk_free_gib": 5.0}
     with pytest.raises(st.Refused, match=r"vCPUs: this runtime has 2.*memory.*12\.7.*disk.*5\.0"):
         st.check_machine(small, st.FULL_LIMITS)
-    for key, value in (("vcpus", 7), ("ram_gib", 23.9), ("disk_free_gib", 39.9)):
+    for key, value in (
+        ("vcpus", 7),
+        ("ram_gib", 27.9),
+        ("ram_available_gib", 21.9),
+        ("disk_free_gib", 39.9),
+    ):
         with pytest.raises(st.Refused, match="needs at least"):
             st.check_machine({**GOOD, key: value}, st.FULL_LIMITS)
 
@@ -465,7 +468,7 @@ def test_the_smoke_plays_a_handful_of_games_and_only_without_a_gpu_a_tiny_networ
 STAGE_CONFIG = {"sheet_regimes": {"open_format": "openfmt"}}
 
 
-def stage(tmp: Path, *, cpu: bool = False, plan: dict[str, Any] | None = None) -> st.Stage:
+def stage(tmp: Path, *, plan: dict[str, Any] | None = None) -> st.Stage:
     installed = st.Installed(Path("/node/bin"), tmp / "ledger.jsonl", tmp / "seat.json")
     (tmp / "config/regulation").mkdir(parents=True, exist_ok=True)
     for path in (base.ACTIVE_REGULATION, *PROFILES):
@@ -477,7 +480,6 @@ def stage(tmp: Path, *, cpu: bool = False, plan: dict[str, Any] | None = None) -
         STAGE_CONFIG,
         plan or committed(st.PLAN),
         installed,
-        cpu=cpu,
         run=lambda argv, **_where: " ".join(argv),
     )
 
@@ -493,22 +495,18 @@ def test_a_stage_has_its_own_files_and_the_plans_audit_and_slots(tmp_path: Path)
     assert "--device" not in service
     assert service[service.index("--open-dex") + 1].endswith("/data/format/openfmt.json")
     assert service[service.index("--sheet-config") + 1].startswith(str(made.ctx.run_dir.parent))
-    cpu = json.loads(stage(tmp_path, cpu=True).ctx.env["ARENEON_WAVE_SERVICE_COMMAND"])
-    assert cpu[cpu.index("--device") + 1] == "cpu"
 
 
 def test_the_checkpoint_step_is_sized_to_the_machine(tmp_path: Path) -> None:
     def value(vcpus: int, flag: str, *, cpu: bool = False) -> str | None:
-        argv = st.checkpoint_step(stage(tmp_path, cpu=cpu), vcpus).argv
+        argv = st.checkpoint_step(stage(tmp_path), vcpus, cpu=cpu).argv
         return argv[argv.index(flag) + 1] if flag in argv else None
 
     assert value(12, "--load-processes") == "4" and value(1, "--load-processes") == "1"
-    # held to the settings file by the loop, except on a machine with no GPU
-    assert str(value(12, "--native-profile")).endswith(st.NATIVE_PROFILE)
-    assert value(12, "--native-workers") is None
-    assert value(4, "--native-profile", cpu=True) is None
-    assert value(4, "--native-workers", cpu=True) == "3"
-    assert value(4, "--native-threads", cpu=True) == "2"
+    # held to the settings file by the loop, on a machine with no GPU too
+    for cpu in (False, True):
+        assert str(value(12, "--native-profile", cpu=cpu)).endswith(st.NATIVE_PROFILE)
+        assert value(12, "--native-workers", cpu=cpu) is None
     assert value(12, "--learner-resident-mb") == "4096"
     assert value(4, "--learner-resident-mb", cpu=True) is None
     step = st.checkpoint_step(stage(tmp_path), 12)
@@ -650,15 +648,13 @@ sys.exit(3 if mode in ("void", "silent") else 0)
 """
 
 
-def launch(
-    tmp: Path, mode: str, *, held: bool = True, arm: str = st.NATIVE, **extra: Any
-) -> dict[str, Any]:
+def launch(tmp: Path, mode: str, *, arm: str = st.NATIVE, **extra: Any) -> dict[str, Any]:
     tmp.mkdir(exist_ok=True)
     script = tmp / "launcher.py"
     script.write_text(LAUNCHER)
     made = stage(tmp)
     ctx = replace(made.ctx, launcher=(sys.executable, str(script), mode))
-    done = st.run_arm(st.Stage(ctx, made.plan, held), 1, arm, **extra)
+    done = st.run_arm(st.Stage(ctx, made.plan), 1, arm, **extra)
     assert not list((ctx.out / "work").iterdir()), "the run's games are deleted"
     return done
 
@@ -685,8 +681,6 @@ def test_a_failed_launcher_call_or_a_broken_rule_is_void(tmp_path: Path) -> None
         rf"launched native-wave 2 --native-profile \S+{st.NATIVE_PROFILE} --skip-generations 2",
         void["tail"],
     )
-    free = launch(tmp_path / "d", "silent", held=False)
-    assert "--native-profile" not in free["tail"] and "launched native-wave 2" in free["tail"]
     assert launch(tmp_path / "b", "silent")["void"] == "the launcher left no record"
     broken = launch(tmp_path / "c", json.dumps(native(shadow_diffs=1)))
     assert "found a difference" in broken["void"] and "record" in broken
@@ -879,27 +873,46 @@ def faster_showdown(wall_ms: int) -> dict[str, Any]:
     return {**body, "setting": 6, "generations": rows}
 
 
-def test_the_clock_compares_the_native_arm_with_the_faster_showdown_setting(tmp_path: Path) -> None:
+def test_the_clock_compares_the_faster_setting_of_each_arm(tmp_path: Path) -> None:
     store, made = st.Store(tmp_path / "s"), stage(tmp_path)
     assert st.clock_figures(store, made.plan) is None
     Player().play(made, store, "h")
-    four = st.summarise(store, made.plan, "c")
-    assert four["clock"]["native_over_best_showdown"] == 1.0
-    text = st.headline(four)
-    assert "is as fast on the clock as Showdown with 4 processes" in text
-    assert "was not timed with 6 processes" in text
+    pairs_only = st.summarise(store, made.plan, "c")
+    assert pairs_only["clock"]["best_native_over_best_showdown"] == 1.0
+    text = st.headline(pairs_only)
+    assert "with 2 threads is as fast on the clock as Showdown with 4 processes" in text
+    assert "not timed with 6 processes" in text and "not timed with more threads" in text
     more = Extra(record=faster_showdown(100000))
     st.play_extra(made, store, "h", st.PROCESSES_RUN, run=more)
     assert more.calls == [(1, st.SHOWDOWN, {"processes": 6, "name": st.PROCESSES_RUN})]
+    four_threads = {**native(), "setting": 4}
+    four_threads["generations"] = [{**g, "wall_ms": 160000} for g in four_threads["generations"]]
+    st.play_extra(made, store, "h", st.THREADS_RUN, run=Extra(record=four_threads))
     clock = st.summarise(store, made.plan, "c")["clock"]
-    assert (clock["best_showdown_setting"], clock["native_over_best_showdown"]) == (6, 0.5)
+    assert (clock["best_native_setting"], clock["best_showdown_setting"]) == (4, 6)
+    assert clock["best_native_over_best_showdown"] == 0.62
+    assert [row["runs"] for row in clock["native"] + clock["showdown"]] == [3, 1, 3, 1]
     lines = st.clock_lines(clock)
+    once = "(one run, on the first pair's games)"
+    assert [line.endswith(once) for line in lines[1:5]] == [False, True, False, True]
     assert "native, 2 threads: 41,472 games per hour, 0.5 cores busy" in lines[1]
-    assert "Showdown, 6 processes: 82,944 games per hour, 12.0 cores busy" in lines[3]
-    assert "SLOWER on the clock: 0.5 times Showdown with 6 processes" in lines[4]
-    assert len(lines) == 5
-    fast = st.clock_lines({**clock, "native_over_best_showdown": 1.4})
-    assert "FASTER on the clock: 1.4 times" in fast[4]
+    assert "Showdown, 6 processes: 82,944 games per hour, 12.0 cores busy" in lines[4]
+    assert "with 4 threads is SLOWER on the clock: 0.62 times Showdown with 6" in lines[5]
+    assert len(lines) == 6
+
+
+def test_a_missing_showdown_setting_is_said_to_flatter_only_a_faster_native_arm(
+    tmp_path: Path,
+) -> None:
+    store, made = st.Store(tmp_path / "s"), stage(tmp_path)
+    Player().play(made, store, "h")
+    clock = st.clock_figures(store, made.plan)
+    assert clock is not None
+    faster = "\n".join(st.clock_lines({**clock, "best_native_over_best_showdown": 1.4}))
+    slower = "\n".join(st.clock_lines({**clock, "best_native_over_best_showdown": 0.7}))
+    assert "FASTER on the clock: 1.4 times" in faster and "flatters the native arm" in faster
+    assert "SLOWER" in slower and "it would be faster still" in slower
+    assert "flatters" not in slower
 
 
 def test_the_audits_cost_is_stated_from_the_full_generations_only() -> None:

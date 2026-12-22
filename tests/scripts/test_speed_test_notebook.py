@@ -123,8 +123,8 @@ def test_the_machine_and_the_pins_are_checked_before_anything_is_installed_or_pl
     order = [
         "st.check_machine(",
         "st.gpu_index(",
-        "st.check_pins(",
         "st.require_gpu(",
+        "st.check_pins(",
         "watchdog.start(",
         "st.install(",
         "np.machine_facts(",
@@ -216,6 +216,7 @@ def test_the_page_states_the_limits_the_helper_enforces() -> None:
     for needed in (
         f"{limits.vcpus} vCPUs",
         f"{limits.ram_gib} GiB of memory",
+        f"{limits.ram_available_gib} GiB of it free",
         f"{limits.disk_gib} GiB of free disk",
     ):
         assert needed in page and needed in NOTEBOOK.read_text(), needed
@@ -342,7 +343,7 @@ def test_the_runtime_ends_after_drive_and_the_download_from_a_timer(
 ) -> None:
     colab = Colab()
     _run_last_cell(tmp_path, colab)
-    assert colab.did == ["timer 30", "watchdog off", "flush 10", "download", "timer 3"]
+    assert colab.did == ["timer 30", "flush 10", "download", "timer 3", "watchdog off"]
     assert (tmp_path / "drive/s/result.json").is_file(), "saved before Drive is let go"
     [end] = colab.pending.values()
     end()
@@ -354,7 +355,7 @@ def test_a_drive_that_does_not_confirm_leaves_time_for_the_download(
 ) -> None:
     colab = Colab(flush=TimeoutError("slow"))
     _run_last_cell(tmp_path, colab, failures=["the runs: it broke"])
-    assert colab.did == ["timer 30", "watchdog off", "flush 10", "download", "timer 20"]
+    assert colab.did == ["timer 30", "flush 10", "download", "timer 20", "watchdog off"]
     assert "Drive did not confirm" in capsys.readouterr().out
 
 
@@ -364,7 +365,10 @@ def test_a_runtime_that_holds_the_only_copy_is_not_ended(
     colab = Colab()
     local = {"in_drive": False}
     _run_last_cell(tmp_path, colab, **local)
-    assert colab.did == ["download"] and colab.pending == {}
+    assert colab.did == ["download", "watchdog off"] and colab.pending == {}
+    not_colab = Colab()
+    _run_last_cell(tmp_path, not_colab, runtime=None, watchdog=None, **local)
+    assert not_colab.did == []
     with pytest.raises(RuntimeError, match="it broke"):
         _run_last_cell(tmp_path, Colab(), failures=["it broke"], **local)
 
@@ -455,6 +459,44 @@ def test_the_last_resort_ends_the_runtime_only_after_drive_has_the_results(
     smoke = Colab()
     _time_is_up(tmp_path, smoke, in_drive=False, smoke_only=True)
     assert smoke.did == ["end"], "a smoke measured nothing that could be lost"
+
+
+def _refused_machine(tmp: Path, colab: Colab | None, **changed: Any) -> None:
+    """Runs the machine checks of the second cell on a machine that is refused."""
+    [checks] = [
+        n
+        for n in ast.parse(_code()[1]).body
+        if isinstance(n, ast.Try) and "check_machine" in ast.unparse(n)
+    ]
+    names = {
+        "st": st,
+        "np": np,
+        "machine": {"vcpus": 2, "ram_gib": 12, "ram_available_gib": 9, "disk_free_gib": 90},
+        "SMOKE_ONLY": False,
+        "DISCONNECT_AT_END": True,
+        "HERE": tmp,
+        "runtime": colab,
+        "end": None if colab is None else colab.unassign,
+        "threading": None if colab is None else types.SimpleNamespace(Timer=colab.timer),
+        **changed,
+    }
+    with pytest.raises(st.Refused, match="vCPUs"):
+        exec(compile(ast.Module([checks], []), "the machine checks", "exec"), names)
+
+
+def test_a_refused_machine_ends_itself_unless_it_holds_results(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fresh = Colab()
+    _refused_machine(tmp_path, fresh)
+    assert fresh.did == ["timer 1"]
+    assert "ends by itself in a minute" in capsys.readouterr().out
+    kept = Colab()
+    _refused_machine(tmp_path, kept, DISCONNECT_AT_END=False)
+    _refused_machine(tmp_path, None)
+    (tmp_path / "speed-test-results").mkdir()
+    _refused_machine(tmp_path, kept)
+    assert kept.did == [] and "THIS MACHINE IS REFUSED" in capsys.readouterr().out
 
 
 def test_the_last_resort_is_an_hour_after_the_time_limit() -> None:

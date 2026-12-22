@@ -79,8 +79,10 @@ cost more an hour, and its figures would not describe the setup the test is made
 
 ## Which machines it accepts
 
-It refuses to start, before installing anything, on fewer than 8 vCPUs, less than 24 GiB of memory or 40 GiB of free disk,
-no GPU or another one than an L4, a GPU driver older than CUDA 12.6, or a wrong pin.
+It refuses to start, before installing anything, on fewer than 8 vCPUs, less than 28 GiB of memory, less than
+22 GiB of it free, less than 40 GiB of free disk,
+no GPU or another one than an L4, a GPU driver older than CUDA 12.6, or a wrong pin. A
+refused runtime ends by itself after a minute, because nothing was measured on it yet; open the link again with the right one.
 
 - **12 vCPUs or more** (what users report for a high-RAM L4): as planned.
 - **8 to 11 vCPUs**: the same settings run and give a valid ratio, with a caution. The Showdown arm keeps more cores busy
@@ -112,8 +114,9 @@ meanwhile, and check afterwards that it is disconnected.
   `amortised` (a run of `amortised_generations` generations with its restarts). Each has the mean of the pairs and a 95%
   interval (`low`, `high`) over the pairs. The interval does not cover another machine, other weights, another size of
   generation, or the step from these generations to a run of `amortised_generations`.
-- `clock`: games per hour on the clock, with the cores that were busy, for the native arm, for Showdown with 4 and with 6
-  processes, and the native arm against the faster of the two. Fewer processor seconds per decision does not mean sooner
+- `clock`: games per hour on the clock, with the cores that were busy, for the native arm with 2 and with 4 threads and for
+  Showdown with 4 and with 6 processes, and the faster native setting against the faster Showdown one. A setting outside
+  the pairs is timed once, on the first pair's games. Fewer processor seconds per decision does not mean sooner
   done: the native arm keeps few cores busy, so it can win on processor time and still be slower on the clock.
 - `routed_share_ppm`: the largest share of native games that Showdown played, in parts per million.
 - `arms`: per arm, over the warm generations, `decisions_per_core_hour` (with
@@ -130,7 +133,7 @@ meanwhile, and check afterwards that it is disconnected.
   percent, highest memory.
 - `sheets`, in each run: games per generation with open and with closed team sheets. Their processor time cannot be told
   apart, because one process plays both.
-- `machines`: processor, vCPUs, memory, GPU, driver; `runs`: every generation's counts and the machine's stolen time
+- `machines`: processor, vCPUs, main memory in all and available at the start, GPU, driver; `runs`: every generation's counts and the machine's stolen time
   (`steal_permille`) and GPU use during the run (`gpu`: mean and highest percent, highest memory);
   `void`: runs that were played again, with the reason.
 - `encoder_options`: what the network reads besides the public model's inputs.
