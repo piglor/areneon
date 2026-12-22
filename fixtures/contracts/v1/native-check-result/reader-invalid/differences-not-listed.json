@@ -67,7 +67,11 @@
   ],
   "differing_battles": 1,
   "differing_entities": [
-    "species:incineroar"
+    {
+      "id": "species:incineroar",
+      "battles": 1,
+      "first_index": 400001
+    }
   ],
   "differences": []
 }

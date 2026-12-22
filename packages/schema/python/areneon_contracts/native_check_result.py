@@ -101,8 +101,22 @@ def _check_lists(value: dict[str, Any], battles: int) -> None:
     )
     entities = value["differing_entities"]
     _rule(
-        _ascending(entities) and (entities == []) == (count == 0),
+        _ascending(entity["id"] for entity in entities) and (entities == []) == (count == 0),
         "differing_entities must be sorted and unique, and empty exactly when no battle differs",
+    )
+    # A battle above the last listed one can differ only when the list was cut.
+    unlisted = (
+        set(range(differing[-1] + 1, last + 1)) - set(without) if count > len(differing) else set()
+    )
+    named = [entity["first_index"] for entity in entities]
+    _rule(
+        all(entity["battles"] <= count for entity in entities)
+        and {*named} <= {*differing} | unlisted,
+        "a differing entity names differing battles of the result",
+    )
+    _rule(
+        entities == [] or differing[0] in named,
+        "the first differing battle has a differing entity",
     )
 
 
