@@ -7,7 +7,7 @@
 
 import type { Dist } from "./fields.ts";
 import { solveColumns } from "./item-clause.ts";
-import { type Ratio, ZERO, integerise, isZero, mul, ratio } from "./ratio.ts";
+import { type Ratio, ZERO, integerise, isZero, mul, oncePer, ratio } from "./ratio.ts";
 import type { Cell, Marginal } from "./types.ts";
 
 /** The parts of a forme's work a plan reads. */
@@ -99,7 +99,10 @@ const sharesOf = (dist: Dist<string>): Marginal<string>[] => dist.options.map((o
 
 /** The plan of a slot's work. */
 export function slotPlan(work: readonly PlannedForme[]): SlotPlan {
-  const raw = work.flatMap((w, forme) => [...w.items].map(([item, p]) => ({ forme, item, p: mul(w.weight, p) }))).filter((c) => !isZero(c.p));
+  const raw = work.flatMap((w, forme) => {
+    const weightOf = oncePer((num, den) => mul(w.weight, { num, den }));
+    return [...w.items].map(([item, p]) => ({ forme, item, p: weightOf(p.num, p.den) }));
+  }).filter((c) => !isZero(c.p));
   const { scale, weights } = integerise(raw.map((c) => c.p));
   const parts = new Map<string | null, bigint[]>();
   raw.forEach((c, k) => {
