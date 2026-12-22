@@ -11,7 +11,7 @@ import pytest
 from areneon_ml.checkpoint.provenance import ProvenanceError
 from areneon_ml.learner.config import RunConfig, read_run_config
 from areneon_ml.loop import layout
-from areneon_ml.loop.driver import LoopError, provenance_graph, provenance_inputs
+from areneon_ml.loop.driver import provenance_graph, provenance_inputs
 from areneon_ml.loop.play import PlayRequest
 from areneon_ml.loop.warm_start import import_clone
 
@@ -163,7 +163,7 @@ def test_adoption_reads_the_tier_from_the_records_the_loop_wrote(tmp_path: Path,
         graph.assert_adoptable(battle)
 
 
-def test_a_native_generation_whose_records_do_not_say_so_is_no_evidence(tmp_path: Path) -> None:
+def test_an_evaluation_still_reads_a_native_run_from_before_the_field(tmp_path: Path) -> None:
     config = edited_config(natively)
     run(tmp_path, config, [2], 1)
     path = layout.generation_dir(tmp_path, 1) / "records" / "battle.json"
@@ -171,9 +171,8 @@ def test_a_native_generation_whose_records_do_not_say_so_is_no_evidence(tmp_path
     del record["simulators"]  # as the loop wrote it before
     layout.write_json(path, record)
     reseal(tmp_path, 1)
-    for read in (provenance_graph, provenance_inputs):
-        with pytest.raises(LoopError, match="generation 1 played games natively and its battle"):
-            read(tmp_path)
+    assert record["checkpoint_id"] in {r.checkpoint_id for r in provenance_inputs(tmp_path)[0]}
+    provenance_graph(tmp_path).ancestry(record["checkpoint_id"])
 
 
 def test_a_run_without_a_native_backend_keeps_its_records(tmp_path: Path) -> None:
