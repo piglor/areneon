@@ -88,6 +88,9 @@ find .tmp/runs/my-run.watch/watch.json -mmin +5     # prints the file when the h
 
 ### Run it under a supervisor
 
+**Not tested yet:** neither the service nor the loop below has been run on a real machine. Before a production run, try
+the one you use on a short run: kill the watchdog, and see that it is started again and the run goes on.
+
 So that a dead watchdog is started again without you, let systemd start it. As
 `~/.config/systemd/user/areneon-run.service`:
 
