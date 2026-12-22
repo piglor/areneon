@@ -96,7 +96,20 @@ export function assertOwnTeamStats(
   }
   let computed: PreviewRequest | undefined;
   try {
-    const packed = engine.sim.Teams.pack(structuredClone(team.team));
+    // The runner plays the team after the validator has rewritten it in place: a set written as the Mega forme its own Mega Stone gives
+    // (the engine's `megaStone` data names it) becomes its base forme, which is what the request shows. Only that rewrite is taken,
+    // from a copy of the set, so nothing else the validator normalises (level, defaults) hides a mirror team of another level.
+    const played = structuredClone(team.team);
+    const validator = engine.sim.TeamValidator.get(formatid);
+    const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(formatid).mod);
+    for (const set of played) {
+      const stone = dex.items.get(set.item).megaStone;
+      if (stone === undefined || !Object.values(stone).includes(dex.species.get(set.species).name)) continue;
+      const judged = structuredClone(set);
+      validator.validateSet(judged, {});
+      set.species = judged.species;
+    }
+    const packed = engine.sim.Teams.pack(played);
     const battle = new engine.sim.Battle({ formatid, seed: SEED });
     // The player's side is checked; the other gets the same team, which the
     // battle needs to ask for Team Preview and which nothing here reads.

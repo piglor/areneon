@@ -16,7 +16,9 @@ use std::path::PathBuf;
 use areneon_loop::belief::fields::{
     Dist, Floor, ability_dist, item_dist, only, spread_dist, uniform_dist, weight_of,
 };
-use areneon_loop::belief::item_clause::{ClauseWeights, clause_tables, solve_item_clause};
+use areneon_loop::belief::item_clause::{
+    ClauseWeights, ItemColumn, clause_tables, solve_columns, solve_item_clause,
+};
 use areneon_loop::belief::moves::move_model;
 use areneon_loop::belief::prior::{MoveList, Spread, Weighted};
 use num_bigint::BigInt;
@@ -272,6 +274,53 @@ fn the_item_clause_joint_is_the_bridges() {
     }
 }
 
+/// The sums over columns of equal items are those of the DP over the items one by one, whatever the items share.
+#[test]
+fn equal_items_as_one_column_give_the_sums_of_the_tables() {
+    let mut state = 7u64;
+    let mut below = |n: u64| {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) % n
+    };
+    for case in 0..60 {
+        let slots = usize::try_from(1 + below(7)).unwrap();
+        let m = usize::try_from(below(25)).unwrap();
+        // Few values make many equal items and zeros; large ones make every item its own column.
+        let span = [2, 3, 1 << 30][case % 3];
+        let mut draw = |n: usize| -> Vec<BigInt> {
+            (0..n)
+                .map(|_| BigInt::from(below(span)) * BigInt::from(below(span)))
+                .collect()
+        };
+        let w = ClauseWeights {
+            items: (0..slots).map(|_| draw(m)).collect(),
+            none: draw(slots),
+        };
+        let tables = clause_tables(&w).unwrap();
+        let got = solve_item_clause(&w, true).unwrap();
+        let full = (1usize << slots) - 1;
+        assert_eq!(got.normaliser, tables.backward[0][full], "case {case}");
+        for i in 0..slots {
+            let mut held = BigInt::from(0);
+            for k in 0..m {
+                let joint: BigInt = (0..=full)
+                    .filter(|mask| mask & (1 << i) == 0)
+                    .map(|mask| {
+                        &tables.forward[k][mask]
+                            * &w.items[i][k]
+                            * &tables.backward[k + 1][full & !mask & !(1 << i)]
+                    })
+                    .sum();
+                assert_eq!(got.items[i][k], joint, "case {case} slot {i} item {k}");
+                held += joint;
+            }
+            assert_eq!(got.none[i], &got.normaliser - held, "case {case} slot {i}");
+        }
+    }
+}
+
 #[test]
 fn an_oversized_or_ragged_joint_is_refused() {
     let one = BigInt::from(1);
@@ -291,4 +340,9 @@ fn an_oversized_or_ragged_joint_is_refused() {
         none: vec![one.clone(); 2],
     };
     assert!(solve_item_clause(&short, false).is_err());
+    let column = ItemColumn {
+        weights: vec![one.clone()],
+        count: 1,
+    };
+    assert!(solve_columns(&[column], &[one.clone(), one], true).is_err());
 }
