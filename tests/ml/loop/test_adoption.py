@@ -15,19 +15,31 @@ from areneon_ml.checkpoint.binding import (
     binding_bytes,
     record_files,
 )
+from areneon_ml.checkpoint.record import read_record
 from areneon_ml.loop import layout, own_model_check
 from areneon_ml.loop.__main__ import main
 from areneon_ml.loop.adoption import adoptable, adoption_answer, export_run, native_answer
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
 from areneon_ml.loop.driver import LoopError, export_provenance
+from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.own_model_check import drop_check, record_check
+from areneon_ml.loop.warm_start import WarmStartError, check_clone_record
 from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.learner.support import edited_config
 from tests.ml.loop.support import make_loop, reseal
 from tests.ml.loop.test_native_records import natively
 from tests.ml.loop.test_native_run import next_event
-from tests.ml.loop.test_own_model_check import RULE, declare, declared, differs, play, result
+from tests.ml.loop.test_own_model_check import (
+    CONFIG,
+    RULE,
+    Player,
+    declare,
+    declared,
+    differs,
+    play,
+    result,
+)
 
 
 @pytest.fixture(autouse=True)
@@ -107,6 +119,31 @@ def test_a_native_generation_without_a_tensor_audit_refuses_it_and_what_came_aft
     assert adoptable(run, 1)["generation"] == 1
     path.write_text(kept)
     assert adoptable(run)["generation"] == 3
+
+
+@pytest.mark.parametrize("wave", [True, False])
+def test_an_unaudited_native_generation_names_no_tier_and_starts_no_lineage(
+    tmp_path: Path, wave: bool
+) -> None:
+    loop = make_loop(tmp_path, CONFIG, Player(CONFIG))
+    loop.native = NativeRun(ledger={"marker": "ledger"}, routing={}, wave=wave)
+    loop.run(1)
+    records = layout.generation_dir(tmp_path, 1) / "records"
+    for role in ("preview", "battle"):
+        raw = json.loads((records / f"{role}.json").read_text())
+        with pytest.raises(WarmStartError, match="descends from another checkpoint"):
+            check_clone_record(read_record(raw), role)
+        del raw["parent"]  # the pair is refused for its engine alone, too
+        record = read_record(raw)
+        assert record.simulators is not None
+        assert [simulator.get("tier") for simulator in record.simulators] == [
+            "full" if wave else None
+        ]
+        if wave:
+            check_clone_record(record, role)
+            continue
+        with pytest.raises(WarmStartError, match="below the full tier"):
+            check_clone_record(record, role)
 
 
 def test_a_provisional_ledger_is_refused_whatever_else_holds(tmp_path: Path) -> None:

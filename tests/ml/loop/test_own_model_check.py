@@ -106,7 +106,7 @@ def play(run: Path, generations: int, config: RunConfig = CONFIG) -> list[str]:
     """Play on to a generation; per generation played, where its games were."""
     player = Player(config)
     loop = make_loop(run, config, player)
-    loop.native = NativeRun(ledger={"marker": "ledger"}, routing={"routing_format": 2})
+    loop.native = NativeRun(ledger={"marker": "ledger"}, routing={"routing_format": 2}, wave=True)
     before = layout.latest_complete(run) if run.exists() else None
     loop.run(generations)
     first = 0 if before is None else before.generation

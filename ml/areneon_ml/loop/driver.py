@@ -653,7 +653,9 @@ class Loop:
 
     def _simulators(self, league: LeagueRunRecord) -> tuple[dict[str, Any], ...] | None:
         """The generation's native simulator, with the run's passed check of it once recorded."""
-        found = native_simulators(self.config, league.native)
+        # Only the wave path audits the tensors of its native games.
+        audited = self.native is None or self.native.wave
+        found = native_simulators(self.config, league.native, audited=audited)
         passed = None if found is None else recorded_pass(self.run_dir)
         if found is None or passed is None:
             return found
