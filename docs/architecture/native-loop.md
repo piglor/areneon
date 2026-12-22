@@ -170,6 +170,9 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   backstop: a game that reaches it unguaranteed fails the attempt with `EncodeError::Unrouted`, never started natively and never dropped. A request whose block still
   cannot be served (a probe that cannot model the own side, or a sheet the builder does not serve) is `EncodeError::Sheet`, which fails the
   attempt: the row is never encoded over a block that shows less, and no single game falls back on its own.
+- **What recomputing the sheet blocks costs.** The native summary and the run metrics say it, outside every hash: `sheet_blocks`, for
+  the committed attempt only, holds `decisions` (the pair's native decisions played with a block), `recomputed` (blocks built again) and
+  `ms` (wall-clock milliseconds spent building them again, without the hash comparison).
 - **The binding builds it (MC-2, #1538).** `encoder=(root, config_json, team_sets_json, candidate_budget)` on `Host`:
   `root` holds the committed engine data, `config_json` is the `EncoderConfig` (`volatile_buckets`, `condition_buckets`,
   `max_moves`, `max_team`, `max_picks`, `stat_scale`, `turn_scale`, optionally `options` as `read_options`; no other key),
