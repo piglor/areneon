@@ -38,8 +38,10 @@ Then make a folder `areneon-preview-practice` in your own Google Drive and uploa
 2. Runtime > Change runtime type: **L4**. The GPU is not used; that machine is picked for its 12 processor cores.
 3. Runtime > View resources: note your compute unit balance, and put the units per hour it shows in `UNITS_PER_HOUR`.
 4. Runtime > Run all. Allow Google Drive. Keep the browser tab open.
-5. At the end, answer whether to delete the uploaded weights. Send back the lines the result cell prints and the unit balance
-   before and after.
+5. At the end, the notebook asks whether to delete the uploaded weights. **Click "Keep them" if you will run the label experiment
+   (`docs/colab-preview-labels.md`) next: it needs the same file and asks again when it is finished.** Without
+   an answer within 10 minutes the file stays.
+6. Send back the lines the result cell prints and the unit balance before and after.
 
 | parameter | default | what it does |
 | --- | --- | --- |
