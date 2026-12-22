@@ -43,6 +43,7 @@ class Checkout:
             out = Path(argv[argv.index("--out") + 1])
             out.mkdir(parents=True)
             count = int(argv[argv.index("--validation") + 1])
+            assert {"--dev", "--training"} <= set(argv)  # the reader refuses a dataset without them
             names = [hashlib.sha256(f"{out.name}{k}".encode()).hexdigest() for k in range(count)]
             rows = [
                 {"canonical_team_hash": n, "paste": "Ability: Illusion" if k == 0 else ""}
@@ -469,7 +470,10 @@ def test_the_trainer_gets_the_drivers_cuda_or_stays_on_the_cpu(tmp_path: Path) -
     for _ in range(2):
         python, device = pl.install_trainer(tmp_path, call, lambda _argv: "CUDA Version: 99.0")
         assert device == "cuda" and python == tmp_path / ".tmp/gpu-venv/bin/python"
-    assert len(steps) == 4 and any("download.pytorch.org" in part for part in steps[1].argv)
+    assert len(steps) == 4
+    argv = steps[1].argv
+    newest = base.CUDA_INDEXES[0][2]
+    assert argv[argv.index("--index-url") + 1] == f"https://download.pytorch.org/whl/{newest}"
 
 
 def test_the_committed_plan_is_the_accepted_one() -> None:

@@ -275,6 +275,9 @@ def generate_step(
             f"{run.design['key']}|{name}|assignment".encode()
         ).hexdigest(),
         "validation": str(spec["teams"]),
+        # Only the validation teams are played. The project's reader takes a dataset only with all three splits, so the others are small.
+        "dev": "1",
+        "training": "1",
         "generator-commit": run.design["code_commit"],
         "progress-every": "100000",
     }
