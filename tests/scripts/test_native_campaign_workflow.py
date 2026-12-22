@@ -285,7 +285,8 @@ def test_the_plan_refuses_feature_sets_that_are_not_a_list_of_ids(sets: str) -> 
 
 def test_the_probe_shards_and_ledger_take_the_same_feature_sets() -> None:
     loaded = doc()
-    triggers = loaded.get("on", loaded.get(True))  # YAML 1.1 reads the bare key `on` as true
+    # YAML 1.1 reads the bare key `on` as true.
+    triggers: dict[str, Any] = {str(key).lower(): value for key, value in loaded.items()}["true"]
     default = triggers["workflow_dispatch"]["inputs"]["feature_sets"]["default"]
     assert default == "probe-damage/2,probe-outcome/1"
     runs = [s for job in loaded["jobs"].values() for s in job["steps"] if "run" in s]
