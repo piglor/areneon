@@ -11,10 +11,15 @@ import { type BaseDesign, PracticeError } from "../preview-practice/design.ts";
 import type { RunOptions } from "../preview-practice/run.ts";
 import { keptBack, type LabelDesign, labelSeed, type MatchDesign, type QueryDesign } from "./designs.ts";
 
-export type LaneOptions<D extends BaseDesign> = Omit<RunOptions, "design" | "now" | "machine"> & { readonly design: D };
+export type LaneOptions<D extends BaseDesign> = Omit<RunOptions, "design" | "now" | "machine"> & {
+  readonly design: D;
+  /** Only the first so many units of the design are played; the same call without it goes on with the rest. */
+  readonly units?: number;
+};
 
 /** Runs one unit per id, a few side by side, and writes each line as it is finished. `size` is what a unit counts in the progress. */
-async function runUnits(o: LaneOptions<BaseDesign>, units: readonly { readonly id: string; make(): Promise<Record<string, unknown>> }[], size: number): Promise<void> {
+async function runUnits(o: LaneOptions<BaseDesign>, all: readonly { readonly id: string; make(): Promise<Record<string, unknown>> }[], size: number): Promise<void> {
+  const units = all.slice(0, o.units ?? all.length);
   const finished = new Set(o.finished.map((text) => (JSON.parse(text) as { id: string }).id));
   const waiting = units.filter((unit) => !finished.has(unit.id));
   let done = (units.length - waiting.length) * size;

@@ -200,6 +200,11 @@ def test_training_learns_a_planted_opponent_effect_and_keeps_the_best_pass() -> 
     trained, report = plt.fit(start, _planted(64, 1), _planted(16, 2), SETTINGS, "cpu")
     assert report["training_loss"] < 0.3 < report["constant_training_loss"]
     assert report["kept_back_loss"] == min(h["kept_back"] for h in report["history"][1:])
+    assert (
+        report["untrained_training_loss"]
+        == report["history"][0]["training"]
+        > report["training_loss"]
+    )
     assert report["matchups"] == 64 and 14 <= report["passes"] <= 30
     assert all(
         torch.equal(before[k], v) for k, v in start.state_dict().items()

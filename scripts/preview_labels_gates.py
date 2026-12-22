@@ -23,8 +23,8 @@ G2_FLOOR = 0.10
 G3_FLOOR = 50.0
 #: Forfeits, and games that could not be played to their end.
 MOST_FAILED = 0.005
-#: Training moved when the error on its own games fell at least this far below that of one constant win chance. An error this much
-#: smaller is what knowing win chances that differ by about 5 points around 50% would give.
+#: Training moved when the error on its own games fell at least this far below BOTH the error before training and that of one constant
+#: win chance. An error this much smaller is what knowing win chances that differ by about 5 points around 50% would give.
 MOVED_BY = 0.005
 RESAMPLES = 4000
 
@@ -180,15 +180,23 @@ Step = Callable[[], dict[str, Any]]
 
 def moved(report: Mapping[str, Any]) -> bool:
     """Whether training did anything at all. If not, the method failed, which says nothing about the signal."""
-    return bool(report["constant_training_loss"] - report["training_loss"] >= MOVED_BY)
+    before = min(report["untrained_training_loss"], report["constant_training_loss"])
+    return bool(before - report["training_loss"] >= MOVED_BY)
 
 
 Verdict = tuple[str, str] | None
 
 
+def after_labels(found: Mapping[str, Any]) -> Verdict:
+    if found["failed_share"] > MOST_FAILED:
+        return (
+            "invalid",
+            f"Too many label games failed, seen after {found['label_games']} games. Nothing was trained.",
+        )
+    return None
+
+
 def after_training(found: Mapping[str, Any]) -> Verdict:
-    if found["label_failed_share"] > MOST_FAILED:
-        return "invalid", "Too many label games failed."
     if not moved(found):
         return (
             "training did not move",
@@ -241,6 +249,7 @@ def after_blind(found: Mapping[str, Any]) -> Verdict:
 
 #: The declared order. A step is run only when every step before it left the question open.
 ORDER: tuple[tuple[str, Callable[[Mapping[str, Any]], Verdict]], ...] = (
+    ("labels", after_labels),
     ("training", after_training),
     ("g1", after_g1),
     ("g2", after_g2),

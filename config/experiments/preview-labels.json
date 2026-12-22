@@ -59,7 +59,11 @@
     "choices": {
       "network": 4,
       "random": 4
-    }
+    },
+    "failures_counted_after": [
+      1500,
+      3000
+    ]
   },
   "training": {
     "settings": {

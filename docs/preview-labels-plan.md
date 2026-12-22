@@ -54,8 +54,8 @@ The first line that applies ends the experiment, and later steps are not played.
 
 | Step | Condition | Verdict |
 | --- | --- | --- |
-| Label games | more than 0.5% failed | **Invalid** |
-| Training | Full's training error is less than 0.005 below that of one constant win chance | **Training did not move.** The method failed. This is no evidence that the signal cannot be learned |
+| Label games | more than 0.5% failed, counted after 12,000, 24,000 and 48,000 games | **Invalid.** It stops at that count: no further game is played and nothing is trained |
+| Training | Full's training error is less than 0.005 below the smaller of two errors: the one before training, and the one of a single constant win chance | **Training did not move.** The method failed. This is no evidence that the signal cannot be learned |
 | G1 control | Shuffled passes G1 | **Invalid: nothing in the run counts** |
 | G1 prediction | one-sided 95% lower bound of the correlation at or below 0.15 | **Stop at G1** |
 | G2 swap | the play probabilities move by less than 0.10 when the opponent's six are swapped | **Stop at G2** |
@@ -63,6 +63,8 @@ The first line that applies ends the experiment, and later steps are not played.
 | Full against Blind | 3,400 pairs of games, lower bound above 50% | **Pass:** seeing the opponent pays |
 | | otherwise | **Pass, opponent use not shown:** a better Preview, but no proof that seeing the opponent is what wins |
 
+- **"Training did not move" is an addition to the accepted design,** which has only the gates. It was added before any run. Both errors are
+  needed: the copied network may already beat a constant win chance before it has learned anything.
 - **0.005** is the fall in error that knowing win chances which differ by about 5 points around 50% would give.
 - **G1** uses the 25,600 games of an earlier test, which are never trained on. It is the correlation between predicted and real results
   for the part that depends on the opponent, with the games' noise taken out. Predictions are averaged over both lead orders and both

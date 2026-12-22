@@ -14,13 +14,18 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import random
+import re
 import shutil
+import subprocess
 import sys
+import threading
 import time
 import zipfile
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -129,10 +134,98 @@ class Task:
     run_dir: Path
     opponent_run_dir: Path | None = None
     keep: bool = True
+    #: Only the first so many matchups; None for all.
+    units: int | None = None
 
 
 def _nothing() -> None:
     pass
+
+
+def timed_step(step: base.Step, minutes: float) -> str:
+    """Runs one command with its output shown, for no longer than `minutes`."""
+    print(f"== {step.name}", flush=True)
+    try:
+        subprocess.run(
+            list(step.argv),
+            cwd=step.cwd,
+            env={**os.environ, **step.env},
+            check=True,
+            timeout=minutes * 60,
+        )
+    except subprocess.TimeoutExpired:
+        raise NotFinished(f"the time of this session is up during: {step.name}") from None
+    return ""
+
+
+def retried(action: Callable[[], object], what: str, attempts: int = 10, pause: float = 30) -> None:
+    """Writes to the results folder, tried again for a few minutes when Drive refuses."""
+    for attempt in range(1, attempts + 1):
+        try:
+            action()
+            return
+        except OSError as exc:
+            print(f"{what} could not be saved ({exc}), attempt {attempt} of {attempts}")
+            if attempt < attempts:
+                time.sleep(pause)
+    raise Refused(f"{what} could not be saved in the results folder")
+
+
+# ---- memory ----
+
+#: Memory of a game process with one policy worker and with two (a match has two pairs), and what is left for the system and Drive.
+#: Measured by the smoke with a tiny network, with room for the real one.
+GIB_PER_PROCESS = {1: 1.6, 2: 2.4}
+GIB_LEFT = 4.0
+
+
+def available_gib(meminfo: str) -> float:
+    found = re.search(r"^MemAvailable:\s+(\d+) kB", meminfo, re.MULTILINE)
+    return 0.0 if found is None else int(found[1]) / (1 << 20)
+
+
+def tree_gib(root: int, proc: Path = Path("/proc")) -> float:
+    """The memory of every process below `root`; memory that processes share is counted once."""
+    parents: dict[int, int] = {}
+    for stat in proc.glob("[0-9]*/stat"):
+        try:
+            parents[int(stat.parent.name)] = int(stat.read_text().rpartition(")")[2].split()[1])
+        except (OSError, IndexError):
+            continue  # it ended meanwhile
+    total, waiting = 0, [root]
+    while waiting:
+        parent = waiting.pop()
+        for pid in [p for p, above in parents.items() if above == parent]:
+            waiting.append(pid)
+            try:
+                rollup = (proc / str(pid) / "smaps_rollup").read_text()
+            except OSError:
+                continue
+            total += sum(int(kb) for kb in re.findall(r"^Pss:\s+(\d+) kB", rollup, re.MULTILINE))
+    return total / (1 << 20)
+
+
+class MemoryWatch:
+    """The largest memory of this process's children while it is open, looked at every few seconds."""
+
+    def __init__(self, every: float = 3) -> None:
+        self.most = 0.0
+        self._every, self._over = every, threading.Event()
+        self._thread = threading.Thread(target=self._look, daemon=True)
+
+    def _look(self) -> None:
+        while True:
+            self.most = max(self.most, tree_gib(os.getpid()))
+            if self._over.wait(self._every):
+                return
+
+    def __enter__(self) -> MemoryWatch:
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._over.set()
+        self._thread.join()
 
 
 @dataclass
@@ -152,17 +245,22 @@ class Run:
     inputs: Path
     trainer_python: Path
     device: str
-    processes: int
+    #: One per processor at most; fewer when the memory is short.
+    most_processes: int
     session: str
     started: float
     units_per_hour: float
     max_hours: float
     #: The smoke's tiny network may be trained on a CPU; the real one is not.
     train_on_cpu: bool = False
-    call: Callable[[base.Step], str] = base.run_step
+    call: Callable[[base.Step, float], str] = timed_step
     shell: base.Runner = base.shell
+    #: Between two attempts to write to the results folder.
+    pause: float = 30
     #: Datasets made on this runtime: id to hash.
     datasets: dict[str, str] = field(default_factory=dict)
+    #: What each part of this session needed.
+    memory: dict[str, Json] = field(default_factory=dict)
     #: The file with games that may not be in the results folder.
     unsaved: Path | None = None
 
@@ -177,10 +275,34 @@ class Run:
         if file.is_file():
             return pp.read_json(file)
         value = make()
-        pp.write_whole(file, json.dumps(value))
+        local = self.path(f"steps/{name}.json")
+        pp.write_whole(local, json.dumps(value))
+        self.unsaved = local
+        self.save(lambda: pp.write_whole(file, json.dumps(value)), f"the step {name}")
+        self.unsaved = None
         hours = (time.monotonic() - self.started) / 3600
-        self.results.record_hours(self.session, hours, self.units_per_hour)
+        self.save(
+            lambda: self.results.record_hours(self.session, hours, self.units_per_hour), "the hours"
+        )
         return value
+
+    def save(self, action: Callable[[], object], what: str) -> None:
+        retried(action, what, pause=self.pause)
+
+    def time_for(self, what: str) -> float:
+        """The minutes that are left; asked before every step that costs time."""
+        if (minutes := self.minutes()) <= 0:
+            raise NotFinished(f"no time is left for: {what}")
+        return minutes
+
+    def step(self, step: base.Step) -> None:
+        """One command that costs time, within what is left of the session."""
+        self.call(step, self.time_for(step.name))
+
+    def process_count(self, workers: int) -> int:
+        """As many game processes as the processors and the free memory allow."""
+        free = available_gib(Path("/proc/meminfo").read_text())
+        return max(1, min(self.most_processes, int((free - GIB_LEFT) / GIB_PER_PROCESS[workers])))
 
     def minutes(self) -> float:
         """What is left of this session, by its own limit and by the units of all sessions."""
@@ -201,9 +323,12 @@ class Run:
         pp.write_whole(file, json.dumps(task.design))
         if task.keep:
             self.results.restore(out)
-        if len(found := self.lines(out)) < len(
-            task.design.get("queries") or task.design["matchups"]
-        ):
+        wanted = len(task.design.get("queries") or task.design["matchups"])
+        wanted = min(wanted, task.units or wanted)
+        if len(found := self.lines(out)) < wanted:
+            minutes = self.time_for(name)
+            workers = 2 if "opponent_pair" in task.design else 1
+            processes = self.process_count(workers)
             stage = pp.Stage(
                 code=self.code,
                 node_bin=self.node_bin,
@@ -211,21 +336,33 @@ class Run:
                 run_dir=task.run_dir,
                 datasets=self.path("datasets"),
                 out=out,
-                processes=self.processes,
+                processes=processes,
                 machine=self.session,
                 kind=task.kind,
                 opponent_run_dir=task.opponent_run_dir,
+                units=task.units,
             )
+            print(f"== {name}: {processes} game processes", flush=True)
             keeper = pp.Keeper(self.results, out, self.session, self.started, self.units_per_hour)
-            if (minutes := self.minutes()) <= 0:
-                raise NotFinished(f"no time is left for: {name}")
             trouble = None
             try:
-                done = pp.play(stage, minutes, keeper.tick_while_playing if task.keep else _nothing)
+                with MemoryWatch() as memory:
+                    done = pp.play(
+                        stage, minutes, keeper.tick_while_playing if task.keep else _nothing
+                    )
             finally:
-                if task.keep and not keeper.finish():
+                if task.keep and not keeper.finish(pause=self.pause):
                     self.unsaved = out
                     trouble = f"the last lines of {name} could not be copied to the results folder"
+            each = round(memory.most / processes, 2)
+            print(
+                f"{name}: at most {memory.most:.1f} GiB, {each} GiB for each game process with {workers} policy worker(s)"
+            )
+            self.memory[name] = {
+                "policy_workers": workers,
+                "processes": processes,
+                "gib_per_process": each,
+            }
             if trouble:
                 raise Refused(trouble)
             if not done:
@@ -250,7 +387,7 @@ class Run:
         file = self.path(f"{name}.job.json")
         pp.write_whole(file, json.dumps(job))
         argv = (str(self.trainer_python), str(self.root / TRAINER), command, "--job", str(file))
-        self.call(base.Step(f"{command}: {name}", argv, str(self.code)))
+        self.step(base.Step(f"{command}: {name}", argv, str(self.code)))
         return pp.read_json(out)
 
 
@@ -295,7 +432,8 @@ def make_teams(run: Run) -> None:
         records = out / "records.validation.jsonl"
         if not (out / "manifest.json").is_file():
             shutil.rmtree(out, ignore_errors=True)
-            run.call(generate_step(run, name, spec, made, out))
+            run.step(generate_step(run, name, spec, made, out))
+        run.time_for(f"checking the teams of {name}")
         found = pp.dataset_hash(run.code, run.node_bin, out, run.design["format_id"], run.shell)
         if found != spec["dataset_hash"]:
             wrong[name] = found
@@ -397,13 +535,17 @@ def foe_six(view: Mapping[str, Any]) -> list[str]:
     return [line.removeprefix(prefix) for line in view["channel"] if line.startswith(prefix)]
 
 
+def label_number(row: Mapping[str, Any]) -> int:
+    return int(row["id"].removeprefix("label-"))
+
+
 def label_queries(labels: Sequence[Json]) -> list[Json]:
     """Per matchup what the network is asked: with the real six, with another matchup's, and with the fixed six.
 
     The other matchup is the next one of the same half on the same side of the kept-back split. The fixed six are those the first label
     matchup shows, for every matchup.
     """
-    rows = sorted(labels, key=lambda row: int(row["id"].removeprefix("label-")))
+    rows = sorted(labels, key=label_number)
     fixed = foe_six(rows[0]["view"])
     groups: dict[tuple[str, bool], list[Json]] = {}
     for row in rows:
@@ -411,7 +553,7 @@ def label_queries(labels: Sequence[Json]) -> list[Json]:
     out = []
     for group in groups.values():
         for k, row in enumerate(group):
-            m = int(row["id"].removeprefix("label-"))
+            m = label_number(row)
             other = foe_six(group[(k + 1) % len(group)]["view"])
             out += [
                 {"id": f"full-{m}", "matchup": m},
@@ -474,9 +616,21 @@ class Experiment:
 
     # -- data --
 
-    def labels(self) -> tuple[Json, list[Json]]:
+    def labels(self, matchups: int | None = None) -> tuple[Json, list[Json]]:
+        """The label games of the first so many matchups, or of all, in the matchups' order."""
         design = label_design(self.run)
-        return design, self.run.drive(Task("labels", "labels", design, self.run.run_dir))
+        task = Task("labels", "labels", design, self.run.run_dir, units=matchups)
+        rows = sorted(self.run.drive(task), key=label_number)
+        return design, rows if matchups is None else [r for r in rows if label_number(r) < matchups]
+
+    def label_games(self) -> Json:
+        """Plays the label games and counts the failed ones after a quarter, a half and all of them. Too many stop it there."""
+        for matchups in (*self.run.design["labels"]["failures_counted_after"], None):
+            failed = [f for row in self.labels(matchups)[1] for f in row["failed"]]
+            found = {"label_games": len(failed), "failed_share": sum(failed) / len(failed)}
+            if found["failed_share"] > gates.MOST_FAILED:
+                break
+        return found
 
     def queries(self) -> Path:
         """Everything the networks are asked. Made again on a new runtime: it takes minutes and is always the same."""
@@ -520,7 +674,8 @@ class Experiment:
             if "matchups" in spec["networks"][name]:
                 job["matchups"] = spec["networks"][name]["matchups"]
             report = self.run.torch("train", f"train-{name}", job)
-            shutil.copytree(self.trained, self.stored, dirs_exist_ok=True)
+            copy = partial(shutil.copytree, self.trained, self.stored, dirs_exist_ok=True)
+            self.run.save(copy, f"the trained network {name}")
             return report
 
         return self.run.kept(f"train-{name}", make)
@@ -537,10 +692,8 @@ class Experiment:
         }
 
     def training(self) -> Json:
-        """Every network, then the judged one's report with the share of failed label games."""
+        """Every network; then the judged one's report, with a short one of each."""
         reports = {name: self.train(name) for name in self.run.design["training"]["networks"]}
-        rows = self.labels()[1]
-        failed = [f for row in rows for f in row["failed"]]
         curve = {
             str(r["matchups"]): r["kept_back_loss"]
             for name, r in reports.items()
@@ -551,8 +704,6 @@ class Experiment:
             for name, r in reports.items()
         }
         return reports["full"] | {
-            "label_games": len(failed),
-            "label_failed_share": sum(failed) / len(failed),
             "networks": others,
             "kept_back_loss_by_matchups": curve,
         }
@@ -626,13 +777,12 @@ class Experiment:
         return self.match("g3", self.run.design["pair"], self.run.run_dir)
 
     def blind(self) -> Json:
-        fixed = foe_six(
-            min(self.labels()[1], key=lambda row: int(row["id"].removeprefix("label-")))["view"]
-        )
+        fixed = foe_six(self.labels()[1][0]["view"])
         return self.match("blind", self.pair("blind") | {"blind_to": fixed}, self.trained)
 
     def steps(self) -> dict[str, gates.Step]:
         return {
+            "labels": self.label_games,
             "training": self.training,
             "g1": self.g1,
             "g2": self.g2,
@@ -774,6 +924,7 @@ def smoke_design(design: Mapping[str, Any], pair: Mapping[str, str]) -> Json:
             "matchups_per_half": 10,
             "kept_back_every": 5,
             "choices": {"network": 1, "random": 1},
+            "failures_counted_after": [5, 10],
         },
         "training": {"settings": settings, "networks": networks},
         "matches": {"g3": 4, "blind": 4},
@@ -787,6 +938,7 @@ def smoke(run: Run) -> Json:
         smoke_inputs(run)
     experiment = Experiment(run)
     played = {name: step() for name, step in experiment.steps().items()}
+    memory = run.kept("memory", lambda: run.memory)
     result = experiment.judge()
     if result["verdict"].startswith("pass"):
         raise Refused(
@@ -800,6 +952,7 @@ def smoke(run: Run) -> Json:
         "steps": sorted(played),
         "verdict": result["verdict"],
         "teams": run.datasets,
+        "memory": memory,
     }
 
 

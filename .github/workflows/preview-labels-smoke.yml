@@ -48,7 +48,7 @@ jobs:
           sudo env/bin/python "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
             "$GITHUB_WORKSPACE/notebooks/preview-labels.ipynb" SMOKE_ONLY=true 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
-          jq -e '.smoke_only and (.steps | length) == 5 and (.verdict | startswith("pass") | not)' first.json
+          jq -e '.smoke_only and (.steps | length) == 6 and (.verdict | startswith("pass") | not)' first.json
       - name: a rerun plays nothing again and gives the same result
         run: |
           set -euo pipefail

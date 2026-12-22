@@ -14,7 +14,7 @@ import { openSetup, type PlayedDesign, type Setup, type SetupFiles } from "./set
 export const EXIT_STOPPED = 75;
 const PROGRESS_MS = 60_000;
 
-type Options = Omit<RunOptions, "design">;
+type Options = Omit<RunOptions, "design"> & { readonly units?: number };
 const experiment = <D extends BaseDesign>(read: (value: unknown) => D, run: (o: Options & { design: D }) => Promise<void>) => (value: unknown): { design: PlayedDesign; run(o: Options): Promise<void> } => {
   const design = read(value);
   return { design, run: (o) => run({ ...o, design }) };
@@ -35,11 +35,12 @@ interface Arguments {
   readonly processes: number;
   readonly machine: string;
   readonly minutes: number;
+  readonly units?: number;
 }
 
 export function readArguments(argv: readonly string[]): Arguments {
   const text = { type: "string" } as const;
-  const { values } = parseArgs({ args: [...argv], options: { kind: text, design: text, "run-dir": text, "opponent-run-dir": text, datasets: text, python: text, out: text, processes: text, machine: text, minutes: text } });
+  const { values } = parseArgs({ args: [...argv], options: { kind: text, design: text, "run-dir": text, "opponent-run-dir": text, datasets: text, python: text, out: text, processes: text, machine: text, minutes: text, units: text } });
   const need = (name: keyof typeof values): string => {
     const value = values[name];
     if (value === undefined) throw new PracticeError(`--${name} is required`);
@@ -47,6 +48,8 @@ export function readArguments(argv: readonly string[]): Arguments {
   };
   const processes = Number(values.processes ?? 1);
   const minutes = Number(values.minutes ?? Infinity);
+  const units = values.units === undefined ? undefined : Number(values.units);
+  if (units !== undefined && !(Number.isInteger(units) && units > 0)) throw new PracticeError("--units is a positive number");
   if (!Number.isInteger(processes) || processes < 1 || !(minutes >= 0)) throw new PracticeError("--processes and --minutes are positive numbers");
   const kind = values.kind ?? "practice";
   if (!Object.hasOwn(KINDS, kind)) throw new PracticeError(`--kind is one of ${Object.keys(KINDS).join(", ")}`);
@@ -57,6 +60,7 @@ export function readArguments(argv: readonly string[]): Arguments {
     processes,
     machine: values.machine ?? "unnamed",
     minutes,
+    ...(units === undefined ? {} : { units }),
   };
 }
 
@@ -67,7 +71,7 @@ export interface Host {
 }
 
 export async function practiceMain(argv: readonly string[], host: Host): Promise<number> {
-  const { design, run, out, processes: count, machine, minutes } = readArguments(argv);
+  const { design, run, out, processes: count, machine, minutes, units } = readArguments(argv);
   const { finished, append } = openOutput(out, design);
   const pool = startProcesses(count, () => host.fork());
   host.onSignal(() => pool.stop());
@@ -82,6 +86,7 @@ export async function practiceMain(argv: readonly string[], host: Host): Promise
       processes: count,
       finished,
       machine,
+      ...(units === undefined ? {} : { units }),
       line: append,
       now: () => performance.now(),
       progress: (done, planned) => {

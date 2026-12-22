@@ -118,7 +118,12 @@ def test_a_match_is_scored_by_pairs_and_leaves_unfinished_pairs_out() -> None:
 
 
 GOOD: Json = {
-    "training": {"label_failed_share": 0.0, "constant_training_loss": 0.69, "training_loss": 0.65},
+    "labels": {"failed_share": 0.005, "label_games": 48_000},
+    "training": {
+        "untrained_training_loss": 0.7,
+        "constant_training_loss": 0.69,
+        "training_loss": 0.65,
+    },
     "g1": {"full": {"lower_bound": 0.2}, "shuffled": {"lower_bound": 0.0}},
     "g2": {"moved": 0.3},
     "g3": {"lower_bound": 51.0, "failed_share": 0.0},
@@ -129,41 +134,44 @@ GOOD: Json = {
 @pytest.mark.parametrize(
     ("change", "verdict", "played"),
     [
-        ({}, "pass", 5),
-        ({"blind": {"lower_bound": 50.0, "failed_share": 0.0}}, "pass, opponent use not shown", 5),
-        ({"blind": {"lower_bound": 55.0, "failed_share": 0.006}}, "invalid", 5),
-        ({"g3": {"lower_bound": 50.0, "failed_share": 0.0}}, "stop at G3", 4),
-        ({"g3": {"lower_bound": 60.0, "failed_share": 0.006}}, "invalid", 4),
-        ({"g2": {"moved": 0.099}}, "stop at G2", 3),
+        ({}, "pass", 6),
+        ({"blind": {"lower_bound": 50.0, "failed_share": 0.0}}, "pass, opponent use not shown", 6),
+        ({"blind": {"lower_bound": 55.0, "failed_share": 0.006}}, "invalid", 6),
+        ({"g3": {"lower_bound": 50.0, "failed_share": 0.0}}, "stop at G3", 5),
+        ({"g3": {"lower_bound": 60.0, "failed_share": 0.006}}, "invalid", 5),
+        ({"g2": {"moved": 0.099}}, "stop at G2", 4),
         (
             {"g1": {"full": {"lower_bound": 0.15}, "shuffled": {"lower_bound": 0.0}}},
             "stop at G1",
-            2,
+            3,
         ),
-        ({"g1": {"full": {"lower_bound": 0.9}, "shuffled": {"lower_bound": 0.16}}}, "invalid", 2),
-        ({"g1": {"full": {"lower_bound": 0.0}, "shuffled": {"lower_bound": 0.16}}}, "invalid", 2),
+        ({"g1": {"full": {"lower_bound": 0.9}, "shuffled": {"lower_bound": 0.16}}}, "invalid", 3),
+        ({"g1": {"full": {"lower_bound": 0.0}, "shuffled": {"lower_bound": 0.16}}}, "invalid", 3),
+        # Below a constant win chance but no better than before training: the copy knew that already.
         (
             {
                 "training": {
-                    "label_failed_share": 0.0,
+                    "untrained_training_loss": 0.652,
+                    "constant_training_loss": 0.69,
+                    "training_loss": 0.65,
+                }
+            },
+            "training did not move",
+            2,
+        ),
+        # Better than before training but no better than a constant win chance.
+        (
+            {
+                "training": {
+                    "untrained_training_loss": 0.9,
                     "constant_training_loss": 0.69,
                     "training_loss": 0.686,
                 }
             },
             "training did not move",
-            1,
+            2,
         ),
-        (
-            {
-                "training": {
-                    "label_failed_share": 0.006,
-                    "constant_training_loss": 0.69,
-                    "training_loss": 0.6,
-                }
-            },
-            "invalid",
-            1,
-        ),
+        ({"labels": {"failed_share": 0.0051, "label_games": 12_000}}, "invalid", 1),
     ],
 )
 def test_the_first_failure_ends_the_experiment_and_later_steps_are_not_played(

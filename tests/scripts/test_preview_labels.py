@@ -6,7 +6,10 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import re
 import shutil
+import subprocess
+import sys
 import time
 from pathlib import Path
 from typing import Any
@@ -34,9 +37,12 @@ class Checkout:
         #: Whether the scored networks know the made-up games' effect of the opponent, and react to its six.
         self.good = {"full": True, "full-2": True, "shuffled": False}
         self.always_wins = False
+        #: Label matchups whose first game failed.
+        self.broken: set[int] = set()
         monkeypatch.setattr(pp, "play", self.play)
 
-    def call(self, step: base.Step) -> str:
+    def call(self, step: base.Step, minutes: float) -> str:
+        assert minutes > 0
         argv = list(step.argv)
         self.calls.append(step.name)
         if "generate" in argv:
@@ -69,7 +75,7 @@ class Checkout:
         units = [q["id"] for q in design.get("queries", [])] or [
             f"{'label' if stage.kind == 'labels' else 'match'}-{m}"
             for m in range(len(design["matchups"]))
-        ]
+        ][: stage.units]
         with stage.out.open("a") as out:
             for number, unit in enumerate(u for u in units if u not in done):
                 if self.stop_after is not None and number >= self.stop_after:
@@ -102,7 +108,7 @@ class Checkout:
             "view": {"seat": seat, "team": [], "channel": channel},
             "choices": [],
             "scores": [2, 0],
-            "failed": [False, False],
+            "failed": [m in self.broken, False],
         }
 
     def train(self, job: Json) -> Json:
@@ -110,7 +116,12 @@ class Checkout:
         folder = Path(job["export_dir"]) / "checkpoints"
         folder.mkdir(parents=True, exist_ok=True)
         (folder / f"{name}.safetensors").write_text("weights")
-        losses = {"training_loss": 0.6, "constant_training_loss": 0.69, "kept_back_loss": 0.65}
+        losses = {
+            "untrained_training_loss": 0.7,
+            "training_loss": 0.6,
+            "constant_training_loss": 0.69,
+            "kept_back_loss": 0.65,
+        }
         return {
             "matchups": job.get("matchups", 40),
             "passes": 2,
@@ -144,7 +155,11 @@ def _design() -> Json:
     design = pp.read_json(ROOT / pl.DESIGN)
     for name, spec in design["datasets"].items():
         spec |= {"teams": 90, "dataset_hash": f"hash-{name}"}
-    design["labels"] |= {"matchups_per_half": 20, "kept_back_every": 5}
+    design["labels"] |= {
+        "matchups_per_half": 20,
+        "kept_back_every": 5,
+        "failures_counted_after": [10, 20],
+    }
     design["matches"] = {"g3": 40, "blind": 40}
     return design
 
@@ -154,7 +169,7 @@ def _run(tmp_path: Path, checkout: Checkout, session: str = "one", device: str =
     return pl.Run(
         root=ROOT, code=tmp_path / "code", node_bin=tmp_path, design=_design(), work=work, results=pp.Results(tmp_path / "drive"),
         run_dir=tmp_path / "pair", test_datasets=tmp_path / "test", inputs=work / "inputs", trainer_python=tmp_path / "python", device=device,
-        processes=2, session=session, started=time.monotonic(), units_per_hour=5, max_hours=10, call=checkout.call, shell=checkout.shell,
+        most_processes=2, pause=0, session=session, started=time.monotonic(), units_per_hour=5, max_hours=10, call=checkout.call, shell=checkout.shell,
     )  # fmt: skip
 
 
@@ -189,6 +204,7 @@ def test_a_good_network_goes_through_every_gate_on_teams_that_meet_only_once(
     result = pl.Experiment(run).judge()
     assert result["verdict"] == "pass", result
     assert result["g1"]["full"]["lower_bound"] > 0.15 >= result["g1"]["shuffled"]["lower_bound"]
+    assert result["labels"] == {"label_games": 80, "failed_share": 0.0}
     assert result["g2"] == {"moved": 0.6, "original_moved": 0.0, "decisions": 8}
     assert set(result["training"]["kept_back_loss_by_matchups"]) == {"40", "1500", "3000"}
     # No team is in two parts, none was used before, none has Illusion; the driver is told of the parts before.
@@ -298,11 +314,11 @@ def test_the_time_and_the_units_of_all_sessions_are_held(
 ) -> None:
     run = _run(tmp_path, checkout)
     assert run.minutes() == pytest.approx(600, abs=1)
+    _finished_test(run)
     run.results.record_hours("before", 15, 5)
     run.results.record_hours("one", 0.5, 5)  # this session's own note is not counted twice
     assert run.minutes() == pytest.approx(60, abs=1)
     run.results.record_hours("before", 16, 5)
-    _finished_test(run)
     with pytest.raises(pl.NotFinished, match="no time is left"):
         pl.Experiment(run).labels()
 
@@ -322,7 +338,7 @@ def test_lines_that_cannot_be_kept_stop_the_step(
 ) -> None:
     run = _run(tmp_path, checkout)
     _finished_test(run)
-    monkeypatch.setattr(pp.Keeper, "finish", lambda _self: False)
+    monkeypatch.setattr(pp.Keeper, "finish", lambda _self, pause: False)
     with pytest.raises(pl.Refused, match="could not be copied"):
         pl.Experiment(run).labels()
     assert run.unsaved == run.path("labels.jsonl")
@@ -346,7 +362,7 @@ def test_the_smoke_runs_every_step_and_expects_a_random_network_to_fail(
     run.design = pl.smoke_design(run.design, pair)
     result = pl.smoke(run)
     assert (
-        result["steps"] == ["blind", "g1", "g2", "g3", "training"]
+        result["steps"] == ["blind", "g1", "g2", "g3", "labels", "training"]
         and result["verdict"] == "stop at G1"
     )
     assert checkout.designs["blind"]["opponent_pair"]["blind_to"]
@@ -478,6 +494,7 @@ def test_the_trainer_gets_the_drivers_cuda_or_stays_on_the_cpu(tmp_path: Path) -
 
 def test_the_committed_plan_is_the_accepted_one() -> None:
     design = pp.read_json(ROOT / pl.DESIGN)
+    assert design["labels"].pop("failures_counted_after") == [1500, 3000]
     assert design["labels"] == {
         "matchups_per_half": 3000,
         "kept_back_every": 10,
@@ -502,3 +519,124 @@ def test_the_committed_plan_is_the_accepted_one() -> None:
         spec["teams"] >= 1.05 * (6000 if name.startswith("label") else 5000)
         for name, spec in design["datasets"].items()
     )
+
+
+def test_too_many_failed_label_games_stop_the_games_there(
+    tmp_path: Path, checkout: Checkout
+) -> None:
+    checkout.broken = {3}  # 1 of the first 20 games
+    run = _run(tmp_path, checkout)
+    _finished_test(run)
+    result = pl.Experiment(run).judge()
+    assert result["verdict"] == "invalid" and result["labels"] == {
+        "label_games": 20,
+        "failed_share": 0.05,
+    }
+    assert checkout.played == [f"label-{m}" for m in range(10)]
+    assert not [name for name in checkout.calls if name.startswith("train")]
+
+
+def test_no_step_that_costs_time_starts_when_the_time_or_the_units_are_used_up(
+    tmp_path: Path, checkout: Checkout
+) -> None:
+    run = _run(tmp_path, checkout)
+    _finished_test(run)
+    experiment = pl.Experiment(run)
+    experiment.label_games()
+    run.results.record_hours("before", 16, 5)  # 80 units
+    before = list(checkout.calls)
+    with pytest.raises(pl.NotFinished, match="no time is left for: queries"):
+        experiment.training()
+    with pytest.raises(pl.NotFinished, match="no time is left for: train: x"):
+        run.torch("train", "x", {})
+    shutil.rmtree(run.path("datasets"))
+    with pytest.raises(pl.NotFinished, match="no time is left for: teams"):
+        pl.make_teams(run)
+    assert checkout.calls == before
+
+
+def test_a_command_is_ended_when_the_time_is_up() -> None:
+    assert pl.timed_step(base.Step("quick", (sys.executable, "-c", "")), 1) == ""
+    start = time.monotonic()
+    with pytest.raises(pl.NotFinished, match="is up during: slow"):
+        pl.timed_step(
+            base.Step("slow", (sys.executable, "-c", "import time; time.sleep(60)")), 0.005
+        )
+    assert time.monotonic() - start < 30
+
+
+def test_a_step_that_drive_refuses_is_tried_again_and_kept_here_when_it_never_works(
+    tmp_path: Path,
+    checkout: Checkout,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    run = _run(tmp_path, checkout)
+    write = pp.write_whole
+    refusals = 2
+
+    def write_whole(path: Path, text: str) -> None:
+        nonlocal refusals
+        if path.is_relative_to(run.results.folder) and refusals > 0:
+            refusals -= 1
+            raise OSError("Drive is busy")
+        write(path, text)
+
+    monkeypatch.setattr(pp, "write_whole", write_whole)
+    assert (
+        run.kept("one", lambda: {"a": 1})
+        == {"a": 1}
+        == pp.read_json(run.results.folder / "one.json")
+    )
+    assert "attempt 2 of 10" in capsys.readouterr().out and run.unsaved is None
+    refusals = 1000
+    with pytest.raises(pl.Refused, match="the step two could not be saved"):
+        run.kept("two", lambda: {"b": 2})
+    assert run.unsaved == run.path("steps/two.json")
+    assert pp.read_json(run.path("steps/two.json")) == {"b": 2}
+
+
+def test_the_processes_follow_the_free_memory(
+    tmp_path: Path, checkout: Checkout, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = _run(tmp_path, checkout)
+    run.most_processes = 12
+    for free in (60.0, 20.0, 8.0, 3.0):
+        monkeypatch.setattr(pl, "available_gib", lambda _text, free=free: free)
+        for workers, gib in pl.GIB_PER_PROCESS.items():
+            assert run.process_count(workers) == max(1, min(12, int((free - pl.GIB_LEFT) / gib)))
+    assert run.process_count(1) == 1
+    monkeypatch.undo()
+    assert (
+        pl.available_gib("MemTotal: 9 kB\nMemAvailable:  2097152 kB\n") == 2.0
+        and pl.available_gib("") == 0
+    )
+
+
+def test_the_memory_of_all_children_is_counted(tmp_path: Path) -> None:
+    for pid, parent, kb in ((1, 0, 9), (10, 1, 1 << 20), (11, 10, 1 << 19), (12, 7, 5)):
+        (tmp_path / str(pid)).mkdir()
+        (tmp_path / str(pid) / "stat").write_text(f"{pid} (a (b) c) S {parent} 1 1")
+        (tmp_path / str(pid) / "smaps_rollup").write_text(
+            f"Rss: 1 kB\nPss:   {kb} kB\nPss_Dirty: 7 kB\n"
+        )
+    (tmp_path / "13").mkdir()
+    (tmp_path / "13/stat").write_text("cut")
+    (tmp_path / "14").mkdir()
+    (tmp_path / "14/stat").write_text("14 (gone) S 1 1 1")
+    assert pl.tree_gib(1, tmp_path) == 1.5
+    program = "import time; b = bytearray(60_000_000); print(1, flush=True); time.sleep(60)"
+    with subprocess.Popen([sys.executable, "-c", program], stdout=subprocess.PIPE) as child:
+        assert child.stdout is not None
+        child.stdout.readline()
+        with pl.MemoryWatch(every=0.05) as watch:
+            time.sleep(0.2)
+        child.kill()
+    assert watch.most > 0.05
+
+
+def test_every_committed_hash_is_a_whole_hash() -> None:
+    design = pp.read_json(ROOT / pl.DESIGN)
+    hashes = [spec["dataset_hash"] for spec in design["datasets"].values()]
+    hashes += design["inputs"].values()
+    assert len(hashes) == 7 and all(re.fullmatch(r"[0-9a-f]{64}", value) for value in hashes)

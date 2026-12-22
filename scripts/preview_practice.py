@@ -373,6 +373,8 @@ class Stage:
     #: What the driver plays, and where the other pair of a match lies.
     kind: str = "practice"
     opponent_run_dir: Path | None = None
+    #: Only the first so many units of the design.
+    units: int | None = None
 
 
 def command(stage: Stage, minutes: float) -> list[str]:
@@ -389,6 +391,8 @@ def command(stage: Stage, minutes: float) -> list[str]:
     }
     if stage.opponent_run_dir is not None:
         options["opponent-run-dir"] = stage.opponent_run_dir
+    if stage.units is not None:
+        options["units"] = stage.units
     argv = [str(stage.node_bin / "node"), str(stage.code / SCRIPT)]
     return argv + [text for name, value in options.items() for text in (f"--{name}", str(value))]
 

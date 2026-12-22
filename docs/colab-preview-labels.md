@@ -62,7 +62,8 @@ These are estimates; the notebook prints a real one after the first minutes of e
 | two matches, 10,000 games | 1 hour |
 
 That is 5 to 8 hours and 10 to 15 units at the 1.7 to 1.9 units an hour that users report for an L4, or about 40 at 5 an hour. A
-failed gate ends it earlier. The notebook counts hours times `UNITS_PER_HOUR` over all sessions and stops at 80 units.
+failed gate ends it earlier. The notebook counts hours times `UNITS_PER_HOUR` over all sessions. It checks the count, and
+`MAX_HOURS`, before every step, ends a game or training step that runs into the limit, and stops at 80 units.
 
 ## If the session ends, or something fails
 
@@ -73,6 +74,7 @@ Finished games and steps are in the Drive folder. Open the notebook again and ch
 | a check in the first two cells | stops there with the reason | **keeps costing units until you end it** (Runtime > Disconnect and delete runtime) |
 | the install or any later step | prints the reason, keeps what is finished | ends by itself |
 | one copy to Drive | says so, plays on and tries again two minutes later | goes on |
+| saving a finished step or a trained network | tries again for 5 minutes, then stops with the reason | ends by itself |
 | 15 copies in a row (half an hour), or the last copy | stops, tries the last copy for 5 more minutes, then offers the complete file as a download | waits 20 minutes for the download, then ends by itself. **Check that it did,** or end it by hand |
 | you stop a cell yourself | keeps what is finished; later cells do not run | **keeps costing units until you end it** |
 
@@ -83,6 +85,8 @@ itself" needs `DISCONNECT_AT_END = True`, the default.
 
 It refuses to start, before installing anything, on fewer than 8 vCPUs, less than 20 GiB of memory or 25 GiB of free disk, or on a
 missing, damaged or wrong upload.
+
+It starts one game process for each processor, or fewer when the free memory is short, and prints how much each one needed.
 
 ## Games on a rented machine, training on Colab
 
@@ -108,6 +112,7 @@ same.
 
 ## Deleting the weights
 
-The networks this notebook trained are deleted from Drive and from the runtime when the experiment is finished. The last cell then asks
-about the two uploaded files. "Delete" removes them; Google keeps them in the bin for 30 days unless you empty it. Without an answer
-within 10 minutes they stay.
+The networks this notebook trained are deleted from your Drive folder and from the runtime when the experiment is finished. The last
+cell then asks about the two uploaded files. Without an answer within 10 minutes they stay.
+
+**Everything deleted from Drive, the trained networks too, stays in the Drive bin for 30 days** unless you empty it.

@@ -258,6 +258,7 @@ def fit(
         "history": history,
         "kept_back_loss": best,
         "training_loss": history[best_pass]["training"],
+        "untrained_training_loss": history[0]["training"],
         "constant_training_loss": constant_loss(train),
         "constant_kept_back_loss": constant_loss(kept),
     }

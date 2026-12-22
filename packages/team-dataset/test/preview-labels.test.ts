@@ -20,7 +20,7 @@ const queries: QueryDesign = { ...base, queries: [{ id: "full-0", matchup: 0 }, 
 const matches: MatchDesign = { ...base, opponent_pair: { ...pair, sample_policy_id: "policy:other" } };
 
 /** Answers from nothing; a score may be changed per game. */
-async function run<D extends BaseDesign>(play: (o: LaneOptions<D>) => Promise<void>, design: D, finished: string[] = [], change: (job: Job) => Partial<GameScore> = () => ({})) {
+async function run<D extends BaseDesign>(play: (o: LaneOptions<D>) => Promise<void>, design: D, finished: string[] = [], change: (job: Job) => Partial<GameScore> = () => ({}), units?: number) {
   const asked: Job[] = [];
   const lines: string[] = [];
   const progress: [number, number][] = [];
@@ -34,7 +34,7 @@ async function run<D extends BaseDesign>(play: (o: LaneOptions<D>) => Promise<vo
     if (job.kind === "query") return Promise.resolve({ asked: job.six ?? "the real six" });
     return Promise.resolve({ score2: 2, own_order: job.kind === "game" ? job.game.order : "1234", foe_order: "4321", turns: 3, ...change(job) });
   };
-  await play({ design, ask: ask as Ask, processes: 3, finished, line: (text) => lines.push(text), progress: (...at) => progress.push(at) });
+  await play({ design, ask: ask as Ask, processes: 3, ...(units === undefined ? {} : { units }), finished, line: (text) => lines.push(text), progress: (...at) => progress.push(at) });
   return { asked, lines, rows: lines.map((text) => JSON.parse(text) as Record<string, unknown> & { id: string }), progress };
 }
 
@@ -62,6 +62,14 @@ describe("label games", () => {
     expect(rows).toHaveLength(3);
     expect(asked.filter((job) => job.kind === "game")).toHaveLength(6);
     expect(progress[0]).toEqual([12, 16]);
+  });
+
+  it("stop after the first so many matchups when asked to, and go on later", async () => {
+    const first = await run(runLabels, labels, [], undefined, 3);
+    expect(first.rows.map((r) => r.id).sort()).toEqual(["label-0", "label-1", "label-2"]);
+    expect(first.progress.at(-1)).toEqual([6, 6]);
+    const { rows } = await run(runLabels, labels, first.lines);
+    expect(rows).toHaveLength(5);
   });
 
   it("mark a game lost to a failure of the policy, and refuse an order not played or an opponent that reacts", async () => {
@@ -119,6 +127,8 @@ describe("the designs", () => {
     writeFileSync(file, JSON.stringify(labels));
     const argv = ["--design", file, "--run-dir", "r", "--datasets", "d", "--python", "p", "--out", "o"];
     expect(readArguments([...argv, "--kind", "labels"]).design).toEqual(labels);
+    expect(readArguments([...argv, "--kind", "labels", "--units", "4"]).units).toBe(4);
+    expect(() => readArguments([...argv, "--kind", "labels", "--units", "0"])).toThrow(/--units/);
     expect(() => readArguments([...argv, "--kind", "matches"])).toThrow(/opponent pair/);
     expect(() => readArguments([...argv, "--kind", "other"])).toThrow(/one of practice, labels/);
     rmSync(dir, { recursive: true });
