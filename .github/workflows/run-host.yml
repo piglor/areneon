@@ -10,6 +10,7 @@ on:
       - config/run-host/**
       - ml/areneon_ml/loop/left_behind.py
       - ml/areneon_ml/loop/plateau.py
+      - ml/areneon_ml/loop/prune.py
       - ml/areneon_ml/loop/run_limits.py
       - ml/areneon_ml/loop/tether.py
       - ml/areneon_ml/loop/watchdog.py
