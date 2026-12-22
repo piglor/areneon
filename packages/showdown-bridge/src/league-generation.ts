@@ -955,7 +955,8 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   const activity = options.activity ?? { busy: 0 };
   // One failure ends the rest at once: the routed games stop taking games and the native backend stops yielding.
   const abort = new AbortController();
-  options.signal?.addEventListener("abort", () => abort.abort(), { once: true });
+  const onStop = (): void => abort.abort();
+  options.signal?.addEventListener("abort", onStop, { once: true });
   if (options.signal?.aborted === true) abort.abort();
   let failure: { error: unknown } | undefined;
   const fail = (error: unknown): never => {
@@ -968,6 +969,8 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   const nativeRun: Promise<PlayedEntry[]> = natives.length === 0 || options.native === undefined ? Promise.resolve([]) : playNative(options, options.native, natives, abort.signal).catch(fail);
   const routedRun = playRouted({ options: withRecords, original: options, mine, workers, showdownId, activity, abort: abort.signal, stopped: () => options.signal?.aborted === true }).catch(fail);
   const settled = await Promise.allSettled([nativeRun, routedRun]);
+  // The caller's signal outlives this generation (a run reuses one for every generation): nothing of this one stays attached to it.
+  options.signal?.removeEventListener("abort", onStop);
   if (failure !== undefined) {
     // The writer discards its own attempt; a failed routed game leaves the native Episodes it was written beside, discarded here too.
     if (options.native !== undefined && options.episodes_dir !== undefined) rmSync(options.episodes_dir, { recursive: true, force: true });
@@ -1123,8 +1126,9 @@ async function playRouted(run: RoutedRun & { original: GenerationOptions }): Pro
           await mark.beginning;
           check();
           const game = await playOne(options, entry, worker);
-          entries.push(await settleGame(original, showdownId, entry, game));
+          // Marked before the game settles: a sibling lane that ends its game meanwhile must not start one on a worker with an abandoned query.
           if (game.outcome.kind === "forfeit") mark.dirty = true;
+          entries.push(await settleGame(original, showdownId, entry, game));
         } catch (error) {
           broken ??= { error };
           throw error;

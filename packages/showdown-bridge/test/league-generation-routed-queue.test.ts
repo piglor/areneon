@@ -5,6 +5,7 @@ import { activeFormatSample } from "../src/active-sample.ts";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { getEventListeners } from "node:events";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { actorRule } from "../src/actor-rule.ts";
 import { GOLDEN_FORMAT, firstLegal } from "../src/golden.ts";
@@ -209,6 +210,17 @@ describe("the routed games of a generation", () => {
     expect(played.filter((e) => e.row.outcome === "forfeit").length).toBeGreaterThan(0);
     expect(client.begins).toBeGreaterThan(1);
     expect(restartedWhileRunning).toBe(false);
+  }, 300_000);
+
+  it("remove its abort listener from the caller's signal when the generation ends", async () => {
+    const stop = new AbortController();
+    expect(getEventListeners(stop.signal, "abort").length).toBe(0);
+    await playEntries(opts("listener", { signal: stop.signal }));
+    expect(getEventListeners(stop.signal, "abort").length).toBe(0);
+    const failing = worker({ started: [], last: new Map(), on: new Map() }, 0);
+    failing.beginGame = () => Promise.reject(new Error("worker lost"));
+    await expect(playEntries(opts("listener-failed", { client: failing, signal: stop.signal }))).rejects.toThrow();
+    expect(getEventListeners(stop.signal, "abort").length).toBe(0);
   }, 300_000);
 
   it("start no game once the generation is stopped", async () => {
