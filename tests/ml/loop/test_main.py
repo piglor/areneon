@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import signal
@@ -551,7 +552,7 @@ def test_a_native_wave_run_starts_with_its_choice_of_routed_processes(
     assert made[-1][5] is True
 
 
-SERVICE = json.dumps(["python", "-m", "areneon_ml.native_play.service"])
+SERVICE = json.dumps(["p", "-m", "areneon_ml.native_play.service", "--worker-bin", str(DATA)])
 
 
 def test_the_service_flags_reach_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -568,7 +569,8 @@ def test_the_service_flags_reach_the_run(tmp_path: Path, monkeypatch: pytest.Mon
     flags = ("--backend-ledger", str(ledger), "--native-wave", "--native-workers", "3")
     main(run(config, tmp_path / "r", 1, *flags, "--native-threads", "2"))
     main(run(config, tmp_path / "s", 1, *flags, "--per-generation-process"))
-    assert [args[6:] for args in made] == [(3, 2, False), (3, None, True)]
+    assert [args[6:9] for args in made] == [(3, 2, False), (3, None, True)]
+    assert {args[9] for args in made} == {hashlib.sha256(DATA.read_bytes()).hexdigest()}
     assert len(built) == 2
 
 

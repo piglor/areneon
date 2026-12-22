@@ -63,6 +63,9 @@ class NativeRun:
     #: A play process, and so a service, is started for each generation
     #: (``--per-generation-process``) and not once for the run.
     per_generation: bool = False
+    #: The SHA-256 of the service's worker program. Given, the driver schedules each generation's
+    #: tensor audit (``loop.audit_schedule``); None leaves it to ``ARENEON_NATIVE_AUDIT``.
+    worker_sha256: str | None = None
 
 
 @dataclass(frozen=True)

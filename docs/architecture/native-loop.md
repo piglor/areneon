@@ -452,6 +452,10 @@ On the wave path it is always on; the other native paths record no digest (`tens
   plan index is a multiple of the stride; the plan, and so the sample, is a function of the run's seed, so the same decisions are audited on every run of the plan). `off` is refused.
   **Owner decision for the M-C window:** ADR-032 says full in the first clean generations and sampled after (the run-metrics contract says the same), but no config field or
   ADR rule names the stride or the generation at which to switch. The default is full; a sampled steady state needs the owner to choose the stride.
+- **Schedule of a training run.** `loop run --native-workers` sets the mode of each generation itself (`audit` in the standing file, which wins over
+  `ARENEON_NATIVE_AUDIT`): full until five clean generations have been audited in full, then every 13th game, or more often in a small generation so
+  that the sample keeps at least 1,024 decisions. The count starts again when the inference environment or the worker program changes, and the first
+  generation of every process is audited in full. It is read from the committed generations, so a resume goes on with it (`ml/areneon_ml/loop/audit_schedule.py`).
 - **Limits.** The audit query carries no candidate feature rows, so an encoder config with `candidate_features` makes the service refuse (the audit fails closed): the wave path does not
   record rows yet (L3c, probe service). The candidates the service encodes are the TypeScript enumeration's; a difference from the Rust enumeration is a mismatch, found
   by this audit (and held by `tests/rows_gate.rs` on the Rust side).

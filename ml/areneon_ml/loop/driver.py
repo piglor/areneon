@@ -44,6 +44,7 @@ from areneon_ml.learner.parallel import load_workers
 from areneon_ml.learner.state import pack_state, restore_state
 from areneon_ml.learner.trainer import Learner, configure_learner
 from areneon_ml.loop import layout, teacher_prefetch
+from areneon_ml.loop.audit_schedule import audit_setting
 from areneon_ml.loop.backend_events import (
     append_committed,
     assert_run_lock_held,
@@ -208,6 +209,8 @@ class Timing:
         #: Where a GPU-inference run's workers answered (ADR-030 step 4) when the player read their
         #: counts.
         self.inference_device: dict[str, Any] | None = None
+        #: What the tensor audit of a native generation compared, and what it cost.
+        self.tensor_audit: dict[str, Any] | None = None
 
     @contextmanager
     def phase(self, name: str) -> Iterator[None]:
@@ -281,6 +284,10 @@ class Loop:
         #: The run's native battle backend (ADR-032, N7 S7f): its generations are played by the
         #: attempt machine and its events staged, committed and appended by this driver.
         self.native: NativeRun | None = None
+        #: The audit setting of the generation in play (``loop.audit_schedule``), and whether this
+        #: process has played a native generation yet.
+        self._audit: str | None = None
+        self._played_native = False
 
     # -- the run directory ---------------------------------------------------
 
@@ -551,6 +558,9 @@ class Loop:
         timing.inference_device = (
             dict(getattr(self.player, "last_inference_device", None) or {}) or None
         )
+        audited = (native_summary or {}).get("tensor_audit")
+        if audited is not None and audited["mode"] != "off":
+            timing.tensor_audit = audited
         self._on_stage(generation, "played")
         if self.profile:
             stopwatch.enable()
@@ -669,6 +679,13 @@ class Loop:
             raise LoopError(str(error)) from error
         if self.native.threads is not None:
             standing["threads"] = self.native.threads
+        if self.native.worker_sha256 is not None:
+            self._audit = standing["audit"] = audit_setting(
+                self.run_dir,
+                last_committed,
+                self.native.worker_sha256,
+                first=not self._played_native,
+            )
         layout.write_atomic(state_path, jcs(standing) + b"\n")
         return NativeRequest(
             state_path,
@@ -686,6 +703,7 @@ class Loop:
         entities a later revocation taints. Both are part of the generation, so hashed with it."""
         if request is None:
             return None
+        self._played_native = True
         summary = layout.read_json(request.summary_path)
         assert_run_lock_held(self.run_dir)
         chain = [*read_run_log(self.run_dir), *summary["events"]]
@@ -707,6 +725,9 @@ class Loop:
             return frozen
         append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
         directory = summary_dir(self.run_dir)
+        if self.native is not None and self.native.worker_sha256 is not None:
+            audit = {"setting": self._audit, "worker_sha256": self.native.worker_sha256}
+            summary = {**summary, "audit": audit}
         layout.write_atomic(directory / f"g{generation:06d}.json", jcs(summary) + b"\n")
         for scratch in directory.glob(f".*-g{generation:06d}.json"):
             scratch.unlink()
@@ -942,6 +963,7 @@ class Loop:
                     timing.divergence,
                     self.learner_micro_batch,
                     timing.inference_device,
+                    timing.tensor_audit,
                 ),
             ),
         )

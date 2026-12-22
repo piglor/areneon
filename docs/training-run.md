@@ -1414,6 +1414,11 @@ Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run 
 command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's
 command (`ARENEON_AUDIT_COMMAND`) is made from the run's own files unless you export one.
 
+The run schedules its tensor audit: every decision until five clean generations have been audited in full, then a sample, and
+in full again after a change of the inference environment or the worker program, and in the first generation after a
+start. `native/g<N>.json` says what each generation was asked for (`audit`), and `metrics/g<N>.json` what was compared
+and what it cost (`tensor_audit`). `ARENEON_NATIVE_AUDIT` has no effect on such a run.
+
 If the service or a worker dies, the generation fails with a `PlayError` that carries the end of their error output,
 every process of the session is ended and the run stops. Start the same command again: it plays that generation again
 with a new service.

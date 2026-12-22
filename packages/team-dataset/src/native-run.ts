@@ -272,7 +272,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const { engine, config, generation, out } = context;
   const backend = (config.generation.backends ?? [])[0];
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
-  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number };
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string };
   const root = readRootOnce(state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
   const ledger = state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
@@ -288,7 +288,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const budget = computed === undefined || wave?.threads === undefined ? computed : { ...computed, rust: wave.threads };
   const counters = new WaveCounters();
   // The wave path is always audited (ADR-032 section 5.4): the setting and the digest port are settled before any host starts, so a run with no audit plays nothing.
-  const setting = budget === undefined ? undefined : auditModeOf();
+  // The driver's schedule (`audit` of the standing) names this generation's setting; without one it is the environment's.
+  const setting = budget === undefined ? undefined : auditModeOf(state.audit === undefined ? process.env : { ARENEON_NATIVE_AUDIT: state.audit });
   const auditPort = budget === undefined ? undefined : (audit_port ?? defaultAuditPort)();
   let waveHost: WaveHost | undefined;
   let host: NativeBackend | undefined;

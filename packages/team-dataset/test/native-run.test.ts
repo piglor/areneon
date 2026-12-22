@@ -614,13 +614,14 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   });
 
   describe("the tensor audit of the wave path (ADR-032 section 5.4)", () => {
-    const play = async (env: Record<string, string>, ports: Parameters<typeof nativeRunnerWith>[0] = {}) => {
+    const play = async (env: Record<string, string>, ports: Parameters<typeof nativeRunnerWith>[0] = {}, standing: { audit?: string } = {}) => {
       stub();
       Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
       const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
       dirs.push(out);
       closes.length = 0;
-      return nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost(), ...ports })(wave(withBackend, out, { routed: 2 }));
+      const base = wave(withBackend, out, { routed: 2 });
+      return nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost(), ...ports })({ ...base, state: { ...(base.state as object), ...standing } });
     };
 
     it("audits the run's own policy seats and no other", () => {
@@ -638,6 +639,13 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     it("audits a sample when the setting names a stride", async () => {
       const ran = await play({ ARENEON_NATIVE_AUDIT: "sampled:3" });
       expect((ran.summary as { tensor_audit: { mode: string } }).tensor_audit.mode).toBe("sampled");
+    });
+
+    it("takes the setting of the generation's standing over the environment's", async () => {
+      const mode = async (env: Record<string, string>, audit: string): Promise<string> => ((await play(env, {}, { audit })).summary as { tensor_audit: { mode: string } }).tensor_audit.mode;
+      expect(await mode({ ARENEON_NATIVE_AUDIT: "full" }, "sampled:13")).toBe("sampled");
+      expect(await mode({ ARENEON_NATIVE_AUDIT: "sampled:13" }, "full")).toBe("full");
+      await expect(play({}, {}, { audit: "off" })).rejects.toThrow(/audited, full or sampled/);
     });
 
     it("refuses a run with no audit, before any host is started", async () => {
