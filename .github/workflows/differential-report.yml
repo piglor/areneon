@@ -5,7 +5,7 @@ name: differential-report
 # dispatched on (`gh workflow run differential-report.yml --ref <branch>`; it can be dispatched only once it is on the default
 # branch). One job per corpus in parallel, then one job merges the parts. Nothing is committed, pushed or published: the
 # artifact `differential-report` holds `self-report.json` and `self-report.md` for a person to review and commit unedited,
-# and the run summary states the number of differences (0 is the expected result).
+# and the run fails, after the upload, unless the report lists no difference.
 run-name: differential-report @ ${{ github.ref_name }}
 
 on:
@@ -29,7 +29,7 @@ jobs:
           # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
           fetch-depth: 0
           persist-credentials: false
-      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here.
       - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
       # pnpm comes only from corepack, which checks the packageManager hash.
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
@@ -88,7 +88,7 @@ jobs:
           # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
           fetch-depth: 0
           persist-credentials: false
-      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here (#1531).
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here.
       - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
       # pnpm comes only from corepack, which checks the packageManager hash.
       - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
@@ -132,12 +132,6 @@ jobs:
           merge-multiple: true
       - name: the report from the parts
         run: node packages/team-dataset/scripts/differential-report.ts --merge "$RUNNER_TEMP/parts"
-      - name: the differences, in the run summary
-        shell: bash
-        run: |
-          set -euo pipefail
-          report=fixtures/showdown/$(jq -r '.format_id // empty' config/regulation/active.json)/differential/self-report.json
-          echo "commit $GITHUB_SHA: $(jq -r '.differences | length' "$report") differences" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: the two files
         shell: bash
         run: |
@@ -151,3 +145,10 @@ jobs:
           path: out
           retention-days: 30
           if-no-files-found: error
+      # After the upload, so the report stays as evidence; a report with any difference (or one that cannot be read) fails the run.
+      - name: the report lists no difference
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=fixtures/showdown/$(jq -r '.format_id' config/regulation/active.json)/differential
+          bash scripts/check-differential-report.sh "$dir/self-report.json"
