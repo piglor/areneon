@@ -9,6 +9,7 @@ import io
 import json
 import math
 import os
+import re
 import signal
 import sys
 from collections.abc import Callable
@@ -18,11 +19,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml.loop.native_profile import check_seat_shadow, parse_profile
+from areneon_ml.loop.native_service import ServiceCommandError, profiled_flags, service_command
 
 from scripts import native_profile as base
 from scripts import speed_test as st
 
 ROOT = Path(__file__).resolve().parents[2]
+PROFILES = (st.NATIVE_PROFILE, st.MORE_THREADS_PROFILE)
 FIELDS = (
     "games",
     "native_games",
@@ -45,6 +49,7 @@ def committed(path: str) -> dict[str, Any]:
 def record(arm: str, rows: list[tuple[int, ...]]) -> dict[str, Any]:
     return {
         "arm": arm,
+        "setting": 2 if arm == st.NATIVE else 4,
         "generations": [dict(zip(FIELDS, row, strict=True)) for row in rows],
         "startup": {"roles": [{"role": "play", "cold_cpu_ms": 9, "warm_cpu_ms": 7}]},
     }
@@ -84,14 +89,58 @@ def test_the_plan_is_the_windows_with_fewer_warm_generations() -> None:
     assert plan["generations"] == {"cold": 1, "warm": 1}
     changed = {k for k in window if plan[k] != window[k]}
     assert changed == {"generations", "generation_timeout_minutes"} and plan.keys() == window.keys()
-    assert st.SETTINGS[st.NATIVE] in plan["native_threads"]
-    assert st.SETTINGS[st.SHOWDOWN] in plan["game_processes"]
+    assert st.SHOWDOWN_PROCESSES in plan["game_processes"]
+
+
+@pytest.mark.parametrize("path", PROFILES)
+def test_the_plan_plays_what_each_settings_file_says(path: str) -> None:
+    plan, profile = committed(st.PLAN), committed(path)
+    assert profile["native_threads"] in plan["native_threads"]
+    for key in ("native_workers", "service_slots", "seat_shadow"):
+        assert plan[key] == profile[key], key
+    assert profile["audit"].endswith(f",{plan['audit_mode']}")
+
+
+@pytest.mark.parametrize("path", PROFILES)
+def test_the_service_command_is_one_the_training_loop_accepts_with_a_settings_file(
+    path: str, tmp_path: Path
+) -> None:
+    profile = parse_profile(committed(path))
+    env = stage(tmp_path).ctx.env
+    command = service_command(env, profile.service_slots)
+    flags = profiled_flags(command)
+    assert {"--worker-bin", "--dex", "--open-dex", "--sheet-config", "--slots"} <= flags.keys()
+    at = command.index("--slots")
+    with pytest.raises(ServiceCommandError, match="--run-dir"):
+        profiled_flags([*command[:at], "--run-dir", "/r", *command[at:]])
+    cpu = json.loads(stage(tmp_path, cpu=True).ctx.env["ARENEON_WAVE_SERVICE_COMMAND"])
+    with pytest.raises(ServiceCommandError, match="--device"):
+        profiled_flags(cpu)
+
+
+def test_a_seat_configuration_shadows_as_the_settings_file_says(tmp_path: Path) -> None:
+    path = tmp_path / "seat.json"
+    path.write_text(json.dumps(base.damage_aware_stub(committed(st.PLAN))))
+    check_seat_shadow(parse_profile(committed(st.NATIVE_PROFILE)), path)
 
 
 def test_the_config_is_the_public_one_for_the_live_ledger_with_the_low_learning_rate() -> None:
     config, public = committed(st.CONFIG), committed(base.BASE_CONFIG)
     assert config["ppo"] == {**public["ppo"], "learning_rate_micro": 30}
+    assert config["model"]["encoder"].pop("options") == {
+        "candidate_matchup": True,
+        "recent_history": True,
+        "history_facts": True,
+        "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": "0" * 64},
+    }
     assert config["model"] == public["model"] and config["learner"] == public["learner"]
+    active = json.loads((ROOT / base.ACTIVE_REGULATION).read_text())
+    assert config["sheet_regimes"] == {
+        "open_format": active["open_format_id"],
+        "closed_share_ppm": 500_000,
+        "open_only_generations": 0,
+        "closed_sheet_source": "belief",
+    }
     backends = config["generation"].pop("backends")
     assert config["generation"] == public["generation"]
     assert config["experiment_arm"] is True
@@ -135,6 +184,14 @@ def test_a_machine_with_no_gpu_can_only_run_the_smoke() -> None:
     assert st.gpu_index(none, smoke_only=True) == "cpu"
     with pytest.raises(st.Refused, match="no usable GPU"):
         st.gpu_index(none, smoke_only=False)
+
+
+def test_a_machine_other_than_the_settings_files_is_named_and_not_refused() -> None:
+    profile = committed(st.NATIVE_PROFILE)
+    assert st.machine_notes(profile, 12, "NVIDIA L4, 23034\n") == []
+    notes = st.machine_notes(profile, 8, "NVIDIA A100-SXM4-40GB, 40960")
+    assert len(notes) == 3 and all(profile["name"] in note for note in notes)
+    assert "8 vCPUs, not 12" in notes[0] and "A100" in notes[1] and "40960 MiB" in notes[2]
 
 
 def test_a_machine_keeps_its_name(tmp_path: Path) -> None:
@@ -187,11 +244,16 @@ def test_the_results_directory_names_the_commit_the_config_and_the_plan(tmp_path
 # ---- the pins and the installation ----
 
 
+MODULE = "a" * 40
+
+
 def pinned_ids(**changed: str) -> Callable[[Path, str], str]:
     config = committed(st.CONFIG)
     ids = {
         "HEAD": "c" * 40,
-        "HEAD:crates": st.MODULE_CRATES_TREE,
+        "HEAD:crates": "7" * 40,
+        f"{MODULE}:crates": "7" * 40,
+        f"{MODULE}:vendor/ninjask": config["generation"]["backends"][0]["backend_commit"],
         "HEAD:vendor/ninjask": config["generation"]["backends"][0]["backend_commit"],
         "HEAD:vendor/pokemon-showdown": committed(
             f"fixtures/showdown/{config['format_id']}/engine-data.json"
@@ -202,8 +264,9 @@ def pinned_ids(**changed: str) -> Callable[[Path, str], str]:
 
 
 def test_the_committed_files_agree_with_the_pins() -> None:
-    pins = st.check_pins(ROOT, "c" * 40, pinned_ids())
+    pins = st.check_pins(ROOT, "c" * 40, MODULE, pinned_ids())
     backend = committed(st.CONFIG)["generation"]["backends"][0]
+    assert re.fullmatch(r"engine-data\S*\.json, schema version \d+", pins["engine_data"])
     assert (pins["ledger"], pins["ninjask"]) == (
         backend["admission_hash"],
         backend["backend_commit"],
@@ -214,18 +277,38 @@ def test_the_committed_files_agree_with_the_pins() -> None:
     ("spec", "message"),
     [
         ("HEAD", "not the pinned commit"),
-        ("HEAD:crates", "built from other crates"),
+        ("HEAD:crates", "built from other sources"),
+        (f"{MODULE}:vendor/ninjask", "built from other sources"),
         ("HEAD:vendor/ninjask", "another native engine commit"),
         ("HEAD:vendor/pokemon-showdown", "another Showdown commit"),
     ],
 )
 def test_a_wrong_pin_is_refused(spec: str, message: str) -> None:
     with pytest.raises(st.Refused, match=message):
-        st.check_pins(ROOT, "c" * 40, pinned_ids(**{spec: "d" * 40}))
+        st.check_pins(ROOT, "c" * 40, MODULE, pinned_ids(**{spec: "d" * 40}))
 
 
-def test_a_git_id_is_read_from_the_checkout() -> None:
+def test_a_git_id_is_read_from_the_checkout_and_another_commits_trees_are_fetched(
+    tmp_path: Path,
+) -> None:
     assert base.HEX40.fullmatch(st.git_id(ROOT, "HEAD:config"))
+    origin, clone = tmp_path / "origin", tmp_path / "clone"
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-C", str(origin)]
+    base.shell(["git", "init", "-q", str(origin)])
+    base.shell([*git, "config", "uploadpack.allowFilter", "true"])
+    base.shell([*git, "config", "uploadpack.allowAnySHA1InWant", "true"])
+    for text in ("one", "two"):
+        (origin / "crates").mkdir(exist_ok=True)
+        (origin / "crates/a").write_text(text)
+        base.shell([*git, "add", "crates/a"])
+        base.shell([*git, "commit", "-q", "--no-verify", "-m", text])
+    first, last = (st.git_id(origin, spec) for spec in ("HEAD~1", "HEAD"))
+    base.shell(["git", "clone", "-q", "--depth=1", f"file://{origin}", str(clone)])
+    with pytest.raises(st.Refused):
+        st.git_id(clone, f"{first}:crates")
+    st.fetch_commit(clone, first)
+    assert st.git_id(clone, f"{first}:crates") == st.git_id(origin, f"{first}:crates")
+    assert st.git_id(clone, "HEAD") == last
 
 
 def seat_record(tmp: Path) -> Path:
@@ -254,7 +337,7 @@ def test_the_seat_record_is_held_to_its_hash(
 
 
 def test_the_seat_configuration_carries_the_pins_and_the_plans_shadow(tmp_path: Path) -> None:
-    pins = st.check_pins(ROOT, "c" * 40, pinned_ids())
+    pins = st.check_pins(ROOT, "c" * 40, MODULE, pinned_ids())
     seat = st.seat_config(ROOT, seat_record(tmp_path), committed(st.PLAN), pins)
     assert seat["backend_commit"] == "e" * 40
     assert (seat["probe_commit"], seat["showdown_commit"]) == (pins["ninjask"], pins["showdown"])
@@ -283,12 +366,12 @@ def test_the_installation_runs_once_and_its_second_call_reuses_it(
     monkeypatch.setattr(st, "fetch_seat_record", lambda _root, _repo: seat_record(tmp_path))
     monkeypatch.setattr(st, "read_json", lambda path: json.loads(_text(path)))
     monkeypatch.setattr(base, "format_id", lambda _root: "fmt")
-    pins = {"showdown": "a" * 40, "ninjask": "b" * 40, "ledger": "9" * 64}
+    pins = {"showdown": "a" * 40, "ninjask": "b" * 40, "ledger": "9" * 64, "module": MODULE}
 
     def run(step: base.Step) -> str:
         names.append(step.name)
         if step.name.startswith("the native module"):
-            assert st.MODULE_COMMIT in step.argv
+            assert MODULE in step.argv
         return ""
 
     def install() -> st.Installed:
@@ -300,6 +383,38 @@ def test_the_installation_runs_once_and_its_second_call_reuses_it(
     count = len(names)
     assert install() == first and len(names) == count
     assert "already installed" in capsys.readouterr().out
+
+    # stopped half way: what the first try left is taken away before the second one begins
+    (tmp_path / ".tmp/speed-test-installed.json").unlink()
+    (tmp_path / ".tmp/gpu-venv").mkdir()
+    (tmp_path / ".tmp/other").mkdir()
+    assert install() == first and len(names) == 2 * count
+    assert not (tmp_path / ".tmp/gpu-venv").exists() and (tmp_path / ".tmp/other").exists()
+    assert "stopped half way" in capsys.readouterr().out
+
+
+def test_a_checkout_with_its_own_installation_is_refused_and_left_alone(tmp_path: Path) -> None:
+    (tmp_path / ".tmp/datasets").mkdir(parents=True)
+    with pytest.raises(st.Refused, match=r"already holds \.tmp/datasets"):
+        st.install(tmp_path, repo="o/r", index="cpu", pins={})
+    assert (tmp_path / ".tmp/datasets").is_dir()
+
+
+def test_the_sheet_source_of_the_checkout_replaces_the_placeholder() -> None:
+    asked: list[Any] = []
+
+    def run(argv: list[str], **where: Any) -> str:
+        asked.append((argv, where))
+        return '{"feature_set":"opponent-sheet/1","feature_set_hash":"5"}'
+
+    config = committed(st.CONFIG)
+    found = st.with_sheet_source(ROOT, config, Path("/node/bin"), run)
+    option = found["model"]["encoder"]["options"]["opponent_sheet"]
+    assert option["feature_set_hash"] == "5" and config == committed(st.CONFIG)
+    others = {"candidate_matchup", "recent_history", "history_facts"}
+    assert found["model"]["encoder"]["options"].keys() == {"opponent_sheet", *others}
+    [(argv, where)] = asked
+    assert (ROOT / argv[1]).is_file() and where["env"]["PATH"].startswith("/node/bin:")
 
 
 def _text(path: Path) -> str:
@@ -318,44 +433,76 @@ def test_the_smoke_plays_a_handful_of_games_and_only_without_a_gpu_a_tiny_networ
     assert gpu["model"] == config["model"] and gpu["learner"]["device"] == "cuda"
     assert cpu["learner"]["device"] == "cpu" and cpu["model"]["d_model"] == 32
     assert gpu["seeds"]["run_key"] != config["seeds"]["run_key"]
+    assert cpu["model"]["encoder"] == config["model"]["encoder"], "the smoke reads the same inputs"
     assert config == committed(st.CONFIG), "the config given is not changed"
     plan = st.smoke_plan(committed(st.PLAN))
     assert plan.keys() == committed(st.PLAN).keys() and plan["repeats"] == 1
     assert plan["min_native_games_per_generation"] <= 64
 
 
+STAGE_CONFIG = {"sheet_regimes": {"open_format": "openfmt"}}
+
+
 def stage(tmp: Path, *, cpu: bool = False, plan: dict[str, Any] | None = None) -> st.Stage:
     installed = st.Installed(Path("/node/bin"), tmp / "ledger.jsonl", tmp / "seat.json")
     (tmp / "config/regulation").mkdir(parents=True, exist_ok=True)
-    (tmp / base.ACTIVE_REGULATION).write_text('{"format_id":"fmt"}')
-    return st.make_stage(tmp, "full", {"c": 1}, plan or committed(st.PLAN), installed, cpu=cpu)
+    for path in (base.ACTIVE_REGULATION, *PROFILES):
+        (tmp / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp / path).write_text((ROOT / path).read_text())
+    return st.make_stage(
+        tmp,
+        "full",
+        STAGE_CONFIG,
+        plan or committed(st.PLAN),
+        installed,
+        cpu=cpu,
+        run=lambda argv, **_where: " ".join(argv),
+    )
 
 
 def test_a_stage_has_its_own_files_and_the_plans_audit_and_slots(tmp_path: Path) -> None:
     made = stage(tmp_path)
-    assert json.loads(made.ctx.config.read_text()) == {"c": 1}
+    assert json.loads(made.ctx.config.read_text()) == STAGE_CONFIG
     assert json.loads(made.ctx.plan.read_text()) == made.plan
     assert made.ctx.env["ARENEON_NATIVE_AUDIT"] == "sampled:13"
     service = json.loads(made.ctx.env["ARENEON_WAVE_SERVICE_COMMAND"])
-    assert service[service.index("--run-dir") + 1] == str(made.ctx.run_dir)
+    assert "--run-dir" not in service, "the play adds the run directory"
     assert service[service.index("--slots") + 1] == str(made.plan["service_slots"])
     assert "--device" not in service
+    assert service[service.index("--open-dex") + 1].endswith("/data/format/openfmt.json")
+    assert service[service.index("--sheet-config") + 1].startswith(str(made.ctx.run_dir.parent))
     cpu = json.loads(stage(tmp_path, cpu=True).ctx.env["ARENEON_WAVE_SERVICE_COMMAND"])
     assert cpu[cpu.index("--device") + 1] == "cpu"
 
 
 def test_the_checkpoint_step_is_sized_to_the_machine(tmp_path: Path) -> None:
     def value(vcpus: int, flag: str, *, cpu: bool = False) -> str | None:
-        argv = st.checkpoint_step(stage(tmp_path), vcpus, cpu=cpu).argv
+        argv = st.checkpoint_step(stage(tmp_path, cpu=cpu), vcpus).argv
         return argv[argv.index(flag) + 1] if flag in argv else None
 
-    assert value(12, "--policy-workers") == "6" and value(4, "--policy-workers") == "2"
-    assert value(1, "--policy-workers") == "1" and value(12, "--load-processes") == "4"
+    assert value(12, "--load-processes") == "4" and value(1, "--load-processes") == "1"
+    # held to the settings file by the loop, except on a machine with no GPU
+    assert str(value(12, "--native-profile")).endswith(st.NATIVE_PROFILE)
+    assert value(12, "--native-workers") is None
+    assert value(4, "--native-profile", cpu=True) is None
+    assert value(4, "--native-workers", cpu=True) == "3"
+    assert value(4, "--native-threads", cpu=True) == "2"
     assert value(12, "--learner-resident-mb") == "4096"
     assert value(4, "--learner-resident-mb", cpu=True) is None
     step = st.checkpoint_step(stage(tmp_path), 12)
-    assert step.env["ARENEON_NATIVE_AUDIT"] == "sampled:13"
+    assert "--native-wave" in step.argv
+    assert "ARENEON_WAVE_SERVICE_COMMAND" in step.env, "the loop plays on the runs' own service"
     assert step.argv[step.argv.index("--generations") + 1] == "2"
+
+
+def test_the_training_loop_is_never_started_as_an_unaudited_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    unaudited = base.Step("loop", ("python", "--unaudited-experiment", "--node", "node"), "/r", {})
+    monkeypatch.setattr(base, "lineage_step", lambda *_a: unaudited)
+    argv = st.checkpoint_step(stage(tmp_path), 12).argv
+    assert argv[:4] == ("python", "--node", "node", "--native-wave")
+    assert "--unaudited-experiment" not in argv
 
 
 def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> None:
@@ -369,7 +516,20 @@ def test_the_learners_seconds_come_from_the_loops_metrics(tmp_path: Path) -> Non
     }
     (tmp_path / "metrics/g000000.json").write_text(json.dumps(zero))
     (tmp_path / "metrics/g000001.json").write_text(json.dumps(one))
-    [facts] = st.learner_facts(tmp_path)["generations"]
+    sheets = {"decisions": 50, "recomputed": 50, "ms": 900}
+    two = {
+        **one,
+        "generation": 2,
+        "sheet_blocks": sheets,
+        "tensor_audit": {"mode": "full", "checked": 50, "ms": 150},
+    }
+    (tmp_path / "metrics/g000002.json").write_text(json.dumps(two))
+    os.utime(tmp_path / "metrics/g000001.json", (1000, 1000))
+    os.utime(tmp_path / "metrics/g000002.json", (1100, 1100))
+    [facts, second] = st.learner_facts(tmp_path)["generations"]
+    assert facts["audit"] is None and second["audit"]["checked"] == 50
+    assert facts["sheet_blocks"] is None and second["sheet_blocks"] == sheets
+    assert (second["seconds"]["wall"], second["seconds"]["waiting"]) == (100.0, 12.9)
     assert facts["seconds"] == {"load": 2.0, "play": 9.0, "train": 76.1}
     assert facts["optimiser_steps"] == 4
 
@@ -383,13 +543,14 @@ def generation(**changed: int) -> dict[str, int]:
 
 
 def native(**changed: int) -> dict[str, Any]:
-    return {"arm": st.NATIVE, "generations": [generation(), generation(**changed)]}
+    rows = [generation(audit_ms=3000, audit_sheet_ms=8000), generation(**changed)]
+    return {"arm": st.NATIVE, "setting": 2, "generations": rows}
 
 
 def showdown(cpu_ms: int = 1000000) -> dict[str, Any]:
     counts = dict.fromkeys(FIELDS[5:], 0)
     row = generation(native_games=0, cpu_ms=cpu_ms, **counts)
-    return {"arm": st.SHOWDOWN, "generations": [row, row]}
+    return {"arm": st.SHOWDOWN, "setting": 4, "generations": [row, row]}
 
 
 def test_a_good_run_of_either_arm_has_no_problem() -> None:
@@ -452,8 +613,12 @@ import json, pathlib, sys
 args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 out = pathlib.Path(args["--out"]) / args["--run-id"]
 out.mkdir(parents=True, exist_ok=True)
-pathlib.Path(args["--work-dir"]).mkdir(parents=True)
-print("launched", args["--arm"], args["--setting"], *sys.argv[-2:])
+for name, opened in (("g5", 3), ("g6", 4)):
+    play = pathlib.Path(args["--work-dir"]) / "play" / name
+    play.mkdir(parents=True)
+    (play / "league-run.json").write_text(json.dumps({"regimes": {"open": opened, "closed": 9}}))
+print("launched", args["--arm"], args["--setting"], *sys.argv[-4:])
+(out / "native-profile.json").write_text('{"name": "p"}')
 mode = sys.argv[1]
 if mode == "void":
     (out / "generation-void.json").write_text(json.dumps({"reason": "a rule"}))
@@ -463,14 +628,14 @@ sys.exit(3 if mode in ("void", "silent") else 0)
 """
 
 
-def launch(tmp: Path, mode: str) -> dict[str, Any]:
+def launch(tmp: Path, mode: str, *, held: bool = True, **extra: Any) -> dict[str, Any]:
     tmp.mkdir(exist_ok=True)
     script = tmp / "launcher.py"
     script.write_text(LAUNCHER)
     made = stage(tmp)
     ctx = replace(made.ctx, launcher=(sys.executable, str(script), mode))
-    done = st.run_arm(st.Stage(ctx, made.plan), 1, st.NATIVE)
-    assert not (ctx.out / "work/pair1-native").exists(), "the run's games are deleted"
+    done = st.run_arm(st.Stage(ctx, made.plan, held), 1, st.NATIVE, **extra)
+    assert not list((ctx.out / "work").iterdir()), "the run's games are deleted"
     return done
 
 
@@ -478,13 +643,24 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
     done = launch(tmp_path, json.dumps(native()))
     assert done["record"] == native() and "void" not in done
     assert 0 <= done["steal_permille"] <= 1000
+    assert done["sheets"] == [{"open": 3, "closed": 9}, {"open": 4, "closed": 9}]
+
+
+def test_a_launcher_call_can_have_another_setting_and_name(tmp_path: Path) -> None:
+    done = launch(tmp_path, "silent", profile=st.MORE_THREADS_PROFILE, name="extra")
+    assert "launched native-wave 4 --native-profile" in done["tail"]
+    assert st.MORE_THREADS_PROFILE in done["tail"]
 
 
 def test_a_failed_launcher_call_or_a_broken_rule_is_void(tmp_path: Path) -> None:
     void = launch(tmp_path / "a", "void")
-    assert (
-        void["void"] == "a rule" and "launched native-wave 2 --skip-generations 2" in void["tail"]
+    assert void["void"] == "a rule" and void["profile"] == {"name": "p"}
+    assert re.search(
+        rf"launched native-wave 2 --native-profile \S+{st.NATIVE_PROFILE} --skip-generations 2",
+        void["tail"],
     )
+    free = launch(tmp_path / "d", "silent", held=False)
+    assert "--native-profile" not in free["tail"] and "launched native-wave 2" in free["tail"]
     assert launch(tmp_path / "b", "silent")["void"] == "the launcher left no record"
     broken = launch(tmp_path / "c", json.dumps(native(shadow_diffs=1)))
     assert "found a difference" in broken["void"] and "record" in broken
@@ -507,9 +683,9 @@ class Player:
         self.now += 100
         waiting = self.scripted.get(run_id)
         if waiting:
-            return {"arm": arm, "steal_permille": 0, **waiting.pop(0)}
+            return {"arm": arm, "steal_permille": 0, "sheets": [], **waiting.pop(0)}
         body = native() if arm == st.NATIVE else showdown()
-        return {"arm": arm, "steal_permille": 2, "record": body}
+        return {"arm": arm, "steal_permille": 2, "sheets": [], "record": body}
 
     def play(self, made: st.Stage, store: st.Store, host: str, deadline: float = math.inf) -> None:
         st.play_pairs(made, store, host, deadline=deadline, clock=lambda: self.now, run=self)
@@ -612,6 +788,59 @@ def test_more_than_one_percent_of_routed_games_stops_the_test_at_once(tmp_path: 
     assert player.played == ["pair1-native"]
 
 
+class MoreThreads:
+    """Stands in for `run_arm` in the extra run."""
+
+    def __init__(self, **done: Any) -> None:
+        self.done = {"arm": st.NATIVE, "steal_permille": 0, "sheets": [], **done}
+        self.calls: list[tuple[Any, ...]] = []
+
+    def __call__(self, _stage: st.Stage, pair: int, arm: str, **extra: Any) -> dict[str, Any]:
+        self.calls.append((pair, arm, extra["profile"], extra["name"]))
+        return self.done
+
+
+def test_the_extra_run_plays_the_first_pairs_games_with_more_threads_once(tmp_path: Path) -> None:
+    store, made = st.Store(tmp_path / "s"), stage(tmp_path)
+    extra = MoreThreads(record={**native(cpu_ms=50000), "setting": 4})
+    st.play_more_threads(made, store, "h", run=extra)
+    assert extra.calls == [], "there is no pair to compare it with"
+    assert st.thread_figures(store) is None
+    Player().play(made, store, "h")
+    # the first pair's native run took 400 seconds
+    st.play_more_threads(made, store, "h", deadline=399, clock=lambda: 0, run=extra)
+    st.play_more_threads(made, store, "other", run=extra)
+    assert extra.calls == []
+    void = MoreThreads(void="noise")
+    st.play_more_threads(made, store, "h", run=void)
+    assert len(void.calls) == 1 and store.load(st.THREADS_RUN) is None
+    for _ in range(2):
+        st.play_more_threads(made, store, "h", deadline=400, clock=lambda: 0, run=extra)
+    assert extra.calls == [(1, st.NATIVE, st.MORE_THREADS_PROFILE, st.THREADS_RUN)]
+    figures = st.summarise(store, made.plan, "c")["native_threads"]
+    assert figures["4"]["decisions_per_core_hour"] == 2 * figures["2"]["decisions_per_core_hour"]
+
+
+def test_the_audits_cost_is_stated_from_the_full_generations_only() -> None:
+    full = {"audit": {"mode": "full", "checked": 100, "ms": 300}}
+    sampled = {"audit": {"mode": "sampled", "checked": 10, "ms": 9000}}
+    note = st.audit_note({"h": {"generations": [full, sampled, {"audit": None}]}, "i": None})
+    assert note is not None and "3.0 ms for each decision" in note
+    assert "costs slightly more" in note
+    assert st.audit_note({"h": {"generations": [sampled]}}) is None
+
+
+def test_the_result_says_what_the_network_reads_and_what_is_left_out() -> None:
+    facts = st.input_facts(committed(st.CONFIG))
+    names = ["candidate_matchup", "history_facts", "opponent_sheet", "recent_history"]
+    assert facts["encoder_options"] == names
+    text = " ".join(facts["notes"])
+    assert "not included" in text and "slower" in text and "same in both arms" in text
+    every: dict[str, Any] = {"model": {"encoder": {"options": {"candidate_features": {}}}}}
+    assert len(st.input_facts(every)["notes"]) == 1
+    assert st.input_facts({"model": {"encoder": {}}})["encoder_options"] == []
+
+
 # ---- the figures ----
 
 
@@ -648,13 +877,30 @@ def test_the_summary_holds_the_ratio_the_arms_and_the_machines(tmp_path: Path) -
     assert figures["cpu_ms_per_game"] == 43.4 and figures["games_per_hour"] == 41472
     assert figures["cold_decisions_per_core_hour"] == 2016000
     assert figures["decisions_per_core_hour"] == 2016000 and figures["mean_busy_cores"] == 0.5
-    assert result["runs"][0]["generations"][0] == [2304, 2304, 56000, 100000, 200000]
+    assert result["runs"][0]["generations"][0] == [2304, 2304, 56000, 100000, 200000, 3000, 8000]
+    assert result["runs"][-1]["generations"][0][-2:] == [None, None]
     assert len(base.compact(result)) < 6000, "it is short enough to paste"
     text = st.headline(result)
     assert text.startswith("The native arm makes 10.0 times")
     assert "in warm generations" in text and "10.0 times in the cold first generation" in text
     assert "3 of 3 pairs, 95% interval" in text
     assert "not a window verdict" in text
+
+
+def test_the_native_timers_are_seconds_per_warm_generation_and_never_called_the_whole_cost() -> (
+    None
+):
+    runs = [{"record": native(audit_ms=3000, audit_sheet_ms=8000)}, {"record": native()}]
+    timers = st.native_timers(runs)
+    assert timers is not None and st.native_timers([]) is None
+    assert (timers["audit_digest_seconds"], timers["sheet_rebuild_seconds"]) == (1.5, 4.0)
+    assert "the full sheet cost is not measured here" in timers["note"]
+
+
+def test_the_settings_files_the_runs_were_held_to_are_named_once() -> None:
+    use = {"name": "p", "sha256": "5", "machine": {}, "differs": [], "environment": {}}
+    runs = [{"profile": {**use, "service": {"command": []}}}, {"profile": use}, {}]
+    assert st.profile_facts(runs) == [use]
 
 
 def test_the_roles_are_averaged_over_an_arms_runs() -> None:

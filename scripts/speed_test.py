@@ -40,26 +40,31 @@ Refused = base.Refused
 
 FORMAT = "speed-test/1"
 LABEL = "a measurement on this rented machine, not a window verdict, and not comparable with any other machine"
-CONFIG = "config/training/colab-speed-test.json"
+#: The one run config of both arms, the smoke and the training loop. What the network reads is its encoder options.
+CONFIG = "config/training/colab-speed-test-inputs.json"
 PLAN = "config/throughput/colab-speed-test.json"
 
-#: The commit whose native module Release is installed. The module is built from `crates/` and the vendored engine, so a
-#: checkout may use it exactly when it has that commit's `crates/` tree (`check_pins`).
-MODULE_COMMIT = "f847bba2c032473ff1a99b0f17ccce07c9fac15c"
-MODULE_CRATES_TREE = "2e77be3b8ac3ffe278c60238d98391dba1b0f8d0"
+#: What the native module is built from: a checkout may use the module of another commit exactly when these are equal.
+MODULE_SOURCES = ("crates", "vendor/ninjask")
 #: The damage-aware seat's admission record: a public Release asset held to its SHA-256.
 SEAT_TAG = "native-seat-admission-f125d1307fba"
 SEAT_SHA256 = "a5c211570a35f64481c6f829ae55e20244b214483752fb3a73c47af010bc1674"
 
-#: The one setting of each arm: the stronger Showdown setting (4 game processes) and 2 native threads.
 NATIVE, SHOWDOWN = "native-wave", "showdown"
-SETTINGS = {NATIVE: 2, SHOWDOWN: 4}
+ARMS = (NATIVE, SHOWDOWN)
+#: The settings of the native arm and of the training loop: one named file, which both read themselves.
+NATIVE_PROFILE = "config/native-play/colab-l4-v1.json"
+#: The settings of the extra native run: the same with more engine threads.
+MORE_THREADS_PROFILE = "config/native-play/colab-l4-4-threads-v1.json"
+#: The Showdown arm's one setting, the stronger one of the window's.
+SHOWDOWN_PROCESSES = 4
 #: From this many vCPUs on, the Showdown arm's busy processes each have a physical core of their own.
 COMFORTABLE_VCPUS = 12
 #: More games routed to Showdown than this stops the test: the native arm would not be what is measured.
 MAX_ROUTED_SHARE = Fraction(1, 100)
-MAX_POLICY_WORKERS = 6
 ATTEMPTS = 2
+#: The extra native run's name in the results.
+THREADS_RUN = "extra-native-threads"
 MS_PER_HOUR = 3_600_000
 #: Two-sided 95% points of Student's t by degrees of freedom.
 T95 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 8: 2.306}
@@ -86,6 +91,7 @@ def read_machine(where: Path) -> dict[str, Any]:
     """The cores, processor, memory and free disk of this machine (before anything is installed)."""
     return {
         "vcpus": base.vcpu_count(),
+        "cpu_count": os.cpu_count(),
         "cpu": base.cpu_model(Path("/proc/cpuinfo").read_text()),
         "ram_gib": base.meminfo_gib(Path("/proc/meminfo").read_text()),
         "disk_free_gib": round(shutil.disk_usage(where).free / (1 << 30), 1),
@@ -125,6 +131,24 @@ def gpu_index(run: base.Runner, *, smoke_only: bool) -> str:
         raise Refused(
             "this runtime has no usable GPU: pick an L4 (Runtime > Change runtime type)"
         ) from None
+
+
+def machine_notes(profile: Mapping[str, Any], cpus: int, gpu: str) -> list[str]:
+    """How this machine differs from the one the native settings were made for: warnings, never a refusal. `gpu` is
+    nvidia-smi's `name, memory.total` line without units; GPU memory within 10% is the same."""
+    made = profile["machine"]
+    name, _, memory = gpu.strip().rpartition(",")
+    notes = []
+    if cpus != made["logical_cpus"]:
+        notes.append(f"{cpus} vCPUs, not {made['logical_cpus']}")
+    if made["gpu_name"].lower() not in name.lower():
+        notes.append(f"the GPU {name}, not an {made['gpu_name']}")
+    if abs(int(memory) - made["gpu_memory_mib"]) * 10 > made["gpu_memory_mib"]:
+        notes.append(f"{int(memory)} MiB of GPU memory, not {made['gpu_memory_mib']}")
+    return [
+        f"the native settings ({profile['name']}) were made for another machine: {note}"
+        for note in notes
+    ]
 
 
 def machine_name(path: Path) -> str:
@@ -198,20 +222,35 @@ def git_id(root: Path, spec: str) -> str:
     return base.shell(["git", "rev-parse", spec], cwd=root).strip()
 
 
-def check_pins(root: Path, commit: str, ids: Callable[[Path, str], str] = git_id) -> dict[str, str]:
+def fetch_commit(root: Path, commit: str) -> None:
+    """Fetches one commit's trees (no file contents), so its directories can be compared with the checkout's."""
+    argv = ["git", "fetch", "-q", "--depth=1", "--filter=blob:none", "--no-recurse-submodules"]
+    base.shell([*argv, "origin", commit], cwd=root)
+
+
+def check_pins(
+    root: Path,
+    commit: str,
+    module_commit: str,
+    ids: Callable[[Path, str], str] = git_id,
+) -> dict[str, str]:
     """Holds the checkout to the pins the config, the module and the ledger were made for; returns them."""
     config = read_json(root / CONFIG)
     backend = config["generation"]["backends"][0]
     form = base.ledger_form(root, backend["admission_hash"][:12])
     header = json.loads(form.read_text().splitlines()[0])["header"]
-    engine = read_json(base.engine_data(root))
+    table = base.engine_data(root)
+    engine = read_json(table)
     showdown = ids(root, "HEAD:vendor/pokemon-showdown")
     ninjask = ids(root, "HEAD:vendor/ninjask")
     rules = (
         (ids(root, "HEAD") == commit, "the checkout is not the pinned commit"),
         (
-            ids(root, "HEAD:crates") == MODULE_CRATES_TREE,
-            "the native module was built from other crates than this commit's",
+            all(
+                ids(root, f"HEAD:{path}") == ids(root, f"{module_commit}:{path}")
+                for path in MODULE_SOURCES
+            ),
+            "the native module was built from other sources than this commit's",
         ),
         (
             config["format_id"] == base.format_id(root),
@@ -236,7 +275,13 @@ def check_pins(root: Path, commit: str, ids: Callable[[Path, str], str] = git_id
     broken = [message for ok, message in rules if not ok]
     if broken:
         raise Refused("wrong pin: " + "; ".join(broken))
-    return {"showdown": showdown, "ninjask": ninjask, "ledger": backend["admission_hash"]}
+    return {
+        "showdown": showdown,
+        "ninjask": ninjask,
+        "ledger": backend["admission_hash"],
+        "module": module_commit,
+        "engine_data": f"{table.name}, schema version {engine['schema_version']}",
+    }
 
 
 def fetch_seat_record(
@@ -294,6 +339,19 @@ def seat_step(root: Path, seat: Mapping[str, Any], node_bin: Path) -> base.Step:
     return base.Step("the seat's admission record", tuple(argv), str(root), env)
 
 
+#: What an installation puts under the checkout's `.tmp`.
+INSTALLED_FILES = (
+    "node",
+    "gpu-venv",
+    "ninjask",
+    "loop-py",
+    "native-ledger.jsonl",
+    "datasets",
+    "seat-record.json",
+    "damage-aware.json",
+)
+
+
 @dataclass(frozen=True)
 class Installed:
     node_bin: Path
@@ -309,16 +367,29 @@ def install(
     pins: Mapping[str, str],
     run_step: Callable[[base.Step], str] = base.run_step,
 ) -> Installed:
-    """Everything the arms need, in order; a second call on the same runtime reuses what the first one finished."""
+    """Everything the arms need, in order; a second call on the same runtime reuses what the first one finished.
+
+    An installation that stopped half way is taken away and made again. Only what this function itself began is ever
+    deleted: it leaves a note before its first step, and refuses a checkout that already holds such files without one.
+    """
     marker = root / ".tmp/speed-test-installed.json"
+    begun = root / ".tmp/speed-test-installing"
     if marker.is_file():
         print("already installed on this runtime")
         return Installed(**{key: Path(value) for key, value in read_json(marker).items()})
+    present = [root / ".tmp" / name for name in INSTALLED_FILES if (root / ".tmp" / name).exists()]
+    if begun.is_file():
+        print("an earlier installation stopped half way: starting it again")
+        base.delete_weights(present)
+    elif present:
+        raise Refused(f"this checkout already holds .tmp/{present[0].name}: use a fresh one")
+    begun.parent.mkdir(parents=True, exist_ok=True)
+    begun.touch()
     node_bin = base.install_node(root, root / ".tmp/node", base.shell)
     steps = base.setup_steps(
         root,
         repo=repo,
-        commit=MODULE_COMMIT,
+        commit=pins["module"],
         cuda=index,
         requirements=base.runtime_requirements(root),
         torch=base.torch_requirement(root),
@@ -338,6 +409,28 @@ def install(
     }
     marker.write_text(json.dumps(paths))
     return Installed(**{key: Path(value) for key, value in paths.items()})
+
+
+# ---- the run config ----
+
+
+def node_path(node_bin: Path) -> dict[str, str]:
+    return {"PATH": f"{node_bin}:{os.environ.get('PATH', '')}"}
+
+
+def with_sheet_source(
+    root: Path,
+    config: Mapping[str, Any],
+    node_bin: Path,
+    run: Callable[..., str] = base.shell,
+) -> dict[str, Any]:
+    """The run config with the opponent sheet source of this checkout: its hash moves with the code, so the committed
+    config holds a placeholder."""
+    out: dict[str, Any] = json.loads(json.dumps(config))
+    argv = ["node", "packages/team-dataset/scripts/opponent-sheet-source.ts"]
+    option = json.loads(run(argv, cwd=root, env=node_path(node_bin)))
+    out["model"]["encoder"]["options"]["opponent_sheet"] = option
+    return out
 
 
 # ---- the smoke's own config and plan ----
@@ -379,6 +472,9 @@ def smoke_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
 class Stage:
     ctx: base.Context
     plan: Mapping[str, Any]
+    #: Held to the settings file by the launcher and the loop. A machine with no GPU cannot be: its service command has
+    #: flags they refuse, so its smoke plays with the same counts, unchecked.
+    held: bool = True
 
 
 def make_stage(
@@ -389,14 +485,28 @@ def make_stage(
     installed: Installed,
     *,
     cpu: bool = False,
+    run: Callable[..., str] = base.shell,
 ) -> Stage:
-    """Writes the stage's config and plan and makes the context its launcher calls run in."""
+    """Writes the stage's config, plan and sheet configuration and makes the context its launcher calls run in.
+
+    The open format's export and the sheet configuration are in the service command, as in a training run's, because
+    the config plays and reads open sheets.
+    """
     directory = root / ".tmp" / f"speed-test-{name}"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "config.json").write_text(json.dumps(config, indent=1))
     (directory / "plan.json").write_text(json.dumps(plan, indent=1))
     service = base.service_command(root, plan, installed.seat)
-    service[service.index("--run-dir") + 1] = str(directory / "run")
+    # the play names the run directory itself, and a command held to a settings file may not
+    at = service.index("--run-dir")
+    del service[at : at + 2]
+    sheet = directory / "sheet-config.json"
+    argv = ["node", "packages/team-dataset/scripts/native-sheet-config.ts"]
+    argv += ["--config", str(directory / "config.json"), "--out", str(sheet)]
+    run(argv, cwd=root, env=node_path(installed.node_bin))
+    open_format = config["sheet_regimes"]["open_format"]
+    open_dex = root / f".tmp/ninjask/data/format/{open_format}.json"
+    service += ["--open-dex", str(open_dex), "--sheet-config", str(sheet)]
     service += CPU_SERVICE if cpu else ()
     audit = {"ARENEON_NATIVE_AUDIT": plan["audit_mode"]}
     ctx = base.Context(
@@ -411,36 +521,55 @@ def make_stage(
         checkpoint_a=1,
         checkpoint_b=2,
     )
-    return Stage(ctx, plan)
+    return Stage(ctx, plan, held=not cpu)
 
 
-def checkpoint_step(stage: Stage, vcpus: int, *, cpu: bool = False) -> base.Step:
-    """Two generations of the stage's config (a rerun goes on after the last finished one)."""
+def checkpoint_step(stage: Stage, vcpus: int) -> base.Step:
+    """Two generations of the stage's config, played and trained as a training run does it: one inference service and its
+    workers stay for both, and the learner trains between them (a rerun goes on after the last finished one)."""
     ctx = stage.ctx
     step = base.lineage_step(ctx.root, ctx.config, ctx.run_dir, ctx.ledger, ctx.node_bin, 2)
-    workers = max(1, min(MAX_POLICY_WORKERS, vcpus - 2))
-    extra = ["--policy-workers", str(workers), "--load-processes", str(max(1, min(4, vcpus // 2)))]
-    if not cpu:
+    extra = ["--native-wave", "--native-profile", str(ctx.root / NATIVE_PROFILE)]
+    if not stage.held:
+        profile = read_json(ctx.root / NATIVE_PROFILE)
+        extra = ["--native-wave", "--native-workers", str(profile["native_workers"])]
+        extra += ["--native-threads", str(profile["native_threads"])]
+    extra += ["--load-processes", str(max(1, min(4, vcpus // 2)))]
+    if stage.held:  # there is a GPU
         extra += ["--learner-resident-mb", "4096"]
-    env = {**step.env, "ARENEON_NATIVE_AUDIT": stage.plan["audit_mode"]}
-    return replace(step, argv=(*step.argv, *extra), env=env)
+    # The profile notebook's loop plays without the wave, unaudited, and says so; this one is audited, and the loop refuses
+    # both flags together.
+    argv = [argument for argument in step.argv if argument != "--unaudited-experiment"]
+    return replace(step, argv=(*argv, *extra), env=ctx.env)
 
 
 def learner_facts(run_dir: Path) -> dict[str, Any]:
-    """The seconds of each phase (play, load, train) of the checkpoint generations, from the loop's own metrics."""
-    out = []
+    """What each generation of the training loop cost, from the loop's own metrics: the seconds of each phase and, from
+    the second generation on, its whole wall time (from the last generation's metrics file to its own) and the part of it
+    no phase covers. The first one's wall time is left out: it holds the start of the service."""
+    out: list[dict[str, Any]] = []
+    before: float | None = None
     for path in sorted((run_dir / "metrics").glob("g*.json")):
         metrics = read_json(path)
         phases, counts = metrics["phase_ms"], metrics["counts"]
         if not counts.get("games"):
             continue  # generation 0 is the untrained pair
+        ended, worked = path.stat().st_mtime, sum(phases.values()) / 1000
+        wall = (
+            {} if before is None else {"wall": ended - before, "waiting": ended - before - worked}
+        )
+        before = ended
         out.append(
             {
                 "generation": metrics["generation"],
                 "device": metrics["device"],
                 "decisions": counts["decisions"],
                 "optimiser_steps": counts["optimiser_steps"],
-                "seconds": {key: round(ms / 1000, 1) for key, ms in sorted(phases.items())},
+                "games": counts["games"],
+                "seconds": {key: round(ms / 1000, 1) for key, ms in sorted(phases.items())}
+                | {key: round(seconds, 1) for key, seconds in wall.items()},
+                "audit": metrics.get("tensor_audit"),
+                "sheet_blocks": metrics.get("sheet_blocks"),
             }
         )
     return {"generations": out}
@@ -522,10 +651,25 @@ def stop_leftovers(
     return stopped
 
 
-def run_arm(stage: Stage, pair: int, arm: str) -> dict[str, Any]:
+def games_by_sheet(work: Path) -> list[dict[str, int]]:
+    """How many games of each generation were played with open and with closed team sheets, from its own record."""
+    return [read_json(path)["regimes"] for path in sorted(work.glob("play/g*/league-run.json"))]
+
+
+def run_arm(
+    stage: Stage,
+    pair: int,
+    arm: str,
+    *,
+    profile: str = NATIVE_PROFILE,
+    name: str | None = None,
+) -> dict[str, Any]:
     """One launcher call: its record and the machine's stolen time, or why it is void."""
-    ctx, run_id = stage.ctx, run_name(pair, arm)
-    spec = base.RunSpec(run_id, arm, SETTINGS[arm], "A", 1, False)
+    ctx, run_id = stage.ctx, name or run_name(pair, arm)
+    threads = read_json(ctx.root / profile)["native_threads"]
+    setting = threads if arm == NATIVE else SHOWDOWN_PROCESSES
+    spec = base.RunSpec(run_id, arm, setting, "A", 1, False)
+    held = ["--native-profile", str(ctx.root / profile)] if stage.held else []
     stop_leftovers(ctx.root)
     out = ctx.out / run_id
     out.mkdir(parents=True, exist_ok=True)
@@ -535,6 +679,7 @@ def run_arm(stage: Stage, pair: int, arm: str) -> dict[str, Any]:
         done = subprocess.run(
             [
                 *base.launcher_argv(ctx, spec),
+                *held,
                 "--skip-generations",
                 str(skipped_generations(stage.plan, pair)),
             ],
@@ -545,11 +690,16 @@ def run_arm(stage: Stage, pair: int, arm: str) -> dict[str, Any]:
             check=False,
         )
     stolen1, total1 = cpu_ticks(Path("/proc/stat").read_text())
-    shutil.rmtree(ctx.out / "work" / run_id, ignore_errors=True)
+    work = ctx.out / "work" / run_id
+    sheets = games_by_sheet(work)
+    shutil.rmtree(work, ignore_errors=True)
     result: dict[str, Any] = {
         "arm": arm,
+        "sheets": sheets,
         "steal_permille": round((stolen1 - stolen0) * 1000 / max(1, total1 - total0)),
     }
+    if (out / "native-profile.json").is_file():
+        result["profile"] = read_json(out / "native-profile.json")
     path, void = out / "generation-run.json", out / "generation-void.json"
     if done.returncode == 0 and path.is_file():
         result["record"] = read_json(path)
@@ -583,9 +733,9 @@ def skipped_generations(plan: Mapping[str, Any], pair: int) -> int:
 
 def finished_pair(store: Store, pair: int) -> dict[str, dict[str, Any]] | None:
     """Both runs of a pair when both are finished and of one machine, else None."""
-    runs = {arm: store.load(run_name(pair, arm)) for arm in SETTINGS}
+    runs = {arm: store.load(run_name(pair, arm)) for arm in ARMS}
     found = {arm: run for arm, run in runs.items() if run is not None}
-    if len(found) < len(SETTINGS) or len({run["host"] for run in found.values()}) > 1:
+    if len(found) < len(ARMS) or len({run["host"] for run in found.values()}) > 1:
         return None
     return found
 
@@ -653,6 +803,35 @@ def play_pairs(
         longest = max(longest, clock() - started)
         ratio = next(p["warm"] for p in pairs_of(store, stage.plan) if p["pair"] == pair)
         print(f"pair {pair}: warm ratio {ratio:.2f}, {longest / 60:.0f} minutes", flush=True)
+
+
+def play_more_threads(
+    stage: Stage,
+    store: Store,
+    host: str,
+    *,
+    deadline: float = math.inf,
+    clock: Callable[[], float] = time.monotonic,
+    run: Callable[..., dict[str, Any]] = run_arm,
+) -> None:
+    """One more native run, of the first pair's games on that pair's machine, with more engine threads.
+
+    It is an extra: it is left out when it may pass the deadline or the first pair is another machine's, and a void one
+    is only reported. The first pair's native run is the estimate of its time.
+    """
+    first = finished_pair(store, 1)
+    if store.load(THREADS_RUN) is not None or first is None:
+        return
+    needed = sum(g["wall_ms"] for g in first[NATIVE]["record"]["generations"]) / 1000
+    if first[NATIVE]["host"] != host or clock() + needed > deadline:
+        print("the extra run with more threads is left out")
+        return
+    done = run(stage, 1, NATIVE, profile=MORE_THREADS_PROFILE, name=THREADS_RUN)
+    if "void" in done:
+        print(f"the extra run with more threads is void: {done['void']}")
+        return
+    store.save(THREADS_RUN, {**done, "host": host, "pair": 1})
+    print("the extra run with more threads: finished", flush=True)
 
 
 # ---- the figures ----
@@ -732,7 +911,7 @@ def arm_figures(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
         for row in run["record"].get("startup", {}).get("roles", []):
             roles.setdefault(row["role"], []).append(row["warm_cpu_ms"])
     return {
-        "setting": SETTINGS[runs[0]["arm"]],
+        "setting": runs[0]["record"]["setting"],
         "decisions_per_core_hour": round(decisions * MS_PER_HOUR / cpu),
         "cold_decisions_per_core_hour": round(cold_rate * MS_PER_HOUR),
         "cpu_ms_per_decision": round(cpu / decisions, 3),
@@ -743,35 +922,105 @@ def arm_figures(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     }
 
 
-GENERATION_FIELDS = ("games", "native_games", "decisions", "cpu_ms", "wall_ms")
+def thread_figures(store: Store) -> dict[str, Any] | None:
+    """The native arm at both thread counts on the same games and machine; None without the extra run."""
+    more, first = store.load(THREADS_RUN), finished_pair(store, 1)
+    if more is None or first is None or more["host"] != first[NATIVE]["host"]:
+        return None
+    keys = ("decisions_per_core_hour", "games_per_hour", "mean_busy_cores")
+    figures = [arm_figures([run]) for run in (first[NATIVE], more)]
+    return {str(found["setting"]): {key: found[key] for key in keys} for found in figures}
+
+
+def audit_note(learner: Mapping[str, Any]) -> str | None:
+    """What the full tensor audit of a run's first generations costs, from the training loop's own generations."""
+    audits = [
+        g["audit"]
+        for machine in learner.values()
+        for g in (machine or {}).get("generations", [])
+        if g.get("audit") and g["audit"]["mode"] == "full"
+    ]
+    checked = sum(a["checked"] for a in audits)
+    if not checked:
+        return None
+    each = sum(a["ms"] for a in audits) / checked
+    return (
+        f"The native arm was measured with the sampled audit, as a long run plays. A run's first five generations audit "
+        f"every decision: the digests took {each:.1f} ms for each decision here. Building a sheet block once more for an "
+        "audited decision is timed with the other blocks, so the audit costs slightly more than that."
+    )
+
+
+def native_timers(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """Seconds per warm native generation of the audit's digests and of building the played sheet blocks again."""
+    warm = [g for run in runs for g in run["record"]["generations"][1:]]
+    if not warm:
+        return None
+    per = 1000 * len(warm)
+    return {
+        "audit_digest_seconds": round(sum(g.get("audit_ms", 0) for g in warm) / per, 1),
+        "sheet_rebuild_seconds": round(sum(g.get("audit_sheet_ms", 0) for g in warm) / per, 1),
+        "note": "The rebuild is a part of what the opponent's sheet costs. The blocks built during play and the larger "
+        "network input are not in it: the full sheet cost is not measured here, a session of its own measures it.",
+    }
+
+
+def input_facts(config: Mapping[str, Any]) -> dict[str, Any]:
+    """The encoder options the test ran with, and what a reader must know about them."""
+    options = sorted(config["model"]["encoder"].get("options", {}))
+    notes = [f"What the network reads besides the public model's inputs: {', '.join(options)}."]
+    if "candidate_features" not in options:
+        notes.append(
+            "Damage features (candidate_features) are not included: training with them will be slower than this."
+        )
+    if "history_facts" in options:
+        notes.append(
+            "history_facts still has small known reading errors. They are the same in both arms and do not matter for speed."
+        )
+    return {"encoder_options": options, "notes": notes}
+
+
+GENERATION_FIELDS = (
+    "games",
+    "native_games",
+    "decisions",
+    "cpu_ms",
+    "wall_ms",
+    "audit_ms",
+    "audit_sheet_ms",
+)
 
 
 def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, Any]:
     """The one JSON the notebook prints, from what the results directory holds."""
     pairs = pairs_of(store, plan)
     finished = [finished_pair(store, p["pair"]) or {} for p in pairs]
-    by_arm = {arm: [pair[arm] for pair in finished] for arm in SETTINGS}
+    by_arm = {arm: [pair[arm] for pair in finished] for arm in ARMS}
     routed = [round(routed_share(run["record"]) * 1_000_000) for run in by_arm[NATIVE]]
     saved = {kind: store.names(f"{kind}-") for kind in ("machine", "learner", "void")}
     return {
         "format": FORMAT,
         "label": LABEL,
         "commit": commit,
-        "module_commit": MODULE_COMMIT,
         "plan": {"pairs": plan["repeats"], **plan["generations"]},
         "ratio": {key: interval([p[key] for p in pairs]) for key in ("warm", "amortised", "cold")},
         "amortised_generations": plan["planned_run_generations"],
         "routed_share_ppm": max(routed, default=None),
         "pairs": pairs,
         "arms": {arm: arm_figures(runs) for arm, runs in by_arm.items() if runs},
+        "native_threads": thread_figures(store),
+        "native_timers": native_timers(by_arm[NATIVE]),
+        "native_profile": profile_facts(by_arm[NATIVE]),
         "generation_fields": list(GENERATION_FIELDS),
         "runs": [
             {
                 "pair": run["pair"],
                 "arm": arm,
                 "steal_permille": run["steal_permille"],
+                "sheets": run["sheets"],
                 "generations": [
-                    [g[field] for field in GENERATION_FIELDS] for g in run["record"]["generations"]
+                    [g.get(field) for field in GENERATION_FIELDS]
+                    for g in run["record"]["generations"]
                 ],
             }
             for arm, runs in by_arm.items()
@@ -781,6 +1030,14 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
         "learner": {n.removeprefix("learner-"): store.load(n) for n in saved["learner"]},
         "void": {n: (store.load(n) or {}).get("void") for n in saved["void"]},
     }
+
+
+def profile_facts(runs: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """The settings file each native run was held to, and how its machine differed (the service command and the files'
+    hashes stay in the run's own file)."""
+    kept = ("name", "sha256", "machine", "differs", "environment")
+    found = [{key: run["profile"][key] for key in kept} for run in runs if "profile" in run]
+    return [facts for index, facts in enumerate(found) if facts not in found[:index]]
 
 
 def headline(result: Mapping[str, Any]) -> str:
