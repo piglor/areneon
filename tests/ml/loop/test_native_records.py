@@ -155,7 +155,9 @@ def test_adoption_reads_the_tier_from_the_records_the_loop_wrote(tmp_path: Path,
     battle = newest.manifest["checkpoints"]["battle"]
     graph = provenance_graph(tmp_path)
     if tier == "full":
-        graph.assert_adoptable(battle)
+        assert graph.provisional_ancestry(battle) == ()
+        with pytest.raises(ProvenanceError, match="without a passed check of the engine"):
+            graph.assert_adoptable(battle)
         return
     with pytest.raises(ProvenanceError, match="provisional-tier native simulator"):
         graph.assert_adoptable(battle)

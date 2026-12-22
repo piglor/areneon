@@ -45,6 +45,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from areneon_ml.checkpoint.record import CheckpointRecord
 
@@ -81,6 +82,10 @@ class Classification:
 
 def _is_hash(value: str) -> bool:
     return _HASH.fullmatch(value) is not None
+
+
+#: What a pass is for: another engine, pin or ledger is not checked by it.
+_CHECKED = ("backend_commit", "showdown_commit", "admission_hash")
 
 
 class ProvenanceGraph:
@@ -253,9 +258,42 @@ class ProvenanceGraph:
             )
         )
 
-    def assert_adoptable(self, checkpoints: str | Sequence[str]) -> None:
-        """Adoption evidence refuses an uncleared tainted lineage and a lineage with a native
-        simulator below the full tier (ADR-031 section 4, erratum E31.1)."""
+    def unchecked_ancestry(
+        self, checkpoints: str | Sequence[str], passed: Mapping[str, Any] | None = None
+    ) -> tuple[str, ...]:
+        """The natively played checkpoints in the ancestry whose engine has no passed check with
+        the run's own model (ADR-031 erratum E31.2), sorted; none for a lineage that did not start
+        from a fresh network.
+
+        A pass is in the records made after it (``own_model_check``), or it is ``passed``, the
+        run's recorded one: a checkpoint from before the pass has none in its own ancestry. It
+        counts for the engine commit, the Showdown pin and the starting ledger it names, only."""
+        records = [self._records[c] for c in self.ancestry(checkpoints).checkpoints]
+        if not any(r.parent is None and not r.training_set_hashes for r in records):
+            return ()
+        native = [(r, s) for r in records for s in r.simulators or ()]
+        passes = [s["own_model_check"] for _, s in native if "own_model_check" in s]
+        if passed is not None:
+            passes.append(passed)
+        checked = {tuple(p[key] for key in _CHECKED) for p in passes}
+        unchecked = {
+            record.checkpoint_id
+            for record, simulator in native
+            if (
+                simulator["backend_commit"],
+                record.manifest["showdown_commit"],
+                simulator["admission_hash"],
+            )
+            not in checked
+        }
+        return tuple(sorted(unchecked))
+
+    def assert_adoptable(
+        self, checkpoints: str | Sequence[str], passed: Mapping[str, Any] | None = None
+    ) -> None:
+        """Adoption evidence refuses an uncleared tainted lineage, a lineage with a native
+        simulator below the full tier (ADR-031 section 4, erratum E31.1), and one from a fresh
+        network whose engine has no passed check with its own model (E31.2)."""
         found = self.tainted_ancestry(checkpoints)
         if found:
             raise ProvenanceError(f"the lineage holds an uncleared taint: {found[0]}")
@@ -263,6 +301,12 @@ class ProvenanceGraph:
         if provisional:
             raise ProvenanceError(
                 f"the lineage holds a provisional-tier native simulator: {provisional[0]}"
+            )
+        unchecked = self.unchecked_ancestry(checkpoints, passed)
+        if unchecked:
+            raise ProvenanceError(
+                "the lineage started from a fresh network and played natively without a passed "
+                f"check of the engine with its own model: {unchecked[0]}"
             )
 
     def independent(self, a: str | Sequence[str], b: str | Sequence[str]) -> Independence:

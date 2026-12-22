@@ -88,6 +88,11 @@ def recorded_pass(run_dir: Path) -> dict[str, Any] | None:
     return None if result is None or result["found"] != "pass" else result["pass"]
 
 
+def recorded_difference(run_dir: Path) -> bool:
+    result = _read(run_dir)["result"]
+    return result is not None and result["found"] == "difference"
+
+
 def unrevoked_difference(run_dir: Path) -> Path | None:
     """The result whose difference the run's ledger does not know yet, for the driver."""
     result = _read(run_dir)["result"]

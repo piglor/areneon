@@ -1438,6 +1438,16 @@ The earliest generation, the deadline, the number of steps and the battles that 
 - **Too few steps:** the campaign may add battles above its declared last index, up to the rule's limit. A new try
   after that needs a new declaration with battles nobody has seen.
 
+**Before you adopt a pair,** ask whether the engine that played its games allows it:
+
+```bash
+.venv/bin/python -m areneon_ml.loop adoptable --run-dir RUN --generation 60
+```
+
+It reads the run and writes nothing. It refuses, with the reason, when a tainted generation that nobody cleared is among the
+pair's ancestors, when they were played natively below the full tier, when a run from a fresh network has no passed check
+with its own model, and when that check found a difference. It does not say how strong the pair is.
+
 A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
 process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`
 all kill the process tree (the process, everything below it, and anything it started and left behind) and the driver stops with the `PlayError` (it carries the end of

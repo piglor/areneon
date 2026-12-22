@@ -64,6 +64,7 @@ from areneon_ml.learner.data import LearnerDataError
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import layout
+from areneon_ml.loop.adoption import adoptable
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
 from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
@@ -545,6 +546,11 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         help="the number of the journal note that holds the owner's decision (required with --to "
         "native). It is stored in the run's event log and does not prove who gave the command",
     )
+    adopt = commands.add_parser(
+        "adoptable", help="may a pair be adopted, as far as the engine that played it goes?"
+    )
+    adopt.add_argument("--run-dir", type=Path, required=True)
+    adopt.add_argument("--generation", type=int, default=None, help="default: the newest")
     declare = commands.add_parser(
         "declare-check", help="say which model plays the check of the run's native engine, and when"
     )
@@ -1196,6 +1202,7 @@ def _loop_share(args: argparse.Namespace) -> dict[str, object]:
 
 
 _SIMPLE = {
+    "adoptable": lambda args: adoptable(args.run_dir, args.generation),
     "declare-check": lambda args: declare_check(
         args.run_dir, args.generation, args.first_index, args.last_index
     ),
