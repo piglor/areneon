@@ -348,9 +348,6 @@ def test_a_set_that_is_not_the_named_synthetic_learner_ready_teacher_set_is_refu
 
     refused({k: v for k, v in manifest.items() if k != "learner_ready"}, "not learner_ready")
     refused({**manifest, "data_class": "private"}, "not synthetic")
-    refused(
-        {**manifest, "routed_behaviour_policy_id": "policy:" + "ab" * 32}, "a native generation's"
-    )
     refused({**manifest, "behaviour_policy_id": "actor-rule@tiny"}, "not played by the teacher")
     refused({**manifest, "behaviour_policy_id": "policy:" + "ab" * 32}, "not played by the teacher")
     refused(

@@ -16,7 +16,7 @@ from areneon_contracts.native_check_result import (
     native_check_result_text,
 )
 from areneon_ml.learner.config import RunConfig
-from areneon_ml.loop import layout, own_model_check
+from areneon_ml.loop import driver, layout, own_model_check
 from areneon_ml.loop.__main__ import main
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
 from areneon_ml.loop.driver import LoopError
@@ -35,6 +35,7 @@ from tests.ml.learner.support import edited_config
 from tests.ml.loop.support import make_loop
 from tests.ml.loop.test_native_records import BACKEND, Counts, natively
 from tests.ml.loop.test_native_run import NativePlayer as Standing
+from tests.ml.loop.test_native_run import next_event
 
 RULE: dict[str, Any] = {
     "schema_version": 1,
@@ -74,6 +75,20 @@ class Player(Counts, Standing):
         native = not modes or modes[-1] == "native"
         self.native_games[request.generation - 1] = 2 if native else 0
         super().play(request)
+
+    def revocation(self, state_path: Path, result: Path, at: int) -> dict[str, Any]:
+        """Like the Node side: the ledger event and a taint of what was committed."""
+        state = json.loads(state_path.read_text())
+        entities = {e["id"] for e in json.loads(result.read_text())["differing_entities"]}
+        generation = state["last_committed"] + 1
+        events: list[dict[str, Any]] = list(state["events"])
+        add = {"at": at, "cause": "check_difference"}
+        events.append(next_event(events, generation, kind="ledger", admission_hash="d" * 64, **add))
+        hit = [c["generation"] for c in state["committed"] if entities & set(c["entities"])]
+        if hit:
+            events.append(next_event(events, generation, kind="taint", generations=hit, **add))
+        new = events[len(state["events"]) :]
+        return {"aborted": True, "events": new, "ledger_delta": {"marker": "delta"}}
 
 
 CONFIG = edited_config(natively)
@@ -218,6 +233,63 @@ def test_a_difference_moves_the_run_to_showdown_for_good(tmp_path: Path) -> None
         switch_backend(run, "native", 25152)
     with pytest.raises(OwnModelCheckError, match="no later result lifts it"):
         record_check(run, result(run))
+
+
+def test_the_driver_revokes_and_taints_what_the_difference_named_once(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    record_check(run, result(run, differs))
+    play(run, 2)
+    logged = [(e["kind"], e["cause"]) for e in read_run_log(run)][-3:]
+    assert logged == [(kind, "check_difference") for kind in ("mode", "ledger", "taint")]
+    assert read_run_log(run)[-1]["generations"] == [1]  # the last committed one held it too
+    before = read_run_log(run)
+    play(run, 3)
+    assert read_run_log(run) == before
+    delta = json.loads((run / "native" / "ledger-delta.json").read_text())
+    assert delta == {"after_seq": len(before), "delta": {"marker": "delta"}}
+
+
+def test_a_crash_after_the_revocation_was_worked_out_is_repaired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = declared(tmp_path)
+    record_check(run, result(run, differs))
+    real = driver.recover_aborted
+    calls: list[int] = []
+
+    def crash(run_dir: Path) -> int:
+        calls.append(1)
+        return real(run_dir) if len(calls) == 1 else 1 // 0  # the second is the revocation's
+
+    with monkeypatch.context() as patch:
+        patch.setattr(driver, "recover_aborted", crash)
+        with pytest.raises(ZeroDivisionError):
+            play(run, 2)
+    play(run, 2)
+    kinds = [e["kind"] for e in read_run_log(run) if e["cause"] == "check_difference"]
+    assert kinds == ["mode", "ledger", "taint"]
+
+
+def test_a_recorded_result_that_was_changed_or_lost_stops_the_run(tmp_path: Path) -> None:
+    run = declared(tmp_path)
+    record_check(run, result(run, differs))
+    kept = run / "native" / own_model_check.RESULT
+    kept.write_text(kept.read_text().replace('"step":3', '"step":4'))
+    with pytest.raises(LoopError, match="is not the recorded result"):
+        play(run, 2)
+    kept.unlink()
+    with pytest.raises(LoopError, match="cannot be read"):
+        play(run, 2)
+
+
+def test_a_play_side_that_cannot_revoke_stops_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = declared(tmp_path)
+    record_check(run, result(run, differs))
+    monkeypatch.setattr(Player, "revocation", None)
+    with pytest.raises(LoopError, match="cannot revoke"):
+        play(run, 2)
 
 
 def test_a_difference_counts_in_a_campaign_that_was_cut_short(tmp_path: Path) -> None:

@@ -285,6 +285,21 @@ class NodePlayer:
             raise PlayError("format-manifest.ts did not print an object")
         return found
 
+    def revocation(self, state_path: Path, result: Path, at: int) -> dict[str, Any]:
+        """What a difference in the check with the run's own model revokes and taints: an aborted
+        generation's summary (``packages/team-dataset/src/own-model-check.ts``)."""
+        found = json.loads(
+            self._run(
+                "packages/team-dataset/scripts/own-model-check.ts",
+                *("--state", str(state_path)),
+                *("--result", str(result)),
+                *("--at", str(at)),
+            )
+        )
+        if not isinstance(found, dict) or found.get("aborted") is not True:
+            raise PlayError("own-model-check.ts did not print a revocation")
+        return found
+
     def play(self, request: PlayRequest) -> None:
         self._guard(1)
         self.resource_usage.clear()

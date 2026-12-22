@@ -8,6 +8,8 @@ has played the comparison. So one of its own checkpoints has to play it later, b
 * ``record-check`` reads the campaign's ``NativeCheckResult`` and records a pass or a difference.
   A result counts only for the run's own engine commit, Showdown pin, starting ledger, model and
   declared battles; a missing, broken or short one counts as none;
+* after a difference the driver also revokes what was active in the differing steps and marks the
+  earlier generations that played it, when it next starts (it has the ledger and the history);
 * the driver, before each generation after the deadline, moves play to Showdown when no pass is
   recorded (``check_overdue`` in the run's event log). Training goes on.
 
@@ -24,7 +26,10 @@ from typing import Any
 
 from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
-from areneon_contracts.native_check_result import read_native_check_result_text
+from areneon_contracts.native_check_result import (
+    native_check_result_text,
+    read_native_check_result_text,
+)
 
 from areneon_ml.checkpoint.record import read_record
 from areneon_ml.learner.config import RunConfig, read_run_config
@@ -34,6 +39,8 @@ from areneon_ml.loop.native_check_rule import load_native_check_rule
 from areneon_ml.loop.native_run import SUMMARY_DIR
 
 STATE = "own-model-check.json"
+#: The recorded result as the campaign wrote it.
+RESULT = "own-model-check-result.json"
 FORMAT = "own-model-check/1"
 _PPM = 1_000_000
 
@@ -79,6 +86,24 @@ def recorded_pass(run_dir: Path) -> dict[str, Any] | None:
     """What a checkpoint's simulator record says of the run's pass (``own_model_check``)."""
     result = _read(run_dir)["result"]
     return None if result is None or result["found"] != "pass" else result["pass"]
+
+
+def unrevoked_difference(run_dir: Path) -> Path | None:
+    """The result whose difference the run's ledger does not know yet, for the driver."""
+    result = _read(run_dir)["result"]
+    if result is None or result["found"] != "difference":
+        return None
+    logged = {(event["kind"], event["cause"]) for event in read_run_log(run_dir)}
+    if ("ledger", "check_difference") in logged:
+        return None
+    path = run_dir / SUMMARY_DIR / RESULT
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise OwnModelCheckError(f"native/{RESULT} cannot be read: {error}") from error
+    if sha256_hex(jcs(read_native_check_result_text(text))) != result["result_hash"]:
+        raise OwnModelCheckError(f"native/{RESULT} is not the recorded result")
+    return path
 
 
 # -- the event log -------------------------------------------------------------------------------
@@ -129,7 +154,7 @@ def hold_to_check(
         return None
     result = _read(run_dir)["result"]
     events = read_run_log(run_dir)
-    if any(event["cause"] == "check_difference" for event in events):
+    if ("mode", "check_difference") in {(event["kind"], event["cause"]) for event in events}:
         return None
     if result is not None and result["found"] == "difference":
         cause = "check_difference"
@@ -321,6 +346,9 @@ def record_check(
             "result_hash": result_hash,
             **({} if differs else {"pass": _pass_of(result, result_hash)}),
         }
+        directory = run_dir / SUMMARY_DIR
+        directory.mkdir(exist_ok=True)
+        layout.write_atomic(directory / RESULT, native_check_result_text(result).encode("utf-8"))
         # The state first: after a crash in between, this command or the driver logs the event.
         _write(run_dir, state)
         newest = layout.latest_complete(run_dir)

@@ -374,11 +374,6 @@ def check_teacher(config: CloneConfig, manifest: dict[str, Any]) -> None:
         raise CloneError("the TrainingSet is not synthetic: the cloning learner refuses it")
     if manifest.get("learner_ready") is not True:
         raise CloneError("the TrainingSet is not learner_ready: the cloning learner refuses it")
-    if "routed_behaviour_policy_id" in manifest:
-        raise CloneError(
-            "the TrainingSet is a native generation's (it has a routed_behaviour_policy_id): the "
-            "clone's records could not say which engine played it"
-        )
     if manifest.get("behaviour_policy_id") != teacher:
         raise CloneError(
             f"the TrainingSet was not played by the teacher {teacher!r}: "

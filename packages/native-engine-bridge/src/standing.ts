@@ -17,7 +17,7 @@
 //
 // The run's routing policy (`routing_format`, tier, experiment arm) is part of the standing and is checked against the ledger when
 // the standing is made: format 1 keeps a game off the native engine for a listed, unadmitted pair, format 2 routes on entities only.
-import { admissionHash, type BackendAdmission, type BackendEvent, BACKEND_EVENT_GENESIS, backendEventHash, checkClearHeads, checkRouting, backendEventHead, readBackendEvents, type RoutingPolicy, withCorpus } from "@areneon/differential";
+import { admissionHash, type BackendAdmission, type BackendEvent, BACKEND_EVENT_GENESIS, backendEventHash, checkClearHeads, checkRouting, backendEventHead, type NativeCheckResult, newTally, readBackendEvents, type RoutingPolicy, withCorpus } from "@areneon/differential";
 import type { ShadowReport } from "./shadow.ts";
 import { consequenceOf, type DifferenceClass } from "./classify.ts";
 import { REFERENCE_LIMIT } from "./shadow.ts";
@@ -193,6 +193,31 @@ export function afterShadow(standing: Standing, shadowed: Shadowed): { standing:
     }
   }
   return { standing: { ...standing, ledger, events, tainted, differing, mode }, decision: { kind: "rerun", attempt: shadowed.attempt + 1 } };
+}
+
+/**
+ * The standing after the check with the run's own model found a difference (ADR-031 erratum E31.2, Check 2): what was active in the
+ * differing steps is revoked and the earlier generations that played it are tainted, as after a shadow difference, and the run is on
+ * Showdown for good. The differing steps join the ledger as a corpus of their own: one item per differing battle, in index order; an
+ * entity first seen above the listed differences takes the first position the list does not hold.
+ */
+export function afterOwnModelCheck(standing: Standing, where: At, result: NativeCheckResult, resultHash: string): Standing {
+  if (result.differing_battles === 0) throw new StandingError("the check found no difference");
+  const tally = newTally({ id: `own-model-check-${resultHash.slice(0, 16)}`, kind: "regression", seed: result.corpus.campaign_seed, pool: result.corpus.pool_hash, battles: result.differing_battles });
+  const listed = new Map(result.differences.map((d, position) => [d.index, position]));
+  tally.items = result.differing_battles;
+  tally.keys.push(resultHash);
+  tally.seen.add(resultHash);
+  for (const { id, battles, first_index } of result.differing_entities) {
+    tally.entities.set(id, { present: battles, exercised: 0, equal: 0, differing: battles, first_difference: listed.get(first_index) ?? result.differences.length });
+  }
+  const ledger = withCorpus(standing.ledger, tally);
+  let events = append(standing.events, where, { kind: "ledger", cause: "check_difference", admission_hash: admissionHash(ledger) });
+  const hit = new Set(result.differing_entities.map((e) => e.id));
+  const newly = sortedUnique(standing.history.filter((h) => h.entities.some((e) => hit.has(e))).map((h) => h.generation)).filter((g) => g < where.generation && !standing.tainted.includes(g));
+  if (newly.length > 0) events = append(events, where, { kind: "taint", cause: "check_difference", generations: newly as [number, ...number[]] });
+  if (!events.some((e) => e.kind === "mode" && e.cause === "check_difference")) events = append(events, where, { kind: "mode", cause: "check_difference", backend_mode: "showdown" });
+  return { ...standing, ledger, events, mode: "showdown", tainted: sortedUnique([...standing.tainted, ...newly]) };
 }
 
 /** The owner or the operator switches the mode (`owner_decision` either way, `operator_off` only to showdown). */

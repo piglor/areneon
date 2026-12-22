@@ -31,6 +31,7 @@ from typing import Any
 
 import torch
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_contracts.native_check_result import NativeCheckResultError
 
 from areneon_ml import stopwatch
 from areneon_ml.checkpoint.binding import BINDING_NAME, binding_bytes
@@ -80,7 +81,12 @@ from areneon_ml.loop.native_run import (
     standing_state,
     summary_dir,
 )
-from areneon_ml.loop.own_model_check import OwnModelCheckError, hold_to_check, recorded_pass
+from areneon_ml.loop.own_model_check import (
+    OwnModelCheckError,
+    hold_to_check,
+    recorded_pass,
+    unrevoked_difference,
+)
 from areneon_ml.loop.play import GenerationPlayer, PlayRequest
 from areneon_ml.loop.population_provenance import (
     PopulationProvenanceError,
@@ -384,6 +390,7 @@ class Loop:
                     if layout.generation_dir(self.run_dir, g).is_dir()
                 ],
             )
+            self._revoke_difference(self.native, newest.generation if newest else 0)
         if newest is None:
             self._frozen = self._initial()
         else:
@@ -677,6 +684,28 @@ class Loop:
                     raise play_error from recovery
             raise
         return self._stage_native(work, request)
+
+    def _revoke_difference(self, native: NativeRun, last_committed: int) -> None:
+        """After a difference in the check with the run's own model: revoke what was active in it
+        and taint the generations that played it, once. The answer is kept like an aborted
+        generation's summary, so a crash at any point is repaired by the next start."""
+        try:
+            result = unrevoked_difference(self.run_dir)
+            if result is None:
+                return
+            standing = standing_state(native, self.run_dir, last_committed)
+        except (OwnModelCheckError, NativeCheckResultError, NativeStandingError) as error:
+            raise LoopError(str(error)) from error
+        revocation = getattr(self.player, "revocation", None)
+        if revocation is None:
+            raise LoopError("the play side cannot revoke what the check found")
+        directory = summary_dir(self.run_dir)
+        name = f"g{last_committed + 1:06d}.json"
+        state_path = directory / f".state-{name}"
+        layout.write_atomic(state_path, jcs(standing) + b"\n")
+        found = revocation(state_path, result, int(time.time()))
+        layout.write_atomic(directory / f".summary-{name}", jcs(found) + b"\n")
+        recover_aborted(self.run_dir)
 
     def _native_request(
         self, generation: int, pair: str, last_committed: int
@@ -1048,6 +1077,25 @@ def _population_inputs(
         raise LoopError(f"population: {exc}") from exc
 
 
+def _lineage_records(run_dir: Path, newest: int) -> list[CheckpointRecord]:
+    """The records of a single lineage's committed generations. One whose games were partly native
+    has to say so (``simulators``): adoption reads the engine and its tier only there."""
+    records = []
+    for generation in range(newest + 1):
+        directory = layout.generation_dir(run_dir, generation)
+        league = directory / "league-run.json"
+        native = layout.read_json(league).get("native") if league.exists() else None
+        for role in ROLES:
+            record = read_record(layout.read_json(directory / "records" / f"{role}.json"))
+            if native is not None and native["native_games"] > 0 and record.simulators is None:
+                raise LoopError(
+                    f"generation {generation} played games natively and its {role} record names no "
+                    "simulator: it was written before records did, and is no evidence of provenance"
+                )
+            records.append(record)
+    return records
+
+
 def provenance_inputs(
     run_dir: Path, *, allow_pruned: bool = False
 ) -> tuple[list[CheckpointRecord], dict[str, list[str]]]:
@@ -1063,13 +1111,7 @@ def provenance_inputs(
     if "members" in newest.manifest:
         found, registry = _population_inputs(run_dir, newest, allow_pruned=allow_pruned)
         return [record for record, _ in found], registry
-    records = [
-        read_record(
-            layout.read_json(layout.generation_dir(run_dir, g) / "records" / f"{role}.json")
-        )
-        for g in range(newest.generation + 1)
-        for role in ROLES
-    ]
+    records = _lineage_records(run_dir, newest.generation)
     return records, sources_registry(run_dir, allow_pruned=allow_pruned)
 
 
@@ -1081,13 +1123,7 @@ def provenance_graph(run_dir: Path) -> ProvenanceGraph:
     if "members" in newest.manifest:
         found, registry = _population_inputs(run_dir, newest)
         return ProvenanceGraph([record for record, _ in found], registry)
-    records = [
-        read_record(
-            layout.read_json(layout.generation_dir(run_dir, g) / "records" / f"{role}.json")
-        )
-        for g in range(newest.generation + 1)
-        for role in ROLES
-    ]
+    records = _lineage_records(run_dir, newest.generation)
     return ProvenanceGraph(records, sources_registry(run_dir))
 
 

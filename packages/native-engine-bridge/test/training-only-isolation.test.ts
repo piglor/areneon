@@ -37,6 +37,8 @@ export const HOMES = /^packages\/native-engine-bridge\/|^ml\/areneon_ml\/native_
 export const ALLOWED_USERS = new Set([
   // The training play script (N7 S7 wires it here; named now so the scan never needs loosening).
   "packages/team-dataset/scripts/play-generation.ts",
+  // What a difference in the check with the run's own model revokes: the loop's driver asks for it. It reads two files, resumes the standing and prints.
+  "packages/team-dataset/src/own-model-check.ts",
   // The admission and measurement tools of the backend (see isolation.test.ts).
   "packages/team-dataset/src/native-campaign.ts",
   "packages/team-dataset/src/native-campaign-cli.ts",
