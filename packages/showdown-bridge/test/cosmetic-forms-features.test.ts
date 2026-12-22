@@ -1,8 +1,15 @@
 // A cosmetic forme (Florges-Blue) as the opposing Pokemon and as an own Pokemon, with and without a nickname, through the
 // `probe-damage` builder: the rows equal the base species' (Florges) and nothing but the shown forme is read from the channel.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { type CandidateFeatures, candidateFeatures, type FeatureConfigs } from "../src/candidate-features.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
+import { resolveFormat } from "../src/index.ts";
 import { playerChannel } from "../src/player-channel.ts";
+import { randomLegalActor } from "../src/random-legal.ts";
+import { runBattle } from "../src/runner.ts";
+import { importPaste, validateTeam } from "../src/teams.ts";
 import { type Captured, capture, config, corpus, engine, mechanics, snapshot, stubProbe, vocabulary } from "./damage-aware-support.ts";
 
 let c: Captured;
@@ -71,4 +78,29 @@ describe("an own cosmetic forme", () => {
     const own = ownAs(nick);
     expect(build(own.lines, own.team).rows.length).toBeGreaterThan(0);
   });
+});
+
+describe("a team as the training pool makes it (imported, then validated)", () => {
+  const FORM_SET = ["Florges-Blue @ Sitrus Berry  ", "Ability: Flower Veil  ", "Level: 50  ", "EVs: 32 HP / 32 SpA / 2 SpD  ", "Modest Nature  ", "- Moonblast", "- Protect", "- Dazzling Gleam", "- Calm Mind  "].join("\n");
+
+  it("carries the base species' name for an unnicknamed forme, and plays", async () => {
+    const dev = readFileSync(join(import.meta.dirname, "..", "..", "..", "fixtures", "teams", GOLDEN_FORMAT, "datasets", "fixtures-v1", "teams-dev.jsonl"), "utf8");
+    const blocks = (JSON.parse(dev.split("\n")[0] as string).paste as string).split("\n\n").filter((b) => b.trim() !== "");
+    const team = importPaste(engine, `${[FORM_SET, ...blocks.slice(1)].join("\n\n")}\n`);
+    expect(validateTeam(engine, resolveFormat(engine, GOLDEN_FORMAT), team).valid).toBe(true);
+    // the validator fills the empty name with the base species' name: what the engine then prints in every ident
+    expect(team.slice(0, 2).map((s) => [s.name, s.species])).toEqual([["Florges", "Florges-Blue"], ["Gourgeist", "Gourgeist-Small"]]);
+    const seen: string[] = [];
+    const play = randomLegalActor(7);
+    const result = await runBattle({
+      engine,
+      formatId: GOLDEN_FORMAT,
+      seed: (corpus[0] as { seed: string }).seed,
+      teams: { p1: team, p2: team },
+      actors: { p1: (r, ctx) => (seen.splice(0, seen.length, ...(ctx?.channel ?? [])), play(r, ctx)), p2: randomLegalActor(8) },
+      maxTurns: 2,
+    });
+    expect(result).toBeDefined();
+    expect(seen.some((l) => l.startsWith("|poke|p1|Florges-Blue, "))).toBe(true);
+  }, 60_000);
 });
