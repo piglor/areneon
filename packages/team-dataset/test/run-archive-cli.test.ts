@@ -1,4 +1,4 @@
-import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deleteIsDenied, type InMemoryObjectStore, ObjectStoreError, R2ObjectStore } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -75,6 +75,14 @@ describe("the results archive command", () => {
     const sleep = (): Promise<void> => Promise.resolve(rmSync(join(dir, "native/.own-model-check-next.json")));
     expect(await cli(args("push", dir, "--follow", "--until-generation", "0"), { sleep })).toBe(0);
     expect(said[0]).toContain("run_busy");
+  });
+
+  it("checks the credential for a run that has only its config, before it starts", async () => {
+    put(root, "inputs/run-config.json", JSON.stringify(tinyConfig()));
+    put(root, "inputs/dataset/teams.jsonl", "");
+    expect(await cli(args("check", join(root, "inputs")))).toBe(0);
+    expect(said).toEqual([`{"run_key":"${RUN_KEY}","generations":0,"delete_denied":true}`]);
+    expect(existsSync(join(root, "inputs.push"))).toBe(false);
   });
 
   it("refuses a second push, and a run config that names somebody, before anything is stored", async () => {

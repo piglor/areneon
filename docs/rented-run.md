@@ -25,16 +25,16 @@ before the real ones.
 | vCPUs | 12 | 36 |
 | Memory | 20 GiB | 56 GiB |
 | GPU memory | 16 GB | 60 GB on one GPU |
-| Disk for 40 generations of 2,304 games | 182 GiB in all | 637 GiB in all |
+| Disk for 40 generations of 2,304 games | 172 GiB | 597 GiB |
 
-With K = 1 the runs still share one disk, so without pruning it needs the 637 GiB too. `--prune-keep` (step 6) needs
-far less, but the setup asks for the full plan it is given: give it one run's plan then.
+With K = 1 the four runs still share one disk: without pruning it needs the 597 GiB too. With `--prune-keep` (step 5) one
+run's 172 GiB is enough.
 
 **At home** a pulled run takes 2.4 GB for each generation of 2,304 games: about 100 GB a run. In the bucket it is about
 11 GB a run.
 
 - [ ] The table above is filled in, and the machine fits it.
-- [ ] A test shows that home has the free disk for at least one pulled run.
+- [ ] Home has the free disk for at least one pulled run (`df -h`).
 
 ## 2. Prepare at home
 
@@ -90,8 +90,9 @@ far less, but the setup asks for the full plan it is given: give it one run's pl
 - [ ] In every shell from here on:
 
   ```bash
-  cd ~/areneon; export PATH="$(jq -r .node_bin .tmp/run-host/installed.json 2>/dev/null || .venv/bin/python -c \
-    'import json; print(json.load(open(".tmp/run-host/installed.json"))["node_bin"])'):$PATH"
+  cd ~/areneon
+  NODE_BIN=$(.venv/bin/python -c 'import json; print(json.load(open(".tmp/run-host/installed.json"))["node_bin"])')
+  export PATH="$NODE_BIN:$PATH"
   RUN=<run_key>
   with() ( set -a; . "$1"; set +a; shift; "$@" )      # a credential for one command only
   ```
@@ -136,7 +137,8 @@ far less, but the setup asks for the full plan it is given: give it one run's pl
 - [ ] With K above 1, do the same for the next run. With K = 1, start the next run when this one has ended and step 7
   allows it.
 
-To free the disk while the run plays, add `--prune-keep 2` to the start (`docs/run-watchdog.md`).
+To free the disk while the run plays, add `--prune-keep 2` to the start. It deletes only what the results bucket has
+(`docs/run-watchdog.md`).
 
 ## 6. Watch it
 
@@ -147,18 +149,18 @@ To free the disk while the run plays, add `--prune-keep 2` to the start (`docs/r
   ```bash
   cat ".tmp/runs/$RUN.watch/watch.json"          # heartbeat_unix is fresh, push_silent is null, used_seconds
   tail -n 3 ".tmp/runs/$RUN.watch/watchdog.log" ".tmp/push-$RUN.log"
-  cat ".tmp/runs/$RUN.push/state.json" | head -c 200    # confirmed_generation goes up
+  head -c 200 ".tmp/runs/$RUN.push/state.json"   # confirmed_generation goes up
   ```
 
 - [ ] **[owner]** Before the results credential ends, make a new one, put it into `~/results-$RUN.env`, end the push with
-  `kill <its process number>` and start it again.
+  `kill <pid>` (in `.tmp/runs/$RUN.push/heartbeat.json`) and start it again.
 
 | What you see | What to do |
 | --- | --- |
 | `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on (rename it to `accepted-stop-1.json`, start again) or go to step 7 |
 | `push_silent` has a reason | Read the push's log, start the push again |
 | The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
-| The machine is gone | Rent another, do steps 3 and 4, pull the run into `.tmp/runs/$RUN` with a credential that may read `results/<run_key>/` (`docs/run-results.md`), then step 5 |
+| The machine is gone | Rent another, do steps 3 and 4, pull the run with the results credential (the command of step 9, with `--out .tmp/runs/$RUN`), then step 5 |
 
 To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
 played is lost.
@@ -175,7 +177,7 @@ played is lost.
 
 ## 8. Give the machine back
 
-- [ ] **[owner]** At home, pull at least the shortest run and see that it passes (step 9), before the machine is gone.
+- [ ] **[owner]** At home, pull one run and see that it passes (step 9), while the machine is still there.
 - [ ] **[owner]** Destroy the machine at the provider. Nothing technical stops you from doing this too early: the
   provider knows nothing of step 7.
 - [ ] **[owner]** Delete its disks, and look that no snapshot, image or backup is left.

@@ -19,10 +19,11 @@ The variables are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_SESSION_TOK
 
 ## On the machine
 
-Check the credential before the run starts, once the run directory exists:
+Check the credential before the run starts. `--run-dir` may be the directory of the fetched inputs, which holds the run
+config as well:
 
 ```bash
-node packages/team-dataset/scripts/run-archive.ts check --run-dir .tmp/runs/my-run --bucket <results bucket>
+node packages/team-dataset/scripts/run-archive.ts check --run-dir .tmp/inputs/my-run --bucket <results bucket>
 ```
 
 Then push beside the run, in a second terminal:
