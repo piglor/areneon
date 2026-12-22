@@ -420,9 +420,11 @@ function mixSlot(i: number, list: readonly DisguiseAssignment[]): SlotMarginal {
   const slotsOf = list.map((a) => a.slots[i] as SlotBelief);
   const first = slotsOf[0] as SlotBelief;
   if (list.length === 1) {
-    // One assignment has probability 1: its own numbers.
-    const { formes, cells: _cells, ...own } = first;
-    return { ...own, formes: formes.map(({ id, mega, p }) => ({ id, mega, p })).sort((a, b) => compare(a.id, b.id)) };
+    // One assignment has probability 1: its own numbers. The slot lists its formes in the prior's order and the marginal in the order of
+    // the ids, and the first of equally likely formes is the mode: it is taken again.
+    const { formes: listed, cells: _cells, ...own } = first;
+    const formes = listed.map(({ id, mega, p }) => ({ id, mega, p })).sort((a, b) => compare(a.id, b.id));
+    return { ...own, mode: { ...own.mode, forme: mode(formes) }, formes };
   }
   const fold = <K extends string | null>(pick: (s: SlotBelief) => readonly Marginal<K>[]): Marginal<K>[] => {
     const out = new Map<K, Ratio>();
