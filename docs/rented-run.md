@@ -25,7 +25,7 @@ engine. Do not rent before that is done.
 | `COMMIT` | One full commit hash for all runs. It needs a native module Release (`docs/colab-native-profile.md`) |
 | `GAMES` | All games of one generation in the run configs, baselines included |
 | `K` | Runs side by side. 1 means one after the other |
-| Hours | The most hours one run may take (`max_hours`), and the most the whole rental may take |
+| Hours | The most hours one run may take (`max_hours`), and the most the whole rental may take: the runs, the final matches and the 50,000 battles of step 9, whose hours are known only after a sample |
 | Money | The most the whole rental may cost: hours times the hourly price, storage and traffic included |
 | Provider | Open. It must offer the machine below, a hard limit on runtime or spending, and disks that are really deleted |
 
@@ -45,7 +45,7 @@ run's 172 GiB is enough.
 month, which is an assumption: look at the current price.
 
 **At home** you keep a slim copy, an estimated 180 MB a run: the records, reports, metrics, event log, watch records,
-match results and the last generation's two checkpoints. It is only to keep and to read: neither a training run nor an
+match results and the last generation's two checkpoints. The chosen run's copy also has its 50,000 battles, about 300 MB. It is only to keep and to read: neither a training run nor an
 evaluation can go on from it. Those need a full copy, about 100 GB a run. The full data stays in the
 bucket until you decide.
 
@@ -97,7 +97,7 @@ bucket until you decide.
   machine, the third stays at home:
   - inputs: read only, `runs/<run_key>/inputs/` of the inputs bucket;
   - results: `PutObject`, `GetObject`, `HeadObject` and `ListObjectsV2` only, `results/<run_key>/` of the results bucket;
-  - home: read only, `results/<run_key>/` of the results bucket. Step 9 uses it; make it only then if it would end before.
+  - home: read only, `results/<run_key>/` of the results bucket. Step 10 uses it; make it only then if it would end before.
 - [ ] **[owner]** Put each into a file of its own, outside the checkout: the first two on the machine, the third at home
   as `~/home-<run_key>.env`. Type or paste it in an editor, never
   on a command line:
@@ -189,7 +189,7 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 | `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on (rename it to `accepted-stop-1.json`, the next one to `accepted-stop-2.json` and so on, and start again) or go to step 7 |
 | `push_silent` has a reason | Read the push's log, start the push again |
 | The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
-| The machine is gone | Rent another, do steps 3 and 4, pull the run there: the command of step 9 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
+| The machine is gone | Rent another, do steps 3 and 4, pull the run there: the command of step 10 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
 
 To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
 played is lost.
@@ -212,7 +212,7 @@ played is lost.
 They are too heavy for the PC at home, so they are played here, before the machine goes.
 
 - [ ] Every run reached generation 40, and step 7 allowed each of them. If a run was lost with another machine, pull it
-  onto this one first (the command of step 9 without `--slim`, `--out .tmp/runs/<run_key>`).
+  onto this one first (the command of step 10 without `--slim`, `--out .tmp/runs/<run_key>`).
 - [ ] Make the evaluation teams, in a few minutes. The command refuses a set whose hash is not the one in the reviewed file,
   and teams that a run trained on:
 
@@ -264,7 +264,34 @@ They are too heavy for the PC at home, so they are played here, before the machi
   Only if storing does not work, copy the results by hand (`scp -r <machine>:areneon/.tmp/runs/<first run>.progress .`,
   and the file `<first run>.progress.looks.jsonl` beside it).
 
-## 9. Pull slim copies, at home
+## 9. Play the chosen pair's part of the native campaign, on the machine
+
+Only for the run whose pair was chosen by the matches: its generation 40 plays 50,000 battles that show whether the native
+engine may be used further (`docs/native-pair-campaign.md`). Its weights are here, so it is played here.
+
+- [ ] See what it costs. This plays a small sample, prints the hours and ends:
+
+  ```bash
+  RUN=<the chosen run>
+  CAMPAIGN=(.venv/bin/python -m areneon_ml.loop.pair_campaign --run-dir ".tmp/runs/$RUN" --generation 40 --engine-data <engine data>)
+  "${CAMPAIGN[@]}" --estimate-only
+  ```
+
+- [ ] **[owner]** The hours times the price still fit the money, and the provider's own limit is late enough. Raise it if not.
+- [ ] Play it. It stops when the hours are used up:
+
+  ```bash
+  nohup setsid "${CAMPAIGN[@]}" --max-hours <hours> > ".tmp/campaign-$RUN.log" 2>&1 &
+  tail -f ".tmp/campaign-$RUN.log"       # Ctrl-C ends only the looking
+  ```
+
+  It is finished when the log says `DONE`. When it says that it is not finished, or the machine restarted, give the same command
+  again: it goes on. When the pair did not pass or the engines differ, more hours do not help; go on with step 10.
+- [ ] Store it, and ask `release` once more for this run, with the two commands of step 8. `release` refuses while a campaign is
+  going on or not finished. One that did not pass is never finished: keep its `campaign.json` and logs by hand if you want them,
+  and give `--anyway` after reading that nothing else is on the list.
+
+## 10. Pull slim copies, at home
 
 - [ ] Pull a slim copy of each run, from a checkout at `COMMIT`, with the home credential of step 4. Nothing here is heavy:
 
@@ -278,16 +305,16 @@ They are too heavy for the PC at home, so they are played here, before the machi
   your eyes only, never an input of a policy or of training.
 - [ ] For each run it printed `"slim":true`, and `runs/<first run>.progress/` has the match results.
 
-## 10. Give the machine back
+## 11. Give the machine back
 
-- [ ] **[owner]** Step 9 is done for **every** run.
+- [ ] **[owner]** Step 10 is done for **every** run.
 - [ ] **[owner]** Destroy the machine at the provider. Nothing technical stops you from doing this too early: the
-  provider knows nothing of steps 7 and 8.
+  provider knows nothing of steps 7 to 9.
 - [ ] **[owner]** Delete its disks, and look that no snapshot, image or backup is left.
 - [ ] **[owner]** Revoke every temporary credential.
 - [ ] **[owner]** Look at the provider's bill a day later: nothing is counting any more.
 
-## 11. Later
+## 12. Later
 
 - [ ] **[owner]** When the full data is not needed any more: the delete accepts only a full copy, so make one where
   there is room, and follow "Deleting the results from the bucket" in `docs/run-results.md`.

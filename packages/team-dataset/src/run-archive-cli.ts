@@ -30,6 +30,7 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { assertPairHealthReport, readPairCampaignState } from "./pair-campaign-files.ts";
 import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, parse, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
 import type { CampaignPorts } from "./run-archive-campaign.ts";
 import { evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
@@ -155,7 +156,7 @@ function verifiedDatasets(dir: string, datasets: readonly string[], deps: RunArc
 }
 
 /** What a battle campaign beside the run is checked with; the dataset is read only when there is one. */
-const campaignPorts = (dir: string, deps: RunArchiveDeps): CampaignPorts => ({ teams: () => deps.syntheticTeams(parse(join(dir, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig), readers: {} });
+const campaignPorts = (dir: string, deps: RunArchiveDeps): CampaignPorts => ({ teams: () => deps.syntheticTeams(parse(join(dir, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig), readers: { "campaign.json": readPairCampaignState, "pair-tests.health.json": assertPairHealthReport } });
 
 /**
  * Whether the machine may be given up; with `anyway`, what goes with it. An expired credential is a likely reason to ask, so
