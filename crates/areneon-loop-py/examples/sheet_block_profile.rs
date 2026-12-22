@@ -3,9 +3,9 @@
 //!
 //! `cargo run --release --example sheet_block_profile -- <dex.json> <open-dex.json> <repeats>`
 //!
-//! One line per regime: the decisions, and the median, mean and 99th percentile microseconds of a row with the block (built,
-//! encoded and hashed, the trapping check on the engine included), of the same row without it, and of the whole channel read to
-//! each request. One thread. It is a measurement of this machine at this time: nothing it prints enters a record or a hash.
+//! One line per regime and kind of request (a move, a forced switch, Team Preview): the rows, those the encoder refused, and the
+//! median, mean and 99th percentile microseconds the block adds to a row (the row with it, built, encoded and hashed, the
+//! trapping check on the engine included, less the same row without it), of the row without it, and of the channel's new lines read. One thread. It is a measurement of this machine at this time: nothing it prints enters a record or a hash.
 
 use std::fmt::Write;
 use std::path::PathBuf;
@@ -82,10 +82,33 @@ fn encoder(format: &str, prior: &str, regime: Regime, dex: &str, with_sheet: boo
 
 /// Median, mean and 99th percentile, in microseconds.
 fn summary(mut ns: Vec<u128>) -> String {
+    if ns.is_empty() {
+        return "none".to_owned();
+    }
     ns.sort_unstable();
     let at = |permille: usize| ns[(ns.len() - 1) * permille / 1000] / 1000;
     let mean = ns.iter().sum::<u128>() / ns.len() as u128 / 1000;
     format!("median {} mean {mean} p99 {}", at(500), at(990))
+}
+
+/// The timings of one kind of request.
+#[derive(Default)]
+struct Kind {
+    refused: usize,
+    block: Vec<u128>,
+    bare: Vec<u128>,
+    read: Vec<u128>,
+}
+
+/// The kind of a request line that has a row: its position in [`KINDS`].
+const KINDS: [&str; 3] = ["move", "forced switch", "team preview"];
+
+fn kind_of(raw: &str) -> usize {
+    if raw.contains("\"teamPreview\":true") {
+        2
+    } else {
+        usize::from(raw.contains("\"forceSwitch\":"))
+    }
 }
 
 fn profile(name: &str, reference: &str, folder: &str, regime: Regime, dex: &str, repeats: usize) {
@@ -101,8 +124,7 @@ fn profile(name: &str, reference: &str, folder: &str, regime: Regime, dex: &str,
     let without = encoder(closed, prior, regime, dex, false);
     let mut arena = RowArena::new(&with, 1, MAX_CANDIDATES);
     let mut bare = RowArena::new(&without, 1, MAX_CANDIDATES);
-    let (mut sheet, mut plain, mut sync) = (Vec::new(), Vec::new(), Vec::new());
-    let mut refused = 0;
+    let mut kinds: [Kind; 3] = std::array::from_fn(|_| Kind::default());
     for battle in reference["battles"].as_array().expect("battles") {
         let id = battle["id"].as_str().expect("a battle id");
         let file = read(&format!("fixtures/showdown/{format}/{folder}/{id}.json"));
@@ -128,27 +150,32 @@ fn profile(name: &str, reference: &str, folder: &str, regime: Regime, dex: &str,
                     let since = Instant::now();
                     let found = a.encode(&with, kind, &[], &mut arena, 0, 0);
                     let took = since.elapsed().as_nanos();
-                    if found.is_err() {
-                        refused += 1;
-                        continue;
-                    }
-                    sync.push(read);
-                    sheet.push(took);
                     let since = Instant::now();
                     b.encode(&without, kind, &[], &mut bare, 0, 0)
                         .expect("a row without the block");
-                    plain.push(since.elapsed().as_nanos());
+                    let plain = since.elapsed().as_nanos();
+                    let of = &mut kinds[kind_of(raw)];
+                    if found.is_err() {
+                        of.refused += 1;
+                        continue;
+                    }
+                    of.block.push(took.saturating_sub(plain));
+                    of.bare.push(plain);
+                    of.read.push(read);
                 }
             }
         }
     }
-    println!(
-        "{name}: {} rows ({refused} refused); us per decision: with the block {}; without {}; channel read {}",
-        sheet.len(),
-        summary(sheet.clone()),
-        summary(plain),
-        summary(sync),
-    );
+    for (kind, of) in KINDS.iter().zip(kinds) {
+        println!(
+            "{name}, {kind}: {} rows, {} refused; us per decision: the block adds {}; the row without it {}; new lines read {}",
+            of.block.len(),
+            of.refused,
+            summary(of.block),
+            summary(of.bare),
+            summary(of.read),
+        );
+    }
 }
 
 fn main() {
