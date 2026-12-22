@@ -12,7 +12,7 @@
 // A refused belief is a block with `source.refusal` (a fixed code) and every field `unknown`, counted per code: no
 // silent zero and no rule fallback. A defect of the run (`BELIEF_DEFECTS`) is thrown by the port and propagates.
 
-import { interpretChannel, type PublicFlag, type PublicSide, type PublicState } from "@areneon/public-state";
+import { createInterpreter, type PublicFlag, type PublicInterpreter, type PublicSide, type PublicState } from "@areneon/public-state";
 import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import type { OpponentSheet } from "@areneon/schema/types/v1/opponent-sheet.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
@@ -20,7 +20,7 @@ import type { VersionManifest } from "./formats.ts";
 import { engineSheetOf, sheetWithBrought } from "./sheet-builders.ts";
 import { type SheetCounts, sortedByCode } from "./sheet-counts.ts";
 import type { SheetRegime } from "./sheet-regimes.ts";
-import { createTrappingCheck, type TrappingCheckPort } from "./trapping-check.ts";
+import { type ScenarioMemo, createTrappingCheck, type TrappingCheckPort } from "./trapping-check.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
 
 /** The reviewed `k` values the block was cut with (E4 point 1). */
@@ -133,12 +133,14 @@ export function createSheetBuilder(context: BeliefFeaturesContext, regime: Sheet
   let requests = 0;
   let refused = 0;
   const byCode = new Map<string, number>();
+  // A builder is one game's: the trapping scenarios of the game that are the same scenario are played once.
+  const scenarios: ScenarioMemo = new Map();
   return {
     build({ request, team, state, flags }) {
       if (regime === "closed" && state.opponent.sheet !== undefined) throw new BeliefFeaturesError("a closed-format game has no engine-sent sheet");
       // The open regime's block needs the sheet (and an unflagged channel) before the belief is worth computing.
       const sheet = regime === "open" ? engineSheetOf(state.opponent, flags) : undefined;
-      const trapping = createTrappingCheck({ engine, vocabulary, scenario_id }, { request, team, state });
+      const trapping = createTrappingCheck({ engine, vocabulary, scenario_id, scenarios }, { request, team, state });
       // A refusal caused by the engine-sent sheet (`refusal_detail`, not part of the closed block) is counted under its own key.
       const { refusal_detail: detail, ...block } = port.sheet({ opponent: state.opponent, flags, trapping });
       requests += 1;
@@ -199,11 +201,39 @@ export class SheetInputError extends Error {
  * lines with the shared reader, takes the request it ends in and the reader's opponent half and flags, and builds.
  */
 export function sheetForChannel(builder: SheetBuilder, input: { readonly player: string; readonly lines: readonly string[]; readonly team: readonly Readonly<PokemonSet>[] }): OpponentSheet {
-  const run = interpretChannel(input.player, input.lines);
-  const frame = run.frames[run.frames.length - 1];
-  if (frame === undefined || frame.kind !== "request") throw new SheetInputError("the channel does not end in a request");
-  const request = run.requests[frame.request - 1] as EngineRequest;
-  return builder.build({ request, team: input.team, state: frame.state, flags: run.flags });
+  const read = readTo(builder, input.player, input.lines);
+  if (read.kind !== "request") throw new SheetInputError("the channel does not end in a request");
+  const request = read.reader.requests()[read.reader.requestCount() - 1] as EngineRequest;
+  return builder.build({ request, team: input.team, state: read.reader.snapshot(), flags: read.flags });
+}
+
+/** A channel read so far: the lines taken, the flags they raised and the kind of the last one. */
+interface ChannelRead {
+  readonly player: string;
+  readonly reader: PublicInterpreter;
+  readonly lines: string[];
+  readonly flags: PublicFlag[];
+  kind: string;
+}
+
+/** The channel each builder last read: a game's requests are growing prefixes of one channel, so a request costs its new lines only. */
+const reads = new WeakMap<SheetBuilder, ChannelRead>();
+
+/** The shared reader after `lines`: the builder's own reading continued when they extend it line for line, else a fresh one. The state is that of the lines alone either way. */
+function readTo(builder: SheetBuilder, player: string, lines: readonly string[]): ChannelRead {
+  let read = reads.get(builder);
+  if (read === undefined || read.player !== player || read.lines.length > lines.length || read.lines.some((line, i) => line !== lines[i])) {
+    read = { player, reader: createInterpreter({ player }), lines: [], flags: [], kind: "" };
+    reads.set(builder, read);
+  }
+  for (let index = read.lines.length; index < lines.length; index++) {
+    const line = lines[index] as string;
+    const { kind, flagged } = read.reader.feed(line);
+    if (flagged !== null) read.flags.push({ index, line, reason: flagged });
+    read.lines.push(line);
+    read.kind = kind;
+  }
+  return read;
 }
 
 /** The sheet builders' counts of one process's games, summed (a generation's blocks and refusals by code). */
