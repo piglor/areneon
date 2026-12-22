@@ -94,8 +94,11 @@ class Peaks:
     #: The ``inference_device`` value of a run whose config says ``generation.inference.device``
     #: (ADR-030 step 4, #1458): where its policy workers' batched passes ran.
     inference_device: dict[str, Any] | None = None
-    #: The ``tensor_audit`` value of a generation with natively played games (ADR-032 section 5.4).
+    #: The ``tensor_audit`` value of a native run's generation (ADR-032 section 5.4): ``checked`` is
+    #: 0 when every game went to Showdown.
     tensor_audit: dict[str, Any] | None = None
+    #: The ``sheet_blocks`` value of its committed attempt when the encoder reads opponent sheets.
+    sheet_blocks: dict[str, Any] | None = None
 
 
 def build_metrics(
@@ -141,6 +144,8 @@ def build_metrics(
         record["inference_device"] = peaks.inference_device
     if peaks.tensor_audit is not None:
         record["tensor_audit"] = peaks.tensor_audit
+    if peaks.sheet_blocks is not None:
+        record["sheet_blocks"] = peaks.sheet_blocks
     validate("run-metrics", record)
     return record
 
@@ -226,6 +231,14 @@ def _check_diagnostics(raw: dict[str, Any], config: RunConfig) -> None:
         check_inference_device(raw["inference_device"], config)
     if "tensor_audit" in raw:
         check_tensor_audit(raw["tensor_audit"])
+    if "sheet_blocks" in raw:
+        check_sheet_blocks(raw["sheet_blocks"])
+
+
+def check_sheet_blocks(found: dict[str, Any]) -> None:
+    """No more blocks are built again than decisions were played with one."""
+    if found["recomputed"] > found["decisions"]:
+        raise MetricsError("no more sheet blocks can be recomputed than decisions had one")
 
 
 def check_tensor_audit(found: dict[str, Any]) -> None:

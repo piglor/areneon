@@ -9,17 +9,19 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import EVENT_LOG, STAGED, read_run_log
+from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.native_run import (
     HISTORY,
     NativeRun,
     NativeStandingError,
+    native_diagnostics,
     standing_state,
 )
 from areneon_ml.loop.play import PlayError, PlayRequest
@@ -106,6 +108,7 @@ def test_a_native_run_stages_events_and_history_and_appends_after_the_commit(
     assert player.states[0]["ledger"] == {"marker": "ledger"}
     assert player.states[0]["events"] == []
     assert "threads" not in player.states[0]
+    assert "audit" not in player.states[0]
     assert len(player.states[1]["events"]) == 1
     assert player.states[1]["committed"] == [{"generation": 1, "entities": ["species:x"]}]
     first = layout.generation_dir(tmp_path, 1)
@@ -370,3 +373,35 @@ def test_a_ledger_delta_without_a_ledger_event_in_the_log_is_refused(tmp_path: P
     layout.write_json(generation / "native-ledger-delta.json", {"after_seq": 3, "delta": DELTA})
     with pytest.raises(NativeStandingError, match="no ledger event"):
         standing_state(NativeRun(ledger={}, routing={}), tmp_path, 1)
+
+
+class DiagnosticPlayer(NativePlayer):
+    """A native player whose summary reports an audit that ran and the opponent sheet blocks."""
+
+    AUDIT: ClassVar[dict[str, Any]] = {"mode": "full", "checked": 9, "mismatched": 0, "ms": 4}
+    BLOCKS: ClassVar[dict[str, Any]] = {"decisions": 9, "recomputed": 9, "ms": 120}
+
+    def play(self, request: PlayRequest) -> None:
+        super().play(request)
+        assert request.native is not None
+        path = request.native.summary_path
+        found = layout.read_json(path) | {"tensor_audit": self.AUDIT, "sheet_blocks": self.BLOCKS}
+        layout.write_json(path, found)
+
+
+def metrics_of(run: Path, player: NativePlayer) -> dict[str, Any]:
+    """The run metrics of generation 1 of a native run."""
+    loop(run, player).run(1)
+    found: dict[str, Any] = json.loads(metrics_path(run, 1).read_text())
+    return found
+
+
+def test_the_run_metrics_carry_the_summarys_audit_and_sheet_blocks(tmp_path: Path) -> None:
+    metrics = metrics_of(tmp_path / "on", DiagnosticPlayer())
+    assert metrics["tensor_audit"] == DiagnosticPlayer.AUDIT
+    assert metrics["sheet_blocks"] == DiagnosticPlayer.BLOCKS
+    # an audit that was off compared nothing, and this player's encoder reads no sheet
+    plain = metrics_of(tmp_path / "off", NativePlayer())
+    assert "tensor_audit" not in plain
+    assert "sheet_blocks" not in plain
+    assert native_diagnostics(None) == (None, None)
