@@ -37,8 +37,9 @@ run's 172 GiB is enough.
 **In the bucket** a run takes about 11 GB, four runs about 44 GB. That is under 1 USD a month at 0.0185 USD per GB and
 month, which is an assumption: look at the current price.
 
-**At home** you keep a slim copy, about 180 MB a run: the records, reports, metrics, event log, watch records and the
-last generation's two checkpoints. A full copy takes about 100 GB a run and is not needed. The full data stays in the
+**At home** you keep a slim copy, an estimated 180 MB a run: the records, reports, metrics, event log, watch records,
+match results and the last generation's two checkpoints. It is only to keep and to read: neither a training run nor an
+evaluation can go on from it. Those need a full copy, about 100 GB a run. The full data stays in the
 bucket until you decide.
 
 - [ ] The table above is filled in, and the machine fits it.
@@ -67,7 +68,8 @@ bucket until you decide.
 
 - [ ] **[owner]** Rent the machine. At once, set the provider's own limit on runtime or spending. Log in by ssh key only,
   and open no other port.
-- [ ] Use an account like `ubuntu` or `root`. An account with your own name in it makes the push refuse to work.
+- [ ] Use a normal account like `ubuntu`; `root` only if the provider gives nothing else. With your own name as the
+  account name the push refuses to work wherever a file names it.
 - [ ] Check the machine, then install:
 
   ```bash
@@ -135,10 +137,17 @@ bucket until you decide.
   nohup setsid "${START[@]}" > ".tmp/start-$RUN.log" 2>&1 &
   ```
 
+- [ ] See that it started. This waits two minutes at most and shows what the start said; `refused` there means that nothing
+  runs, so stop here and read why:
+
+  ```bash
+  for _ in {1..120}; do [ -e ".tmp/runs/$RUN/run-config.json" ] && break; sleep 1; done
+  tail -n 5 ".tmp/start-$RUN.log"; ls ".tmp/runs/$RUN/run-config.json"
+  ```
+
 - [ ] Start its push at once. Without it the run stops by itself after a few generations:
 
   ```bash
-  until [ -e ".tmp/runs/$RUN/run-config.json" ]; do sleep 1; done
   with ~/results-$RUN.env nohup setsid node packages/team-dataset/scripts/run-archive.ts push --run-dir ".tmp/runs/$RUN" \
     --bucket <results bucket> --follow --until-generation 40 > ".tmp/push-$RUN.log" 2>&1 &
   ```
@@ -166,16 +175,19 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 
 | What you see | What to do |
 | --- | --- |
-| `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on (rename it to `accepted-stop-1.json`, start again) or go to step 7 |
+| `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on (rename it to `accepted-stop-1.json`, the next one to `accepted-stop-2.json` and so on, and start again) or go to step 7 |
 | `push_silent` has a reason | Read the push's log, start the push again |
 | The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
-| The machine is gone | Rent another, do steps 3 and 4, pull the run with the results credential (the command of step 10 without `--slim`, `--out .tmp/runs/$RUN`), then step 5 |
+| The machine is gone | Rent another, do steps 3 and 4, pull the run with the results credential (the command of step 9 without `--slim`, `--out .tmp/runs/$RUN`), then step 5 |
 
 To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
 played is lost.
 
 ## 7. End a run
 
+- [ ] After a stop by the watchdog or the last generation the push ends by itself. After you stopped the run yourself it
+  goes on waiting: end it with `kill <pid>`, the number in `.tmp/runs/$RUN.push/heartbeat.json`. Otherwise the next command
+  says `push_running`.
 - [ ] The machine must say that it may go. `"release":true` with no losses is the only good answer:
 
   ```bash
@@ -189,37 +201,34 @@ played is lost.
 They are too heavy for the PC at home, so they are played here, before the machine goes.
 
 - [ ] Every run reached generation 40, and step 7 allowed each of them. If a run was lost with another machine, pull it
-  onto this one first (the command of step 10 without `--slim`, `--out .tmp/runs/<run_key>`).
+  onto this one first (the command of step 9 without `--slim`, `--out .tmp/runs/<run_key>`).
 - [ ] The evaluation teams are on the machine, and their dataset hash is the one of step 2.
-- [ ] For each pair of runs. **This line is a draft and has not been tried**; the final one comes with the run plan:
+- [ ] For each pair of runs. **This line is a draft and has not been tried**; the final one comes with the run plan. Leave
+  the results where the command puts them, in `<first run>.progress/`: only there does the next step find them.
 
   ```bash
   ml/gpu-env/.venv/bin/python -m areneon_ml.loop progress --run-dir ".tmp/runs/<first run>" --generation 40 \
     --versus-run-dir ".tmp/runs/<second run>" --versus-generation 40 --run-games <games> --allow-pruned \
-    --eval-dataset-dir <evaluation teams> --eval-dataset-hash <hash> --progress-dir ".tmp/matches/<name>" \
+    --eval-dataset-dir <evaluation teams> --eval-dataset-hash <hash> \
     --engine-data <engine data> --worker-python .venv/bin/python
   ```
 
   It also plays sampled matches and matches against scripted players, so it takes longer than the games asked for.
 - [ ] Look at the result by the recorded rule. A fault, or more forfeits than the rule allows, means playing the whole set
-  again, and that needs the machine.
-- [ ] Take the results home. **They are not in the bucket**, and nothing else has them:
+  again, and that needs the machine: with `--progress-dir ".tmp/runs/<first run>.progress-again"`.
+- [ ] Store the results in the bucket, and ask `release` once more. It stores them itself if you forget, and refuses while
+  one is not stored:
 
   ```bash
-  cd ~/areneon/.tmp && tar -cf matches.tar matches runs/*.plateau* && sha256sum matches.tar   # on the machine
-  scp <machine>:areneon/.tmp/matches.tar . && sha256sum matches.tar                      # at home: the same hash
+  RUN=<first run>
+  with ~/results-$RUN.env node packages/team-dataset/scripts/run-archive.ts push-evaluations --run-dir ".tmp/runs/$RUN" --bucket <results bucket>
+  with ~/results-$RUN.env node packages/team-dataset/scripts/run-archive.ts release --run-dir ".tmp/runs/$RUN" --bucket <results bucket>
   ```
 
-## 9. Give the machine back
+  Only if that does not work, copy them by hand (`scp -r <machine>:areneon/.tmp/runs/<first run>.progress .`, and the file
+  `<first run>.progress.looks.jsonl` beside it).
 
-- [ ] **[owner]** At home, the slim copy of **every** run is there (step 10), and `matches.tar` has the right hash.
-- [ ] **[owner]** Destroy the machine at the provider. Nothing technical stops you from doing this too early: the
-  provider knows nothing of steps 7 and 8.
-- [ ] **[owner]** Delete its disks, and look that no snapshot, image or backup is left.
-- [ ] **[owner]** Revoke every temporary credential.
-- [ ] **[owner]** Look at the provider's bill a day later: nothing is counting any more.
-
-## 10. At home
+## 9. Pull slim copies, at home
 
 - [ ] Pull a slim copy of each run, from a checkout at `COMMIT`, with a credential that may only read. Nothing here is heavy:
 
@@ -228,5 +237,18 @@ They are too heavy for the PC at home, so they are played here, before the machi
   ```
 
 - [ ] Keep the checkpoints private.
-- [ ] **[owner]** Later, when the full data is not needed any more: the delete accepts only a full copy, so make one where
+- [ ] For each run it printed `"slim":true`, and `runs/<first run>.progress/` has the match results.
+
+## 10. Give the machine back
+
+- [ ] **[owner]** Step 9 is done for **every** run.
+- [ ] **[owner]** Destroy the machine at the provider. Nothing technical stops you from doing this too early: the
+  provider knows nothing of steps 7 and 8.
+- [ ] **[owner]** Delete its disks, and look that no snapshot, image or backup is left.
+- [ ] **[owner]** Revoke every temporary credential.
+- [ ] **[owner]** Look at the provider's bill a day later: nothing is counting any more.
+
+## 11. Later
+
+- [ ] **[owner]** When the full data is not needed any more: the delete accepts only a full copy, so make one where
   there is room, and follow "Deleting the results from the bucket" in `docs/run-results.md`.
