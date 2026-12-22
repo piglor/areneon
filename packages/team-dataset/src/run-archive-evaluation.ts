@@ -1,0 +1,154 @@
+// What the evaluations of a run leave beside it, kept in the results bucket as
+// well: the match results are what an experiment is for, and nothing else has
+// them once the machine is gone.
+//
+// `python -m areneon_ml.loop progress` writes to `<run-dir>.progress/` (or a
+// `--progress-dir` named `<run-dir>.progress-<word>`), the watchdog's plateau
+// matches to `<run-dir>.plateau/`: one directory per evaluated generation, each
+// committed whole and never changed, and beside the root a log of looks that
+// only grows. A copy is the whole root and its log, in the parts of the archive,
+// with an `evaluations/<root>-<n>.json` that lists the files, written last. More
+// results make another copy, which must hold all that the one before it held.
+//
+// Results anywhere else are not found here.
+
+import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
+import { isSafeRelativePath, jcs, type Json, type RunArchiveIndex } from "@areneon/showdown-bridge";
+import { type ArchivedRun, EVALUATION_ROOT, evaluationKey, evaluationsPrefix, parse, partKey, RunArchiveError, SEGMENT_BYTES, sha256Of, walk } from "./run-archive.ts";
+import { checkSources, packFiles, type Source } from "./run-archive-pack.ts";
+import { lockFile, putPart } from "./run-archive-push.ts";
+
+/** One stored copy of an evaluation root. Its paths go on from `<run-dir>.`: `progress/g000040/progress.json`. */
+export interface EvaluationIndex extends Pick<RunArchiveIndex, "files" | "parts" | "run_key" | "run_config_hash" | "segment_size"> {
+  readonly format: "run-evaluation/1";
+  readonly root: string;
+  readonly sequence: number;
+  /** SHA-256 of the copy before this one; null for the first. */
+  readonly previous: string | null;
+}
+
+const LOOKS = ".looks.jsonl";
+const GENERATION = /^g[0-9]{6}$/;
+const HASH = /^[0-9a-f]{64}$/;
+const bytesOf = (index: EvaluationIndex): Uint8Array => Buffer.from(jcs(index as unknown as Json));
+const isCount = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) >= 0;
+const hasKeys = (value: object, keys: string): boolean => Object.keys(value).sort().join() === keys;
+
+/** Where the paths of a copy begin: they are made of the run's name, a dot and the path. */
+export const evaluationPath = (runDir: string, path: string): string => join(dirname(runDir), `${basename(runDir)}.${path}`);
+
+/** The evaluation roots beside a run, by name. */
+export function evaluationRoots(runDir: string): string[] {
+  const start = `${basename(runDir)}.`;
+  const entries = readdirSync(dirname(runDir), { withFileTypes: true }).filter((entry) => entry.isDirectory() && entry.name.startsWith(start));
+  return entries.map((entry) => entry.name.slice(start.length)).filter((name) => EVALUATION_ROOT.test(name)).sort();
+}
+
+/** The files of a root whose evaluations have all finished, each held to its generation's own manifest. */
+function rootFiles(runDir: string, root: string): Source[] {
+  const at = evaluationPath(runDir, root);
+  const all = readdirSync(at).filter((name) => name !== ".lock");
+  // A plateau match ends with its run; what it left half done is of no use to anybody. (It does not run: its lock is held here.)
+  const names = root === "plateau" ? all.filter((name) => !name.startsWith(".")) : all;
+  if (names.some((name) => name.startsWith("."))) throw new RunArchiveError("evaluation_unfinished");
+  if (!names.every((name) => GENERATION.test(name))) throw new RunArchiveError("evaluation_changed");
+  const sources: Source[] = [];
+  for (const name of names) {
+    const files = walk(at, name);
+    const stated = (parse(join(at, name, "manifest.json")) as { files: Record<string, string> }).files;
+    const own = files.filter((path) => path !== `${name}/manifest.json`);
+    if (own.length !== Object.keys(stated).length || own.some((path) => stated[path.slice(name.length + 1)] !== sha256Of(readFileSync(join(at, path))))) throw new RunArchiveError("evaluation_changed");
+    for (const path of files) sources.push({ path: `${root}/${path}` });
+  }
+  const looks = evaluationPath(runDir, root + LOOKS);
+  if (existsSync(looks)) sources.push({ path: root + LOOKS, bytes: readFileSync(looks) });
+  return sources.map((source) => ({ ...source, bytes: source.bytes ?? readFileSync(evaluationPath(runDir, source.path)) })).sort((a, b) => (a.path < b.path ? -1 : 1));
+}
+
+function readIndex(bytes: Uint8Array | null, runKey: string, root: string, sequence: number, previous: string | null): EvaluationIndex {
+  const fail = (): never => {
+    throw new RunArchiveError("evaluation_invalid");
+  };
+  if (bytes === null) return fail();
+  let index: EvaluationIndex;
+  try {
+    index = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)) as EvaluationIndex;
+    const { files, parts, segment_size: segment } = index;
+    const inRoot = (path: string): boolean => path === root + LOOKS || (path.startsWith(`${root}/`) && isSafeRelativePath(path));
+    const sound =
+      hasKeys(index, "files,format,parts,previous,root,run_config_hash,run_key,segment_size,sequence") &&
+      Buffer.from(bytesOf(index)).equals(Buffer.from(bytes)) &&
+      index.format === "run-evaluation/1" && index.run_key === runKey && index.root === root && index.sequence === sequence && index.previous === previous &&
+      HASH.test(index.run_config_hash) && isCount(segment) && segment > 0 &&
+      files.every((file, at) => hasKeys(file, "path,sha256,size") && inRoot(file.path) && isCount(file.size) && HASH.test(file.sha256) && (at === 0 || (files[at - 1] as { path: string }).path < file.path)) &&
+      parts.every((part, at) => hasKeys(part, "raw_size,sha256,size") && HASH.test(part.sha256) && isCount(part.size) && (at < parts.length - 1 ? part.raw_size === segment : isCount(part.raw_size) && part.raw_size <= segment)) &&
+      files.reduce((sum, file) => sum + file.size, 0) === parts.reduce((sum, part) => sum + part.raw_size, 0);
+    if (!sound) return fail();
+  } catch {
+    return fail();
+  }
+  return index;
+}
+
+/** Every stored root with its newest copy, read as chains: none may be missing in between. */
+export async function storedEvaluations(store: ObjectStore, runKey: string): Promise<EvaluationIndex[]> {
+  const prefix = evaluationsPrefix(runKey);
+  const names = (await store.list(prefix)).map((key) => key.slice(prefix.length));
+  const newest: EvaluationIndex[] = [];
+  for (const root of new Set(names.map((name) => name.slice(0, -"-000000.json".length)))) {
+    let last: EvaluationIndex | null = null;
+    for (let sequence = 0; sequence < names.filter((name) => name.slice(0, -"-000000.json".length) === root).length; sequence += 1) {
+      const previous: string | null = last === null ? null : sha256Of(bytesOf(last));
+      last = readIndex(await store.get(evaluationKey(runKey, root, sequence)), runKey, root, sequence, previous);
+    }
+    newest.push(last as EvaluationIndex);
+  }
+  return newest;
+}
+
+/** Whether what is beside the run has everything a copy lists: the same files, and a log of looks that begins with the copy's. */
+export function evaluationIsHere(runDir: string, index: EvaluationIndex): boolean {
+  return index.files.every(({ path, size, sha256 }) => {
+    const file = evaluationPath(runDir, path);
+    if (!existsSync(file)) return false;
+    const bytes = readFileSync(file);
+    return sha256Of(path === index.root + LOOKS ? bytes.subarray(0, size) : bytes) === sha256;
+  });
+}
+
+/** Store one root unless its newest copy says it all already; returns the number of the copy that does. */
+export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root: string, segmentBytes = SEGMENT_BYTES): Promise<number> {
+  const unlock = lockFile(join(evaluationPath(run.dir, root), ".lock"));
+  if (unlock === null) throw new RunArchiveError("evaluation_running");
+  try {
+    let sources: Source[];
+    try {
+      sources = rootFiles(run.dir, root);
+    } catch (error) {
+      throw error instanceof RunArchiveError ? error : new RunArchiveError("evaluation_changed");
+    }
+    const last = (await storedEvaluations(store, run.runKey)).find((index) => index.root === root) ?? null;
+    if (last !== null && (last.run_config_hash !== run.configHash || !evaluationIsHere(run.dir, last))) throw new RunArchiveError("evaluation_changed");
+    const { files } = await packFiles(run.dir, sources, undefined, segmentBytes);
+    if (last !== null && jcs(files as unknown as Json) === jcs(last.files as unknown as Json)) return last.sequence;
+    checkSources(run.dir, sources);
+    const sink = async (bytes: Uint8Array): Promise<void> => putPart(store, partKey(run.runKey, sha256Of(bytes)), bytes, sha256Of(bytes));
+    const packed = await packFiles(run.dir, sources, sink, segmentBytes);
+    const sequence = (last?.sequence ?? -1) + 1;
+    const previous = last === null ? null : sha256Of(bytesOf(last));
+    const index: EvaluationIndex = { format: "run-evaluation/1", run_key: run.runKey, run_config_hash: run.configHash, root, sequence, previous, segment_size: segmentBytes, ...packed };
+    const key = evaluationKey(run.runKey, root, sequence);
+    try {
+      await store.putIfAbsent(key, bytesOf(index));
+    } catch (error) {
+      if (!(error instanceof ObjectStoreError && error.code === "exists")) throw error; // an answer that was lost: compared below
+    }
+    const there = await store.get(key);
+    if (there === null || !Buffer.from(there).equals(Buffer.from(bytesOf(index)))) throw new RunArchiveError("evaluation_invalid");
+    return sequence;
+  } finally {
+    unlock();
+  }
+}

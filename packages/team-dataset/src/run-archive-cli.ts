@@ -4,6 +4,8 @@
 //   run-archive.ts push --run-dir DIR --bucket NAME [--follow --until-generation N]
 //       the machine: put every committed generation that is not in the bucket yet; with --follow, keep going as the
 //       run commits more, until generation N is there or the watchdog has stopped the run
+//   run-archive.ts push-evaluations --run-dir DIR --bucket NAME
+//       the machine: put the finished evaluations beside the run in the bucket (release does it too)
 //   run-archive.ts check --run-dir DIR --bucket NAME
 //       the machine: the credential can list this run's results and may not delete
 //   run-archive.ts release --run-dir DIR --bucket NAME [--anyway]
@@ -28,6 +30,7 @@ import { parseArgs } from "node:util";
 import { CredentialError, type ObjectLayout, type ObjectStore, ObjectStoreError, R2Settings } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { type ArchivedRun, deleteProbeKey, indexesPrefix, newestGeneration, openRun, RunArchiveError, runArchiveLayout } from "./run-archive.ts";
+import { evaluationRoots, pushEvaluation } from "./run-archive-evaluation.ts";
 import { pullRun } from "./run-archive-pull.ts";
 import { lockPush, pushCommitted, writePushHeartbeat } from "./run-archive-push.ts";
 import { releaseLosses } from "./run-archive-release.ts";
@@ -173,7 +176,7 @@ async function release(store: ObjectStore, run: ArchivedRun, anyway: boolean, ch
 export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDeps): Promise<number> {
   try {
     const [command, ...rest] = argv;
-    if (command !== "push" && command !== "check" && command !== "pull" && command !== "release") throw new UsageError("usage: run-archive push|check|release|pull ...");
+    if (command !== "push" && command !== "check" && command !== "pull" && command !== "release" && command !== "push-evaluations") throw new UsageError("usage: run-archive push|push-evaluations|check|release|pull ...");
     const bucketAt = rest.indexOf("--bucket");
     // The credential rule comes first: an option that names one is reported as that, not as an unknown option.
     const settings = R2Settings.fromEnvironment(deps.env, argv, rest[bucketAt + 1] ?? "");
@@ -187,6 +190,7 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
       return 0;
     }
     const { dir, until, anyway } = options(rest, command === "release");
+    if (command !== "push" && until !== null) throw new UsageError("--follow is for push");
     const run = await openRun(dir);
     checkFile(join(dir, ARCHIVED_RUN_CONFIG)); // the run key is in every object's name, and goes there first
     const store = deps.openStore(settings, runArchiveLayout(run.runKey));
@@ -204,6 +208,12 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
     }
     const unlock = lockPush(dir);
     try {
+      if (command === "push-evaluations") {
+        const stored: Record<string, number> = {};
+        for (const root of evaluationRoots(dir)) stored[root] = await pushEvaluation(store, run, root);
+        deps.out(JSON.stringify({ run_key: run.runKey, evaluations: stored }));
+        return 0;
+      }
       const confirmed = until === null ? await pushOnce(store, run, say) : await follow(store, run, until, deps);
       deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
     } finally {

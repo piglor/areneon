@@ -53,6 +53,7 @@ Under `results/<run_key>/`, every object written once:
   shows.
 - `stops/000003.json`: the first record with a stop, a second time. When both were read back, the push says so in
   `<run-dir>.push/stop-stored.json`.
+- `evaluations/progress-000000.json`: the results of the run's evaluations, see below.
 - `parts/<sha256>`: the generation's files joined in path order, cut every 128 MiB and compressed with zstd.
 
 An archive holds the generation's directory, the checkpoints it names, the run config, the generation's metrics and
@@ -75,6 +76,20 @@ Every generation trains both networks, so the checkpoints are new ones each time
 checkpoint of a network that is no longer trained would be stored again with every generation, about 29 MB each time. Searching
 a generation for names takes about 20 seconds.
 
+## Results of evaluations
+
+The match results of `python -m areneon_ml.loop progress` stand beside the run, not in it. Store them when an evaluation has
+finished:
+
+```bash
+node packages/team-dataset/scripts/run-archive.ts push-evaluations --run-dir .tmp/runs/my-run --bucket <results bucket>
+```
+
+It stores `<run-dir>.progress/`, `<run-dir>.progress-<word>/` and `<run-dir>.plateau/`, each with its log of looks, and reads
+them back. **Results in any other directory are not found**, so give `--progress-dir` such a name. A second call stores
+only what is new. It is refused while an evaluation is running, when one was begun and did not finish, or when results
+that were stored before are gone or changed. A pull brings all of them back beside the run.
+
 ## Giving up the machine
 
 When the run has ended, in this order:
@@ -85,8 +100,8 @@ When the run has ended, in this order:
    node packages/team-dataset/scripts/run-archive.ts release --run-dir .tmp/runs/my-run --bucket <results bucket>
    ```
 
-   It pushes what is left and then reads it back: the stop, every committed generation and the newest record of the
-   hours used. If anything is missing it says what would be lost and ends with exit code 1. Then keep the machine, look
+   It pushes what is left and then reads it back: the stop, every committed generation, the results of the
+   evaluations and the newest record of the hours used. If anything is missing it says what would be lost and ends with exit code 1. Then keep the machine, look
    at why the push fails (an expired credential, for example), and ask again. `--anyway` gives the machine up with the
    losses it lists. The generation that was still being played is always lost.
 2. At home, pull the run and look at it.
@@ -119,10 +134,10 @@ pull is refused (`watch_missing`, `watch_invalid`).
 | Option | Meaning |
 | --- | --- |
 | `--read-only` | Only to look at the run: the watchdog's records are not needed, and the watchdog refuses to start the run. The loop's own command does not look at this: do not start it there |
-| `--slim` | Only what is worth keeping at home: records, reports, metrics, the event log and the last generation's two checkpoints, without learner states, streams, Episodes and older checkpoints. For 40 generations of 2,304 games about 180 MB instead of 100 GB |
+| `--slim` | Only what is worth keeping at home: records, reports, metrics, the event log and the last generation's two checkpoints, without learner states, streams, Episodes and older checkpoints. For 40 generations of 2,304 games an estimated 180 MB instead of 100 GB |
 | `--to-generation N` | Go back to generation N. Needed when the newest one was archived without the run's records (`records_missing`); the message names the newest generation that has them |
 
-A slim copy is only to keep and to read. Its receipt says `"slim": true`, no resume, adoption, push or delete accepts it, and
+A slim copy is only to keep and to read. Its receipt says `"slim": true`, no resume, evaluation, adoption, push or delete accepts it, and
 `provenance` was not checked; every file it has was. The watch records are in `<out>.pull/watch/`. Keep the full run in
 the bucket for as long as it may still be needed.
 
@@ -151,6 +166,7 @@ The bucket may hold the last copy, so a delete is refused unless all of it is at
 | `copy_partial`, `copy_read_only`, `copy_slim` | The pull was made with `--to-generation`, `--read-only` or `--slim`. Pull again without it |
 | `copy_changed` | A file of a generation was lost or changed since the pull. Delete from the bucket before pruning the local copy |
 | `records_changed` | The event log or a native record is not what the archive holds. Older versions of the records are in `<run-dir>.pull/records/` |
+| `evaluation_changed` | The results of an evaluation beside the run are not all that the bucket holds |
 | `watch_changed` | The hours used or the stop in `<run-dir>.watch/` are not the newest ones in the bucket. Delete before accepting a stop or going on with the run |
 | `parts_gone` | The bucket holds no parts, and no delete from this directory took them |
 

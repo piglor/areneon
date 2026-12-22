@@ -12,7 +12,7 @@ import { checkRecordSize, keepRecords, keptRecords, runFiles } from "./run-archi
 import { checkFile, checkText } from "./run-archive-scan.ts";
 
 /** One file of an archive: its path in the run directory, and its bytes when they are not simply the file's. */
-interface Source {
+export interface Source {
   readonly path: string;
   readonly bytes?: Uint8Array;
 }
@@ -52,11 +52,11 @@ export interface Known {
   readonly watch: number | null;
 }
 
-/** Nothing of a generation is stored before all of it was searched for names, its files' names included. */
-function checkSources(run: ArchivedRun, sources: readonly Source[]): void {
+/** Nothing is stored before all of it was searched for names, its files' names included. */
+export function checkSources(dir: string, sources: readonly Source[]): void {
   for (const { path, bytes } of sources) {
     checkText(path);
-    if (bytes === undefined) checkFile(join(run.dir, path));
+    if (bytes === undefined) checkFile(join(dir, path));
     else checkText(Buffer.from(bytes).toString("utf8"));
   }
 }
@@ -70,19 +70,8 @@ export type PartSink = (bytes: Uint8Array) => Promise<void>;
  */
 export const packGeneration = (run: ArchivedRun, generation: number, known: Known, sink?: PartSink, segmentBytes = SEGMENT_BYTES): Promise<RunArchiveIndex> => pack(run, generation, known, false, sink, segmentBytes);
 
-/** The same of a run at home, only read: nothing is kept beside it, and its changing records are left out. */
-export const readGeneration = (run: ArchivedRun, generation: number, known: Known): Promise<RunArchiveIndex> => pack(run, generation, known, true, undefined, SEGMENT_BYTES);
-
-async function pack(run: ArchivedRun, generation: number, known: Known, reading: boolean, sink: PartSink | undefined, segmentBytes: number): Promise<RunArchiveIndex> {
-  let sources: Source[];
-  let manifest: GenerationManifest;
-  let kept: boolean;
-  try {
-    ({ sources, manifest, kept } = await generationFiles(run, generation, reading));
-    if (sink !== undefined) checkSources(run, sources);
-  } catch (error) {
-    throw error instanceof RunArchiveError ? error : new RunArchiveError("generation_invalid");
-  }
+/** Join files in their order, hash each, and hand over the joined bytes in compressed pieces. */
+export async function packFiles(dir: string, sources: readonly Source[], sink: PartSink | undefined, segmentBytes: number): Promise<Pick<RunArchiveIndex, "files" | "parts">> {
   const segment = Buffer.allocUnsafe(segmentBytes);
   let filled = 0;
   const files: RunArchiveIndex["files"][number][] = [];
@@ -100,7 +89,7 @@ async function pack(run: ArchivedRun, generation: number, known: Known, reading:
     let size = 0;
     let fd: number | undefined;
     try {
-      if (bytes === undefined) fd = openSync(join(run.dir, path), "r");
+      if (bytes === undefined) fd = openSync(join(dir, path), "r");
       for (;;) {
         const read = fd === undefined ? Buffer.from(bytes as Uint8Array).copy(segment, filled, size) : readSync(fd, segment, filled, segmentBytes - filled, size);
         if (read === 0) break;
@@ -118,6 +107,23 @@ async function pack(run: ArchivedRun, generation: number, known: Known, reading:
     files.push({ path, size, sha256: hash.digest("hex") });
   }
   if (filled > 0) await flush();
+  return { files: files as RunArchiveIndex["files"], parts: parts as RunArchiveIndex["parts"] };
+}
+
+/** The same of a run at home, only read: nothing is kept beside it, and its changing records are left out. */
+export const readGeneration = (run: ArchivedRun, generation: number, known: Known): Promise<RunArchiveIndex> => pack(run, generation, known, true, undefined, SEGMENT_BYTES);
+
+async function pack(run: ArchivedRun, generation: number, known: Known, reading: boolean, sink: PartSink | undefined, segmentBytes: number): Promise<RunArchiveIndex> {
+  let sources: Source[];
+  let manifest: GenerationManifest;
+  let kept: boolean;
+  try {
+    ({ sources, manifest, kept } = await generationFiles(run, generation, reading));
+    if (sink !== undefined) checkSources(run.dir, sources);
+  } catch (error) {
+    throw error instanceof RunArchiveError ? error : new RunArchiveError("generation_invalid");
+  }
+  const { files, parts } = await packFiles(run.dir, sources, sink, segmentBytes);
   checkFiles(generation, files, manifest);
   return {
     schema_version: 1,
@@ -130,8 +136,8 @@ async function pack(run: ArchivedRun, generation: number, known: Known, reading:
     run_records_kept: kept,
     segment_size: segmentBytes,
     codec: { name: "zstd", level: ZSTD_LEVEL, library: process.versions.zstd as string },
-    files: files as RunArchiveIndex["files"],
-    parts: parts as RunArchiveIndex["parts"],
+    files,
+    parts,
   };
 }
 

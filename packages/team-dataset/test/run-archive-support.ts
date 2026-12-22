@@ -1,7 +1,7 @@
 // What the results archive tests share: a small run directory laid out as the
 // loop leaves one, with real hashes and made-up contents.
 
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -69,3 +69,12 @@ export const event = (generation: number): string => `${JSON.stringify({ generat
 export const watchState = (change: object = {}): string =>
   JSON.stringify({ calibrated: false, judged_generation: 0, limits_hash: "b".repeat(64), metrics_missed: 0, plateau: { done: 0, missed: 0, results: [] }, used_seconds: 60, ...change });
 export const stopRecord = (change: object = {}): string => JSON.stringify({ cause: "collapse", committed_generations: 1, format: "run-stop/1", generation: 1, limits_hash: "b".repeat(64), used_seconds: 60, ...change });
+
+/** A committed evaluation of a generation beside a run, as `loop progress` leaves it, and a line more in its log of looks. */
+export function evaluate(runDir: string, root: string, generation: number): void {
+  const name = generationName(generation);
+  const files = { "progress.json": put(`${runDir}.${root}`, `${name}/progress.json`, `{"generation":${generation}}`), "games/a-0.json": put(`${runDir}.${root}`, `${name}/games/a-0.json`, '{"log":"x"}') };
+  put(`${runDir}.${root}`, `${name}/manifest.json`, JSON.stringify({ files, generation }));
+  put(`${runDir}.${root}`, ".lock", "");
+  appendFileSync(`${runDir}.${root}.looks.jsonl`, `{"generations":[${generation}]}\n`);
+}

@@ -167,6 +167,11 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(refusals(slim)).toEqual(["watch_state_invalid"]);
     // The resume and the provenance (which an adoption reads) both begin with the newest generation, whole.
     expect(python(NEWEST, slim)).toBe("g000001: its files differ from its manifest");
+    const provenance = (runDir: string) => spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "provenance", "--run-dir", runDir, "--out", join(root, "provenance")], { encoding: "utf8" });
+    const refused = provenance(slim);
+    expect(refused.status, refused.stderr).not.toBe(0);
+    expect(refused.stderr).toContain("its files differ from its manifest");
+    expect(await cli(["push", "--run-dir", slim], { openStore: newStore })).toBe(1); // nor is it the source of another archive
     const paths = ["stream.jsonl", "learner-3.safetensors", "episodes/a.json", "members/m0/stream.jsonl", "learner-3.json", "generation.json", "x/stream.jsonl", "records/battle.json"];
     expect(python(PRUNABLE, ...paths)).toBe(JSON.stringify(paths.filter((path) => isBulkFile(`generations/g000001/${path}`))));
   }, 60_000);

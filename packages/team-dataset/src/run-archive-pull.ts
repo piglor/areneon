@@ -22,12 +22,13 @@
 // here pushes from the next generation.
 
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, copyFileSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import type { ObjectStore } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, generationName, isGrowingRunFile, type RunArchiveIndex, runArchiveIndexHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
-import { indexesPrefix, indexKey, openRun, parse, partKey, partsPrefix, RunArchiveError, sha256Of, stopsPrefix, watchPrefix } from "./run-archive.ts";
+import { evaluationsPrefix, indexesPrefix, indexKey, openRun, parse, partKey, partsPrefix, RunArchiveError, sha256Of, stopsPrefix, watchPrefix } from "./run-archive.ts";
+import { evaluationPath, storedEvaluations } from "./run-archive-evaluation.ts";
 import { confirmedBy, storedIndex, writePushState } from "./run-archive-push.ts";
 import { EVENT_LOG, runFiles } from "./run-archive-records.ts";
 import { noteWatched, storedWatch, writeWatch } from "./run-archive-watch.ts";
@@ -60,7 +61,7 @@ export const isBulkFile = (path: string): boolean => BULK.test(path);
 /** Every object of a run, sorted. */
 export async function runObjects(store: ObjectStore, runKey: string): Promise<string[]> {
   const found: string[] = [];
-  for (const prefix of [indexesPrefix, partsPrefix, stopsPrefix, watchPrefix]) found.push(...(await store.list(prefix(runKey))));
+  for (const prefix of [evaluationsPrefix, indexesPrefix, partsPrefix, stopsPrefix, watchPrefix]) found.push(...(await store.list(prefix(runKey))));
   return found.sort();
 }
 
@@ -115,10 +116,15 @@ async function unpack(store: ObjectStore, runKey: string, part: RunArchiveIndex[
   return raw;
 }
 
-/** Write one generation's files under `dir`, one part in memory at a time; a part that holds only unwanted files is not read. */
+/** Write one generation's files under `dir`. */
 async function unpackGeneration(store: ObjectStore, index: RunArchiveIndex, dir: string, isWanted: (path: string) => boolean): Promise<void> {
   // The run's changing files are as the newest generation has them.
   if (occupied(dir)) for (const path of runFiles(dir).filter(isGrowingRunFile)) onDisk(() => rmSync(join(dir, path)));
+  await unpackFiles(store, index, dir, isWanted);
+}
+
+/** Write the files an index lists under `dir`, one part in memory at a time; a part that holds only unwanted files is not read. */
+async function unpackFiles(store: ObjectStore, index: Pick<RunArchiveIndex, "files" | "parts" | "run_key" | "segment_size">, dir: string, isWanted: (path: string) => boolean): Promise<void> {
   let piece: Uint8Array = new Uint8Array();
   let loaded = -1;
   let position = 0; // in the generation's files, joined: every part but the last is a whole segment of that
@@ -227,7 +233,11 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
   if (taken.length > 0) throw new RunArchiveError("output_exists", `; in the way: ${taken.map((suffix) => basename(out) + suffix).join(", ")}`);
   const objects = await runObjects(store, runKey);
   const chain = await readChain(store, runKey, objects);
+  const evaluations = await storedEvaluations(store, runKey);
+  const there = evaluations.flatMap(({ root }) => [root, `${root}.looks.jsonl`]).filter((name) => occupied(evaluationPath(out, name)));
+  if (there.length > 0) throw new RunArchiveError("output_exists", `; in the way: ${there.map((name) => `${basename(out)}.${name}`).join(", ")}`);
   const configHash = (chain.indexes[0] as RunArchiveIndex).run_config_hash;
+  if (evaluations.some((index) => index.run_config_hash !== configHash)) throw new RunArchiveError("evaluation_invalid");
   // Every index is of this run and config by now, so what they knew of the watch records can be held against those.
   const known = Math.max(-1, ...chain.indexes.map((index) => index.newest_watch_sequence ?? -1));
   const watch = await storedWatch(store, runKey, configHash, known < 0 ? null : known);
@@ -267,6 +277,9 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
       }
     }
     const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, read_only: input.readOnly === true, slim, ...(slim ? { left_out: leftOut } : {}), index_hashes: hashes, objects };
+    const results = join(scratch, "evaluations");
+    onDisk(() => mkdirSync(results));
+    for (const index of evaluations) await unpackFiles(store, index, results, () => true);
     const generations = await Promise.all(indexes.map(confirmedBy));
     onDisk(() => {
       writeFileSync(join(beside, "receipt.json"), `${JSON.stringify(receipt)}\n`, { flush: true });
@@ -276,6 +289,7 @@ export async function pullRun(asked: PullInput): Promise<PullReceipt> {
       if (watch !== null) noteWatched(out, watch);
       // A slim copy confirms nothing: no push or pruning goes on from it.
       if (!slim) writePushState(out, { format: "run-push/1", run_key: runKey, confirmed_generation: indexes.length - 1, generations });
+      for (const name of readdirSync(results)) renameSync(join(results, name), evaluationPath(out, name));
       renameSync(beside, `${out}.pull`);
       renameSync(partial, out);
     });

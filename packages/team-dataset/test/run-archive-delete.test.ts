@@ -3,12 +3,13 @@ import { join } from "node:path";
 import { InMemoryObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV, SECRETS } from "../../object-store/test/support.ts";
-import { indexKey, openRun, partKey, runArchiveLayout, stopKey, watchKey } from "../src/run-archive.ts";
+import { evaluationKey, indexKey, openRun, partKey, runArchiveLayout, stopKey, watchKey } from "../src/run-archive.ts";
 import { runArchiveDeleteCli, type RunDeleteDeps } from "../src/run-archive-delete.ts";
+import { pushEvaluation } from "../src/run-archive-evaluation.ts";
 import { olderRecordsDir, type PullInput, pullRun, receiptFile } from "../src/run-archive-pull.ts";
 import { pushCommitted } from "../src/run-archive-push.ts";
 import { WatchLog } from "../src/run-archive-watch.ts";
-import { commit, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, watchState } from "./run-archive-support.ts";
+import { commit, evaluate, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, watchState } from "./run-archive-support.ts";
 
 let root: string;
 let home: string;
@@ -35,13 +36,15 @@ beforeEach(async () => {
     writeFileSync(join(dir, "backend-events.jsonl"), [event(0), event(1)].slice(0, g + 1).join(""));
     await pushCommitted(store, run, { segmentBytes: 1000, watch: 0 });
   }
+  evaluate(dir, "progress", 1);
+  await pushEvaluation(store, run, "progress", 1000);
   await pull();
 });
 afterEach(() => removeDir(root));
 
 const pull = (change: Partial<PullInput> = {}) => pullRun({ store, runKey: RUN_KEY, out: home, provenance: () => undefined, sheetConfig: () => "", ...change });
 const pullAgain = async (change: Partial<PullInput>): Promise<void> => {
-  for (const name of ["", ".pull", ".push", ".watch"]) removeDir(home + name);
+  for (const name of ["", ".pull", ".push", ".watch", ".progress", ".progress.looks.jsonl"]) removeDir(home + name);
   await pull(change);
 };
 /** The dry run and the delete both refuse for just these reasons, and nothing goes. */
@@ -78,7 +81,7 @@ describe("deleting a run's results", () => {
     expect(await cli()).toBe(0);
     expect(gone).toEqual([]);
     const parts = store.keys().filter((key) => key.includes("/parts/")).length;
-    expect(said).toEqual([`{"run_key":"${RUN_KEY}","would_delete":{"parts":${parts},"indexes":2,"stops":1,"watch":1},"generations":{"first":0,"last":1},"refusals":[]}`, "run-archive-delete: nothing was deleted; give --delete to delete"]);
+    expect(said).toEqual([`{"run_key":"${RUN_KEY}","would_delete":{"parts":${parts},"indexes":2,"evaluations":1,"stops":1,"watch":1},"generations":{"first":0,"last":1},"refusals":[]}`, "run-archive-delete: nothing was deleted; give --delete to delete"]);
   });
 
   it("leaves the pulled run as it is", async () => {
@@ -121,7 +124,7 @@ describe("deleting a run's results", () => {
     expect(await refusals()).toEqual([{ code: "parts_gone" }]);
     gone = [];
     let calls = 0;
-    const failing = { remove: (key: string) => (calls++ < parts.length + 3 ? Promise.resolve(gone.push(key) > 0) : Promise.reject(new ObjectStoreError("unavailable"))) };
+    const failing = { remove: (key: string) => (calls++ < parts.length + 4 ? Promise.resolve(gone.push(key) > 0) : Promise.reject(new ObjectStoreError("unavailable"))) };
     expect(await cli(["--delete"], { openRemover: () => failing })).toBe(1);
     expect(store.keys().filter((key) => !gone.includes(key))).toEqual([watchKey(RUN_KEY, 0)]); // its copy is gone, so the set in the bucket is broken
     expect(await refusals()).toEqual([]);
@@ -172,6 +175,19 @@ describe("deleting a run's results", () => {
   ])("refuses when %s", async (_, change) => {
     change(`${home}.watch`);
     await refuses({ code: "watch_changed" });
+  });
+
+  it("refuses when the results of an evaluation are not all at home, or not readable in the bucket", async () => {
+    const looks = `${home}.progress.looks.jsonl`;
+    const log = readFileSync(looks);
+    writeFileSync(looks, "");
+    await refuses({ code: "evaluation_changed" });
+    writeFileSync(looks, Buffer.concat([log, log])); // looked at again at home
+    expect(await cli()).toBe(0);
+    rmSync(`${home}.progress/g000001/progress.json`);
+    await refuses({ code: "evaluation_changed" });
+    store.seed(evaluationKey(RUN_KEY, "progress", 0), new Uint8Array([1]));
+    await refuses({ code: "evaluation_changed" });
   });
 
   it("refuses when the watch records in the bucket do not hold together", async () => {

@@ -3,10 +3,10 @@ import { join } from "node:path";
 import { deleteIsDenied, type InMemoryObjectStore, ObjectStoreError, R2ObjectStore } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN, FakeR2, SECRETS } from "../../object-store/test/support.ts";
-import { deleteProbeKey, indexKey, watchKey } from "../src/run-archive.ts";
+import { deleteProbeKey, evaluationKey, indexKey, watchKey } from "../src/run-archive.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
 import { lockPush, pushHeartbeatFile } from "../src/run-archive-push.ts";
-import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
+import { commit, evaluate, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
 
 let root: string;
 let store: InMemoryObjectStore;
@@ -83,6 +83,18 @@ describe("the results archive command", () => {
     expect(await cli(args("check", join(root, "inputs")))).toBe(0);
     expect(said).toEqual([`{"run_key":"${RUN_KEY}","generations":0,"delete_denied":true}`]);
     expect(existsSync(join(root, "inputs.push"))).toBe(false);
+  });
+
+  it("stores the finished evaluations by a command of their own", async () => {
+    const dir = makeRun(root, 1);
+    evaluate(dir, "progress", 0);
+    evaluate(dir, "progress-open", 0);
+    expect(await cli(args("push-evaluations", dir))).toBe(0);
+    expect(said).toEqual([`{"run_key":"${RUN_KEY}","evaluations":{"progress":0,"progress-open":0}}`]);
+    put(`${dir}.progress`, ".g000005.partial/x", "");
+    expect(await cli(args("push-evaluations", dir))).toBe(1);
+    expect(said.at(-1)).toContain("evaluation_unfinished");
+    expect(await cli(args("push-evaluations", dir, "--follow", "--until-generation", "1"))).toBe(2);
   });
 
   it("refuses a second push, and a run config that names somebody, before anything is stored", async () => {
@@ -216,6 +228,17 @@ describe("the results archive command", () => {
       said = [];
       expect(await cli(args("release", dir))).toBe(1);
       expect(said[0]).toContain("the watchdog has left no state");
+    });
+
+    it("stores the evaluations beside the run, and refuses while one is not stored", async () => {
+      const dir = stopped(1);
+      evaluate(dir, "progress", 0);
+      put(`${dir}.progress`, ".g000005.partial/x", "");
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said.join("\n")).toContain("so lost with this machine: the evaluation results in progress (run archive refused: an evaluation was begun and did not finish");
+      removeDir(`${dir}.progress/.g000005.partial`);
+      expect(await cli(args("release", dir))).toBe(0);
+      expect(await store.head(evaluationKey(RUN_KEY, "progress", 0))).not.toBeNull();
     });
 
     it("refuses while a push is going on, and ends with the lock given back", async () => {
