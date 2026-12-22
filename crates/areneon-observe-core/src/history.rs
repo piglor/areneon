@@ -3319,7 +3319,7 @@ mod tests {
         let letters = |mut i: usize| -> std::string::String {
             let mut out = std::string::String::new();
             loop {
-                out.push(char::from(b'a' + (i % 26) as u8));
+                out.push(char::from(b'a' + u8::try_from(i % 26).unwrap()));
                 i /= 26;
                 if i == 0 {
                     return out;
