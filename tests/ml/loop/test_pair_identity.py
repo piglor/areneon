@@ -124,6 +124,8 @@ def test_refuses_a_member_the_generation_does_not_have_and_a_missing_member_of_a
 ) -> None:
     with pytest.raises(PairIdentityError, match="no member m9"):
         pair_identity(FIXTURE, 2, "m9")
+    with pytest.raises(PairIdentityError, match="a population: name the member"):
+        pair_identity(FIXTURE, 2, None)
 
 
 def test_refuses_a_generation_committed_under_another_run_config(tmp_path: Path) -> None:
@@ -186,7 +188,9 @@ def test_the_policy_id_is_the_loops_for_a_tempered_config_and_for_a_features_con
     )
 
 
-def test_refuses_a_pair_that_reads_an_opponent_sheet(tmp_path: Path) -> None:
+def test_a_pair_that_reads_an_opponent_sheet_says_which_and_another_pair_has_no_such_key(
+    tmp_path: Path,
+) -> None:
     run = _copy(tmp_path)
     _with_config(
         run,
@@ -196,8 +200,11 @@ def test_refuses_a_pair_that_reads_an_opponent_sheet(tmp_path: Path) -> None:
             }
         },
     )
-    with pytest.raises(PairIdentityError, match="opponent sheet"):
-        pair_identity(run, 2, "m0")
+    found = pair_identity(run, 2, "m0")
+    plain = pair_identity(FIXTURE, 2, "m0")
+    assert found.pop("sheet_hash") == "b" * 64
+    assert "sheet_hash" not in plain
+    assert {**found, "run_config_hash": ""} == {**plain, "run_config_hash": ""}
 
 
 def test_runs_as_a_module_and_writes_nothing(tmp_path: Path) -> None:
