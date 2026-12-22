@@ -3,7 +3,7 @@
 // `fixtures/native-loop/native-profile-cases.json`. A file a run has used is never edited: other settings are a new file.
 import { createHash } from "node:crypto";
 import { readFileSync, statSync } from "node:fs";
-import { availableParallelism } from "node:os";
+import { availableParallelism, homedir, userInfo } from "node:os";
 import { resolve } from "node:path";
 import { jcs, type Json } from "@areneon/showdown-bridge";
 
@@ -157,13 +157,37 @@ export const speedEnvironment = (env: Readonly<Record<string, string | undefined
 /** A home directory of anybody, with whatever stands before it (a drive, a mount). */
 const HOME = /(?:\/[^/:\s"'=,]+)*(?:[A-Za-z]:)?[/\\](?:home|Users)[/\\](?:[^/\\:"'=,\s]+(?: [^/\\:"'=,\s-][^/\\:"'=,\s]*(?=[/\\]))*)/g;
 
+const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** A user's home directory and name, each empty where the machine has none. */
+export interface MachineUser {
+  home: string;
+  name: string;
+}
+
+export function machineUser(read: () => { username: string } = userInfo): MachineUser {
+  let name = "";
+  try {
+    name = read().username;
+  } catch {
+    // the machine knows no user of this id
+  }
+  return { home: homedir(), name };
+}
+
 /**
- * Text for the record, without a user's name in its paths: one in the repository is relative to it, one in a home directory begins with `~`
+ * Text for the record, without a user's name: a path in the repository is relative to it, one in a home directory begins with `~`, and the name of
+ * `user` (by default this machine's) is `<user>` anywhere else
  * (`fixtures/native-loop/kept-text-cases.json`; the training loop's twin is `kept_text` of `native_profile.py`).
  */
-export function keptText(text: string, root: string): string {
-  const here = `(?<![\\w.~/-])${root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`;
-  return text.replace(new RegExp(`${here}/(?=[^\\s:/])`, "g"), "").replace(new RegExp(`${here}/?(?=$|[\\s:])`, "g"), ".").replace(HOME, "~");
+export function keptText(text: string, root: string, user: MachineUser = machineUser()): string {
+  const here = `(?<![\\w.~/-])${escaped(root)}`;
+  let kept = text.replace(new RegExp(`${here}/(?=[^\\s:/])`, "g"), "").replace(new RegExp(`${here}/?(?=$|[\\s:])`, "g"), ".");
+  const home = user.home.replace(/\/+$/, "");
+  if (home !== "") kept = kept.replace(new RegExp(`(?<![A-Za-z0-9_.~/-])${escaped(home)}(?=$|[/\\\\:\\s"'=,])`, "g"), "~");
+  kept = kept.replace(HOME, "~");
+  if (user.name === "" || user.name === "root") return kept; // no person's name, and a part of the service's own flags
+  return kept.replace(new RegExp(`(?<![A-Za-z0-9])${escaped(user.name)}(?![A-Za-z0-9])`, "g"), "<user>");
 }
 
 /** What the service command names beside files it reads as they are: a directory, a cache that grows, a number. */

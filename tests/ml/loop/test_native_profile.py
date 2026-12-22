@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import pwd
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -24,6 +26,7 @@ from areneon_ml.loop.native_profile import (
     check_seat_shadow,
     kept_text,
     machine_differences,
+    machine_user,
     parse_profile,
     read_machine,
     read_profile,
@@ -130,7 +133,21 @@ def test_the_variables_that_change_speed_are_kept_and_no_others() -> None:
 def test_the_record_keeps_no_users_name() -> None:
     texts = json.loads((ROOT / "fixtures/native-loop/kept-text-cases.json").read_text())
     for case in texts["cases"]:
-        assert kept_text(case["given"], Path(texts["root"])) == case["kept"], case["given"]
+        user = case.get("user", texts["user"])
+        kept = kept_text(case["given"], Path(texts["root"]), (user["home"], user["name"]))
+        assert kept == case["kept"], case["given"]
+
+
+def test_the_machines_own_user_is_the_one_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", "/data/ada")
+    monkeypatch.setattr(pwd, "getpwuid", lambda _uid: SimpleNamespace(pw_name="ada"))
+    assert kept_text("/data/ada/x /scratch/ada/x", ROOT) == "~/x /scratch/<user>/x"
+
+    def unknown(_uid: int) -> None:
+        raise KeyError
+
+    monkeypatch.setattr(pwd, "getpwuid", unknown)
+    assert machine_user() == ("/data/ada", "")
 
 
 def test_the_record_keeps_the_service_and_what_its_files_held(tmp_path: Path) -> None:
@@ -142,6 +159,8 @@ def test_the_record_keeps_the_service_and_what_its_files_held(tmp_path: Path) ->
     assert kept.command[1] == "PYTHONPATH=ml"
     assert kept.command[-4:] == ("dex.json", "--root", ".", "--slots=512")
     assert kept.files == {"interpreter": None, "--dex": hashlib.sha256(b"{}").hexdigest()}
+    relative = [*head, "areneon_ml.native_play.service", "--dex", "dex.json"]
+    assert service_record(relative, tmp_path).files == kept.files
 
 
 def test_a_file_that_is_no_profile_is_refused(tmp_path: Path) -> None:

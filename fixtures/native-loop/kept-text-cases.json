@@ -1,6 +1,10 @@
 {
- "description": "How text that may hold a path is written in a native profile's record: a path in the repository is relative to it, and one in anybody's home directory begins with ~, so no user name is kept. The training loop (Python) and the throughput launcher (TypeScript) write the same.",
+ "description": "How text that may hold a path is written in a native profile's record: a path in the repository is relative to it, one in anybody's home directory begins with ~, and the name of the machine's own user is <user> anywhere else, so no user name is kept. A case is read with the user given here, or with its own. The training loop (Python) and the throughput launcher (TypeScript) write the same.",
  "root": "/home/ada/work/repo",
+ "user": {
+  "home": "/data/ada",
+  "name": "ada"
+ },
  "cases": [
   {
    "given": "/home/ada/work/repo/ml/x.json",
@@ -65,6 +69,74 @@
   {
    "given": "C:\\Users\\ada\\x",
    "kept": "~\\x"
+  },
+  {
+   "given": "/data/ada",
+   "kept": "~"
+  },
+  {
+   "given": "/data/ada/cache",
+   "kept": "~/cache"
+  },
+  {
+   "given": "PYTHONPATH=/data/ada/a:/data/ada/b",
+   "kept": "PYTHONPATH=~/a:~/b"
+  },
+  {
+   "given": "/data/adabas/x",
+   "kept": "/data/adabas/x"
+  },
+  {
+   "given": "/data/ada-old/x",
+   "kept": "/data/<user>-old/x"
+  },
+  {
+   "given": "/scratch/ada/x",
+   "kept": "/scratch/<user>/x"
+  },
+  {
+   "given": "file:///data/ada/x",
+   "kept": "file:///data/<user>/x"
+  },
+  {
+   "given": "/tmp/run_ada.json",
+   "kept": "/tmp/run_<user>.json"
+  },
+  {
+   "given": "/data/canada/x",
+   "kept": "/data/canada/x"
+  },
+  {
+   "given": "--root",
+   "kept": "--root",
+   "user": {
+    "home": "/root",
+    "name": "root"
+   }
+  },
+  {
+   "given": "/root/cache",
+   "kept": "~/cache",
+   "user": {
+    "home": "/root",
+    "name": "root"
+   }
+  },
+  {
+   "given": "/scratch/ada/x",
+   "kept": "/scratch/ada/x",
+   "user": {
+    "home": "",
+    "name": ""
+   }
+  },
+  {
+   "given": "/scratch/a.b/x",
+   "kept": "/scratch/<user>/x",
+   "user": {
+    "home": "/",
+    "name": "a.b"
+   }
   }
  ]
 }
