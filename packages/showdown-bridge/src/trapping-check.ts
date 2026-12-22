@@ -56,7 +56,12 @@ export interface TrappingCheckContext {
   readonly vocabulary: TeamVocabulary;
   /** The scenario format id (`checkScenario`). */
   readonly scenario_id: string;
+  /** What scenarios already played have shown, kept by a caller across the requests of a game. Never changes an answer: the key is everything a scenario is built from. */
+  readonly scenarios?: ScenarioMemo;
 }
+
+/** The levels a scenario showed (null when it could not say), by the own side and the candidate it was built from. */
+export type ScenarioMemo = Map<string, readonly TrapLevel[] | null>;
 
 export interface TrappingCheckInput {
   /** The player's own move request, as the engine sent it. */
@@ -71,7 +76,7 @@ const SEATS = ["p1", "p2"] as const;
 const SHOWN_GENDER = /, ([MF])(?:,|$)/;
 
 export function createTrappingCheck(context: TrappingCheckContext, input: TrappingCheckInput): TrappingCheckPort | null {
-  const { engine, vocabulary, scenario_id } = context;
+  const { engine, vocabulary, scenario_id, scenarios } = context;
   const { request, team, state } = input;
   if (request.active === undefined || request.wait === true || request.teamPreview === true || request.forceSwitch !== undefined) return null;
   if (state.field_conditions.length > 0) return null;
@@ -115,6 +120,15 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
   if (indices.length === 0) return null;
 
   const memo = new Map<string, readonly TrapLevel[]>();
+  // Everything of the request, the team and the state that `scenario` reads.
+  const ownSide = scenarios === undefined ? "" : JSON.stringify([seat, indices, ownSets, request.side.pokemon.map((entry) => [entry.condition === "0 fnt", entry.details.split(",")[0]])]);
+  const played = (candidate: TrapCandidate, key: string): readonly TrapLevel[] | null => {
+    if (scenarios === undefined) return scenario(candidate);
+    const whole = `${key}|${ownSide}`;
+    let levels = scenarios.get(whole);
+    if (levels === undefined) scenarios.set(whole, (levels = scenario(candidate)));
+    return levels;
+  };
 
   /** The levels the own actives show with this candidate as both foes, or null when the scenario cannot say. */
   function scenario(candidate: TrapCandidate): readonly TrapLevel[] | null {
@@ -189,7 +203,7 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
       let hit = memo.get(key);
       if (hit === undefined) {
         // A candidate the scenario cannot judge shows what was observed: it constrains nothing.
-        hit = scenario(candidate) ?? observed;
+        hit = played(candidate, key) ?? observed;
         memo.set(key, hit);
       }
       return hit;
