@@ -30,6 +30,7 @@ describe("the names of the native ledgers of the live pins", () => {
   // The Rust, Python and workflow readers cannot import the constant: each names the suffix in one place, and this holds them to it.
   it("are the suffix the Rust, Python and workflow readers name", () => {
     expect(root("crates/areneon-loop/src/native_probe.rs")).toContain(`pub const LEDGER_SUFFIX: &str = "${NATIVE_LEDGER_SUFFIX}";`);
+    expect(root("crates/areneon-loop/src/routing.rs")).toContain(`pub const BATTLE_LEDGER_SUFFIX: &str = "${NATIVE_BATTLE_LEDGER_SUFFIX}";`);
     expect(root("tests/native_ledger_names.py")).toContain(`NATIVE_LEDGER_SUFFIX = "${NATIVE_LEDGER_SUFFIX}"`);
     expect(root(".github/workflows/ci.yml")).toContain(`NATIVE_LEDGER_SUFFIX: ${NATIVE_LEDGER_SUFFIX}`);
     expect(root(".github/workflows/ci.yml")).toContain(`NATIVE_BATTLE_LEDGER_SUFFIX: ${NATIVE_BATTLE_LEDGER_SUFFIX}`);

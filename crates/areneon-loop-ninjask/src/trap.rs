@@ -9,15 +9,16 @@
 //! nothing), mirroring the TypeScript check:
 //!
 //! * the own side is the request's Pokemon in the request's order, with the item, ability and forme the request shows now (a
-//!   Pokemon that has Mega Evolved is built as its Mega forme); a fainted Pokemon on the bench is left out (the flags of the
-//!   actives read only whether a living Pokemon can switch in);
+//!   Pokemon that has Mega Evolved is built as its Mega forme); a fainted active is built, faints through the engine's own
+//!   faint step and turn rollover (`Battle::settle_faints`), with every other fainted own Pokemon, and its living partner is
+//!   judged; with no fainted active, a fainted Pokemon on the bench is left out (the flags of the actives read only whether a
+//!   living Pokemon can switch in);
 //! * both foe actives (and the foe's bench) are the candidate: its forme, an ability, the item the forme requires, the
 //!   vocabulary's first move, first nature and adjusted level, no Stat Points;
 //! * a switch-in effect of the start that changed an ability or an item that the request or the candidate declares declines.
 //!
-//! Where the TypeScript check answers and this cannot, the block is not served ([`TrapProbe::unmodelled`]): a fainted active (the
-//! TypeScript check faints it, runs the turn rollover and judges the living partner, which `Battle::from_sets` cannot do) and an
-//! own Pokemon this probe cannot build (a set lacking Stat Points, nature, moves or level, or a name the dex lacks).
+//! Where the TypeScript check answers and this cannot, the block is not served ([`TrapProbe::unmodelled`]): an own Pokemon this
+//! probe cannot build (a set lacking Stat Points, nature, moves or level, or a name the dex lacks).
 //!
 //! A known limit: a non-Mega forme the request shows is built directly by Ninjask, where the TypeScript check's forme change may
 //! refuse it.
@@ -90,10 +91,15 @@ impl<'a> NinjaskTrap<'a> {
         })
     }
 
-    /// One own Pokemon as the request shows it.
+    /// One own Pokemon as the request shows it; a fainted one in the forme it was brought in, as the TypeScript check builds it.
     fn own(&self, mon: &OwnMon) -> Option<MonSet> {
         let set = &mon.set;
         let text = |key: &str| set.get(key).and_then(Value::as_str);
+        let species: &str = if mon.fainted {
+            text("species")?
+        } else {
+            &mon.species
+        };
         let points = {
             let evs = set.get("evs")?;
             let mut points = [0_u16; 6];
@@ -111,7 +117,7 @@ impl<'a> NinjaskTrap<'a> {
         }
         Some(MonSet {
             nickname: String::new(),
-            species: self.dex.species_id(&mon.species)?,
+            species: self.dex.species_id(species)?,
             item: if mon.item.is_empty() {
                 None
             } else {
@@ -135,27 +141,23 @@ impl<'a> NinjaskTrap<'a> {
         })
     }
 
-    /// The two teams of the scenario, own side first: the own Pokemon as the request shows them (a fainted one on the bench left
-    /// out) and as many copies of the candidate.
-    fn teams(
-        &self,
-        input: &TrapInput,
-        candidate: &TrapCandidate,
-    ) -> Option<(Vec<MonSet>, Vec<MonSet>)> {
+    /// The own side of the scenario: the request's Pokemon in order, and the positions of those the engine must faint. A side
+    /// with a fainted active holds every Pokemon, so the positions are the request's; with none, the fainted bench is left out.
+    fn own_side(&self, input: &TrapInput) -> Option<(Vec<MonSet>, Vec<usize>)> {
         let active = if self.dex.format.doubles { 2 } else { 1 };
+        let settles = input.own.iter().take(active).any(|mon| mon.fainted);
         let mut own = Vec::with_capacity(input.own.len());
+        let mut down = Vec::new();
         for (at, mon) in input.own.iter().enumerate() {
             if mon.fainted {
-                if at < active {
-                    return None;
+                if !settles {
+                    continue;
                 }
-                continue;
+                down.push(at);
             }
             own.push(self.own(mon)?);
         }
-        let foe = self.foe(candidate)?;
-        let foes = vec![foe; own.len()];
-        Some((own, foes))
+        Some((own, down))
     }
 }
 
@@ -172,18 +174,12 @@ fn level_of(entry: &Value) -> TrapLevel {
 
 impl TrapProbe for NinjaskTrap<'_> {
     fn unmodelled(&self, input: &TrapInput) -> bool {
-        let active = if self.dex.format.doubles { 2 } else { 1 };
-        input.own.iter().enumerate().any(|(at, mon)| {
-            if mon.fainted {
-                at < active
-            } else {
-                self.own(mon).is_none()
-            }
-        })
+        self.own_side(input).is_none()
     }
 
     fn shows(&self, input: &TrapInput, candidate: &TrapCandidate) -> Option<Vec<TrapLevel>> {
-        let (own, foes) = self.teams(input, candidate)?;
+        let (own, down) = self.own_side(input)?;
+        let foes = vec![self.foe(candidate)?; own.len()];
         let seat = input.seat;
         let teams: [&[MonSet]; 2] = if seat == 0 {
             [&own, &foes]
@@ -213,6 +209,13 @@ impl TrapProbe for NinjaskTrap<'_> {
                     .zip(*sets)
                     .any(|(mon, set)| mon.ability != set.ability || mon.item != set.item)
             {
+                return None;
+            }
+        }
+        // The start above has run with every Pokemon standing, as the TypeScript scenario's does; the fallen ones faint now.
+        if !down.is_empty() {
+            battle.settle_faints(seat, &down).ok()?;
+            if battle.ended {
                 return None;
             }
         }

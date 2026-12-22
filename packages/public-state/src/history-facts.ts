@@ -54,7 +54,7 @@
 // A line the module cannot place is a typed `HistoryFactsError`; the facts before it stand.
 
 /** The format of the derivation: bump when how a fact is computed from the lines changes. */
-export const HISTORY_FACTS_FORMAT = "history-facts/3";
+export const HISTORY_FACTS_FORMAT = "history-facts/4";
 
 export type HistoryPlayer = "p1" | "p2";
 
@@ -192,6 +192,8 @@ interface Occupant {
   /** The action that dealt the latest hit and the count before it: what a faint in that same action leaves (`Battle.resolveFaints` runs before the move adds its hits). */
   hit_action: Action | null;
   hit_base: number;
+  /** The hits the action's move made on this Pokemon so far (a Substitute's hits included). */
+  hit_count: number;
   hurt: boolean;
   attackers: Set<string>;
   /** A hit this turn came from a Pokemon the channel cannot place (a delayed attack whose user left play). */
@@ -255,6 +257,8 @@ interface Action {
 const TAG = /^\[([A-Za-z_]+)\]\s?(.*)$/;
 const IDENT = /^(p[12])([a-c])?: (.+)$/;
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, "");
+/** The protocol token of a hit a Substitute absorbs: the `[damage]` tag of its `-activate` line. Its break is its own `-end` line, named by the volatile Shed Tail copies (engine data). */
+const ABSORBED_TAG = "damage";
 const effectId = (text: string): string => toId(text.replace(/^[a-z ]+: /, ""));
 
 function split(raw: string, index: number): Line {
@@ -530,8 +534,15 @@ export class HistoryFactsReader {
       case "-item": this.#item(line); break;
       case "-transform": this.#transform(a[0], a[1]); break;
       case "-start": this.#volatileStart(a[0], a[1]); break;
-      case "-end": this.#volatileEnd(a[0], a[1]); this.#slotLands(a[0], a[1]); break;
-      case "-activate": this.#activate(line); break;
+      case "-end":
+        this.#volatileEnd(a[0], a[1]);
+        this.#slotLands(a[0], a[1]);
+        if (this.#shedTail.has(effectId(a[1] ?? "")) && !(a[1] ?? "").startsWith("move: ")) this.#substituteHit(a[0], line);
+        break;
+      case "-activate":
+        this.#activate(line);
+        if (line.tags.has(ABSORBED_TAG)) this.#substituteHit(a[0], line);
+        break;
       default: break;
     }
     if (this.#action !== null && EFFECT.has(line.kind) && line.kind !== "-damage") this.#effect(line);
@@ -600,7 +611,7 @@ export class HistoryFactsReader {
     const entry = side.roster.get(ref.name);
     const attacked = entry?.attacked ?? 0;
     if (entry !== undefined) entry.attacked = 0;
-    const occupant: Occupant = { name: ref.name, unknown: false, move_actions: 0, stall_count: 0, stall_turn: -1, times_attacked: attacked, hit_action: null, hit_base: 0, hurt: false, attackers: new Set(), attackers_unsettled: false, result: "none", last_failed: false, raised: false, lowered: false, used: new Set(), volatiles: new Map() };
+    const occupant: Occupant = { name: ref.name, unknown: false, move_actions: 0, stall_count: 0, stall_turn: -1, times_attacked: attacked, hit_action: null, hit_base: 0, hit_count: 0, hurt: false, attackers: new Set(), attackers_unsettled: false, result: "none", last_failed: false, raised: false, lowered: false, used: new Set(), volatiles: new Map() };
     // A Baton Pass hands over the volatiles the copy table says (the stall counter among them); a Shed Tail only its own list.
     const from = line.tags.get("from");
     if (out !== null && !out.unknown && (from === "Baton Pass" || from === "Shed Tail")) {
@@ -725,20 +736,41 @@ export class HistoryFactsReader {
     }
     if (!direct) target.occupant.hurt = true;
     if (from === undefined && action !== null && !own) {
-      this.#hit(action, target);
+      this.#hit(action, target, true);
       action.hit = true;
     }
   }
 
-  /** A hit of the action's move on `target`: `timesAttacked` and `attackedBy`. */
-  #hit(action: Action, target: { side: HistoryPlayer; letter: string; occupant: Occupant }): void {
-    if (target.occupant.hit_action !== action) {
-      target.occupant.hit_action = action;
-      target.occupant.hit_base = target.occupant.times_attacked;
+  /**
+   * A hit of the action's move on `target`. The engine adds the hits a move made to `timesAttacked` once, after the move, and only when the
+   * result of the move's LAST hit on the target is number damage (`spreadMoveHit`; a hit a Substitute took, absorbed or broken, has no number).
+   * So every hit counts toward the total, and the total stands only while the latest hit dealt number damage. `attackedBy` takes the
+   * source of a hit that dealt number damage.
+   */
+  #hit(action: Action, target: { side: HistoryPlayer; letter: string; occupant: Occupant }, damaged: boolean): void {
+    const occupant = target.occupant;
+    if (occupant.hit_action !== action) {
+      occupant.hit_action = action;
+      occupant.hit_base = occupant.times_attacked;
+      occupant.hit_count = 0;
     }
-    target.occupant.times_attacked += 1;
-    if (action.letter === "?") target.occupant.attackers_unsettled = true;
-    else target.occupant.attackers.add(this.#seen(action.side, action.letter));
+    occupant.hit_count += 1;
+    occupant.times_attacked = occupant.hit_base + (damaged ? occupant.hit_count : 0);
+    if (!damaged) return;
+    if (action.letter === "?") occupant.attackers_unsettled = true;
+    else occupant.attackers.add(this.#seen(action.side, action.letter));
+  }
+
+  /**
+   * A hit a Substitute took: `-activate|TARGET|move: Substitute|[damage]` (absorbed) or the Substitute's own `-end` (broken). It is a hit of the
+   * action, so a later hit of the same move that deals number damage counts it, and it is an effect on a target (the move did not fail).
+   */
+  #substituteHit(text: string | undefined, line: Line): void {
+    const action = this.#action;
+    const target = this.#at(text);
+    if (action === null || target === null || target.occupant === action.occupant || line.tags.has("from")) return;
+    this.#hit(action, target, false);
+    action.hit = true;
   }
 
   #stat(text: string | undefined, raise: boolean): void {

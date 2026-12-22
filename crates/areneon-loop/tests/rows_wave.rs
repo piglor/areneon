@@ -27,7 +27,7 @@ use areneon_loop::host::{Host, HostError, RowInfo, run_with_policy};
 use areneon_loop::plan::{PlanEntry, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, NullPolicy};
 use areneon_loop::record::NativeGameRecord;
-use areneon_loop::routing::RoutingLedger;
+use areneon_loop::routing::{BATTLE_LEDGER_SUFFIX, RoutingLedger, ledger_path};
 use areneon_loop::sampler::Player;
 use areneon_loop::wave::{AttemptError, Config, RecordMode, SamplingMode, skip_cap};
 use areneon_observe::corpus::{self, Kind};
@@ -1153,27 +1153,17 @@ fn belief_games(count: usize) -> Vec<Recorded> {
         .collect()
 }
 
-/// The committed native battle routing ledger of the active format (the one file of its name that holds the engine pin).
+/// The live native battle routing ledger of the active format.
 fn ledger_file() -> PathBuf {
     let active: Value = serde_json::from_str(
         &std::fs::read_to_string(root().join("config/regulation/active.json")).unwrap(),
     )
     .unwrap();
-    let prefix = format!(
-        "{}.native-battle.routing.",
-        active["format_id"].as_str().unwrap()
-    );
-    let mut found: Vec<PathBuf> = std::fs::read_dir(root().join("config/backends"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".jsonl"))
-        })
-        .collect();
-    found.sort();
-    found.pop().expect("a committed routing ledger")
+    ledger_path(
+        &root(),
+        active["format_id"].as_str().unwrap(),
+        BATTLE_LEDGER_SUFFIX,
+    )
 }
 
 /// The real routing ledger with every entity admitted but `withheld`, which is unlisted.

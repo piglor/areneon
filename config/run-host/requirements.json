@@ -1,0 +1,17 @@
+{
+  "format": "run-host/1",
+  "python": "3.12",
+  "glibc": [2, 35],
+  "uv_version": "0.8.19",
+  "uv_sha256": "cfc674e9b83d1becfca4d70386e5f7ace4c1fa8c47c518abeebb8ef2b30da4b8",
+  "node_version": "24.11.0",
+  "node_sha256": "46da9a098973ab7ba4fca76945581ecb2eaf468de347173897044382f10e0a0a",
+  "tools": ["git", "make", "tar", "xz"],
+  "install_disk_mib": 30720,
+  "generation_bytes_per_game": 1100000,
+  "disk_margin_permille": 1500,
+  "profiles": {
+    "gpu": {"vcpus_reserved": 4, "vcpus_per_run": 8, "ram_mib_reserved": 8192, "ram_mib_per_run": 12288, "gpu_mib_per_run": 15000},
+    "cpu": {"vcpus_reserved": 1, "vcpus_per_run": 2, "ram_mib_reserved": 4096, "ram_mib_per_run": 8192, "gpu_mib_per_run": 0}
+  }
+}

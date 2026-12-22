@@ -31,7 +31,7 @@ from jsonschema.exceptions import SchemaError
 from pydantic import BaseModel
 
 from areneon_contracts.contracts import ContractError, _model, parse, schema, sha256_hex, validate
-from areneon_contracts.opponent_sheet import sheet_problem
+from areneon_contracts.opponent_sheet import engine_sheet_hash, sheet_problem
 
 
 class TrainingStreamError(ValueError):
@@ -203,9 +203,8 @@ def _check_features(number: int, raw: dict[str, Any]) -> None:
 # prefix, so the pieces of a stream checked apart (learner/parallel.py) bring it together with
 # the data classes.
 _FEATURES = "features:"
-_SHEET = (
-    "sheet:"  # likewise for the opponent sheet block's source hash (ADR-027, ADR-025 erratum E4)
-)
+#: Likewise for the opponent sheet block's source: its kind and hash (ADR-027, ADR-025 erratum E4).
+_SHEET = "sheet:"
 
 
 def _check_sheet(number: int, raw: dict[str, Any]) -> None:
@@ -216,6 +215,19 @@ def _check_sheet(number: int, raw: dict[str, Any]) -> None:
     problem = sheet_problem(block)
     if problem is not None:
         raise TrainingStreamError(f"line {number}: opponent_sheet: {problem}")
+
+
+def _one_sheet_source(found: set[str]) -> bool:
+    """Whether the sheet classes of a stream name one source: one class, or the two of a run that
+    plays both sheet regimes, a belief's (closed games) and the ``engine-sheet`` source derived
+    from that same belief (open games)."""
+    beliefs = [
+        c.removeprefix(f"{_SHEET}belief:") for c in found if c.startswith(f"{_SHEET}belief:")
+    ]
+    pairs = [
+        {f"{_SHEET}belief:{b}", f"{_SHEET}engine-sheet:{engine_sheet_hash(b)}"} for b in beliefs
+    ]
+    return len(found) <= 1 or found in pairs
 
 
 #: Recorded in ``StreamChecker.classes`` as ``labels:`` plus ``y`` or nothing, so the pieces of a
@@ -790,7 +802,9 @@ class StreamChecker:
         features = raw.get("candidate_features")
         self.classes.add(_FEATURES + ("" if features is None else features["feature_set_hash"]))
         sheet = raw.get("opponent_sheet")
-        self.classes.add(_SHEET + ("" if sheet is None else sheet["source"]["hash"]))
+        self.classes.add(
+            _SHEET + ("" if sheet is None else "{kind}:{hash}".format_map(sheet["source"]))
+        )
         self.classes.add(_LABELS + ("" if raw.get("search_target") is None else "y"))
         return raw, example
 
@@ -808,7 +822,7 @@ class StreamChecker:
             raise TrainingStreamError(
                 "a TrainingSet has search_labels exactly when its examples carry search_target"
             )
-        if sum(1 for c in self.classes if c.startswith(_SHEET)) > 1:
+        if not _one_sheet_source({c for c in self.classes if c.startswith(_SHEET)}):
             raise TrainingStreamError(
                 "the stream's examples must all carry the same opponent sheet source, or none"
             )

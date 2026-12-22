@@ -19,7 +19,7 @@ use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
 use areneon_loop::belief::trapping::{TrapCandidate, TrapInput, TrapLevel, TrapProbe};
 use areneon_loop::belief::vocab::BeliefVocabulary;
 use areneon_loop::encode::{EncodeError, RowArena, RowEncoder, SeatRows, SheetServing};
-use areneon_loop::routing::RoutingLedger;
+use areneon_loop::routing::{BATTLE_LEDGER_SUFFIX, RoutingLedger, ledger_path};
 use areneon_observe::encoder_driver::decision_kind;
 use areneon_observe::player_view::Regime;
 use areneon_observe_core::encoder::options::hash_of;
@@ -104,27 +104,17 @@ impl TrapProbe for Recorded {
     }
 }
 
-/// The committed native battle routing ledger of the active format (the one file of its name that holds the engine pin).
+/// The live native battle routing ledger of the active format.
 fn ledger_file() -> PathBuf {
     let active: Value = serde_json::from_str(
         &std::fs::read_to_string(root().join("config/regulation/active.json")).unwrap(),
     )
     .unwrap();
-    let prefix = format!(
-        "{}.native-battle.routing.",
-        active["format_id"].as_str().unwrap()
-    );
-    let mut found: Vec<PathBuf> = std::fs::read_dir(root().join("config/backends"))
-        .unwrap()
-        .map(|e| e.unwrap().path())
-        .filter(|p| {
-            p.file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with(&prefix) && n.ends_with(".jsonl"))
-        })
-        .collect();
-    found.sort();
-    found.pop().expect("a committed routing ledger")
+    ledger_path(
+        &root(),
+        active["format_id"].as_str().unwrap(),
+        BATTLE_LEDGER_SUFFIX,
+    )
 }
 
 fn ledger() -> RoutingLedger {
@@ -242,12 +232,18 @@ fn run(path: &str, dir: &str, regime: Regime) {
             loud += 1;
             continue;
         }
-        let digest = found.unwrap_or_else(|e| panic!("{at}: {e}")).digest;
+        let found = found.unwrap_or_else(|e| panic!("{at}: {e}"));
+        // The hash the record will name is the recorded TypeScript block's own.
+        assert_eq!(
+            found.sheet_sha256.as_deref(),
+            want["sha256"].as_str(),
+            "{at}"
+        );
         let bare = plain
             .encode(&built.plain, kind, &[], &mut arena, 0, 0)
-            .unwrap()
-            .digest;
-        if digest != bare {
+            .unwrap();
+        assert_eq!(bare.sheet_sha256, None, "{at}");
+        if found.digest != bare.digest {
             differs += 1;
         }
         served += 1;

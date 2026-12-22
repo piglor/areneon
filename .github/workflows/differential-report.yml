@@ -1,0 +1,154 @@
+name: differential-report
+
+# The self-differential report of the differential harness (packages/team-dataset/scripts/differential-report.ts): the pinned
+# probe against itself over every query the feature builders issue on the committed corpora. Manual only, on the commit it is
+# dispatched on (`gh workflow run differential-report.yml --ref <branch>`; it can be dispatched only once it is on the default
+# branch). One job per corpus in parallel, then one job merges the parts. Nothing is committed, pushed or published: the
+# artifact `differential-report` holds `self-report.json` and `self-report.md` for a person to review and commit unedited,
+# and the run fails, after the upload, unless the report lists no difference.
+run-name: differential-report @ ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  part:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [random, search-fidelity, unavailable]
+    name: part (${{ matrix.part }})
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
+          persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here.
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      # No step declared here saves a cache (restore only: CI on main saves them), and no local action runs, so the composite
+      # actions' steps are written out, with the keys CI uses. tests/scripts/test_migration_workflow.py holds both.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - name: the corpus's tally
+        env:
+          PART: ${{ matrix.part }}
+        run: node packages/team-dataset/scripts/differential-report.ts --part "$PART" --parts "$RUNNER_TEMP/parts"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: differential-part-${{ matrix.part }}
+          path: ${{ runner.temp }}/parts
+          retention-days: 3
+          if-no-files-found: error
+
+  merge:
+    needs: part
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    name: merge
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
+          persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here.
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      # No step declared here saves a cache (restore only: CI on main saves them), and no local action runs, so the composite
+      # actions' steps are written out, with the keys CI uses. tests/scripts/test_migration_workflow.py holds both.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: differential-part-*
+          path: ${{ runner.temp }}/parts
+          merge-multiple: true
+      - name: the report from the parts
+        run: node packages/team-dataset/scripts/differential-report.ts --merge "$RUNNER_TEMP/parts"
+      - name: the two files
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=fixtures/showdown/$(jq -r '.format_id // empty' config/regulation/active.json)/differential
+          mkdir -p out
+          cp "$dir/self-report.json" "$dir/self-report.md" out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: differential-report
+          path: out
+          retention-days: 30
+          if-no-files-found: error
+      # After the upload, so the report stays as evidence; a report with any difference (or one that cannot be read) fails the run.
+      - name: the report lists no difference
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir=fixtures/showdown/$(jq -r '.format_id' config/regulation/active.json)/differential
+          bash scripts/check-differential-report.sh "$dir/self-report.json"

@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
@@ -63,11 +63,26 @@ const commandList = (name: string, what: string): string[] => {
  * The wave host of the composition root. By default the in-process host: `ARENEON_WAVE_HOST_COMMAND` is a JSON list, the program and its arguments (one Python process plays the wave).
  * With `workers` (`--native-workers`) the service-and-workers host instead: `ARENEON_WAVE_SERVICE_COMMAND` is the JSON list of the per-GPU inference service's program and its fixed
  * arguments (the networks, the format export, `--worker-bin`), and the host starts that service with `workers` Rust game workers per attempt. The two hosts answer the same request with the same records.
- * The run config's `max_turns` reaches the host in each wave request.
+ * The run config's `max_turns` reaches the host in each wave request. Either host serves `pair`, the generation's own checkpoints, which are added to the command: a command that names
+ * another checkpoint, or seeds its own weights, is refused, because the generation would be played with weights that are not the ones its records name.
  */
-export function defaultWaveHost(workers?: number, env: NodeJS.ProcessEnv = process.env): WaveHost {
-  const list = commandList(workers === undefined ? "ARENEON_WAVE_HOST_COMMAND" : "ARENEON_WAVE_SERVICE_COMMAND", workers === undefined ? "wave host program" : "inference service program");
-  return workers === undefined ? processWaveHost({ command: list[0] as string, args: list.slice(1) }) : ringWaveHost({ command: list[0] as string, args: [...list.slice(1), ...rinvCacheArguments(list, env)], workers });
+export function defaultWaveHost(workers: number | undefined, pair: ServedPair, env: NodeJS.ProcessEnv = process.env): WaveHost {
+  const name = workers === undefined ? "ARENEON_WAVE_HOST_COMMAND" : "ARENEON_WAVE_SERVICE_COMMAND";
+  const list = commandList(name, workers === undefined ? "wave host program" : "inference service program");
+  const args = [...list.slice(1), ...pairArguments(name, list, pair)];
+  return workers === undefined ? processWaveHost({ command: list[0] as string, args }) : ringWaveHost({ command: list[0] as string, args: [...args, ...rinvCacheArguments(list, env)], workers });
+}
+
+/** The flags that name the generation's checkpoints, for a host command that may name them itself but only the same ones. */
+function pairArguments(name: string, command: readonly string[], pair: ServedPair): string[] {
+  const given = (flag: string): boolean => command.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+  if (given("--seeded-config")) throw new NativeRunError(`${name} seeds its own weights (--seeded-config): a generation is played with its own checkpoints`);
+  for (const role of ["preview", "battle"] as const) {
+    const flag = `--${role}`;
+    const named = command.flatMap((arg, index) => (arg === flag ? [command[index + 1]] : arg.startsWith(`${flag}=`) ? [arg.slice(flag.length + 1)] : []));
+    if (named.some((id) => id !== pair[role])) throw new NativeRunError(`${name} names a ${flag} checkpoint that is not the generation's: leave the checkpoints out of the command`);
+  }
+  return ["--run-dir", pair.run_dir, "--preview", pair.preview, "--battle", pair.battle];
 }
 
 /**
@@ -198,15 +213,15 @@ export const nativeRunnerWith = (ports: { wave_host?: (budget: ThreadBudget) => 
     } finally {
       await context.early?.cancel();
     }
-  }, { start: (wave: NonNullable<NativeGenerationContext["native_wave"]>): NativeEarlyStart | undefined => startEarly(wave, ports.wave_host), ...(ports.wave_host === undefined ? { run_host: (wave: NonNullable<NativeGenerationContext["native_wave"]>, found: { run_dir: string }): NativeRunHost => (ports.run_host ?? defaultRunHost)(wave.workers as number, found) } : {}) });
+  }, { start: (wave: NonNullable<NativeGenerationContext["native_wave"]>, pair: ServedPair): NativeEarlyStart | undefined => startEarly(wave, pair, ports.wave_host), ...(ports.wave_host === undefined ? { run_host: (wave: NonNullable<NativeGenerationContext["native_wave"]>, found: { run_dir: string }): NativeRunHost => (ports.run_host ?? defaultRunHost)(wave.workers as number, found) } : {}) });
 };
 
 /** The service host of the default wiring, started while the caller reads the team pool; the injected hosts of the tests and the in-process host start when their play does. */
-function startEarly(wave: NonNullable<NativeGenerationContext["native_wave"]>, injected: unknown): NativeEarlyStart | undefined {
+function startEarly(wave: NonNullable<NativeGenerationContext["native_wave"]>, pair: ServedPair, injected: unknown): NativeEarlyStart | undefined {
   if (injected !== undefined || wave.workers === undefined) return undefined;
   let host: WaveHost;
   try {
-    host = defaultWaveHost(wave.workers);
+    host = defaultWaveHost(wave.workers, pair);
   } catch {
     return undefined; // the run builds its host again and fails with the same words, in its own order
   }
@@ -279,7 +294,7 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   let host: NativeBackend | undefined;
   try {
     // The wave host starts before the backend is built: whatever throws on the way, the host is closed below.
-    waveHost = budget === undefined ? undefined : wave_host === undefined ? (context.early?.handle as WaveHost | undefined) ?? defaultWaveHost(wave?.workers) : wave_host(budget);
+    waveHost = budget === undefined ? undefined : wave_host === undefined ? (context.early?.handle as WaveHost | undefined) ?? defaultWaveHost(wave?.workers, context.pair) : wave_host(budget);
     // The forced-mode server command is read now, so a missing variable fails before the first game, not in the shadow check.
     host =
       budget === undefined || waveHost === undefined
@@ -313,6 +328,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
         ...(context.peers === undefined ? {} : { peers: [...context.peers] }),
         pool: context.pool,
         ...(context.features === undefined ? {} : { features: context.features }),
+        ...(context.sheet === undefined ? {} : { sheet: context.sheet }),
+        ...(context.on_sheet_counts === undefined ? {} : { on_sheet_counts: context.on_sheet_counts }),
         ...(probe_batch === undefined ? {} : { probe_batch }),
         ...(context.seam?.on_seam_stats === undefined ? {} : { on_seam_stats: context.seam.on_seam_stats }),
       },

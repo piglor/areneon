@@ -230,6 +230,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
   const seatCounts = new Map<number, Record<string, number>>();
   return {
     backend_commit: options.backend_commit,
+    sheet_hashes: true,
     id,
     seat_counts: (game) => seatCounts.get(game),
     async *play(entries, _tools, ctx) {

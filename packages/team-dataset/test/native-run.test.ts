@@ -35,10 +35,13 @@ afterEach(() => {
   vi.unstubAllEnvs();
   for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true });
 });
+/** The checkpoints a generation of these tests is played with. */
+const PAIR = { run_dir: "/the/run", preview: "a".repeat(64), battle: "b".repeat(64) };
 const context = (config: typeof withBackend, out: string) => { const pool = trainingTeamPool(engine, config.generation.excluded_abilities); return ({
   engine,
   config,
   generation: 1,
+  pair: PAIR,
   policy_id: `policy:${"c".repeat(64)}`,
   routed_policy_id: `policy:${"d".repeat(64)}`,
   client,
@@ -357,12 +360,12 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   it("with workers (--native-workers) starts the service of ARENEON_WAVE_SERVICE_COMMAND with that many workers, and names the command it needs", async () => {
     const script = fileURLToPath(new URL("./support/fake-ring-service.ts", import.meta.url));
     vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", "");
-    expect(() => defaultWaveHost(2)).toThrow("ARENEON_WAVE_SERVICE_COMMAND names the inference service program");
+    expect(() => defaultWaveHost(2, PAIR)).toThrow("ARENEON_WAVE_SERVICE_COMMAND names the inference service program");
     vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", "[1]");
-    expect(() => defaultWaveHost(2)).toThrow(/ARENEON_WAVE_SERVICE_COMMAND is a JSON list/);
+    expect(() => defaultWaveHost(2, PAIR)).toThrow(/ARENEON_WAVE_SERVICE_COMMAND is a JSON list/);
     vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script]));
     vi.stubEnv("MODE", "ok");
-    const host = defaultWaveHost(2);
+    const host = defaultWaveHost(2, PAIR);
     const kinds: string[] = [];
     for await (const event of host.play(requestOf([selfEntry(0, { p1: 0, p2: 1 }), selfEntry(1, { p1: 1, p2: 0 })], undefined, 2))) kinds.push(event.kind);
     expect(kinds).toEqual(["record", "record", "done"]);
@@ -395,7 +398,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     const script = fileURLToPath(new URL("./support/fake-wave-process.ts", import.meta.url));
     vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", JSON.stringify([process.execPath, script]));
     vi.stubEnv("MODE", "ok");
-    const host = defaultWaveHost();
+    const host = defaultWaveHost(undefined, PAIR);
     const entries = [selfEntry(0, { p1: 0, p2: 1 })];
     const kinds: string[] = [];
     for await (const event of host.play(requestOf(entries, undefined, 1))) kinds.push(event.kind);
@@ -464,9 +467,9 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     it("starts nothing for an injected host, the in-process host or a command that cannot be read", () => {
       vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", "");
       const runner = nativeRunnerWith();
-      expect(runner.start?.({ workers: 2 })).toBeUndefined();
-      expect(runner.start?.({})).toBeUndefined();
-      expect(nativeRunnerWith({ wave_host: () => fakeHost() }).start?.({ workers: 2 })).toBeUndefined();
+      expect(runner.start?.({ workers: 2 }, PAIR)).toBeUndefined();
+      expect(runner.start?.({}, PAIR)).toBeUndefined();
+      expect(nativeRunnerWith({ wave_host: () => fakeHost() }).start?.({ workers: 2 }, PAIR)).toBeUndefined();
     });
 
     it("starts the service of the default command at once, and ends it when it is cancelled", async () => {
@@ -474,13 +477,73 @@ describe("the native wave runner (ADR-032 L5a)", () => {
       vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script]));
       vi.stubEnv("ARGV_LOG", log);
       vi.stubEnv("MODE", "service-hang");
-      const started = nativeRunnerWith().start?.({ workers: 2 });
+      const started = nativeRunnerWith().start?.({ workers: 2 }, PAIR);
       expect(started).toBeDefined();
       await vi.waitFor(() => expect(launches(log).length).toBe(1));
       const first = started?.cancel();
       await first;
       expect(started?.cancel()).toBe(first); // ending it again ends nothing more
       await started?.cancel();
+    });
+
+    describe("the checkpoints of a host started for one generation", () => {
+      const [first, second] = [PAIR, { ...PAIR, preview: "c".repeat(64), battle: "d".repeat(64) }];
+      const last = (argv: string[], name: string): string | undefined => (argv.includes(name) ? argv[argv.lastIndexOf(name) + 1] : undefined);
+      const servedBy = (log: string) => launches(log).map((argv) => ({ run_dir: last(argv, "--run-dir"), preview: last(argv, "--preview"), battle: last(argv, "--battle") }));
+      const host = fileURLToPath(new URL("./support/fake-wave-process.ts", import.meta.url));
+
+      it("starts each generation's service with that generation's pair", async () => {
+        const log = logOf();
+        vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script]));
+        vi.stubEnv("ARGV_LOG", log);
+        vi.stubEnv("MODE", "service-hang");
+        for (const [index, pair] of [first, second].entries()) {
+          const started = nativeRunnerWith().start?.({ workers: 1 }, pair);
+          await vi.waitFor(() => expect(launches(log)).toHaveLength(index + 1));
+          await started?.cancel();
+        }
+        expect(servedBy(log)).toEqual([first, second]);
+      });
+
+      it("starts each generation's in-process host with that generation's pair", async () => {
+        const log = logOf();
+        vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", JSON.stringify([process.execPath, host]));
+        vi.stubEnv("ARGV_LOG", log);
+        vi.stubEnv("MODE", "ok");
+        for (const pair of [first, second]) {
+          const made = defaultWaveHost(undefined, pair);
+          for await (const event of made.play(requestOf([selfEntry(0, { p1: 0, p2: 1 })], undefined, 1))) void event;
+          await made.close();
+        }
+        expect(servedBy(log)).toEqual([first, second]);
+      });
+
+      it("plays no generation on a host whose command names an earlier generation's pair", async () => {
+        stub();
+        vi.stubEnv("ARENEON_WAVE_HOST_COMMAND", JSON.stringify([process.execPath, host, "--preview", first.preview, "--battle", first.battle]));
+        const play = (pair: typeof first): Promise<unknown> => {
+          const out = mkdtempSync(join(tmpdir(), "areneon-host-pair-"));
+          dirs.push(out);
+          return nativeRunnerWith({ audit: auditPort() })({ ...wave(withBackend, out), pair });
+        };
+        await expect(play(first)).resolves.toBeDefined();
+        await expect(play(second)).rejects.toThrow(/names a --preview checkpoint that is not the generation's/);
+      });
+
+      it("refuses a command that names another pair or seeds its own, and takes one that names the generation's", () => {
+        for (const [name, workers] of [["ARENEON_WAVE_SERVICE_COMMAND", 1], ["ARENEON_WAVE_HOST_COMMAND", undefined]] as const) {
+          const command = (...args: string[]): void => void vi.stubEnv(name, JSON.stringify([process.execPath, host, ...args]));
+          command("--preview", first.preview, "--battle", first.battle);
+          expect(() => defaultWaveHost(workers, first)).not.toThrow();
+          expect(() => defaultWaveHost(workers, second)).toThrow(new NativeRunError(`${name} names a --preview checkpoint that is not the generation's: leave the checkpoints out of the command`));
+          command(`--battle=${first.battle}`);
+          expect(() => defaultWaveHost(workers, second)).toThrow(/names a --battle checkpoint/);
+          command("--battle");
+          expect(() => defaultWaveHost(workers, second)).toThrow(/names a --battle checkpoint/);
+          command("--seeded-config", "c.json");
+          expect(() => defaultWaveHost(workers, first)).toThrow(/--seeded-config/);
+        }
+      });
     });
 
     it("gives the service the default cache unless its command, ARENEON_RINV_CACHE or the environment says otherwise", async () => {
@@ -493,7 +556,7 @@ describe("the native wave runner (ADR-032 L5a)", () => {
       vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script]));
       vi.stubEnv("ARGV_LOG", log);
       vi.stubEnv("MODE", "ok");
-      const host = defaultWaveHost(1, {});
+      const host = defaultWaveHost(1, PAIR, {});
       for await (const event of host.play(requestOf([selfEntry(0, { p1: 0, p2: 1 })], undefined, 1))) void event;
       await host.close();
       const argv = launches(log)[0] as string[];

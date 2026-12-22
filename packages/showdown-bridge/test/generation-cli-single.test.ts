@@ -233,17 +233,22 @@ describe("the single-lineage flow of play-generation, in process", () => {
 
   it("starts the runner's own work before the team pool is read, hands it back in the context and ends it on every path", async () => {
     const steps: string[] = [];
+    const pairs: unknown[] = [];
     const done = { training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } };
     const early = { handle: "the host", cancel: () => (steps.push("cancel"), Promise.resolve()) };
     const runnerOf = (outcome: "ok" | "fail") =>
       Object.assign(
         (context: { early?: unknown }) => (steps.push(context.early === early ? "run" : "run without it"), outcome === "ok" ? Promise.resolve(done) : Promise.reject(new Error("the generation failed"))),
-        { start: (wave: unknown) => (steps.push(`start ${JSON.stringify(wave)}`), early) },
+        { start: (wave: unknown, pair: unknown) => (steps.push(`start ${JSON.stringify(wave)}`), pairs.push(pair), early) },
       );
     const logged: typeof source = (engine) => (steps.push("pool"), source(engine));
     const run = (args: string[], runner: ReturnType<typeof runnerOf>, pool: typeof source = logged) => runGenerationCli(args, () => undefined, pool, "play.ts", undefined, undefined, undefined, runner);
     expect(await run([...nativeArgs(join(dir, "e1"), "e1"), "--native-wave", "--native-workers", "2"], runnerOf("ok"))).toBe(0);
     expect(steps).toEqual(['start {"workers":2}', "pool", "run", "cancel"]);
+    // What it starts serves this generation's pair, from the run's own store.
+    const args = nativeArgs(join(dir, "e1"), "e1");
+    const flag = (name: string): string => args[args.indexOf(name) + 1] as string;
+    expect(pairs).toEqual([{ run_dir: flag("--run-dir"), preview: flag("--preview"), battle: flag("--battle") }]);
     steps.length = 0;
     await expect(run([...nativeArgs(join(dir, "e2"), "e2"), "--native-wave"], runnerOf("fail"))).rejects.toThrow(/the generation failed/);
     expect(steps).toEqual(["start {}", "pool", "run", "cancel"]);
@@ -260,13 +265,15 @@ describe("the single-lineage flow of play-generation, in process", () => {
   }, 120_000);
 
   it("hands --native-wave and --native-routed to the runner, and refuses them out of place before any game is played", async () => {
-    const seen: { native_wave?: unknown; batch1?: () => unknown }[] = [];
-    const runner = (context: { native_wave?: unknown; batch1?: () => unknown }) => (seen.push(context), Promise.resolve({ training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } }));
+    const seen: { native_wave?: unknown; pair?: unknown; batch1?: () => unknown }[] = [];
+    const runner = (context: { native_wave?: unknown; pair?: unknown; batch1?: () => unknown }) => (seen.push(context), Promise.resolve({ training_set_hash: "t".repeat(64), examples: 3, summary: { committed_attempt: 1, events: [] } }));
     const run = (args: string[]) => runGenerationCli(args, () => undefined, source, "play.ts", undefined, undefined, undefined, runner);
     expect(await run(nativeArgs(join(dir, "w0"), "w0"))).toBe(0);
     expect(seen[0]?.native_wave).toBeUndefined();
     expect(await run([...nativeArgs(join(dir, "w1"), "w1"), "--native-wave"])).toBe(0);
     expect(seen[1]?.native_wave).toEqual({});
+    const given = nativeArgs(join(dir, "w1"), "w1");
+    expect(seen[1]?.pair).toEqual(Object.fromEntries([["run_dir", "--run-dir"], ["preview", "--preview"], ["battle", "--battle"]].map(([key, name]) => [key, given[given.indexOf(name as string) + 1]])));
     // The wave's re-score gets a factory of the batch-1 control worker (a client of the run's own checkpoints; nothing starts until the re-score does).
     const madeBefore = made.length;
     expect(typeof seen[1]?.batch1).toBe("function");

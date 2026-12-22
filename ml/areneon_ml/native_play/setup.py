@@ -16,7 +16,7 @@ from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, load_ch
 from areneon_ml.model.encoder import EncodedQuery, Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ModelConfig, PolicyNetwork, init_network
-from areneon_ml.native_play.queries import FORMAT_DIR, REPO, sample_views
+from areneon_ml.native_play.queries import FORMAT_DIR, REPO, encode_view, sample_views
 from areneon_ml.worker.checkpoints import CheckpointStore
 
 ENGINE_DATA = FORMAT_DIR / "engine-data.json"
@@ -60,8 +60,9 @@ def fillers(networks: dict[str, PolicyNetwork], game: GameData) -> dict[str, Enc
     fits every bucket."""
     views = {v["observation"]["kind"]: v for v in sample_views()}
     return {
-        role: Encoder(game, net.config.encoder).encode(
-            {**views[role], "candidates": views[role]["candidates"][:1]}
+        role: encode_view(
+            Encoder(game, net.config.encoder),
+            {**views[role], "candidates": views[role]["candidates"][:1]},
         )
         for role, net in networks.items()
     }

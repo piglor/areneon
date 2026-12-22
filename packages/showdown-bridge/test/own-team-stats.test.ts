@@ -128,6 +128,20 @@ describe("assertOwnTeamStats", () => {
     expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(ash), channel)).toThrow(OwnTeamStatsError);
   });
 
+  it("takes a set written as a Mega forme by its base forme, as the validator does; a Mega forme without its stone is not rewritten", () => {
+    const at = syntheticTeam().findIndex((set) => set.species === "Charizard");
+    expect(at).toBeGreaterThanOrEqual(0);
+    const written = mutated((set) => {
+      set.species = "Charizard-Mega-Y";
+      set.item = "Charizardite Y";
+      set.ability = "Drought";
+    }, at);
+    expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(written), channelOf("p1"))).not.toThrow();
+    const holdingOther = structuredClone(written);
+    (holdingOther[at] as PokemonSet).item = "Leftovers";
+    expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(holdingOther), channelOf("p1"))).toThrow(OwnTeamStatsError);
+  });
+
   it("refuses a team of another size, a channel past Team Preview and a team the engine cannot start", () => {
     expect(() => assertOwnTeamStats(engine, GOLDEN_FORMAT, spec(syntheticTeam().slice(0, 4)), channelOf("p1"))).toThrow(
       "differ in size",

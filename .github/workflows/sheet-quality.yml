@@ -1,0 +1,58 @@
+name: sheet-quality
+
+# How well the closed-game sheet sources predict the opponent's real sheet, and the top-k coverage the encoder's k values are set from
+# (`packages/team-dataset/scripts/sheet-quality.ts`). Manual only, on the commit it is dispatched on:
+#   gh workflow run sheet-quality.yml --ref <branch>
+# It plays seeded closed-format games between teams of the dev split of the published synthetic dataset train-md-v1 (a Release asset, held to
+# the pinned SHA-256 before it is read) and uploads one JSON report. Nothing is committed or published; synthetic data only.
+on:
+  workflow_dispatch:
+    inputs:
+      games:
+        description: The number of closed games (the declared measurement is 200)
+        required: true
+        default: "200"
+        type: string
+
+permissions:
+  contents: read
+
+# ---- Pinned input: the dataset, as `native-campaign.yml` pins it. No dispatch input can change it. ----
+env:
+  DATASET_TAG: dataset-train-md-v1-4424e6a854a5
+  DATASET_TARBALL_SHA256: d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+      - uses: ./.github/actions/pnpm-install
+      - name: pinned Showdown (cached by the submodule commit)
+        uses: ./.github/actions/showdown
+      - name: the measurement
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          GAMES: ${{ inputs.games }}
+        run: |
+          set -euo pipefail
+          [[ "$GAMES" =~ ^[1-9][0-9]{0,3}$ ]] || { echo "games is a whole number from 1 to 9999" >&2; exit 1; }
+          gh release download "$DATASET_TAG" --repo "$REPO" --dir "$RUNNER_TEMP" --pattern train-md-v1.tar.gz
+          node packages/team-dataset/scripts/sheet-quality.ts --games "$GAMES" --dataset-tarball "$RUNNER_TEMP/train-md-v1.tar.gz" \
+            --dataset-sha256 "$DATASET_TARBALL_SHA256" --out "$RUNNER_TEMP/sheet-quality.json" > /dev/null
+          { echo '```json'; jq '{set, commit, identity, points, refusals, no_truth, rule_failures, chosen_k, machine}' "$RUNNER_TEMP/sheet-quality.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sheet-quality
+          path: ${{ runner.temp }}/sheet-quality.json
+          retention-days: 90
+          if-no-files-found: error

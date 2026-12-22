@@ -1354,9 +1354,10 @@ field is refused (exit 2). For each request it prints the lines the one-shot com
 `{"kind":"generation_end","generation":2,"code":0}`. A generation that ends with a code other than 0
 ends the session with that code: start a new process. `{"kind":"end"}` ends the session at once (a
 generation still playing is abandoned and reports code 1); the end of stdin ends it after the generation
-in play. A generation played in a session writes the same files, byte for byte, as a fresh one-shot
-process for the same checkpoints and plan. `--service-lifetime play` (the default) starts the native
-service for each generation; `run` is refused until a run-lifetime host factory exists.
+in play, or at once when it ended because the process that started the session died. A generation played in a
+session writes the same files, byte for byte, as a fresh one-shot process for the same checkpoints and plan. A
+native session with `--native-workers` keeps one inference service for all its generations;
+`--service-lifetime play` starts one for each generation instead.
 
 Every generation directory (a session's and the one-shot command's, Showdown and native) holds
 `served-weights.json`: `{"battle":{"id":ID},"format":"served-weights/1","preview":{"id":ID}}`, the
@@ -1364,7 +1365,7 @@ checkpoints the generation was played with. A checkpoint id is the SHA-256 of it
 reads each file from `RUN/checkpoints/<id>.safetensors` and refuses (the generation fails before any game)
 a missing file or bytes that hash to another id, so the id proves the bytes. A role may also carry
 `served_weights_digest`, the digest of the parameters a long-lived inference service served; it is absent
-when the service is started for each generation (`--service-lifetime play`, the only one there is), and a
+when the service is started for each generation (`--service-lifetime play`), and a
 record without it keeps its bytes. The file is in the generation's file list and therefore in its
 `manifest.json` hash.
 
@@ -1391,6 +1392,10 @@ are the run's (`--policy-workers`, `--game-processes`, `--batch-seam`, `--profil
 a native run's wave flags cannot change inside one run. `--per-generation-process` turns it off and starts one
 process per generation, for comparison; a GPU-inference run (`generation.inference.device`) and a population
 run always start one process per generation.
+
+A native run is held to its native host: `native/host.json` in the run directory names the host of its
+generations (`engine`, or `wave-host` with `--native-wave`), and a resume that asks for another one is refused. To
+change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
 
 A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
 process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`
@@ -1857,6 +1862,8 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mc --out .tmp/m
 ```bash
 export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json","--root","<repo>","--run-dir",".tmp/mc/run","--preview","<P>","--battle","<B>","--engine-data","<repo>/fixtures/showdown/gen9championsvgc2026regmc/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
 ```
+
+   A run with `sheet_regimes` also needs `"--open-dex","<repo>/.tmp/ninjask/data/format/<open format>.json"` in the command. A run whose encoder reads `opponent_sheet` also needs `"--sheet-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-sheet-config.ts --config <config> --out <file>`. The workers refuse to start without it.
 
    The service keeps its start-up checks in `.tmp/rinv-cache` and a later service with the same code, weights, device and pool adopts them (about half the start-up time). `ARENEON_RINV_CACHE=<dir>` or `--rinv-cache <dir>` in the command picks another directory; `ARENEON_RINV_CACHE=` (empty) turns it off.
 

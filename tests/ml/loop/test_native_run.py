@@ -118,6 +118,7 @@ def test_a_native_run_stages_events_and_history_and_appends_after_the_commit(
     assert sorted(p.name for p in (tmp_path / "native").iterdir()) == [
         "g000001.json",
         "g000002.json",
+        "host.json",
     ]
 
 

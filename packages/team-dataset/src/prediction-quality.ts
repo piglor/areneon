@@ -156,14 +156,19 @@ function validationPool(engine: Engine, named: ValidationPoolInput): ReturnType<
 }
 
 /**
- * Seeded A1 games, random-legal against random-legal, on teams of the committed dev split (`fixtures-v1`), both teams
- * recorded: game `index` is a function of the run key, the index and the pool alone. A game that did not finish throws.
+ * Seeded A1 games, random-legal against random-legal, on teams the loop's own pool draws of the dataset (`datasetTeamPool`: the dev split of the
+ * committed `fixtures-v1`, which holds no training split; dev and training together for a dataset that has one), both teams recorded: game `index` is a function of the run key, the index and the pool alone. A game that did not finish throws.
  */
 export async function oracleGames(engine: Engine, formatId: string, start: number, count: number, maxTurns = 40, validationDataset?: string, devDataset: string = join(DATASETS_DIR(formatId), "fixtures-v1")): Promise<OracleGame[]> {
   const dir = validationDataset ?? devDataset;
   const named = { format_id: formatId, team_dataset: { path: dir, dataset_hash: verifiedDatasetHash(engine, dir, formatId) }, generation: { excluded_abilities: [] } };
   // The default is the dev split of the committed dataset (as before). A dataset given by the caller is read the way an evaluation reads one: its VALIDATION split only.
   const pool = validationDataset === undefined ? datasetTeamPool(engine, named) : validationPool(engine, named);
+  return seededGames(engine, formatId, pool, start, count, maxTurns);
+}
+
+/** The games `start` to `start + count - 1` of the declared run key on a pool, both teams and both channels recorded. */
+export async function seededGames(engine: Engine, formatId: string, pool: ReturnType<typeof datasetTeamPool>, start: number, count: number, maxTurns = 40): Promise<OracleGame[]> {
   const out: OracleGame[] = [];
   for (let index = start; index < start + count; index++) {
     const battle = await playSweepBattle(engine, formatId, pool, { run_key: ORACLE_RUN_KEY, mix: "random-legal", index, max_turns: maxTurns });
@@ -284,7 +289,8 @@ function add(cell: Cell, judged: Judged): void {
 
 // ---- the oracle: truth of a request ----
 
-interface Truth {
+export interface Truth {
+  /** The opponent's real sets, in preview order. */
   readonly team: readonly PokemonSet[];
   readonly brought: ReadonlySet<number>;
 }
@@ -304,9 +310,12 @@ function positions(roster: readonly { base_species: string }[], team: readonly P
   return at.some((i) => i < 0) || new Set(at).size !== at.length ? null : at;
 }
 
-interface Point {
+/** One request of one seat: what the seat's reader holds there, and the opponent's real team beside it (null when it does not match the preview one to one). */
+export interface Point {
   readonly seat: Seat;
   readonly request: number;
+  /** The position of the request's line in the seat's channel. */
+  readonly index: number;
   readonly state: PublicState;
   readonly flags: readonly PublicFlag[];
   readonly truth: Truth | null;
@@ -335,6 +344,7 @@ function pointsOf(game: OracleGame): Point[] {
       out.push({
         seat,
         request,
+        index: frame.index,
         state: frame.state,
         flags: run.flags.filter((f) => f.index <= frame.index),
         truth: at === null ? null : { team: at.map((i) => team[i] as PokemonSet), brought: new Set(at.flatMap((i, p) => (brought.has(i) ? [p] : []))) },
@@ -343,6 +353,13 @@ function pointsOf(game: OracleGame): Point[] {
     }
   }
   return out;
+}
+
+/** Every request of both seats of a game with the real team it is judged against, by the species of the pinned engine. */
+export function truthPoints(engine: Engine, formatId: string, game: OracleGame): Point[] {
+  const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(formatId).mod);
+  dexOf = (name) => dex.species.get(name);
+  return pointsOf(game);
 }
 
 const streamOf = (game: string, seat: Seat, request: number): Uint8Array => createHash("sha256").update(JSON.stringify({ game, seat, request, purpose: "prediction-quality" })).digest();
@@ -396,10 +413,8 @@ export function scoreSlot(
 /** Score every request of both seats of one game. The real team is read here and nowhere else. */
 export function scoreGame(ctx: QualityContext, game: OracleGame, acc: Accumulator): void {
   acc.games += 1;
-  const dex = ctx.engine.sim.Dex.mod(ctx.engine.sim.Dex.formats.get(ctx.v1.config.format_id).mod);
-  dexOf = (name) => dex.species.get(name);
   const priorAlone = new Map<Seat, OpponentBelief>();
-  for (const p of pointsOf(game)) {
+  for (const p of truthPoints(ctx.engine, ctx.v1.config.format_id, game)) {
     acc.requests += 1;
     const phase: Phase = p.request === 0 ? "preview" : "battle";
     if (p.truth === null) {
