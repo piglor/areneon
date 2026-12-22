@@ -1758,9 +1758,11 @@ node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
-  --generations N --backend-ledger .tmp/native-ledger.jsonl \
+  --generations N --backend-ledger .tmp/native-ledger.jsonl --unaudited-experiment \
   --worker-python .venv/bin/python --node node   # the flags the end-to-end test passes
 ```
+
+This command is for an experiment. It plays without `--native-wave`, so no tensor audit compares what the policy saw in its native games with the reference encoder, and no pair of the run may be adopted; without `--unaudited-experiment` the loop refuses it. A training run plays with `--native-wave` ("Native games on one inference service"), which audits every generation. A run that reads `candidate_features` cannot use it, because no wave host builds them: leave the option out, or play the run on Showdown.
 
 Trust model of `fetch-native-module.sh`: it accepts the artifact of a `workflow_dispatch` run of any branch whose head SHA equals the requested commit, so for a commit that is not on main, that commit's own `native-module.yml` built the module (its code ran in CI and produced what lands in `.tmp/ninjask` and `.tmp/loop-py`). Fetch only commits you trust: your own reviewed branches or main. The script warns on stderr when the commit is not an ancestor of `origin/main`. An older commit whose workflow predates the input-less `native-module.yml` cannot be built this way. The installer sets mode 0755 on `ninjask-probe` and on `areneon-wave-worker` (the artifact zip drops mode bits).
 

@@ -292,6 +292,13 @@ def _add_run(commands: Any) -> None:
         "(no opponent sheet, belief features, sheet regimes, search labels)",
     )
     run.add_argument(
+        "--unaudited-experiment",
+        action="store_true",
+        help="let a run with a native battle backend play without --native-wave, where no tensor "
+        "audit compares what the policy saw natively with the reference encoder: for experiments "
+        "and comparisons only, no pair of such a run may be adopted",
+    )
+    run.add_argument(
         "--native-routed",
         type=int,
         default=None,
@@ -1188,6 +1195,25 @@ def _check_native_wave(
     refused = native_wave_refusals(raw) if args.native_wave else []
     if refused:
         raise LoopError("; ".join(refused))
+    _check_audited(args, bool(raw["generation"].get("backends")))
+
+
+def _check_audited(args: argparse.Namespace, declared: bool) -> None:
+    """Every native training generation has a tensor audit (ADR-032 section 5.4), and only the
+    wave path has one. ``--generations 0`` plays nothing, and a run whose config declares
+    no backend plays nothing natively."""
+    if args.unaudited_experiment and (args.native_wave or args.backend_ledger is None):
+        raise LoopError(
+            "--unaudited-experiment is for a run with a native battle backend and without "
+            "--native-wave"
+        )
+    audited = args.native_wave or args.unaudited_experiment
+    if declared and args.backend_ledger is not None and args.generations > 0 and not audited:
+        raise LoopError(
+            "a run with a native battle backend needs --native-wave: without it nothing audits "
+            "the native games' tensors. For an experiment whose pairs are never adopted, give "
+            "--unaudited-experiment"
+        )
 
 
 def _native_settings(args: argparse.Namespace, config: RunConfig) -> NativeProfile | None:
