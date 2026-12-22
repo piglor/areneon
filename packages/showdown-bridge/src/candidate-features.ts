@@ -191,6 +191,8 @@ export interface FeatureMemo {
   counts: ProbeCounts & { probe_refusals: number };
   /** `probe-damage/4` and `probe-damage-sheet/1` only: the rows left `unsupported` because of a Pokemon's state, by cause. Rows the probe itself could not answer are not among them. */
   unpriced?: Partial<Record<UnpricedCause, number>>;
+  /** The same two sets only: the rows made, so that `unpriced` has a whole to be a part of. */
+  state_rows?: number;
   /** `probe-damage-belief/1` only: this game's world counts (created by the first belief build). */
   belief?: BeliefFeatureCounts;
   /** `probe-outcome/1` only: outcome rows made without a query because the engine's data proves them (`skipped`) or folded into a sibling branch's answer (`folded`). */

@@ -41,6 +41,7 @@ export function* candidateFeaturesSheetG(engine: Engine, configs: FeatureConfigs
       return sheet === undefined ? assumedFoesG(engine, formatId, view, state, channel) : foesNowG(engine, formatId, view, state, channel, (mon, index, shown) => sheetSetG(engine, configs, view, state, mon, sheet[index], shown));
     },
   });
+  memo.state_rows = (memo.state_rows ?? 0) + rows.length;
   return { feature_set: FEATURE_SET_SHEET, feature_set_hash: hash, rows };
 }
 

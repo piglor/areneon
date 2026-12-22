@@ -7,14 +7,14 @@ import { describe, expect, it } from "vitest";
 import { actorRule } from "../src/actor-rule.ts";
 import { type Json, jcs } from "../src/canonical-json.ts";
 import { loadEngine } from "../src/engine.ts";
-import { BELIEF_THREATS_PER_FOE, FEATURE_SET_3, FEATURE_SET_BELIEF, FEATURE_SET_OUTCOME, featureSetHash, featureSetIdentity } from "../src/candidate-features.ts";
+import { BELIEF_THREATS_PER_FOE, FEATURE_SET_3, FEATURE_SET_BELIEF, FEATURE_SET_OUTCOME } from "../src/candidate-features.ts";
 import type { BeliefWorldsFactory } from "../src/damage-aware-worlds.ts";
 import { configV2, fakePort } from "./damage-aware-world-support.ts";
 import { activeClosedSheetBelief } from "../src/closed-sheet-prior.ts";
-import { beliefRowCounts, featureSetup, GenerationError, sheetSetup, playGeneration, trainingTeamPool } from "../src/league-generation.ts";
+import { beliefRowCounts, featureSetup, GenerationError, sheetSetup, playGeneration, stateRowCounts, trainingTeamPool } from "../src/league-generation.ts";
 import type { PolicyClient } from "../src/policy-worker.ts";
 import type { PolicyQueryInput } from "../src/policy-protocol.ts";
-import { createFeatureMemo } from "../src/candidate-features.ts";
+import { createFeatureMemo, FEATURE_SET_4, featureSetHash, featureSetIdentity } from "../src/candidate-features.ts";
 import type { BeliefFeaturesFactory } from "../src/belief-features.ts";
 import { pairFeatureSetup } from "../src/progress-cli.ts";
 import { readTrainingExample } from "../src/training-loader.ts";
@@ -224,6 +224,31 @@ describe("a generation that reads a feature set", () => {
     const result = await playGeneration({ engine, config, generation: 1, policy_id: POLICY, client: standIn(setup.statement), pool: trainingTeamPool(engine, config.generation.excluded_abilities), features: setup.configs });
     expect(result.games.every((game) => game.feature_belief === undefined)).toBe(true);
   }, 600_000);
+
+  it("a generation of a pair that reads probe-damage/4 has them on every row, and no other has", async () => {
+    const config = withFeatures(hashOf());
+    const setup = featureSetup(engine, config) as NonNullable<ReturnType<typeof featureSetup>>;
+    const play = (statement: typeof setup.statement) => playGeneration({ engine, config, generation: 1, policy_id: POLICY, client: standIn(statement), pool: trainingTeamPool(engine, config.generation.excluded_abilities), features: { ...setup.configs, feature_set: statement.feature_set as typeof FEATURE_SET_4 } });
+    // No config can name the set yet, so the worker's statement does.
+    const { games } = await play({ feature_set: FEATURE_SET_4, feature_set_hash: featureSetHash(featureSetIdentity(engine, setup.configs, FEATURE_SET_4)) });
+    expect(games.every((game) => game.feature_state !== undefined)).toBe(true);
+    expect(games.reduce((sum, game) => sum + (game.feature_state?.rows ?? 0), 0)).toBeGreaterThan(0);
+    for (const game of games) expect(Object.values(game.feature_state?.unpriced ?? {}).reduce((sum, count) => sum + count, 0)).toBeLessThanOrEqual(game.feature_state?.rows as number);
+    expect((await play(setup.statement)).games.every((game) => game.feature_state === undefined)).toBe(true);
+  }, 600_000);
+});
+
+describe("the rows without a number, per game", () => {
+  it("sums the seats with the causes sorted, and is undefined where no seat reads such a set", () => {
+    expect(stateRowCounts([createFeatureMemo()])).toBeUndefined();
+    const [a, b] = [createFeatureMemo(), createFeatureMemo()];
+    Object.assign(a, { state_rows: 7, unpriced: { transformed: 2 } });
+    Object.assign(b, { state_rows: 5, unpriced: { transformed: 1, changed_types: 3 } });
+    const sum = stateRowCounts([a, createFeatureMemo(), b]);
+    expect(sum).toEqual({ rows: 12, unpriced: { changed_types: 3, transformed: 3 } });
+    expect(Object.keys(sum?.unpriced ?? {})).toEqual(["changed_types", "transformed"]);
+    expect(stateRowCounts([Object.assign(createFeatureMemo(), { state_rows: 4 })])).toEqual({ rows: 4, unpriced: {} });
+  });
 });
 
 describe("beliefRowCounts", () => {

@@ -31,11 +31,18 @@ PLAN_KEYS = (
 BASELINE_KEYS = (frozenset({"actor", "policy_id"}), frozenset[str]())
 GAME_KEYS = (
     frozenset({"game", "opponent", "outcome", "seed", "turns", "winner"}),
-    frozenset({"forfeit", "feature_belief", "sheet", "sheet_by_opponent", "engine"}),
+    frozenset(
+        {"forfeit", "feature_belief", "feature_state", "sheet", "sheet_by_opponent", "engine"}
+    ),
 )
 BELIEF_KEYS = (
     frozenset({"decisions", "worlds_sampled", "redraws", "contradicted_worlds", "fallbacks"}),
     frozenset[str](),
+)
+STATE_KEYS = (frozenset({"rows", "unpriced"}), frozenset[str]())
+#: Why a damage row has no number (``shown-state.ts``): the state, or a sheet without a set.
+UNPRICED_CAUSES = frozenset(
+    {"transformed", "changed_types", "no_sheet_entry", "no_legal_set", "status_blocked"}
 )
 FORFEIT_KEYS = (frozenset({"loser", "cause", "request_seq"}), frozenset({"detail"}))
 GENERATION_KEYS = (
@@ -217,6 +224,17 @@ def read_plan(raw: object) -> tuple[PlanEntry, ...]:
     return tuple(entries)
 
 
+def _check_state_rows(raw: object, what: str) -> None:
+    """The damage rows of a game's seats and those without a number by cause: checked, not shown."""
+    state = closed(raw, STATE_KEYS, what)
+    rows = integer(state["rows"], f"{what} rows")
+    unpriced = state["unpriced"]
+    if not isinstance(unpriced, dict) or not set(unpriced) <= UNPRICED_CAUSES:
+        raise InspectError(f"{what} unpriced is not an object of known causes")
+    if sum(integer(count, f"{what} {cause}") for cause, count in unpriced.items()) > rows:
+        raise InspectError(f"{what} has more rows without a number than rows")
+
+
 def _read_engine(row: dict[str, Any], what: str) -> str | None:
     """The optional `engine` of a game row: showdown or native (ADR-031 section 4)."""
     engine = row.get("engine")
@@ -281,6 +299,8 @@ def _read_game(item: object, index: int) -> GameRow:
             raise InspectError(f"{what} feature_belief fallbacks is not an object")
         for cause, count in fallbacks.items():
             integer(count, f"{what} feature_belief fallback {text(cause, 'cause')}")
+    if "feature_state" in row:
+        _check_state_rows(row["feature_state"], f"{what} feature_state")
     sheet = None
     if "sheet" in row:
         # The opponent sheet blocks the pair's seats built in this game (E4 point 5).

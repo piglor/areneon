@@ -34,6 +34,7 @@ export function* candidateFeatures4G(engine: Engine, configs: FeatureConfigs, ch
     own: (view, state, body) => ownNow(engine, configs.config.format_id, view, state, body, team),
     foes: (view, state) => assumedFoesG(engine, configs.config.format_id, view, state, channel),
   });
+  memo.state_rows = (memo.state_rows ?? 0) + rows.length;
   return { feature_set: FEATURE_SET_4, feature_set_hash: hash, rows };
 }
 
