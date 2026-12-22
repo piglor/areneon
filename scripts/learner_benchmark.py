@@ -98,14 +98,21 @@ class BenchmarkError(ValueError):
     """The benchmark cannot run as asked."""
 
 
-def model_block(model: str, tiny: dict[str, Any], root: Path = ROOT) -> dict[str, Any]:
+#: The committed run config the ``public`` sizes and learner block come from, unless a caller names
+#: another one.
+PUBLIC_CONFIG = "config/training/public-gpu16.json"
+
+
+def model_block(
+    model: str, tiny: dict[str, Any], root: Path = ROOT, source: str = PUBLIC_CONFIG
+) -> dict[str, Any]:
     """The ``model`` record of a run config for ``model`` (see ``MODELS``); ``tiny`` is the tiny
-    sample config's record."""
+    sample config's record, ``source`` the committed config the ``public`` sizes come from."""
     if model not in MODELS:
         raise BenchmarkError(f"the model is one of {sorted(MODELS)}, not {model!r}")
     sizes, options = MODELS[model]
     if sizes == "public":
-        block = json.loads((root / "config/training/public-gpu16.json").read_text())["model"]
+        block = json.loads((root / source).read_text(encoding="utf-8"))["model"]
     else:
         block = copy.deepcopy(tiny)
     if options:
@@ -227,8 +234,13 @@ def synthetic_set(
     return out, decisions
 
 
-def benchmark_config(
-    model: str, minibatch: int, epochs: int, device: str, root: Path = ROOT
+def benchmark_config(  # noqa: PLR0913, PLR0917
+    model: str,
+    minibatch: int,
+    epochs: int,
+    device: str,
+    root: Path = ROOT,
+    source: str = PUBLIC_CONFIG,
 ) -> RunConfig:
     """A run config of the repo's training sizes (``model="public"``) or its tiny sample.
 
@@ -236,9 +248,9 @@ def benchmark_config(
     minibatch size, the epoch count and the device set for the measurement.
     """
     raw = json.loads((SAMPLES / "training-run-config/valid/tiny.json").read_text())
-    raw["model"] = model_block(model, raw["model"], root)
+    raw["model"] = model_block(model, raw["model"], root, source)
     if MODELS[model][0] == "public":
-        public = json.loads((root / "config/training/public-gpu16.json").read_text())
+        public = json.loads((root / source).read_text(encoding="utf-8"))
         raw["ppo"] = public["ppo"]
         raw["learner"] = public["learner"]
     raw["ppo"]["minibatch_size"] = minibatch
@@ -526,6 +538,16 @@ def measure(  # noqa: PLR0913
     return entry
 
 
+def driver_version() -> str | None:
+    """The NVIDIA driver's version, or None where ``nvidia-smi`` is missing or fails."""
+    query = ["nvidia-smi", "--query-gpu=driver_version", "--format=csv,noheader"]
+    try:
+        done = subprocess.run(query, capture_output=True, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return done.stdout.strip().splitlines()[0].strip() if done.stdout.strip() else None
+
+
 def environment(device: torch.device, commit: str) -> dict[str, Any]:
     facts: dict[str, Any] = {
         "commit": commit,
@@ -535,11 +557,13 @@ def environment(device: torch.device, commit: str) -> dict[str, Any]:
         "device": device.type,
         "gpu_name": None,
         "gpu_memory_bytes": None,
+        "driver_version": None,
     }
     if device.type == "cuda":
         properties = torch.cuda.get_device_properties(device)
         facts["gpu_name"] = properties.name
         facts["gpu_memory_bytes"] = properties.total_memory
+        facts["driver_version"] = driver_version()
     return facts
 
 
