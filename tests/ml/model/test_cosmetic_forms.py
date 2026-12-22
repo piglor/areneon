@@ -99,13 +99,29 @@ def test_the_formes_add_no_row_and_move_no_index(game: GameData) -> None:
         game.species.lookup("florgespurple")
 
 
-def test_a_table_without_a_cosmetic_file_is_the_game_data_it_was(
-    game: GameData, tmp_path: Any
-) -> None:
-    plain = GameData.from_table(table(), None)
-    assert plain.engine_data_hash == game.engine_data_hash
-    assert plain.attribute_digest == game.attribute_digest
-    assert plain.species.ids == game.species.ids
+@pytest.fixture(scope="module")
+def without(game: GameData) -> GameData:
+    """The same game data with no cosmetic formes known: the vocabulary and the species index."""
+    return replace(
+        game,
+        vocabulary=replace(game.vocabulary, cosmetic_forms={}),
+        species=IdVocab.of("species", game.species.ids),
+    )
+
+
+def test_the_table_changes_no_identity_of_the_game_data(game: GameData, without: GameData) -> None:
+    # the two sides really differ (the negative control): one knows the formes, the other none
+    assert len(game.vocabulary.cosmetic_forms) == 14
+    assert not without.vocabulary.cosmetic_forms
+    assert not without.species.alias
+    with pytest.raises(GameDataError):
+        without.species.lookup("florgesblue")
+    assert game.species.lookup("florgesblue") == game.species.lookup("florges")
+    # and yet none of the identities moves
+    assert without.engine_data_hash == game.engine_data_hash
+    assert without.attribute_digest == game.attribute_digest
+    assert without.species.ids == game.species.ids
+    assert encoder_version(without, TINY_ENCODER) == encoder_version(game, TINY_ENCODER)
 
 
 @pytest.mark.parametrize("forme", ["Florges-Blue", "Furfrou-Star", "Alcremie-Salted-Cream"])
@@ -127,21 +143,10 @@ def test_an_own_forme_encodes_as_its_base_species(game: GameData, nickname: str)
     assert _equal(plain, shown)
 
 
-def test_the_encoder_version_is_the_one_a_table_without_formes_gives(game: GameData) -> None:
-    other = GameData.from_table(table(), None)
-    assert encoder_version(game, TINY_ENCODER) == encoder_version(other, TINY_ENCODER)
-
-
 def test_a_team_without_a_forme_encodes_to_the_same_bytes_with_and_without_the_table(
-    game: GameData,
+    game: GameData, without: GameData
 ) -> None:
     """The differential: every committed battle, every decision point, the real table and none."""
-    without = replace(
-        game,
-        vocabulary=replace(game.vocabulary, cosmetic_forms={}),
-        species=IdVocab.of("species", game.species.ids),
-    )
-    assert not without.species.alias
     points = 0
     for path in RANDOM:
         battle = json.loads(path.read_text())

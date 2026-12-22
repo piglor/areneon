@@ -80,7 +80,12 @@ export function cosmeticFormsRecord(formatId: string, root: string = COSMETIC_FO
   return record;
 }
 
-/** The committed table of `formatId` (form id -> base species id). */
-export function cosmeticForms(formatId: string, root: string = COSMETIC_FORMS_ROOT): Readonly<Record<string, string>> {
-  return Object.freeze(cosmeticFormsRecord(formatId, root).forms);
+/**
+ * The committed table of `formatId` (form id -> base species id). With `commit` (the engine pin of the data the caller reads), a table
+ * exported for another pin gives no formes, as the Python reader does: older engine data stays readable and a forme is then unknown,
+ * as it was before the table existed. Without `commit` the table is the active one's, committed together with the pin.
+ */
+export function cosmeticForms(formatId: string, root: string = COSMETIC_FORMS_ROOT, commit?: string): Readonly<Record<string, string>> {
+  const record = cosmeticFormsRecord(formatId, root);
+  return Object.freeze(commit !== undefined && record.showdown_commit !== commit ? {} : record.forms);
 }

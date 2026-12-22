@@ -207,10 +207,10 @@ export function applyShownSpecies(dex: PublicDex | undefined, table: Readonly<Re
 }
 
 /** The active regulation's cosmetic-forms table (form id -> base species id), or null when none is committed. */
-export function activeCosmeticForms(root: string = COSMETIC_FORMS_ROOT, formatId: string | null = activeFormatId()): Readonly<Record<string, string>> | null {
+export function activeCosmeticForms(root: string = COSMETIC_FORMS_ROOT, formatId: string | null = activeFormatId(), commit?: string): Readonly<Record<string, string>> | null {
   if (formatId === null) return null;
   try {
-    return cosmeticForms(formatId, root);
+    return cosmeticForms(formatId, root, commit);
   } catch (error) {
     if (error instanceof CosmeticFormsError) return null;
     throw error;

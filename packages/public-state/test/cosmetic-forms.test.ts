@@ -21,6 +21,14 @@ describe("the committed cosmetic-forms table", () => {
     expect(cosmeticFormsPath("x")).toMatch(new RegExp(`x/${COSMETIC_FORMS_FILE}$`));
   });
 
+  it("gives no formes for the engine data of another pin, as the Python reader does, and the table's own pin gives them", () => {
+    const pin = cosmeticFormsRecord(FORMAT).showdown_commit;
+    expect(cosmeticForms(FORMAT, undefined, pin)).toEqual(cosmeticForms(FORMAT));
+    expect(cosmeticForms(FORMAT, undefined, "0".repeat(40))).toEqual({});
+    expect(activeCosmeticForms(undefined, FORMAT, "0".repeat(40))).toEqual({});
+    expect(activeCosmeticForms(undefined, FORMAT, pin)).toEqual(cosmeticForms(FORMAT));
+  });
+
   it("refuses a missing table, another format's table, and a null active format has none", () => {
     expect(() => cosmeticForms("gen9nothing")).toThrow(CosmeticFormsError);
     expect(() => cosmeticForms(FORMAT, "/nonexistent-root")).toThrow("no committed cosmetic-forms table");
