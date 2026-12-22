@@ -126,7 +126,7 @@ function isSource(value: unknown, identity: Rec, format: string): value is Rec {
   const { actor_mix: mix, refused } = value;
   return (
     isCommit(value.fork_commit) && isHash(value.pool_hash) && value.format_id === format && isCount(value.max_turns) && (value.shown_species === undefined || isHash(value.shown_species)) &&
-    shaped(mix, ["mixes", "pair"], ["open_format", "pair_tests_sha256"]) && every(mix.mixes, isWord) && equal(mix.pair, identity) &&
+    shaped(mix, ["mixes", "pair"], ["open_format", "pair_tests_sha256", "draws"]) && (mix.draws === undefined || isWord(mix.draws)) && every(mix.mixes, isWord) && equal(mix.pair, identity) &&
     (mix.open_format === undefined || isFormat(mix.open_format)) && (mix.pair_tests_sha256 === undefined || isHash(mix.pair_tests_sha256)) &&
     (refused === undefined || (shaped(refused, ["teams", "entities"]) && isCount(refused.teams) && every(refused.entities, (entry) => shaped(entry, ["entity", "teams"]) && isEntity(entry.entity) && isCount(entry.teams))))
   );

@@ -257,6 +257,7 @@ describe("storing the battle campaign of a run's pair", () => {
     ["a battle of a corpus without a pair", shard(changed(BATTLE, { source: changed(SOURCE, { actor_mix: undefined }) }))],
     ["a battle of another format", shard(changed(BATTLE, { source: changed(SOURCE, { format_id: "otherformat" }) }))],
     ["a battle in a format its corpus does not name", shard(changed(BATTLE, { format_id: "otherformat" }))],
+    ["a team where the word of the draws belongs", shard(changed(BATTLE, { source: changed(SOURCE, { actor_mix: changed(mix, { draws: "Charizard @ Life Orb" }) }) }))],
     ["a corpus with a field nobody knows", shard(changed(BATTLE, { source: changed(SOURCE, { note: "x" }) }))],
     ["two corpora in one shard", { "shards/shard-0.jsonl": lines(BATTLE, changed(BATTLE, { source: changed(SOURCE, { max_turns: 50 }) })) }],
     ["a line cut short", { "shards/shard-0.jsonl": lines(BATTLE).trimEnd() }],
@@ -380,7 +381,7 @@ describe("storing the battle campaign of a run's pair", () => {
     const different = changed(BATTLE, { difference: { mode: "forced", kind: "refusal", step: 1, seat: "p1", where: "the backend refused the step" } });
     const { format_id: _format, blocks: _blocks, ...plain } = BATTLE;
     const bare = changed(plain, { source: { fork_commit: SOURCE.fork_commit, pool_hash: SOURCE.pool_hash, format_id: SOURCE.format_id, max_turns: 100, actor_mix: { mixes: ["pair"], pair: IDENTITY } } });
-    campaign({ "shards/shard-0.jsonl": lines(BATTLE, forfeited, different), "shards/shard-1.jsonl": lines(bare), "shards/shard-2.jsonl": "", "pair-tests.json": JSON.stringify({ format: "pair-tests/1", policy_id: IDENTITY.policy_id }) });
+    campaign({ "shards/shard-0.jsonl": lines(BATTLE, forfeited, different), "shards/shard-1.jsonl": lines(bare), "shards/shard-3.jsonl": lines(changed(BATTLE, { source: changed(SOURCE, { actor_mix: changed(SOURCE.actor_mix as Rec, { draws: "pair-campaign" }) }) })), "shards/shard-2.jsonl": "", "pair-tests.json": JSON.stringify({ format: "pair-tests/1", policy_id: IDENTITY.policy_id }) });
     expect(await code()).toBe("none");
   });
 });
