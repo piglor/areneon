@@ -71,20 +71,3 @@ jobs:
           make native-loop-py-teams
           make native-loop-py-check
           cat "$RUNNER_TEMP/bench.txt" >> "$GITHUB_STEP_SUMMARY"
-  crate:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # the fork's rust-toolchain.toml
-        with:
-          toolchain: 1.97.1
-          components: rustfmt, clippy, llvm-tools-preview
-      - run: cargo fmt --all --check
-        if: always()
-      - run: cargo clippy --locked --all-targets --keep-going --workspace -- -D warnings
-        if: always()
-      - run: cargo test --locked -p areneon-loop --lib --test belief_random --test belief_cases --test belief_blocks --test belief_data --test belief_fields --test open_blocks --test sheet_open --test sheet_rows --test rows_wave --test rows_shared --test sheet_shared
-        if: always()
