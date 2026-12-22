@@ -380,12 +380,7 @@ impl ProbeProcess {
         self.busy.store(now.saturating_add(1), Ordering::SeqCst);
         let answered = self.exchange(&body);
         self.busy.store(0, Ordering::SeqCst);
-        let value: Value = serde_json::from_slice(&answered?)
-            .map_err(|_| "the native probe sent a frame that is not JSON".to_string())?;
-        match value.get("error") {
-            Some(error) => Err(format!("the native probe refused the frame: {error}")),
-            None => Ok(value),
-        }
+        response_of(&answered?)
     }
 }
 
@@ -402,6 +397,42 @@ impl Drop for ProbeProcess {
     }
 }
 
+/// A link to a declared-state layer: one request frame out, one response frame in. A child process ([`ProbeProcess`]), or the layer
+/// called in this process.
+pub trait Frames {
+    /// The response to `frame`.
+    ///
+    /// # Errors
+    /// The layer is gone or sent something that is not a response. The words start with `the native probe`.
+    fn request(&mut self, frame: &Value) -> Result<Value, String>;
+}
+
+impl Frames for ProbeProcess {
+    fn request(&mut self, frame: &Value) -> Result<Value, String> {
+        ProbeProcess::request(self, frame)
+    }
+}
+
+/// The response a layer wrote.
+///
+/// # Errors
+/// The bytes are not JSON, or are the layer's own refusal of the frame.
+pub fn response_of(bytes: &[u8]) -> Result<Value, String> {
+    let value: Value = serde_json::from_slice(bytes)
+        .map_err(|_| "the native probe sent a frame that is not JSON".to_string())?;
+    match value.get("error") {
+        Some(error) => Err(format!("the native probe refused the frame: {error}")),
+        None => Ok(value),
+    }
+}
+
+/// Makes a new link: at the first query, after a death and after [`SETS_LIMIT`] sets.
+pub type Connect = Box<dyn Fn() -> Result<Box<dyn Frames + Send>, String> + Send>;
+
+/// The sets one link holds before it is made anew: a set is registered once and never forgotten, so a link that serves a whole run
+/// would grow with every set it meets. A new link changes no answer.
+pub const SETS_LIMIT: usize = 8_192;
+
 /// What the native probe did, for a run's report: frames served, restarts after a death, queries answered and left to the pinned probe.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct NativeCounts {
@@ -413,12 +444,11 @@ pub struct NativeCounts {
     pub abstained: BTreeMap<String, u64>,
 }
 
-/// The [`NativeProbe`] over a probe process.
-#[derive(Debug)]
+/// The [`NativeProbe`] over a link to the layer.
 pub struct NativeProbeProcess {
-    spec: ProcessSpec,
+    connect: Connect,
     blockers: (Vec<String>, Vec<String>),
-    process: Option<ProbeProcess>,
+    process: Option<Box<dyn Frames + Send>>,
     deaths: u32,
     started: bool,
     registered: HashMap<String, u64>,
@@ -430,8 +460,20 @@ impl NativeProbeProcess {
     /// A probe that starts its process on the first query. `blockers` are the mechanics config's `ko_blockers` (items, abilities).
     #[must_use]
     pub fn new(spec: ProcessSpec, blockers: (Vec<String>, Vec<String>)) -> Self {
+        Self::over(
+            Box::new(move || {
+                let process = ProbeProcess::start(&spec)?;
+                Ok(Box::new(process) as Box<dyn Frames + Send>)
+            }),
+            blockers,
+        )
+    }
+
+    /// A probe over the links `connect` makes, the first on the first query.
+    #[must_use]
+    pub fn over(connect: Connect, blockers: (Vec<String>, Vec<String>)) -> Self {
         Self {
-            spec,
+            connect,
             blockers,
             process: None,
             deaths: 0,
@@ -459,7 +501,11 @@ impl NativeProbeProcess {
     }
 
     /// The running process, started (again) when there is none; `None` once it has died too often.
-    fn running(&mut self) -> Option<&mut ProbeProcess> {
+    fn running(&mut self) -> Option<&mut Box<dyn Frames + Send>> {
+        if self.registered.len() >= SETS_LIMIT {
+            self.process = None;
+            self.started = false; // a planned renewal, not a restart after a death
+        }
         if self.process.is_none() {
             if self.deaths > MAX_DEATHS {
                 return None;
@@ -470,7 +516,7 @@ impl NativeProbeProcess {
             self.started = true;
             let blockers =
                 json!({"op": "blockers", "items": self.blockers.0, "abilities": self.blockers.1});
-            let ready = ProbeProcess::start(&self.spec).and_then(|mut process| {
+            let ready = (self.connect)().and_then(|mut process| {
                 process.request(&blockers)?;
                 Ok(process)
             });
@@ -537,8 +583,12 @@ fn numbered(query: &ProbeQuery, ids: &[u64]) -> Value {
     value
 }
 
-impl NativeProbe for NativeProbeProcess {
-    fn ask(&mut self, query: &ProbeQuery) -> Result<ProbeResult, NativeFailure> {
+impl NativeProbeProcess {
+    /// The layer's outcome of one query as it wrote it: `computed` with the whole answer, or `unsupported` with its reason.
+    ///
+    /// # Errors
+    /// An abstention, or a defect for an outcome of a kind the port does not know.
+    pub fn outcome(&mut self, query: &ProbeQuery) -> Result<Value, NativeFailure> {
         if self.running().is_none() {
             return Err(self.abstain("native:process"));
         }
@@ -552,13 +602,15 @@ impl NativeProbe for NativeProbeProcess {
             }
         }
         let frame = json!({"op": "batch", "queries": [numbered(query, &ids)]});
-        let response = match self.process.as_mut().map(|p| p.request(&frame)) {
+        let mut response = match self.process.as_mut().map(|p| p.request(&frame)) {
             Some(Ok(response)) => response,
             _ => return Err(self.lost()),
         };
         self.counts.frames += 1;
         self.deaths = 0;
-        let outcome = &response["results"][0];
+        let outcome = response
+            .pointer_mut("/results/0")
+            .map_or(Value::Null, Value::take);
         match outcome["kind"].as_str() {
             Some("abstain") => {
                 let entity = outcome["entity"].as_str().unwrap_or("native:unknown");
@@ -566,16 +618,22 @@ impl NativeProbe for NativeProbeProcess {
             }
             Some("computed") => {
                 self.counts.answered += 1;
-                probe_result(outcome).map_err(NativeFailure::Failure)
+                Ok(outcome)
             }
             Some("unsupported") => {
                 self.counts.unsupported += 1;
-                probe_result(outcome).map_err(NativeFailure::Failure)
+                Ok(outcome)
             }
             _ => Err(NativeFailure::Failure(ProbeFailure::Defect(
                 "a native outcome of a kind the port does not know".to_string(),
             ))),
         }
+    }
+}
+
+impl NativeProbe for NativeProbeProcess {
+    fn ask(&mut self, query: &ProbeQuery) -> Result<ProbeResult, NativeFailure> {
+        probe_result(&self.outcome(query)?).map_err(NativeFailure::Failure)
     }
 }
 
