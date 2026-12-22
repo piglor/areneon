@@ -21,6 +21,7 @@ import {
   queryFacts,
   type RandomBattleFile,
   type Settled,
+  type TeamSheets,
 } from "@areneon/showdown-bridge";
 import type { HarnessConfigs } from "./differential-mechanics.ts";
 import { NATIVE_FEATURE_SET, refusalReason } from "./differential-native.ts";
@@ -73,7 +74,7 @@ export function shortfall(ledger: BackendAdmission): (entities: readonly string[
 }
 
 /** Run `set`'s builder over both seats of `battles` and count what `ledger` admits of its queries. */
-export function measureShare(engine: Engine, configs: HarnessConfigs, ledger: BackendAdmission, battles: readonly Pick<RandomBattleFile, "channels" | "teams">[], set: FeatureSetId, top = 25): ShareReport {
+export function measureShare(engine: Engine, configs: HarnessConfigs, ledger: BackendAdmission, battles: readonly Pick<RandomBattleFile, "channels" | "teams">[], set: FeatureSetId, top = 25, sheets: TeamSheets = "closed"): ShareReport {
   const router = admissionRouter(ledger);
   const lacks = shortfall(ledger);
   const facts = queryFacts(engine);
@@ -92,7 +93,7 @@ export function measureShare(engine: Engine, configs: HarnessConfigs, ledger: Ba
         const decoded = decodeRequest(line.slice("|request|".length));
         if (decoded.phase === "wait") return;
         const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
-        const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
+        const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) }, sheets);
         let refused = 0;
         const ask = (query: ParsedMechanicsQuery): unknown => {
           const key = mechanicsQueryHash(query);

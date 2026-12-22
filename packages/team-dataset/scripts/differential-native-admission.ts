@@ -24,10 +24,11 @@ import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { closeSync, openSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { addBatch, admissionHash, admissionLines, type Backend, newTally } from "@areneon/differential";
-import { jcs, type Json, loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { jcs, type NativeAbstain, type Json, loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { freshBattle, moveSweep, nativeHarness, nativeLedger, type NativeCorpusRun, nativeQueries, builderQueries, poolHash, speedSweep, COMMITTED_CORPORA } from "../src/differential-native.ts";
 import { compareNoted } from "../src/differential-native.ts";
-import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
+import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, freshSheets, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
+import { newProfile } from "../src/differential-native-profile.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
 import { remembering } from "../src/differential-mechanics.ts";
 import { eachLine } from "../src/dataset-io.ts";
@@ -93,21 +94,28 @@ if (mode === "regression") {
   const seen = new Set<string>();
   let covered = 0;
   for (let index = k; covered < target; index += s) {
-    const battle = await freshBattle(h, pool, index);
+    const sheets = freshSheets(spec.seed, featureSets, index);
+    const battle = await freshBattle(h, pool, index, undefined, sheets);
     let issued = 0;
     let mine = 0;
+    let ability = 0;
     const oracle = remembering(probeBackend(engine, { config: h.configs.oracle, snapshot: h.configs.snapshot }));
-    for (const query of freshQueries(h, [battle], oracle, featureSets)) {
+    for (const query of freshQueries(h, [battle], oracle, featureSets, sheets)) {
       const key = mechanicsQueryHash(query);
       if (seen.has(key)) continue;
       seen.add(key);
       issued++;
-      if (nativeAbstained(h.native.run([query])[0] as Settled)) continue;
+      const native = h.native.run([query])[0] as Settled;
+      if (nativeAbstained(native)) {
+        // A declared ability is the pinned probe's alone: counted, so the report states its share.
+        if (((native as { error: unknown }).error as NativeAbstain).entity === "query:ability") ability++;
+        continue;
+      }
       writeSync(fd, `${JSON.stringify({ battle: index, query, oracle: recordOracle(oracle.run([query])[0] as Settled) })}\n`);
       covered++;
       mine++;
     }
-    writeSync(fd, `${JSON.stringify({ battle: index, done: true, ...shardTag(spec), queries: issued, covered: mine })}\n`);
+    writeSync(fd, `${JSON.stringify({ battle: index, done: true, ...shardTag(spec), queries: issued, covered: mine, ability })}\n`);
     console.error(`shard ${k}/${s} battle ${index}: ${covered} covered`);
   }
   closeSync(fd);
@@ -117,7 +125,7 @@ if (mode === "regression") {
   const size = Number(flag("size", "200000"));
   const { pool, featureSets } = corpusChoice();
   const spec = freshCorpusSpec(h.native, poolHash(pool), featureSets);
-  type Line = { battle: number; corpus?: string; pool?: string; query?: ParsedMechanicsQuery; oracle?: unknown; done?: boolean; queries?: number; covered?: number };
+  type Line = { battle: number; corpus?: string; pool?: string; query?: ParsedMechanicsQuery; oracle?: unknown; done?: boolean; queries?: number; covered?: number; ability?: number };
   // Read line by line: a 600k-query shard exceeds the largest string Node can hold.
   const shards = flag("shards").split(",").map((file) => { const out: Line[] = []; eachLine(file, (l) => { if (l !== "") out.push(JSON.parse(l) as Line); }); return out; });
   for (const lines of shards) for (const l of lines) if (l.done) checkShardTag(l, spec);
@@ -128,8 +136,11 @@ if (mode === "regression") {
   const seen = new Set<string>();
   let issued = 0;
   let battles = 0;
+  const profile = newProfile(engine, FORMAT);
   for (const l of lines) {
+    const sheets = freshSheets(spec.seed, featureSets, l.battle);
     if (l.done) {
+      profile.battle(sheets, l.queries ?? 0, l.ability ?? 0);
       issued += l.queries ?? 0;
       battles += 1;
       continue;
@@ -139,7 +150,9 @@ if (mode === "regression") {
     if (seen.has(key) || items.length >= size) continue;
     seen.add(key);
     items.push(q);
-    answers.set(key, readRecordedOracle(l.oracle));
+    const answer = readRecordedOracle(l.oracle);
+    answers.set(key, answer);
+    profile.query(sheets, q, answer.ok);
   }
   if (items.length < size) throw new Error(`the shards hold ${items.length} distinct answered queries, below ${size}: run them longer`);
   const recorded: Backend<ParsedMechanicsQuery, MechanicsResult> = { id: "showdown-probe-recorded", backend_format: 2, backend_commit: engine.commit, run: (batch) => batch.map((q) => answers.get(mechanicsQueryHash(q)) as Settled) as never };
@@ -155,6 +168,7 @@ if (mode === "regression") {
     admission_hash: admissionHash(ledger),
     corpus: { id: spec.id, feature_sets: featureSets, pool_hash: spec.pool },
     fresh: { battles, queries: issued, answered: items.length, differences: tally.differences.length, note_differences: noteDifferences, count_mismatches: tally.count_mismatches },
+    by_sheets: profile.report,
     regression: Object.fromEntries(regressions.map((r) => [r.tally.spec.id, summary(r)])),
     entities: { listed: ledger.entities.length, admitted: admitted.length, by_kind: Object.fromEntries([...new Set(admitted.map((e) => e.id.split(":")[0] as string))].map((kind) => [kind, admitted.filter((e) => e.id.startsWith(`${kind}:`)).length])) },
     pairs: { listed: ledger.pairs.length, admitted: ledger.pairs.filter((p) => p.admitted).length },
