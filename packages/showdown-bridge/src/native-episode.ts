@@ -23,6 +23,8 @@ export interface NativeDecisionRecord {
   request_seq: number;
   rows: Json | null;
   tensor_sha256: string;
+  /** The SHA-256 of the JCS bytes of the opponent sheet block the decision was played over (a native loop whose encoder reads one). */
+  sheet_sha256?: string;
 }
 
 export interface NativeGameRecord {

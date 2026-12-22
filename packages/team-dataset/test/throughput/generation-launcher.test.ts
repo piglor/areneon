@@ -133,6 +133,16 @@ describe("the native run", () => {
     expect(path).toBe(join(s.out, "mc-native-wave-r1", RUN_FILE));
   });
 
+  it("--skip-generations numbers the run's generations further on, the standing's too, and leaves the checkpoints' order alone", async () => {
+    const s = setup();
+    const { outcome } = await runGenerationLauncher(s.argv(["--skip-generations", "4"]), s.io());
+    expect(outcome.status).toBe("ok");
+    const requests = s.log().slice(1);
+    expect(requests.map((r) => r.generation)).toEqual([7, 8, 9, 10, 11, 12, 13]);
+    expect(s.standings.map((call) => call.generation)).toEqual([7, 8, 9, 10, 11, 12, 13]);
+    expect(requests.slice(0, 2).map((r) => r.preview)).toEqual([PREVIEW_A, PREVIEW_B]);
+  });
+
   it("starts the session with the native flags, the plan's workers and thread setting and the plan's audit mode", async () => {
     const s = setup();
     await runGenerationLauncher(s.argv(), s.io());
@@ -343,6 +353,14 @@ describe("playGenerations against a session that misbehaves", () => {
     expect(await run(spec({ FAKE_CLOSE_AT: "1" }))).toEqual({ status: "void", run_id: "x", reason: "the session closed its output and did not exit before generation 1 ended" });
   });
 
+  it("voids the same way when the standing server cannot be closed while the run is being voided", async () => {
+    let closes = 0;
+    const close = async (): Promise<void> => { closes++; throw new Error("close refused"); };
+    expect(await run(spec({ FAKE_HANG_AT: "1" }, { close }))).toEqual({ status: "void", run_id: "x", reason: "generation 1 did not finish within 1 s" });
+    expect(await run(spec({ FAKE_END_CODE: "3" }, { close }))).toEqual({ status: "void", run_id: "x", reason: "the session exited with code 3 after its last generation" });
+    expect(closes).toBe(2);
+  });
+
   it("voids a session that does not exit after its end request, or exits with a code", async () => {
     expect(await run(spec({ FAKE_NO_EXIT: "1", FAKE_AUDIT_MODE: "full" }, { timeout_ms: 800 }))).toMatchObject({ status: "void", reason: "the session did not exit within 1 s of its end request" });
     expect(await run(spec({ FAKE_END_CODE: "3" }))).toEqual({ status: "void", run_id: "x", reason: "the session exited with code 3 after its last generation" });
@@ -428,6 +446,8 @@ describe("the launcher refuses before it starts anything", () => {
     await usage([], /--config is not a readable JSON file/, ["--config", "/missing.json"]);
     await usage([], /--run-id is required/, ["--run-id", ""]);
     await usage([], /--checkpoint-a is a whole number/, ["--checkpoint-a", "x"]);
+    await usage(["--skip-generations", "-1"], /skip-generations/);
+    await usage(["--skip-generations", "x"], /--skip-generations is a whole number/);
     await expect(runGenerationLauncher(["--arm", "showdown", "--setting", "4", "--full-audit-cost"], setup().io())).rejects.toThrow(/native arm/);
     const v3 = setup();
     await expect(runGenerationLauncher(v3.argv(["--plan", join(repo, "config/throughput/mc-window.json")]), v3.io())).rejects.toThrow(/mc-window\/4 plan/);
@@ -478,6 +498,37 @@ describe("a void run ends the whole session, not only its first process", () => 
     expect(result.outcome).toMatchObject({ status: "void", reason: "a process of the session was left behind when it exited" });
     await waitForPids(children);
     expect(pidsIn(children).map(alive)).toEqual([false, false]);
+  });
+});
+
+describe("the real ports without timing", () => {
+  it("reads the monotonic clock", () => {
+    const first = realPorts().mono();
+    expect(realPorts().mono()).toBeGreaterThanOrEqual(first);
+  });
+
+  it("keeps killing, with a pause between rounds, while a member of the session is still listed, and stops when none is", async () => {
+    // The tree source lists the session's own process for one round (as if it had not yet died), then nothing: the rounds are counted, not timed.
+    let pid = 0;
+    let listings = 0;
+    const source = {
+      pids: (): number[] => (listings++ < 1 ? [pid] : []),
+      stat: (id: number) => ({ pid: id, comm: "sleep", state: "S", ppid: 1, pgrp: id, session: pid, utime: 0, stime: 0, cutime: 0, cstime: 0, threads: 1, starttime: 1, rssPages: 0 }),
+    } as unknown as Proc;
+    const session = realPorts(source, 5000).start("sleep", ["30"], { cwd: tempDir(), env: process.env });
+    pid = session.pid;
+    await expect(session.kill()).resolves.toBe(false);
+    expect(listings).toBeGreaterThanOrEqual(2);
+  });
+
+  it("ignores a write to a session that no longer reads its input", async () => {
+    // The session closes its input and says so on its output: the write that follows meets a closed pipe, and its error is the session's to explain.
+    const session = realPorts(undefined, 5000).start("sh", ["-c", "exec 0<&-; echo ready; sleep 30"], { cwd: tempDir(), env: process.env });
+    expect(await session.next()).toBe("ready");
+    session.send("a line\n");
+    await new Promise((done) => setImmediate(done));
+    await new Promise((done) => setImmediate(done));
+    await session.kill();
   });
 });
 

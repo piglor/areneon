@@ -5,7 +5,7 @@
 // every run of it.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { auditNativeTensors, type NativeAttemptResult, NativeAuditError, type NativeForfeit, type NativeGameRecord, type NativeSkip, type NativeWriterOptions, readEpisode, type TrainingPool, type WrittenSeat } from "@areneon/showdown-bridge";
+import { auditNativeTensors, decisionObservations, episodeSheets, type NativeAttemptResult, NativeAuditError, type NativeForfeit, type NativeGameRecord, type NativeSkip, type NativeWriterOptions, readEpisode, type TrainingPool, type WrittenSeat, type SheetSetup } from "@areneon/showdown-bridge";
 
 /** The decisions a sampled audit compares at least, of `eligible` auditable ones. */
 export const auditFloor = (eligible: number): number => Math.min(eligible, Math.max(Math.ceil(eligible / 20), 1024));
@@ -38,6 +38,8 @@ export interface AuditFloorInput {
   digest: NonNullable<NativeWriterOptions["audit"]>;
   episodes_dir: string;
   known_synthetic: TrainingPool["known_synthetic"];
+  /** The opponent sheet the run's pair reads: a seat that read one was played over its blocks, so its audit asks with them, as the writers' does. */
+  sheet?: { setup: SheetSetup; formats?: readonly string[] };
   floor?: (eligible: number) => number;
 }
 
@@ -54,7 +56,9 @@ export async function auditToFloor(input: AuditFloorInput): Promise<AuditFloorSe
     if (checked >= required) break;
     if (plan_index % input.stride === 0) continue; // the writers audited it
     const episode = await readEpisode(JSON.parse(readFileSync(join(input.episodes_dir, `${seat.hash}.json`), "utf8")), { known_synthetic: input.known_synthetic });
-    const result = await auditNativeTensors({ decisions: input.recorded.get(plan_index) } as unknown as NativeGameRecord, seat.player, episode, input.digest);
+    const observed = await decisionObservations(episode);
+    const sheets = seat.sheet === undefined || input.sheet === undefined ? undefined : episodeSheets(episode, seat.hash, input.sheet.setup, input.sheet.formats, observed);
+    const result = await auditNativeTensors({ decisions: input.recorded.get(plan_index) } as unknown as NativeGameRecord, seat.player, episode, input.digest, observed, sheets?.blocks);
     checked += result.checked;
     if (result.mismatched.length > 0) throw new NativeAuditError();
   }

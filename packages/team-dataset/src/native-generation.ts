@@ -125,6 +125,8 @@ export interface NativeSummary {
   shadow: { attempt: number; battles: number; steps: number; reference_limit: number; count_mismatches: number; differences: { battle_id: string; kind: string; seat: string | null; step: number; where: string }[] }[];
 }
 
+/** The two formats a run with `sheet_regimes` plays, whose Episodes name the regime their sheet blocks are recomputed under (nothing for any other run). */
+const sheetFormats = (config: NativeGenerationInput["options"]["config"]): { formats?: string[] } => (config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] });
 /** The play truncation threshold of the run config (ppm), when it has one: the wave host's `truncation_min_ppm`. */
 const truncationOf = (config: NativeGenerationInput["options"]["config"]): number | undefined => (config.generation.play as { truncation?: { min_ppm: number } } | undefined)?.truncation?.min_ppm;
 
@@ -197,10 +199,10 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       // Nothing an earlier run of this attempt left (a killed one) is read: the spool is made by this attempt's writers or not at all.
       rmSync(spool, { recursive: true, force: true });
       const digest = audit.digest;
-      const timedDigest = async (observation: Parameters<NonNullable<typeof digest>>[0]): Promise<string> => {
+      const timedDigest = async (...asked: Parameters<NonNullable<typeof digest>>): Promise<string> => {
         const t0 = performance.now();
         try {
-          return await (digest as NonNullable<typeof digest>)(observation);
+          return await (digest as NonNullable<typeof digest>)(...asked);
         } finally {
           digestMs += performance.now() - t0;
         }
@@ -211,6 +213,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         spool,
         route: () => routed,
         writers: input.writers,
+        sheet_hashes: backend.sheet_hashes === true,
         ...(backend.seat_counts === undefined ? {} : { seat_counts: (game: number) => backend.seat_counts?.(game) }),
         play: (entries: Parameters<NativeBackend["play"]>[0], tools: Parameters<NativeBackend["play"]>[1]) => {
           const played = backend.play(entries, tools, { generation, attempt, ledger_hash });
@@ -234,9 +237,9 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       rmSync(priorsDir(out, attempt), { recursive: true, force: true });
       let result: GenerationResult;
       try {
-        result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native });
+        result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined && options.sheet === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native });
         if (audit.mode === "sampled" && kept.written !== undefined) {
-          const seen = await auditToFloor({ written: kept.written, recorded, stride: audit.stride as number, seat: audit.seat ?? (() => true), digest: timedDigest, episodes_dir: join(dir, "episodes"), known_synthetic: pool.known_synthetic, ...(audit.floor === undefined ? {} : { floor: audit.floor }) });
+          const seen = await auditToFloor({ written: kept.written, recorded, stride: audit.stride as number, seat: audit.seat ?? (() => true), digest: timedDigest, episodes_dir: join(dir, "episodes"), known_synthetic: pool.known_synthetic, ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...sheetFormats(options.config) } }), ...(audit.floor === undefined ? {} : { floor: audit.floor }) });
           checked = seen.checked;
           floor = { eligible: seen.eligible, required: seen.required, sampled: seen.sampled };
         }
@@ -264,7 +267,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         const truncation = truncationOf(config);
         if (input.rescore !== undefined && kept.written !== undefined) {
           try {
-            rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker: input.rescore.worker });
+            rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...(config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] }) } }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker: input.rescore.worker });
           } catch (error) {
             rmSync(dir, { recursive: true, force: true });
             throw error;

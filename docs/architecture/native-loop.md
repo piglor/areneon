@@ -157,7 +157,10 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
 - **The opponent sheet.** With the `opponent_sheet` option the rows carry the sheet block of each request, built from the seat's own channel
   and its own team: the closed regime's belief block, or the open regime's engine-sent sheet with the belief's share brought. The encoder
   configuration's `sheet` member names the files (relative to the data root) the blocks are built from: `prior`, `vocabulary`,
-  `belief_config`, `features_hash` and `routing_ledger` (the vocabulary's shown-species table is the `shown-species.json` beside it); the option names the belief's feature set hash (`features_hash`) in both regimes, and
+  `belief_config`, `features_hash` and `routing_ledger` (the vocabulary's shown-species table is the `shown-species.json` beside it), and
+  `sha256` holds the SHA-256 of each of these files, the shown-species table included: a file with other bytes is refused when the encoder is built.
+  `packages/team-dataset/scripts/native-sheet-config.ts --config RUN_CONFIG --out FILE` writes the member for a run config, from the files the TypeScript belief
+  reads and the live ledger, and the service takes it as `--sheet-config FILE`; it refuses a run that names another belief or another ledger's backend. The option names the belief's feature set hash (`features_hash`) in both regimes, and
   the open regime's blocks name it through the derived engine-sheet hash, as the Python encoder and the worker check it. The own trapping check
   is answered by the native engine. A game starts natively only when the routing ledger admits every engine entity its blocks can ask about
   (both teams' entities and every forme the opponent's species can show): `RowEncoder::unadmitted` names the first one that is not. A game
