@@ -1,0 +1,447 @@
+{
+ "description": "Cases of the native play profile's reader: the training loop (Python) and the throughput launcher (TypeScript) must accept those without a rule and refuse the others naming it.",
+ "cases": [
+  {
+   "case": "the settings of a window",
+   "rule": "",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "a measured one",
+   "rule": "",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "measured",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "another format",
+   "rule": "format",
+   "profile": {
+    "format": "native-play-profile/2",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "an unknown field",
+   "rule": "fields",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13",
+    "extra": 1
+   }
+  },
+  {
+   "case": "a missing field",
+   "rule": "fields",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "an empty name",
+   "rule": "name",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "a name with a slash",
+   "rule": "name",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "a/b",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "an unknown status",
+   "rule": "status",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "good",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "no basis",
+   "rule": "basis",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": " ",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "no workers",
+   "rule": "native_workers",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 0,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "a fraction of a worker",
+   "rule": "native_workers",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 1.5,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "a boolean count",
+   "rule": "native_threads",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": true,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "too many threads",
+   "rule": "native_threads",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 1025,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "too many slots",
+   "rule": "service_slots",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 1025,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "too many policy workers",
+   "rule": "policy_workers",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 7,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "fewer full audits than five",
+   "rule": "audit",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:4,sampled:13"
+   }
+  },
+  {
+   "case": "a thinner sample",
+   "rule": "audit",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:20"
+   }
+  },
+  {
+   "case": "no audit",
+   "rule": "audit",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 12,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 24576
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "off"
+   }
+  },
+  {
+   "case": "a machine without cores",
+   "rule": "machine",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 0,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 1
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "a machine without a GPU name",
+   "rule": "machine",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 1,
+     "gpu_name": "",
+     "gpu_memory_mib": 1
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "a machine with another fact",
+   "rule": "machine",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": {
+     "logical_cpus": 1,
+     "gpu_name": "L4",
+     "gpu_memory_mib": 1,
+     "ram": 1
+    },
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "no machine",
+   "rule": "machine",
+   "profile": {
+    "format": "native-play-profile/1",
+    "name": "case",
+    "status": "provisional",
+    "basis": "a test",
+    "machine": "L4",
+    "native_workers": 3,
+    "native_threads": 2,
+    "service_slots": 512,
+    "policy_workers": 1,
+    "audit": "full:5,sampled:13"
+   }
+  },
+  {
+   "case": "a list",
+   "rule": "fields",
+   "profile": []
+  }
+ ]
+}

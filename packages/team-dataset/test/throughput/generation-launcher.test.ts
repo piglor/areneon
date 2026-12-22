@@ -7,7 +7,7 @@ import { readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { UsageError } from "../../src/throughput/errors.ts";
 import { GenerationRefusal } from "../../src/throughput/generation-facts.ts";
-import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, LAUNCHER_OPTIONS, type LaunchPorts, type LaunchOutcome, playGenerations, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
+import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, LAUNCHER_OPTIONS, type LaunchPorts, type LaunchOutcome, playGenerations, PROFILE_FILE, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
 import { evaluateGenerationWindow, type GenerationRun, readGenerationRuns, readWindowPlan, type WindowPlanV4 } from "../../src/throughput/mc-window.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 import type { StandingServer, StandingServerRequest } from "../../src/throughput/native-loop-arm.ts";
@@ -177,6 +177,30 @@ describe("the native run", () => {
     // The service command is the shell's own on both sides (the launcher refuses the fixture's: it names no seat configuration).
     expect(first.env.ARENEON_WAVE_SERVICE_COMMAND).toBe(s.w.service);
     expect(LAUNCHER_OPTIONS["play-script"].default).toBe(expected.play_script);
+  });
+
+  it("plays a native profile's settings or does not start, and leaves the profile's name beside the record", async () => {
+    const file = new URL("../../../../config/native-play/colab-l4-v1.json", import.meta.url).pathname;
+    const s = setup();
+    const { outcome } = await runGenerationLauncher(s.argv(["--native-profile", file]), s.io());
+    expect(outcome.status).toBe("ok");
+    const kept = JSON.parse(readFileSync(join(s.out, "mc-native-wave-r1", PROFILE_FILE), "utf8")) as Record<string, string>;
+    expect(kept).toMatchObject({ name: "colab-l4-v1", status: "provisional" });
+    expect(kept.sha256).toMatch(/^[0-9a-f]{64}$/);
+    const refused = async (made: Setup, extra: string[], rule: RegExp): Promise<void> => {
+      await expect(runGenerationLauncher(made.argv(extra), made.io())).rejects.toThrow(rule);
+      expect(made.log()).toEqual([]);
+    };
+    await refused(setup("native-wave", "4"), ["--native-profile", file], /would not measure colab-l4-v1: native_threads is 4, not the profile's 2/);
+    await refused(setup(), ["--native-profile", file, "--policy-workers", "4"], /policy_workers is 4/);
+    await refused(setup(), ["--native-profile", "/absent.json"], /not a readable JSON file/);
+    const bad = join(s.dir, "bad.json");
+    writeFileSync(bad, "{}");
+    await refused(setup(), ["--native-profile", bad], /native profile: a native play profile's fields/);
+    // The baseline has none of these settings: the option changes nothing for it.
+    const showdown = setup("showdown");
+    await runGenerationLauncher(showdown.argv(["--native-profile", file]), showdown.io());
+    expect(existsSync(join(showdown.out, "mc-showdown-r1", PROFILE_FILE))).toBe(false);
   });
 
   it("measures each generation from the tree around its request: the CPU delta of the tree, the wall time, the counts of its own files", async () => {

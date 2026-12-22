@@ -69,6 +69,7 @@ from areneon_ml.loop.metrics import (
     write_metrics,
 )
 from areneon_ml.loop.native_host import bind_host
+from areneon_ml.loop.native_profile import ProfileError, bind_profile
 from areneon_ml.loop.native_run import (
     HISTORY,
     LEDGER_DELTA,
@@ -365,8 +366,16 @@ class Loop:
         result = RunResult(None if newest is None else newest.generation, discarded)
         if self.native is not None:
             try:
-                bind_host(self.run_dir, self.native, newest.generation if newest else 0)
-            except NativeStandingError as error:
+                last = newest.generation if newest else 0
+                bind_host(self.run_dir, self.native, last)
+                if self.native.workers is not None:
+                    bind_profile(
+                        summary_dir(self.run_dir),
+                        self.native.profile,
+                        last,
+                        switch=self.native.switch_profile,
+                    )
+            except (NativeStandingError, ProfileError) as error:
                 raise LoopError(str(error)) from error
             # Events an aborted generation wrote (a canary halt, revocations) that a crash kept out
             # the run log; this also drops the scratch files of a killed play.
@@ -706,6 +715,7 @@ class Loop:
             self.native.routed,
             self.native.workers,
             self.native.threads,
+            None if self.native.profile is None else self.native.profile.service_slots,
         )
 
     def _say_checkout_changed(self, when: str) -> None:

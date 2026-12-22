@@ -2,7 +2,7 @@
 // a run, for either arm, and the launcher measures each generation from the live process tree. Usage:
 //
 //   mc-generations.ts --arm native-wave|showdown --setting N --run-id ID --out DIR --work-dir DIR --config C --run-dir R --engine-data E --worker-python W --ids-python PY
-//     --checkpoint-a GEN --checkpoint-b GEN [--backend-ledger L (native)] [--plan P] [--full-audit-cost] [--shared-machine] [--skip-generations N]
+//     --checkpoint-a GEN --checkpoint-b GEN [--backend-ledger L (native)] [--plan P] [--full-audit-cost] [--shared-machine] [--skip-generations N] [--native-profile FILE]
 //
 // The session is started detached (its own session and process group), so everything it starts is of its session and a void run can end all of it. The window's
 // generations are numbered after the run directory's last committed generation, so the play accepts each as the next; the checkpoints alternate, A on odd requests
@@ -22,6 +22,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { jcs, type Json, PHASE_LOG_ENV, readLeagueRunRecord } from "@areneon/showdown-bridge";
+import { NativeProfileError, type NativeProfile, parseNativeProfile, profileDifferences } from "../native-profile.ts";
 import { UsageError } from "./errors.ts";
 import { GenerationRefusal, generationChecks, readGenerationFacts, readLastCommitted, requireGenerationFacts } from "./generation-facts.ts";
 import { type GenerationReport, type GenerationRun, readWindowPlan } from "./mc-window.ts";
@@ -36,6 +37,8 @@ import { auditCommandOf, parseHostCommand, parseServiceCommand, waveReport } fro
 export const RUN_FILE = "generation-run.json";
 export const VOID_FILE = "generation-void.json";
 export const COST_FILE = "generation-cost-run.json";
+/** The native profile a run was launched with (its name, the hash of its contents and its status), beside the run's record. */
+export const PROFILE_FILE = "native-profile.json";
 /** The run's phase log in its work directory (`startup.ts`). */
 export const PHASE_LOG_FILE = "phases.jsonl";
 
@@ -434,13 +437,28 @@ export const LAUNCHER_OPTIONS = {
   plan: { type: "string", default: "config/throughput/mc-window-generations.json" }, config: { type: "string" }, "run-dir": { type: "string" }, "engine-data": { type: "string" },
   "worker-python": { type: "string" }, "ids-python": { type: "string" }, "backend-ledger": { type: "string" }, "checkpoint-a": { type: "string" }, "checkpoint-b": { type: "string" },
   "full-audit-cost": { type: "boolean" }, "shared-machine": { type: "boolean" }, "play-script": { type: "string", default: "packages/team-dataset/scripts/play-generation.ts" }, node: { type: "string", default: process.execPath },
-  "policy-workers": { type: "string", default: "1" }, "skip-generations": { type: "string", default: "0" }, "wave-host-command": { type: "string" }, "generation-timeout-minutes": { type: "string", default: "240" },
+  "policy-workers": { type: "string" }, "skip-generations": { type: "string", default: "0" }, "native-profile": { type: "string" }, "wave-host-command": { type: "string" }, "generation-timeout-minutes": { type: "string", default: "240" },
 } as const;
 
 const whole = (name: string, text: string | undefined, min: number, max: number): number => {
   if (text === undefined || !/^[0-9]{1,9}$/.test(text) || Number(text) < min || Number(text) > max) throw new UsageError(`--${name} is a whole number from ${min} to ${max}`);
   return Number(text);
 };
+
+/** A native profile file, or a refusal that names what is wrong with it. */
+function readProfileFile(path: string): NativeProfile {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    throw new UsageError("--native-profile is not a readable JSON file");
+  }
+  try {
+    return parseNativeProfile(raw);
+  } catch (error) {
+    throw error instanceof NativeProfileError ? new GenerationRefusal(`native profile: ${error.message}`) : error;
+  }
+}
 
 export interface LauncherResult {
   outcome: LaunchOutcome;
@@ -481,7 +499,13 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   const idsPython = need("ids-python");
   const timeoutMs = plan.generation_timeout_minutes * 60_000;
   const skipped = whole("skip-generations", values["skip-generations"], 0, 1_000_000);
-  const policyWorkers = whole("policy-workers", values["policy-workers"], 1, 64);
+  // `--native-profile`: the native arm plays with the settings of that file, the ones the training loop takes from it, or it does not start. The Showdown arm has none of them.
+  const profile = native && values["native-profile"] !== undefined ? readProfileFile(resolve(io.repoRoot, values["native-profile"])) : undefined;
+  const policyWorkers = whole("policy-workers", values["policy-workers"] ?? String(profile?.policy_workers ?? 1), 1, 64);
+  if (profile !== undefined) {
+    const differences = profileDifferences(profile, { native_workers: plan.native_workers, native_threads: setting, service_slots: (plan as { service_slots: number }).service_slots, policy_workers: policyWorkers, audit_mode: plan.audit_mode });
+    if (differences.length > 0) throw new GenerationRefusal(`native profile: this launch would not measure ${profile.name}: ${differences.join("; ")}`);
+  }
   let configJson: unknown;
   try {
     configJson = JSON.parse(readFileSync(config, "utf8"));
@@ -502,6 +526,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
   // one before, the load of its last minutes, too little memory, a busy GPU): the window's own idle guard, run again for every run.
   const write = (outcome: LaunchOutcome): LauncherResult => {
     mkdirSync(outDir, { recursive: true });
+    if (profile !== undefined) writeFileSync(join(outDir, PROFILE_FILE), `${jcs({ name: profile.name, sha256: profile.sha256, status: profile.status })}\n`);
     const path = join(outDir, outcome.status === "void" ? VOID_FILE : cost ? COST_FILE : RUN_FILE);
     writeFileSync(path, `${jcs((outcome.status === "void" ? { run_id: outcome.run_id, reason: outcome.reason } : outcome.run) as unknown as Json)}\n`);
     return { outcome, path };

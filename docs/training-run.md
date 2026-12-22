@@ -1397,20 +1397,31 @@ generations (`engine`; `wave-host` with `--native-wave`; `service` with `--nativ
 `service-per-generation` when `--per-generation-process` is given too), and a resume that asks for another one is refused. To
 change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
 
-### Native games on one inference service (`--native-workers N`)
+### Native games on one inference service (`--native-profile FILE`)
 
-`loop run ... --native-wave --native-workers N` plays the native games on one inference service and N Rust game
-workers. They start with the first generation, stay for the whole run (they wait while the learner trains) and end with
+`loop run ... --native-profile config/native-play/<name>.json` plays the native games on one inference service and its Rust
+game workers, with the workers, engine threads, game slots and policy workers the file names. The throughput launcher
+takes the same file (`mc-generations.ts --native-profile FILE`) and refuses to start when anything it would play with
+differs, so the speed it measures is the speed of that file. They start with the first generation, stay for the whole run (they wait while the learner trains) and end with
 it. Before each generation the service loads that generation's weights and checks itself; the first check after a start,
-a resume included, is the full one. Add `--native-threads T` for the native engine's threads.
+a resume included, is the full one.
+
+- **Which file.** One per kind of machine; `status` says whether a measurement on that machine chose its settings
+  (`measured`) or not (`provisional`), and `basis` where they come from. On a machine with other cores or another GPU than
+  `machine` names, the run says so and goes on: the games are the same, the speed is not the measured one.
+- **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
+  `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
+  `--switch-native-profile`.
+- **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner is on a
+  GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
 
 Export the service's command first, a JSON list with the program and its fixed arguments:
 
 ```bash
-export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","<repo>/ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/<format>.json","--root","<repo>","--engine-data","<repo>/fixtures/showdown/<format>/engine-data.json","--slots","512","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
+export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","<repo>/ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/<format>.json","--root","<repo>","--engine-data","<repo>/fixtures/showdown/<format>/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
 ```
 
-Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
+The profile's `--slots` is added; a command that names another number is refused. Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
 command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's
 command (`ARENEON_AUDIT_COMMAND`) is made from the run's own files unless you export one.
 

@@ -13,6 +13,7 @@ the run directory and each generation's checkpoints), so the command holds none 
 
 from __future__ import annotations
 
+import itertools
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -42,8 +43,9 @@ class PlayFiles:
     worker_python: str
 
 
-def service_command(env: Mapping[str, str]) -> list[str]:
-    """The run's inference service command, checked before anything starts."""
+def service_command(env: Mapping[str, str], slots: int | None = None) -> list[str]:
+    """The run's inference service command, checked before anything starts. ``slots``: the
+    profile's game slots of each worker, added unless the command already names them."""
     text = env.get(SERVICE_COMMAND, "")
     if text == "":
         raise ServiceCommandError(
@@ -64,7 +66,16 @@ def service_command(env: Mapping[str, str]) -> list[str]:
                 f"{SERVICE_COMMAND} gives {flag}: every generation is played with its own "
                 "checkpoints, which the play adds"
             )
-    return command
+    if slots is None:
+        return command
+    named = [b for a, b in itertools.pairwise([*command, ""]) if a == "--slots"]
+    named += [item.partition("=")[2] for item in command if item.startswith("--slots=")]
+    if named not in ([], [str(slots)]):
+        raise ServiceCommandError(
+            f"{SERVICE_COMMAND} gives --slots {', '.join(named)} and the native profile {slots}: "
+            "leave it out of the command"
+        )
+    return command if named else [*command, "--slots", str(slots)]
 
 
 def native_flags(native: NativeRequest | None) -> tuple[str, ...]:
@@ -101,7 +112,7 @@ def native_environment(
     if native.workers is not None:
         # The one place that builds the run's service command: an argument that depends on the
         # run's config (the sheet belief's --sheet-config) is added to the list here.
-        found[SERVICE_COMMAND] = _json(service_command(env))
+        found[SERVICE_COMMAND] = _json(service_command(env, native.slots))
     return found
 
 

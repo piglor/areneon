@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import torch
 from areneon_contracts.backend_admission import admission_hash, backend_admission_lines
 from areneon_contracts.contracts import jcs
 from areneon_ml.learner.__main__ import main as learner_main
@@ -18,10 +19,11 @@ from areneon_ml.loop import __main__ as module
 from areneon_ml.loop.__main__ import EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import Loop, LoopError
+from areneon_ml.loop.native_profile import read_profile
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayError
 
-from tests.ml.learner.support import tiny_config
+from tests.ml.learner.support import edited_config, tiny_config
 from tests.ml.loop.support import FakePlayer
 from tests.ml.loop.test_population import FakePopulationPlayer, population_config
 from tests.ml.model.support import FORMAT_DIR
@@ -610,6 +612,87 @@ def test_the_service_is_refused_for_a_run_whose_policy_workers_are_on_the_gpu() 
     raw = {"generation": {"inference": {"max_batch": 2, "device": "cuda"}}}
     with pytest.raises(LoopError, match=r"generation\.inference names a device"):
         module._check_native_wave(args, raw)
+
+
+PROFILE = ROOT / "config/native-play/colab-l4-v1.json"
+
+
+def test_a_profile_takes_the_place_of_the_typed_settings(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    made: list[Any] = []
+
+    def record(*args: Any) -> NativeRun:
+        made.append(args)
+        return NativeRun(*args)
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    flags = ("--backend-ledger", str(ledger), "--native-profile", str(PROFILE))
+    main(run(config, tmp_path / "r", 1, *flags))
+    assert (made[0][3], made[0][6:8]) == (True, (3, 2))
+    assert made[0][10] == read_profile(PROFILE)
+    assert built[0]["policy_workers"] == 1
+    # The machine of a test is not the profile's: said, and not refused.
+    assert "WARNING: the native profile colab-l4-v1 was made for another machine" in (
+        capsys.readouterr().err
+    )
+    main(run(config, tmp_path / "s", 1, *flags, "--native-workers", "3", "--switch-native-profile"))
+    assert made[1][11] is True
+
+
+@pytest.mark.parametrize(
+    ("flags", "rule"),
+    [
+        (("--native-profile", str(PROFILE), "--native-workers", "2"), "colab-l4-v1 says 3"),
+        (("--native-profile", str(PROFILE), "--native-threads", "4"), "colab-l4-v1 says 2"),
+        (("--native-profile", str(PROFILE), "--policy-workers", "4"), "colab-l4-v1 says 1"),
+        (("--native-profile", str(PROFILE), "--unmeasured-native-settings"), "without --native-pr"),
+        (("--native-profile", "/absent.json"), "cannot be read"),
+        (("--switch-native-profile",), "for a run on the inference service"),
+    ],
+)
+def test_a_profile_and_what_contradicts_it_are_refused_together(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    flags: tuple[str, ...],
+    rule: str,
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    assert main(run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger), *flags)) != 0
+    assert rule in capsys.readouterr().err
+    assert built == []
+
+
+def test_a_gpu_run_does_not_play_natively_on_settings_typed_by_hand(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class Card:
+        name = "Tesla L4"
+        total_memory = 23034 << 20
+
+    def settings(*flags: str) -> Any:
+        base = ["run", "--config", "c", "--run-dir", "r", "--engine-data", "e"]
+        args = module._parser().parse_args(
+            [*base, "--generations", "1", "--backend-ledger", "l", *flags]
+        )
+        return module._native_settings(args, config)
+
+    config = edited_config(lambda raw: raw["learner"].update(device="cuda"))
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda _device: Card())
+    for typed in (("--native-wave",), ("--native-wave", "--native-workers", "3")):
+        with pytest.raises(LoopError, match="--unmeasured-native-settings"):
+            settings(*typed)
+        assert settings(*typed, "--unmeasured-native-settings") is None
+    assert settings("--native-profile", str(PROFILE)) == read_profile(PROFILE)
+    assert settings() is None  # a run that plays on Showdown needs none
+    assert module._machine("cuda").gpu_memory_mib == 23034
 
 
 def test_the_play_session_is_the_default_and_its_start_limit_is_a_flag(
