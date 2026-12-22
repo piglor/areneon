@@ -1,0 +1,87 @@
+import { createHash } from "node:crypto";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { archivedRunFiles, generationName, readRunArchiveIndex, RunArchiveIndexError, runArchiveIndexBytes, runArchiveIndexHash, sameArchive } from "../src/index.ts";
+import { SAMPLES_DIR } from "../src/samples.ts";
+
+const dir = (kind: string): string => join(SAMPLES_DIR, `v1/run-archive-index/${kind}`);
+const load = (kind: string, name: string): unknown => JSON.parse(readFileSync(join(dir(kind), `${name}.json`), "utf8"));
+const names = (kind: string): string[] => readdirSync(dir(kind)).map((f) => f.slice(0, -5)).sort();
+
+const PATHS = "paths must be safe relative paths";
+const ORDER = "files must be sorted by path, each once";
+const FOREIGN = "a file does not belong to this generation";
+const NEEDED = "the generation's manifest and the run config must be among the files";
+const SEGMENT = "every part but the last must hold one whole segment";
+const CHAIN = "generation 0 names no previous index and every other generation names one";
+// The first refusal each reader-invalid sample draws.
+const MESSAGES: Record<string, string> = {
+  "path-parent-segment": PATHS,
+  "path-absolute": PATHS,
+  "path-backslash": PATHS,
+  "files-unsorted": ORDER,
+  "duplicate-path": ORDER,
+  "paths-differ-by-case": "paths must differ ignoring case",
+  "file-is-directory": "a path cannot be both a file and a directory",
+  "other-generation": FOREIGN,
+  "other-run-file": FOREIGN,
+  "checkpoint-other-name": FOREIGN,
+  "no-manifest": NEEDED,
+  "no-run-config": NEEDED,
+  "short-segment": SEGMENT,
+  "long-last-segment": SEGMENT,
+  "sizes-differ": "the parts must hold exactly the files' bytes",
+  "first-with-previous": CHAIN,
+  "later-without-previous": CHAIN,
+};
+
+describe("the RunArchiveIndex reader", () => {
+  it("reads every valid sample and hands back a copy", () => {
+    for (const name of names("valid")) {
+      const raw = load("valid", name);
+      const index = readRunArchiveIndex(raw);
+      expect(index).toEqual(raw);
+      expect(index).not.toBe(raw);
+    }
+  });
+
+  it("refuses every invalid sample at the schema", () => {
+    for (const name of names("invalid")) expect(() => readRunArchiveIndex(load("invalid", name)), name).toThrow("invalid RunArchiveIndex");
+  });
+
+  it("holds a message for every reader-invalid sample and refuses it with those words, quoting no path", () => {
+    expect(names("reader-invalid")).toEqual(Object.keys(MESSAGES).sort());
+    for (const name of names("reader-invalid")) {
+      expect(() => readRunArchiveIndex(load("reader-invalid", name)), name).toThrow(RunArchiveIndexError);
+      expect(() => readRunArchiveIndex(load("reader-invalid", name)), name).toThrow(MESSAGES[name] as string);
+      expect(() => readRunArchiveIndex(load("reader-invalid", name)), name).not.toThrow(/g00000|\.json/);
+    }
+  });
+
+  it("names the files outside a generation's directory by its number", () => {
+    expect(generationName(12)).toBe("g000012");
+    expect(archivedRunFiles(12)).toEqual(["backend-events.jsonl", "metrics/g000012.json", "native/g000012.json", "native/ledger-delta.json", "run-config.json"]);
+  });
+
+  it("stores the index as its JCS bytes and names it by their hash", async () => {
+    const index = readRunArchiveIndex(load("valid", "native-generation"));
+    const bytes = runArchiveIndexBytes(index);
+    expect(JSON.parse(new TextDecoder().decode(bytes))).toEqual(index);
+    expect(await runArchiveIndexHash(index)).toBe(createHash("sha256").update(bytes).digest("hex"));
+  });
+
+  it("calls two archives the same when only the compressor, the parts or a growing file differ", () => {
+    const index = readRunArchiveIndex(load("valid", "native-generation"));
+    const other = structuredClone(index);
+    other.codec.library = "1.6.0";
+    other.parts = other.parts.map((part) => ({ ...part, sha256: "e".repeat(64), size: 11 })) as typeof other.parts;
+    expect(sameArchive(index, other)).toBe(true);
+    const events = other.files.shift();
+    expect(events?.path).toBe("backend-events.jsonl"); // a growing file: another moment holds more or less of it
+    expect(sameArchive(index, other)).toBe(true);
+    (other.files[0] as { sha256: string }).sha256 = "f".repeat(64);
+    expect(sameArchive(index, other)).toBe(false);
+    expect(sameArchive(index, { ...index, previous_index_hash: "c".repeat(64) })).toBe(false);
+  });
+});

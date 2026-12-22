@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "run_key": "tiny-run",
+  "run_config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "generation": 0,
+  "segment_size": 100,
+  "codec": {
+    "name": "zstd",
+    "level": 3,
+    "library": "1.5.7"
+  },
+  "files": [
+    {
+      "path": "generations/g000000/manifest.json",
+      "size": 40,
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "path": "run-config.json",
+      "size": 60,
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    }
+  ],
+  "parts": [
+    {
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+      "size": 10,
+      "raw_size": 100
+    }
+  ],
+  "previous_index_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

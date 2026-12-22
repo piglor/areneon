@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:areneon:schema:contracts:v1:run-archive-index",
+  "title": "RunArchiveIndex",
+  "description": "One committed generation of a public training run as its machine stored it in the results bucket. The files, sorted by path, are joined into one byte sequence; the sequence is cut every segment_size bytes, and each piece is compressed alone and stored write-once under the SHA-256 of its stored bytes. The index is written last, so an index means its generation is complete in the bucket, and it names the index of the generation before it, so a gap or an exchanged generation shows. Two archives of one generation are the same when they agree on everything but the parts: another compressor version may give other part names. Written as JCS bytes; its own hash is the SHA-256 of those bytes. The rules on paths, order, sums and the first generation are enforced by the reader (the contract profile cannot say them).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "data_class",
+    "run_key",
+    "run_config_hash",
+    "generation",
+    "segment_size",
+    "codec",
+    "files",
+    "parts"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "data_class": {
+      "description": "Always synthetic: a run with a private pool or a private lineage is never archived this way.",
+      "const": "synthetic"
+    },
+    "run_key": {
+      "description": "The run (TrainingRunConfig.seeds.run_key).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "run_config_hash": {
+      "description": "SHA-256 of the JCS bytes of the run config (runConfigHash).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "generation": {
+      "description": "The committed generation.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999999
+    },
+    "previous_index_hash": {
+      "description": "The hash of the index of the generation before; absent for generation 0 and only there (reader-checked).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "segment_size": {
+      "description": "The size in bytes of every piece before compression, but the last, which may be smaller.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 268435456
+    },
+    "codec": {
+      "$ref": "#/$defs/Codec"
+    },
+    "files": {
+      "description": "Every file, sorted by path (code units), each once: the order they are joined in.",
+      "type": "array",
+      "minItems": 2,
+      "maxItems": 262144,
+      "items": {
+        "$ref": "#/$defs/ArchivedFile"
+      }
+    },
+    "parts": {
+      "description": "The stored pieces, in order.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 65536,
+      "items": {
+        "$ref": "#/$defs/ArchivePart"
+      }
+    }
+  },
+  "$defs": {
+    "Codec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "name",
+        "level",
+        "library"
+      ],
+      "properties": {
+        "name": {
+          "const": "zstd"
+        },
+        "level": {
+          "description": "The compression level.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 19
+        },
+        "library": {
+          "description": "The version of the compressor that wrote the parts; for information, any version reads them.",
+          "type": "string",
+          "pattern": "^[0-9]{1,4}\\.[0-9]{1,4}\\.[0-9]{1,4}$"
+        }
+      }
+    },
+    "ArchivedFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "size",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "description": "Path relative to the run directory, with / separators (reader-checked: safe segments, and only a file that belongs to this generation).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "size": {
+          "description": "Size in bytes.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1099511627776
+        },
+        "sha256": {
+          "description": "SHA-256 of the file's bytes.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    },
+    "ArchivePart": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "sha256",
+        "size",
+        "raw_size"
+      ],
+      "properties": {
+        "sha256": {
+          "description": "SHA-256 of the stored (compressed) bytes, which is the part's name.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "size": {
+          "description": "Stored size in bytes; at most the object store's one-object ceiling (268435456).",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        },
+        "raw_size": {
+          "description": "Size before compression: a reader stops when a part unpacks to more.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 268435456
+        }
+      }
+    }
+  }
+}

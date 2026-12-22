@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "run_key": "tiny-run",
+  "run_config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "generation": 1,
+  "segment_size": 100,
+  "codec": {
+    "name": "zstd",
+    "level": 3,
+    "library": "1.5.7"
+  },
+  "files": [
+    {
+      "path": "backend-events.jsonl",
+      "size": 0,
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    },
+    {
+      "path": "checkpoints/cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc.safetensors",
+      "size": 90,
+      "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    },
+    {
+      "path": "generations/g000001/episodes/e.json",
+      "size": 20,
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    {
+      "path": "generations/g000001/manifest.json",
+      "size": 40,
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+    },
+    {
+      "path": "metrics/g000001.json",
+      "size": 5,
+      "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+    },
+    {
+      "path": "native/g000001.json",
+      "size": 5,
+      "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+    },
+    {
+      "path": "native/ledger-delta.json",
+      "size": 30,
+      "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+    }
+  ],
+  "parts": [
+    {
+      "sha256": "8888888888888888888888888888888888888888888888888888888888888888",
+      "size": 10,
+      "raw_size": 100
+    },
+    {
+      "sha256": "9999999999999999999999999999999999999999999999999999999999999999",
+      "size": 10,
+      "raw_size": 100
+    },
+    {
+      "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+      "size": 10,
+      "raw_size": 50
+    }
+  ],
+  "previous_index_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}
