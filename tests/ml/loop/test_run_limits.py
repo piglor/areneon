@@ -24,6 +24,7 @@ LIMITS: dict[str, Any] = {
     "forfeit_ppm": 20_000,
     "collapse_generations": [1],
     "disk_used_permille": 900,
+    "max_unpushed_generations": 3,
 }
 HEAD = "c" * 40
 LEDGER = "1" * 64

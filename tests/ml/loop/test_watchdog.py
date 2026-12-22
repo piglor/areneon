@@ -226,6 +226,22 @@ def test_a_full_disk_stops_and_a_child_that_ignores_sigterm_is_killed(tmp_path: 
     assert stop_record(tmp_path)["cause"] == "disk"
 
 
+def test_a_run_whose_results_are_not_leaving_the_machine_is_stopped(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    commit(run, 1)
+    commit(run, 2)
+    found, _ = watch(tmp_path, FakeChild(ends_after=0))
+    assert found.run() == 0  # generations 0 to 2 wait: as many as the limit
+    commit(run, 3)
+    write(tmp_path / "run.push" / "state.json", {"confirmed_generation": 0})
+    found, _ = watch(tmp_path, FakeChild(ends_after=0))
+    assert found.run() == 0
+    commit(run, 4)
+    found, _ = watch(tmp_path, FakeChild())
+    assert found.run() == watchdog.EXIT_STOPPED
+    assert (stop_record(tmp_path)["cause"], stop_record(tmp_path)["generation"]) == ("backlog", 4)
+
+
 def test_the_last_generation_of_a_finished_run_is_judged_too(tmp_path: Path) -> None:
     commit(tmp_path / "run", 1, forfeits=50)
     found, said = watch(tmp_path, FakeChild(ends_after=0))
@@ -265,7 +281,7 @@ def host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(watchdog, "POLL_SECONDS", 0.05)
     write(tmp_path / "data/manifest.json", {"data_class": "synthetic"})
     write(tmp_path / "config.json", CONFIG | {"generation": {}})
-    limits(tmp_path, collapse_generations=[9])
+    limits(tmp_path, collapse_generations=[9], max_unpushed_generations=9)
     (tmp_path / "loop.py").write_text(textwrap.dedent(LOOP))
     ident = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"]
     for args in (["init", "-q"], ["add", "loop.py"], [*ident, "commit", "-qm", "x"]):

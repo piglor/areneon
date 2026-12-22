@@ -6,6 +6,7 @@ first of these:
 
 * ``max_hours``: the run command's time, all its starts on this machine together;
 * ``disk``: the disk is fuller than the limit;
+* ``backlog``: too many committed generations have no confirmed copy in the results bucket;
 * ``non_finite_loss``, ``clip_fraction``, ``approx_kl``: the rules of
   :func:`areneon_ml.loop.health.stop_cause` (the last two for three generations in a row);
 * ``forfeits``: too many forfeits in one generation;
@@ -154,6 +155,17 @@ class Child(Protocol):
     def wait(self, timeout: float | None = None) -> int: ...
 
 
+def unpushed_generations(run_dir: Path, newest: int) -> int:
+    """How many of the generations 0 to ``newest`` the results push has not confirmed.
+
+    The push keeps ``<run-dir>.push/state.json``; without it nothing is confirmed.
+    """
+    state = run_dir.with_name(f"{run_dir.name}.push") / "state.json"
+    if not state.exists():
+        return newest + 1
+    return newest - int(_finite_json(state)["confirmed_generation"])
+
+
 def disk_used_permille(path: Path) -> int:
     usage = shutil.disk_usage(path)
     return (usage.total - usage.free) * 1000 // usage.total
@@ -195,6 +207,9 @@ class Watch:
             return Stop("max_hours", judge.newest())
         if self.disk(judge.run_dir.parent) >= limits.disk_used_permille:
             return Stop("disk", judge.newest())
+        newest = judge.newest()
+        if newest and unpushed_generations(judge.run_dir, newest) > limits.max_unpushed_generations:
+            return Stop("backlog", newest)
         before = judge.done
         stop = judge.judge()
         if judge.done != before:

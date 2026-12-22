@@ -20,7 +20,8 @@ One JSON file per run, whole numbers only. Every key is required and there are n
   "kl_ppm": 30000,
   "forfeit_ppm": 20000,
   "collapse_generations": [1],
-  "disk_used_permille": 900
+  "disk_used_permille": 900,
+  "max_unpushed_generations": 3
 }
 ```
 
@@ -28,6 +29,7 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | --- | --- |
 | `max_hours` | All starts of the run on this machine together have used the hours |
 | `disk` | The disk is fuller than `disk_used_permille` |
+| `backlog` | More than `max_unpushed_generations` committed generations are not confirmed in the results bucket, by the state file `<run-dir>.push/state.json`. A run whose results are not pushed needs a number above its generations |
 | `calibration` | `calibration_generation` took longer than the prediction times `calibration_permille` |
 | `clip_fraction`, `approx_kl` | The Battle network's value is above the limit in three generations in a row |
 | `non_finite_loss` | A value of the train report is NaN or infinite |

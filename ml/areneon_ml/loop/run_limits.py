@@ -74,6 +74,8 @@ class RunLimits:
     #: The generations whose networks are checked for a collapse.
     collapse_generations: tuple[int, ...]
     disk_used_permille: int
+    #: Committed generations that may wait for their copy in the results bucket.
+    max_unpushed_generations: int
     hash: str
 
 
@@ -87,6 +89,7 @@ _NUMBERS = (
     "kl_ppm",
     "forfeit_ppm",
     "disk_used_permille",
+    "max_unpushed_generations",
 )
 
 
