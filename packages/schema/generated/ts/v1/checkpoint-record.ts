@@ -119,4 +119,36 @@ export interface Simulator {
    * The tier of the root ledger the run played from (ADR-031 section 2). Adoption evidence refuses a native simulator whose tier is not full (E31.1 item 4); absent is not full.
    */
   tier?: "provisional" | "full";
+  /**
+   * The passed check of this engine with the run's own model (ADR-031 erratum E31.2, Check 2), in every checkpoint made after it was recorded. Absent: no pass is recorded. It names what was checked again, and a reader refuses one whose engine commit, Showdown commit or ledger is not this simulator's and this record's. Added within v1 (ADR-008 section 3).
+   */
+  own_model_check?: {
+    /**
+     * SHA-256 as lowercase hex.
+     */
+    result_hash: string;
+    backend_commit: string;
+    showdown_commit: string;
+    admission_hash: Sha256;
+    /**
+     * The generation of the model that played.
+     */
+    generation: number;
+    /**
+     * SHA-256 as lowercase hex.
+     */
+    preview: string;
+    /**
+     * SHA-256 as lowercase hex.
+     */
+    battle: string;
+    /**
+     * Compared battles.
+     */
+    battles: number;
+    /**
+     * Compared steps.
+     */
+    steps: number;
+  };
 }

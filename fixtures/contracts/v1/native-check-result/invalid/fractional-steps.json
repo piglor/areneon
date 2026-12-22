@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "check": 2,
+  "engine": {
+    "backend_commit": "1111111111111111111111111111111111111111",
+    "backend_format": 1,
+    "showdown_commit": "2222222222222222222222222222222222222222",
+    "admission_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "checkpoint": {
+    "generation": 30,
+    "preview": "3333333333333333333333333333333333333333333333333333333333333333",
+    "battle": "4444444444444444444444444444444444444444444444444444444444444444",
+    "policy_id": "policy:5555555555555555555555555555555555555555555555555555555555555555",
+    "run_config_hash": "6666666666666666666666666666666666666666666666666666666666666666",
+    "encoder_version": "enc1:7777777777777777777777777777777777777777777777777777777777777777",
+    "sheet_hash": "8888888888888888888888888888888888888888888888888888888888888888"
+  },
+  "corpus": {
+    "campaign_commit": "9999999999999999999999999999999999999999",
+    "campaign_seed": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+    "first_index": 400000,
+    "declared_last_index": 400016,
+    "last_index": 400016,
+    "extra_steps": 0,
+    "max_turns": 100,
+    "closed_format_id": "gen9championsvgc2026regmd",
+    "open_format_id": "gen9championsvgc2026regmdbo3",
+    "team_dataset_hash": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+    "pool_hash": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+    "rule_hash": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+    "interaction_classes_hash": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+    "shown_species_hash": "0000000000000000000000000000000000000000000000000000000000000000"
+  },
+  "closed": {
+    "battles": 8,
+    "steps": 90.5
+  },
+  "open": {
+    "battles": 8,
+    "steps": 80
+  },
+  "sheet_blocks": {
+    "read": 160,
+    "refused": 1
+  },
+  "modes": [
+    "forced",
+    "natural"
+  ],
+  "classes": [
+    {
+      "id": "faint_replacement",
+      "steps": 40
+    },
+    {
+      "id": "redirection",
+      "steps": 0
+    }
+  ],
+  "unplayable": [
+    {
+      "index": 400003,
+      "word": "pair-actor-forfeit"
+    }
+  ],
+  "differing_battles": 0,
+  "differences": []
+}
