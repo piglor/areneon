@@ -123,7 +123,7 @@ describe("the learned-pair mix", () => {
   it("plays both seats of a pair battle through the client in sample mode with the run's play settings, one named game per seat", async () => {
     const client = standIn();
     const play = { temperature_ppm: 700000 };
-    const factory = pairActorFactory({ engine, formatId: FORMAT, client, policy_id: `policy:${"b".repeat(64)}`, play, known_synthetic: pool.known_synthetic });
+    const factory = pairActorFactory({ engine, client, policy_id: `policy:${"b".repeat(64)}`, play, known_synthetic: pool.known_synthetic });
     const trace = await traceOf(engine, freshSpec(campaignSeed({ backend_commit: COMMIT }), pool, 3, FORMAT, 30, PAIR_MIXES, factory));
     expect(trace.battle_id).toBe("fresh/pair/3");
     expect(trace.steps.length).toBeGreaterThan(2);

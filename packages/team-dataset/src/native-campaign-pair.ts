@@ -12,11 +12,13 @@ import {
   type SheetBuilder,
   type SheetSetup,
   type SyntheticTeamHashes,
+  ACTIVE_OPEN_FORMAT,
   battleClass,
   createSheetBuilder,
   type PlaySettings,
   policyActor,
   resolveFormat,
+  sheetRegimeOf,
   stampTeam,
   teamHash,
 } from "@areneon/showdown-bridge";
@@ -28,6 +30,9 @@ type Seat = "p1" | "p2";
 
 /** The mixes of a corpus with the learned pair: battle `i` takes them in turn (only battles 0 to 2 keep the draws of a three-mix corpus). */
 export const PAIR_MIXES: readonly FreshMix[] = [...FRESH_MIXES, "pair"];
+
+/** The open-sheet format half of the pair's battles are played in: a pair that reads the opponent sheet has one, any other plays closed games only. */
+export const openFormatOfPair = (pair: Pick<PairIdentity, "sheet_hash">): string | undefined => (pair.sheet_hash === undefined ? undefined : ACTIVE_OPEN_FORMAT);
 
 /** Who the pair is: enough to name it again, never a path. */
 export interface PairIdentity {
@@ -120,7 +125,6 @@ export function readPairIdentityFile(path: string): PairIdentity {
 
 export interface PairActorOptions {
   engine: Engine;
-  formatId: string;
   /** A started client (the worker has stated its feature set); the caller calls `beginGame()` before each pair battle. */
   client: PolicyClient;
   policy_id: string;
@@ -137,13 +141,14 @@ export interface PairActorOptions {
 
 /** The two seats of a pair battle: the pair's sampled play, named per game and seat, seeded by the battle's seed and its index. */
 export function pairActorFactory(options: PairActorOptions): PairActors {
-  const { engine, formatId, client, policy_id, features, play, sheet, on_builder, known_synthetic } = options;
-  const manifest = resolveFormat(engine, formatId).manifest;
-  return (index: number, seed: string, teams: Record<Seat, PokemonSet[]>): Record<Seat, Actor> => {
+  const { engine, client, policy_id, features, play, sheet, on_builder, known_synthetic } = options;
+  return (index: number, seed: string, teams: Record<Seat, PokemonSet[]>, formatId: string): Record<Seat, Actor> => {
+    // The regime of a seat's channel and blocks follows from the battle's own format (its rules record), never from the channel.
+    const manifest = resolveFormat(engine, formatId).manifest;
     const channel_class = battleClass({ p1: teamHash(teams.p1), p2: teamHash(teams.p2) }, known_synthetic);
     const sheetSeat = (): { sheet?: { builder: SheetBuilder } } => {
       if (sheet === undefined) return {};
-      const builder = createSheetBuilder(sheet, "closed");
+      const builder = createSheetBuilder(sheet, sheetRegimeOf(manifest.showdown_commit, manifest.format_id));
       on_builder?.(builder);
       return { sheet: { builder } };
     };

@@ -9,12 +9,17 @@ from pathlib import Path
 import pytest
 import torch
 from areneon_ml.model.encoder import Encoder
-from areneon_ml.native_play import gates, queries, setup
+from areneon_ml.model.network import PolicyNetwork, init_network
+from areneon_ml.native_play import gates, queries, rinv, setup
 from areneon_ml.native_play.__main__ import main
+from areneon_ml.native_play.inference import BucketedInference
+from areneon_ml.reducer.reducer import reduce_channel
 
 from tests.ml.model.support import game
+from tests.ml.model.test_sheet import ON as SHEET_ENCODER
+from tests.ml.model.test_sheet import ON_MODEL as SHEET_MODEL
 
-from .support import networks, tiny_config
+from .support import ROLES, networks, tiny_config
 
 
 def test_team_preview_has_its_360_orders_and_the_samples_are_read() -> None:
@@ -70,6 +75,50 @@ def test_the_pair_loads_through_the_id_checked_path_and_fillers_fit(tmp_path: Pa
     fill = setup.fillers(pair, game())
     assert all(f.pending.shape[0] == 1 for f in fill.values())
     assert {f.kind for f in fill.values()} == {"preview", "battle"}
+
+
+def sheet_pair() -> dict[str, PolicyNetwork]:
+    """A tiny seeded pair whose encoder reads the opponent sheet."""
+    return {
+        role: init_network(role, game(), SHEET_MODEL, seed=11 + n) for n, role in enumerate(ROLES)
+    }
+
+
+def test_the_start_up_queries_of_an_encoder_that_reads_the_opponent_sheet_carry_a_block() -> None:
+    pair = sheet_pair()
+    fill = setup.fillers(pair, game())
+    layout = Encoder(game(), SHEET_ENCODER).layout
+    columns = [i for i, (name, _) in enumerate(layout.mon_cat) if name.startswith("sheet_item")]
+    pool = list(fill.values())
+    for role in ROLES:
+        encoder = Encoder(game(), pair[role].config.encoder)
+        views = [v for v in queries.corpus_views(40) if v["observation"]["kind"] == role][:4]
+        pool += queries.encode_pool(encoder, views, seed=4)
+        assert torch.equal(
+            queries.encode_view(encoder, views[0]).mon_cat,
+            queries.encode_pool(encoder, views[:1], seed=4)[0].mon_cat,
+        )
+    # Every opponent token holds ids of its own; an own token has none.
+    for query in pool:
+        foes = query.mon_cat[query.n_own :, columns]
+        assert (foes[:, 0] != query.mon_cat[0, columns[0]]).all()
+        assert len({tuple(row) for row in foes.tolist()}) == foes.shape[0]
+    # The start-up check runs over them (one row, as the CPU twin does in test_rinv).
+    inference = BucketedInference(
+        pair, fill, torch.device("cpu"), candidate_widths=(16, 384), rows=1
+    )
+    assert rinv.run_rinv(inference, pool, checks=12, seed=5).passed
+
+
+def test_a_probe_block_is_refused_for_an_encoder_that_reads_none() -> None:
+    encoder = Encoder(game(), networks()["battle"].config.encoder)
+    view = queries.corpus_views(1)[0]
+    with pytest.raises(ValueError, match="reads no opponent_sheet"):
+        queries.sheet_probe(encoder, reduce_channel("p1", [], [], game().vocabulary))
+    # and its own queries are the very views, as ever
+    found, plain = queries.encode_view(encoder, view).tensors(), encoder.encode(view).tensors()
+    assert found.keys() == plain.keys()
+    assert all(torch.equal(found[name], plain[name]) for name in plain)
 
 
 def test_the_cli_runs_r_inv_twice_and_compares(

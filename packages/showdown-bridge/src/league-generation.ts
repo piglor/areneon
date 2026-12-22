@@ -471,7 +471,8 @@ export interface GenerationOptions {
    * The native play seam (ADR-032 section 7, N7). Absent: every game is played as always, byte for byte. Present: `route` names the games
    * of this process's share that the native backend plays (`play` yields their records, `writers` Episode writers consume them under
    * the pair's own `policy_id`); every other game is played by the Showdown path under `routed_policy_id`, which is then required.
-   * Needs the spilled path (`episodes_dir` ending in `episodes`); a run with sheets or labels is refused (a later slice). Candidate `features` are played
+   * Needs the spilled path (`episodes_dir` ending in `episodes`); a run with labels is refused. A run with `sheet` reads a block in every game: the native
+   * seats' blocks are recomputed from their written Episodes for the audit and the stream. Candidate `features` are played
    * (a one-game `WaveSeam` per native game, `probe_batch` or the pinned probe) and, with `features_dir`, leave the play-time rows sidecar of every native Episode.
    */
   native?: NativePlay;
@@ -773,7 +774,7 @@ async function playOne(options: GenerationOptions, plan: GamePlan, client: Polic
   const keepSheets = options.sheet !== undefined && options.features_dir !== undefined && options.episodes_dir !== undefined;
   // The game's sheet regime (ADR-027 section 3): a plan entry of another format than the run's closed one is an open-format game
   // (`checkRegimes` has proved the plan names the config's two formats), whose block is the engine sheet with the belief's brought share.
-  const sheetRegime: SheetRegime = plan.format_id !== undefined && plan.format_id !== config.format_id ? "open" : "closed";
+  const sheetRegime = regimeOfGame(plan, config);
   const sheets: Partial<Record<Player, Map<number, OpponentSheet>>> = {};
   const sheetFor = (player: Player): Pick<PolicySeat, "sheet"> => {
     if (options.sheet === undefined) return {};
@@ -894,7 +895,9 @@ export async function seatEpisodes(record: BattleRecord, teams: Record<Player, n
   return episodes;
 }
 
-/** The loader's `formats` for a run with `sheet_regimes`: its two formats (nothing for any other run). */
+/** The sheet regime of a plan entry: open when it names another format than the run's closed one (`checkRegimes` proves a plan names the run's two formats only). */
+const regimeOfGame = (plan: Pick<GamePlan, "format_id">, config: TrainingRunConfig): SheetRegime => (plan.format_id !== undefined && plan.format_id !== config.format_id ? "open" : "closed");
+
 /** What the examples of an Episode are made from beyond the Episode itself: the run's feature set, sheet source and formats, with the sidecars its play left. */
 function trainSetupParts(options: GenerationOptions, config: TrainingRunConfig, engine: Engine): Pick<TrainSetup, "features" | "sheet" | "formats"> {
   return {
@@ -904,6 +907,7 @@ function trainSetupParts(options: GenerationOptions, config: TrainingRunConfig, 
   };
 }
 
+/** The loader's `formats` for a run with `sheet_regimes`: its two formats (nothing for any other run). */
 const formatsOf = (config: TrainingRunConfig): { formats?: string[] } => (config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] });
 
 /**
@@ -940,7 +944,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   let natives: GamePlan[] = [];
   if (options.native !== undefined) {
     if (options.routed_policy_id === undefined) throw new GenerationError("the native play seam needs routed_policy_id: the games it routes to Showdown are played under it");
-    if (options.sheet !== undefined || options.labels !== undefined) throw new GenerationError("the native play seam does not support sheets or labels yet");
+    if (options.labels !== undefined) throw new GenerationError("the native play seam does not support search labels yet");
     checkNativeEpisodesDir(options.episodes_dir);
     const routed = options.native.route(shardGames);
     const known = new Set(shardGames.map((entry) => entry.game));
@@ -1166,6 +1170,8 @@ export interface NativePlay {
   seat_counts?: (plan_index: number) => Readonly<Record<string, number>> | undefined;
   /** With `audit`: the writers recompute each audited seat's tensor digest (an audit mismatch is a `NativeAuditError`). `game` narrows it to some plan indices (a sampled audit). */
   audit?: { digest: NonNullable<NativeWriterOptions["audit"]>; seat?: (side: string) => boolean; game?: (plan_index: number) => boolean };
+  /** The records name the opponent sheet block of every decision by its hash (a native loop): the writers hold every recomputed block to it. */
+  sheet_hashes?: boolean;
   /** Called with the writers' result once the attempt's Episodes are written (the audit's count). */
   on_written?: (result: NativeAttemptResult) => void;
   /**
@@ -1218,7 +1224,7 @@ function nativeTools(options: GenerationOptions): NativeTools {
       const seam = probe === undefined ? undefined : new WaveSeam({ batch: probe.batch });
       kept.set(entry.game, { rows, ...(seam === undefined ? {} : { seam }) });
       const seatFor = (player: Player): PolicySeat => {
-        const seat: PolicySeat = { client: options.client, policy_id, sampling: "sample", ...(play === undefined ? {} : { play }) };
+        const seat: PolicySeat = { client: options.client, policy_id, sampling: "sample", ...(play === undefined ? {} : { play }), ...(options.sheet === undefined ? {} : { sheet: { builder: createSheetBuilder(options.sheet, regimeOfGame(entry, config)) } }) };
         if (probe === undefined || seam === undefined) return seat;
         const found = new Map<number, AnyCandidateFeatures>();
         rows[player] = found;
@@ -1326,12 +1332,16 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   // The damage-aware records a baseline report needs, read once (the Showdown games of the generation read them after this).
   const withRecords: GenerationOptions = { ...options, ...baselineRecords(options, config) };
   const result = await writeNativeAttempt(seen(), { dir: dirname(episodes_dir), pool, run_id: config.seeds.run_key, manifest: manifestOf, sides: sidesOf, concurrency: native.writers, ...(options.features === undefined || options.features_dir === undefined ? {} : { features: { engine: options.engine, configs: options.features, dir: options.features_dir }, rowsSeat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id) }),
+    ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...formatsOf(config), seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), hashed: native.sheet_hashes === true } }),
     ...(native.spool === undefined ? {} : { train: { setup: { known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...trainSetupParts(options, config, options.engine) }, spool_dir: native.spool, seat: (side: string) => ownSeat(side, policy_id, options.routed_policy_id), limits: options.stream_limits ?? {}, memory: { into: spooledInMemory.set(native, new Map()).get(native) as Map<string, Spooled>, max_chars: native.spool_memory_chars ?? SPOOL_MEMORY_CHARS } } }), ...(native.audit === undefined ? {} : { audit: native.audit.digest, auditSeat: native.audit.seat ?? (() => true), ...(native.audit.game === undefined ? {} : { auditGame: native.audit.game }) }) });
   native.on_written?.(result);
-  const played = result.games.map(({ plan_index, stored }) => {
+  const played = result.games.map(({ plan_index, stored, seats }) => {
     const entry = byGame.get(plan_index) as GamePlan;
+    // The same counts a Showdown game's seats give: the validity rule on refused blocks reads every game of the pair.
+    const counts = (seats ?? []).flatMap((seat) => (seat.sheet === undefined ? [] : [seat.sheet]));
+    if (counts.length > 0) options.on_sheet_counts?.(plan_index, counts);
     const record = finished.get(plan_index) as NativeGameRecord;
-    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns, engine: "native" as const }, episodes: [], stored, ...nativeBaseline(withRecords, native, entry) };
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "played" as const, winner: record.winner, turns: record.turns, engine: "native" as const, ...(counts.length === 0 ? {} : { sheet: sumSheetCounts(counts) }) }, episodes: [], stored, ...nativeBaseline(withRecords, native, entry) };
   });
   const lost = [...forfeited.values()].map(({ plan_index, loser, winner, cause, request_seq, detail, turns }) => {
     const entry = byGame.get(plan_index) as GamePlan;
