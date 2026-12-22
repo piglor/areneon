@@ -17,6 +17,8 @@ export interface Source {
   readonly bytes?: Uint8Array;
   /** Where the file is, when that is not its path in the directory. */
   readonly file?: string;
+  /** What a list says of the file: held to what was really read when it is packed. */
+  readonly stated?: { readonly size: number; readonly sha256: string };
 }
 
 interface GenerationManifest {

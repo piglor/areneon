@@ -8,6 +8,8 @@ import { PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR } from "../src/native-campa
 import { assertPairHealthReport, readPairCampaignState } from "../src/pair-campaign-files.ts";
 import { evaluationKey, openRun, RunArchiveError, sha256Of, walk } from "../src/run-archive.ts";
 import { runArchiveCli } from "../src/run-archive-cli.ts";
+import { runArchiveDeleteCli } from "../src/run-archive-delete.ts";
+import { WatchLog } from "../src/run-archive-watch.ts";
 import type { CampaignPorts } from "../src/run-archive-campaign.ts";
 import { pushEvaluation, storedEvaluations } from "../src/run-archive-evaluation.ts";
 import { pullRun } from "../src/run-archive-pull.ts";
@@ -120,12 +122,67 @@ describe("storing the battle campaign of a run's pair", () => {
       expect(await code(), text.slice(0, 5)).toBe("evaluation_changed");
     }
     put(at, "files.json", list);
-    put(at, "notes.txt", "x"); // not listed
-    expect(await code()).toBe("evaluation_changed");
-    rmSync(join(at, "notes.txt"));
+    for (const [path, words] of [["notes.txt", "a file its list does not name"], ["shards/shard-9.jsonl.part", "cut short"], ["shards/.shard-9.jsonl", "cut short"], ["campaign.json.TMP", "cut short"]] as const) {
+      put(at, path, "x");
+      const message = await push().then(() => "", (error: Error) => error.message);
+      expect(message, path).toContain(words);
+      expect(message, path).not.toMatch(/notes|shard-9/); // the kind of problem, never the file
+      expect(await code(), path).toBe("evaluation_changed");
+      rmSync(join(at, path));
+    }
+    rmSync(join(at, "tests/shard-0.jsonl"));
+    await expect(push()).rejects.toThrow("is gone, or is not the one its list names");
+    campaign();
     writeFileSync(join(at, "campaign.json"), JSON.stringify(changed(STATE, { used_ms: 10 })));
     expect(await code()).toBe("evaluation_changed");
     expect(store.writes).toEqual([]);
+  });
+
+  it.each(["tests/shard-0.jsonl", "files.json"])("gives no index to a campaign whose %s changed between the check and the upload", async (path) => {
+    campaign();
+    const before = readFileSync(join(at, path));
+    const racing = Object.assign(Object.create(store) as InMemoryObjectStore, {
+      list: (prefix: string) => store.list(prefix),
+      get: (key: string) => store.get(key),
+      putIfAbsent: (key: string, body: Uint8Array) => (writeFileSync(join(at, path), Buffer.concat([before, before])), store.putIfAbsent(key, body)),
+    });
+    const outcome = await pushEvaluation(racing, await openRun(dir), "campaign", [], 1000, ports).then(() => "stored", (error: Error) => error.message);
+    // The list is held in memory from its one reading, so only a listed file can differ.
+    expect(outcome).toContain(path === "files.json" ? "stored" : "changed while it was being stored");
+    const [stored] = await storedEvaluations(store, RUN_KEY);
+    if (path === "files.json") expect(stored?.files.find((file) => file.path === "campaign/files.json")?.sha256).toBe(sha256Of(before));
+    else expect(stored).toBeUndefined();
+  });
+
+  it("is deleted from the bucket only when all of it is at home", async () => {
+    put(`${dir}.watch`, "watch.json", watchState());
+    campaign({}, { state: "difference" });
+    const run = await openRun(dir);
+    const watch = await WatchLog.open(store, run);
+    await watch.push();
+    await pushCommitted(store, run, { watch: 0 });
+    await push();
+    const home = join(root, "home");
+    await pullRun({ store, runKey: RUN_KEY, out: home, provenance: () => undefined, sheetConfig: () => "" });
+    const said: string[] = [];
+    const gone: string[] = [];
+    const cli = (...more: string[]): Promise<number> =>
+      runArchiveDeleteCli(["--run-dir", home, "--bucket", BUCKET, ...more], { env: ENV_TOKEN, openStore: () => store, openRemover: () => ({ remove: (key) => Promise.resolve(gone.push(key) > 0) }), out: (line) => said.push(line), err: (line) => said.push(line) });
+    for (const path of ["shards/shard-0.jsonl", "campaign.json", "files.json"]) {
+      const file = join(`${home}.campaign`, path);
+      const bytes = readFileSync(file);
+      for (const change of [() => rmSync(file), () => writeFileSync(file, bytes.subarray(1))]) {
+        change();
+        said.length = 0;
+        expect(await cli(), path).toBe(1);
+        expect((JSON.parse(said[0] as string) as { refusals: object[] }).refusals, path).toEqual([{ code: "evaluation_changed" }]);
+        expect(await cli("--delete"), path).toBe(1);
+      }
+      writeFileSync(file, bytes);
+    }
+    expect(gone).toEqual([]);
+    expect(await cli("--delete")).toBe(0);
+    expect(gone.sort()).toEqual(store.keys());
   });
 
   it.each(["difference", "unplayable", "tests_failed", "rule_not_met"])("stores a campaign that ended with %s, and nothing may change after it", async (state) => {

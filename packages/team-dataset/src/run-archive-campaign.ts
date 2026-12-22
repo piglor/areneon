@@ -32,20 +32,33 @@ export interface CampaignPorts {
   readonly readers: Readonly<Record<string, (value: unknown) => unknown>>;
 }
 
-/** The files a finished campaign lists, its list included, each held to the size and hash the list states. */
+/** How a file is named while it is being written. */
+const LEFTOVER = /(?:^|\/)\.|\.(?:part|partial|tmp)$/i;
+
+/** The files a campaign lists, its list included, each held to the size and hash the list states. */
 export function campaignFiles(at: string): Source[] {
   const hashOf = (path: string): { size: number; sha256: string } => {
     const bytes = readFileSync(join(at, path));
     return { size: bytes.byteLength, sha256: sha256Of(bytes) };
   };
   if (!existsSync(join(at, "files.json"))) throw new RunArchiveError("evaluation_unfinished");
+  const changed = (detail: string): never => {
+    throw new RunArchiveError("evaluation_changed", detail);
+  };
   const bytes = readFileSync(join(at, "files.json"));
   const list = readRunCampaignFiles(JSON.parse(bytes.toString("utf8")));
-  const there = walk(at, ".").map((path) => path.slice(2)).filter((path) => !isUnlistedCampaignFile(path));
-  const same = Buffer.from(runCampaignFilesBytes(list)).equals(bytes) && jcs(there.sort() as Json) === jcs(list.files.map((file) => file.path));
-  if (!same || list.files.some(({ path, size, sha256 }) => jcs({ size, sha256 }) !== jcs(hashOf(path)))) throw new RunArchiveError("evaluation_changed");
-  return [...list.files.map((file) => file.path), "files.json"].map((path) => ({ path: `${CAMPAIGN}/${path}`, file: join(at, path) }));
+  if (!Buffer.from(runCampaignFilesBytes(list)).equals(bytes)) changed("; the campaign's list is not as its command writes it");
+  const listed = new Set(list.files.map((file) => file.path));
+  const more = walk(at, ".").map((path) => path.slice(2)).filter((path) => !isUnlistedCampaignFile(path) && !listed.has(path));
+  if (more.some((path) => LEFTOVER.test(path))) changed("; the campaign's folder holds a file whose writing was cut short (.part, .partial, .tmp or a hidden name): start the campaign's command once more, or remove that file");
+  if (more.length > 0) changed("; the campaign's folder holds a file its list does not name: move it elsewhere");
+  if (list.files.some(({ path, size, sha256 }) => !existsSync(join(at, path)) || jcs({ size, sha256 }) !== jcs(hashOf(path)))) changed("; a file of the campaign is gone, or is not the one its list names");
+  const sources = list.files.map(({ path, size, sha256 }) => ({ path: `${CAMPAIGN}/${path}`, file: join(at, path), stated: { size, sha256 } }));
+  return [...sources, { path: `${CAMPAIGN}/files.json`, bytes }];
 }
+
+/** The list among a campaign's sources: read once, so that what is checked, stored and said of its end is one and the same. */
+export const campaignList = (sources: readonly Source[]): RunCampaignFiles => readRunCampaignFiles(JSON.parse(Buffer.from(sources.find(({ path }) => path === `${CAMPAIGN}/files.json`)?.bytes as Uint8Array).toString("utf8")));
 
 /** How a campaign beside a run ended, or null when it has no list: it goes on, was cut off, or its list cannot be read. */
 export function campaignState(at: string): RunCampaignFiles["state"] | null {
@@ -163,9 +176,8 @@ function isShard(content: string, identity: Rec, format: string, teams: Readonly
 }
 
 /** Whether a listed file is of this run, this pair and synthetic teams. `isRecord` judges the evaluation of the pair's second test. */
-export function campaignCheck(run: ArchivedRun, config: TrainingRunConfig, at: string, ports: CampaignPorts, isRecord: (path: string) => boolean): (path: string) => boolean {
+export function campaignCheck(run: ArchivedRun, config: TrainingRunConfig, at: string, list: RunCampaignFiles, ports: CampaignPorts, isRecord: (path: string) => boolean): (path: string) => boolean {
   const read = (path: string): unknown => JSON.parse(readFileSync(join(at, path), "utf8"));
-  const list = readRunCampaignFiles(read("files.json"));
   const own = config.team_dataset?.dataset_hash;
   const ofRun = own !== undefined && list.run_key === run.runKey && list.run_config_hash === run.configHash && equal(list.dataset_hashes, [own]);
   const identity = read("pair-identity.json");

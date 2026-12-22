@@ -6,13 +6,13 @@ import { existsSync, readFileSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { type InMemoryObjectStore, ObjectStoreError } from "@areneon/object-store";
-import { generationName, jcs, type Json } from "@areneon/showdown-bridge";
+import { generationName, jcs, type Json, readRunCampaignFiles, runCampaignFilesBytes } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN } from "../../object-store/test/support.ts";
-import { indexKey } from "../src/run-archive.ts";
+import { indexKey, sha256Of } from "../src/run-archive.ts";
 import { isBulkFile } from "../src/run-archive-pull.ts";
 import { runArchiveCli, type RunArchiveDeps } from "../src/run-archive-cli.ts";
-import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, tinyConfig } from "./run-archive-support.ts";
+import { commit, CONFIG_HASH, DATASET_HASH, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, tinyConfig } from "./run-archive-support.ts";
 
 const PYTHON = join(fileURLToPath(new URL("../../../", import.meta.url)), ".venv/bin/python");
 const LIMITS = {
@@ -48,6 +48,18 @@ except layout.RunDirError as exc:
     print(exc)
 `;
 const PRUNABLE = "import json, sys; from areneon_ml.loop.layout import prunable; print(json.dumps([p for p in sys.argv[1:] if prunable(p)], separators=(',', ':')))";
+/** The campaign command's own end: it cuts torn lines, writes the list and says what to do. The generated Python model reads it as well. */
+const FINISH = `
+import json, sys
+from pathlib import Path
+from types import SimpleNamespace
+from areneon_contracts.models.v1.run_campaign_files import RunCampaignFiles
+from areneon_ml.loop import pair_campaign
+out, state, run_key, config_hash, dataset_hash = Path(sys.argv[1]), *sys.argv[2:]
+player = SimpleNamespace(out=out, state={"state": state, "used_ms": 1}, say=print)
+pair_campaign.finish(player, {"run_key": run_key, "run_config_hash": config_hash, "generation": 40, "dataset_hashes": [dataset_hash]})
+RunCampaignFiles.model_validate(json.loads((out / "files.json").read_text()))
+`;
 /** Prune all but the newest generation, as the watchdog does; prints the bytes freed, or why not. */
 const PRUNE = `
 import sys
@@ -174,5 +186,23 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(await cli(["push", "--run-dir", slim], { openStore: newStore })).toBe(1); // nor is it the source of another archive
     const paths = ["stream.jsonl", "learner-3.safetensors", "episodes/a.json", "members/m0/stream.jsonl", "learner-3.json", "generation.json", "x/stream.jsonl", "records/battle.json"];
     expect(python(PRUNABLE, ...paths)).toBe(JSON.stringify(paths.filter((path) => isBulkFile(`generations/g000001/${path}`))));
+  }, 60_000);
+
+  it("the list the campaign command writes at each of its ends is one the archive's reader takes", () => {
+    const folder = join(root, "listed.campaign");
+    for (const [path, text] of [["campaign.json", "{}"], ["pair-identity.json", "{}"], ["pair-tests.json", "{}"], ["shards/shard-001.jsonl", '{"index":1}\n{"ind'], ["tests/shard-000.jsonl", '{"index":0}\n'], ["logs/play.log", "x"], [".lock", ""], ["shards/shard-002.jsonl.part", "x"]] as const) put(folder, path, text);
+    for (const state of ["passed", "difference", "unplayable", "tests_failed", "rule_not_met", "hours_used", "stopped"]) {
+      const said = python(FINISH, folder, state, RUN_KEY, CONFIG_HASH, DATASET_HASH);
+      const bytes = readFileSync(join(folder, "files.json"));
+      const list = readRunCampaignFiles(JSON.parse(bytes.toString("utf8")));
+      expect(Buffer.from(runCampaignFilesBytes(list)).equals(bytes), state).toBe(true);
+      expect({ ...list, files: list.files.map((file) => file.path) }).toEqual({
+        schema_version: 1, data_class: "synthetic", run_key: RUN_KEY, run_config_hash: CONFIG_HASH, generation: 40, dataset_hashes: [DATASET_HASH], state,
+        files: ["campaign.json", "pair-identity.json", "pair-tests.json", "shards/shard-001.jsonl", "tests/shard-000.jsonl"],
+      });
+      for (const { path, size, sha256 } of list.files) expect([size, sha256], path).toEqual([readFileSync(join(folder, path)).byteLength, sha256Of(readFileSync(join(folder, path)))]);
+      expect(said.includes("DONE"), state).toBe(state === "passed");
+    }
+    expect(readFileSync(join(folder, "shards/shard-001.jsonl"), "utf8")).toBe('{"index":1}\n'); // the torn line was cut before it was listed
   }, 60_000);
 });

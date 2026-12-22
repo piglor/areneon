@@ -30,7 +30,7 @@ import { basename, dirname, join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { ARCHIVED_RUN_CONFIG, campaignCanGoOn, isSafeRelativePath, jcs, type Json, readProgressEvaluationRecordV2, readProgressGameRecord, readTrainingRunConfig, type RunArchiveIndex, type RunCampaignFiles } from "@areneon/showdown-bridge";
 import { type ArchivedRun, EVALUATION_ROOT, evaluationKey, evaluationsPrefix, parse, partKey, RunArchiveError, SEGMENT_BYTES, sha256Of, walk } from "./run-archive.ts";
-import { CAMPAIGN, campaignCheck, campaignFiles, campaignGrewFrom, type CampaignPorts, campaignState } from "./run-archive-campaign.ts";
+import { CAMPAIGN, campaignCheck, campaignFiles, campaignGrewFrom, campaignList, type CampaignPorts } from "./run-archive-campaign.ts";
 import { checkSources, packFiles, type Source } from "./run-archive-pack.ts";
 import { lockFile, putPart } from "./run-archive-push.ts";
 
@@ -127,7 +127,7 @@ function checkSynthetic(run: ArchivedRun, root: string, sources: readonly Source
   if (root === CAMPAIGN) {
     try {
       const isRecord = (path: string): boolean => PUBLIC_FILE.test(path) && isSynthetic({ path: `${root}/${path}`, bytes: readFileSync(evaluationPath(run.dir, `${root}/progress/${path}`)) });
-      const isSound = campaignCheck(run, config, evaluationPath(run.dir, root), campaign, isRecord);
+      const isSound = campaignCheck(run, config, evaluationPath(run.dir, root), campaignList(sources), campaign, isRecord);
       if (sources.every(({ path }) => isSound(path.slice(root.length + 1)))) return;
     } catch {
       // as below
@@ -232,9 +232,12 @@ export async function pushEvaluation(store: ObjectStore, run: ArchivedRun, root:
     checkSources(run.dir, sources);
     const sink = async (bytes: Uint8Array): Promise<void> => putPart(store, partKey(run.runKey, sha256Of(bytes)), bytes, sha256Of(bytes));
     const packed = await packFiles(run.dir, sources, sink, segmentBytes);
+    // The files were read before, to be checked: what went out must be the very same, or the copy gets no index and counts for nothing.
+    const isSame = packed.files.every(({ size, sha256 }, at) => jcs({ size, sha256 }) === jcs(sources[at]?.stated ?? { size: files[at]?.size as number, sha256: files[at]?.sha256 as string }));
+    if (!isSame) throw new RunArchiveError("evaluation_changed", "; a file changed while it was being stored");
     const sequence = (last?.sequence ?? -1) + 1;
     const previous = last === null ? null : sha256Of(bytesOf(last));
-    const index: EvaluationIndex = { format: "run-evaluation/1", run_key: run.runKey, run_config_hash: run.configHash, root, sequence, previous, ...(root === CAMPAIGN ? { state: campaignState(evaluationPath(run.dir, root)) as RunCampaignFiles["state"] } : {}), segment_size: segmentBytes, ...packed };
+    const index: EvaluationIndex = { format: "run-evaluation/1", run_key: run.runKey, run_config_hash: run.configHash, root, sequence, previous, ...(root === CAMPAIGN ? { state: campaignList(sources).state } : {}), segment_size: segmentBytes, ...packed };
     const key = evaluationKey(run.runKey, root, sequence);
     try {
       await store.putIfAbsent(key, bytesOf(index));

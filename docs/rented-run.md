@@ -279,6 +279,8 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
   ```
 
 - [ ] **[owner]** The hours times the price still fit the money, and the provider's own limit is late enough. Raise it if not.
+  **The estimate is a guess from a few battles** and was never compared with a long run: give `--max-hours` well above it, and
+  look after a while how far the campaign is. If the limit is too low it ends unfinished, and you start it again.
 - [ ] Play it. It stops when the hours are used up:
 
   ```bash
