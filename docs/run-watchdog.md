@@ -1,0 +1,153 @@
+# Running under declared limits: the watchdog
+
+`python -m areneon_ml.loop.watchdog` starts a training run and stops it on limits written down before it starts. Use it
+for every run on a rented machine, in place of `python -m areneon_ml.loop run`. It handles public, single-lineage runs.
+
+## The limits file
+
+One JSON file per run, whole numbers only. Every key is required and there are no defaults.
+
+```json
+{
+  "format": "run-limits/1",
+  "run_key": "<the run config's seeds.run_key>",
+  "max_hours": <hours the run may use>,
+  "max_generations": <generations the run may reach>,
+  "calibration_generation": 2,
+  "calibration_seconds": <predicted seconds of one generation>,
+  "calibration_permille": 1300,
+  "clip_ppm": 300000,
+  "kl_ppm": 30000,
+  "forfeit_ppm": 20000,
+  "collapse_generations": [1],
+  "disk_used_permille": 900,
+  "max_unpushed_generations": 3
+}
+```
+
+| Stop | When |
+| --- | --- |
+| `max_hours` | All starts of the run on this machine together have used the hours |
+| `disk` | The disk is fuller than `disk_used_permille` |
+| `backlog` | More than `max_unpushed_generations` committed generations are not confirmed in the results bucket, by the state file `<run-dir>.push/state.json`. A run whose results are not pushed needs a number above its generations |
+| `calibration` | `calibration_generation` took longer than the prediction times `calibration_permille`. If its metrics were lost, the next generation is held to it |
+| `calibration_unchecked` | Two generations have no metrics to tell the time by |
+| `clip_fraction`, `approx_kl` | The Battle network's value is above the limit in three generations in a row |
+| `non_finite_loss` | A value of the train report is NaN or infinite |
+| `forfeits` | More than `forfeit_ppm` of a generation's games were forfeits |
+| `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`). A warm-started run is noted, not stopped |
+| `collapse_unchecked` | That check could not be made |
+| `unreadable_generation` | A file of a committed generation is missing or not what it should be |
+
+**Not here yet: the plateau stop**, which ends a run that no longer improves on its own earlier networks. It follows as
+a change of its own. Do not start a production run before it is there.
+
+## Start a run
+
+```bash
+ml/gpu-env/.venv/bin/python -m areneon_ml.loop.watchdog --limits limits.json \
+  --config my-run.json --run-dir .tmp/runs/my-run --generations 200 \
+  <the other options of `loop run`, see docs/training-run.md>
+```
+
+Add `--check-only` to check the start without starting. A start is refused, with every broken rule listed, when:
+
+- the limits file is incomplete, names another run, changed since the first start, or allows fewer generations;
+- the run key is still the placeholder, the lineage is private, the run is a population run, or the team dataset is not
+  labelled `synthetic`;
+- a credential is on the command line or in the environment: a variable with `SECRET`, `TOKEN`, `PASSWORD`,
+  `CREDENTIAL`, `ACCESS_KEY`, `API_KEY` or `PRIVATE_KEY` as a part of its name. A run reads local files only and needs
+  none. `AWS_REGION` and the like are fine;
+- the checkout has changed files, is not at the commit `scripts/setup-run-host.sh` installed, or an installed native
+  file or the ledger is not the recorded one;
+- the watchdog stopped this run before, another watchdog is watching it, or a process no watchdog started is running it.
+
+The start looks at the dataset's label only. Its hash against the run config is checked by the game process, which
+reads the whole dataset before the first game and fails the run when it is another one; for a run whose inputs came
+from the inputs bucket, `run-inputs.ts fetch` has checked it before that as well.
+
+The run's own output goes to `<run-dir>.watch/run.log`, and what the watchdog says to the terminal and to
+`<run-dir>.watch/watchdog.log`.
+
+## When the watchdog itself goes
+
+What happens to the run:
+
+- **The ssh link drops.** Nothing happens: the watchdog and the run go on without a terminal.
+- **The watchdog dies** (killed, out of memory). The run notices within a second or so and ends: it is asked to, and
+  after two minutes killed. The committed generations are whole.
+- **It is started again** with the same command. It waits for the old run to end, then goes on from the last committed
+  generation, with the hours already used.
+- **The watchdog and the small process between it and the run die together.** Then the run does go on unwatched, until
+  the next start. That start finds it, ends it (asked first, then killed), says so, and goes on from the last committed
+  generation. It does this also when the start itself is then refused. Under systemd this case does not arise: the whole
+  service is ended with its main process.
+- **A run started by hand**, without a watchdog, is never ended: the start is refused as `run_in_progress`.
+
+A stop is written to disk before the run is ended, so a watchdog that dies while ending the run does not forget it: the
+next start is refused as `run_stopped`.
+
+`<run-dir>.watch/watch.json` is written about every 15 seconds and holds the time (`heartbeat_unix`). If it is older
+than five minutes, the watchdog is gone or stuck:
+
+```bash
+find .tmp/runs/my-run.watch/watch.json -mmin +5     # prints the file when the heartbeat is stale
+```
+
+### Run it under a supervisor
+
+**Not tested yet:** neither the service nor the loop below has been run on a real machine. Before a production run, try
+the one you use on a short run: kill the watchdog, and see that it is started again and the run goes on.
+
+So that a dead watchdog is started again without you, let systemd start it. As
+`~/.config/systemd/user/areneon-run.service`:
+
+```ini
+[Unit]
+Description=Areneon training run
+StartLimitIntervalSec=3600
+StartLimitBurst=5
+
+[Service]
+WorkingDirectory=%h/areneon
+ExecStart=%h/areneon/ml/gpu-env/.venv/bin/python -m areneon_ml.loop.watchdog --limits limits.json <the options above>
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=2 3 20 21
+TimeoutStopSec=300
+
+[Install]
+WantedBy=default.target
+```
+
+```bash
+loginctl enable-linger "$USER"          # keep it going when you log out, and after a reboot
+systemctl --user enable --now areneon-run
+systemctl --user status areneon-run
+```
+
+Exit codes 20 (stopped on a limit), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config or
+files) are never tried again; five failures within an hour end the attempts. A service has a clean environment, so no credential of your shell reaches the run.
+
+A container without systemd can use a loop in its place:
+
+```bash
+nohup setsid bash -c 'for try in 1 2 3 4 5; do
+  <the watchdog command>; code=$?
+  case $code in 0|2|3|20|21) exit $code ;; esac
+  sleep 30
+done' > /dev/null 2>&1 &
+```
+
+## After a stop
+
+The committed generations are whole; the one in flight is dropped. The watchdog writes only beside the run directory,
+in `<run-dir>.watch/`: `watch.json` (the heartbeat, hours used, last generation judged, whether the calibration was
+checked), the two logs, and `stop.json` (the cause and counts). To go
+on after reading why it stopped, move `stop.json` away and start the same command again.
+
+The exit code is 20 after a stop, 21 when the start was refused, 2 for a wrong command line, and the run's own code
+otherwise.
+
+The hours are counted on one machine. On a new machine the count starts again, so also set the provider's own maximum
+runtime or budget limit.

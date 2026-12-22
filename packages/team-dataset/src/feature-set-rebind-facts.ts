@@ -5,7 +5,6 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import * as bridge from "@areneon/showdown-bridge";
 import type { Engine, FeatureConfigs, Player, PokemonSet, RandomBattleFile, TrainingRunConfig } from "@areneon/showdown-bridge";
 
@@ -85,7 +84,7 @@ export function collectFacts(engine: Engine, runConfig: unknown, format: string,
   return {
     schema_version: 1,
     showdown_commit: engine.commit,
-    engine_data_hash: bridge.engineDataHash(bridge.readEngineDataAny(JSON.parse(readFileSync(fileURLToPath(new URL(`../../../fixtures/showdown/${format}/engine-data.json`, import.meta.url)), "utf8")))),
+    engine_data_hash: bridge.engineDataHash(bridge.readEngineDataAny(JSON.parse(readFileSync(bridge.engineDataPath(format), "utf8")))),
     feature_set: set,
     named_hash: named.feature_set_hash,
     computed_hash: computed,

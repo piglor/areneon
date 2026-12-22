@@ -327,7 +327,7 @@ def test_the_smoke_plays_a_handful_of_games_and_only_without_a_gpu_a_tiny_networ
 def stage(tmp: Path, *, cpu: bool = False, plan: dict[str, Any] | None = None) -> st.Stage:
     installed = st.Installed(Path("/node/bin"), tmp / "ledger.jsonl", tmp / "seat.json")
     (tmp / "config/regulation").mkdir(parents=True, exist_ok=True)
-    (tmp / base.ACTIVE_REGULATION).write_text('{"format_id":"fmt"}')
+    (tmp / base.ACTIVE_REGULATION).write_text((ROOT / base.ACTIVE_REGULATION).read_text())
     return st.make_stage(tmp, "full", {"c": 1}, plan or committed(st.PLAN), installed, cpu=cpu)
 
 
