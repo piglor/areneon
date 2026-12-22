@@ -140,8 +140,8 @@ describe("the output file and the command", () => {
     expect(await practiceMain(files(dir, "--processes", "3"), host(make, log))).toBe(0);
     expect(children).toHaveLength(3);
     expect(children.every((c) => c.killed === 1)).toBe(true);
-    expect(log.at(-1)).toBe("every game is played");
-    expect(log.some((text) => /^52 of 52 games, .* a second/.test(text))).toBe(true);
+    expect(log.at(-1)).toBe("finished");
+    expect(log.some((text) => /^52 of 52 done, .* a second/.test(text))).toBe(true);
     expect(await practiceMain(files(dir), host(() => child()))).toBe(0); // nothing is left to play
   });
 

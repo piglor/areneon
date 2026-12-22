@@ -2,18 +2,34 @@
 
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { type PracticeDesign, PracticeError, readDesign } from "./design.ts";
+import { readLabelDesign, readMatchDesign, readQueryDesign } from "../preview-labels/designs.ts";
+import { runLabels, runMatches, runQueries } from "../preview-labels/run.ts";
+import { type BaseDesign, PracticeError, readDesign } from "./design.ts";
 import { answer } from "./jobs.ts";
 import { openOutput } from "./output.ts";
 import { type Child, serve, startProcesses, Stopped } from "./processes.ts";
-import { runPractice } from "./run.ts";
-import { openSetup, type Setup, type SetupFiles } from "./setup.ts";
+import { type RunOptions, runPractice } from "./run.ts";
+import { openSetup, type PlayedDesign, type Setup, type SetupFiles } from "./setup.ts";
 
 export const EXIT_STOPPED = 75;
 const PROGRESS_MS = 60_000;
 
+type Options = Omit<RunOptions, "design">;
+const experiment = <D extends BaseDesign>(read: (value: unknown) => D, run: (o: Options & { design: D }) => Promise<void>) => (value: unknown): { design: PlayedDesign; run(o: Options): Promise<void> } => {
+  const design = read(value);
+  return { design, run: (o) => run({ ...o, design }) };
+};
+/** What `--kind` may be: how its design is read, and what is played. */
+const KINDS = {
+  practice: experiment(readDesign, runPractice),
+  labels: experiment(readLabelDesign, runLabels),
+  queries: experiment(readQueryDesign, runQueries),
+  matches: experiment(readMatchDesign, runMatches),
+};
+
 interface Arguments {
-  readonly design: PracticeDesign;
+  readonly design: PlayedDesign;
+  readonly run: (o: Options) => Promise<void>;
   readonly files: SetupFiles;
   readonly out: string;
   readonly processes: number;
@@ -23,7 +39,7 @@ interface Arguments {
 
 export function readArguments(argv: readonly string[]): Arguments {
   const text = { type: "string" } as const;
-  const { values } = parseArgs({ args: [...argv], options: { design: text, "run-dir": text, datasets: text, python: text, out: text, processes: text, machine: text, minutes: text } });
+  const { values } = parseArgs({ args: [...argv], options: { kind: text, design: text, "run-dir": text, datasets: text, python: text, out: text, processes: text, machine: text, minutes: text } });
   const need = (name: keyof typeof values): string => {
     const value = values[name];
     if (value === undefined) throw new PracticeError(`--${name} is required`);
@@ -32,8 +48,10 @@ export function readArguments(argv: readonly string[]): Arguments {
   const processes = Number(values.processes ?? 1);
   const minutes = Number(values.minutes ?? Infinity);
   if (!Number.isInteger(processes) || processes < 1 || !(minutes >= 0)) throw new PracticeError("--processes and --minutes are positive numbers");
+  const kind = values.kind ?? "practice";
+  if (!Object.hasOwn(KINDS, kind)) throw new PracticeError(`--kind is one of ${Object.keys(KINDS).join(", ")}`);
   return {
-    design: readDesign(JSON.parse(readFileSync(need("design"), "utf8"))),
+    ...KINDS[kind as keyof typeof KINDS](JSON.parse(readFileSync(need("design"), "utf8"))),
     files: { run_dir: need("run-dir"), datasets_dir: need("datasets"), python: need("python") },
     out: need("out"),
     processes,
@@ -49,7 +67,7 @@ export interface Host {
 }
 
 export async function practiceMain(argv: readonly string[], host: Host): Promise<number> {
-  const { design, out, processes: count, machine, minutes } = readArguments(argv);
+  const { design, run, out, processes: count, machine, minutes } = readArguments(argv);
   const { finished, append } = openOutput(out, design);
   const pool = startProcesses(count, () => host.fork());
   host.onSignal(() => pool.stop());
@@ -59,8 +77,7 @@ export async function practiceMain(argv: readonly string[], host: Host): Promise
     const start = performance.now();
     let first: number | undefined;
     let told = -PROGRESS_MS;
-    await runPractice({
-      design,
+    await run({
       ask: pool.ask,
       processes: count,
       finished,
@@ -73,10 +90,10 @@ export async function practiceMain(argv: readonly string[], host: Host): Promise
         if (at - told < PROGRESS_MS && done < planned) return;
         told = at;
         const rate = (done - first) / (at / 1000);
-        host.log(`${done} of ${planned} games${rate > 0 ? `, ${rate.toFixed(2)} a second, about ${Math.ceil((planned - done) / rate / 60)} minutes left` : ""}`);
+        host.log(`${done} of ${planned} done${rate > 0 ? `, ${rate.toFixed(2)} a second, about ${Math.ceil((planned - done) / rate / 60)} minutes left` : ""}`);
       },
     });
-    host.log("every game is played");
+    host.log("finished");
     return 0;
   } catch (error) {
     if (!(error instanceof Stopped)) throw error;
@@ -88,7 +105,7 @@ export async function practiceMain(argv: readonly string[], host: Host): Promise
   }
 }
 
-export async function servePractice(argv: readonly string[], parent: Parameters<typeof serve>[0], open: (design: PracticeDesign, files: SetupFiles) => Setup = openSetup): Promise<void> {
+export async function servePractice(argv: readonly string[], parent: Parameters<typeof serve>[0], open: (design: PlayedDesign, files: SetupFiles) => Setup = openSetup): Promise<void> {
   const { design, files } = readArguments(argv);
   await serve(parent, async () => {
     const setup = open(design, files);

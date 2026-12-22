@@ -58,6 +58,7 @@ export function fakeAsk(design: PracticeDesign, fakes: Fakes = {}): { ask: Ask; 
       return Promise.resolve({ choices, opponents: Array.from({ length: count }, (_, k) => [{ species: `guess-${k}` }]), draws: { asked: count, refused: {}, invalid: 0 } } as unknown as Decision);
     }
     if (job.kind === "hidden-check") return Promise.resolve(fakes.hidden ?? "same");
+    if (job.kind !== "game") throw new Error(`no made-up answer for ${job.kind}`);
     return Promise.resolve({ score2: 2, own_order: job.game.order ?? "1234", foe_order: "4321", turns: 5, ...fakes.score?.(job.game) });
   };
   return { ask: ask as Ask, asked };

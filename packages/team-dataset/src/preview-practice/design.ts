@@ -22,14 +22,28 @@ export interface Matchup {
   readonly seat: Seat;
 }
 
-export interface PracticeDesign {
+export interface PairIds {
+  readonly preview: string;
+  readonly battle: string;
+  readonly sample_policy_id: string;
+  readonly encoder_version: string;
+}
+
+/** What every experiment on frozen pairs states: the engine, the pair, the teams and who meets whom. */
+export interface BaseDesign {
   readonly schema_version: 1;
   readonly key: string;
   readonly format_id: string;
   readonly showdown_commit: string;
-  readonly pair: { readonly preview: string; readonly battle: string; readonly sample_policy_id: string; readonly encoder_version: string };
+  readonly pair: PairIds;
   /** One entry per half: its dataset, and the prior that matches the dataset's team generator. */
   readonly halves: readonly { readonly half: string; readonly dataset_id: string; readonly dataset_hash: string; readonly prior: PriorArm }[];
+  /** Teams another part of the experiment, or an earlier one, played: none may be played again. */
+  readonly earlier_teams: readonly string[];
+  readonly matchups: readonly Matchup[];
+}
+
+export interface PracticeDesign extends BaseDesign {
   readonly games: {
     readonly network_choices: number;
     readonly random_choices: number;
@@ -45,35 +59,39 @@ export interface PracticeDesign {
   readonly timed_decisions: number;
   /** More fallbacks than this make the run invalid, so it stops there. */
   readonly fallback_limit: number;
-  /** Teams an earlier test on the same network played: none may be played again. */
-  readonly earlier_teams: readonly string[];
-  readonly matchups: readonly Matchup[];
 }
 
-const fail = (message: string): never => {
+export const fail = (message: string): never => {
   throw new PracticeError(message);
 };
-const count = (value: unknown, least: number): boolean => Number.isInteger(value) && (value as number) >= least;
+export const count = (value: unknown, least: number): boolean => Number.isInteger(value) && (value as number) >= least;
+
+/** The rules of every design. A team is played in one matchup only, unless the design scores the same teams against several others. */
+export function readBase(value: unknown, teamsRepeat = false): void {
+  const design = value as BaseDesign;
+  if (typeof design !== "object" || design === null || design.schema_version !== 1) fail("the design is not of schema version 1");
+  const { matchups, halves } = design;
+  if (typeof design.key !== "string" || design.key === "") fail("the design has no key");
+  const names = new Set(halves.map((h) => h.half));
+  if (names.size !== halves.length) fail("a half is named twice");
+  const teams = matchups.flatMap((m) => [m.own, m.foe]);
+  if (matchups.length === 0 || matchups.some((m) => !names.has(m.half) || (m.seat !== "p1" && m.seat !== "p2"))) fail("a matchup names an unknown half or seat");
+  if (!teamsRepeat && new Set(teams).size !== teams.length) fail("a team is used twice");
+  const earlier = new Set(design.earlier_teams);
+  if (teams.some((team) => earlier.has(team))) fail("a team was played in an earlier test");
+}
 
 /** Holds a design file to the rules the driver relies on. */
 export function readDesign(value: unknown): PracticeDesign {
+  readBase(value);
   const design = value as PracticeDesign;
-  if (typeof design !== "object" || design === null || design.schema_version !== 1) fail("the design is not of schema version 1");
-  const { games, matchups, halves } = design;
-  if (typeof design.key !== "string" || design.key === "") fail("the design has no key");
+  const { games, matchups } = design;
   if (![games.network_choices, games.random_choices, games.rounds, games.scoring, games.network_scoring].every((n) => count(n, 1))) fail("the design's numbers of games are positive integers");
   if (games.network_choices + games.random_choices > 90) fail("there are 90 groups of choices");
   if (games.network_scoring % games.scoring !== 0) fail("the network's scoring games are a multiple of a choice's");
   if (!count(games.draw_limit, games.rounds)) fail("the draw limit is at least the number of rounds");
   if (!count(design.timed_decisions, 0) || design.timed_decisions > matchups.length) fail("more timed decisions than matchups");
   if (!count(design.fallback_limit, 0)) fail("the design has no limit on fallbacks");
-  const names = new Set(halves.map((h) => h.half));
-  if (names.size !== halves.length) fail("a half is named twice");
-  const teams = matchups.flatMap((m) => [m.own, m.foe]);
-  if (matchups.length === 0 || matchups.some((m) => !names.has(m.half) || (m.seat !== "p1" && m.seat !== "p2"))) fail("a matchup names an unknown half or seat");
-  if (new Set(teams).size !== teams.length) fail("a team is used twice");
-  const earlier = new Set(design.earlier_teams);
-  if (teams.some((team) => earlier.has(team))) fail("a team was played in an earlier test");
   return design;
 }
 
@@ -94,7 +112,7 @@ export const practiceSeed = (stream: Uint8Array, round: number): string => engin
 export const scoringSeed = (key: string, matchup: number, game: number): string => engineSeed({ key, matchup, game, purpose: "scoring" });
 
 /** The matchups in playing order: one of each half in turn, so that the timed decisions hold as many of each. */
-export function playingOrder(design: PracticeDesign): number[] {
+export function playingOrder(design: BaseDesign): number[] {
   const byHalf = design.halves.map((h) => design.matchups.flatMap((m, i) => (m.half === h.half ? [i] : [])));
   const longest = Math.max(...byHalf.map((list) => list.length));
   return Array.from({ length: longest }, (_, k) => byHalf.flatMap((list) => list.slice(k, k + 1))).flat();

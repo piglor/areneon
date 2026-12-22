@@ -5,13 +5,16 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeFormatSample, pairFeatureSetup, policyId, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { activeFormatSample, pairFeatureSetup, type PolicyQueryInput, policyId, readTrainingExample, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
-import { type Decision, decide, drawOpponents, type PreviewView } from "../src/preview-practice/decision.ts";
-import { decisionStream, type PracticeDesign, viewSeed } from "../src/preview-practice/design.ts";
-import { type GameScore, playGame, previewChannel, shownLines } from "../src/preview-practice/games.ts";
-import { answer } from "../src/preview-practice/jobs.ts";
+import { readEpisode } from "../../showdown-bridge/src/episode-io.ts";
+import { runLabels } from "../src/preview-labels/run.ts";
+import { groupOf } from "../src/preview-practice/choices.ts";
+import { type Decision, decide, drawOpponents, previewQuery, type PreviewView } from "../src/preview-practice/decision.ts";
+import { decisionStream, type PracticeDesign, type Seat, viewSeed } from "../src/preview-practice/design.ts";
+import { foeSix, type GameScore, NO_KNOWN_TEAMS, type Pair, playGame, previewChannel, shownLines, withFoes } from "../src/preview-practice/games.ts";
+import { type Answer, answer, type Ask, type Job } from "../src/preview-practice/jobs.ts";
 import { type MatchupTeams, matchupTeams, sameDecision, shownGenders } from "../src/preview-practice/matchup.ts";
 import { openSetup, type Setup, type SetupFiles } from "../src/preview-practice/setup.ts";
 import { DATASETS, smallDesign } from "./preview-practice-support.ts";
@@ -70,6 +73,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
   let setup: Setup;
   let teams: MatchupTeams;
   let decision: Decision;
+  let other: PracticeDesign["pair"];
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), "areneon-practice-"));
@@ -80,6 +84,8 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       JSON.parse(execFileSync(PYTHON, ["-I", "-m", "areneon_ml.checkpoint", "init", "--role", role, "--seed", seed, "--engine-data", DATA, "--model-config", join(dir, "model.json"), "--run-dir", dir], { encoding: "utf8" }));
     const [preview, battle] = [init("preview", "1"), init("battle", "2")];
     const pair = { preview: preview.checkpoint_id, battle: battle.checkpoint_id };
+    const second = { preview: init("preview", "3").checkpoint_id, battle: battle.checkpoint_id };
+    other = { ...second, sample_policy_id: policyId(second, "sample", {}, hash), encoder_version: preview.encoder_version };
     const dataset_hash = verifiedDatasetHash(engine, join(DATASETS, "fixtures-v1"), FORMAT);
     const small = smallDesign();
     design = { ...small, showdown_commit: engine.commit, halves: small.halves.map((h) => ({ ...h, dataset_hash })), pair: { ...pair, sample_policy_id: policyId(pair, "sample", {}, hash), encoder_version: preview.encoder_version } };
@@ -200,4 +206,72 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     await expect(previewChannel({ ...chooser(), format_id: FORMAT }, { p1: [], p2: [] }, "p1", viewSeed("x", 0))).rejects.toThrow(/no Team Preview/);
     await expect(answer(setup, { kind: "teams", matchup: 9 })).rejects.toThrow(/no such matchup/);
   }, 120_000);
+
+  it("label games: eight different groups, the random ones in a drawn lead order, and a line without the opponent's sets", async () => {
+    const labels = { ...design, choices: { network: 4, random: 4 }, kept_back_every: 2 };
+    const asked = (job: Job) => answer({ ...setup, design: labels }, job);
+    const made = (await asked({ kind: "choices", matchup: 0 })) as Answer<Extract<Job, { kind: "choices" }>>;
+    expect(new Set(made.choices.map((c) => groupOf(c.order))).size).toBe(8);
+    expect(made.choices.map((c) => groupOf(c.order))).toEqual(decision.choices.map((c) => groupOf(c.order)));
+    const lines: string[] = [];
+    const only = { ...labels, matchups: labels.matchups.slice(0, 1), choices: { network: 1, random: 1 } };
+    let last: Promise<unknown> = Promise.resolve(); // one process answers one job at a time
+    const ask = (job: Job): Promise<unknown> => (last = last.then(() => answer({ ...setup, design: only }, job)));
+    await runLabels({ design: only, ask: ask as Ask, processes: 1, finished: [], line: (text) => lines.push(text), progress: () => undefined });
+    const row = JSON.parse(lines[0] as string) as { view: PreviewView; scores: number[] };
+    expect(row.scores).toHaveLength(2);
+    // The training query is a function of the row's own view: the same whatever the opponent holds, and no set of the opponent is in it.
+    const query = await previewQuery(chooser(), row.view);
+    expect(await ask({ kind: "query", matchup: 0 })).toEqual(query);
+    const guess = decision.opponents[1] as Decision["opponents"][number];
+    const again = await matchupTeams(chooser(), { own: teams.view.team, foe: guess }, "p1", viewSeed(design.key, 0));
+    expect(await previewQuery(chooser(), again.view)).toEqual(query);
+    const leaking = (view: PreviewView, foe: Decision["opponents"][number]): PreviewView => ({ ...view, channel: [...view.channel, `|${foe.map((set) => set.item).join()}`] });
+    expect(leaking(teams.view, teams.foe)).not.toEqual(leaking(again.view, guess)); // negative control
+    // The training loaders take neither a label line nor its query.
+    expect(() => readTrainingExample(JSON.parse(lines[0] as string))).toThrow();
+    expect(() => readTrainingExample(query)).toThrow();
+    await expect(readEpisode(JSON.parse(lines[0] as string), { known_synthetic: NO_KNOWN_TEAMS })).rejects.toThrow();
+  }, 300_000);
+
+  it("a query may show another six; only the opponent's lines change", async () => {
+    const six = foeSix(third(), "p2");
+    function third(): readonly string[] {
+      return [1, 2, 3, 4, 5, 6].map((k) => teams.view.channel.filter((line) => line.startsWith("|poke|p1|"))[6 - k] as string);
+    }
+    const query = (await answer(setup, { kind: "query", matchup: 0, six })) as PolicyQueryInput;
+    const real = (await answer(setup, { kind: "query", matchup: 0 })) as PolicyQueryInput;
+    const log = (q: PolicyQueryInput): string[] => (q.observation as unknown as { log: string[] }).log;
+    const different = log(query).filter((line, k) => line !== log(real)[k]);
+    expect(different.every((line) => line.startsWith("|poke|p2|"))).toBe(true);
+    expect(foeSix(log(query), "p1")).toEqual(six);
+    expect(() => withFoes(teams.view.channel, "p1", ["one"])).toThrow(/1 opponents cannot replace the 6/);
+  }, 120_000);
+
+  it("a match plays two pairs; a blind one is shown the fixed six at Team Preview and the real opponent in battle", async () => {
+    const six = foeSix(teams.view.channel, "p1");
+    const match = { ...design, opponent_pair: { ...other, blind_to: six } };
+    const open = openSetup(match, files);
+    await open.start();
+    const seen: { kind: string; log: string[]; policy: string }[] = [];
+    const player = open.choosers.get("role-set") as NonNullable<ReturnType<Setup["choosers"]["get"]>>;
+    for (const pair of [player, player.opponent as Pair]) {
+      const { ask } = pair.client;
+      pair.client.ask = (battle, query) => {
+        const { kind, log } = query.observation as unknown as { kind: string; log: string[] };
+        seen.push({ kind, log, policy: query.policy_id });
+        return ask.call(pair.client, battle, query);
+      };
+    }
+    const games = [];
+    for (const exchanged of [false, true]) games.push((await answer(open, { kind: "match", matchup: 1, exchanged })) as GameScore);
+    await open.close();
+    expect(games.every((game) => [0, 1, 2].includes(game.score2))).toBe(true);
+    const blind = seen.filter((ask) => ask.policy === other.sample_policy_id);
+    const shown = (asks: typeof seen, kind: string): Set<string> => new Set(asks.filter((ask) => ask.kind === kind).map((ask) => { const own = ask.log.find((line) => line.startsWith("|request|"))?.includes('"id":"p1"') ? "p1" : "p2"; return foeSix(ask.log, own as Seat).join(); }));
+    expect(shown(blind, "preview")).toEqual(new Set([six.join()]));
+    expect(shown(blind, "battle").has(six.join())).toBe(false);
+    expect(shown(blind, "battle").size).toBe(2); // the real opponents of its two games
+    expect(shown(seen.filter((ask) => ask.policy !== other.sample_policy_id), "preview").has(six.join())).toBe(false);
+  }, 300_000);
 });

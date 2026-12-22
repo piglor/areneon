@@ -34,13 +34,13 @@ export interface Chooser extends Players {
 
 const REQUEST = "|request|";
 
-/** The network's probability (ppm) of each of the 360 orders, for our own view. */
-export async function previewPrior(chooser: Chooser, view: PreviewView): Promise<Map<string, number>> {
+/** What the pair's Team Preview network is asked at play for our own view: built by the pair's own actor. */
+export async function previewQuery(chooser: Pick<Chooser, "engine" | "format_id" | "client" | "policy_id" | "features">, view: PreviewView): Promise<PolicyQueryInput> {
   const { engine, format_id, client, policy_id, features } = chooser;
   const line = view.channel.findLast((l) => l.startsWith(REQUEST));
   if (line === undefined) throw new PracticeError("our channel holds no request");
   let asked: PolicyQueryInput | undefined;
-  // The query is built by the pair's own actor, exactly as at play; the choice it answers is not used.
+  // The choice the actor answers is not used.
   const actor = policyActor({
     client,
     battle: "decision",
@@ -60,8 +60,13 @@ export async function previewPrior(chooser: Chooser, view: PreviewView): Promise
   });
   await client.beginGame();
   await actor({ ...decodeRequest(line.slice(REQUEST.length)), request_seq: 1 }, { player: view.seat, channel: view.channel });
-  const query = asked as PolicyQueryInput;
-  const { prior_ppm } = await client.evaluate("decision", { ...query, sampling: { kind: "evaluate" } } as never);
+  return asked as PolicyQueryInput;
+}
+
+/** The network's probability (ppm) of each of the 360 orders, for our own view. */
+export async function previewPrior(chooser: Omit<Chooser, "vocabulary" | "belief">, view: PreviewView): Promise<Map<string, number>> {
+  const query = await previewQuery(chooser, view);
+  const { prior_ppm } = await chooser.client.evaluate("decision", { ...query, sampling: { kind: "evaluate" } } as never);
   return new Map(query.candidates.map((candidate, k) => [candidate.choice.slice("team ".length), prior_ppm[k] as number]));
 }
 

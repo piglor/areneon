@@ -1,6 +1,6 @@
 // Plays the Team Preview practice experiment (docs/colab-preview-practice.md):
 //   node packages/team-dataset/scripts/preview-practice.ts --design FILE --run-dir DIR --datasets DIR --python FILE --out FILE
-//        [--processes N] [--machine NAME] [--minutes M]
+//        [--kind practice|labels|queries|matches] [--processes N] [--machine NAME] [--minutes M]
 // It starts N copies of itself that play, and writes one line per finished unit to --out. Run the same command again to go on.
 // Exit code: 0 every game is played, 75 stopped before that (the time is up, or a signal), 1 a failure.
 import { fork } from "node:child_process";
