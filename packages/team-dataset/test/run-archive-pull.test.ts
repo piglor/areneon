@@ -212,6 +212,11 @@ describe("pulling a run", () => {
   it("refuses an output that is there, and a bucket with nothing complete", async () => {
     const { store } = await pushed(1);
     await expect(pull(store, { out: root })).rejects.toThrow("already exists");
+    for (const suffix of [".pull", ".push", ".watch"]) {
+      put(out + suffix, "x", "");
+      await expect(pull(store)).rejects.toThrow(`in the way: run${suffix}`);
+      removeDir(out + suffix);
+    }
     expect(await refusal(newStore())).toBe("nothing_stored");
   });
 
