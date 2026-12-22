@@ -8,7 +8,8 @@
 // Output: first `{"kind":"session","format":"generation-session/1"}`, then for each generation the lines the one-shot command prints and
 // `{"kind":"generation_end","generation":N,"code":C}`. A generation that ends with a code other than 0 ends the session with that code
 // (the caller starts a new process); a refused request ends it with code 2. The end of stdin ends the session once the generation
-// in play is done.
+// in play is done, unless it ended because the process that started the session died: nobody will commit that generation, and a new driver
+// may already be playing it again into the same directory, so it is abandoned at once and the session ends with code 1.
 
 import type { GenerationRequest } from "./generation-cli.ts";
 import { type Json, jcs } from "./canonical-json.ts";
@@ -76,9 +77,29 @@ function isEnd(line: string): boolean {
   }
 }
 
+const ORPHANED = { code: 1 };
+/** How often an input that has ended is held against the parent process, in ms. */
+const ORPHAN_POLL_MS = 100;
+
+/** Whether the process that started this one is gone (it was handed to another parent since this module was loaded). */
+const STARTED_BY = process.ppid;
+const parentGone = (): boolean => process.ppid !== STARTED_BY;
+
+/** Settles once `orphaned` says so; stops looking when `over` settles. */
+async function whenOrphaned(orphaned: () => boolean, over: Promise<unknown>): Promise<void> {
+  let watching = true;
+  const stop = (): void => void (watching = false);
+  over.then(stop, stop);
+  while (watching) {
+    if (orphaned()) return;
+    await new Promise((resolve) => setTimeout(resolve, ORPHAN_POLL_MS));
+  }
+  await new Promise(() => undefined);
+}
+
 /** Play the requests of `input` one after the other with `play` (which returns the generation's exit code); the process's exit code. */
-export async function runSession(options: { input: AsyncIterable<string>; print: (line: string) => void; play: (request: GenerationRequest) => Promise<number> }): Promise<number> {
-  const { print, play } = options;
+export async function runSession(options: { input: AsyncIterable<string>; print: (line: string) => void; play: (request: GenerationRequest) => Promise<number>; orphaned?: () => boolean }): Promise<number> {
+  const { print, play, orphaned = parentGone } = options;
   const say = (value: Record<string, Json>): void => print(jcs(value));
   const lines = options.input[Symbol.asyncIterator]();
   recordStarted("play");
@@ -98,9 +119,16 @@ export async function runSession(options: { input: AsyncIterable<string>; print:
     // The next line is read while this generation plays, so an `end` reaches it; any other line waits for its turn.
     next = lines.next();
     const playing = play(message.request).then((code) => ({ code }));
-    const ended = next.then((read) => (read.done !== true && isEnd(read.value) ? { code: undefined } : new Promise<never>(() => undefined)));
+    const ended = next.then(async (read) => {
+      if (read.done === true) await whenOrphaned(orphaned, playing);
+      return read.done === true ? ORPHANED : isEnd(read.value) ? { code: undefined } : new Promise<never>(() => undefined);
+    });
     const outcome = await Promise.race([playing, ended]);
     const { generation } = message.request;
+    if (outcome === ORPHANED) {
+      playing.catch(() => undefined);
+      return 1;
+    }
     if (outcome.code === undefined) {
       playing.catch(() => undefined); // abandoned: the process ends with the session
       say({ kind: "generation_end", generation, code: 1 });
