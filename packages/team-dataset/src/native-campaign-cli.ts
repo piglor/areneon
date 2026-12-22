@@ -26,7 +26,7 @@ import { type BeliefFeaturesFactory, type Engine, committedBattles, engineDataHa
 import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
-import { checkOne, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
+import { checkOne, checkPairTestSources, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
 import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
@@ -68,6 +68,11 @@ const OPTIONS = {
   // What the pair's test command measured (`pair-tests/1`). A campaign with a learned pair starts only on a pass of exactly this pair; the battles the
   // pair is tested on are of a range of their own (`battle_ranges` of the rule) and need none.
   "pair-tests": { type: "string" },
+  // Ledger step: the files those results were computed from (T1's health report, T2's evaluation record, T3's shards, separated by commas), held to the
+  // hashes the results name. One that is not given is `not_given` in the report.
+  "pair-tests-health": { type: "string" },
+  "pair-tests-evaluation": { type: "string" },
+  "pair-tests-shards": { type: "string" },
   // Where the approved feature-set rebind records are read from (default config/identity): a pair named for the old pin's feature set runs at this pin only through one (#1636). A test or a smoke points it at a temporary directory.
   "feature-rebind-dir": { type: "string" },
   // Where the approved encoder rebind records are read from for the pair's identity (default config/identity; a test points it at a temporary directory).
@@ -362,6 +367,9 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const openFormat = pair === undefined ? undefined : openFormatOfPair(pair);
   const rule = loadNativeCheckRule();
   const tests = testsOf(rule, values, pair, mode === "shard" ? count("from", values.from, 0) : 0, battles);
+  const [t1, t2, t3] = [values["pair-tests-health"], values["pair-tests-evaluation"], values["pair-tests-shards"]?.split(",")];
+  if ((t1 ?? t2 ?? t3) !== undefined && (mode === "shard" || tests === undefined)) throw new CampaignUsageError("--pair-tests-health, --pair-tests-evaluation and --pair-tests-shards go with the ledger step's --pair-tests");
+  const testSources = mode === "shard" || tests === undefined ? undefined : checkPairTestSources(tests, { ...(t1 === undefined ? {} : { t1 }), ...(t2 === undefined ? {} : { t2 }), ...(t3 === undefined ? {} : { t3 }) });
   // The engine's shown-species table: a hidden forme (Greninja-Bond, printed as Greninja) exercises the set's species, so its evidence counts.
   const shown: ShownTable = { shown_as: shownSpecies(FORMAT) };
   const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair, ...(openFormat === undefined ? {} : { open_format: openFormat }), ...(tests === undefined ? {} : { pair_tests_sha256: sha256Jcs(tests as unknown as Json) }) } }) };
@@ -435,7 +443,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     pool: { kind: poolSpec.kind, pool_hash: source.pool_hash, dataset_hash, teams: pool.hashes.length, excluded_teams, excluded_abilities, ...(refused === undefined ? {} : { refused }) },
     ...(blocks === undefined ? {} : { pair_blocks: blocks }),
     // Who the pair is (hashes only), what it showed in its own tests, and each floor of the rule the full tier needs, met or not.
-    ...(check === undefined ? {} : { pair, pair_tests: tests ?? null, native_check_rule_sha256: sha256Jcs(rule as unknown as Json), check_1: check }),
+    ...(check === undefined ? {} : { pair, pair_tests: tests ?? null, pair_tests_sources: testSources ?? null, native_check_rule_sha256: sha256Jcs(rule as unknown as Json), check_1: check }),
     native_share_ppm,
     native_share_basis: "in-sample: the ledger was built from these battles, so this overstates the share of other draws of the pool",
     cost_ms: { record: sum((b) => b.ms.record), natural: sum((b) => b.ms.natural), forced: sum((b) => b.ms.forced) },

@@ -40,11 +40,23 @@ many it has, and T3 is not passed; play more of the range.
 
 ## The result
 
-`--out` holds the figures alone (`pair-tests/1`, with the pair's policy id). **A campaign with a learned pair does not start
+`--out` holds the figures (`pair-tests/1`, with the pair's policy id). **A campaign with a learned pair does not start
 without it.** Give it to every shard and to the ledger step as `--pair-tests`, and to the `native-campaign` workflow as
 `pair_tests`. They judge the figures again by the same rule, refuse those of another pair, and every battle's line names the file
 it was played on by its hash. The command prints them too, with
 `passed` and the tests `missed`.
+
+The file is not signed. Each test in it names what it was computed from by SHA-256: `t1.report_sha256` is the health report, which
+the command writes beside `--out` as `pair-tests.health.json`; `t2.record_sha256` is the evaluation's `progress.json`;
+`t3.shards_sha256` are the shards. **Keep these files, and give them to the ledger step:**
+
+```bash
+node packages/team-dataset/scripts/native-campaign.ts ledger ... --pair-tests pair-tests.json \
+  --pair-tests-health pair-tests.health.json --pair-tests-evaluation progress.json --pair-tests-shards t3.jsonl
+```
+
+A file with another hash is refused. The report's `pair_tests_sources` says for each test `checked` or `not_given`; a test that is
+`not_given` rests on the results file alone.
 
 | Exit status | Meaning |
 | --- | --- |

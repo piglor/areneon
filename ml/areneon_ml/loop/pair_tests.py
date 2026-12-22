@@ -12,13 +12,17 @@ here (``docs/native-pair-tests.md`` gives the commands):
 
 The marks are the versioned rule's (``config/differential``); they are not options. The figures go
 to ``--out`` as a ``pair-tests/1`` document, which the campaign's ledger step reads and judges
-again. A test that cannot be measured is left out of the document, named on stderr, and not
-passed. Exit status: 0 all passed, 1 at least one not passed, 2 the request itself is wrong.
+again. Each test names what it was computed from by SHA-256: the health report (written beside
+``--out`` as ``*.health.json``), the evaluation record and every shard. The ledger step checks
+these when it is given the files. A test that cannot be measured is left out of the document,
+named on stderr, and not passed. Exit status: 0 all passed, 1 at least one not passed, 2 the
+request itself is wrong.
 """
 
 from __future__ import annotations
 
 import argparse
+import hashlib
 import itertools
 import json
 import sys
@@ -52,7 +56,10 @@ class PairTestsError(ValueError):
 # ---- T1 ----
 
 
-def health(run_dir: Path, generation: int, engine_data: Path | None) -> dict[str, Any]:
+def health(
+    run_dir: Path, generation: int, engine_data: Path | None, report_file: Path
+) -> dict[str, Any]:
+    """The check's alarms; its report goes to ``report_file``, as its own command prints it."""
     try:
         report = check_run(run_dir, generation, engine_data=engine_data)
     except HealthError as error:
@@ -60,7 +67,13 @@ def health(run_dir: Path, generation: int, engine_data: Path | None) -> dict[str
     except ReducerError as error:  # its message holds a line of a stored game: not repeated
         raise PairTestsError("T1: a stored decision cannot be read by the check") from error
     alarms = {role.role: bool(role.alarms) for role in report.roles}
-    return {"preview_alarm": alarms["preview"], "battle_alarm": alarms["battle"]}
+    written = json.dumps(report.as_dict(), sort_keys=True).encode() + b"\n"
+    report_file.write_bytes(written)
+    return {
+        "preview_alarm": alarms["preview"],
+        "battle_alarm": alarms["battle"],
+        "report_sha256": hashlib.sha256(written).hexdigest(),
+    }
 
 
 # ---- T2 ----
@@ -69,7 +82,8 @@ def health(run_dir: Path, generation: int, engine_data: Path | None) -> dict[str
 def strength(record_file: Path, identity: Mapping[str, Any]) -> dict[str, Any]:
     """The lower bound of this very pair's sampled score against its run's generation 0."""
     try:
-        record = read_progress_record(json.loads(record_file.read_text(encoding="utf-8")))
+        raw = record_file.read_bytes()
+        record = read_progress_record(json.loads(raw))
     except (OSError, ValueError, ProgressRecordError) as error:
         raise PairTestsError("T2: the evaluation record cannot be read") from error
     own = (record["run_config_hash"], record["generation"], record["checkpoints"])
@@ -81,19 +95,29 @@ def strength(record_file: Path, identity: Mapping[str, Any]) -> dict[str, Any]:
     key = bootstrap_stream_key(record["run_id"], record["generation"], f"match:{START_MATCH}")
     scores = match_pair_scores(record, START_MATCH)
     bound = pair_interval(scores, key, tail_permille=ONE_SIDED_TAIL_PERMILLE)
-    return {"games": match["games"], "score_lower_bound_ppm": bound.low_ppm}
+    return {
+        "games": match["games"],
+        "score_lower_bound_ppm": bound.low_ppm,
+        "record_sha256": hashlib.sha256(raw).hexdigest(),
+    }
 
 
 # ---- T3 ----
 
 
-def _lines(shards: Iterable[Path]) -> Iterable[dict[str, Any]]:
+def _lines(shards: Iterable[Path], hashes: list[str]) -> Iterable[dict[str, Any]]:
+    """Every line; ``hashes`` gets each shard's SHA-256, of the very bytes the lines came from."""
     for shard in shards:
+        digest = hashlib.sha256()
         try:
-            with shard.open(encoding="utf-8") as handle:
-                yield from (json.loads(line) for line in handle if line.strip())
+            with shard.open("rb") as handle:
+                for line in handle:
+                    digest.update(line)
+                    if line.strip():
+                        yield json.loads(line)
         except (OSError, ValueError) as error:
             raise PairTestsError("T3: a campaign shard cannot be read") from error
+        hashes.append(digest.hexdigest())
 
 
 def distance_ppm(first: Counter[str], second: Counter[str], *, up: bool) -> int:
@@ -121,7 +145,8 @@ def move_use(
     battles: dict[str, list[tuple[int, int, Counter[str]]]] = {}
     source: bytes | None = None
     seen: set[int] = set()
-    for line in _lines(shards):
+    hashes: list[str] = []
+    for line in _lines(shards, hashes):
         own = jcs(line["source"])
         source = source or own
         pair = line["source"].get("actor_mix", {}).get("pair", {})
@@ -160,6 +185,7 @@ def move_use(
             distance_ppm(moves[a], moves[b], up=True)
             for a, b in itertools.combinations(scripted, 2)
         ),
+        "shards_sha256": sorted(hashes),
     }
 
 
@@ -204,7 +230,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     steps = rule["pair_tests"]["t3_steps_per_group"]
     found: dict[str, Any] = {"format": FORMAT, "policy_id": identity["policy_id"]}
     measures: dict[str, Callable[[], dict[str, Any]]] = {
-        "t1": lambda: health(args.run_dir, args.generation, args.engine_data),
+        "t1": lambda: health(
+            args.run_dir, args.generation, args.engine_data, args.out.with_suffix(".health.json")
+        ),
         "t2": lambda: strength(args.progress_record or Path(), identity),
         "t3": lambda: move_use(args.shards, identity, steps, rule["battle_ranges"]["pair_tests"]),
     }

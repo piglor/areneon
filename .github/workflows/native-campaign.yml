@@ -61,7 +61,7 @@ on:
         default: ""
         type: string
       pair_tests:
-        description: Battle with a pair - the pair's passed tests (what areneon_ml.loop.pair_tests writes; figures and the policy id only); the campaign does not start without them
+        description: Battle with a pair - the pair's passed tests (what areneon_ml.loop.pair_tests writes; figures, hashes and the policy id only); the campaign does not start without them
         required: false
         default: ""
         type: string

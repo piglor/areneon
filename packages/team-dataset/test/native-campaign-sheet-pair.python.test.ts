@@ -14,6 +14,7 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { AUDIT_FILES, type CampaignBattle } from "../src/native-campaign.ts";
 import { pairWorker, readShard, runCampaign } from "../src/native-campaign-cli.ts";
 import { readPairIdentity } from "../src/native-campaign-pair.ts";
+import { checkPairTestSources, readPairTests } from "../src/native-check-report.ts";
 import { passed, passingTests } from "./support/pair-tests.ts";
 import { DATA, json, loop, PYTHON, ROOT, SOURCE } from "./support/progress-run.ts";
 import { engine, FORMAT } from "./support.ts";
@@ -106,7 +107,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(found(report, "t2_score_lower_bound_ppm")).toMatchObject({ found: 700_000, met: true });
     expect(Object.values(report.check_1.groups).reduce((n, g) => n + g.battles, 0)).toBe(4);
     // Another pass of the same pair is another campaign's: the lines name the one they were played on.
-    await expect(ledger(good, ...passed(report.pair.policy_id, { t2: { games: 402, score_lower_bound_ppm: 700_000 } }))).rejects.toThrow("another corpus");
+    await expect(ledger(good, ...passed(report.pair.policy_id, { t2: { games: 402, score_lower_bound_ppm: 700_000, record_sha256: "2".repeat(64) } }))).rejects.toThrow("another corpus");
   }, 900_000);
 
   it("plays the test range's battles, which the pair's test command reads and the campaign's does not", async () => {
@@ -124,6 +125,9 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(tested.out.t3?.steps_per_group).toBeGreaterThan(5);
     expect(tested.out.t3?.distance_ppm).toBeGreaterThan(0);
     expect(tested.out.missed).toContain("T3");
+    // What Python names as its source is what the ledger step finds the file to be.
+    const written = JSON.parse(readFileSync(join(dir, "figures.json"), "utf8")) as { policy_id: string };
+    expect(checkPairTestSources(readPairTests(written, written.policy_id), { t3: [out] })).toEqual({ t1: "not_given", t2: "not_given", t3: "checked" });
     // A battle of the campaign itself is not taken.
     const mixed = judge(join(dir, "s.jsonl"));
     expect(mixed.out.t3).toBeUndefined();

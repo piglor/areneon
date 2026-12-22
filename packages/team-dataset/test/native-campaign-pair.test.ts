@@ -205,6 +205,10 @@ describe("the pair's identity from a file (a scripted shard needs the corpus's s
     const report = (await runCampaign(ledger(), ROOT, undefined, seams)) as { fresh: { battles: number; differences: number } };
     expect(report.fresh.battles).toBe(3);
     expect(report.fresh.differences).toBe(0);
+    // A results file nobody can hold to its sources says so in the report; one given another file than it names makes no ledger.
+    expect(report).toMatchObject({ pair_tests_sources: { t1: "not_given", t2: "not_given", t3: "not_given" } });
+    for (const [option, part] of [["health", "t1"], ["evaluation", "t2"], ["shards", "t3"]]) await expect(runCampaign(ledger(`--pair-tests-${option}`, join(d, "s0.jsonl")), ROOT, undefined, seams)).rejects.toThrow(`${part} of the pair's test results was not computed from`);
+    await expect(runCampaign(["shard", ...head, "--shard", "0/4", "--battles", "3", "--out", join(d, "s0.jsonl"), "--pair-tests-health", join(d, "s0.jsonl")], ROOT, undefined, seams)).rejects.toThrow("go with the ledger step's --pair-tests");
     const written = readAdmissionLines(readFileSync(join(d, "l.jsonl"), "utf8"), { showdown_commit: engine.commit });
     expect(written.corpora.find((c) => c.kind === "fresh")?.actor_mix).toEqual(["pending-first", identity.policy_id, "random-legal", "uniform-all"].sort());
     // Another pair is another corpus, for the ledger.
@@ -218,7 +222,7 @@ describe("the pair's identity from a file (a scripted shard needs the corpus's s
     const start = (...more: string[]): Promise<unknown> => runCampaign(["shard", "--fork-commit", COMMIT, "--max-turns", "30", "--pair-identity", file(identity), "--shard", "0/4", "--out", out, ...more], ROOT, undefined, seams);
     await expect(start("--battles", "4")).rejects.toThrow("starts on the pair's passed tests: give --pair-tests");
     await expect(start("--battles", "4", ...passed(`policy:${"0".repeat(64)}`))).rejects.toThrow("of another pair");
-    await expect(start("--battles", "4", ...passed(identity.policy_id, { t2: { games: 400, score_lower_bound_ppm: 600_000 } }))).rejects.toThrow("did not pass its tests (t2_score_lower_bound_ppm): the campaign does not start");
+    await expect(start("--battles", "4", ...passed(identity.policy_id, { t2: { games: 400, score_lower_bound_ppm: 600_000, record_sha256: "2".repeat(64) } }))).rejects.toThrow("did not pass its tests (t2_score_lower_bound_ppm): the campaign does not start");
     // one that was not measured is not passed either
     await expect(start("--battles", "4", ...passed(identity.policy_id, { t1: undefined as never }))).rejects.toThrow("(t1_health_alarms)");
     expect(existsSync(out)).toBe(false);

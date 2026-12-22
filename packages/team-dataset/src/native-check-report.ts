@@ -2,33 +2,41 @@
 // native check rule): battles and steps by group, interaction classes in the pair's own steps, differences, audits, the sheet blocks the pair
 // read, and the pair's own tests. Fails closed: a floor whose figure is missing or could not be computed is NOT met, and says so with a
 // `found` of null. Counts and fixed words only.
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { InteractionClasses } from "@areneon/differential/battle";
 import { type CampaignBattle, type CampaignLine, type CampaignSource, comparedSteps, isUnplayable, pairBlocks } from "./native-campaign.ts";
 import type { NativeCheckRule } from "./native-check-rule.ts";
 
-/** What the pair's test command measured (`--pair-tests`): figures only, judged here. Any part may be missing. */
+/** What the pair's test command measured (`--pair-tests`): figures, judged here, and the SHA-256 of each file they came from. Any part may be missing. */
 export interface PairTests {
   format: "pair-tests/1";
   /** The policy id of the pair tested: it must be the campaign's. */
   policy_id: string;
   /** T1: whether the network health check raised an alarm for each network. */
-  t1?: { preview_alarm: boolean; battle_alarm: boolean };
-  t2?: { games: number; score_lower_bound_ppm: number };
-  t3?: { steps_per_group: number; distance_ppm: number; scripted_distance_ppm: number };
+  t1?: { preview_alarm: boolean; battle_alarm: boolean; report_sha256: string };
+  t2?: { games: number; score_lower_bound_ppm: number; record_sha256: string };
+  t3?: { steps_per_group: number; distance_ppm: number; scripted_distance_ppm: number; shards_sha256: string[] };
 }
 
 export class PairTestsError extends Error {
   override name = "PairTestsError";
 }
 
-const PARTS: Record<"t1" | "t2" | "t3", Record<string, "boolean" | "count" | "share">> = {
-  t1: { preview_alarm: "boolean", battle_alarm: "boolean" },
-  t2: { games: "count", score_lower_bound_ppm: "share" },
-  t3: { steps_per_group: "count", distance_ppm: "share", scripted_distance_ppm: "share" },
+type Kind = "boolean" | "count" | "share" | "hash" | "hashes";
+const PARTS: Record<"t1" | "t2" | "t3", Record<string, Kind>> = {
+  t1: { preview_alarm: "boolean", battle_alarm: "boolean", report_sha256: "hash" },
+  t2: { games: "count", score_lower_bound_ppm: "share", record_sha256: "hash" },
+  t3: { steps_per_group: "count", distance_ppm: "share", scripted_distance_ppm: "share", shards_sha256: "hashes" },
 };
 
-const figure = (value: unknown, kind: "boolean" | "count" | "share"): boolean =>
-  kind === "boolean" ? typeof value === "boolean" : Number.isSafeInteger(value) && (value as number) >= 0 && (kind === "count" || (value as number) <= 1_000_000);
+const isHash = (value: unknown): boolean => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+function figure(value: unknown, kind: Kind): boolean {
+  if (kind === "boolean") return typeof value === "boolean";
+  if (kind === "hash") return isHash(value);
+  if (kind === "hashes") return Array.isArray(value) && value.length > 0 && value.every(isHash);
+  return Number.isSafeInteger(value) && (value as number) >= 0 && (kind === "count" || (value as number) <= 1_000_000);
+}
 
 /** Read a pair's test results: known keys only, of this very pair. A part that is absent stays absent, and its floors are not met. */
 export function readPairTests(raw: unknown, policy_id: string): PairTests {
@@ -41,6 +49,34 @@ export function readPairTests(raw: unknown, policy_id: string): PairTests {
     if (typeof p !== "object" || p === null || Object.keys(p).sort().join() !== Object.keys(kinds).sort().join() || !Object.entries(kinds).every(([key, kind]) => figure(p[key], kind))) throw new PairTestsError(`${part} of the pair's test results does not have exactly its figures`);
   }
   return r as unknown as PairTests;
+}
+
+/** The files a pair's tests were computed from, as far as the ledger step was given them. */
+export interface PairTestFiles {
+  t1?: string;
+  t2?: string;
+  t3?: readonly string[];
+}
+
+/** By test: its files are the ones it names, or nobody gave them, so that its figures rest on the results file alone. */
+export type PairTestSources = Record<"t1" | "t2" | "t3", "checked" | "not_given">;
+
+/** Hold each given file to the hash the results name. A file that is another one, or of a test that was not measured, is refused; the message names the test, never the file. */
+export function checkPairTestSources(tests: PairTests, files: PairTestFiles): PairTestSources {
+  const named: Record<keyof PairTestSources, readonly string[] | undefined> = { t1: tests.t1 && [tests.t1.report_sha256], t2: tests.t2 && [tests.t2.record_sha256], t3: tests.t3?.shards_sha256 };
+  const verdict = (part: keyof PairTestSources, given: readonly string[] | undefined): "checked" | "not_given" => {
+    if (given === undefined) return "not_given";
+    const hashes = given.map((file) => {
+      try {
+        return createHash("sha256").update(readFileSync(file)).digest("hex");
+      } catch {
+        throw new PairTestsError(`a file given for ${part} of the pair's tests cannot be read`);
+      }
+    });
+    if (hashes.sort().join() !== [...(named[part] ?? [])].sort().join()) throw new PairTestsError(`${part} of the pair's test results was not computed from the files given for it`);
+    return "checked";
+  };
+  return { t1: verdict("t1", files.t1 === undefined ? undefined : [files.t1]), t2: verdict("t2", files.t2 === undefined ? undefined : [files.t2]), t3: verdict("t3", files.t3) };
 }
 
 /** Battles and compared steps of one group. */

@@ -1,8 +1,12 @@
 // The report of a campaign with a learned pair: each floor of the versioned rule at its mark, one that fails and one that passes; a figure
 // that is missing is a floor not met; and the pair's test results are read closed. The battles are made up, small, and judged by a small rule.
+import { createHash } from "node:crypto";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CampaignBattle, CampaignLine, CampaignSource } from "../src/native-campaign.ts";
-import { checkOne, type CheckOneReport, type PairTests, PairTestsError, readPairTests } from "../src/native-check-report.ts";
+import { checkOne, type CheckOneReport, checkPairTestSources, type PairTests, PairTestsError, readPairTests } from "../src/native-check-report.ts";
 import { inRange, loadNativeCheckRule, type NativeCheckRule, readNativeCheckRule } from "../src/native-check-rule.ts";
 
 const POLICY = `policy:${"e".repeat(64)}`;
@@ -22,7 +26,7 @@ const RULE: NativeCheckRule = {
   pair_tests: { t2_games: 400, t2_score_lower_bound_above_ppm: 600_000, t3_steps_per_group: 30_000, t3_min_distance_ppm: 200_000, t3_scripted_distance_below_ppm: 100_000 },
   battle_ranges: { check_1: { first: 0, last: 15 }, check_2: { first: 16, last: 31 }, pair_tests: { first: 32, last: 47 } },
 };
-const TESTS: PairTests = { format: "pair-tests/1", policy_id: POLICY, t1: { preview_alarm: false, battle_alarm: false }, t2: { games: 400, score_lower_bound_ppm: 600_001 }, t3: { steps_per_group: 30_000, distance_ppm: 200_000, scripted_distance_ppm: 99_999 } };
+const TESTS: PairTests = { format: "pair-tests/1", policy_id: POLICY, t1: { preview_alarm: false, battle_alarm: false, report_sha256: HASH }, t2: { games: 400, score_lower_bound_ppm: 600_001, record_sha256: HASH }, t3: { steps_per_group: 30_000, distance_ppm: 200_000, scripted_distance_ppm: 99_999, shards_sha256: [HASH] } };
 const battle = (index: number, over: Partial<CampaignBattle> = {}, sheet = true): CampaignBattle => {
   const mine = index % 4 === 3;
   return {
@@ -115,14 +119,14 @@ describe("a campaign held to the rule", () => {
   });
 
   it.each([
-    ["t1_health_alarms", { t1: { preview_alarm: true, battle_alarm: false } }],
-    ["t1_health_alarms", { t1: { preview_alarm: false, battle_alarm: true } }],
-    ["t2_games", { t2: { games: 399, score_lower_bound_ppm: 600_001 } }],
-    ["t2_score_lower_bound_ppm", { t2: { games: 400, score_lower_bound_ppm: 600_000 } }],
-    ["t3_steps_per_group", { t3: { steps_per_group: 29_999, distance_ppm: 200_000, scripted_distance_ppm: 0 } }],
-    ["t3_distance_ppm", { t3: { steps_per_group: 30_000, distance_ppm: 199_999, scripted_distance_ppm: 0 } }],
-    ["t3_scripted_distance_ppm", { t3: { steps_per_group: 30_000, distance_ppm: 200_000, scripted_distance_ppm: 100_000 } }],
-  ] as const)("misses %s at the pair's own mark", (id, over) => {
+    ["t1_health_alarms", { t1: { preview_alarm: true, battle_alarm: false, report_sha256: HASH } }],
+    ["t1_health_alarms", { t1: { preview_alarm: false, battle_alarm: true, report_sha256: HASH } }],
+    ["t2_games", { t2: { games: 399, score_lower_bound_ppm: 600_001, record_sha256: HASH } }],
+    ["t2_score_lower_bound_ppm", { t2: { games: 400, score_lower_bound_ppm: 600_000, record_sha256: HASH } }],
+    ["t3_steps_per_group", { t3: { steps_per_group: 29_999, distance_ppm: 200_000, scripted_distance_ppm: 0, shards_sha256: [HASH] } }],
+    ["t3_distance_ppm", { t3: { steps_per_group: 30_000, distance_ppm: 199_999, scripted_distance_ppm: 0, shards_sha256: [HASH] } }],
+    ["t3_scripted_distance_ppm", { t3: { steps_per_group: 30_000, distance_ppm: 200_000, scripted_distance_ppm: 100_000, shards_sha256: [HASH] } }],
+  ] as [string, Partial<PairTests>][])("misses %s at the pair's own mark", (id, over) => {
     expect(missed(judge(corpus(), { tests: { ...TESTS, ...over } }))).toEqual([id]);
   });
 });
@@ -166,5 +170,24 @@ describe("the pair's test results", () => {
     for (const part of [{ t1: null }, { t1: { preview_alarm: false } }, { t1: { preview_alarm: 0, battle_alarm: false } }, { t2: { games: 1.5, score_lower_bound_ppm: 1 } }, { t2: { games: 1, score_lower_bound_ppm: 1_000_001 } }, { t3: { steps_per_group: -1, distance_ppm: 1, scripted_distance_ppm: 1 } }, { t2: { games: 1, score_lower_bound_ppm: 1, more: 1 } }]) {
       expect(() => readPairTests({ ...TESTS, ...part }, POLICY)).toThrow("does not have exactly its figures");
     }
+    // each test names what it came from
+    for (const part of [{ t1: { ...TESTS.t1, report_sha256: undefined } }, { t1: { ...TESTS.t1, report_sha256: "x" } }, { t2: { ...TESTS.t2, record_sha256: 1 } }, ...[[], HASH, [HASH, 1]].map((shards_sha256) => ({ t3: { ...TESTS.t3, shards_sha256 } }))]) expect(() => readPairTests({ ...TESTS, ...part }, POLICY)).toThrow("does not have exactly its figures");
+  });
+
+  it("are held to the files they name, as far as those are given, and say which were not", () => {
+    const dir = mkdtempSync(join(tmpdir(), "pair-sources-"));
+    const file = (name: string): string => {
+      writeFileSync(join(dir, name), name);
+      return join(dir, name);
+    };
+    const sha = (name: string): string => createHash("sha256").update(name).digest("hex");
+    const [t1, t2, a, b] = ["health", "record", "shard-a", "shard-b"].map(file) as [string, string, string, string];
+    const tests = { ...TESTS, t1: { ...TESTS.t1, report_sha256: sha("health") }, t2: { ...TESTS.t2, record_sha256: sha("record") }, t3: { ...TESTS.t3, shards_sha256: [sha("shard-a"), sha("shard-b")] } } as PairTests;
+    expect(checkPairTestSources(tests, { t1, t2, t3: [b, a] })).toEqual({ t1: "checked", t2: "checked", t3: "checked" });
+    expect(checkPairTestSources(tests, {})).toEqual({ t1: "not_given", t2: "not_given", t3: "not_given" });
+    expect(checkPairTestSources(tests, { t2 })).toEqual({ t1: "not_given", t2: "checked", t3: "not_given" });
+    for (const [part, files] of [["t1", { t1: t2 }], ["t2", { t2: t1 }], ["t3", { t3: [a] }], ["t3", { t3: [a, b, b] }], ["t3", { t3: [a, t1] }]] as const) expect(() => checkPairTestSources(tests, files)).toThrow(`${part} of the pair's test results was not computed from the files given for it`);
+    expect(() => checkPairTestSources({ format: "pair-tests/1", policy_id: POLICY }, { t1 })).toThrow("t1 of the pair's test results was not computed from");
+    expect(() => checkPairTestSources(tests, { t1: join(dir, "none") })).toThrow(new PairTestsError("a file given for t1 of the pair's tests cannot be read"));
   });
 });
