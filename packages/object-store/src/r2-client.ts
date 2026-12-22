@@ -48,7 +48,7 @@ async function discard(response: Response): Promise<void> {
 }
 
 /** The refusal for a status the caller has no special meaning for. */
-function refusalFor(status: number): ObjectStoreError {
+export function refusalFor(status: number): ObjectStoreError {
   if (status === 401 || status === 403) return new ObjectStoreError("denied");
   if (status === 429 || status >= 500) return new ObjectStoreError("unavailable");
   return new ObjectStoreError("failed");
@@ -183,12 +183,8 @@ export class R2ObjectStore implements ObjectStore {
   }
 }
 
-/**
- * Whether the store refuses this credential a delete. It asks to delete `key`, which must be a key nobody ever writes
- * (the caller's layout refuses it): with a credential that may delete, nothing is lost. Only a refusal of the
- * permission counts as denied; a store that cannot be reached is an error, never an answer.
- */
-export async function deleteIsDenied(settings: R2Settings, key: string, options: R2ClientOptions = {}): Promise<boolean> {
+/** @internal Used here and by `remover.ts` only (test/remover.test.ts holds it). One delete request; its answer's body is dropped. */
+export async function sendDelete(settings: R2Settings, key: string, options: R2ClientOptions): Promise<Response> {
   let response: Response;
   try {
     const request = await settings.sign({ method: "DELETE", key, signal: AbortSignal.timeout(options.timeoutMs ?? 120_000) });
@@ -197,6 +193,16 @@ export async function deleteIsDenied(settings: R2Settings, key: string, options:
     throw new ObjectStoreError("unavailable");
   }
   await discard(response);
+  return response;
+}
+
+/**
+ * Whether the store refuses this credential a delete. It asks to delete `key`, which must be a key nobody ever writes
+ * (the caller's layout refuses it): with a credential that may delete, nothing is lost. Only a refusal of the
+ * permission counts as denied; a store that cannot be reached is an error, never an answer.
+ */
+export async function deleteIsDenied(settings: R2Settings, key: string, options: R2ClientOptions = {}): Promise<boolean> {
+  const response = await sendDelete(settings, key, options);
   if (response.status === 403) return true;
   if (response.ok || response.status === 404) return false;
   throw refusalFor(response.status);

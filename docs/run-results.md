@@ -67,3 +67,17 @@ export and `receipt.json`, which names every object that was checked.
 
 To go on with the run on a new machine, set the machine up at the same commit (`docs/run-host.md`), fetch the inputs,
 pull, and start the run again with the same options. `push` then goes on from the next generation.
+
+## Deleting the results from the bucket
+
+Only after a pull, from the pulled directory, with the owner's own credential (never on the rented machine):
+
+```bash
+node packages/team-dataset/scripts/run-archive-delete.ts --run-dir runs/my-run --bucket <results bucket>
+```
+
+This is a dry run: it checks everything and says how many objects would go. Add `--delete` to delete them. It refuses
+when there is no receipt, when the bucket holds an object the receipt does not name (pull again, into a new
+directory), or when the local copy has lost or changed a file since the pull, so delete from the bucket before
+pruning the local copy. Objects a bucket lock still protects are counted as `kept`; run it again once the lock has
+ended. An interrupted delete can be run again.
