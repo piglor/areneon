@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Turns a fresh Linux machine into a training run host at one commit (docs/run-host.md).
+#   setup-run-host.sh --commit SHA --dir DIR --generations N --games G [--runs K] (--ledger HEX12 | --without-native) [--without-gpu]
+# This part needs git, curl, tar and sha256sum only: it checks the public repository out at exactly SHA (with the pinned
+# Showdown source), downloads the uv named in config/run-host/requirements.json against its SHA-256, and hands over to
+# `scripts/run_host.py`, which checks the machine before it installs anything. It reads no credential and never uses sudo.
+set -euo pipefail
+
+die() { echo "setup-run-host: $1: $2" >&2; exit "${3:-1}"; }
+
+commit="" dir="" rest=()
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --commit) [[ $# -ge 2 ]] || die usage "--commit needs a value" 2; commit="$2"; shift 2 ;;
+    --dir) [[ $# -ge 2 ]] || die usage "--dir needs a value" 2; dir="$2"; shift 2 ;;
+    *) rest+=("$1"); shift ;;
+  esac
+done
+[[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die usage "--commit is a full commit hash (40 lowercase hex digits)" 2
+[[ -n "$dir" ]] || die usage "--dir names the checkout to make" 2
+[[ "$(uname -s)-$(uname -m)" == Linux-x86_64 ]] || die platform "only Linux on x86-64 is supported"
+for tool in git curl tar sha256sum; do
+  command -v "$tool" >/dev/null || die tool_missing "install $tool first (Ubuntu: apt-get install -y git curl make xz-utils)"
+done
+
+repo="${RUN_HOST_REPO_URL:-https://github.com/piglor/areneon}"
+if [[ ! -e "$dir" ]]; then
+  mkdir -p -- "$dir"
+  git -C "$dir" init -q
+  git -C "$dir" remote add origin "$repo"
+  git -C "$dir" fetch -q --depth 1 origin "$commit" || die commit_missing "the repository has no such commit (remove the new directory before a retry)"
+  git -C "$dir" checkout -q --detach FETCH_HEAD
+elif [[ "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null)" != "$(cd -- "$dir" && pwd -P)" ]]; then
+  die directory_in_use "--dir exists and is not a checkout this script made"
+fi
+cd -- "$dir"
+[[ "$(git rev-parse HEAD)" == "$commit" ]] || die commit_mismatch "the checkout is at another commit"
+git submodule update -q --init --depth 1 vendor/pokemon-showdown
+[[ -z "$(git status --porcelain --untracked-files=no)" ]] || die tree_dirty "the checkout has changed tracked files"
+
+pin() { sed -n "s/^  \"$1\": \"\([0-9a-f.]*\)\",\$/\1/p" config/run-host/requirements.json; }
+version=$(pin uv_version) digest=$(pin uv_sha256)
+[[ -n "$version" && "$digest" =~ ^[0-9a-f]{64}$ ]] || die pins_missing "config/run-host/requirements.json names no uv version and hash"
+uv="$PWD/.tmp/run-host/uv-$version"
+if [[ ! -x "$uv/uv" ]]; then
+  part=$(mktemp -d)
+  trap 'rm -rf -- "$part"' EXIT
+  name=uv-x86_64-unknown-linux-gnu
+  curl -fsSL --proto '=https,file' --retry 3 -o "$part/uv.tar.gz" "${RUN_HOST_UV_URL:-https://github.com/astral-sh/uv/releases/download}/$version/$name.tar.gz" ||
+    die download_failed "uv could not be downloaded"
+  echo "$digest  $part/uv.tar.gz" | sha256sum -c --status || die hash_mismatch "the uv download does not match its pinned SHA-256"
+  tar -xzf "$part/uv.tar.gz" -C "$part"
+  mkdir -p -- "$uv"
+  mv -- "$part/$name/uv" "$uv/uv"
+  rm -rf -- "$part"
+  trap - EXIT
+fi
+export PATH="$uv:$PATH"
+exec uv run --no-project --python "$(pin python)" python -m scripts.run_host "${rest[@]}"
