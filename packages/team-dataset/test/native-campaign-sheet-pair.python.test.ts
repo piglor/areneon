@@ -2,7 +2,6 @@
 // generation, and its pair plays the pair battles of a shard behind the real policy worker, with blocks of the source the run config names.
 // Showdown stands in for the native engine. Needs the project's Python environment (skipped without it, unless
 // ARENEON_REQUIRE_PYTHON_WORKER=1, which the typescript CI job sets).
-import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,6 +13,7 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { AUDIT_FILES, type CampaignBattle } from "../src/native-campaign.ts";
 import { pairWorker, readShard, runCampaign } from "../src/native-campaign-cli.ts";
 import { readPairIdentity } from "../src/native-campaign-pair.ts";
+import { commitFork } from "./support/fork-repo.ts";
 import { DATA, json, loop, PYTHON, ROOT, SOURCE } from "./support/progress-run.ts";
 import { engine, FORMAT } from "./support.ts";
 
@@ -59,10 +59,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       mkdirSync(dirname(join(fork, file)), { recursive: true });
       writeFileSync(join(fork, file), file);
     }
-    const git = (...args: string[]): string => execFileSync("git", ["-C", fork, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
-    git("init", "-q");
-    git("add", ".");
-    git("commit", "-q", "-m", "x");
+    const commit = commitFork(fork);
     /** The real belief's block with every field unknown, as the model gives one it refuses. */
     const refusing: BeliefFeaturesFactory = (context) => {
       const real = createBeliefFeatures(context);
@@ -77,7 +74,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       };
     };
     const native = (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never;
-    const head = ["--fork-commit", git("rev-parse", "HEAD"), "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--battles", "4"];
+    const head = ["--fork-commit", commit, "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--battles", "4"];
     const said: string[] = [];
     const ledger = (shard: string): Promise<unknown> => runCampaign(["ledger", ...head, "--shards", shard, "--out", `${shard}.ledger`, "--report", `${shard}.report`, "--fork-dir", fork], ROOT, undefined, { native, regression_limit: 1 });
     const [bad, good] = [join(dir, "bad.jsonl"), join(dir, "good.jsonl")];
