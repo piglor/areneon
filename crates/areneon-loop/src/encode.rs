@@ -25,7 +25,8 @@
 //! The one place the module differs from a plain use of the observation crates: the encoder is built once and leaked
 //! (`Box::leak`) so that per-game readers can hold it across waves; its vocabulary is a deep copy of the reducer
 //! data's, made once per process for each engine-data root and configuration (a later [`RowEncoder::load`] of the same
-//! root and configuration shares it and takes only its own teams; [`static_loads`] counts the builds).
+//! root and configuration shares it and takes only its own teams; [`static_loads`] counts the builds). The sheet belief is
+//! shared in the same way but not leaked: a process holds at most [`SERVINGS_LIMIT`] of them ([`SheetServing::shared`]).
 
 #![allow(clippy::pedantic)]
 
