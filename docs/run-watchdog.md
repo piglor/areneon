@@ -98,8 +98,8 @@ group and what is in it, for example `process group 4711 still has: 4803 (python
 run, end the group and start again:
 
 ```bash
-ps -o pid,lstart,args -g 4711     # what it is, and since when
-kill -- -4711                     # end the whole group; add -9 if it stays
+ps -eo pid,pgid,lstart,args | awk '$2 == 4711'     # what it is, and since when
+kill -- -4711                                      # end the whole group; add -9 if it stays
 ```
 
 A stop is written to disk before the run is ended, so a watchdog that dies while ending the run does not forget it: the
