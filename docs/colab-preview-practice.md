@@ -3,7 +3,17 @@
 `notebooks/preview-practice.ipynb` tests whether playing 128 practice games before choosing a Team Preview beats the frozen
 network's own choice. Synthetic data only. What it plays and how the result is judged is in `docs/preview-practice-plan.md`.
 
-## Before the first run
+## First: a smoke run
+
+Open the notebook in Colab (File > Open notebook > GitHub, `piglor/areneon`, `notebooks/preview-practice.ipynb`), pick an **L4**
+runtime, set `SMOKE_ONLY = True` in the first cell and choose Runtime > Run all. It installs everything and plays 52 games
+with a tiny random network. It needs no upload and no Drive. Expect about 25 minutes and 1 unit (up to 2 at the highest rate
+we have seen). It ends with a result block that says `"smoke_only":true`; its numbers mean nothing. Then end the runtime
+yourself (Runtime > Disconnect and delete runtime).
+
+It does not test Drive, the delete question or the automatic end of the runtime: those exist only in the full run.
+
+## Then: the file with the network
 
 Make the file with the network and the evaluation teams on your own machine. It plays nothing and takes seconds:
 
@@ -17,22 +27,21 @@ command packs only the two checkpoints the design names, the run config and thos
 
 Then make a folder `areneon-preview-practice` in your own Google Drive and upload the file there. Keep it private.
 
-## Running it
+## The full run
 
-1. Open the notebook from GitHub in Colab (File > Open notebook > GitHub, `piglor/areneon`, `notebooks/preview-practice.ipynb`).
+1. Open the notebook again, with `SMOKE_ONLY = False`.
 2. Runtime > Change runtime type: **L4**. The GPU is not used; that machine is picked for its 12 processor cores.
 3. Runtime > View resources: note your compute unit balance, and put the units per hour it shows in `UNITS_PER_HOUR`.
 4. Runtime > Run all. Allow Google Drive. Keep the browser tab open.
 5. At the end, answer whether to delete the uploaded weights. Send back the lines the result cell prints and the unit balance
    before and after.
 
-To try the setup alone first, set `SMOKE_ONLY = True`. That needs no upload: a tiny random network plays a few games.
-
 | parameter | default | what it does |
 | --- | --- | --- |
 | `SMOKE_ONLY` | `False` | only check the setup |
 | `MAX_HOURS` | `10.0` | this session plays no longer than this |
 | `UNITS_PER_HOUR` | `5.0` | counts the units; the default is cautious |
+| `FOLDER` | `None` | your Google Drive; elsewhere, a folder that holds the packed file |
 | `DISCONNECT_AT_END` | `True` | end the runtime, and its cost, at the end |
 
 ## Time and cost
@@ -47,6 +56,19 @@ These are estimates; the notebook prints a real one after the first minutes.
 Users report 1.7 to 1.9 units an hour for an L4, which makes 6 to 12 units. At 5 an hour it would be about 30. Colab does not
 tell a notebook its balance, so the notebook counts hours times `UNITS_PER_HOUR` over all sessions and plays nothing more
 once that reaches 50 units.
+
+## On a rented machine without Colab
+
+The same notebook runs on any Linux machine with Python 3.12, root and the limits below. On 48 processors the games take about 1
+to 2 hours (an estimate). Copy the packed file into a folder there, clone the repository, and run this from an empty folder:
+
+```bash
+sudo python3 PATH_TO_CLONE/tests/scripts/run_notebook.py PATH_TO_CLONE/notebooks/preview-practice.ipynb \
+  'FOLDER="/path/to/folder"' UNITS_PER_HOUR=0.1
+```
+
+The results go to that folder. `UNITS_PER_HOUR=0.1` keeps the count of Colab units out of the way. The same command goes on
+after a stop. Delete the packed file and the machine when you have the result.
 
 ## Which machines it accepts
 

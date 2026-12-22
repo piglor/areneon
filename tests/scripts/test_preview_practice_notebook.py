@@ -52,6 +52,7 @@ def test_the_first_cell_only_sets_the_parameters() -> None:
         "SMOKE_ONLY": False,
         "MAX_HOURS": 10.0,
         "UNITS_PER_HOUR": 5.0,
+        "FOLDER": None,
         "DISCONNECT_AT_END": True,
     }
     assert values["MAX_HOURS"] * values["UNITS_PER_HOUR"] == pp.UNIT_LIMIT
