@@ -157,7 +157,7 @@ describe("the defaults and error paths of a native generation", () => {
     };
     const run = await playNativeGeneration(input(fresh("rows-rerouted"), newStanding(ledger), cannot([2])));
     expect(run.summary.committed_attempt).toBe(1);
-    expect(run.summary.rerouted).toEqual([{ game: 2, why: "a table is missing" }]);
+    expect(run.summary.rerouted).toEqual({ games: [2], by_cause: { "a table is missing": 1 } });
     expect(reference.summary).not.toHaveProperty("rerouted");
     expect(run.summary.native.native_games).toBe(reference.summary.native.native_games - 1);
     expect(run.summary.native.routed_games).toBe(reference.summary.native.routed_games + 1);

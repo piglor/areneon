@@ -116,8 +116,8 @@ export interface NativeSummary {
   ledger_delta: LedgerDelta | null;
   /** What each attempt's probe-rows shadow saw (M-B PD): games sampled, rows compared, the differing rows. Empty without a candidate feature set. */
   probe_rows: ProbeRowsSeen[];
-  /** The games the native host could not build feature rows for, with the rule that failed: Showdown played them. Absent when there was none. Outside every hash. */
-  rerouted?: { game: number; why: string }[];
+  /** The games the native host could not build feature rows for (Showdown played them), and how many by the rule that failed. Absent when there was none. Outside every hash. */
+  rerouted?: { games: number[]; by_cause: Record<string, number> };
   /** What the committed attempt's batch-1 re-score saw (decisions, sampled, differing, tolerated, mismatches, ms); null when it ran none. Outside every hash. */
   rescore: RescoreSeen | null;
   /** What each attempt's shadow check saw (counts and the first difference of each differing game): a diagnostic, outside every hash. */
@@ -128,6 +128,12 @@ export interface NativeSummary {
 const truncationOf = (config: NativeGenerationInput["options"]["config"]): number | undefined => (config.generation.play as { truncation?: { min_ppm: number } } | undefined)?.truncation?.min_ppm;
 
 const sha = (value: unknown): string => createHash("sha256").update(jcs(value as Json)).digest("hex");
+
+/** The rerouted games in order, and their number by cause (the causes sorted). */
+const reroutedCounts = (games: ReadonlyMap<number, string>): NonNullable<NativeSummary["rerouted"]> => ({
+  games: [...games.keys()].sort((a, b) => a - b),
+  by_cause: Object.fromEntries([...new Set(games.values())].sort().map((cause) => [cause, [...games.values()].filter((why) => why === cause).length])),
+});
 
 /** Remove the `attempts` directory when no attempt is left in it. */
 function dropAttemptsDir(out: string): void {
@@ -342,7 +348,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       shadow: shadowSeen,
       probe_rows: rowsSeen,
       rescore: kept.rescore,
-      ...(rerouted.size === 0 ? {} : { rerouted: [...rerouted].map(([game, why]) => ({ game, why })) }),
+      ...(rerouted.size === 0 ? {} : { rerouted: reroutedCounts(rerouted) }),
     },
   };
 }
