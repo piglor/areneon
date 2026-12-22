@@ -8,7 +8,9 @@
 // and active Pokemon) and, one time in five, contradicts itself. Two groups, each named by its files so that a new regulation moves neither: a format with a generator-matched prior
 // (few kinds of item: most items weigh the same to every slot), and one with a usage prior (every item weighs
 // something else). Each case holds the evidence as `slotEvidence` gives it, what the trapping constraint reads of every foe, the
-// check's answers, and the SHA-256 of the whole belief (exact `num/den` texts) and of its block.
+// check's answers, and three SHA-256: `belief`, the exact ratios both languages have; `whole`, everything the TypeScript belief
+// holds (its cells, modes and constraints too, which only the sampler and the diagnostics read and the native belief has not);
+// and `block`.
 //
 // Usage: node packages/showdown-bridge/scripts/native-belief-random-ref.ts [--check | --stats]
 //   writes fixtures/native-loop/belief-random.json; --check fails when the committed file is not what this run gives.
@@ -26,6 +28,7 @@ import * as model from "../../opponent-model/src/belief.ts";
 import { digest } from "../../opponent-model/src/canonical.ts";
 import { BeliefError } from "../../opponent-model/src/error.ts";
 import { slotEvidence, trapEvidence } from "../../opponent-model/src/evidence.ts";
+import { beliefDigest } from "../../opponent-model/src/identity.ts";
 import type { Ratio } from "../../opponent-model/src/ratio.ts";
 import { SHEET_K, opponentSheet, refusedSheet, sheetRefusalOf } from "../../opponent-model/src/sheet.ts";
 import type { TrapCandidate, TrapLevel } from "../../opponent-model/src/trapping.ts";
@@ -220,7 +223,7 @@ function group({ format, prior: priorName, cases, seed }: (typeof GROUPS)[number
       const kinds = new Set([...items].map((i) => first.map((s) => s.cells.filter((c) => c.item === i).reduce((sum, c) => sum + c.weight, 0n)).join())).size;
       count(kinds <= FEW ? "few kinds of item" : "many kinds of item");
       const whole = mixed ? found.assignments.map((a) => [a.moved.map((v) => [v.position, v.slot]), `${a.weight}`, show(a.p), `${a.normaliser}`, a.required, a.slots.map(slotOf)]) : first.map(slotOf);
-      return { ...head, ...asked, ...(mixed ? { mixed } : {}), belief: sha(whole), block: digest(block) };
+      return { ...head, ...asked, ...(mixed ? { mixed } : {}), belief: sha(whole), whole: beliefDigest(found), block: digest(block) };
     } catch (e) {
       if (!(e instanceof BeliefError)) throw e;
       const code = sheetRefusalOf(e);
