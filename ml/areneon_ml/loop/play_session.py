@@ -27,7 +27,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import IO, Any
 
@@ -85,8 +85,10 @@ class PlaySession:
         command: Sequence[str],
         timeout_s: float | None = None,
         start_wait_s: float = START_WAIT_S,
+        env: Mapping[str, str] | None = None,
     ) -> None:
         self._command = list(command)
+        self._env = env  # None: the driver's own
         self._timeout_s = timeout_s
         self._start_wait_s = start_wait_s
         self._lines: queue.Queue[str | None] = queue.Queue()
@@ -111,6 +113,7 @@ class PlaySession:
                 stdout=subprocess.PIPE,
                 stderr=self._stderr,
                 text=True,
+                env=self._env,
             )
         except OSError as exc:
             self._reap()

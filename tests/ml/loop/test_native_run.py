@@ -105,6 +105,7 @@ def test_a_native_run_stages_events_and_history_and_appends_after_the_commit(
     assert [s["last_committed"] for s in player.states] == [0, 1]
     assert player.states[0]["ledger"] == {"marker": "ledger"}
     assert player.states[0]["events"] == []
+    assert "threads" not in player.states[0]
     assert len(player.states[1]["events"]) == 1
     assert player.states[1]["committed"] == [{"generation": 1, "entities": ["species:x"]}]
     first = layout.generation_dir(tmp_path, 1)
@@ -120,6 +121,19 @@ def test_a_native_run_stages_events_and_history_and_appends_after_the_commit(
         "g000002.json",
         "host.json",
     ]
+
+
+def test_the_wave_settings_reach_the_play_request_and_the_threads_the_standing(
+    tmp_path: Path,
+) -> None:
+    player = NativePlayer()
+    made = make_loop(tmp_path, player=player)
+    made.native = NativeRun({}, {}, wave=True, routed=1, workers=3, threads=2)
+    made.run(1)
+    found = player.requests[0].native
+    assert found is not None
+    assert (found.wave, found.routed, found.workers, found.threads) == (True, 1, 3, 2)
+    assert player.states[0]["threads"] == 2
 
 
 def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(

@@ -1,0 +1,34 @@
+{
+  "about": "How a native run on the inference service starts its play session. The throughput window's launcher and the training loop must both start it exactly so: what is measured is what trains. Names in angle brackets stand for the run's own values.",
+  "run": {
+    "config": "<config>",
+    "run_dir": "<run-dir>",
+    "engine_data": "<engine-data>",
+    "encoder_version": "<encoder-version>",
+    "worker_python": "<worker-python>",
+    "policy_workers": 1,
+    "native_threads": 2,
+    "native_workers": 3,
+    "service_command": ["<python>", "-m", "areneon_ml.native_play.service", "--slots", "512"]
+  },
+  "play_script": "packages/team-dataset/scripts/play-generation.ts",
+  "arguments": [
+    "--session",
+    "--config", "<config>",
+    "--run-dir", "<run-dir>",
+    "--engine-data", "<engine-data>",
+    "--encoder-version", "<encoder-version>",
+    "--worker-python", "<worker-python>",
+    "--policy-workers", "1",
+    "--game-processes", "1",
+    "--native-wave",
+    "--native-threads", "2",
+    "--native-workers", "3"
+  ],
+  "environment": {
+    "ARENEON_AUDIT_COMMAND": ["<worker-python>", "-m", "areneon_ml.loop.digest_service", "--config", "<config>", "--engine-data", "<engine-data>"],
+    "ARENEON_NATIVE_THREADS": "2",
+    "ARENEON_WAVE_SERVICE_COMMAND": ["<python>", "-m", "areneon_ml.native_play.service", "--slots", "512"],
+    "RAYON_NUM_THREADS": "2"
+  }
+}
