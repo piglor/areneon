@@ -3,7 +3,7 @@
 //
 //   node packages/team-dataset/test/support/rows-difference-generation.ts STATE.json GENERATION SUMMARY.json
 import { readFileSync, writeFileSync } from "node:fs";
-import { jcs } from "@areneon/differential";
+import { jcs } from "@areneon/showdown-bridge";
 import { resumeStanding, runGeneration } from "@areneon/native-engine-bridge";
 import { applyLedgerDelta } from "../../src/native-ledger-delta.ts";
 
