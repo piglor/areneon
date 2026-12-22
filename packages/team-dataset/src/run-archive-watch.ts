@@ -15,7 +15,7 @@
 // at once, and only giving up the machine has to wait. `writeWatch` makes the files again on another
 // machine, without anything of the old one (its processes, its clock).
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { checkFollows, jcs, type Json, readRunWatchRecord, readRunWatchRecords, type RunWatchRecord, runWatchRecordBytes, runWatchRecordHash } from "@areneon/showdown-bridge";
@@ -30,6 +30,18 @@ const SLACK_SECONDS = 60;
 export const watchDir = (runDir: string): string => `${runDir}.watch`;
 /** Names the stop that is safe in the bucket, by the SHA-256 of the watchdog's `stop.json`. */
 export const stopStoredFile = (runDir: string): string => join(`${runDir}.push`, "stop-stored.json");
+
+/** Says that the run was watched, how long, and how often it was stopped: the watchdog does not start it with less than that. */
+export const watchedFile = (runDir: string): string => join(`${runDir}.push`, "watched.json");
+const stopsOf = (record: RunWatchRecord): number => record.stops_accepted + (record.stop === undefined ? 0 : 1);
+
+/** Note a stored record for the watchdog, beside the run. */
+export function noteWatched(runDir: string, record: RunWatchRecord): void {
+  const path = watchedFile(runDir);
+  mkdirSync(`${runDir}.push`, { recursive: true });
+  writeFileSync(`${path}.partial`, JSON.stringify({ format: "run-watched/1", stops: stopsOf(record), used_seconds: record.used_seconds }), { flush: true });
+  renameSync(`${path}.partial`, path);
+}
 
 interface WatchState {
   readonly limits_hash: string;
@@ -121,6 +133,16 @@ function isNews(now: Watched, last: RunWatchRecord): boolean {
   return seconds >= used_seconds + WATCH_SECONDS || text({ ...rest, ...(stop === undefined ? {} : { stop }) }) !== text(known);
 }
 
+/** Whether the watchdog's files beside a run say just what a stored record says: the hours, the stop, everything judged. */
+export function watchAgrees(run: ArchivedRun, record: RunWatchRecord): boolean {
+  try {
+    const now = currentWatch(run);
+    return now !== null && now.used_seconds === record.used_seconds && !isNews({ ...now, stops_accepted: acceptedStops(run).length }, record);
+  } catch {
+    return false; // not a state at all, as a pull with --read-only leaves
+  }
+}
+
 /** The watch records of one run in the bucket: read once as a whole set, then only added to. */
 export class WatchLog {
   readonly #store: ObjectStore;
@@ -137,7 +159,10 @@ export class WatchLog {
     const newest = await storedWatch(store, run.runKey, run.configHash, null);
     const log = new WatchLog(store, run, newest);
     // A stop whose second write is missing: make it.
-    if (newest !== null) await log.#put(watchKey(run.runKey, newest.sequence), runWatchRecordBytes(newest));
+    if (newest !== null) {
+      await log.#put(watchKey(run.runKey, newest.sequence), runWatchRecordBytes(newest));
+      noteWatched(run.dir, newest);
+    }
     return log;
   }
 
@@ -208,6 +233,7 @@ export class WatchLog {
     if (isNewStop(record, last)) await this.#put(stopKey(runKey, sequence), bytes);
     await this.#put(watchKey(runKey, sequence), bytes);
     this.#newest = record;
+    noteWatched(this.#run.dir, record);
   }
 }
 
@@ -229,6 +255,7 @@ export function writeWatch(directory: string, record: RunWatchRecord | null): vo
     limits_hash: record.limits_hash,
     metrics_missed: record.metrics_missed,
     plateau: { done: plateau.done, missed: plateau.missed, results: plateau.results.map((result) => [result.generation, result.score_ppm]) },
+    stops: stopsOf(record),
     used_seconds: record.used_seconds,
   });
   for (let count = 1; count <= record.stops_accepted; count += 1) put(`accepted-stop-${count}.json`, { accepted: true });

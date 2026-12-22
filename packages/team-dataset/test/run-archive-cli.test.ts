@@ -165,13 +165,49 @@ describe("the results archive command", () => {
       const expired = Object.assign(Object.create(store) as InMemoryObjectStore, { list: denied, get: denied, putIfAbsent: denied });
       expect(await cli(args("push", dir), { openStore: () => expired })).toBe(1);
       said = [];
-      expect(await cli(args("release", dir), { openStore: () => expired, deleteIsDenied: denied })).toBe(1);
+      const sleep = () => Promise.resolve();
+      expect(await cli(args("release", dir), { openStore: () => expired, deleteIsDenied: denied, sleep })).toBe(1);
       expect(said).toEqual([
+        expect.stringContaining("store: denied"),
         expect.stringContaining("store: denied"),
         expect.stringContaining("that the run was stopped, and the hours used"),
         expect.stringContaining("the generations up to 0: they were stored, but it cannot be seen that they still are"),
         expect.stringContaining("release_refused"),
       ]);
+    });
+
+    it("asks about the delete again when the listing works after a failure, and stores nothing before that", async () => {
+      const dir = stopped(1);
+      const flaky = (failures: number): InMemoryObjectStore => {
+        let left = failures;
+        return Object.assign(Object.create(store) as InMemoryObjectStore, {
+          list: (prefix: string) => (left-- > 0 ? Promise.reject(new ObjectStoreError("unavailable")) : store.list(prefix)),
+          get: (key: string) => store.get(key),
+          putIfAbsent: (key: string, body: Uint8Array) => store.putIfAbsent(key, body),
+        });
+      };
+      const sleep = () => Promise.resolve();
+      expect(await cli(args("release", dir), { openStore: () => flaky(1), deleteIsDenied: () => Promise.resolve(false), sleep })).toBe(1);
+      expect(said.at(-1)).toContain("delete_allowed");
+      expect(await cli(args("release", dir), { openStore: () => flaky(2), deleteIsDenied: () => Promise.resolve(false), sleep })).toBe(1); // it works again, unchecked
+      expect(said.at(-1)).toContain("release_refused");
+      expect(store.writes).toEqual([]);
+      expect(await cli(args("release", dir), { openStore: () => flaky(1), sleep })).toBe(0);
+    });
+
+    it("names a stop that has lost the watchdog's state, also when the bucket has an older record", async () => {
+      const dir = stopped(1);
+      rmSync(`${dir}.watch/stop.json`);
+      expect(await cli(args("push", dir))).toBe(0);
+      put(`${dir}.watch`, "stop.json", stopRecord());
+      rmSync(`${dir}.watch/watch.json`);
+      said = [];
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said[0]).toContain("lost with this machine: that the run was stopped: there is a stop record");
+      rmSync(`${dir}.watch/stop.json`);
+      said = [];
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said[0]).toContain("the watchdog has left no state");
     });
 
     it("refuses while a push is going on, and ends with the lock given back", async () => {

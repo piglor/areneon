@@ -133,17 +133,40 @@ async function follow(store: ObjectStore, run: ArchivedRun, until: number, deps:
   }
 }
 
-/** Whether the machine may be given up; with `anyway`, what goes with it. */
-async function release(store: ObjectStore, run: ArchivedRun, anyway: boolean, deps: RunArchiveDeps): Promise<number> {
+/**
+ * Whether the machine may be given up; with `anyway`, what goes with it. An expired credential is a likely reason to ask, so
+ * a store failure is no refusal: it is tried once more, and then nothing is stored with a credential that was not checked.
+ */
+async function release(store: ObjectStore, run: ArchivedRun, anyway: boolean, check: () => Promise<number>, deps: RunArchiveDeps): Promise<number> {
   const say = (line: string): void => deps.err(`run-archive: ${line}`);
-  const losses = await releaseLosses({ store, run, alive: deps.alive, say });
-  for (const loss of losses) say(`not known to be in the bucket, so lost with this machine: ${loss}`);
-  if (losses.length > 0 && !anyway) {
-    say("release_refused: keep the machine, start the push again and ask once more; --anyway gives it up with these losses");
-    return 1;
+  const failed = async (): Promise<ObjectStoreError | null> => {
+    try {
+      await check();
+      return null;
+    } catch (error) {
+      if (!(error instanceof ObjectStoreError)) throw error;
+      report(error, deps);
+      return error;
+    }
+  };
+  const unlock = lockPush(run.dir);
+  try {
+    let unusable = await failed();
+    if (unusable !== null) {
+      await deps.sleep(POLL_MS);
+      unusable = await failed();
+    }
+    const losses = await releaseLosses({ store, run, unusable, alive: deps.alive, say });
+    for (const loss of losses) say(`not known to be in the bucket, so lost with this machine: ${loss}`);
+    if (losses.length > 0 && !anyway) {
+      say("release_refused: keep the machine, start the push again and ask once more; --anyway gives it up with these losses");
+      return 1;
+    }
+    deps.out(JSON.stringify({ run_key: run.runKey, release: true, losses }));
+    return 0;
+  } finally {
+    unlock();
   }
-  deps.out(JSON.stringify({ run_key: run.runKey, release: true, losses }));
-  return 0;
 }
 
 /** Run the command; returns the exit code. */
@@ -167,23 +190,20 @@ export async function runArchiveCli(argv: readonly string[], deps: RunArchiveDep
     const run = await openRun(dir);
     checkFile(join(dir, ARCHIVED_RUN_CONFIG)); // the run key is in every object's name, and goes there first
     const store = deps.openStore(settings, runArchiveLayout(run.runKey));
-    // The listing proves the credential works, so a refused delete is about the delete.
-    let generations = 0;
-    try {
-      generations = (await store.list(indexesPrefix(run.runKey))).length;
+    const check = async (): Promise<number> => {
+      // The listing proves the credential works, so a refused delete is about the delete.
+      const generations = (await store.list(indexesPrefix(run.runKey))).length;
       if (!(await deps.deleteIsDenied(settings, deleteProbeKey(run.runKey)))) throw new RunArchiveError("delete_allowed");
-    } catch (error) {
-      // A credential that has expired is why this is asked: what follows says what that means for the results.
-      if (command !== "release" || !(error instanceof ObjectStoreError)) throw error;
-      report(error, deps);
-    }
+      return generations;
+    };
+    if (command === "release") return await release(store, run, anyway, check, deps);
+    const generations = await check();
     if (command === "check") {
       deps.out(JSON.stringify({ run_key: run.runKey, generations, delete_denied: true }));
       return 0;
     }
     const unlock = lockPush(dir);
     try {
-      if (command === "release") return await release(store, run, anyway, deps);
       const confirmed = until === null ? await pushOnce(store, run, say) : await follow(store, run, until, deps);
       deps.out(JSON.stringify({ run_key: run.runKey, confirmed_generation: confirmed }));
     } finally {
