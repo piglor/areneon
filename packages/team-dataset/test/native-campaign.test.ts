@@ -140,7 +140,7 @@ describe("the campaign ledger", () => {
   it("names the tier full only when the battles, the classes, the audits and a learned pair all hold", () => {
     const pair = `policy:${"a".repeat(64)}`;
     const mix = ["pending-first", pair, "random-legal", "uniform-all"];
-    const ok = { battles: 200_000, classes: new Map([["a", { tagged: 200, equal: 200 }]]), audits, actor_mix: mix };
+    const ok = { battles: 200_000, classes: new Map([["a", { tagged: 200, equal: 200 }]]), audits, actor_mix: mix, check_met: true };
     expect(ledgerTier(ok)).toBe("full");
     expect(ledgerTier({ ...ok, battles: 199_999 })).toBe("provisional");
     expect(ledgerTier({ ...ok, classes: new Map([["a", { tagged: 200, equal: 200 }], ["b", { tagged: 199, equal: 199 }]]) })).toBe("provisional");
@@ -149,6 +149,9 @@ describe("the campaign ledger", () => {
     expect(ledgerTier({ ...ok, audits: [...audits, "4".repeat(64)] })).toBe("provisional");
     expect(ledgerTier({ ...ok, actor_mix: ["uniform-all"] })).toBe("provisional");
     expect(ledgerTier({ ...ok, actor_mix: undefined })).toBe("provisional");
+    // the floors of the native check rule, the pair's own tests among them: not met and not shown are the same
+    expect(ledgerTier({ ...ok, check_met: false })).toBe("provisional");
+    expect(ledgerTier({ ...ok, check_met: undefined })).toBe("provisional");
   });
   it("carries the actors' ids in the fresh corpus and refuses an empty actor mix", () => {
     const pair = `policy:${"a".repeat(64)}`;

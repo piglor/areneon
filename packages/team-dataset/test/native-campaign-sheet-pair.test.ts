@@ -7,16 +7,16 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ACTIVE_FORMAT, actorRule, type BeliefFeaturesPort, goldenTeamVocabulary, jcs, type Json, loadEngine, type PokemonSet, type PolicyClient, type PolicyQueryInput, resolveFormat, type SheetSetup, sheetStatement, showdownBattleBackend, teamHash } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, actorRule, type BeliefFeaturesPort, goldenTeamVocabulary, jcs, type Json, loadEngine, type PokemonSet, type PolicyClient, type PolicyQueryInput, resolveFormat, type SheetSetup, sheetStatement, showdownBattleBackend, teamHash } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { loadMechanicsConfig } from "../../showdown-bridge/src/mechanics-config.ts";
 import { checkScenario } from "../../showdown-bridge/src/mechanics-scenario.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
-import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
-import { type CampaignBattle, type CampaignSource, campaignSeed, pairBlocks } from "../src/native-campaign.ts";
+import { freshSpec, isOpenPairBattle, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
+import { assertSheets, battleVerifier, type CampaignBattle, type CampaignSource, campaignSeed, pairBlocks } from "../src/native-campaign.ts";
 import { readShard, runShard } from "../src/native-campaign-cli.ts";
-import { PAIR_MIXES, type PairIdentity, pairActorFactory } from "../src/native-campaign-pair.ts";
+import { openFormatOfPair, PAIR_MIXES, type PairIdentity, pairActorFactory } from "../src/native-campaign-pair.ts";
 import { judgeBlocks, loadNativeCheckRule, NativeCheckRuleError, readNativeCheckRule } from "../src/native-check-rule.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
 
@@ -50,21 +50,21 @@ function client(setup?: SheetSetup): PolicyClient & { asked: { battle: string; q
   };
 }
 const identity = (over: Partial<PairIdentity> = {}): PairIdentity => ({ lineage_id: "l", run_config_hash: "c".repeat(64), generation: 2, member: null, checkpoints: { preview: "d".repeat(64), battle: "b".repeat(64) }, encoder_version: "fake-1", features_hash: null, play: null, policy_id: `policy:${"e".repeat(64)}`, mode: "sample", ...over });
-const sourceOf = (pair: PairIdentity): CampaignSource => ({ fork_commit: COMMIT, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: 12, actor_mix: { mixes: [...PAIR_MIXES], pair } });
+const sourceOf = (pair: PairIdentity): CampaignSource => ({ fork_commit: COMMIT, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: 12, actor_mix: { mixes: [...PAIR_MIXES], pair, ...(openFormatOfPair(pair) === undefined ? {} : { open_format: openFormatOfPair(pair) as string }) } });
 
 /** Battles 0 to 7 of a corpus with the pair mix, played and written as the command writes them. */
-async function shard(pair: PairIdentity, setup?: SheetSetup): Promise<{ lines: CampaignBattle[]; asked: ReturnType<typeof client>["asked"] }> {
+async function shard(pair: PairIdentity, setup?: SheetSetup, [k, s]: [number, number] = [0, 1]): Promise<{ lines: CampaignBattle[]; asked: ReturnType<typeof client>["asked"] }> {
   const worker = client(setup);
   const out = join(tmp(), "s.jsonl");
   const native = showdownBattleBackend(engine);
   const record = async (index: number) => {
     const builders: { counts(): { requests: number; refused: number } }[] = [];
-    const actors = pairActorFactory({ engine, formatId: FORMAT, client: worker, policy_id: pair.policy_id, known_synthetic: pool.known_synthetic, ...(setup === undefined ? {} : { sheet: setup, on_builder: (b) => void builders.push(b) }) });
-    const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, 12, PAIR_MIXES, actors));
+    const actors = pairActorFactory({ engine, client: worker, policy_id: pair.policy_id, known_synthetic: pool.known_synthetic, ...(setup === undefined ? {} : { sheet: setup, on_builder: (b) => void builders.push(b) }) });
+    const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, 12, PAIR_MIXES, actors, openFormatOfPair(pair)));
     const counts = builders.map((b) => b.counts());
     return { trace, ms: 0, ...(counts.length === 0 ? {} : { blocks: { requests: counts.reduce((n, c) => n + c.requests, 0), refused: counts.reduce((n, c) => n + c.refused, 0) } }) };
   };
-  await runShard({ record, natural: native, forced: native, classes: loadInteractionClasses(), source: sourceOf(pair) }, [0, 1], 8, out);
+  await runShard({ record, natural: native, forced: native, open: { natural: native, forced: native }, classes: loadInteractionClasses(), source: sourceOf(pair) }, [k, s], 8, out);
   return { lines: readShard(out) as CampaignBattle[], asked: worker.asked };
 }
 const sha = (value: unknown): string => createHash("sha256").update(jcs(value as Json)).digest("hex");
@@ -93,8 +93,8 @@ describe("what the opponent hides never reaches a sheet pair's seat", () => {
     const worker = client(used);
     // The edited team is no pool team: it is named synthetic here, as the pool's are.
     const known = new Set([...pool.known_synthetic, teamHash(teams.p2)]) as unknown as typeof pool.known_synthetic;
-    const actors = pairActorFactory({ engine, formatId: FORMAT, client: worker, policy_id: identity().policy_id, known_synthetic: known, sheet: used });
-    await traceOf(engine, { ...base, teams, actors: actors(3, base.seed, teams) });
+    const actors = pairActorFactory({ engine, client: worker, policy_id: identity().policy_id, known_synthetic: known, sheet: used });
+    await traceOf(engine, { ...base, teams, actors: actors(3, base.seed, teams, base.format_id) });
     const mine = worker.asked.filter((a) => a.battle.endsWith("-p1"));
     return { queries: mine.map((a) => a.query), blocks: mine.map((a) => a.query.opponent_sheet), choices: mine.map((a) => a.choice), other: worker.asked.filter((a) => a.battle.endsWith("-p2")).map((a) => a.query) };
   };
@@ -134,8 +134,64 @@ describe("what the opponent hides never reaches a sheet pair's seat", () => {
   }, 300_000);
 });
 
+const reads = (): PairIdentity => identity({ sheet_hash: sheet.port.features_hash });
+
+describe("the open-sheet half of a sheet pair's battles", () => {
+  it("is exactly one of every two pair battles in a row, drawn by the seed, and never a scripted battle", () => {
+    const open = (from: string): boolean[] => Array.from({ length: 400 }, (_, i) => isOpenPairBattle(from, i, 4));
+    const drawn = open(seed);
+    expect(drawn.some((yes, i) => yes && i % 4 !== 3)).toBe(false);
+    const pairs = drawn.filter((_, i) => i % 4 === 3);
+    for (let i = 0; i < pairs.length; i += 2) expect([pairs[i], pairs[i + 1]].filter(Boolean)).toHaveLength(1);
+    expect(new Set(pairs.filter((_, i) => i % 2 === 0)).size).toBe(2); // not simply every second one
+    expect(open(`${seed}x`)).not.toEqual(drawn);
+    // seeds and teams are the closed corpus's, battle for battle
+    for (const i of [0, 3, 7]) {
+      const [plain, half] = [freshSpec(seed, pool, i, FORMAT, 12, PAIR_MIXES), freshSpec(seed, pool, i, FORMAT, 12, PAIR_MIXES, undefined, ACTIVE_OPEN_FORMAT)];
+      expect([half.seed, half.teams, half.battle_id]).toEqual([plain.seed, plain.teams, plain.battle_id]);
+      expect(half.format_id).toBe(drawn[i] === true ? ACTIVE_OPEN_FORMAT : FORMAT);
+    }
+  });
+
+  it("is played with the sheet in the block, named in every line, and the same from any split into shards", async () => {
+    const whole = await shard(reads(), sheet);
+    expect(whole.lines.map((b) => b.format_id)).toEqual(whole.lines.map((b) => (isOpenPairBattle(seed, b.index, 4) ? ACTIVE_OPEN_FORMAT : FORMAT)));
+    expect(whole.lines.filter((b) => b.format_id === ACTIVE_OPEN_FORMAT)).toHaveLength(1);
+    const open = whole.lines.find((b) => b.format_id === ACTIVE_OPEN_FORMAT) as CampaignBattle;
+    const kinds = (index: number): string[] => [...new Set(whole.asked.filter((a) => a.battle.startsWith(`campaign-${index}-`)).map((a) => a.query.opponent_sheet?.source.kind as string))];
+    expect(kinds(open.index)).toEqual(["engine-sheet"]);
+    expect(kinds(open.index === 3 ? 7 : 3)).toEqual(["belief"]);
+    expect(whole.lines.map((b) => b.difference)).toEqual(whole.lines.map(() => null));
+    const plain = (lines: CampaignBattle[]) => lines.map(({ ms: _ms, ...line }) => line).sort((a, b) => a.index - b.index);
+    const parts = [...(await shard(reads(), sheet, [0, 3])).lines, ...(await shard(reads(), sheet, [1, 3])).lines, ...(await shard(reads(), sheet, [2, 3])).lines];
+    expect(plain(parts)).toEqual(plain(whole.lines));
+    // the ledger's check: the format a battle states is the one its index draws
+    const verify = battleVerifier(sourceOf(reads()), pool);
+    for (const line of whole.lines) verify(line);
+    const { format_id: _gone, ...silent } = open;
+    for (const line of [{ ...open, format_id: FORMAT }, silent, { ...(whole.lines[0] as CampaignBattle), format_id: ACTIVE_OPEN_FORMAT }]) expect(() => verify(line as CampaignBattle)).toThrow("not of the format its index draws");
+  }, 900_000);
+
+  it("shows both sheets to both players, and no closed battle shows one: a trace that does otherwise is refused", async () => {
+    const source = sourceOf(reads());
+    const at = [3, 7].find((i) => isOpenPairBattle(seed, i, 4)) as number;
+    const rule = pairActorFactory({ engine, client: client(), policy_id: reads().policy_id, known_synthetic: pool.known_synthetic });
+    const open = await traceOf(engine, freshSpec(seed, pool, at, FORMAT, 12, PAIR_MIXES, rule, ACTIVE_OPEN_FORMAT));
+    const closed = await traceOf(engine, freshSpec(seed, pool, 0, FORMAT, 12, PAIR_MIXES));
+    assertSheets(source, open);
+    assertSheets(source, closed);
+    const line = open.steps.flatMap((step) => step.channels.p1).find((l) => l.startsWith("|showteam|")) as string;
+    const leaking = structuredClone(closed);
+    (leaking.steps[1] as { channels: Record<"p2", string[]> }).channels.p2.push(line);
+    expect(() => assertSheets(source, leaking)).toThrow("a closed battle shows a team sheet");
+    expect(() => assertSheets(source, { ...closed, format_id: ACTIVE_OPEN_FORMAT })).toThrow("does not show both team sheets");
+    expect(() => assertSheets(source, { ...closed, format_id: "other" })).toThrow("neither format");
+    // a corpus without open battles takes none
+    expect(() => assertSheets(sourceOf(identity()), open)).toThrow("a closed battle shows a team sheet");
+  }, 300_000);
+});
+
 describe("blocks the belief refused", () => {
-  const reads = (): PairIdentity => identity({ sheet_hash: sheet.port.features_hash });
   /** The real belief, refusing every block from the `from`-th on. */
   const refusing = (from: number): SheetSetup => {
     let n = 0;
@@ -161,8 +217,13 @@ describe("blocks the belief refused", () => {
     const bad = await shard(reads(), refusing(6));
     const verdict = pairBlocks(loadNativeCheckRule(), sourceOf(reads()), bad.lines);
     expect(verdict).toMatchObject({ requests: bad.asked.length, refused: bad.asked.length - 6, valid: false });
-    // The seats played on: a refusal is a block that says so, never a forfeit.
-    expect(bad.asked.filter((a) => a.query.opponent_sheet?.source.refusal === "evidence_has_no_support")).toHaveLength(bad.asked.length - 6);
+    // The seats played on: in a closed game a refusal is a block that says so; in an open one the sheet stays and the share brought is unknown.
+    const late = bad.asked.slice(6).map((a) => a.query.opponent_sheet);
+    expect(new Set(late.map((block) => block?.source.kind))).toEqual(new Set(["belief", "engine-sheet"]));
+    for (const block of late) {
+      if (block?.source.kind === "belief") expect(block.source.refusal).toBe("evidence_has_no_support");
+      else expect(block?.slots.every((slot) => slot.item.source === "sheet" && slot.brought_source === "unknown")).toBe(true);
+    }
     // A pair battle that states no counts, counts in a scripted battle and impossible counts are refused.
     const [scripted, pair] = [good.lines[0] as CampaignBattle, good.lines[3] as CampaignBattle];
     const { blocks: _gone, ...silent } = pair;
@@ -181,8 +242,10 @@ describe("blocks the belief refused", () => {
     expect(judgeBlocks(rule, { requests: 0, refused: 0 }).valid).toBe(false);
   });
 
-  it("have a limit that is read closed", () => {
-    for (const raw of [null, 1, {}, { schema_version: 2, max_refused_block_ppm: 1 }, { schema_version: 1 }, { schema_version: 1, max_refused_block_ppm: 1, more: 1 }]) expect(() => readNativeCheckRule(raw)).toThrow(NativeCheckRuleError);
-    for (const ppm of [-1, 0.5, 1_000_001, "1"]) expect(() => readNativeCheckRule({ schema_version: 1, max_refused_block_ppm: ppm })).toThrow("integer from 0 to 1000000");
+  it("have a rule that is read closed", () => {
+    const rule = loadNativeCheckRule();
+    for (const raw of [null, 1, {}, { ...rule, schema_version: 2 }, { ...rule, more: 1 }, { ...rule, check_1: undefined }, { ...rule, check_2: { ...rule.check_2, more: 1 } }, { ...rule, pair_tests: null }]) expect(() => readNativeCheckRule(raw)).toThrow(NativeCheckRuleError);
+    for (const ppm of [-1, 0.5, 1_000_001, "1"]) expect(() => readNativeCheckRule({ ...rule, max_refused_block_ppm: ppm })).toThrow("not a whole number in its range");
+    expect(() => readNativeCheckRule({ ...rule, check_1: { ...rule.check_1, min_battles: 1.5 } })).toThrow("check_1.min_battles is not a whole number");
   });
 });
