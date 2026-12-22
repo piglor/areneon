@@ -11,7 +11,7 @@ import { runArchiveLayout, sha256Of } from "../src/run-archive.ts";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 export const RUN_KEY = "tiny-run";
-const sample = (path: string): Record<string, unknown> => JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1", path), "utf8")) as Record<string, unknown>;
+export const sample = (path: string): Record<string, unknown> => JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1", path), "utf8")) as Record<string, unknown>;
 /** The smallest sample config, with the team dataset of another one. */
 export const tinyConfig = (): Record<string, unknown> => sample("training-run-config/valid/team-dataset.json");
 export const DATASET_HASH = (tinyConfig().team_dataset as { dataset_hash: string }).dataset_hash;

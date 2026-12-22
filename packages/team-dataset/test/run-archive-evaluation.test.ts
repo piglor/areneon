@@ -1,14 +1,14 @@
 import { existsSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { InMemoryObjectStore, ObjectStoreError } from "@areneon/object-store";
-import { jcs, type Json } from "@areneon/showdown-bridge";
+import { jcs, type Json, readProgressEvaluationRecord } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type ArchivedRun, evaluationKey, openRun, RunArchiveError, runArchiveLayout } from "../src/run-archive.ts";
 import { evaluationIsHere, evaluationRoots, pushEvaluation, storedEvaluations, unknownBeside } from "../src/run-archive-evaluation.ts";
 import { pullRun } from "../src/run-archive-pull.ts";
 import { lockFile, pushCommitted } from "../src/run-archive-push.ts";
 import { WatchLog } from "../src/run-archive-watch.ts";
-import { evaluate, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, watchState } from "./run-archive-support.ts";
+import { DATASET_HASH, evaluate, makeRun, newStore, put, removeDir, RUN_KEY, sample, scratchDir, watchState } from "./run-archive-support.ts";
 
 let root: string;
 let dir: string;
@@ -134,16 +134,33 @@ describe("storing the evaluations of a run", () => {
     evaluate(dir, "progress", 40);
     const manifest = `${dir}.progress/g000040/manifest.json`;
     const whole = readFileSync(manifest, "utf8");
-    for (const path of ["private-test-1.json", "games/x/y.json", "teams.txt"]) {
+    for (const path of ["private-test-1.json", "games/x/y.json", "teams.txt", "replay-7f3a.html"]) {
       const hash = put(`${dir}.progress/g000040`, path, "{}");
       const value = JSON.parse(whole) as { files: object };
       writeFileSync(manifest, JSON.stringify({ ...value, files: { ...value.files, [path]: hash } }));
       expect(await code(push), path).toBe("evaluation_private");
+      const message = await push().then(() => "", (error: Error) => error.message);
+      expect(message).toContain("only those are allowed"); // a harmless page as well: say what may be there, never what was
+      expect(message).not.toContain(path);
       rmSync(`${dir}.progress/g000040/${path}`);
     }
     writeFileSync(manifest, JSON.stringify({ ...(JSON.parse(whole) as object), files: {} })); // a generation without its record
     for (const path of ["progress.json", "games"]) removeDir(`${dir}.progress/g000040/${path}`);
     expect(await code(push)).toBe("evaluation_private");
+    expect(store.writes).toEqual([]);
+  });
+
+  it("takes a record of the first version for private: it could not say that other teams played", async () => {
+    evaluate(dir, "plateau", 25);
+    const [file, manifest] = [`${dir}.plateau/g000025/progress.json`, `${dir}.plateau/g000025/manifest.json`];
+    const { run_id, run_config_hash, generation } = JSON.parse(readFileSync(file, "utf8")) as Record<string, unknown>;
+    const first = { ...sample("progress-evaluation-record/valid/baseline-match.json"), run_id, run_config_hash, generation };
+    const record = { ...first, teams: { ...(first as unknown as { teams: object }).teams, dataset_hash: DATASET_HASH } };
+    expect(readProgressEvaluationRecord(record).teams.dataset_hash).toBe(DATASET_HASH); // sound in every other way
+    const hash = put(`${dir}.plateau`, "g000025/progress.json", JSON.stringify(record));
+    const value = JSON.parse(readFileSync(manifest, "utf8")) as { files: object };
+    writeFileSync(manifest, JSON.stringify({ ...value, files: { ...value.files, "progress.json": hash } }));
+    expect(await code(() => push("plateau"))).toBe("evaluation_private");
     expect(store.writes).toEqual([]);
   });
 

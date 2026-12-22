@@ -15,7 +15,10 @@
 // Real teams never leave the machine they are on: before anything is stored,
 // every record, game and look must say that it is of this run and synthetic, and
 // the teams' dataset must be the run config's own or one that was verified as
-// synthetic just before. Whatever cannot be read or is not known is private.
+// synthetic just before. Whatever cannot be read or is not known is private, and
+// so is a record of the first version, which has no place to name other teams.
+// The hash is the record's word: the teams of each game are not looked up in the
+// dataset, so a record changed by hand to name a synthetic one would pass.
 //
 // The list has no versioned contract, because only this module reads it. It
 // needs one (a schema in `packages/schema`, with samples) as soon as anything
@@ -24,7 +27,7 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
-import { ARCHIVED_RUN_CONFIG, isSafeRelativePath, jcs, type Json, readProgressEvaluationRecord, readProgressEvaluationRecordV2, readProgressGameRecord, readTrainingRunConfig, type RunArchiveIndex } from "@areneon/showdown-bridge";
+import { ARCHIVED_RUN_CONFIG, isSafeRelativePath, jcs, type Json, readProgressEvaluationRecordV2, readProgressGameRecord, readTrainingRunConfig, type RunArchiveIndex } from "@areneon/showdown-bridge";
 import { type ArchivedRun, EVALUATION_ROOT, evaluationKey, evaluationsPrefix, parse, partKey, RunArchiveError, SEGMENT_BYTES, sha256Of, walk } from "./run-archive.ts";
 import { checkSources, packFiles, type Source } from "./run-archive-pack.ts";
 import { lockFile, putPart } from "./run-archive-push.ts";
@@ -83,6 +86,8 @@ export function unknownBeside(runDir: string): string[] {
   return names.map((entry) => entry.name).filter((name) => !/^(?:push|pull|watch)$/.test(name.slice(start.length)) && !EVALUATION_ROOT.test(name.slice(start.length))).sort();
 }
 
+/** What one evaluated generation may hold. */
+const PUBLIC_FILE = /^g[0-9]{6}\/(?:manifest\.json|progress\.json|games\/[^/]+\.json)$/;
 /** The commands whose looks belong in the log of a public evaluation: not `private-test`, and none that is not known. */
 const PUBLIC_LOOKS = new Set(["progress", "report", "replay"]);
 const LOOK_KEYS = "at,command,games,generations,matches,prev,run_id,schema_version,seq";
@@ -99,20 +104,23 @@ function checkSynthetic(run: ArchivedRun, root: string, sources: readonly Source
     }
     const [name = "", ...rest] = path.slice(root.length + 1).split("/");
     const generation = Number(name.slice(1));
-    const value = JSON.parse(text) as { schema_version: number };
+    const value = JSON.parse(text) as unknown;
     if (rest.join("/") === "manifest.json") {
-      const manifest = value as unknown as { run_id: string; generation: number; files: object };
+      const manifest = value as { run_id: string; generation: number; files: object };
       return hasKeys(manifest, "files,generation,run_id,schema_version") && manifest.run_id === run.runKey && manifest.generation === generation;
     }
     if (rest.join("/") === "progress.json") {
-      const record = value.schema_version === 2 ? readProgressEvaluationRecordV2(value) : readProgressEvaluationRecord(value);
-      const other = (record.teams as { evaluation_dataset_hash?: string }).evaluation_dataset_hash;
+      const record = readProgressEvaluationRecordV2(value);
+      const other = record.teams.evaluation_dataset_hash;
       const known = record.teams.dataset_hash === own && (other === undefined || other === own || verified.includes(other));
       return known && (record.data_class as string) === "synthetic" && record.run_id === run.runKey && record.run_config_hash === run.configHash && record.generation === generation;
     }
     const game = readProgressGameRecord(value);
-    return rest.length === 2 && rest[0] === "games" && (game.data_class as string) === "synthetic" && game.run_id === run.runKey && game.generation === generation;
+    return (game.data_class as string) === "synthetic" && game.run_id === run.runKey && game.generation === generation;
   };
+  if (sources.some(({ path }) => path !== root + LOOKS && !PUBLIC_FILE.test(path.slice(root.length + 1)))) {
+    throw new RunArchiveError("evaluation_private", "; it holds another file than its manifest.json, its progress.json and the games in games/, and only those are allowed: move the rest elsewhere");
+  }
   const recorded = new Set(sources.filter(({ path }) => path.endsWith("/progress.json")).map(({ path }) => dirname(path)));
   for (const source of sources) {
     let sound: boolean;

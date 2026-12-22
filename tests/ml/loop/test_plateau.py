@@ -73,6 +73,12 @@ def test_the_newest_pair_plays_its_own_earlier_pair_at_every_fifth_generation(
     assert plateau.playing is None
 
 
+def test_a_match_is_always_played_with_the_teams_of_the_run() -> None:
+    """Another team dataset is never handed on, so the record is of the run's own teams."""
+    other = ["--eval-dataset-dir", "x", "--eval-dataset-hash=y", "--node", "node24"]
+    assert shared_options(other) == ["--node", "node24"]
+
+
 def test_only_results_in_a_row_under_the_limit_stop_the_run(plateau: Plateau) -> None:
     assert play(plateau, 5, 519_999) is None
     assert play(plateau, 10, 520_000) is None
