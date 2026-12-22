@@ -1,0 +1,65 @@
+name: speed-test-smoke
+
+# Runs notebooks/speed-test.ipynb from its first cell to its last on a runner with no GPU, in its smoke mode: the pinned commit is
+# fetched, everything is installed as on a rented machine, a few games go through the checkpoints and both arms on the CPU with a
+# tiny network, and the result is printed. Then it runs once more, to prove that a rerun plays nothing again. The notebook's own
+# tests run first with the whole history, so the check that its pin is in the history of this commit is never skipped here.
+# Only for pull requests that touch what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/speed-test-smoke.yml
+      - config/throughput/colab-speed-test.json
+      - config/training/colab-speed-test.json
+      - notebooks/speed-test.ipynb
+      - scripts/native_profile.py
+      - scripts/speed_test.py
+      - tests/scripts/run_notebook.py
+      - tests/scripts/test_speed_test_notebook.py
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speed-test-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - run: uv sync --locked
+      - name: the notebook's own tests, with the whole history
+        run: uv run --no-sync pytest tests/scripts/test_speed_test_notebook.py tests/scripts/test_speed_test.py --no-cov -p no:cacheprovider -rs
+      # As root, like a rented runtime: the install uses apt-get and the system Python.
+      - name: the notebook from its first cell to its last, in smoke mode
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/runtime"
+          cd "$RUNNER_TEMP/runtime"
+          df -h . && nproc && free -g
+          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
+            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee first.log
+          grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
+          jq -e '.smoke_only and .ratio.warm.pairs == 1 and .routed_share_ppm == 0 and (.void | length) == 0' first.json
+      - name: a rerun plays nothing again and gives the same runs
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/runtime"
+          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 timeout 300 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
+            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee second.log
+          grep -F 'pair 1: already finished' second.log
+          grep -A1 -F '=== RESULT JSON BEGIN ===' second.log | tail -1 > second.json
+          diff <(jq -S .runs first.json) <(jq -S .runs second.json)
+      - name: what the launcher said, when a step failed
+        if: failure()
+        run: sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-*' \( -name '*.log' -o -name 'generation-void.json' \) -exec tail -n 60 {} +
