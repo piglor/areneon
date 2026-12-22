@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "run_key": "tiny-run",
+  "run_config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "generation": 40,
+  "dataset_hashes": [
+    "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  ],
+  "files": [
+    {
+      "path": "campaign.json",
+      "size": 0,
+      "sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+    }
+  ]
+}
