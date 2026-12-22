@@ -45,6 +45,8 @@ export interface PracticeDesign {
   readonly timed_decisions: number;
   /** More fallbacks than this make the run invalid, so it stops there. */
   readonly fallback_limit: number;
+  /** Teams an earlier test on the same network played: none may be played again. */
+  readonly earlier_teams: readonly string[];
   readonly matchups: readonly Matchup[];
 }
 
@@ -70,6 +72,8 @@ export function readDesign(value: unknown): PracticeDesign {
   const teams = matchups.flatMap((m) => [m.own, m.foe]);
   if (matchups.length === 0 || matchups.some((m) => !names.has(m.half) || (m.seat !== "p1" && m.seat !== "p2"))) fail("a matchup names an unknown half or seat");
   if (new Set(teams).size !== teams.length) fail("a team is used twice");
+  const earlier = new Set(design.earlier_teams);
+  if (teams.some((team) => earlier.has(team))) fail("a team was played in an earlier test");
   return design;
 }
 

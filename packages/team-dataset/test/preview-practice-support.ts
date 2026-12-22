@@ -29,6 +29,7 @@ export const smallDesign = (change: Partial<PracticeDesign> = {}, games: Partial
   games: { network_choices: 4, random_choices: 4, rounds: 2, scoring: 1, network_scoring: 2, draw_limit: 6, ...games },
   timed_decisions: 1,
   fallback_limit: 1,
+  earlier_teams: [],
   matchups: [
     { half: "uniform", own: HASHES[0] as string, foe: HASHES[1] as string, seat: "p1" },
     { half: "role-set", own: HASHES[2] as string, foe: HASHES[3] as string, seat: "p2" },

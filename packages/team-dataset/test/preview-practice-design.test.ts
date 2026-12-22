@@ -11,6 +11,7 @@ describe("the committed design", () => {
   it("is 200 matchups of 400 teams, half and half, and 41,600 games", () => {
     expect(committed.matchups).toHaveLength(200);
     expect(new Set(committed.matchups.flatMap((m) => [m.own, m.foe])).size).toBe(400);
+    expect(new Set(committed.earlier_teams).size).toBe(200);
     for (const half of ["uniform", "role-set"]) for (const seat of ["p1", "p2"]) expect(committed.matchups.filter((m) => m.half === half && m.seat === seat)).toHaveLength(50);
     expect(committed.games).toEqual({ network_choices: 4, random_choices: 4, rounds: 16, scoring: 8, network_scoring: 16, draw_limit: 64 });
     expect(plannedGames(committed)).toBe(41_600);
@@ -51,6 +52,7 @@ describe("readDesign", () => {
     expect(broken({ halves: [smallDesign().halves[0], smallDesign().halves[0]] as never })).toThrow(/named twice/);
     expect(broken({ matchups: [{ ...first, half: "other" }, second] })).toThrow(/unknown half/);
     expect(broken({ matchups: [first, { ...second, foe: first.own }] })).toThrow(/used twice/);
+    expect(broken({ earlier_teams: [second.own] })).toThrow(/earlier test/);
   });
 });
 
