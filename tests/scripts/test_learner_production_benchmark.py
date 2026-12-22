@@ -17,6 +17,7 @@ from areneon_ml.model.batch import collate
 from areneon_ml.model.network import ROLES, PolicyNetwork
 
 from scripts import learner_benchmark as base
+from scripts import learner_benchmark as lb
 from scripts import learner_benchmark_matrix as matrix
 from scripts import learner_production_benchmark as lp
 from tests.ml.learner.support import networks as support_networks
@@ -729,7 +730,7 @@ def test_the_md_recipe_is_the_committed_run_config_s_training_settings(inputs: l
     ppo = committed["ppo"]
     assert ppo["learning_rate_micro"] == 30
     assert lp.recipe_ppo("md") == ppo
-    assert lp.recipe_config("lineage") == lp.base.PUBLIC_CONFIG
+    assert lp.recipe_config("lineage") == lb.PUBLIC_CONFIG
     cfg = lp.production_config(
         "tiny-sheet", ppo["minibatch_size"], ppo["epochs"], "cpu", "0" * 64, recipe="md"
     )
@@ -791,7 +792,12 @@ def test_a_result_measured_under_anything_else_is_measured_again(
         return {"status": "ok"}
 
     monkeypatch.setattr(lp, "measure", measured)
-    monkeypatch.setattr(lp, "equivalence", lambda **_: ran.append("pair") or {})
+
+    def compared(**_: Any) -> dict[str, Any]:
+        ran.append("pair")
+        return {}
+
+    monkeypatch.setattr(lp, "equivalence", compared)
     case = matrix.Case(8, 1, False, "fp32")
     arguments: dict[str, Any] = {
         **MATRIX_ARGS,
