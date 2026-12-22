@@ -128,7 +128,7 @@ describe("readShard", () => {
   });
 
   it("refuses what the manifest does not say: row count, split, logical hash, cell ranges", async () => {
-    expect(await outcome(good, { ...expected, rows: expected.rows + 1 })).toMatch(/holds 120 rows, the manifest says 121/);
+    expect(await outcome(good, { ...expected, rows: expected.rows + 1 })).toMatch(/holds 127 rows, the manifest says 128/);
     expect(await outcome(good, { ...expected, split: "validation" })).toMatch(/row 0: its split is dev, the shard's is validation/);
     expect(await outcome(good, { ...expected, logical_hash: "0".repeat(64) })).toMatch(/logical hash/);
     const ranges = expected.cell_ranges.map((r) => ({ ...r }));
@@ -157,8 +157,8 @@ describe("readShard", () => {
   it("takes an ArrayBuffer or a sliced view as well as a Uint8Array", async () => {
     const padded = new Uint8Array(good.byteLength + 10);
     padded.set(good, 10);
-    expect((await readShard(padded.subarray(10), expected, plan)).records).toHaveLength(120);
-    expect((await readShard(good.slice().buffer, expected, plan)).records).toHaveLength(120);
+    expect((await readShard(padded.subarray(10), expected, plan)).records).toHaveLength(127);
+    expect((await readShard(good.slice().buffer, expected, plan)).records).toHaveLength(127);
   });
 });
 

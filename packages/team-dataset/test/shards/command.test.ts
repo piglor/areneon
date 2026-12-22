@@ -32,7 +32,7 @@ describe("the shard command line", () => {
     expect(snapshot.parent_snapshot_hash).toBe("a".repeat(64));
     expect(snapshot.logical_snapshot_hash).toBe(summary.logical_snapshot_hash);
     const verified = await run(["verify", "--snapshot", summary.snapshot_file, "--shards", outDir, "--dataset", DATASET_DIR, "--labels", labels, "--shard-rows", "50"]);
-    expect(verified).toEqual({ code: 0, out: [JSON.stringify({ verified: { dev: 120, validation: 120 } })], err: [] });
+    expect(verified).toEqual({ code: 0, out: [JSON.stringify({ verified: { dev: 127, validation: 127 } })], err: [] });
   });
 
   it("converts every split by default and takes the shard size from 2^18", async () => {
@@ -66,7 +66,7 @@ describe("the shard command line", () => {
     const file = (JSON.parse(written.out[0] as string) as { snapshot_file: string }).snapshot_file;
     const result = await run(["verify", "--snapshot", file, "--shards", outDir, "--dataset", DATASET_DIR, "--labels", labels]);
     expect(result.code).toBe(1);
-    expect(result.err[0]).toMatch(/refused: dev: 120 rows need 1 shards/);
+    expect(result.err[0]).toMatch(/refused: dev: 127 rows need 1 shards/);
   });
 
   it("reports usage errors with exit code 2", async () => {

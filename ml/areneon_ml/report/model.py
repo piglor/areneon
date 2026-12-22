@@ -50,6 +50,7 @@ from areneon_ml.loop.league import (
     read_league_run_record,
 )
 from areneon_ml.loop.metrics import METRICS_DIR, MetricsError, metrics_path, read_run_metrics
+from areneon_ml.loop.private_refusals import ByOpponentClass, by_opponent_class
 from areneon_ml.loop.records import family_label
 from areneon_ml.loop.sheet_counts import SheetCounts, read_sheet_counts
 from areneon_ml.loop.sheet_counts import total as sheet_total
@@ -207,6 +208,10 @@ class GenerationFacts:
     #: The opponent sheet blocks the pair's seats built in the games, summed (None for a pair that
     #: does not read ``opponent_sheet``), with E4's validity rule (``loop/sheet_counts``).
     sheet: SheetCounts | None = None
+    #: The closed-sheet games' counts by the class of the opponent's team (``private`` or
+    #: ``synthetic``), summed; None unless a game row carries the split (a pool with a private
+    #: component). Numbers only (``loop/private_refusals``).
+    sheet_by_opponent: ByOpponentClass | None = None
 
 
 @dataclass(frozen=True)
@@ -534,6 +539,12 @@ def _sheet_total(games: Sequence[Any]) -> SheetCounts | None:
     return sheet_total(found) if found else None
 
 
+def by_opponent_of(games: Sequence[Any]) -> ByOpponentClass | None:
+    """The rows' ``sheet_by_opponent`` summed per class; None when no row carries one."""
+    found = [g.sheet_by_opponent for g in games if g.sheet_by_opponent is not None]
+    return by_opponent_class(found) if found else None
+
+
 def _played_generation(
     number: int, path: Path, config: RunConfig, manifest_sha: str, inputs: dict[str, str]
 ) -> GenerationFacts:
@@ -589,6 +600,7 @@ def _played_generation(
         causes,
         train,
         sheet=_sheet_total(file.games),
+        sheet_by_opponent=by_opponent_of(file.games),
     )
 
 

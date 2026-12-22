@@ -6,7 +6,7 @@
 
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadRulesSnapshot, readTrainingRunConfig, resolveFormat } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it } from "vitest";
@@ -20,10 +20,11 @@ import { datasetTeamPool } from "../src/loop-pool.ts";
 import { createOpponentTeams } from "../src/opponent-teams.ts";
 import { playSweepBattle } from "../src/reducer-sweep.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
 const SOURCE = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-const raw = JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as Record<string, unknown>;
+const raw = activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 (raw.generation as Record<string, unknown>).excluded_abilities = ["Illusion"];
 raw.team_dataset = { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) };
 const config = readTrainingRunConfig(raw);
@@ -116,11 +117,11 @@ describe("the teams port and the worlds port share one identity", () => {
   const context = { engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest, arm: "generator-matched" } as const;
   const files = searchWorldsFiles(FORMAT);
 
-  it.each(["belief.v1.json", "belief.damage-v1.json", "belief.speed-v1.json"])("equal identity_hash for %s (evidence checks on or off)", (name) => {
+  it.each(["belief.v1.json", "belief.damage-v1.json", "belief.damage-v2.json", "belief.speed-v1.json"])("equal identity_hash for %s (evidence checks on or off)", (name) => {
     const model = join(scratch, name);
     cpSync(files.model_dir, model, { recursive: true });
     writeFileSync(join(model, "belief.v1.json"), readFileSync(join(files.model_dir, name)));
-    const f = { ...files, model_dir: model, generator_prior_file: join(model, "generator-matched.uniform-v1.27c735b6.json"), role_sets_prior_file: join(model, "role-sets.fill-uniform-v1.27c735b6.json") };
+    const f = { ...files, model_dir: model, generator_prior_file: join(model, basename(files.generator_prior_file)), role_sets_prior_file: join(model, basename(files.role_sets_prior_file)) };
     const teams = createOpponentTeams(context, { files: f });
     const worlds = createSearchWorlds(context, f);
     expect(teams.identity_hash).toBe(worlds.identity_hash);
@@ -128,13 +129,13 @@ describe("the teams port and the worlds port share one identity", () => {
     expect(teams.belief_config_hash).toBe(worlds.belief_config_hash);
   });
 
-  it("the three configs give three identities", () => {
-    const ids = ["belief.v1.json", "belief.damage-v1.json", "belief.speed-v1.json"].map((name) => {
+  it("the four configs give four identities", () => {
+    const ids = ["belief.v1.json", "belief.damage-v1.json", "belief.damage-v2.json", "belief.speed-v1.json"].map((name) => {
       const model = join(scratch, `distinct-${name}`);
       cpSync(files.model_dir, model, { recursive: true });
       writeFileSync(join(model, "belief.v1.json"), readFileSync(join(files.model_dir, name)));
       return createOpponentTeams(context, { files: { ...files, model_dir: model } }).identity_hash;
     });
-    expect(new Set(ids).size).toBe(3);
+    expect(new Set(ids).size).toBe(4);
   });
 });

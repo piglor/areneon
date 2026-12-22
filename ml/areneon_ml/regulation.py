@@ -78,3 +78,53 @@ _ACTIVE = active_regulation()
 ACTIVE_FORMAT = _ACTIVE["format_id"]
 ACTIVE_OPEN_FORMAT = _ACTIVE["open_format_id"]
 ACTIVE_REGULATION = _ACTIVE["regulation"]
+
+
+class ActiveSampleError(ValueError):
+    """A contract sample cannot be re-read for the active regulation."""
+
+
+# The sample fields holding a hash of something bound to the sample's format (same list in TS).
+FORMAT_BOUND_KEYS = (
+    "admission_hash",
+    "backend_commit",
+    "dataset_hash",
+    "feature_set_hash",
+    "search_config_hash",
+    "training_set_hash",
+)
+
+
+def _find_bound(value: Any, path: str) -> str | None:
+    if isinstance(value, list):
+        for index, item in enumerate(value):
+            found = _find_bound(item, f"{path}[{index}]")
+            if found is not None:
+                return found
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if key in FORMAT_BOUND_KEYS:
+                return f"{path}/{key}"
+            found = _find_bound(item, f"{path}/{key}")
+            if found is not None:
+                return found
+    return None
+
+
+def active_format_sample(sample: Any) -> Any:
+    """A deep copy of a contract sample for the active format (the twin of ``activeFormatSample``).
+
+    The samples under ``fixtures/contracts/`` are frozen at the sample engine and its format, so a
+    test that runs one against the live engine must not play the frozen format. A sample holding
+    a hash bound to its own format has no active-format equivalent: it is refused by name and
+    never passed through. Tests of the samples themselves read them as they are.
+    """
+    if not isinstance(sample, dict) or not isinstance(sample.get("format_id"), str):
+        raise ActiveSampleError("the sample has no format_id to rebind")
+    bound = _find_bound(sample, "")
+    if bound is not None:
+        raise ActiveSampleError(
+            f"the sample holds {bound}, a hash bound to its own format: "
+            f"there is no {ACTIVE_FORMAT} equivalent"
+        )
+    return {**json.loads(json.dumps(sample)), "format_id": ACTIVE_FORMAT}

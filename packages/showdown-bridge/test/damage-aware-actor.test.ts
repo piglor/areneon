@@ -29,7 +29,7 @@ const rollOf = (id: string): number => 1 + ([...id].reduce((sum, ch) => sum + ch
 /** Opponent actives as the reader shows them, by choice location (2 for the first slot, 1 for the second). */
 const foesAt = (c: Captured) => {
   const state = stateOf(c);
-  return Object.keys(state.opponent.slots).sort().map((letter, position, all) => ({ loc: all.length - position, mon: state.opponent.roster[state.opponent.slots[letter] as number] as PublicMon }));
+  return Object.keys(state.opponent.slots).sort().flatMap((letter, position, all) => (state.opponent.slots[letter] === null ? [] : [{ loc: all.length - position, mon: state.opponent.roster[state.opponent.slots[letter] as number] as PublicMon }]));
 };
 
 /** The test's own reading of a candidate's score under `stubProbe`: constant per move, spread = sum over the foes, ally and status = 0. */

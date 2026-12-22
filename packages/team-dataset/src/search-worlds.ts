@@ -5,7 +5,7 @@
 // (the stream `sampleWorlds` gives world `index`). There is one sampler, in the model; this file adds none.
 //
 // Two prior arms through the same `sample`. Primary: the committed `generator-matched` prior, for opponents the
-// `uniform-v1` generator drew (labelled as an upper bound for this evaluation). Secondary: the committed
+// `mixture-r-v1` generator drew (labelled as an upper bound for this evaluation). Secondary: the committed
 // `role-sets` prior, whose fill is the primary prior (checked by hash) and whose table is the golden role-set
 // table (checked by hash). A prior of another format is refused by `readUsagePrior` against the vocabulary
 // (review finding N10: never the M-C prior silently after a pin bump); a prior not derived from the committed generator config
@@ -14,9 +14,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { belief, beliefIdentityHash, createSampler, type SetLegality, worldStream } from "@areneon/opponent-model";
+import { belief, beliefIdentityHash, createSampler, type SetLegality, shownSpeciesPart, worldStream } from "@areneon/opponent-model";
+import { shownSpecies } from "../../public-state/src/index.ts";
 import {
   beliefConfigHash,
+  closedSheetFiles,
   evidenceCheckFormats,
   createSetLegality,
   type Engine,
@@ -51,7 +53,7 @@ export interface SearchWorldsFiles {
   readonly model_dir: string;
   readonly generator_prior_file: string;
   readonly role_sets_prior_file: string;
-  /** `config/teams/<format>/generator.json`. */
+  /** The generator config the primary prior was derived from (all three files are the ones the closed-sheet belief record names by hash). */
   readonly generator_file: string;
   /** The golden engine-data table the generator config is read against. */
   readonly engine_data_file: string;
@@ -63,9 +65,7 @@ export const searchWorldsFiles = (formatId: string): SearchWorldsFiles => {
   const model_dir = join(REPO_ROOT, "config", "opponent-model", formatId);
   return {
     model_dir,
-    generator_prior_file: join(model_dir, "generator-matched.uniform-v1.27c735b6.json"),
-    role_sets_prior_file: join(model_dir, "role-sets.fill-uniform-v1.27c735b6.json"),
-    generator_file: join(REPO_ROOT, "config", "teams", formatId, "generator.json"),
+    ...closedSheetFiles(REPO_ROOT, formatId),
     engine_data_file: join(REPO_ROOT, "fixtures", "showdown", formatId, "engine-data.json"),
     role_sets_file: join(REPO_ROOT, "fixtures", "showdown", formatId, "role-sets.json"),
   };
@@ -85,7 +85,7 @@ const json = (file: string): unknown => JSON.parse(readFileSync(file, "utf8")) a
 /** What an arm is built from, shared by the world port and the full-team port (`opponent-teams.ts`). */
 export interface ArmParts {
   readonly prior: ReturnType<typeof readUsagePrior>;
-  readonly view: TeamVocabulary & { readonly vocabulary_hash: string };
+  readonly view: TeamVocabulary & { readonly vocabulary_hash: string; readonly shown_species: Readonly<Record<string, string>> };
   readonly beliefConfig: ReturnType<typeof readBeliefConfig>;
   readonly sampler: ReturnType<typeof createSampler>;
   readonly prior_hash: string;
@@ -97,6 +97,14 @@ export interface ArmParts {
 export const BELIEF_CONFIG_FILE = "belief.v1.json";
 /** The belief config of the opponent sheet block (`createBeliefFeatures`): `belief.v1.json` and a support floor, so a sheet value the prior lacks is still explained. */
 export const SHEET_BELIEF_CONFIG_FILE = "belief.v2.json";
+
+/**
+ * The belief's view of a team vocabulary: the record, its hash and the engine's shown-species table of its format (a missing
+ * table is a `ShownSpeciesError`: a view never leaves the hidden formes out).
+ */
+export function beliefView(vocabulary: TeamVocabulary): TeamVocabulary & { readonly vocabulary_hash: string; readonly shown_species: Readonly<Record<string, string>> } {
+  return { ...vocabulary, vocabulary_hash: teamVocabularyHash(vocabulary), shown_species: shownSpecies(vocabulary.format_id) };
+}
 
 export function armParts(context: SearchWorldsContext, files: SearchWorldsFiles = searchWorldsFiles(context.vocabulary.format_id), legality?: SetLegality, configFile: string = BELIEF_CONFIG_FILE): ArmParts {
   const { engine, vocabulary, reader_sha256, manifest, arm } = context;
@@ -115,10 +123,10 @@ export function armParts(context: SearchWorldsContext, files: SearchWorldsFiles 
   const beliefConfig = readBeliefConfig(json(join(files.model_dir, configFile)), vocabulary);
   const prior_hash = usagePriorHash(prior);
   const belief_config_hash = beliefConfigHash(beliefConfig);
-  const vocabulary_hash = teamVocabularyHash(vocabulary);
-  const view = { ...vocabulary, vocabulary_hash };
+  const view = beliefView(vocabulary);
+  const { vocabulary_hash } = view;
   const sampler = createSampler({ legality: legality ?? createSetLegality({ engine, vocabulary }), spreads: generatorSpreadSampler(vocabulary, generator) });
-  return { prior, view, beliefConfig, sampler, prior_hash, belief_config_hash, identity_hash: beliefIdentityHash({ prior_hash, belief_config_hash, vocabulary_hash, reader_sha256, version_manifest: manifest, ...evidenceCheckFormats(beliefConfig) }) };
+  return { prior, view, beliefConfig, sampler, prior_hash, belief_config_hash, identity_hash: beliefIdentityHash({ prior_hash, belief_config_hash, vocabulary_hash, reader_sha256, version_manifest: manifest, ...evidenceCheckFormats(beliefConfig), ...shownSpeciesPart(prior, view.shown_species) }) };
 }
 
 export function createSearchWorlds(context: SearchWorldsContext, files: SearchWorldsFiles = searchWorldsFiles(context.vocabulary.format_id)): WorldSamplePort {

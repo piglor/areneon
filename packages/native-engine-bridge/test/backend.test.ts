@@ -89,6 +89,8 @@ describe("start", () => {
   it("reports a server refusal and a start without a handle as that battle's outcome", () => {
     const refused = backendWith((b) => ({ items: items(b).map(() => ({ ok: false, error: "RuntimeError" })) }));
     expect(refused.backend.start([start()])[0]).toMatchObject({ ok: false, error: { message: "the server refused the call (RuntimeError)" } });
+    const unported = backendWith((b) => ({ items: items(b).map(() => ({ ok: false, error: "ValueError", refusal: "unsupported item mirrorherb (Garchomp): the engine does not simulate mirrorherb" })) }));
+    expect(unported.backend.start([start()])[0]).toMatchObject({ ok: false, error: { message: "the server refused the call (ValueError: unsupported item mirrorherb (Garchomp): the engine does not simulate mirrorherb)" } });
     const unnamed = backendWith((b) => ({ items: items(b).map(() => ok(output())) }));
     expect(unnamed.backend.start([start()])[0]).toMatchObject({ ok: false, error: { message: "the server gave a started battle no handle" } });
   });

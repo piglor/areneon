@@ -9,6 +9,7 @@ import { DEFAULT_SHOWDOWN_DIR, type Engine, EngineError, loadEngine } from "../s
 import { GOLDEN_DIR, GOLDEN_FORMAT } from "../src/golden.ts";
 import {
   exportRoleSets,
+  exportRoleSetsReport,
   readRoleSetTable,
   ROLE_SETS_FILE,
   ROLE_SETS_SUMMARY,
@@ -56,17 +57,17 @@ const firstSet = (source: Source, species = "venusaur") => (source[species] as S
 
 describe("the golden role-set table (ADR-020 section 3)", () => {
   it("re-exports to the same bytes and the same hash at the pin", () => {
-    const fresh = exportRoleSets(engine, GOLDEN_FORMAT, vocabulary, table);
+    const { table: fresh, dropped } = exportRoleSetsReport(engine, GOLDEN_FORMAT, vocabulary, table);
     expect(readFileSync(join(GOLDEN_DIR, ROLE_SETS_FILE), "utf8")).toBe(bytes(fresh));
-    expect(readFileSync(join(GOLDEN_DIR, ROLE_SETS_SUMMARY), "utf8")).toBe(bytes(roleSetSummary(fresh)));
+    expect(readFileSync(join(GOLDEN_DIR, ROLE_SETS_SUMMARY), "utf8")).toBe(bytes(roleSetSummary(fresh, dropped)));
     expect(roleSetTableHash(fresh)).toBe(roleSetTableHash(golden));
     expect(readRoleSetTable(golden, vocabulary)).toEqual(fresh);
   });
 
   it("records the pinned file's counts, its hash and the hashes of what it was resolved against", () => {
     const summary = roleSetSummary(golden);
-    expect(summary.counts.species).toBe(342);
-    expect(summary.counts.sets).toBe(495);
+    expect(summary.counts.species).toBe(golden.species.length);
+    expect(summary.counts.sets).toBe(golden.species.flatMap((x) => x.sets).length);
     expect(golden.source_path).toBe(SOURCE);
     expect(golden.source_sha256).toBe(createHash("sha256").update(pinnedSource).digest("hex"));
     expect(golden.showdown_commit).toBe(engine.commit);
@@ -109,19 +110,63 @@ describe("exportRoleSets fails closed on a doctored source", () => {
     refused((s) => ((s as Record<string, unknown>).notaspecies = s.venusaur), "species notaspecies is not in the engine-data table");
   });
 
-  it("refuses a species outside the roster", () => {
-    refused((s) => ((s as Record<string, unknown>)[outsideRoster.id] = s.venusaur), `species ${outsideRoster.id} is not in the team vocabulary roster`);
+  it("skips a species outside the roster: the sets file is shared by the formats of its mod", () => {
+    const fresh = doctored((s) => ((s as Record<string, unknown>)[outsideRoster.id] = s.venusaur));
+    expect(fresh.species.some((x) => x.id === outsideRoster.id)).toBe(false);
+    expect({ ...fresh, source_sha256: golden.source_sha256 }).toEqual(golden);
   });
 
-  it("refuses a move name the table does not know, and a move the validator does not accept on the species", () => {
+  it("refuses a move name the table does not know", () => {
     refused((s) => ((firstSet(s).movepool as string[])[0] = "Not A Move"), "move Not A Move is not in the engine-data table");
-    refused((s) => ((firstSet(s).movepool as string[])[0] = outsidePool.name), `move ${outsidePool.name} is not accepted by the validator on venusaur`);
   });
 
-  it("refuses an ability name the table does not know, and an ability the validator does not accept on the species", () => {
+  it("refuses an ability name the table does not know", () => {
     refused((s) => ((firstSet(s).abilities as string[])[0] = "Not An Ability"), "ability Not An Ability is not in the engine-data table");
-    refused((s) => ((firstSet(s).abilities as string[])[0] = "Blaze"), "ability Blaze is not accepted by the validator on venusaur");
-    refused((s) => ((firstSet(s, "venusaurmega").abilities as string[])[0] = "Blaze"), "ability Blaze is not accepted by the validator on venusaurmega");
+  });
+
+  /** The export of a doctored source with what it dropped. */
+  function droppedBy(change: (source: Source) => void, using: Engine = engine) {
+    const source = JSON.parse(pinnedSource) as Source;
+    change(source);
+    const dir = join(scratch, String(n++));
+    mkdirSync(join(dir, "data/random-battles/champions"), { recursive: true });
+    writeFileSync(join(dir, SOURCE), JSON.stringify(source));
+    return exportRoleSetsReport(using, GOLDEN_FORMAT, vocabulary, table, dir);
+  }
+
+  it("drops a set whose move the validator does not accept on the species, and reports it", () => {
+    const { table: fresh, dropped } = droppedBy((s) => ((firstSet(s).movepool as string[])[0] = outsidePool.name));
+    expect(dropped).toEqual([{ species: "venusaur", set: 0, field: "movepool", name: outsidePool.name, reason: `move ${outsidePool.name} is not accepted by the validator on venusaur` }]);
+    // the M-D table holds one Venusaur set: dropping it leaves no Venusaur entry
+    expect(fresh.species.find((x) => x.id === "venusaur")?.sets.length ?? 0).toBe((golden.species.find((x) => x.id === "venusaur")?.sets.length as number) - 1);
+    expect(roleSetSummary(fresh, dropped).dropped.count).toBe(1);
+  });
+
+  it("drops a set whose ability the validator does not accept, and every other species stays as it was", () => {
+    const { table: fresh, dropped } = droppedBy((s) => {
+      (firstSet(s, "venusaurmega").abilities as string[])[0] = "Blaze";
+      (firstSet(s).abilities as string[])[0] = "Blaze";
+    });
+    expect(dropped.map((d) => [d.species, d.field, d.reason])).toEqual([
+      ["venusaur", "abilities", "ability Blaze is not accepted by the validator on venusaur"],
+      ["venusaurmega", "abilities", "ability Blaze is not accepted by the validator on venusaurmega"],
+    ]);
+    expect(fresh.species.filter((x) => x.id !== "venusaur" && x.id !== "venusaurmega")).toEqual(golden.species.filter((x) => x.id !== "venusaur" && x.id !== "venusaurmega"));
+  });
+
+  it("counts a set with two refusals once, and drops a species left without a set", () => {
+    const { table: fresh, dropped } = droppedBy((s) => {
+      Object.assign(firstSet(s), { abilities: ["Blaze"], movepool: [outsidePool.name] });
+      (s.venusaur as { sets: unknown[] }).sets = [(s.venusaur as { sets: unknown[] }).sets[0]];
+    });
+    expect(dropped.length).toBe(2);
+    expect(roleSetSummary(fresh, dropped).dropped.count).toBe(1);
+    expect(fresh.species.some((x) => x.id === "venusaur")).toBe(false);
+  });
+
+  it("reports nothing for an unchanged source", () => {
+    expect(droppedBy(() => undefined).dropped).toEqual([]);
+    expect(roleSetSummary(golden).dropped).toEqual({ count: 0, sets: [] });
   });
 
   it("refuses a shape it does not know", () => {
@@ -180,8 +225,9 @@ describe("exportRoleSets and a Mega forme's item data", () => {
 
   it("accepts a stone that maps the Mega forme from the forme the ability belongs to, and refuses one that does not", () => {
     // venusaurmega's roster ability is Thick Fat; the sets name Chlorophyll, Venusaur's.
-    expect(doctored(() => undefined, withStone(() => ({ Venusaur: "Venusaur-Mega", Other: "Other-Mega" })), ).species.length).toBe(342);
-    refused(() => undefined, "ability Chlorophyll is not accepted by the validator on venusaurmega", withStone(() => ({ Charizard: "Venusaur-Mega" })));
+    expect(doctored(() => undefined, withStone(() => ({ Venusaur: "Venusaur-Mega", Other: "Other-Mega" })), ).species.length).toBe(golden.species.length);
+    const { dropped } = exportRoleSetsReport(withStone(() => ({ Charizard: "Venusaur-Mega" })), GOLDEN_FORMAT, vocabulary, table, DEFAULT_SHOWDOWN_DIR);
+    expect(dropped.map((d) => d.reason)).toContain("ability Chlorophyll is not accepted by the validator on venusaurmega");
   });
 });
 

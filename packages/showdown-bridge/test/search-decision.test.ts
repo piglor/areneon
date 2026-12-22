@@ -7,7 +7,7 @@ import { loadSearchConfig } from "../src/search-config.ts";
 import type { DecisionWorlds, WorldSampler } from "../src/world-sampler.ts";
 import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
-const label = loadSearchConfig(ACTIVE_FORMAT, "rerank-1-label.v1.27c735b6");
+const label = loadSearchConfig(ACTIVE_FORMAT, "rerank-1-label.v2.a2eddd7d");
 const cand = (choice: string, pending = false): Candidate => ({ choice, pending });
 const input = (candidates: Candidate[]): LabelInput => ({ world: {} as never, channel: [], candidates, prior_ppm: candidates.map(() => 500_000), stream: new Uint8Array(32) });
 const depsWith = (sampled: DecisionWorlds): SearchDecisionDeps => ({ config: label, sampler: { sample: () => sampled } as unknown as WorldSampler } as unknown as SearchDecisionDeps);

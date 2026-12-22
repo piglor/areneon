@@ -186,7 +186,7 @@ describe("invariance: the belief and the worlds do not depend on what the oppone
 });
 
 describe("invariance with the damage evidence on", () => {
-  const damageConfig = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "belief.damage-v1.json"), "utf8")), realVocabulary);
+  const damageConfig = readBeliefConfig(JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", FORMAT, "belief.damage-v2.json"), "utf8")), realVocabulary);
   const config = { ...hiding, damage_evidence: damageConfig.damage_evidence! };
 
   /** The belief of p1 at a request with the damage port built from p1's own lines and team, or from a port the caller supplies. */
@@ -223,7 +223,8 @@ describe("invariance with the damage evidence on", () => {
 
   it("has teeth: a port that consults the real opponent team gives different beliefs for the two teams", async () => {
     let differing = 0;
-    for (const battle of battles) {
+    // more battles than the other checks use: the leak changes a digest only where an item's name residue differs
+    for (const battle of loadRandomCorpus().slice(0, 9)) {
       const theirs = withGenders(battle.teams.p2);
       const other = mutated(theirs);
       const a = await play(battle, theirs, "keep");
@@ -286,7 +287,8 @@ describe("invariance with the speed evidence on (ticket #1133)", () => {
 
   it("has teeth: a port that consults the real opponent team gives different beliefs for the two teams", async () => {
     let differing = 0;
-    for (const battle of battles) {
+    // more battles than the other checks use: the leak changes a digest only where an item's name residue differs
+    for (const battle of loadRandomCorpus().slice(0, 9)) {
       const theirs = withGenders(battle.teams.p2);
       const other = mutated(theirs);
       const a = await play(battle, theirs, "keep");

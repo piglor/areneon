@@ -1666,7 +1666,7 @@
      }
     ]
    },
-   "digest": "cfe4f583a634429c520f45651131cf456e7becadb8b15acc8708afd1bcb7e079"
+   "digest": "176dabe24ca8d0c7a36d7dafab21c1eafdf511b0e91524d76bc272a2289e6793"
   },
   {
    "name": "battle",
@@ -2376,7 +2376,7 @@
      }
     ]
    },
-   "digest": "58c68e15cf59f59ca0c46da1ada656b7a46f70aaa37717d36757b23a6c76ebe2"
+   "digest": "3fa0a4357d92a0717a495f267d1ee20b615854876021c6df1ac8b7e598351a10"
   },
   {
    "name": "battle-a2",
@@ -3086,7 +3086,7 @@
      }
     ]
    },
-   "digest": "58c68e15cf59f59ca0c46da1ada656b7a46f70aaa37717d36757b23a6c76ebe2"
+   "digest": "3fa0a4357d92a0717a495f267d1ee20b615854876021c6df1ac8b7e598351a10"
   }
  ],
  "digest_encoder": "fixtures/contracts/v1/training-run-config/valid/tiny.json (model.encoder)"

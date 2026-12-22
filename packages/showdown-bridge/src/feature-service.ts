@@ -121,7 +121,7 @@ export function createFeatureService(spec: FeatureServiceSpec, engineOverride?: 
   };
 }
 
-const causesDelta = (before: Record<string, number>, after: Record<string, number>): Record<string, number> => Object.fromEntries(Object.entries(after).map(([cause, count]) => [cause, count - (before[cause] ?? 0)]).filter(([, count]) => (count as number) > 0));
+export const causesDelta = (before: Record<string, number>, after: Record<string, number>): Record<string, number> => Object.fromEntries(Object.entries(after).map(([cause, count]) => [cause, count - (before[cause] ?? 0)]).filter(([, count]) => (count as number) > 0));
 
 const beliefDelta = (before: BeliefFeatureCounts, after: BeliefFeatureCounts): BeliefFeatureCounts => ({
   decisions: after.decisions - before.decisions,

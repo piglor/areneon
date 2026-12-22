@@ -22,6 +22,7 @@ export function renderInventoryDoc(inv: MechanicsInventory, weights: WeightsRepo
   const index = buildIndex(inv);
   const lists: Record<Kind, typeof inv.moves> = { move: inv.moves, ability: inv.abilities, item: inv.items, condition: inv.conditions };
   const own = (e: (typeof inv.moves)[number]): boolean => e.defined_in === undefined || e.defined_in === "table";
+  const usage = weights.coverage.usage_independence;
   const out: string[] = [
     "# Mechanics coverage inventory",
     "",
@@ -29,7 +30,7 @@ export function renderInventoryDoc(inv: MechanicsInventory, weights: WeightsRepo
     "",
     `Format \`${inv.format_id}\` (mod \`${inv.mod}\`), Showdown pin \`${inv.showdown_commit.slice(0, 8)}\`. Inventory format \`${inv.inventory_format}\`.`,
     "",
-    "Every id and handler below is read from the pinned engine's data for the format's mod by reflection; nothing is a hand list. The weights are the committed `fixtures-v1` dev split (never validation) and the Smogon usage weight table (aggregate public data, ADR-020). Run-Episode weights are counts printed by the script and journaled on the ticket, never committed.",
+    `Every id and handler below is read from the pinned engine's data for the format's mod by reflection; nothing is a hand list. The weights are the committed \`fixtures-v1\` dev split (never validation)${weights.usage === undefined ? "" : " and the Smogon usage weight table (aggregate public data, ADR-020)"}. Run-Episode weights are counts printed by the script and journaled on the ticket, never committed.`,
     "",
     "## How many damage-relevant handlers the roster reaches",
     "",
@@ -62,18 +63,18 @@ export function renderInventoryDoc(inv: MechanicsInventory, weights: WeightsRepo
     "",
     "## What a build order covers",
     "",
-    `A backend that implements the top N damage-relevant entities covers a team when every such entity of the team is among them. Dataset: ${weights.dataset.teams} teams of \`${weights.dataset.id}\` (dev split). Two teams make a game, so the share of games is about the square of the share of teams. The usage column is an independence estimate (each entity held by a team with the probability the usage table gives it, entities independent); it has no teams to count.`,
+    `A backend that implements the top N damage-relevant entities covers a team when every such entity of the team is among them. Dataset: ${weights.dataset.teams} teams of \`${weights.dataset.id}\` (dev split). Two teams make a game, so the share of games is about the square of the share of teams.${usage === undefined ? "" : " The usage column is an independence estimate (each entity held by a team with the probability the usage table gives it, entities independent); it has no teams to count."}`,
     "",
     ...table(
-      ["Teams covered", "Entities (dataset)", "Handler names (dataset)", "Entities (usage estimate)"],
-      SHARES.map((share) => [percent(share), entitiesFor(weights.coverage.teams, share) ?? "never", entitiesFor(weights.coverage.handler_names, share) ?? "never", entitiesFor(weights.coverage.usage_independence, share) ?? "never"]),
+      ["Teams covered", "Entities (dataset)", "Handler names (dataset)", ...(usage === undefined ? [] : ["Entities (usage estimate)"])],
+      SHARES.map((share) => [percent(share), entitiesFor(weights.coverage.teams, share) ?? "never", entitiesFor(weights.coverage.handler_names, share) ?? "never", ...(usage === undefined ? [] : [entitiesFor(usage, share) ?? "never"])]),
     ),
     "",
     ...table(
-      ["Top N entities", "Teams covered", "Games covered (about)", "Usage estimate (teams)"],
+      ["Top N entities", "Teams covered", "Games covered (about)", ...(usage === undefined ? [] : ["Usage estimate (teams)"])],
       STEPS.filter((n) => n < weights.coverage.teams.order.length).map((n) => {
         const teams = weights.coverage.teams.covered_ppm[n] as number;
-        return [n, percent(teams), percent(Math.floor((teams * teams) / 1_000_000)), percent(weights.coverage.usage_independence.covered_ppm[n] as number)];
+        return [n, percent(teams), percent(Math.floor((teams * teams) / 1_000_000)), ...(usage === undefined ? [] : [percent(usage.covered_ppm[n] as number)])];
       }),
     ),
     "",
@@ -82,10 +83,10 @@ export function renderInventoryDoc(inv: MechanicsInventory, weights: WeightsRepo
     "## Top entities by dataset teams",
     "",
     ...table(
-      ["Rank", "Entity", "Damage handlers", "Dataset teams", "Usage (slot share)"],
+      ["Rank", "Entity", "Damage handlers", "Dataset teams", ...(usage === undefined ? [] : ["Usage (slot share)"])],
       weights.coverage.teams.order.slice(0, 30).map((e, n) => {
         const w = weights.weights.find((x) => x.key === e.key);
-        return [n + 1, `\`${e.key}\``, (index.damage.get(e.key) ?? []).join(", "), e.count, percent(w?.usage_slot_ppm ?? 0)];
+        return [n + 1, `\`${e.key}\``, (index.damage.get(e.key) ?? []).join(", "), e.count, ...(usage === undefined ? [] : [percent(w?.usage_slot_ppm ?? 0)])];
       }),
     ),
     "",
@@ -118,7 +119,9 @@ export function renderInventoryDoc(inv: MechanicsInventory, weights: WeightsRepo
     "",
     "## Pairs",
     "",
-    `Pairs of damage-relevant moves, abilities and items (${weights.pairs.entities} entities, ${weights.pairs.independent_pairs} pairs): ${weights.pairs.pairs_seen} pairs are held together by at least one of the ${weights.pairs.teams} dataset teams, and ${weights.pairs.independent_ge_1e4} reach 10^-4 under the independence estimate of the usage table (ADR-028 section 5's input). The most frequent dataset pairs:`,
+    weights.pairs.independent_pairs === undefined
+      ? `Pairs of damage-relevant moves, abilities and items (${weights.pairs.entities} entities): ${weights.pairs.pairs_seen} pairs are held together by at least one of the ${weights.pairs.teams} dataset teams. The most frequent dataset pairs:`
+      : `Pairs of damage-relevant moves, abilities and items (${weights.pairs.entities} entities, ${weights.pairs.independent_pairs} pairs): ${weights.pairs.pairs_seen} pairs are held together by at least one of the ${weights.pairs.teams} dataset teams, and ${weights.pairs.independent_ge_1e4} reach 10^-4 under the independence estimate of the usage table (ADR-028 section 5's input). The most frequent dataset pairs:`,
     "",
     ...table(
       ["Entity", "Entity", "Dataset teams"],
@@ -130,7 +133,7 @@ export function renderInventoryDoc(inv: MechanicsInventory, weights: WeightsRepo
     "- A literal is found only when it is written as a string in one of the scan patterns; an id held in a variable is not. A handler body is read from the function's source text, so a start made through a helper is not seen.",
     `- ${inv.unresolved_starts.length} start${inv.unresolved_starts.length === 1 ? "" : "s"} name a condition the engine has no condition for${inv.unresolved_starts.length > 0 ? `: ${inv.unresolved_starts.map((s) => `\`${s}\``).join(", ")}` : ""}.`,
     "- Conditions no roster entity starts keep an empty `started_by`; the engine may still start them from simulation code (see the references above).",
-    "- The dataset is small (the committed dev split), so shares have coarse resolution; the usage estimate is independence-based and stated as such. Re-run after the Regulation M-D pin bump and read the diff against this baseline (#1103).",
+    `- The dataset is small (the committed dev split), so shares have coarse resolution; ${usage === undefined ? "there is no usage estimate: the format has no usage weight table yet" : "the usage estimate is independence-based and stated as such"}. Re-run after the Regulation M-D pin bump and read the diff against this baseline (#1103).`,
     "",
   );
   return out.join("\n");

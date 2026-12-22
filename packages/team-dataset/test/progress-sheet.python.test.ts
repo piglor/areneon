@@ -15,6 +15,7 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
@@ -32,7 +33,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
 
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "areneon-progress-sheet-"));
-    const tiny = json<{ seeds: Record<string, unknown>; model: { encoder: { options?: unknown } } }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json");
+    const tiny = activeFormatSample(json<{ seeds: Record<string, unknown>; model: { encoder: { options?: unknown } } }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"));
     const dataset = { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) };
     const manifest = resolveFormat(engine, FORMAT, loadRulesSnapshot(engine.commit)).manifest;
     const hash = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest }).features_hash;

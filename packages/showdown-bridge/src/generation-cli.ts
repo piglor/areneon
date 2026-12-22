@@ -49,6 +49,9 @@ export class ServiceLifetimeError extends UsageError {
 
 /** Where a run's teams come from: the CLI asks for the pool once the config and the engine are read. */
 /** What a native generation runner is handed: the run's single process, its worker client and pool, and the driver's standing (JSON). */
+/** The most policy workers a native generation spreads its routed Showdown games over. */
+export const MAX_NATIVE_POLICY_WORKERS = 6;
+
 export interface NativeGenerationContext {
   engine: Engine;
   config: TrainingRunConfig;
@@ -56,6 +59,8 @@ export interface NativeGenerationContext {
   policy_id: string;
   routed_policy_id: string;
   client: PolicyWorkerClient;
+  /** The further policy workers (`--policy-workers` beyond the first) the routed Showdown games are spread over with `client`. */
+  peers?: readonly PolicyWorkerClient[];
   pool: TrainingPool;
   out: string;
   state: unknown;
@@ -761,6 +766,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     const vouched = values.shard !== undefined ? exitWhenParentDies() : undefined; // before the pool and the workers, which take long; it also brings the digest of the pool file
     // A native generation is played by one process: refuse before any further game process starts, so the refusal is the first thing said.
     if (request.native_state !== undefined && (processes > 1 || sheet !== undefined || labelling)) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
+    if (request.native_state !== undefined && workerCount > MAX_NATIVE_POLICY_WORKERS) throw new UsageError(`a native generation takes at most ${MAX_NATIVE_POLICY_WORKERS} --policy-workers`);
     // Start the further game processes first: each loads its own pool while this one does.
     if (scratch !== undefined) {
       for (let index = 1; index < processes; index++) {
@@ -803,7 +809,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
       if (request.native_summary === undefined || request.routed_policy_id === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
       if (processes > 1 || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
       const summaryPath = request.native_summary;
-      const ran = await nativeRunner({ engine, config, generation, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
+      const ran = await nativeRunner({ engine, config, generation, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {

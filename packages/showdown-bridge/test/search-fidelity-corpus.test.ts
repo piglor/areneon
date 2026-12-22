@@ -166,7 +166,7 @@ describe("readFidelityTargets", () => {
     ["no description", () => { const g = good(); g.targets[0].description = 3; return g; }],
     ["a bad minimum", () => { const g = good(); g.targets[0].min_turns = 0; return g; }],
     ["a bad list", () => { const g = good(); g.targets[0].moves = [""]; return g; }],
-    ["a bad unreachable entry", () => { const g = good(); g.unreachable[0].reason = 1; return g; }],
+    ["a bad unreachable entry", () => { const g = good(); g.unreachable = [{ id: "never", description: "d", moves: ["tackle"], abilities: [], reason: "r" }]; g.unreachable[0].reason = 1; return g; }],
     ["a bad attempts count", () => ({ ...good(), attempts_per_target: 0 })],
     ["a bad per-target attempts count", () => { const g = good(); g.targets[0].attempts = 0; return g; }],
     ["a bad item list", () => { const g = good(); g.targets[0].items = [""]; return g; }],

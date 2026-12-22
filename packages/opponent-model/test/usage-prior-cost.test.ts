@@ -8,8 +8,8 @@ import { join } from "node:path";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 import { describe, expect, it } from "vitest";
 import { beliefDigest } from "../src/index.ts";
-import { beliefAt, games, points } from "./corpus.ts";
-import { ROOT, realVocabulary } from "./real.ts";
+import { beliefAt, games, points } from "./corpus-mc.ts";
+import { ROOT, realVocabulary } from "./real-mc.ts";
 
 const prior = JSON.parse(readFileSync(join(ROOT, "config", "opponent-model", realVocabulary.format_id, "usage-prior.2026-09-1630.v2.27c735b6.json"), "utf8")) as UsagePrior;
 

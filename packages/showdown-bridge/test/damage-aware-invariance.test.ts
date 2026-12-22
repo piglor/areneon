@@ -64,7 +64,7 @@ describe("hidden-information invariance (ADR-018 section 3)", () => {
   it("has teeth: a baseline given the opponent's real team makes different choices at such a request", async () => {
     let differing = 0;
     let compared = 0;
-    for (const battle of battles) {
+    for (const battle of corpus.slice(0, 14)) {
       const other = mutated(battle.teams.p2);
       const a = await play(battle, battle.teams.p2, () => newActor({ assume: cheating(() => battle.teams.p2) }));
       const b = await play(battle, other, () => newActor({ assume: cheating(() => other) }));

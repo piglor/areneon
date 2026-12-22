@@ -58,7 +58,8 @@ describe("the committed report", () => {
   it("says plainly that the game comparison waits for the captures, and reports the committed calc differential", () => {
     const doc = render();
     expect(doc).toContain("met only for hand-worked values");
-    expect(doc).toContain("1 listed divergence ");
+    const listed = (JSON.parse(readFileSync(new URL(`../../../fixtures/mechanics/${GOLDEN_FORMAT}/calc-divergences.json`, import.meta.url), "utf8")) as { divergences: unknown[] }).divergences.length;
+    expect(doc).toContain(`${listed} listed divergence${listed === 1 ? "" : "s"} `);
     expect(doc).toContain("`damage:always-crit:no_crit`");
     expect(doc).not.toContain("differential not built yet");
     expect(doc).toContain("#937, Wave 9");

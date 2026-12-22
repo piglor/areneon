@@ -111,7 +111,7 @@ interface RequestMon {
  * The team must be this player's own, set for set. It is checked against the
  * player's Team Preview request, the first in the channel: no Mega, Transform,
  * Trick or Knock Off has changed a forme, move or item yet. Each Pokémon there
- * must match one set by species, item, ability and its moves in any order
+ * must match one set by item, ability and its moves in any order
  * (and by nickname when the set has one). A mirror team with other items or
  * moves fails, as does a channel that does not start at Team Preview.
  * A mirror differing only in Stat Points, nature or level passes this
@@ -125,12 +125,14 @@ function assertOwnTeam(team: PrivateTeamSpec, lines: readonly string[]): void {
   if (preview.teamPreview !== true) {
     throw new ObservationError("the channel does not start at Team Preview, so the team cannot be checked (a channel after a rejoin is joined to the earlier one with continueChannel first)");
   }
-  const key = (species: string, item: string, ability: string, moves: readonly string[]): string =>
-    [toID(species), toID(item), toID(ability), ...moves.map(toID).sort()].join("|");
-  const sets = team.team.map((set) => ({ name: set.name, key: key(set.species, set.item, set.ability, set.moves) }));
+  // The species is not compared here: the request shows a Pokémon by the name the engine gives it (a Battle Bond
+  // Greninja shows as Greninja), which only the engine knows; `assertOwnTeamStats` compares the shown species with
+  // the engine's own `details` for the team.
+  const key = (item: string, ability: string, moves: readonly string[]): string => [toID(item), toID(ability), ...moves.map(toID).sort()].join("|");
+  const sets = team.team.map((set) => ({ name: set.name, key: key(set.item, set.ability, set.moves) }));
   for (const mon of preview.side.pokemon) {
     const name = mon.ident.slice(mon.ident.indexOf(": ") + 2);
-    const wanted = key(mon.details.split(",")[0] as string, mon.item, mon.baseAbility, mon.moves);
+    const wanted = key(mon.item, mon.baseAbility, mon.moves);
     const at = sets.findIndex((set) => set.key === wanted && (set.name === "" || set.name === name));
     if (at < 0) throw new ObservationError(`the team is not this player's: no set matches ${name}`);
     sets.splice(at, 1);

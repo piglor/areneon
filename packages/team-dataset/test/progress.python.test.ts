@@ -28,6 +28,7 @@ import { describe, expect, it } from "vitest";
 import { datasetValidationPool } from "../src/progress-pool.ts";
 import { engine } from "./support.ts";
 import { DATA, PYTHON, ROOT, describeProgress, env, gen, json, tree } from "./support/progress-run.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 describeProgress("the progress evaluation, tiny and on CPU", (fx, progress) => {
   it("evaluates both committed generations, twice, with byte-identical records", () => {
@@ -341,7 +342,7 @@ describeProgress("the progress evaluation, tiny and on CPU", (fx, progress) => {
 
     it("refuses a config without a team dataset", async () => {
       const plain = join(fx.dir, "plain-config.json");
-      writeFileSync(plain, JSON.stringify(json<Record<string, unknown>>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json")));
+      writeFileSync(plain, JSON.stringify(activeFormatSample(json<Record<string, unknown>>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"))));
       const refusal: string[] = [];
       const original = console.error;
       console.error = (m: unknown): void => void refusal.push(String(m));

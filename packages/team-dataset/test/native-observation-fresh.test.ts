@@ -4,9 +4,10 @@ import { interimPoolSource, readTrainingRunConfig } from "@areneon/showdown-brid
 import { describe, expect, it } from "vitest";
 import { FRESH_MAX_TURNS, FRESH_MIXES, FreshUsageError, freshRecipe, freshRecipes, parseFreshArgs, playRecipe, runKeyOf, seedHex } from "../src/native-observation-fresh.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const ROOT = fileURLToPath(new URL("../../..", import.meta.url));
-const tiny = readTrainingRunConfig(JSON.parse(readFileSync(`${ROOT}fixtures/contracts/v1/training-run-config/valid/tiny.json`, "utf8")));
+const tiny = readTrainingRunConfig(activeFormatSample(JSON.parse(readFileSync(`${ROOT}fixtures/contracts/v1/training-run-config/valid/tiny.json`, "utf8"))));
 const pool = interimPoolSource(engine, tiny);
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 

@@ -34,14 +34,13 @@ from areneon_ml.loop.warm_start import (
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ROLES, init_network
-from areneon_ml.regulation import ACTIVE_FORMAT
 
 from tests.ml.learner.support import edited_config, tiny_config
 from tests.ml.learner.test_clone import teacher_stream, written
 from tests.ml.loop.support import MANIFEST, FakePlayer, Killed, killer, make_loop, manifests
 from tests.ml.model.support import game
 
-FORMAT_DIR = Path(__file__).resolve().parents[3] / f"fixtures/showdown/{ACTIVE_FORMAT}"
+FORMAT_DIR = Path(__file__).resolve().parents[3] / "fixtures/showdown/gen9championsvgc2026regmc"
 
 TEACHER = "c" * 64
 
@@ -574,12 +573,17 @@ def committed_rebind(approval: int | None) -> tuple[rebind.Rebind, ...]:
     return (rebind.read_rebind(raw),)
 
 
+def frozen_game() -> GameData:
+    """The M-C table the approved rebind rebinds to (the active regulation has none)."""
+    return GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text("utf-8")))
+
+
 def old_clone(tmp_path: Path) -> tuple[Path, Path]:
     """A g200-shaped clone (checkpoint and record of the old cut, #1636) imported into a run."""
     table = json.loads((FORMAT_DIR / "history" / "engine-data.7244fe8e.json").read_text("utf-8"))
     old = rebind.history_game(table, FORMAT_DIR / "history" / "reducer-data.7244fe8e")
     assert encoder_version(old, tiny_config().model.encoder) != encoder_version(
-        game(), tiny_config().model.encoder
+        frozen_game(), tiny_config().model.encoder
     )
     clone_dir = clone_output(tmp_path / "clone", made_for=old)
     run_dir = tmp_path / "run"
@@ -592,8 +596,8 @@ def test_a_clone_of_the_old_cut_warm_starts_through_the_approved_rebind(
 ) -> None:
     clone_dir, run_dir = old_clone(tmp_path)
     monkeypatch.setattr(rebind, "load_rebinds", lambda: committed_rebind(1))
-    version = encoder_version(game(), tiny_config().model.encoder)
-    pair = load_warm_start(tiny_config(), clone_ids(clone_dir), game(), run_dir, version)
+    version = encoder_version(frozen_game(), tiny_config().model.encoder)
+    pair = load_warm_start(tiny_config(), clone_ids(clone_dir), frozen_game(), run_dir, version)
     assert set(pair.networks) == set(ROLES)
 
 
@@ -601,11 +605,11 @@ def test_a_clone_of_the_old_cut_is_refused_without_the_approval_or_the_record(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     clone_dir, run_dir = old_clone(tmp_path)
-    version = encoder_version(game(), tiny_config().model.encoder)
+    version = encoder_version(frozen_game(), tiny_config().model.encoder)
     ids = clone_ids(clone_dir)
     monkeypatch.setattr(rebind, "load_rebinds", lambda: committed_rebind(None))
     with pytest.raises(WarmStartError, match="no approval"):
-        load_warm_start(tiny_config(), ids, game(), run_dir, version)
+        load_warm_start(tiny_config(), ids, frozen_game(), run_dir, version)
     monkeypatch.setattr(rebind, "load_rebinds", lambda: ())
     with pytest.raises(WarmStartError, match="another engine-data table"):
-        load_warm_start(tiny_config(), ids, game(), run_dir, version)
+        load_warm_start(tiny_config(), ids, frozen_game(), run_dir, version)

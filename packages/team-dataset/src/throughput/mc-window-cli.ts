@@ -8,7 +8,7 @@
 //       exit 0: go; 1: no-go; 3: void or incomplete (no verdict); 2: usage
 //       a `mc-window/3` plan reads `OUT/<run id>/record.json` (the harness's records); a `mc-window/4` plan reads `OUT/<run id>/generation-run.json` (and `generation-void.json`,
 //       `generation-cost-run.json`) from `mc-generations.ts`
-import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, nativeLedgerPath } from "@areneon/showdown-bridge";
 import { accessSync, constants, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -34,7 +34,7 @@ export interface McWindowIo {
 const OPTIONS = {
   plan: { type: "string", default: "config/throughput/mc-window.json" },
   config: { type: "string" }, "battle-ledger": { type: "string" }, "battle-form": { type: "string", default: `config/backends/${ACTIVE_FORMAT}.native-battle.routing.27c735b6-b50684fa-c50d7fe32bcd.jsonl` },
-  "probe-ledger": { type: "string", default: `config/backends/${ACTIVE_FORMAT}.native-probe.admission.27c735b6-f1623a2d.jsonl` },
+  "probe-ledger": { type: "string", default: nativeLedgerPath(ACTIVE_FORMAT, "probe-ledger") },
   "form-table": { type: "string", default: `fixtures/showdown/${ACTIVE_FORMAT}/form-table.json` },
   "seat-admission": { type: "string" }, "l1-pid": { type: "string" }, "module-root": { type: "string" }, "wave-extension-dir": { type: "string" },
   "showdown-root": { type: "string", default: "vendor/pokemon-showdown" }, "run-dir": { type: "string" }, "checkpoint-a": { type: "string" }, "checkpoint-b": { type: "string" },

@@ -1,7 +1,7 @@
 // The Python driver's native runner (N7 S7f): the standing it is handed becomes a resumed standing, and the generation is played into `out`.
 // With the pool's entities not admitted by the test ledger every game is routed to Showdown, which exercises the whole path (resume, routing,
 // attempt, commit, record) without the native engine; the games the native engine plays are in `native-generation.test.ts`.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -16,10 +16,11 @@ import { WaveCounters } from "../src/native-wave-counters.ts";
 import { threadBudget } from "../src/native-wave-budget.ts";
 import type { DigestPort } from "../src/native-audit-port.ts";
 import { forgetRoot, readRootOnce, DEFAULT_RINV_CACHE, NativeRunError, nativeGenerationRunner, nativeRunnerWith, defaultWaveHost, defaultRunHost, rinvCacheArguments, waveSummary, waveSampling, addRowsSeen, auditedSeat, nowSeconds, probeStatsLine } from "../src/native-run.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const engine = loadEngine();
 const root = (path: string): string => fileURLToPath(new URL(`../../../${path}`, import.meta.url));
-const raw = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8")) as { generation: Record<string, unknown> };
+const raw = activeFormatSample(JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as { generation: Record<string, unknown> };
 const backends = JSON.parse(readFileSync(root("fixtures/contracts/v1/training-run-config/valid/native-backend-full.json"), "utf8")).generation.backends;
 const withBackend = readTrainingRunConfig({ ...raw, generation: { ...raw.generation, backends } });
 const without = readTrainingRunConfig(raw);
@@ -76,6 +77,33 @@ describe("the native generation runner", () => {
     expect(summary.events).toEqual([]);
     void BACKEND;
   }, 300_000);
+
+  it("spreads the routed games over the peers as well, and the training set is the same as with one worker", async () => {
+    vi.stubEnv("ARENEON_NINJASK_PYTHON", "python3");
+    vi.stubEnv("ARENEON_NINJASK_PYTHONPATH", "/nowhere");
+    vi.stubEnv("ARENEON_NINJASK_DATA", "/nowhere");
+    const counted = () => {
+      const begun = { count: 0 };
+      const worker = Object.assign({}, client, { beginGame: () => (begun.count++, Promise.resolve()) }) as never;
+      return { begun, worker };
+    };
+    const play = async (peers: ReturnType<typeof counted>[]) => {
+      const out = mkdtempSync(join(tmpdir(), "areneon-native-run-peers-"));
+      dirs.push(out);
+      const first = counted();
+      const ran = await nativeGenerationRunner({ ...context(withBackend, out), client: first.worker, ...(peers.length === 0 ? {} : { peers: peers.map((peer) => peer.worker) }) } as never);
+      const episodes = existsSync(join(out, "episodes")) ? readdirSync(join(out, "episodes")).sort() : [];
+      return { ran, first: first.begun.count, episodes };
+    };
+    const one = await play([]);
+    const peers = [counted(), counted(), counted()];
+    const many = await play(peers);
+    expect(many.ran.training_set_hash).toBe(one.ran.training_set_hash);
+    expect(many.ran.examples).toBe(one.ran.examples);
+    expect(many.episodes).toEqual(one.episodes);
+    expect(peers.every((peer) => peer.begun.count > 0)).toBe(true);
+    expect(many.first).toBeLessThanOrEqual(one.first); // a worker is started afresh only while none of its games runs
+  }, 600_000);
 
   it("carries the candidate features, the seam's statistics hook and a probe batch into the generation it plays", async () => {
     vi.stubEnv("ARENEON_NINJASK_PYTHON", "python3");

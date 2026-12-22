@@ -1,0 +1,759 @@
+{
+  "data_class": "synthetic",
+  "divergences": [
+    {
+      "case": "damage:always-crit:no_crit",
+      "reason": "The fixture's no_crit vector for Frost Breath is the probe's forced non-crit run (willCrit set false to read the damage without the move's guaranteed critical hit); the calc ignores isCrit false for a move that always crits, so its no-crit list is the critical-hit list (the probe's crit vector for this case equals the calc's). Not a value error: a real Frost Breath always crits, and the hand-worked fixture decides (ADR-016 section 4).",
+      "probe": [
+        204,
+        208,
+        208,
+        216,
+        216,
+        216,
+        220,
+        220,
+        228,
+        228,
+        228,
+        232,
+        232,
+        240,
+        240,
+        244
+      ],
+      "calc": [
+        304,
+        312,
+        316,
+        316,
+        324,
+        324,
+        328,
+        336,
+        336,
+        340,
+        340,
+        348,
+        352,
+        352,
+        360,
+        364
+      ]
+    },
+    {
+      "case": "stats:teams-dev.jsonl-0-5:species",
+      "reason": "The calc's Champions table has no entry for Terrakion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Terrakion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-101-5:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Curly-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Curly-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-104-4:species",
+      "reason": "The calc's Champions table has no entry for Terrakion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Terrakion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-105-1:species",
+      "reason": "The calc's Champions table has no entry for Cryogonal, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Cryogonal",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-105-4:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Curly-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Curly-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-106-4:species",
+      "reason": "The calc's Champions table has no entry for Regieleki, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regieleki",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-107-3:species",
+      "reason": "The calc's Champions table has no entry for Grafaiai, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grafaiai",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-112-4:species",
+      "reason": "The calc's Champions table has no entry for Regigigas, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regigigas",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-113-2:species",
+      "reason": "The calc's Champions table has no entry for Flamigo, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Flamigo",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-114-4:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Stretchy, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Stretchy",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-115-4:species",
+      "reason": "The calc's Champions table has no entry for Regidrago, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regidrago",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-117-3:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-119-4:species",
+      "reason": "The calc's Champions table has no entry for Virizion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Virizion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-120-2:species",
+      "reason": "The calc's Champions table has no entry for Flamigo, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Flamigo",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-123-2:species",
+      "reason": "The calc's Champions table has no entry for Greninja-Bond, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Greninja-Bond",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-125-3:species",
+      "reason": "The calc's Champions table has no entry for Greninja-Bond, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Greninja-Bond",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-13-1:species",
+      "reason": "The calc's Champions table has no entry for Greninja-Bond, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Greninja-Bond",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-20-2:species",
+      "reason": "The calc's Champions table has no entry for Latios, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latios",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-21-5:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-22-1:species",
+      "reason": "The calc's Champions table has no entry for Grafaiai, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grafaiai",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-22-2:species",
+      "reason": "The calc's Champions table has no entry for Regigigas, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regigigas",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-24-1:species",
+      "reason": "The calc's Champions table has no entry for Cobalion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Cobalion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-30-2:species",
+      "reason": "The calc's Champions table has no entry for Flygon, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Flygon",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-35-1:species",
+      "reason": "The calc's Champions table has no entry for Grafaiai, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grafaiai",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-39-4:species",
+      "reason": "The calc's Champions table has no entry for Regidrago, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regidrago",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-40-5:species",
+      "reason": "The calc's Champions table has no entry for Virizion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Virizion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-42-1:species",
+      "reason": "The calc's Champions table has no entry for Flygon, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Flygon",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-44-4:species",
+      "reason": "The calc's Champions table has no entry for Regigigas, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regigigas",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-45-0:species",
+      "reason": "The calc's Champions table has no entry for Cobalion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Cobalion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-47-1:species",
+      "reason": "The calc's Champions table has no entry for Heatran, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Heatran",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-47-2:species",
+      "reason": "The calc's Champions table has no entry for Kecleon, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Kecleon",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-47-4:species",
+      "reason": "The calc's Champions table has no entry for Regirock, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regirock",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-48-2:species",
+      "reason": "The calc's Champions table has no entry for Grafaiai, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grafaiai",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-51-1:species",
+      "reason": "The calc's Champions table has no entry for Flygon, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Flygon",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-52-1:species",
+      "reason": "The calc's Champions table has no entry for Kecleon, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Kecleon",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-53-5:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Stretchy-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Stretchy-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-54-5:species",
+      "reason": "The calc's Champions table has no entry for Virizion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Virizion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-55-1:species",
+      "reason": "The calc's Champions table has no entry for Greninja-Bond, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Greninja-Bond",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-55-4:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-55-5:species",
+      "reason": "The calc's Champions table has no entry for Zangoose, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Zangoose",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-6-3:species",
+      "reason": "The calc's Champions table has no entry for Porygon-Z, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Porygon-Z",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-63-1:species",
+      "reason": "The calc's Champions table has no entry for Dondozo, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Dondozo",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-63-4:species",
+      "reason": "The calc's Champions table has no entry for Regieleki, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regieleki",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-64-4:species",
+      "reason": "The calc's Champions table has no entry for Regieleki, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regieleki",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-65-1:species",
+      "reason": "The calc's Champions table has no entry for Latios, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latios",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-68-1:species",
+      "reason": "The calc's Champions table has no entry for Heatran-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Heatran-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-69-5:species",
+      "reason": "The calc's Champions table has no entry for Zangoose, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Zangoose",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-7-5:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-72-3:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Droopy-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Droopy-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-74-2:species",
+      "reason": "The calc's Champions table has no entry for Dondozo, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Dondozo",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-74-4:species",
+      "reason": "The calc's Champions table has no entry for Regice, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regice",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-79-2:species",
+      "reason": "The calc's Champions table has no entry for Dondozo, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Dondozo",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-8-1:species",
+      "reason": "The calc's Champions table has no entry for Flygon, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Flygon",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-8-2:species",
+      "reason": "The calc's Champions table has no entry for Heatran, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Heatran",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-81-5:species",
+      "reason": "The calc's Champions table has no entry for Terrakion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Terrakion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-82-2:species",
+      "reason": "The calc's Champions table has no entry for Regigigas, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regigigas",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-85-3:species",
+      "reason": "The calc's Champions table has no entry for Cobalion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Cobalion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-85-5:species",
+      "reason": "The calc's Champions table has no entry for Latios-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latios-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-86-4:species",
+      "reason": "The calc's Champions table has no entry for Latios-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latios-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-88-2:species",
+      "reason": "The calc's Champions table has no entry for Latios, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latios",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-88-5:species",
+      "reason": "The calc's Champions table has no entry for Virizion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Virizion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-89-3:species",
+      "reason": "The calc's Champions table has no entry for Flamigo, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Flamigo",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-90-4:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Stretchy-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Stretchy-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-97-2:species",
+      "reason": "The calc's Champions table has no entry for Latias-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latias-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-dev.jsonl-98-4:species",
+      "reason": "The calc's Champions table has no entry for Regidrago, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regidrago",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-1-3:species",
+      "reason": "The calc's Champions table has no entry for Porygon-Z, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Porygon-Z",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-102-5:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Droopy-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Droopy-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-105-2:species",
+      "reason": "The calc's Champions table has no entry for Grafaiai, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grafaiai",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-107-1:species",
+      "reason": "The calc's Champions table has no entry for Flamigo, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Flamigo",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-109-4:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-111-1:species",
+      "reason": "The calc's Champions table has no entry for Latias, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latias",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-113-1:species",
+      "reason": "The calc's Champions table has no entry for Grafaiai, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grafaiai",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-115-2:species",
+      "reason": "The calc's Champions table has no entry for Regirock, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regirock",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-115-4:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Stretchy, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Stretchy",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-116-3:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Droopy, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Droopy",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-117-3:species",
+      "reason": "The calc's Champions table has no entry for Registeel, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Registeel",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-117-5:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Stretchy, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Stretchy",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-118-4:species",
+      "reason": "The calc's Champions table has no entry for Regidrago, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regidrago",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-121-3:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Stretchy, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Stretchy",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-13-4:species",
+      "reason": "The calc's Champions table has no entry for Regice, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regice",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-17-2:species",
+      "reason": "The calc's Champions table has no entry for Latios-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latios-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-2-1:species",
+      "reason": "The calc's Champions table has no entry for Grumpig, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grumpig",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-24-5:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Droopy-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Droopy-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-26-2:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Curly-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Curly-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-29-4:species",
+      "reason": "The calc's Champions table has no entry for Virizion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Virizion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-3-5:species",
+      "reason": "The calc's Champions table has no entry for Latias-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latias-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-34-4:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Droopy, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Droopy",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-37-3:species",
+      "reason": "The calc's Champions table has no entry for Grafaiai, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grafaiai",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-40-1:species",
+      "reason": "The calc's Champions table has no entry for Grafaiai, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grafaiai",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-42-5:species",
+      "reason": "The calc's Champions table has no entry for Zangoose, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Zangoose",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-43-4:species",
+      "reason": "The calc's Champions table has no entry for Seviper, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Seviper",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-50-2:species",
+      "reason": "The calc's Champions table has no entry for Heatran, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Heatran",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-51-1:species",
+      "reason": "The calc's Champions table has no entry for Cobalion, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Cobalion",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-51-2:species",
+      "reason": "The calc's Champions table has no entry for Kecleon, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Kecleon",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-52-3:species",
+      "reason": "The calc's Champions table has no entry for Latios, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latios",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-58-5:species",
+      "reason": "The calc's Champions table has no entry for Regirock, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regirock",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-59-4:species",
+      "reason": "The calc's Champions table has no entry for Porygon-Z, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Porygon-Z",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-60-1:species",
+      "reason": "The calc's Champions table has no entry for Heatran-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Heatran-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-60-3:species",
+      "reason": "The calc's Champions table has no entry for Regidrago, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regidrago",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-62-2:species",
+      "reason": "The calc's Champions table has no entry for Greninja-Bond, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Greninja-Bond",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-62-3:species",
+      "reason": "The calc's Champions table has no entry for Latias-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latias-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-63-2:species",
+      "reason": "The calc's Champions table has no entry for Latios-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latios-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-64-2:species",
+      "reason": "The calc's Champions table has no entry for Cryogonal, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Cryogonal",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-7-4:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Droopy, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Droopy",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-70-4:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Droopy, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Droopy",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-75-2:species",
+      "reason": "The calc's Champions table has no entry for Porygon-Z, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Porygon-Z",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-75-5:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Droopy-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Droopy-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-76-3:species",
+      "reason": "The calc's Champions table has no entry for Regieleki, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regieleki",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-77-3:species",
+      "reason": "The calc's Champions table has no entry for Regice, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regice",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-8-1:species",
+      "reason": "The calc's Champions table has no entry for Kecleon, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Kecleon",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-87-4:species",
+      "reason": "The calc's Champions table has no entry for Grumpig, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grumpig",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-88-2:species",
+      "reason": "The calc's Champions table has no entry for Latios, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latios",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-88-3:species",
+      "reason": "The calc's Champions table has no entry for Regidrago, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regidrago",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-89-3:species",
+      "reason": "The calc's Champions table has no entry for Regieleki, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Regieleki",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-90-3:species",
+      "reason": "The calc's Champions table has no entry for Grafaiai, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grafaiai",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-91-2:species",
+      "reason": "The calc's Champions table has no entry for Latios-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Latios-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-92-1:species",
+      "reason": "The calc's Champions table has no entry for Grumpig, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Grumpig",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-96-5:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Droopy-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Droopy-Mega",
+      "calc": null
+    },
+    {
+      "case": "stats:teams-validation.jsonl-98-5:species",
+      "reason": "The calc's Champions table has no entry for Tatsugiri-Stretchy-Mega, a species Reg M-D adds, so a set holding it cannot be built there; the probe's stats come from the engine's own stat calculation and the species is in the engine's roster.",
+      "probe": "Tatsugiri-Stretchy-Mega",
+      "calc": null
+    }
+  ]
+}

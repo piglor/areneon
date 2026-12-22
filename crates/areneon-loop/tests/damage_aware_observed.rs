@@ -289,7 +289,7 @@ fn native_seat_reproduces_every_choice_and_count_of_the_typescript_actor() {
             scored += uint(&game["counts"]["scored_decisions"]);
         }
         assert!(
-            decisions == 180 && scored == 145,
+            decisions == 193 && scored == 152,
             "{decisions} decisions, {scored} scored"
         );
     });
@@ -339,8 +339,8 @@ fn opponents_that_differ_only_in_unrevealed_fields_change_nothing() {
         // measured on the committed record (three pairs): the equal-channel requests are the preview, the opening and the lines
         // before the first unrevealed difference shows. A different number means the record or the reader changed.
         assert_eq!(
-            compared, 9,
-            "{compared} equal-channel requests compared (nine measured)"
+            compared, 11,
+            "{compared} equal-channel requests compared (eleven measured)"
         );
     });
 }

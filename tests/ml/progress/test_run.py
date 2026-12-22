@@ -268,11 +268,13 @@ def test_more_games_than_pairs_is_refused_before_the_worker_starts(
     run: Path, tmp_path: Path
 ) -> None:
     fake = player(run)
-    with pytest.raises(ProgressError, match="at most 60"):
-        progress_generation(run, 1, tmp_path / "p", fake, 122, 1)  # 61 pairs
+    with pytest.raises(ProgressError, match="at most 63"):
+        progress_generation(run, 1, tmp_path / "p", fake, 128, 1)  # 64 pairs
     assert fake.requests == []
     assert sorted(p.name for p in (tmp_path / "p").iterdir()) == [".lock"]
-    progress_generation(run, 1, tmp_path / "p", fake, 120, 0)  # 60 pairs: the limit is allowed
+    progress_generation(
+        run, 1, tmp_path / "p", fake, 126, 0
+    )  # 63 pairs (127 validation teams): the limit is allowed
 
 
 def test_a_dataset_manifest_that_cannot_be_read_refuses(run: Path, tmp_path: Path) -> None:

@@ -17,7 +17,7 @@ token [S4]; the value head reads the aggregation token only.
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, fields
 from typing import Any, cast
 
@@ -376,10 +376,18 @@ class PolicyNetwork(nn.Module):
             else []
         )
         plain_cat, plain_num = sheet_of.plain_columns(self.layout.mon_cat, self.layout.mon_num)
+        # The column picks of the sheet path, held so the forward never reads a device tensor back
+        # to the host: the plain categorical columns as Python ints, every other pick as an index
+        # tensor that moves with the module (no host-to-device copy per call either).
+        self._plain_cat = tuple(plain_cat)
         if self.sheet_fields:
             self.sheet_other = nn.Embedding(len(sheet_of.ENTRY_FIELDS), d)
-            self.register_buffer("_plain_cat", torch.tensor(plain_cat), persistent=False)
             self.register_buffer("_plain_num", torch.tensor(plain_num), persistent=False)
+            for field, _, ids, weights, _ in self.sheet_fields:
+                self.register_buffer(f"_sheet_ids_{field}", torch.tensor(ids), persistent=False)
+                self.register_buffer(
+                    f"_sheet_weights_{field}", torch.tensor(weights), persistent=False
+                )
         else:
             plain_cat, plain_num = (
                 list(range(len(self.layout.mon_cat))),
@@ -519,12 +527,10 @@ class PolicyNetwork(nn.Module):
         )
 
     def _columns_at(
-        self, columns: tuple[tuple[str, str], ...], values: torch.Tensor, keep: torch.Tensor
+        self, columns: tuple[tuple[str, str], ...], values: torch.Tensor, keep: Sequence[int]
     ) -> torch.Tensor:
         """``_columns`` of the columns whose layout indices are ``keep``."""
-        return torch.cat(
-            [self.embed(columns[int(i)][1], values[..., int(i)]) for i in keep.tolist()], -1
-        )
+        return torch.cat([self.embed(columns[i][1], values[..., i]) for i in keep], -1)
 
     def _sheet_sums(self, batch: Batch) -> torch.Tensor:
         """ADR-027 section 2: per field the probability-weighted sum of its entries' embeddings plus
@@ -532,7 +538,9 @@ class PolicyNetwork(nn.Module):
         unknown field has weight 0 everywhere and so contributes zero."""
         sums = []
         others = {name: i for i, (name, _, _, _) in enumerate(sheet_of.ENTRY_FIELDS)}
-        for field, kind, ids, weights, other in self.sheet_fields:
+        for field, kind, _, _, other in self.sheet_fields:
+            ids = cast(torch.Tensor, getattr(self, f"_sheet_ids_{field}"))
+            weights = cast(torch.Tensor, getattr(self, f"_sheet_weights_{field}"))
             vectors = self.embed(kind, batch.mon_cat[..., ids])  # [B, M, K, d]
             total = (vectors * batch.mon_num[..., weights].unsqueeze(-1)).sum(-2)
             if other is not None:
@@ -667,9 +675,7 @@ class PolicyNetwork(nn.Module):
         d = self.config.d_model
         side = self.side((~batch.own_mask).long())
         if self.sheet_fields:
-            plain = self._columns_at(
-                self.layout.mon_cat, batch.mon_cat, cast(torch.Tensor, self._plain_cat)
-            )
+            plain = self._columns_at(self.layout.mon_cat, batch.mon_cat, self._plain_cat)
             tokens = self.mon_cat(torch.cat([plain, self._sheet_sums(batch)], -1))
             mons = (
                 tokens

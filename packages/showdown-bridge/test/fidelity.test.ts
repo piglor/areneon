@@ -66,6 +66,7 @@ describe("blame: a state difference is classified against an item, an unmodelled
     expect(blameOf("opponent:hp", none)).toMatchObject({ cause: "information", detail: "opponent_hp" });
     expect(blameOf("own:hp", none)).toMatchObject({ cause: "engine" });
     expect(blameOf("opponent:pp", none)).toMatchObject({ cause: "information", detail: "opponent_pp" });
+    expect(blameOf("opponent:drag", none)).toMatchObject({ cause: "information", detail: "opponent_drag" });
     expect(blameOf("own:pp", none)).toMatchObject({ cause: "information", detail: "bench_pp" });
     expect(blameOf("opponent:volatile:mustrecharge", none)).toEqual({ cause: "unmodelled", item: null, detail: "mustrecharge" });
     expect(blameOf("own:volatile:stall", none)).toEqual({ cause: "writer", item: "protect_counter" });

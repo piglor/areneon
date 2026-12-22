@@ -186,7 +186,7 @@ export interface SearchSetupInput {
   port: WorldSamplePort;
   facts_data: WorldFactsData;
   data_class: "synthetic" | "private";
-  /** Default: `config/search/rerank-1.v1.27c735b6.json`. */
+  /** Default: `config/search/rerank-1.v2.a2eddd7d.json`. */
   config?: SearchConfig;
   damage_config?: DamageAwareConfig;
   mechanics?: MechanicsConfig;

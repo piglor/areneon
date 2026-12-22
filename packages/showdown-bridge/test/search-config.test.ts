@@ -26,18 +26,19 @@ const inputs: SearchIdentityInputs = {
   damage_aware_config_hash: h("2"),
   damage_value_format: 1,
   world_writers_hash: h("3"),
-  world_builder_format: 2,
+  world_builder_format: 3,
   world_facts_format: "world-facts/5",
   reply_model_format: 1,
   leaf_format: 2,
   reader_sha256: h("4"),
   version_manifest: { showdown_commit: "c".repeat(40), format_id: FORMAT, regulation: "M-C", ruleset_hash: h("5"), format_rules_hash: h("6") },
 };
-// Computed with Python (areneon_ml.loop.records), outside the TS code.
-const CONFIG_HASH = "ada7e7b6a053677af5ed4ed3cc29757562981fdcd9a4d933c58c2a33afb8d9b1";
+// Computed with Python (areneon_ml.loop.records), outside the TS code. Hidden formes moved the config hashes and identities (the v2 configs name the
+// belief identity with its shown-species part) and the identity once more with WORLD_BUILDER_FORMAT 3.
+const CONFIG_HASH = "9cda2242e28bf82cba2fd347ed3cf01d9bb95c930c8f99e39982c9741dec0776";
 // Moved by #248's format bumps (WORLD_BUILDER_FORMAT 1 -> 2, world-facts/2 -> 3) and by #1282 (world-facts/3 -> 4); recomputed with Python hashlib over the
 // canonical JSON, sort_keys, separators (",", ":"), of the 13 inputs below with search_config_hash = CONFIG_HASH (world-facts/3 still gives 3508d46a...). #1287 moved it again with LEAF_FORMAT 2 (leaf_format 1 gave 17e58d7c...). The policy-id vectors below take a search hash as an opaque string, so they keep edd348bd....
-const SEARCH_HASH = "40d4b90dc83543029c4a493470fc2c3ab261ffefea8dc7ca717844ed76a98f29";
+const SEARCH_HASH = "948ff7efb37bc14975c11caff592a3457ae020fb14edaae7e3dd13136de0b880";
 const ID_VECTOR_SEARCH = "edd348bdf8b9f5069ada74afae22d3ba99e1b349e2748b245de73384c9d666b9";
 
 describe("the committed SearchConfig", () => {
@@ -75,11 +76,11 @@ describe("the committed SearchConfig", () => {
 
 // The label search config of the search distillation (ADR-026 erratum E2 decision 2, SD-b). Hashes computed with Python hashlib over the canonical
 // JSON (sort_keys, separators (",", ":")) of the file and, for the identity, of the same 13 inputs as above with search_config_hash = LABEL_CONFIG_HASH.
-const LABEL_CONFIG_HASH = "71602cbb7c3e445d471c51dc4af5b518a68b231f42f1c0a626a8dc9dcab2b2bf";
-const LABEL_SEARCH_HASH = "390b90e52315cac623eab48aa0b9f40458eb8be28cffd1aae74c5111a831a464";
+const LABEL_CONFIG_HASH = "333765cbe97fd30354df788fa0f87d1bedaa1c5fc9565481c05b553e0aa01fd0";
+const LABEL_SEARCH_HASH = "12400489cebbc7fa56c9fa23d20e71252083e49700906115ad8eb00477145d38";
 
 describe("the label search config", () => {
-  const label = loadSearchConfig(FORMAT, "rerank-1-label.v1.27c735b6");
+  const label = loadSearchConfig(FORMAT, "rerank-1-label.v2.a2eddd7d");
 
   it("is S0's search except the slot-cover set, 4 worlds, 2 replies and 2 valid worlds, with its own pinned hash and identity", () => {
     expect(label).toMatchObject({ top_k_rule: "slot-cover", k_max: 16, worlds: { n: 4, redraws: 4 }, replies: { max_damage_ppm: 500000, uniform_draws: 1 }, min_valid_worlds: 2, leaf: { kind: "value-head" } });
@@ -125,7 +126,7 @@ describe("the search identity", () => {
       ["damage-aware config", { damage_aware_config_hash: h("9") }],
       ["damage value", { damage_value_format: 2 }],
       ["writers", { world_writers_hash: h("9") }],
-      ["builder", { world_builder_format: 3 }],
+      ["builder", { world_builder_format: 4 }],
       ["facts", { world_facts_format: "world-facts/6" }],
       ["reply model", { reply_model_format: 2 }],
       ["leaf", { leaf_format: 3 }],
@@ -169,7 +170,7 @@ describe("the search identity", () => {
   });
 
   it("names the formats the modules export today", () => {
-    expect({ WORLD_BUILDER_FORMAT, REPLY_MODEL_FORMAT, DAMAGE_VALUE_FORMAT, LEAF_FORMAT, WORLD_FACTS_FORMAT }).toEqual({ WORLD_BUILDER_FORMAT: 2, REPLY_MODEL_FORMAT: 1, DAMAGE_VALUE_FORMAT: 1, LEAF_FORMAT: 2, WORLD_FACTS_FORMAT: "world-facts/5" });
+    expect({ WORLD_BUILDER_FORMAT, REPLY_MODEL_FORMAT, DAMAGE_VALUE_FORMAT, LEAF_FORMAT, WORLD_FACTS_FORMAT }).toEqual({ WORLD_BUILDER_FORMAT: 3, REPLY_MODEL_FORMAT: 1, DAMAGE_VALUE_FORMAT: 1, LEAF_FORMAT: 2, WORLD_FACTS_FORMAT: "world-facts/5" });
   });
 });
 

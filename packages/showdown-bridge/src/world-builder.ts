@@ -9,7 +9,7 @@
 // `BattleRecord`, omniscient log, hidden verdict or seed: its input type has none of them (a type test).
 //
 // Every state item is classified by the reviewed record (`WorldWriters`, `world-state.ts`). Part 1 writes the
-// E items through the engine's own methods: HP (`sethp`), fainted Pokemon (`faint`, `faintMessages`), major
+// E items through the engine's own methods: HP (`sethp`), fainted Pokemon (`faint`, `resolveFaints`), major
 // status (`setStatus`), stat stages, Mega Evolution (`runMegaEvo`), a forme change (`formeChange`), own PP
 // (`deductPP`), weather, terrain, field conditions and side conditions with their layers. Part 2 adds the W
 // writers fed by the world facts (Toxic stage, bench status, `activeTurns`, the Protect counter, the last move
@@ -30,9 +30,9 @@
  * Bumped when the builder changes what it places or checks for the same input (it enters the search identity as
  * `world_builder_format`, ADR-026 section 5).
  */
-export const WORLD_BUILDER_FORMAT = 2;
+export const WORLD_BUILDER_FORMAT = 3;
 
-import type { PublicFlag, PublicMon, PublicState, WorldFacts } from "@areneon/public-state";
+import { type PublicFlag, type PublicMon, type PublicState, type WorldFacts, shownSpecies } from "@areneon/public-state";
 import type { EngineRequest } from "@areneon/schema/types/v1/engine-request.ts";
 import { assumedHp } from "./damage-aware-assumed-set.ts";
 import type { DamageAwareConfig } from "./damage-aware-config.ts";
@@ -67,6 +67,7 @@ import {
   writeToxicStage,
 } from "./world-state.ts";
 import { STATE_CLASSES, STATE_ITEM_IDS, type StateClass, type StateItemId, type WorldWriters } from "./world-writers.ts";
+import { settleFaints } from "./engine-faints.ts";
 
 export { WORLD_CHECKS, WORLD_REFUSAL_CODES };
 export type { Resample, WorldCheck, WorldRefusal, WorldRefusalCode };
@@ -113,7 +114,7 @@ export interface WorldContext {
   scenario_id: string;
   /** How a shown percentage becomes hit points (ADR-018 `assumedHp`). The Champions display is `floor(100 * hp / max)`, which `ceil` inverts for a maximum of 100 or more. */
   hp_rounding: DamageAwareConfig["hp_rounding"];
-  /** The reviewed record of the state classes and writers (`config/search/world-writers.v1.json`). */
+  /** The reviewed record of the state classes and writers (`config/search/world-writers.v1.a2eddd7d.json`). */
   writers: WorldWriters;
 }
 
@@ -161,8 +162,15 @@ export interface WorldCounts {
 
 const OWN_CONDITION = /^(\d+)\/(\d+)(?: ([a-z]+))?$/;
 const SHOWN_HEALTH = /^(\d+)\/100/;
-/** The permanent forme a Pokemon is shown in (its details), else the set's. */
-const permanentOf = (mon: PublicMon | undefined, set: PokemonSet): string => mon?.species ?? toId(set.species);
+/**
+ * The permanent forme a Pokemon is shown in (its details), else the set's. A set of a hidden forme the engine announces as the shown
+ * species (a Greninja-Bond shown as Greninja, the engine's shown-species table) keeps its own forme: the details never name it.
+ */
+const permanentOf = (mon: PublicMon | undefined, set: PokemonSet, shown: Readonly<Record<string, string>>): string => {
+  const own = toId(set.species);
+  if (mon?.species != null && Object.hasOwn(shown, own) && shown[own] === mon.species) return own;
+  return mon?.species ?? own;
+};
 const SEATS = ["p1", "p2"] as const;
 const X_ITEMS = ["sleep_counter", "confusion_duration", "opponent_pp", "bench_order"] as const;
 
@@ -196,6 +204,10 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
   const validator = engine.sim.TeamValidator.get(format_id);
   const ruleTable = engine.sim.Dex.formats.getRuleTable(engine.sim.Dex.formats.get(format_id));
   const itemClause = ruleTable.has("itemclause");
+  // The species each hidden forme is announced as (a format with no committed table fails here, closed).
+  const shown = shownSpecies(format_id);
+  /** The species the engine shows a Pokemon of `id` as. */
+  const shownAs = (id: string): string => (Object.hasOwn(shown, id) ? (shown[id] as string) : id);
 
   /** V1 for one set (the shape part): the validator takes it and it is the engine's canonical paste. */
   function checkSet(set: PokemonSet, own: boolean): void {
@@ -209,7 +221,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
   /** V1 for an opponent set: every revealed fact of the shown Pokemon is kept. */
   function keepsRevealed(set: PokemonSet, mon: PublicMon): void {
     const species = toId(set.species);
-    need([mon.species, mon.base_species].includes(species), "v1_revealed_fact", "an opponent set is for another species");
+    need([mon.species, mon.base_species].includes(species) || [mon.species, mon.base_species].includes(shownAs(species)), "v1_revealed_fact", "an opponent set is for another species");
     const moves = set.moves.map(toId);
     need(mon.moves_revealed.every((move) => moves.includes(move)), "v1_revealed_fact", "a revealed move is not in the set");
     const item = toId(set.item);
@@ -371,7 +383,7 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       const at = `opponent Pokemon ${position}`;
       const forme = (shown.fainted ? null : shown.temp_species) ?? shown.species ?? shown.base_species;
       // The engine resets a fainted Pokemon to the species of its set (a busted Disguise): the log's last forme is not kept.
-      need(mon.species.id === forme || (shown.fainted && !shown.mega && mon.species.id === toId(foe.set.species)), "v3_mismatch", `${at}: species`);
+      need(mon.species.id === forme || shownAs(mon.species.id) === forme || (shown.fainted && !shown.mega && mon.species.id === toId(foe.set.species)), "v3_mismatch", `${at}: species`);
       need(mon.fainted === shown.fainted, "v3_mismatch", `${at}: fainted`);
       need((mon.status === "" ? null : mon.status) === shown.status, "v3_mismatch", `${at}: status`);
       // A fainted Pokemon may hold a slot the reader has already emptied.
@@ -457,8 +469,8 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
     foes.forEach((foe, index) => afterStart(foeSide.pokemon[index] as WMon, foe.set, "opponent", index));
 
     // Formes first (a fainted Pokemon keeps the Mega forme it fainted in), then the fainted through the engine, then everything else is absolute.
-    own.forEach((entry, index) => setForme(battle, ownSide.pokemon[index] as WMon, { mega: entry.shown?.mega === true, permanent: permanentOf(entry.shown, entry.set), temporary: entry.shown?.temp_species ?? null }, `own Pokemon ${index}`));
-    foes.forEach((foe, index) => setForme(battle, foeSide.pokemon[index] as WMon, { mega: foe.mon.mega, permanent: permanentOf(foe.mon, foe.set), temporary: foe.mon.temp_species }, `opponent Pokemon ${index}`));
+    own.forEach((entry, index) => setForme(battle, ownSide.pokemon[index] as WMon, { mega: entry.shown?.mega === true, permanent: permanentOf(entry.shown, entry.set, shown), temporary: entry.shown?.temp_species ?? null }, `own Pokemon ${index}`));
+    foes.forEach((foe, index) => setForme(battle, foeSide.pokemon[index] as WMon, { mega: foe.mon.mega, permanent: permanentOf(foe.mon, foe.set, shown), temporary: foe.mon.temp_species }, `opponent Pokemon ${index}`));
     const down: WMon[] = [];
     own.forEach((entry, index) => {
       if (entry.hp === 0) down.push(ownSide.pokemon[index] as WMon);
@@ -467,13 +479,13 @@ export function createWorldBuilder(context: WorldContext): WorldBuilder {
       if (foe.mon.fainted) down.push(foeSide.pokemon[index] as WMon);
     });
     for (const mon of down) mon.faint();
-    if (down.length > 0) battle.faintMessages();
+    if (down.length > 0) settleFaints(battle);
     need(!battle.ended, "start_failed", "the world ended the battle");
     need(down.every((mon) => mon.fainted), "engine_refused", "the engine did not faint a Pokemon");
     // The engine puts a fainted Pokemon back to its set's species (a busted Disguise); the real one keeps the forme it fainted in, which the player's request shows.
     own.forEach((entry, index) => {
       const mon = ownSide.pokemon[index] as WMon;
-      if (mon.fainted && entry.shown?.mega !== true) setForme(battle, mon, { mega: false, permanent: permanentOf(entry.shown, entry.set), temporary: null }, `own Pokemon ${index}`);
+      if (mon.fainted && entry.shown?.mega !== true) setForme(battle, mon, { mega: false, permanent: permanentOf(entry.shown, entry.set, shown), temporary: null }, `own Pokemon ${index}`);
     });
 
     for (const [index, entry] of own.entries()) {

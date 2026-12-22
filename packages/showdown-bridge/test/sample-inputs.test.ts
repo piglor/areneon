@@ -4,8 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { battleStateSpecSamples } from "../src/battle-state-spec-samples.ts";
-import { GOLDEN_FORMAT } from "../src/golden.ts";
-import { loadSampleEngine, SAMPLE_SHOWDOWN_COMMIT } from "../src/sample-engine.ts";
+import { loadSampleEngine, sampleShowdownCommit } from "../src/sample-engine.ts";
 import {
   parseSampleInputs,
   readSampleInput,
@@ -34,7 +33,7 @@ const doctor = (change: (r: Record<string, unknown>) => void): string => {
 describe("the frozen sample inputs", () => {
   it("are taken at the sample commit and name every input with its hash", () => {
     const record = parseSampleInputs(text);
-    expect(record.showdown_commit).toBe(SAMPLE_SHOWDOWN_COMMIT);
+    expect(record.showdown_commit).toBe(sampleShowdownCommit());
     expect(Object.keys(record.files).sort()).toEqual([...SAMPLE_INPUT_NAMES].sort());
   });
 
@@ -85,12 +84,12 @@ describe("the frozen sample inputs", () => {
     try {
       for (const name of [...SAMPLE_INPUT_NAMES, "manifest.json"]) copyFileSync(join(SAMPLE_INPUTS_DIR, name), join(dir, name));
       const engine = loadSampleEngine();
-      expect(Object.keys(battleStateSpecSamples(engine, GOLDEN_FORMAT, dir).valid)).toEqual(["battle-state-spec/v1"]);
+      expect(Object.keys(battleStateSpecSamples(engine, SAMPLE_FORMAT, dir).valid)).toEqual(["battle-state-spec/v1"]);
       for (const name of ["engine-data-2.json", "team-vocabulary.summary.json"]) {
         const bytes = readFileSync(join(SAMPLE_INPUTS_DIR, name));
         bytes[bytes.length - 2] = bytes[bytes.length - 2] === 0x20 ? 0x0a : 0x20;
         writeFileSync(join(dir, name), bytes);
-        expect(() => battleStateSpecSamples(engine, GOLDEN_FORMAT, dir)).toThrow(SampleInputsError);
+        expect(() => battleStateSpecSamples(engine, SAMPLE_FORMAT, dir)).toThrow(SampleInputsError);
         copyFileSync(join(SAMPLE_INPUTS_DIR, name), join(dir, name));
       }
     } finally {

@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import dataclasses
 import os
-from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 import torch
 
+from areneon_ml.learner import graphs
 from areneon_ml.learner.aux_moves import aux_terms, targets_tensors
 from areneon_ml.learner.aux_opponent import HEADS, opponent_terms
 from areneon_ml.learner.aux_opponent import targets_tensors as opponent_targets
@@ -47,7 +48,7 @@ from areneon_ml.learner.ppo import (
     uniform_kl,
 )
 from areneon_ml.learner.shaping import phi, shaped
-from areneon_ml.learner.transfer import prefetched
+from areneon_ml.learner.transfer import batch_fields, prefetched
 from areneon_ml.model.batch import Batch, ResidentBudgetError, ResidentQueries, collate
 from areneon_ml.model.network import ROLES, PolicyNetwork, PolicyOutput, shared_trunk_of, tie_trunk
 
@@ -321,6 +322,71 @@ class _FrozenBattle:
     first: Mapping[str, float]
 
 
+def _batch_tensors(batch: Batch) -> tuple[tuple[str, ...], list[torch.Tensor]]:
+    names = batch_fields(batch)
+    return names, [getattr(batch, name) for name in names]
+
+
+@dataclass(frozen=True)
+class _Rebuild:
+    """Turns the flat tensors of ``_StepInputs.flatten`` back into step inputs; ``signature`` is
+    the structure (batch kinds and fields, which optional parts are present)."""
+
+    signature: tuple[Any, ...]
+
+    def __call__(self, flat: Sequence[torch.Tensor]) -> _StepInputs:
+        kind, names, teacher_kind, teacher_names, anchored = self.signature
+        values = iter(flat)
+
+        def batch(of: str, fields: tuple[str, ...]) -> Batch:
+            return Batch(kind=of, **{name: next(values) for name in fields})
+
+        main = batch(kind, names)
+        chosen = next(values)
+        targets = Targets(next(values), next(values), next(values))
+        dense = next(values) if anchored else None
+        teacher = picked = None
+        if teacher_kind is not None:
+            teacher = batch(teacher_kind, teacher_names)
+            picked = next(values)
+        return _StepInputs(main, chosen, targets, dense, teacher, picked)
+
+
+@dataclass(frozen=True)
+class _StepInputs:
+    """The device tensors one micro-batch step reads: its batch, the chosen candidates and PPO
+    targets of its rows, the anchor's rows (with an anchor) and the teacher batch and choices
+    (with imitation steps in this micro-batch)."""
+
+    batch: Batch
+    chosen: torch.Tensor
+    targets: Targets
+    dense: torch.Tensor | None
+    teacher: Batch | None
+    picked: torch.Tensor | None
+
+    def flatten(self) -> tuple[list[torch.Tensor], _Rebuild]:
+        names, flat = _batch_tensors(self.batch)
+        targets = self.targets
+        flat += [self.chosen, targets.old_log_prob, targets.advantages, targets.returns]
+        if self.dense is not None:
+            flat.append(self.dense)
+        teacher_kind: str | None = None
+        teacher_names: tuple[str, ...] = ()
+        if self.teacher is not None:
+            assert self.picked is not None
+            teacher_kind = self.teacher.kind
+            teacher_names, teacher_flat = _batch_tensors(self.teacher)
+            flat += [*teacher_flat, self.picked]
+        signature = (self.batch.kind, names, teacher_kind, teacher_names, self.dense is not None)
+        return flat, _Rebuild(signature)
+
+
+def _is_unit(share: float | torch.Tensor) -> bool:
+    """Whether a term's share is the plain 1.0 that multiplies nothing (a graph input never is)."""
+    return isinstance(share, float) and share == 1.0
+
+
 def _targets(step: Step, head: str) -> tuple[tuple[int, int], ...]:
     """A step's unmasked (row, label) targets of an opponent head (none without labels)."""
     return step.opp.of(head) if step.opp is not None else ()
@@ -349,6 +415,31 @@ def _at_least_one(value: int | None, message: str) -> None:
         raise LearnerError(message)
 
 
+def _graph_backend(
+    config: RunConfig, micro_batch: int | None, device: torch.device
+) -> graphs.GraphBackend:
+    """The graph backend of a ``cuda_graphs`` learner, or the reason it cannot have one."""
+    ppo = config.ppo
+    blocks = {
+        "ppo.aux_moves": ppo.aux_moves,
+        "ppo.aux_opponent": ppo.aux_opponent,
+        "ppo.uniform_kl": ppo.uniform_kl,
+        "ppo.search_distill": ppo.search_distill,
+        "ppo.anchor.threatened": None if ppo.anchor is None else ppo.anchor.threatened,
+    }
+    for name, block in blocks.items():
+        if block is not None:
+            raise LearnerError(
+                f"cuda_graphs cannot capture {name}: its term reads values back to the host"
+            )
+    if micro_batch is None:
+        raise LearnerError("cuda_graphs needs a learner micro-batch")
+    try:
+        return graphs.backend_for(device)
+    except graphs.GraphUnavailable as error:
+        raise LearnerError("cuda_graphs needs a CUDA device") from error
+
+
 class Learner:
     """Both networks, their optimisers and the generator of one run."""
 
@@ -364,6 +455,8 @@ class Learner:
         *,
         prefetch: bool = False,
         fused_adam: bool = False,
+        cuda_graphs: bool = False,
+        graph_scoring: bool = True,
     ) -> None:
         _at_least_one(micro_batch, "the learner micro-batch must be at least 1")
         _at_least_one(resident_bytes, "the learner resident budget must be at least 1 byte")
@@ -391,6 +484,20 @@ class Learner:
         #: training and the no-gradient scoring passes). Copies only: every value, gradient and
         #: report is the default path's. Off keeps the copy inline.
         self.prefetch = prefetch
+        #: Operational: on a CUDA device, each micro-batch's forward, loss and backward, and each
+        #: chunk of the no-gradient scoring passes, is captured once per shape as a CUDA graph and
+        #: replayed (``graphs``). The kernels, shapes and order are the eager path's, so every
+        #: value, gradient and report is the eager path's to the bit. Refused off a CUDA device,
+        #: without a micro-batch, and with a term that reads values back to the host inside the
+        #: step. A run turns it on with ``learner.cuda_graphs`` or ``--learner-cuda-graphs``.
+        self.cuda_graphs = cuda_graphs
+        #: With ``cuda_graphs``: capture the scoring passes too (the default); off captures the
+        #: micro-batch steps alone (a measurement of what the scoring capture adds).
+        self.graph_scoring = graph_scoring
+        self._graphs: graphs.StepGraphs | None = None
+        self._coefficients: dict[float, torch.Tensor] = {}
+        if cuda_graphs:
+            self._graphs = graphs.StepGraphs(_graph_backend(config, micro_batch, device))
         if set(networks) != set(ROLES):
             raise LearnerError(f"one network per role is needed: {sorted(ROLES)}")
         if (anchors is None) != (config.ppo.anchor is None):
@@ -486,6 +593,11 @@ class Learner:
         # population loop sets it before the update and clears it after; it is not persisted (a
         # resume re-applies the copy from the committed ladder record).
         self.value_only = False
+
+    @property
+    def graph_stats(self) -> graphs.GraphStats | None:
+        """What the CUDA graphs did so far (``cuda_graphs``); ``None`` without them."""
+        return None if self._graphs is None else self._graphs.stats
 
     def optimiser_groups(
         self,
@@ -604,6 +716,9 @@ class Learner:
         self.last_uniform_kl_coef_micro = self.uniform_kl_coef_micro(self.generation)
         self._opp_tally = {head: [0.0, 0.0, 0.0] for head in HEADS}
         self.last_entropy_coef_micro = self.entropy_coef_micro(self.generation)
+        # One device scalar per coefficient value of this update (``cuda_graphs``): a schedule
+        # moves the values every update, and last update's are not needed again.
+        self._coefficients = {}
         self.last_imitation_coef_micro = self.imitation_coef_micro(self.generation)
         # Under ``ppo.preview_bootstrap_micro`` (> 0) both roles' targets are fixed from the
         # frozen (pre-update) weights BEFORE either role is updated: the Battle network is trained
@@ -705,13 +820,48 @@ class Learner:
             batches = self._batches(
                 steps, store, [range(s, min(s + size, len(steps))) for s in starts]
             )
+
+            def score(batch: Batch, chosen: torch.Tensor) -> tuple[torch.Tensor, ...]:
+                out = network(batch)
+                return policy_terms(out.logits, batch.cand_mask, chosen, tau).log_prob, out.value
+
             for start, batch in zip(starts, batches, strict=True):
                 chunk = steps[start : start + size]
-                out = network(batch)
                 chosen = torch.tensor([s.chosen for s in chunk], device=self.device)
-                log_probs.append(policy_terms(out.logits, batch.cand_mask, chosen, tau).log_prob)
-                values.append(out.value)
+                log_prob, value = self._scored(f"score:{role}", network, score, batch, chosen)
+                log_probs.append(log_prob)
+                values.append(value)
         return torch.cat(log_probs), torch.cat(values)
+
+    def _scored(
+        self,
+        name: str,
+        network: torch.nn.Module,
+        body: Callable[..., tuple[torch.Tensor, ...]],
+        batch: Batch,
+        *extra: torch.Tensor,
+    ) -> tuple[torch.Tensor, ...]:
+        """``body(batch, *extra)`` of a no-gradient pass (``name``: the pass and its network);
+        under ``cuda_graphs`` replayed from the capture of the chunk's signature (``graphs``),
+        else run here. The same kernels on the same shapes either way."""
+        if self._graphs is None or not self.graph_scoring:
+            return body(batch, *extra)
+        names, flat = _batch_tensors(batch)
+        inputs = [*flat, *extra]
+        signature = (
+            name,
+            network.training,
+            self.config.generation.temperature_ppm,
+            batch.kind,
+            names,
+            tuple((t.shape, t.dtype) for t in inputs),
+        )
+
+        def replayable(*tensors: torch.Tensor) -> tuple[torch.Tensor, ...]:
+            rebuilt = Batch(kind=batch.kind, **dict(zip(names, tensors[: len(names)], strict=True)))
+            return body(rebuilt, *tensors[len(names) :])
+
+        return self._graphs.score(signature, replayable, inputs)
 
     def _frozen_battle(self, trajectories: Sequence[Trajectory]) -> _FrozenBattle | None:
         """The Battle network's frozen log-probabilities and values, and its first value per
@@ -761,13 +911,17 @@ class Learner:
         masks: list[torch.Tensor] = []
         with torch.no_grad():
             starts = range(0, len(steps), size)
-            for batch in self._batches(
-                steps, store, [range(s, min(s + size, len(steps))) for s in starts]
-            ):
+
+            def score(batch: Batch) -> tuple[torch.Tensor, ...]:
                 logits = temper(network(batch).logits, tau)
                 floor = torch.finfo(logits.dtype).min
                 log_probs = torch.log_softmax(logits.masked_fill(~batch.cand_mask, floor), dim=-1)
-                dense.append(log_probs.masked_fill(~batch.cand_mask, 0.0))
+                return (log_probs.masked_fill(~batch.cand_mask, 0.0),)
+
+            for batch in self._batches(
+                steps, store, [range(s, min(s + size, len(steps))) for s in starts]
+            ):
+                dense.extend(self._scored(f"anchor:{role}", network, score, batch))
                 masks.append(batch.cand_mask)
         if not dense:
             empty = torch.zeros((0, 0), device=self.device)
@@ -958,15 +1112,21 @@ class Learner:
         total = torch.zeros(())
         hits = 0
         network.eval()
+
+        def score(batch: Batch, chosen: torch.Tensor) -> tuple[torch.Tensor, ...]:
+            logits = network(batch).logits
+            ce = (-policy_terms(logits, batch.cand_mask, chosen, tau).log_prob).sum()
+            top = logits.masked_fill(~batch.cand_mask, torch.finfo(logits.dtype).min).argmax(-1)
+            return ce, (top == chosen).sum()
+
         with torch.no_grad():
             for start in range(0, len(steps), size):
                 chunk = steps[start : start + size]
                 batch = self._batch(steps, store, range(start, start + len(chunk)))
-                logits = network(batch).logits
                 chosen = torch.tensor([s.chosen for s in chunk], device=self.device)
-                total += (-policy_terms(logits, batch.cand_mask, chosen, tau).log_prob).sum().cpu()
-                top = logits.masked_fill(~batch.cand_mask, torch.finfo(logits.dtype).min).argmax(-1)
-                hits += int((top == chosen).sum())
+                ce, top_hits = self._scored("teacher:battle", network, score, batch, chosen)
+                total += ce.cpu()
+                hits += int(top_hits)
         return float(total) / len(steps), hits
 
     def _label_dense(self, labels: Sequence[LabelStep], batch: Batch) -> torch.Tensor:
@@ -1029,7 +1189,7 @@ class Learner:
         entropy_coef = ppo.entropy_coef if entropy_micro is None else entropy_micro / MICRO
         return LossWeights(ppo.clip, ppo.value_coef, entropy_coef)
 
-    def _minibatch_loss(  # noqa: PLR0913, PLR0915, PLR0917
+    def _minibatch_loss(  # noqa: PLR0913, PLR0917
         self,
         role: str,
         table: _Table,
@@ -1049,43 +1209,175 @@ class Learner:
         targets of the action, item and ability heads: each term is a mean over its own set, so it
         is scaled by the chunk's share of that set and the chunks' tensors add up to the
         minibatch's. At 1.0 (the default) nothing is multiplied."""
-        main_share, label_share, teacher_share, aux_share, uniform_share, *head_shares = shares
-        opp_shares = dict(zip(HEADS, head_shares, strict=True))
-
-        def scaled(term: torch.Tensor, share: float) -> torch.Tensor:
-            return term if share == 1.0 else term * share
-
-        tau = self.config.generation.temperature_ppm
-        beta_micro = self.last_anchor_beta_micro if role in self.anchors else None
-        beta = 0.0 if beta_micro is None else beta_micro / MICRO
         if batch is None:
             batch = self._batch(table.steps, table.resident, index)
-        aux = self.config.ppo.aux_moves if role == "battle" else None
-        out, aux_ce, opp_ce = self._forward(role, table, index, batch)
         # One host-to-device copy of the minibatch's rows; every per-step tensor is picked by it.
         rows = torch.tensor(index, device=self.device)
         assert table.chosen is not None  # set by _table
-        assert table.threatened is not None
-        chosen = table.chosen[rows]
+        imitating = self.config.ppo.imitation is not None and bool(teacher_index) and not warm
+        teacher_batch = picked = None
+        if imitating:
+            assert teacher_index is not None
+            teacher_batch = self._batch(table.teacher, table.teacher_resident, teacher_index)
+            picked = torch.tensor(
+                [table.teacher[i].chosen for i in teacher_index], device=self.device
+            )
+        inputs = _StepInputs(
+            batch,
+            table.chosen[rows],
+            Targets(table.old_log_prob[rows], table.advantages[rows], table.returns[rows]),
+            None
+            if table.anchor_log_probs is None
+            else table.anchor_log_probs.rows(rows, batch.cand_mask.shape[1]),
+            teacher_batch,
+            picked,
+        )
+        beta_micro = self.last_anchor_beta_micro if role in self.anchors else None
+        beta = 0.0 if beta_micro is None else beta_micro / MICRO
+        imitation_coef = (self.last_imitation_coef_micro or 0) / MICRO
+        if self._graphs is not None:
+            return self._replayed_terms(
+                role, table, warm, index, weights, shares, inputs, beta, imitation_coef
+            )
+        return self._terms(
+            role,
+            table,
+            warm,
+            index,
+            rows,
+            weights,
+            shares,
+            inputs,
+            beta,
+            imitation_coef,
+            label_index,
+        )
+
+    def _replayed_terms(  # noqa: PLR0913, PLR0917
+        self,
+        role: str,
+        table: _Table,
+        warm: bool,
+        index: list[int],
+        weights: LossWeights,
+        shares: tuple[float, ...],
+        inputs: _StepInputs,
+        beta: float,
+        imitation_coef: float,
+    ) -> tuple[torch.Tensor, Any, torch.Tensor | None]:
+        """``_terms`` through the step graphs: the step's tensors (and the coefficients that change
+        between updates, as device scalars, so an update does not need a capture of its own) are the
+        graph's inputs; everything else that shapes the step is in its signature."""
+        assert self._graphs is not None
+        flat, rebuild = inputs.flatten()
+        anchored, imitating = inputs.dense is not None, inputs.teacher is not None
+        # The entropy coefficient follows ``ppo.entropy_schedule`` (a new value every update) and
+        # the anchor and imitation coefficients their schedules: all three are graph inputs.
+        coefficients = [self._coefficient(weights.entropy_coef)]
+        coefficients += [self._coefficient(beta)] if anchored else []
+        coefficients += [self._coefficient(imitation_coef)] if imitating else []
+        # A chunk's shares follow its rows, so they are graph inputs too, as the same float32
+        # scalars (a share of exactly 1.0 multiplies nothing, in the eager step and here, so which
+        # shares are 1.0 is part of the signature and the others are inputs).
+        unit = tuple(share == 1.0 for share in shares)
+        coefficients += [
+            self._coefficient(share) for share, one in zip(shares, unit, strict=True) if not one
+        ]
+        network = self.networks[role]
+        params = [p for p in network.parameters() if p.requires_grad]
+        signature = (
+            role,
+            warm,
+            (weights.clip, weights.value_coef),
+            unit,
+            self.config.generation.temperature_ppm,
+            tuple(p.requires_grad for p in network.parameters()),
+            rebuild.signature,
+            tuple((t.shape, t.dtype) for t in flat),
+        )
+
+        def step(*tensors: torch.Tensor) -> tuple[torch.Tensor, ...]:
+            parts = len(flat)
+            rebuilt = rebuild(tensors[:parts])
+            coefs = list(tensors[parts:])
+            scaled = replace(weights, entropy_coef=coefs.pop(0))
+            beta_t = coefs.pop(0) if anchored else 0.0
+            imitation_t = coefs.pop(0) if imitating else 0.0
+            shares_t = tuple(1.0 if one else coefs.pop(0) for one in unit)
+            backward, loss, kl = self._terms(
+                role, table, warm, index, None, scaled, shares_t, rebuilt, beta_t, imitation_t, None
+            )
+            terms = (
+                loss.total,
+                loss.policy,
+                loss.value,
+                loss.entropy,
+                loss.clip_fraction,
+                loss.approx_kl,
+            )
+            return (backward, *terms, *([] if kl is None else [kl]))
+
+        out = self._graphs.run(signature, step, params, [*flat, *coefficients])
+        kl = out[7] if anchored else None
+        return out[0], LossParts(*out[1:7]), kl
+
+    def _coefficient(self, value: float | torch.Tensor) -> torch.Tensor:
+        """``value`` as a float32 scalar on the device (one copy per distinct value in an update):
+        multiplying by it rounds as multiplying by the Python float does."""
+        assert isinstance(value, float)  # the configured weights are floats
+        found = self._coefficients.get(value)
+        if found is None:
+            found = torch.tensor(value, dtype=torch.float32, device=self.device)
+            self._coefficients[value] = found
+        return found
+
+    def _terms(  # noqa: PLR0913, PLR0915, PLR0917
+        self,
+        role: str,
+        table: _Table,
+        warm: bool,
+        index: list[int],
+        rows: torch.Tensor | None,
+        weights: LossWeights,
+        shares: tuple[float | torch.Tensor, ...],
+        inputs: _StepInputs,
+        beta: float | torch.Tensor,
+        imitation_coef: float | torch.Tensor,
+        label_index: list[int] | None,
+    ) -> tuple[torch.Tensor, Any, torch.Tensor | None]:
+        """The tensor work of ``_minibatch_loss`` on the step's gathered tensors. Under
+        ``cuda_graphs`` it is the captured step: ``rows`` and ``label_index`` are ``None`` then and
+        the terms that need them (or read values back to the host) are refused by the learner."""
+        main_share, label_share, teacher_share, aux_share, uniform_share, *head_shares = shares
+        opp_shares = dict(zip(HEADS, head_shares, strict=True))
+
+        def scaled(term: torch.Tensor, share: float | torch.Tensor) -> torch.Tensor:
+            return term if _is_unit(share) else term * share
+
+        tau = self.config.generation.temperature_ppm
+        batch = inputs.batch
+        aux = self.config.ppo.aux_moves if role == "battle" else None
+        out, aux_ce, opp_ce = self._forward(role, table, index, batch)
         # `policy_terms` masks padding again although the network already pushes padded
         # logits to the dtype minimum: defence in depth, so a loss never depends on it.
         loss = ppo_loss(
-            policy_terms(out.logits, batch.cand_mask, chosen, tau),
+            policy_terms(out.logits, batch.cand_mask, inputs.chosen, tau),
             out.value,
-            Targets(table.old_log_prob[rows], table.advantages[rows], table.returns[rows]),
+            inputs.targets,
             weights,
         )
         total = scaled(loss.total, main_share)
         kl = None
-        if table.anchor_log_probs is not None:
-            dense = table.anchor_log_probs.rows(rows, batch.cand_mask.shape[1])
-            kl_rows = anchor_kl(out.logits, batch.cand_mask, dense, tau)
+        if inputs.dense is not None:
+            kl_rows = anchor_kl(out.logits, batch.cand_mask, inputs.dense, tau)
             kl = kl_rows.mean()
             threatened = self._threatened_beta() if role == "battle" else None
             if threatened is None:
                 total = total + scaled(beta * kl, main_share)
             else:
                 # ADR-010 erratum A11.2: beta(d) per decision, not renormalised.
+                assert table.threatened is not None
+                assert rows is not None
                 hot = table.threatened[rows]
                 betas = torch.where(hot, threatened / MICRO, beta)
                 total = total + scaled((betas * kl_rows).mean(), main_share)
@@ -1106,22 +1398,20 @@ class Learner:
                 tau,
             ).mean()
             total = total + scaled(settings.coef_micro / MICRO * label_kl, label_share)
-        imitation = self.config.ppo.imitation
-        if imitation is not None and teacher_index and not warm:
+        if inputs.teacher is not None:
             # ADR-010 erratum A11.3: lambda_im * the mean cross-entropy toward the teacher's choice
             # over this minibatch's teacher steps, at the play temperature over the real
             # candidates: a second forward pass of the Battle network on the teacher's fixed
             # states, with no clip and no value term. The gradient reaches the shared trunk under
             # shared_trunk, as the anchor's does.
-            steps = [table.teacher[i] for i in teacher_index]
-            teacher_batch = self._batch(table.teacher, table.teacher_resident, teacher_index)
-            picked = torch.tensor([s.chosen for s in steps], device=self.device)
+            assert inputs.picked is not None
             terms = policy_terms(
-                self.networks[role](teacher_batch).logits, teacher_batch.cand_mask, picked, tau
+                self.networks[role](inputs.teacher).logits,
+                inputs.teacher.cand_mask,
+                inputs.picked,
+                tau,
             )
-            imitation_term = (
-                (self.last_imitation_coef_micro or 0) / MICRO * (-terms.log_prob).mean()
-            )
+            imitation_term = imitation_coef * (-terms.log_prob).mean()
             total = total + scaled(imitation_term, teacher_share)
         uniform_term: float | torch.Tensor = 0.0
         if self.config.ppo.uniform_kl is not None and role == "battle" and not warm:
@@ -1130,12 +1420,12 @@ class Learner:
             # real candidates (pending ones stay in the normaliser). No clip: its logit gradient
             # lambda (pi_k - 1/n) is bounded. The gradient reaches the shared trunk under
             # shared_trunk, as the anchor's does.
-            rows, valid = uniform_kl(out.logits, batch.cand_mask, batch.pending, tau)
+            kl_uniform, valid = uniform_kl(out.logits, batch.cand_mask, batch.pending, tau)
             count = int(valid.sum())
             if count:
                 lam = (self.last_uniform_kl_coef_micro or 0) / MICRO
-                uniform_term = scaled(lam * rows.sum() / count, uniform_share)
-                self._uniform_tally[0] += float(rows.detach().sum().cpu())
+                uniform_term = scaled(lam * kl_uniform.sum() / count, uniform_share)
+                self._uniform_tally[0] += float(kl_uniform.detach().sum().cpu())
                 self._uniform_tally[1] += float(count)
         aux_term: float | torch.Tensor = 0.0
         if aux is not None and aux_ce is not None and aux_ce.numel():
@@ -1168,7 +1458,7 @@ class Learner:
         return out, self._aux_ce(moves, steps), {}
 
     def _opp_loss(
-        self, opp_ce: Mapping[str, torch.Tensor], shares: Mapping[str, float]
+        self, opp_ce: Mapping[str, torch.Tensor], shares: Mapping[str, float | torch.Tensor]
     ) -> torch.Tensor | float:
         """ADR-010 erratum A14.2: per head, coef * the mean cross-entropy over the minibatch's
         unmasked targets, scaled by the chunk's share of the head's targets (1.0 unchunked)."""
@@ -1177,7 +1467,7 @@ class Learner:
         for head, ce in opp_ce.items():
             assert opp is not None
             term = (opp.coef_micro(head) or 0) / MICRO * ce.mean()
-            total = total + (term if shares[head] == 1.0 else term * shares[head])
+            total = total + (term if _is_unit(shares[head]) else term * shares[head])
         return total
 
     def _accumulate(  # noqa: PLR0913, PLR0917

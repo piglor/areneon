@@ -41,9 +41,10 @@ import { datasetTeamPool } from "../src/loop-pool.ts";
 import { playSweepBattle } from "../src/reducer-sweep.ts";
 import { measureSheetCost, SHEET_COST_CAPS } from "../scripts/sheet-cost.ts";
 import { engine, FORMAT } from "./support.ts";
+import { activeFormatSample } from "@areneon/showdown-bridge";
 
 const POLICY = `policy:${"d".repeat(64)}`;
-const tiny = JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")) as { model: { encoder: { options?: unknown } }; sheet_regimes?: unknown };
+const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { model: { encoder: { options?: unknown } }; sheet_regimes?: unknown };
 const manifest = resolveFormat(engine, GOLDEN_FORMAT).manifest;
 const newPort = () => createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest });
 const factory = (context: Parameters<typeof createBeliefFeatures>[0]) => createBeliefFeatures(context);
@@ -83,9 +84,12 @@ describe("the open-regime block over open games between generator-drawn teams", 
     const pool = datasetTeamPool(engine, mixedConfig(port.features_hash));
     let checked = 0;
     let swapped = 0;
+    // The games where a team holds a Greninja-Bond (announced as Greninja, listed as Greninja-Bond on the sheet): checked like the rest.
+    const hidden: number[] = [];
     for (let index = 0; index < 16; index++) {
       const battle = await playSweepBattle(engine, OPEN_SHEET_FORMAT, pool, { run_key: "sheet-belief", mix: "random-legal", index, max_turns: 60 });
       expect(battle.failure).toBeUndefined();
+      if ((["p1", "p2"] as const).some((seat) => (battle.teams[seat] as unknown as PokemonSet[]).some((set) => set.species === "Greninja-Bond"))) hidden.push(index);
       for (const player of ["p1", "p2"] as const) {
         const team = battle.teams[player] as unknown as PokemonSet[];
         for (const lines of prefixes(battle, player, 4)) {
@@ -108,6 +112,7 @@ describe("the open-regime block over open games between generator-drawn teams", 
     }
     expect(checked).toBeGreaterThan(100);
     expect(swapped).toBeGreaterThan(0);
+    expect(hidden).toEqual([4]);
   }, 600_000);
 
   it("a closed-regime builder refuses an open channel, and an open-regime builder a closed one", () => {

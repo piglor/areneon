@@ -5,6 +5,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { exportEngineData, loadEngine, megaPreviewSpecies } from "../../showdown-bridge/src/index.ts";
+import { shownSpecies } from "@areneon/public-state";
 import type { TeamVocabulary } from "@areneon/schema/types/v1/team-vocabulary.ts";
 import type { UsagePrior } from "@areneon/schema/types/v1/usage-prior.ts";
 
@@ -15,7 +17,9 @@ export const OPEN_FORMAT: string = ACTIVE.open_format_id;
 export const DIR = join(ROOT, "fixtures", "showdown", ACTIVE.format_id);
 const summary = JSON.parse(readFileSync(join(DIR, "team-vocabulary.summary.json"), "utf8")) as { vocabulary_hash: string };
 /** The committed team vocabulary with its hash (`team-vocabulary.test.ts` holds both equal to a fresh export). */
-export const realVocabulary: TeamVocabulary & { readonly vocabulary_hash: string } = { ...(JSON.parse(readFileSync(join(DIR, "team-vocabulary.json"), "utf8")) as TeamVocabulary), vocabulary_hash: summary.vocabulary_hash };
+const vocabularyRecord = JSON.parse(readFileSync(join(DIR, "team-vocabulary.json"), "utf8")) as TeamVocabulary;
+/** The committed team vocabulary with its hash and the engine's shown-species table of the format (the belief's view). */
+export const realVocabulary: TeamVocabulary & { readonly vocabulary_hash: string; readonly shown_species: Readonly<Record<string, string>> } = { ...vocabularyRecord, vocabulary_hash: summary.vocabulary_hash, shown_species: shownSpecies(vocabularyRecord.format_id) };
 
 type Forme = UsagePrior["species"][number]["formes"][number];
 const uniformForme = (id: string, weight: number): Forme => ({
@@ -27,16 +31,21 @@ const uniformForme = (id: string, weight: number): Forme => ({
   moves: { denominator: 2, slots: 4, entries: [], empty_slots: 0, residual: 8, unmapped: 0 },
 });
 
-/**
- * The Mega formes of a species: roster entries that require a stone and whose id, without its `mega` ending, is the species
- * (or the front of it: the engine makes Floette-Eternal's Mega `floettemega`).
- */
+let showsAs: ReadonlyMap<string, string> | undefined;
+/** Each Mega forme of the roster with the species it shows as at Team Preview, from the pinned engine's stone data (`megaPreviewSpecies`). */
+function megaShows(): ReadonlyMap<string, string> {
+  if (showsAs === undefined) {
+    const engine = loadEngine();
+    const table = exportEngineData(engine, realVocabulary.format_id);
+    showsAs = megaPreviewSpecies(engine, realVocabulary as unknown as Parameters<typeof megaPreviewSpecies>[1], table);
+  }
+  return showsAs;
+}
+
+/** The Mega formes of a species: the roster entries the engine's stone data shows as that species at Team Preview. */
 export function megasOf(id: string): TeamVocabulary["roster"][number][] {
-  return realVocabulary.roster.filter((r) => {
-    if (r.required_item === undefined) return false;
-    const stem = r.id.replace(/mega[xyz]?$/, "");
-    return stem === id || (!realVocabulary.roster.some((e) => e.id === stem) && id.startsWith(stem));
-  });
+  const shows = megaShows();
+  return realVocabulary.roster.filter((r) => r.required_item !== undefined && shows.get(r.id) === id);
 }
 
 /** A prior uniform over the vocabulary for the given preview species: the species and its Mega formes. */
