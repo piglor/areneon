@@ -129,7 +129,7 @@ PRODUCTION_PPO: dict[str, Any] = {
 }
 #: The run config the ``md`` recipe takes its ``ppo``, ``learner`` and ``model`` blocks from: the
 #: M-D run's, which trains two fresh networks and has no anchor, no teacher and no shared trunk.
-MD_CONFIG = "config/training/colab-speed-test.json"
+MD_CONFIG = base.MD_CONFIG
 RECIPES = ("lineage", "md")
 #: The warm start the lineage run's config names; a placeholder id here (no checkpoint is read:
 #: the networks are seeded and the anchor is a second copy of the Battle network).
