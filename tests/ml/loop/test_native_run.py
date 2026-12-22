@@ -124,38 +124,6 @@ def test_a_native_run_stages_events_and_history_and_appends_after_the_commit(
     ]
 
 
-class DiagnosticPlayer(NativePlayer):
-    """A native player whose summary reports an audit that ran and the opponent sheet blocks."""
-
-    AUDIT: ClassVar[dict[str, Any]] = {"mode": "full", "checked": 9, "mismatched": 0, "ms": 4}
-    BLOCKS: ClassVar[dict[str, Any]] = {"decisions": 9, "recomputed": 9, "ms": 120}
-
-    def play(self, request: PlayRequest) -> None:
-        super().play(request)
-        assert request.native is not None
-        path = request.native.summary_path
-        found = layout.read_json(path) | {"tensor_audit": self.AUDIT, "sheet_blocks": self.BLOCKS}
-        layout.write_json(path, found)
-
-
-def metrics_of(run: Path, player: NativePlayer) -> dict[str, Any]:
-    """The run metrics of generation 1 of a native run."""
-    loop(run, player).run(1)
-    found: dict[str, Any] = json.loads(metrics_path(run, 1).read_text())
-    return found
-
-
-def test_the_run_metrics_carry_the_summarys_audit_and_sheet_blocks(tmp_path: Path) -> None:
-    metrics = metrics_of(tmp_path / "on", DiagnosticPlayer())
-    assert metrics["tensor_audit"] == DiagnosticPlayer.AUDIT
-    assert metrics["sheet_blocks"] == DiagnosticPlayer.BLOCKS
-    # an audit that was off compared nothing, and this player's encoder reads no sheet
-    plain = metrics_of(tmp_path / "off", NativePlayer())
-    assert "tensor_audit" not in plain
-    assert "sheet_blocks" not in plain
-    assert native_diagnostics(None) == (None, None)
-
-
 def test_a_crash_between_the_commit_and_the_append_is_repaired_at_the_resume(
     tmp_path: Path,
 ) -> None:
@@ -390,3 +358,35 @@ def test_a_ledger_delta_without_a_ledger_event_in_the_log_is_refused(tmp_path: P
     layout.write_json(generation / "native-ledger-delta.json", {"after_seq": 3, "delta": DELTA})
     with pytest.raises(NativeStandingError, match="no ledger event"):
         standing_state(NativeRun(ledger={}, routing={}), tmp_path, 1)
+
+
+class DiagnosticPlayer(NativePlayer):
+    """A native player whose summary reports an audit that ran and the opponent sheet blocks."""
+
+    AUDIT: ClassVar[dict[str, Any]] = {"mode": "full", "checked": 9, "mismatched": 0, "ms": 4}
+    BLOCKS: ClassVar[dict[str, Any]] = {"decisions": 9, "recomputed": 9, "ms": 120}
+
+    def play(self, request: PlayRequest) -> None:
+        super().play(request)
+        assert request.native is not None
+        path = request.native.summary_path
+        found = layout.read_json(path) | {"tensor_audit": self.AUDIT, "sheet_blocks": self.BLOCKS}
+        layout.write_json(path, found)
+
+
+def metrics_of(run: Path, player: NativePlayer) -> dict[str, Any]:
+    """The run metrics of generation 1 of a native run."""
+    loop(run, player).run(1)
+    found: dict[str, Any] = json.loads(metrics_path(run, 1).read_text())
+    return found
+
+
+def test_the_run_metrics_carry_the_summarys_audit_and_sheet_blocks(tmp_path: Path) -> None:
+    metrics = metrics_of(tmp_path / "on", DiagnosticPlayer())
+    assert metrics["tensor_audit"] == DiagnosticPlayer.AUDIT
+    assert metrics["sheet_blocks"] == DiagnosticPlayer.BLOCKS
+    # an audit that was off compared nothing, and this player's encoder reads no sheet
+    plain = metrics_of(tmp_path / "off", NativePlayer())
+    assert "tensor_audit" not in plain
+    assert "sheet_blocks" not in plain
+    assert native_diagnostics(None) == (None, None)
