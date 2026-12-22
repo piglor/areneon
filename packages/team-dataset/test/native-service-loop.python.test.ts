@@ -1,6 +1,6 @@
 // The training loop on its inference service, end to end on the real engine: `python -m areneon_ml.loop run --native-wave --native-workers N` plays, trains and
 // commits three generations on ONE service and its Rust workers, and the run is compared with the same run whose every generation is played by a fresh process and a
-// fresh service, with a run killed in its second generation and started again, and with a run whose service is killed. The network is untrained and small, on the CPU.
+// fresh service, with a run killed in its second generation and started again, and with a run whose service is killed. A run whose pair reads the opponent sheet goes on until its audit is sampled. The network is untrained and small, on the CPU.
 //
 // What must be the same bytes: every checkpoint, and every file of every generation but three. `inference-env.json` names the checks that vouched for the weights
 // (`r_inv.report_sha256`, a chain over the service's life), `served-weights.json` holds the digest a long-lived service gave, and `manifest.json` hashes both: those
@@ -15,11 +15,13 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines, readBackendEventLog } from "@areneon/differential";
 import { setMode } from "@areneon/native-engine-bridge";
-import { ACTIVE_FORMAT, activeFormatSample, jcs, type Json, loadEngine } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, goldenTeamVocabulary, jcs, type Json, loadEngine, resolveFormat } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
 import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
+import { readerSha256 } from "../../public-state/src/index.ts";
+import { createBeliefFeatures } from "../src/belief-features.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
 
@@ -37,6 +39,9 @@ if (!available && REQUIRED) throw new Error("ARENEON_REQUIRE_NINJASK=1: the nati
 const GAMES = 12;
 const WORKERS = 2;
 const GENERATIONS = 3;
+/** The first generation whose tensor audit is sampled (five clean ones before it are audited in full), and the sample's stride in games. */
+const SAMPLED_FROM = 6;
+const SAMPLE_STRIDE = 13;
 /** The files whose bytes say which service played, compared apart. */
 const SERVICE_FILES = ["inference-env.json", "served-weights.json", "manifest.json"];
 const gen = (n: number): string => `g${String(n).padStart(6, "0")}`;
@@ -91,11 +96,11 @@ describe.skipIf(!available)("the training loop on one inference service for the 
   let persistent: string;
   let service: string;
 
-  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
+  const start = (runDir: string, extra: readonly string[] = [], command = service, generations = GENERATIONS, from = config): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
     const child = spawn(
       python as string,
       [
-        "-I", "-m", "areneon_ml.loop", "run", "--config", config, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", String(generations), "--node", process.execPath,
+        "-I", "-m", "areneon_ml.loop", "run", "--config", from, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", String(generations), "--node", process.execPath,
         "--worker-python", python as string, "--backend-ledger", ledgerPath as string, "--native-wave", "--native-workers", String(WORKERS), "--native-threads", "2", ...extra,
       ],
       // A cache of the run's own: its events say which gate each generation took.
@@ -262,6 +267,49 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(nativeGames.slice(1)).toEqual([0, 0]);
     expect(gates(moved)).toEqual(["1 full", "2 full", "3 probe"]); // the service is there, reloaded each time, and asked nothing
     expect(json<{ training_set_hash: string | null }>(moved, "generations", gen(3), "manifest.json").training_set_hash).not.toBeNull();
+  }, 1_800_000);
+
+  it("audits a sheet run up to its floor over the blocks its seats were played with, in open and closed games", async () => {
+    // The pair reads the opponent sheet and half of its games are open. The first five generations are audited in full; the sixth is sampled, and so few
+    // decisions fall under the sample's floor, so the audit adds every game the sample left out: with the sheet block, or each of them would differ.
+    const engine = loadEngine();
+    const { features_hash } = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, FORMAT).manifest });
+    const plain = json<{ model: { encoder: object }; seeds: object }>(config);
+    const sheets = join(dir, "sheets.json");
+    writeFileSync(
+      sheets,
+      JSON.stringify({
+        ...plain,
+        seeds: { ...plain.seeds, run_key: "native-service-loop-sheets" },
+        sheet_regimes: { open_format: ACTIVE_OPEN_FORMAT, closed_share_ppm: 500_000, open_only_generations: 0, closed_sheet_source: "belief" },
+        model: { ...plain.model, encoder: { ...plain.model.encoder, options: { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: features_hash } } } },
+      }),
+    );
+    const read = join(dir, "sheets");
+    const { code, stderr } = await start(read, [], service, SAMPLED_FROM, sheets).ended;
+    expect(code, stderr).toBe(0);
+    expect(json<{ features_hash: string }>(read, "native", "sheet-config.json").features_hash).toBe(features_hash);
+    for (let g = 1; g <= SAMPLED_FROM; g++) {
+      const seen = json<{ committed_attempt: number; events: unknown[]; tensor_audit: { mode: string; checked: number; mismatched: number }; audit_floor: { eligible: number; required: number; sampled: number } | null }>(read, "native", `${gen(g)}.json`);
+      expect([seen.committed_attempt, seen.events, seen.tensor_audit.mismatched], gen(g)).toEqual([1, [], 0]);
+      expect(seen.tensor_audit.checked, gen(g)).toBeGreaterThan(0);
+      expect(seen.tensor_audit.mode, gen(g)).toBe(g < SAMPLED_FROM ? "full" : "sampled");
+      if (g < SAMPLED_FROM) continue;
+      const floor = seen.audit_floor as NonNullable<typeof seen.audit_floor>;
+      expect(floor.required).toBe(floor.eligible);
+      expect(floor.sampled).toBeLessThan(floor.required);
+      expect(seen.tensor_audit.checked).toBe(floor.eligible);
+    }
+    // The games the floor added were native ones of both regimes, and the stream carries a block for every decision.
+    const last = join(read, "generations", gen(SAMPLED_FROM));
+    const plan = json<{ game: number; format_id: string }[]>(last, "plan.json");
+    const natives = new Set(json<{ games: { game: number; engine?: string }[] }>(last, "generation.json").games.filter((row) => row.engine === "native").map((row) => row.game));
+    const formats = new Set(plan.filter((entry) => natives.has(entry.game) && entry.game % SAMPLE_STRIDE !== 0).map((entry) => entry.format_id));
+    expect([...formats].sort()).toEqual([FORMAT, ACTIVE_OPEN_FORMAT].sort());
+    const examples = readFileSync(join(last, "stream.jsonl"), "utf8").trimEnd().split("\n").map((line) => JSON.parse(line) as { opponent_sheet?: object });
+    expect(examples.length).toBeGreaterThan(0);
+    expect(examples.every((example) => example.opponent_sheet !== undefined)).toBe(true);
+    expect(new Set(gateEvents(read).map((event) => event.pid)).size).toBe(1);
   }, 1_800_000);
 
   it("fails the generation when the service dies, leaves no process behind, and plays it again on a new start", async () => {

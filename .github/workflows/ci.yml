@@ -645,8 +645,9 @@ jobs:
           echo "ARENEON_NATIVE_LEDGER=$ARENEON_NATIVE_LEDGER" >> "$GITHUB_ENV"
       - name: the training loop on one inference service equals a fresh process for each generation (play, train, kill, resume)
         # `loop run --native-wave --native-workers 2`: three generations with the real learner between them on one service and its Rust workers,
-        # against the same run with a process per generation, a run killed and started again, and a run whose service is killed. No skip (ARENEON_REQUIRE_NINJASK=1).
-        timeout-minutes: 30
+        # against the same run with a process per generation, a run killed and started again, and a run whose service is killed; and six generations of a pair
+        # that reads the opponent sheet, half of them open games, until the audit is sampled. No skip (ARENEON_REQUIRE_NINJASK=1).
+        timeout-minutes: 45
         env:
           ARENEON_REQUIRE_NINJASK: "1"
         run: |
