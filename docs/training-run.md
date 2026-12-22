@@ -1416,13 +1416,15 @@ a resume included, is the full one.
   `--per-generation-process`.
 - **What is recorded.** `native/profile.json` keeps, for each start that differs from the one before, the machine, how it
   differs from the profile's, and the environment variables that change speed (`OMP_NUM_THREADS`, `ARENEON_RINV_CACHE`
-  and similar). The launcher leaves the same facts in `native-profile.json` beside a run's record.
+  and similar), and the service's command with the SHA-256 of the files it names. Paths are kept relative to the
+  repository or from `~`, so no user name gets into the record. The launcher leaves the same facts in `native-profile.json` beside a run's record.
 - **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
   `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
   `--switch-native-profile`.
 - **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
   inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
-  (Inference takes the GPU unless its command gives `--device cpu`.)
+  (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run
+  that began with settings typed by hand needs it again each time you resume it.
 
 Export the service's command first, a JSON list with the program and its fixed arguments:
 
@@ -1910,7 +1912,7 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mc --out .tmp/m
 **3a. The same window with Rust game workers.** The native arm can play through one per-GPU inference service (`areneon_ml.native_play.service`) and N Rust game workers (`areneon-wave-worker`) instead of the one in-process wave host. The worker count is the plan's `native_workers` in `config/throughput/mc-window.json` (a whole number: `0` is the in-process host above, `1` to `999` is the service with that many workers per run); it is part of the plan and its hash, the same for every native run of the window, and `preconditions` and `verdict` print the plan hash. Pick the count to fit the cores the machine leaves free beside the service and the GPU process (the harness measures whatever is chosen); set it, review the edit, and run the window with the same count in the harness:
 
 1. The worker is installed by the same fetch as the extension (`scripts/fetch-native-module.sh`): `.tmp/loop-py/bin/areneon-wave-worker`, with `.tmp/loop-py/build.json` naming the fork commit it was built for. `preconditions` (with the same `--wave-extension-dir .tmp/loop-py/python`) refuses a worker that is missing, not executable, or of another fork commit than `.tmp/ninjask/build.json` and the pin.
-2. Export the service command in the shell that starts the gate and the harness: a JSON list, the program and its fixed arguments. The play adds `--run-id`, `--workers`, `--environment-dir` and `--stdio-base` itself. `--worker-bin` must be the installed worker (the gate checks it), and the interpreter is the CUDA torch's, as for the host:
+2. Export the service command in the shell that starts the gate and the harness: a JSON list, the program and its fixed arguments. The play adds `--run-id`, `--workers`, `--environment-dir` and `--stdio-base` itself. `--worker-bin` must be the installed worker (the gate checks it), and the interpreter is the CUDA torch's, as for the host. This form is for a run without `--native-profile`: with a profile, leave out `--run-dir`, `--preview` and `--battle` (the play adds them), or the launcher refuses the command:
 
 ```bash
 export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json","--root","<repo>","--run-dir",".tmp/mc/run","--preview","<P>","--battle","<B>","--engine-data","<repo>/fixtures/showdown/gen9championsvgc2026regmc/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'

@@ -22,7 +22,7 @@ import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { parseArgs } from "node:util";
 import { jcs, type Json, PHASE_LOG_ENV, readLeagueRunRecord } from "@areneon/showdown-bridge";
-import { checkProfiledCommand, machineDifferences, NativeProfileError, type NativeProfile, parseNativeProfile, profileDifferences, readMachine, speedEnvironment } from "../native-profile.ts";
+import { checkProfiledCommand, machineDifferences, NativeProfileError, type NativeProfile, parseNativeProfile, profileDifferences, readMachine, serviceRecord, speedEnvironment } from "../native-profile.ts";
 import { UsageError } from "./errors.ts";
 import { GenerationRefusal, generationChecks, readGenerationFacts, readLastCommitted, requireGenerationFacts } from "./generation-facts.ts";
 import { type GenerationReport, type GenerationRun, readWindowPlan } from "./mc-window.ts";
@@ -37,7 +37,7 @@ import { auditCommandOf, parseHostCommand, parseServiceCommand, waveReport } fro
 export const RUN_FILE = "generation-run.json";
 export const VOID_FILE = "generation-void.json";
 export const COST_FILE = "generation-cost-run.json";
-/** The native profile a run was launched with (its name, the hash of its contents and its status), what the machine was, how it differs from the profile's and the environment variables that change speed, beside the run's record. */
+/** The native profile a run was launched with (its name, the hash of its contents and its status), what the machine was, how it differs from the profile's the environment variables that change speed and the inference service with the hashes of its files, beside the run's record. */
 export const PROFILE_FILE = "native-profile.json";
 /** The run's phase log in its work directory (`startup.ts`). */
 export const PHASE_LOG_FILE = "phases.jsonl";
@@ -535,7 +535,7 @@ export async function runGenerationLauncher(argv: readonly string[], io: Generat
     mkdirSync(outDir, { recursive: true });
     if (profile !== undefined) {
       const machine = readMachine((command, args) => io.run(command, args, {}));
-      writeFileSync(join(outDir, PROFILE_FILE), `${jcs({ name: profile.name, sha256: profile.sha256, status: profile.status, machine, differs: machineDifferences(profile, machine), environment: speedEnvironment(io.env) } as unknown as Json)}\n`);
+      writeFileSync(join(outDir, PROFILE_FILE), `${jcs({ name: profile.name, sha256: profile.sha256, status: profile.status, machine, differs: machineDifferences(profile, machine), environment: speedEnvironment(io.env, io.repoRoot), service: serviceRecord(JSON.parse(serviceCommand) as string[], io.repoRoot) } as unknown as Json)}\n`);
     }
     const path = join(outDir, outcome.status === "void" ? VOID_FILE : cost ? COST_FILE : RUN_FILE);
     writeFileSync(path, `${jcs((outcome.status === "void" ? { run_id: outcome.run_id, reason: outcome.reason } : outcome.run) as unknown as Json)}\n`);

@@ -201,6 +201,9 @@ describe("the native run", () => {
         expect(found).toMatchObject({ name, status: "provisional", machine: { gpu_name: "Tesla L4", gpu_memory_mib: 23034 }, environment: { OMP_NUM_THREADS: "2" } });
         expect(found.sha256).toMatch(/^[0-9a-f]{64}$/);
         expect(Array.isArray(found.differs)).toBe(true);
+        const { command, files } = found.service as { command: string[]; files: Record<string, string | null> };
+        expect(command).toContain("areneon_ml.native_play.service");
+        expect(files["--damage-aware-config"]).toMatch(/^[0-9a-f]{64}$/);
       }
     });
 

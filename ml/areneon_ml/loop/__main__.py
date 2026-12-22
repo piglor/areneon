@@ -77,6 +77,7 @@ from areneon_ml.loop.native_profile import (
     machine_differences,
     read_machine,
     read_profile,
+    service_record,
     speed_environment,
 )
 from areneon_ml.loop.native_run import NativeRun
@@ -1039,7 +1040,13 @@ def _start_of(profile: NativeProfile | None) -> Start | None:
             f"machine: this one has {'; '.join(differs)}. The games are the same, but the speed "
             "measured with the profile does not describe this run.\n"
         )
-    return Start(machine, tuple(differs), speed_environment(os.environ))
+    command = service_command(os.environ, profile.service_slots)
+    return Start(
+        machine,
+        tuple(differs),
+        speed_environment(os.environ, REPO),
+        service_record(command, REPO),
+    )
 
 
 def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | None) -> None:

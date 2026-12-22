@@ -2,7 +2,9 @@
 // loop reads the same files (`ml/areneon_ml/loop/native_profile.py`), so what is measured is what trains; both readers are held to
 // `fixtures/native-loop/native-profile-cases.json`. A file a run has used is never edited: other settings are a new file.
 import { createHash } from "node:crypto";
+import { readFileSync, statSync } from "node:fs";
 import { availableParallelism } from "node:os";
+import { resolve } from "node:path";
 import { jcs, type Json } from "@areneon/showdown-bridge";
 
 export class NativeProfileError extends Error {
@@ -79,11 +81,11 @@ const SERVICE_MODULE = "areneon_ml.native_play.service";
 const PROFILED_FLAGS = new Set(["--worker-bin", "--dex", "--open-dex", "--root", "--engine-data", "--damage-aware-config", "--sheet-config", "--rinv-cache", "--slots"]);
 
 /**
- * Refuses a service command that holds anything but files beside a profile. Every other flag can change the speed without a word, so only the known ones are let
+ * The flags of a service command; one that holds anything but files beside a profile is refused. Every other flag can change the speed without a word, so only the known ones are let
  * through, whole and once, after `[env PYTHONPATH=...] INTERPRETER -m` and the module (`fixtures/native-loop/profiled-command-cases.json`; the training loop's twin
  * is `profiled_flags` of `native_service.py`).
  */
-export function checkProfiledCommand(command: readonly string[]): void {
+export function checkProfiledCommand(command: readonly string[]): Map<string, string> {
   const refuse = (what: string): never => {
     throw new NativeProfileError(`the inference service command gives ${what}: with a native profile it holds only the interpreter, its PYTHONPATH, the service's files and the profile's slots`);
   };
@@ -98,15 +100,16 @@ export function checkProfiledCommand(command: readonly string[]): void {
     }
   }
   if (before.length !== 2 || before[1] !== "-m") refuse(before.join(" "));
-  const seen = new Set<string>();
+  const seen = new Map<string, string>();
   for (let rest = command.slice(at + 1); rest.length > 0; ) {
     const item = rest[0] as string;
     const name = item.split("=")[0] as string;
     const joined = item.includes("=");
     if (!PROFILED_FLAGS.has(name) || seen.has(name) || (!joined && rest.length < 2)) refuse(name);
-    seen.add(name);
+    seen.set(name, joined ? item.slice(name.length + 1) : (rest[1] as string));
     rest = rest.slice(joined ? 1 : 2);
   }
+  return seen;
 }
 
 /** What a run is on: the CPUs this process may use and the first GPU `nvidia-smi` lists (null where there is none). The training loop asks the same way. */
@@ -140,4 +143,31 @@ export function machineDifferences(profile: NativeProfile, machine: ReadMachine)
 
 /** Variables of the environment that change how fast a run plays: recorded, not refused (the training loop's `SPEED_VARIABLES`). */
 export const SPEED_VARIABLES = ["ARENEON_RINV_CACHE", "CUBLAS_WORKSPACE_CONFIG", "CUDA_VISIBLE_DEVICES", "MALLOC_ARENA_MAX", "MKL_NUM_THREADS", "NODE_OPTIONS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "PYTORCH_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF", "RAYON_NUM_THREADS", "UV_THREADPOOL_SIZE"] as const;
-export const speedEnvironment = (env: Readonly<Record<string, string | undefined>>): Record<string, string> => Object.fromEntries(SPEED_VARIABLES.flatMap((name) => (env[name] === undefined ? [] : [[name, env[name]]])));
+export const speedEnvironment = (env: Readonly<Record<string, string | undefined>>, root: string): Record<string, string> =>
+  Object.fromEntries(SPEED_VARIABLES.flatMap((name) => (env[name] === undefined ? [] : [[name, keptText(env[name], root)]])));
+
+/** A home directory of anybody, with whatever stands before it (a drive, a mount). */
+const HOME = /(?:\/[^/:\s"'=,]+)*(?:[A-Za-z]:)?[/\\](?:home|Users)[/\\](?:[^/\\:"'=,\s]+(?: [^/\\:"'=,\s-][^/\\:"'=,\s]*(?=[/\\]))*)/g;
+
+/**
+ * Text for the record, without a user's name in its paths: one in the repository is relative to it, one in a home directory begins with `~`
+ * (`fixtures/native-loop/kept-text-cases.json`; the training loop's twin is `kept_text` of `native_profile.py`).
+ */
+export function keptText(text: string, root: string): string {
+  const here = `(?<![\\w.~/-])${root.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`;
+  return text.replace(new RegExp(`${here}/(?=[^\\s:/])`, "g"), "").replace(new RegExp(`${here}/?(?=$|[\\s:])`, "g"), ".").replace(HOME, "~");
+}
+
+/** What the service command names beside files it reads as they are: a directory, a cache that grows, a number. */
+const NO_CONTENTS = new Set(["--root", "--rinv-cache", "--slots"]);
+
+/** The inference service as started: its command, and the SHA-256 of each file it names (`null` where there is no such file). `command`: one that `checkProfiledCommand` accepts. */
+export function serviceRecord(command: readonly string[], root: string): { command: string[]; files: Record<string, string | null> } {
+  const named: [string, string][] = [["interpreter", command[command.indexOf("-m") - 1] as string]];
+  for (const [flag, path] of checkProfiledCommand(command)) if (!NO_CONTENTS.has(flag)) named.push([flag, path]);
+  const hash = (path: string): string | null => {
+    const file = resolve(root, path);
+    return statSync(file, { throwIfNoEntry: false })?.isFile() === true ? createHash("sha256").update(readFileSync(file)).digest("hex") : null;
+  };
+  return { command: command.map((item) => keptText(item, root)), files: Object.fromEntries(named.map(([flag, path]) => [flag, hash(path)])) };
+}

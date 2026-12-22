@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { type AskedSettings, checkProfiledCommand, machineDifferences, NativeProfileError, parseNativeProfile, profileDifferences, readMachine, SPEED_VARIABLES, speedEnvironment } from "../src/native-profile.ts";
+import { type AskedSettings, checkProfiledCommand, machineDifferences, NativeProfileError, parseNativeProfile, profileDifferences, keptText, readMachine, serviceRecord, SPEED_VARIABLES, speedEnvironment } from "../src/native-profile.ts";
 
 const read = (path: string): unknown => JSON.parse(readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"));
 const { cases } = read("fixtures/native-loop/native-profile-cases.json") as { cases: { case: string; rule: string; profile: unknown }[] };
@@ -50,9 +51,25 @@ describe("the native play profile", () => {
     expect(readMachine(() => { throw new Error("no nvidia-smi"); }, 12)).toEqual(none);
     expect(readMachine(() => "").logical_cpus).toBeGreaterThan(0);
     expect(machineDifferences(profile, none)).toEqual(["no visible GPU, not a L4"]);
-    expect(speedEnvironment({ OMP_NUM_THREADS: "2", HOME: "/h" })).toEqual({ OMP_NUM_THREADS: "2" });
+    expect(speedEnvironment({ OMP_NUM_THREADS: "2", ARENEON_RINV_CACHE: "/home/ada/cache", HOME: "/h" }, "/r")).toEqual({ OMP_NUM_THREADS: "2", ARENEON_RINV_CACHE: "~/cache" });
     const twin = readFileSync(new URL("../../../ml/areneon_ml/loop/native_profile.py", import.meta.url), "utf8");
     const listed = [...(/SPEED_VARIABLES = \(([^)]*)\)/.exec(twin)?.[1] ?? "").matchAll(/"([A-Z_]+)"/g)].map((match) => match[1]);
     expect(listed).toEqual([...SPEED_VARIABLES]);
+  });
+
+  it("keeps no user's name, as the training loop writes it", () => {
+    const { root, cases: texts } = read("fixtures/native-loop/kept-text-cases.json") as { root: string; cases: { given: string; kept: string }[] };
+    for (const { given, kept } of texts) expect(keptText(given, root), given).toBe(kept);
+  });
+
+  it("keeps the service's command and what the files it names held", () => {
+    const root = new URL("../../..", import.meta.url).pathname.replace(/\/$/, "");
+    const file = "config/native-play/colab-l4-v1.json";
+    const command = ["env", `PYTHONPATH=${root}/ml`, "/absent/python", "-m", "areneon_ml.native_play.service", "--worker-bin", `${root}/${file}`, `--dex=${file}`, "--root", root, "--slots", "512"];
+    const sha256 = createHash("sha256").update(readFileSync(`${root}/${file}`)).digest("hex");
+    expect(serviceRecord(command, root)).toEqual({
+      command: ["env", "PYTHONPATH=ml", "/absent/python", "-m", "areneon_ml.native_play.service", "--worker-bin", file, `--dex=${file}`, "--root", ".", "--slots", "512"],
+      files: { interpreter: null, "--worker-bin": sha256, "--dex": sha256 },
+    });
   });
 });

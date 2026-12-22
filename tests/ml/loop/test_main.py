@@ -15,6 +15,7 @@ from areneon_contracts.backend_admission import admission_hash, backend_admissio
 from areneon_contracts.contracts import jcs
 from areneon_ml.learner.__main__ import main as learner_main
 from areneon_ml.loop import __main__ as module
+from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import Loop, LoopError
@@ -640,6 +641,8 @@ def test_a_profile_takes_the_place_of_the_typed_settings(
     start = made[0][12]
     assert start.machine.logical_cpus >= 1
     assert start.environment["OMP_NUM_THREADS"] == "2"
+    assert set(start.service.files) == {"interpreter", "--worker-bin"}
+    assert start.service.files["--worker-bin"] == layout.sha256_file(DATA)
     assert built[0]["policy_workers"] == 1
     # The machine of a test is not the profile's: said, and not refused.
     assert "WARNING: the native profile colab-l4-v1 was made for another machine" in (

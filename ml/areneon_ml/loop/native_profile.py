@@ -26,6 +26,7 @@ from typing import Any
 from areneon_contracts.contracts import jcs, sha256_hex
 
 from areneon_ml.loop import layout
+from areneon_ml.loop.native_service import profiled_flags
 
 PROFILE_FORMAT = "native-play-profile/1"
 #: The one audit rule there is (``loop.audit_schedule``): a profile states it and cannot weaken it.
@@ -190,8 +191,51 @@ def read_machine(query: Sequence[str] = _SMI) -> Machine:
         return Machine(cpus, None, None)
 
 
-def speed_environment(env: Mapping[str, str]) -> dict[str, str]:
-    return {name: env[name] for name in SPEED_VARIABLES if name in env}
+#: A home directory of anybody, with whatever stands before it (a drive, a mount).
+_HOME = re.compile(
+    r"(?:/[^/:\s\"'=,]+)*(?:[A-Za-z]:)?[/\\](?:home|Users)[/\\]"
+    r"(?:[^/\\:\"'=,\s]+(?: [^/\\:\"'=,\s-][^/\\:\"'=,\s]*(?=[/\\]))*)"
+)
+
+
+def kept_text(text: str, root: Path) -> str:
+    """Text for the record, without a user's name in its paths: one in the repository is relative
+    to it, one in a home directory begins with ``~`` (``kept-text-cases.json``)."""
+    here = rf"(?<![\w.~/-]){re.escape(str(root))}"
+    text = re.sub(rf"{here}/(?=[^\s:/])", "", text)
+    return _HOME.sub("~", re.sub(rf"{here}/?(?=$|[\s:])", ".", text))
+
+
+def speed_environment(env: Mapping[str, str], root: Path) -> dict[str, str]:
+    return {name: kept_text(env[name], root) for name in SPEED_VARIABLES if name in env}
+
+
+#: What the service command names beside files it reads as they are: a directory, a cache that
+#: grows, a number.
+_NO_CONTENTS = ("--root", "--rinv-cache", "--slots")
+
+
+@dataclass(frozen=True)
+class ServiceRecord:
+    """The inference service as started: its command, and what the files it names held."""
+
+    command: tuple[str, ...]
+    #: Flag (or ``interpreter``) to the SHA-256 of the file; None where there is no such file.
+    files: dict[str, str | None]
+
+
+def service_record(command: Sequence[str], root: Path) -> ServiceRecord:
+    """``command``: one that ``profiled_flags`` accepts."""
+    named = {"interpreter": command[command.index("-m") - 1]}
+    flags = profiled_flags(command).items()
+    named.update({flag: path for flag, path in flags if flag not in _NO_CONTENTS})
+    return ServiceRecord(
+        tuple(kept_text(item, root) for item in command),
+        {
+            flag: layout.sha256_file(Path(path)) if Path(path).is_file() else None
+            for flag, path in named.items()
+        },
+    )
 
 
 @dataclass(frozen=True)
@@ -201,6 +245,7 @@ class Start:
     machine: Machine
     differs: tuple[str, ...]
     environment: dict[str, str]
+    service: ServiceRecord
 
 
 def machine_differences(profile: NativeProfile, machine: Machine) -> list[str]:
@@ -227,7 +272,7 @@ def _used(directory: Path) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         return [], []
     fields = {
         "profiles": {"from_generation", "name", "sha256"},
-        "starts": {"from_generation", "machine", "differs", "environment"},
+        "starts": {"from_generation", "machine", "differs", "environment", "service"},
     }
     try:
         found = layout.read_json(path)
@@ -288,7 +333,8 @@ def bind_profile(
         if not uses or not same(uses[-1]):
             uses.append({"from_generation": last_committed + 1, **asked})
     if start is not None:
-        said = {**asdict(start), "differs": list(start.differs)}
+        # As JSON holds it: a list for a tuple.
+        said = json.loads(json.dumps(asdict(start)))
         if not starts or any(starts[-1][key] != value for key, value in said.items()):
             starts.append({"from_generation": last_committed + 1, **said})
     if (uses, starts) == before:

@@ -3,6 +3,7 @@ launcher shares, the machine's warning, and a run that keeps the profile it was 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 from dataclasses import replace
@@ -17,13 +18,16 @@ from areneon_ml.loop.native_profile import (
     Machine,
     NativeProfile,
     ProfileError,
+    ServiceRecord,
     Start,
     bind_profile,
     check_seat_shadow,
+    kept_text,
     machine_differences,
     parse_profile,
     read_machine,
     read_profile,
+    service_record,
     speed_environment,
 )
 from areneon_ml.loop.native_run import NativeRun
@@ -104,7 +108,26 @@ def test_the_machine_is_read_without_starting_cuda() -> None:
 
 
 def test_the_variables_that_change_speed_are_kept_and_no_others() -> None:
-    assert speed_environment({"OMP_NUM_THREADS": "2", "HOME": "/h"}) == {"OMP_NUM_THREADS": "2"}
+    given = {"OMP_NUM_THREADS": "2", "ARENEON_RINV_CACHE": "/home/ada/cache", "HOME": "/h"}
+    kept = {"OMP_NUM_THREADS": "2", "ARENEON_RINV_CACHE": "~/cache"}
+    assert speed_environment(given, ROOT) == kept
+
+
+def test_the_record_keeps_no_users_name() -> None:
+    texts = json.loads((ROOT / "fixtures/native-loop/kept-text-cases.json").read_text())
+    for case in texts["cases"]:
+        assert kept_text(case["given"], Path(texts["root"])) == case["kept"], case["given"]
+
+
+def test_the_record_keeps_the_service_and_what_its_files_held(tmp_path: Path) -> None:
+    dex = tmp_path / "dex.json"
+    dex.write_bytes(b"{}")
+    head = ["env", f"PYTHONPATH={tmp_path}/ml", "/absent/python", "-m"]
+    command = [*head, "areneon_ml.native_play.service", "--dex", str(dex), "--root", str(tmp_path)]
+    kept = service_record([*command, "--slots=512"], tmp_path)
+    assert kept.command[1] == "PYTHONPATH=ml"
+    assert kept.command[-4:] == ("dex.json", "--root", ".", "--slots=512")
+    assert kept.files == {"interpreter": None, "--dex": hashlib.sha256(b"{}").hexdigest()}
 
 
 def test_a_file_that_is_no_profile_is_refused(tmp_path: Path) -> None:
@@ -201,12 +224,16 @@ def test_the_driver_holds_a_run_on_the_service_to_its_profile_and_hands_out_its_
 
 
 def test_every_start_on_something_else_is_kept(tmp_path: Path) -> None:
-    here = Start(Machine(12, "Tesla L4", 23034), (), {})
-    there = Start(Machine(48, None, None), ("48 logical CPUs, not 12",), {"OMP_NUM_THREADS": "1"})
-    for last, start in ((0, here), (3, here), (5, there), (5, there), (9, here)):
+    service = ServiceRecord(("p",), {"--dex": "a" * 64})
+    here = Start(Machine(12, "Tesla L4", 23034), (), {}, service)
+    there = Start(
+        Machine(48, None, None), ("48 logical CPUs, not 12",), {"OMP_NUM_THREADS": "1"}, service
+    )
+    rebuilt = replace(here, service=ServiceRecord(("p",), {"--dex": "b" * 64}))
+    for last, start in ((0, here), (3, here), (5, there), (5, there), (9, here), (12, rebuilt)):
         bind_profile(tmp_path, ONE, last, switch=False, start=start)
     starts = json.loads((tmp_path / "profile.json").read_text())["starts"]
-    assert [start["from_generation"] for start in starts] == [1, 6, 10]
+    assert [start["from_generation"] for start in starts] == [1, 6, 10, 13]
     assert starts[1]["machine"] == {"logical_cpus": 48, "gpu_name": None, "gpu_memory_mib": None}
     assert starts[1]["differs"] == ["48 logical CPUs, not 12"]
     assert starts[1]["environment"] == {"OMP_NUM_THREADS": "1"}
