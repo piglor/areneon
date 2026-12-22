@@ -606,7 +606,9 @@ fn the_rows_follow_the_source_of_the_opposing_sets() {
         let mut seen = 0;
         let (none, _) = build(&mut |sets| {
             seen += sets.len();
-            sets.iter_mut().for_each(|s| s.set = None);
+            for entry in sets.iter_mut() {
+                entry.set = None;
+            }
         })
         .unwrap();
         if seen == 0 {
