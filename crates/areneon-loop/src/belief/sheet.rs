@@ -69,22 +69,26 @@ fn top<T: Ord + Clone>(
     k: usize,
     null_last: impl Fn(&T) -> bool,
 ) -> Vec<(T, i64)> {
-    let mut kept: Vec<(T, i64)> = marginals
-        .iter()
-        .map(|(id, p)| (id.clone(), ppm(p)))
-        .filter(|(_, v)| *v > 0)
-        .collect();
+    // Options the belief weighs alike hold the same ratio: it is rounded once.
+    let mut rounded: Vec<(&Ratio, i64)> = Vec::new();
+    let mut kept: Vec<(&T, i64)> = Vec::with_capacity(marginals.len());
+    for (id, p) in marginals {
+        let known = rounded.iter().rev().find(|(r, _)| *r == p);
+        let value = known.map_or_else(|| ppm(p), |(_, v)| *v);
+        if known.is_none() {
+            rounded.push((p, value));
+        }
+        if value > 0 {
+            kept.push((id, value));
+        }
+    }
     kept.sort_by(|a, b| {
         b.1.cmp(&a.1)
-            .then_with(|| match (null_last(&a.0), null_last(&b.0)) {
-                (true, true) => std::cmp::Ordering::Equal,
-                (true, false) => std::cmp::Ordering::Greater,
-                (false, true) => std::cmp::Ordering::Less,
-                (false, false) => a.0.cmp(&b.0),
-            })
+            .then_with(|| null_last(a.0).cmp(&null_last(b.0)))
+            .then_with(|| a.0.cmp(b.0))
     });
     kept.truncate(k);
-    kept
+    kept.into_iter().map(|(id, v)| (id.clone(), v)).collect()
 }
 
 fn other_of<T>(entries: &[(T, i64)]) -> i64 {

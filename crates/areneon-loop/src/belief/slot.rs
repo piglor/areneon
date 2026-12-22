@@ -2,7 +2,7 @@
 //! `belief.ts`), for a channel with no damage or speed evidence: the own request's trapping flags and the opponent's
 //! engine-sent team sheet (the open regime) are optional inputs.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use num_bigint::BigInt;
 use num_traits::Zero;
@@ -560,6 +560,7 @@ pub fn slot_work(
             return Err(BeliefError::EmptyDistribution);
         }
         let mut items = BTreeMap::new();
+        let mut shares: HashMap<&BigInt, Ratio> = HashMap::new();
         for o in &full.options {
             let skip = match sheet {
                 Some(sheet) => o.id != sheet.item,
@@ -568,7 +569,13 @@ pub fn slot_work(
             if skip {
                 continue;
             }
-            items.insert(o.id.clone(), ratio(&o.weight, &full.total)?);
+            // The options of a list mostly share a few weights.
+            let share = match shares.get(&o.weight) {
+                Some(share) => share.clone(),
+                None => ratio(&o.weight, &full.total)?,
+            };
+            shares.insert(&o.weight, share.clone());
+            items.insert(o.id.clone(), share);
         }
         if items.is_empty() {
             continue;

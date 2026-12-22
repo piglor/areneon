@@ -1,11 +1,14 @@
 //! The Item Clause joint (`item-clause.ts`): the slots couple only through the rule that no two of them hold the same item,
 //! and "no item" is exempt. With integer weights `a[i][x]` for slot `i` holding item `x`, the joint weight of an assignment
-//! is the product of the `a[i][x_i]` over assignments in which no item appears twice. An exact DP over the items, with the
-//! subset of slots that already hold an item as its state, gives the normaliser, and a forward and a backward table give
-//! every marginal.
+//! is the product of the `a[i][x_i]` over assignments in which no item appears twice. The joint is summed by inclusion and
+//! exclusion over the ways to group the slots, with the items that every slot weighs alike as one column ([`solve_columns`]);
+//! [`clause_tables`] is the DP over the items one by one that the sampler of the bridge draws from, and what the tests hold the
+//! sums to.
 
 // The DP and the Poisson design are written in the papers' notation (`e`, `w`, `m`, `k`).
 #![allow(clippy::many_single_char_names)]
+
+use std::collections::HashMap;
 
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
@@ -37,46 +40,160 @@ pub struct ClauseResult {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClauseError;
 
+/// Slot `i`'s weight of item `j`.
 fn at(w: &ClauseWeights, i: usize, j: usize) -> Result<&BigInt, ClauseError> {
     w.items.get(i).and_then(|row| row.get(j)).ok_or(ClauseError)
 }
 
-fn cell(table: &[Vec<BigInt>], k: usize, mask: usize) -> Result<&BigInt, ClauseError> {
-    table
-        .get(k)
-        .and_then(|row| row.get(mask))
-        .ok_or(ClauseError)
+/// Items that every slot gives the same weights as one another: the weight each slot gives one of them, and how many they are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ItemColumn {
+    pub weights: Vec<BigInt>,
+    pub count: usize,
 }
 
-/// Without the clause the slots are independent: the normaliser is the product of the slot totals.
-fn independent(w: &ClauseWeights) -> Result<ClauseResult, ClauseError> {
-    let mut totals = Vec::with_capacity(w.none.len());
-    for (i, none) in w.none.iter().enumerate() {
-        let row = w.items.get(i).ok_or(ClauseError)?;
-        totals.push(row.iter().fold(none.clone(), |s, x| s + x));
+/// The joint over columns of equal items.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ColumnResult {
+    /// The sum of the joint weights of all allowed assignments.
+    pub normaliser: BigInt,
+    /// `items[i][g]`: the weight the other slots leave when slot `i` holds one item of column `g`; times the slot's own weight
+    /// it is that item's joint.
+    pub items: Vec<Vec<BigInt>>,
+    /// `none[i]`: the same when slot `i` holds no item.
+    pub none: Vec<BigInt>,
+}
+
+/// Without the clause the slots are independent: the other slots leave the product of their totals.
+fn independent(columns: &[ItemColumn], none: &[BigInt]) -> ColumnResult {
+    let totals: Vec<BigInt> = none
+        .iter()
+        .enumerate()
+        .map(|(i, n)| {
+            columns
+                .iter()
+                .fold(n.clone(), |s, c| s + &c.weights[i] * c.count)
+        })
+        .collect();
+    let rest: Vec<BigInt> = (0..totals.len())
+        .map(|i| {
+            totals
+                .iter()
+                .enumerate()
+                .filter(|(l, _)| *l != i)
+                .fold(BigInt::one(), |p, (_, t)| p * t)
+        })
+        .collect();
+    ColumnResult {
+        normaliser: totals.iter().fold(BigInt::one(), |p, t| p * t),
+        items: rest
+            .iter()
+            .map(|r| vec![r.clone(); columns.len()])
+            .collect(),
+        none: rest,
     }
-    let normaliser = totals.iter().fold(BigInt::one(), |p, t| p * t);
-    let others = |i: usize| {
-        totals
-            .iter()
-            .enumerate()
-            .filter(|(l, _)| *l != i)
-            .fold(BigInt::one(), |p, (_, t)| p * t)
-    };
-    Ok(ClauseResult {
-        normaliser,
-        items: w
-            .items
-            .iter()
-            .enumerate()
-            .map(|(i, row)| row.iter().map(|x| x * others(i)).collect())
-            .collect(),
-        none: w
-            .none
-            .iter()
-            .enumerate()
-            .map(|(i, n)| n * others(i))
-            .collect(),
+}
+
+/// The subsets of `mask`, `mask` itself first and the empty one last.
+fn subsets(mask: usize) -> impl Iterator<Item = usize> {
+    let mut next = Some(mask);
+    std::iter::from_fn(move || {
+        let sub = next?;
+        next = (sub != 0).then(|| (sub - 1) & mask);
+        Some(sub)
+    })
+}
+
+/// The joint over columns of equal items (`solveColumns`). The assignments in which no two slots hold one item are counted by
+/// inclusion and exclusion over the ways to group the slots: a group `B` of slots that hold one common item weighs
+/// `(-1)^(|B|-1) (|B|-1)!` times the sum over the items of the product of the slots' weights, and a slot alone also has its
+/// "no item" weight. `open[S]` is that sum over the slots of `S`, so `open` of every slot is the normaliser, and what the other
+/// slots leave slot `i` with item `x` is the sum over the groups `B` with `i` of the same factor, the product of the others'
+/// weights of `x` and `open` of the slots outside `B`. The sums are exact integers, equal to those of the subset DP; equal
+/// items are summed once and multiplied by their number.
+///
+/// # Errors
+/// More slots than the joint is built for, or a column with another number of weights than there are slots.
+pub fn solve_columns(
+    columns: &[ItemColumn],
+    none: &[BigInt],
+    enforce: bool,
+) -> Result<ColumnResult, ClauseError> {
+    let slots = none.len();
+    if columns.iter().any(|c| c.weights.len() != slots) {
+        return Err(ClauseError);
+    }
+    if !enforce {
+        return Ok(independent(columns, none));
+    }
+    if slots > MAX_CLAUSE_SLOTS {
+        return Err(ClauseError);
+    }
+    let size = 1usize << slots;
+    let full = size - 1;
+    // factor[B] = (-1)^(|B|-1) (|B|-1)!, at most 9! for ten slots.
+    let mut factor = vec![1i64; size];
+    for mask in 1..size {
+        let others = mask & (mask - 1);
+        if others != 0 {
+            factor[mask] = factor[others] * (1 - i64::from(mask.count_ones()));
+        }
+    }
+    let lowest = |mask: usize| mask.trailing_zeros() as usize;
+    // Per column the product of the weights of the slots of B.
+    let products: Vec<Vec<BigInt>> = columns
+        .iter()
+        .map(|c| {
+            let mut of = vec![BigInt::one()];
+            for mask in 1..size {
+                let next = &of[mask & (mask - 1)] * &c.weights[lowest(mask)];
+                of.push(next);
+            }
+            of
+        })
+        .collect();
+    let mut group = vec![BigInt::zero()];
+    for mask in 1..size {
+        let mut total = BigInt::zero();
+        for (c, of) in columns.iter().zip(&products) {
+            if !of[mask].is_zero() {
+                total += &of[mask] * c.count;
+            }
+        }
+        total *= factor[mask];
+        if mask & (mask - 1) == 0 {
+            total += &none[lowest(mask)];
+        }
+        group.push(total);
+    }
+    let mut open = vec![BigInt::one()];
+    for mask in 1..size {
+        let others = mask & (mask - 1);
+        let first = mask ^ others;
+        let total = subsets(others).fold(BigInt::zero(), |sum, sub| {
+            sum + &group[sub | first] * &open[others ^ sub]
+        });
+        open.push(total);
+    }
+    let items = (0..slots)
+        .map(|i| {
+            let others = full ^ (1 << i);
+            products
+                .iter()
+                .map(|of| {
+                    subsets(others)
+                        .filter(|sub| !of[*sub].is_zero())
+                        .fold(BigInt::zero(), |sum, sub| {
+                            sum + &of[sub] * &open[others ^ sub] * factor[sub | (1 << i)]
+                        })
+                })
+                .collect()
+        })
+        .collect();
+    Ok(ColumnResult {
+        normaliser: open[full].clone(),
+        items,
+        none: (0..slots).map(|i| open[full ^ (1 << i)].clone()).collect(),
     })
 }
 
@@ -153,44 +270,49 @@ pub fn clause_tables(w: &ClauseWeights) -> Result<ClauseTables, ClauseError> {
     })
 }
 
-/// The joint under the clause (`enforce`) or without it.
+/// The joint under the clause (`enforce`) or without it, item by item.
 ///
 /// # Errors
-/// More slots than the DP is built for, or weights of different shapes.
+/// More slots than the joint is built for, or weights of different shapes.
 pub fn solve_item_clause(w: &ClauseWeights, enforce: bool) -> Result<ClauseResult, ClauseError> {
-    if !enforce {
-        return independent(w);
-    }
-    let tables = clause_tables(w)?;
-    let slots = tables.slots;
     let m = w.items.first().map_or(0, Vec::len);
-    let size = 1usize << slots;
-    let full = size - 1;
-    let normaliser = cell(&tables.backward, 0, full)?.clone();
-    let mut items = Vec::with_capacity(slots);
-    for i in 0..slots {
-        let mut row = Vec::with_capacity(m);
-        for k in 0..m {
-            let mut total = BigInt::zero();
-            for mask in 0..size {
-                if mask & (1 << i) != 0 {
-                    continue;
-                }
-                let before = cell(&tables.forward, k, mask)?;
-                let after = cell(&tables.backward, k + 1, full & !mask & !(1 << i))?;
-                total += before * at(w, i, k)? * after;
-            }
-            row.push(total);
-        }
-        items.push(row);
+    if w.items.len() != w.none.len() || w.items.iter().any(|row| row.len() != m) {
+        return Err(ClauseError);
     }
-    let none = items
-        .iter()
-        .map(|row| row.iter().fold(normaliser.clone(), |rest, x| rest - x))
-        .collect();
+    let mut seen: HashMap<Vec<&BigInt>, usize> = HashMap::new();
+    let mut columns: Vec<ItemColumn> = Vec::new();
+    let mut column_of = Vec::with_capacity(m);
+    for j in 0..m {
+        let weights: Vec<&BigInt> = w.items.iter().map(|row| &row[j]).collect();
+        let at = *seen.entry(weights).or_insert_with_key(|weights| {
+            columns.push(ItemColumn {
+                weights: weights.iter().map(|x| (*x).clone()).collect(),
+                count: 0,
+            });
+            columns.len() - 1
+        });
+        columns[at].count += 1;
+        column_of.push(at);
+    }
+    let found = solve_columns(&columns, &w.none, enforce)?;
     Ok(ClauseResult {
-        normaliser,
-        items,
-        none,
+        normaliser: found.normaliser,
+        items: w
+            .items
+            .iter()
+            .zip(&found.items)
+            .map(|(row, rest)| {
+                row.iter()
+                    .zip(&column_of)
+                    .map(|(x, g)| x * &rest[*g])
+                    .collect()
+            })
+            .collect(),
+        none: w
+            .none
+            .iter()
+            .zip(&found.none)
+            .map(|(x, rest)| x * rest)
+            .collect(),
     })
 }

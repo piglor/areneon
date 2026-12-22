@@ -9,6 +9,7 @@ pub mod prior;
 pub mod ratio;
 pub mod sheet;
 pub mod slot;
+pub mod slot_plan;
 pub mod solve;
 pub mod trapping;
 pub mod vocab;
