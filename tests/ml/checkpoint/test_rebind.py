@@ -39,6 +39,7 @@ from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import init_network
 from areneon_ml.model.options import read_options
 from areneon_ml.reducer import vocab
+from areneon_ml.reducer.history import HISTORY_FACTS_FORMAT
 
 from tests.ml.model.support import TINY_ENCODER, TINY_MODEL
 
@@ -48,6 +49,8 @@ M_C_FORMAT = "gen9championsvgc2026regmc"
 FORMAT_DIR = REPO / f"fixtures/showdown/{M_C_FORMAT}"
 SIDE_TABLES = FORMAT_DIR / "history" / "reducer-data.7244fe8e"
 OLD_FORMAT = "history-facts/2"
+# The facts format the committed record names as its new one (a historical cut now).
+HISTORICAL = "history-facts/3"
 TABLES = ("engine-data", "engine-data-2")
 #: The g200 lineage's exact encoder config (its run-config.json, `model.encoder`).
 LINEAGE_HASH = "c0ba6961fb75fcca35b5c090cfb46de400bcecf7557b0a1b65f6b1945f489512"
@@ -166,7 +169,7 @@ def test_the_cut_moves_the_engine_data_hash_and_the_encoder_version(name: str, m
 def test_a_checkpoint_of_the_old_cut_is_refused_without_a_record(name: str, model: str) -> None:
     data, ident, _ = old_checkpoint(name, MODELS[model])
     with pytest.raises(CheckpointRebindError, match="another engine-data table"):
-        load_checkpoint(data, new_game(name), ident, rebinds=())
+        load_checkpoint(data, new_game(name), ident, facts_format=HISTORICAL, rebinds=())
     # The typed error is a checkpoint file error: every caller that refuses one still refuses this.
     assert issubclass(CheckpointRebindError, CheckpointFileError)
 
@@ -175,7 +178,9 @@ def test_a_checkpoint_of_the_old_cut_is_refused_without_a_record(name: str, mode
 def test_the_committed_record_without_its_approval_is_refused(name: str) -> None:
     data, ident, _ = old_checkpoint(name, LINEAGE_MODEL)
     with pytest.raises(rebind.RebindError, match="no approval"):
-        load_checkpoint(data, new_game(name), ident, rebinds=edited(approval=None))
+        load_checkpoint(
+            data, new_game(name), ident, facts_format=HISTORICAL, rebinds=edited(approval=None)
+        )
 
 
 @pytest.mark.parametrize("name", TABLES)
@@ -184,7 +189,9 @@ def test_a_checkpoint_of_the_old_cut_is_read_through_the_approved_record(
     name: str, model: str
 ) -> None:
     data, ident, network = old_checkpoint(name, MODELS[model])
-    loaded = load_checkpoint(data, new_game(name), ident, rebinds=approved())
+    loaded = load_checkpoint(
+        data, new_game(name), ident, facts_format=HISTORICAL, rebinds=approved()
+    )
     for key, value in network.state_dict().items():
         assert torch.equal(loaded.state_dict()[key], value)
 
@@ -194,7 +201,10 @@ def test_a_checkpoint_of_the_new_cut_still_loads_as_it_did(name: str) -> None:
     new = new_game(name)
     network = init_network("battle", new, LINEAGE_MODEL, seed=7)
     data = checkpoint_bytes(network, new)
-    assert load_checkpoint(data, new, checkpoint_id(data), rebinds=()).role == "battle"
+    assert (
+        load_checkpoint(data, new, checkpoint_id(data), facts_format=HISTORICAL, rebinds=()).role
+        == "battle"
+    )
 
 
 @pytest.mark.parametrize("name", TABLES)
@@ -204,7 +214,9 @@ def test_the_record_does_not_run_backwards(name: str) -> None:
     network = init_network("battle", new, TINY_MODEL, seed=7)
     data = checkpoint_bytes(network, new)
     with pytest.raises(CheckpointRebindError):
-        load_checkpoint(data, old_game(name), checkpoint_id(data), rebinds=approved())
+        load_checkpoint(
+            data, old_game(name), checkpoint_id(data), facts_format=HISTORICAL, rebinds=approved()
+        )
 
 
 def test_a_record_of_another_table_does_not_cover_this_one() -> None:
@@ -215,14 +227,22 @@ def test_a_record_of_another_table_does_not_cover_this_one() -> None:
         raw["tables"] = [t for t in raw["tables"] if t["table"] == "engine-data"]
 
     with pytest.raises(CheckpointRebindError):
-        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=edited(only_first))
+        load_checkpoint(
+            data,
+            new_game("engine-data-2"),
+            ident,
+            facts_format=HISTORICAL,
+            rebinds=edited(only_first),
+        )
 
 
 def test_an_option_set_the_record_did_not_verify_is_not_covered() -> None:
     """The record relaxes nothing for another option set: its old version is not a rebind."""
     data, ident, _ = old_checkpoint("engine-data-2", UNVERIFIED_MODEL)
     with pytest.raises(CheckpointRebindError, match="another encoder version"):
-        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=approved())
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, facts_format=HISTORICAL, rebinds=approved()
+        )
 
 
 @pytest.mark.parametrize(
@@ -254,7 +274,9 @@ def test_a_checkpoint_of_the_lineage_options_with_another_config_field_is_refuse
     set's hash different and the old version is no rebind."""
     data, ident, _ = old_checkpoint("engine-data-2", model)
     with pytest.raises(CheckpointRebindError, match="another encoder version"):
-        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=approved())
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, facts_format=HISTORICAL, rebinds=approved()
+        )
 
 
 def test_an_edited_declared_set_keeps_no_approval() -> None:
@@ -268,7 +290,11 @@ def test_an_edited_declared_set_keeps_no_approval() -> None:
 
     with pytest.raises(rebind.RebindError, match="approval"):
         load_checkpoint(
-            data, new_game("engine-data-2"), ident, rebinds=edited(drop_one, reapprove=False)
+            data,
+            new_game("engine-data-2"),
+            ident,
+            facts_format=HISTORICAL,
+            rebinds=edited(drop_one, reapprove=False),
         )
 
 
@@ -286,7 +312,11 @@ def test_any_edit_of_the_record_voids_the_approval(field: str) -> None:
 
     with pytest.raises(rebind.RebindError, match="approval"):
         load_checkpoint(
-            data, new_game("engine-data-2"), ident, rebinds=edited(edit, reapprove=False)
+            data,
+            new_game("engine-data-2"),
+            ident,
+            facts_format=HISTORICAL,
+            rebinds=edited(edit, reapprove=False),
         )
 
 
@@ -298,7 +328,9 @@ def test_an_approval_naming_another_content_is_refused() -> None:
 
     (record,) = edited(wrong, approval=None)
     with pytest.raises(rebind.RebindError, match="approval"):
-        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=(record,))
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, facts_format=HISTORICAL, rebinds=(record,)
+        )
 
 
 def test_a_digest_that_does_not_cover_the_declared_differences_is_refused() -> None:
@@ -308,14 +340,18 @@ def test_a_digest_that_does_not_cover_the_declared_differences_is_refused() -> N
         raw["verification"]["differences"][0]["columns"] = ["mon_num.hist_other"]
 
     with pytest.raises(rebind.RebindError, match="digest"):
-        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=edited(change))
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, facts_format=HISTORICAL, rebinds=edited(change)
+        )
 
 
 def test_two_records_for_one_cut_are_refused() -> None:
     data, ident, _ = old_checkpoint("engine-data-2", LINEAGE_MODEL)
     (one,) = approved()
     with pytest.raises(rebind.RebindError, match="more than one"):
-        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=(one, one))
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, facts_format=HISTORICAL, rebinds=(one, one)
+        )
 
 
 def test_the_old_facts_format_is_the_one_the_hashed_source_declares() -> None:
@@ -325,7 +361,9 @@ def test_the_old_facts_format_is_the_one_the_hashed_source_declares() -> None:
         raw["old_history_facts_format"] = "history-facts/9"
 
     with pytest.raises(rebind.RebindError, match="history-facts source"):
-        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=edited(change))
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, facts_format=HISTORICAL, rebinds=edited(change)
+        )
 
 
 def test_a_history_source_that_declares_no_format_is_refused(tmp_path: Path) -> None:
@@ -343,7 +381,11 @@ def test_a_history_source_that_declares_no_format_is_refused(tmp_path: Path) -> 
     raw["approval"] = {"journal": 1, "record_sha256": rebind.record_sha256(raw)}
     with pytest.raises(rebind.RebindError, match="declares its format"):
         rebind.old_versions(
-            new_game("engine-data-2"), LINEAGE_ENCODER, (rebind.read_rebind(raw),), root=tmp_path
+            new_game("engine-data-2"),
+            LINEAGE_ENCODER,
+            (rebind.read_rebind(raw),),
+            root=tmp_path,
+            facts_format=HISTORICAL,
         )
 
 
@@ -361,7 +403,11 @@ def test_a_forged_encoder_version_is_refused() -> None:
     assert forged != data
     with pytest.raises(CheckpointFileError):
         load_checkpoint(
-            forged, new_game("engine-data-2"), checkpoint_id(forged), rebinds=approved()
+            forged,
+            new_game("engine-data-2"),
+            checkpoint_id(forged),
+            facts_format=HISTORICAL,
+            rebinds=approved(),
         )
 
 
@@ -375,7 +421,11 @@ def test_the_version_under_the_new_facts_format_is_not_the_old_one() -> None:
     forged = data.replace(real.encode(), wrong.encode())
     with pytest.raises(CheckpointFileError):
         load_checkpoint(
-            forged, new_game("engine-data-2"), checkpoint_id(forged), rebinds=approved()
+            forged,
+            new_game("engine-data-2"),
+            checkpoint_id(forged),
+            facts_format=HISTORICAL,
+            rebinds=approved(),
         )
 
 
@@ -388,7 +438,9 @@ def test_a_record_with_another_old_hash_is_refused() -> None:
 
     # The checkpoint's own old hash is no longer one a record names: refused, as with no record.
     with pytest.raises(CheckpointRebindError, match="another engine-data table"):
-        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=edited(change))
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, facts_format=HISTORICAL, rebinds=edited(change)
+        )
 
 
 def test_a_record_whose_history_table_is_not_the_one_it_names_is_refused() -> None:
@@ -399,7 +451,9 @@ def test_a_record_whose_history_table_is_not_the_one_it_names_is_refused() -> No
             table["old"]["table_sha256"] = "1" * 64
 
     with pytest.raises(rebind.RebindError, match="history table"):
-        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=edited(change))
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, facts_format=HISTORICAL, rebinds=edited(change)
+        )
 
 
 def test_a_record_whose_history_file_is_not_the_one_it_names_is_refused() -> None:
@@ -409,7 +463,9 @@ def test_a_record_whose_history_file_is_not_the_one_it_names_is_refused() -> Non
         raw["history_files"][0]["sha256"] = "2" * 64
 
     with pytest.raises(rebind.RebindError, match="history file"):
-        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=edited(change))
+        load_checkpoint(
+            data, new_game("engine-data-2"), ident, facts_format=HISTORICAL, rebinds=edited(change)
+        )
 
 
 def test_a_record_whose_old_table_differs_in_data_is_refused(tmp_path: Path) -> None:
@@ -436,6 +492,7 @@ def test_a_record_whose_old_table_differs_in_data_is_refused(tmp_path: Path) -> 
             data,
             new_game("engine-data-2"),
             checkpoint_id(data),
+            facts_format=HISTORICAL,
             rebinds=edited(change),
             root=Path("/"),
         )
@@ -461,7 +518,7 @@ def test_a_record_with_a_missing_history_file_or_table_or_side_directory_is_refu
         (missing_table, "cannot be read"),
     ):
         with pytest.raises(rebind.RebindError, match=why):
-            load_checkpoint(data, new, ident, rebinds=edited(change))
+            load_checkpoint(data, new, ident, facts_format=HISTORICAL, rebinds=edited(change))
 
 
 def test_no_record_directory_is_no_record(tmp_path: Path) -> None:
@@ -479,7 +536,13 @@ def test_a_record_of_another_new_commit_or_facts_format_is_refused() -> None:
 
     for change, why in ((commit, "new commit"), (facts, "facts format")):
         with pytest.raises(rebind.RebindError, match=why):
-            load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=edited(change))
+            load_checkpoint(
+                data,
+                new_game("engine-data-2"),
+                ident,
+                facts_format=HISTORICAL,
+                rebinds=edited(change),
+            )
 
 
 def test_a_record_that_misdeclares_its_differences_does_not_read() -> None:
@@ -551,16 +614,28 @@ def test_the_committed_record_names_the_cut_and_declares_its_differences() -> No
 @pytest.mark.parametrize("name", TABLES)
 def test_the_old_versions_of_a_config_are_listed_for_the_current_table(name: str) -> None:
     old, new = old_game(name), new_game(name)
-    found = rebind.old_versions(new, LINEAGE_MODEL.encoder, approved())
+    found = rebind.old_versions(new, LINEAGE_MODEL.encoder, approved(), facts_format=HISTORICAL)
     assert found == {encoder_version(old, LINEAGE_MODEL.encoder, OLD_FORMAT)}
-    assert rebind.old_versions(old, LINEAGE_MODEL.encoder, approved()) == set()
+    assert (
+        rebind.old_versions(old, LINEAGE_MODEL.encoder, approved(), facts_format=HISTORICAL)
+        == set()
+    )
 
 
 def test_a_rebound_checkpoint_repacks_as_the_bytes_it_was_known_by() -> None:
     data, ident, _ = old_checkpoint("engine-data-2", LINEAGE_MODEL)
     new = new_game("engine-data-2")
-    loaded = load_checkpoint(data, new, ident, rebinds=approved())
+    loaded = load_checkpoint(data, new, ident, facts_format=HISTORICAL, rebinds=approved())
     assert checkpoint_id(repack(loaded, new, data)) == ident
     # Saved afresh it is a checkpoint of the new cut with another id: an id is the hash of the
     # bytes.
     assert checkpoint_id(checkpoint_bytes(loaded, new)) != ident
+
+
+def test_a_record_of_a_historical_cut_is_refused_with_the_current_facts() -> None:
+    assert HISTORY_FACTS_FORMAT != HISTORICAL
+    with pytest.raises(rebind.RebindError, match="historical cut"):
+        rebind.old_versions(new_game("engine-data-2"), LINEAGE_ENCODER, approved())
+    data, ident, _ = old_checkpoint("engine-data-2", LINEAGE_MODEL)
+    with pytest.raises(rebind.RebindError, match="cannot be used with the current facts"):
+        load_checkpoint(data, new_game("engine-data-2"), ident, rebinds=approved())

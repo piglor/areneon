@@ -232,12 +232,18 @@ fn run(path: &str, dir: &str, regime: Regime) {
             loud += 1;
             continue;
         }
-        let digest = found.unwrap_or_else(|e| panic!("{at}: {e}")).digest;
+        let found = found.unwrap_or_else(|e| panic!("{at}: {e}"));
+        // The hash the record will name is the recorded TypeScript block's own.
+        assert_eq!(
+            found.sheet_sha256.as_deref(),
+            want["sha256"].as_str(),
+            "{at}"
+        );
         let bare = plain
             .encode(&built.plain, kind, &[], &mut arena, 0, 0)
-            .unwrap()
-            .digest;
-        if digest != bare {
+            .unwrap();
+        assert_eq!(bare.sheet_sha256, None, "{at}");
+        if found.digest != bare.digest {
             differs += 1;
         }
         served += 1;

@@ -128,6 +128,19 @@ describe.skipIf(!available)("the run-lifetime host against a service started for
         for (const name of priors) expect(readFileSync(join(own, "rescore-priors", name), "utf8").split("\n")[0]).toBe('{"format":"native-priors/1"}');
       }
       expect(new Set(chains).size).toBe(3);
+      // A generation with fewer native games than the run has workers: the games a service of its own size plays.
+      const ids = pairs[2] as { preview: string; battle: string };
+      await run.begin({ generation: 4, ...ids });
+      const small = (path: string): WaveRequest => {
+        const whole = requestFor(4, path);
+        return { ...whole, entries: whole.entries.slice(0, 2) };
+      };
+      const persistent = await collect(run.wave, small(join(dir, "run-small", "inference-env.json")));
+      const fresh = ringWaveHost({ ...traced([...service, "--run-dir", runDir, "--preview", ids.preview, "--battle", ids.battle]), workers: WORKERS, env, cwd: root("."), run_id: runId });
+      expect(bytes(persistent)).toEqual(bytes(await collect(fresh, small(join(dir, "fresh-small", "inference-env.json")))));
+      expect(bytes(persistent).lines).toHaveLength(2);
+      const workersOf = (name: string): number => (JSON.parse(readFileSync(join(dir, name, "inference-env.json"), "utf8")) as { workers: number }).workers;
+      expect([workersOf("run-small"), workersOf("fresh-small")]).toEqual([WORKERS, 2]);
     } finally {
       await run.close();
     }
