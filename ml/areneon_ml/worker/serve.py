@@ -17,11 +17,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO, cast
 
-from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_contracts.contracts import jcs
 from areneon_contracts.opponent_sheet import sheet_problem
 
 from areneon_ml.device import GPU_DEVICE
 from areneon_ml.model.encoder import EncodingError
+from areneon_ml.model.sheet import engine_sheet_hash
 from areneon_ml.reducer import ReducerError
 from areneon_ml.worker.candidates import UnsupportedCandidate, parse_choice
 from areneon_ml.worker.features import coverage_problem, rows_problem
@@ -77,21 +78,6 @@ class SheetSupport:
 
     source: dict[str, str]
     diagnostic: bool = False
-
-
-def engine_sheet_hash(belief_features_hash: str) -> str:
-    """The ``source.hash`` of an open-regime block whose ``brought_ppm`` comes from the belief.
-
-    The twin of the TS ``engineSheetHashOf``: the SHA-256 of the JCS of the feature set, the
-    builders format and the belief's feature set hash, which is the source the worker states. A run
-    names one belief source and the open-regime block's source follows from it.
-    """
-    body = {
-        "belief_features_hash": belief_features_hash,
-        "feature_set": "engine-sheet/1",
-        "sheet_builders_format": "sheet-builders/1",
-    }
-    return sha256_hex(jcs(body))
 
 
 def _check_sheet(frame: dict[str, Any], support: SheetSupport | None) -> None:

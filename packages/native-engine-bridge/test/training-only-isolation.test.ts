@@ -51,6 +51,8 @@ export const ALLOWED_USERS = new Set([
   // The run-lifetime host over the same wave port: one service and its workers for a whole run; reached from native-run.ts and native-wave-ring.ts only.
   "packages/team-dataset/src/native-wave-run-ring.ts",
   "packages/team-dataset/src/native-run.ts",
+  // The data the generation router screens an opponent_sheet run with (a type of the bridge); reached from native-run.ts only.
+  "packages/team-dataset/src/native-sheet-route.ts",
   // The driver's side of a native generation: it builds the standing and appends the events (it names the Node runner, imports no engine).
   "ml/areneon_ml/loop/__main__.py",
   "ml/areneon_ml/loop/driver.py",
