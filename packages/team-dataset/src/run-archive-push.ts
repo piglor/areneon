@@ -1,0 +1,114 @@
+// The machine's side of the results archive: put every committed generation in
+// the bucket, in order, each complete before the next. The run directory is
+// only read. What is confirmed is kept beside it in `<run-dir>.push/state.json`,
+// which other tools read: a generation may leave the disk, and the run may go
+// on, only as far as it says.
+//
+// A generation is confirmed when every part was read back from the bucket with
+// the hash its name states and the index, written last, is there. A retry after
+// a crash may compress to other parts (another library version), so an index that
+// is already there is compared by the files it lists (`sameArchive`), never by
+// its parts; parts no index names are left behind and ignored by the reader.
+
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
+import { generationName, readRunArchiveIndex, type RunArchiveIndex, runArchiveIndexBytes, runArchiveIndexHash, sameArchive } from "@areneon/showdown-bridge";
+import { type ArchivedRun, indexKey, newestGeneration, packGeneration, partKey, RunArchiveError, SEGMENT_BYTES, sha256Of } from "./run-archive.ts";
+
+export interface PushState {
+  readonly format: "run-push/1";
+  readonly run_key: string;
+  /** The newest generation confirmed in the bucket, and every one before it. */
+  readonly confirmed_generation: number;
+  readonly index_hash: string;
+}
+
+export const pushStateFile = (runDir: string): string => join(`${runDir}.push`, "state.json");
+
+export function readPushState(run: ArchivedRun): PushState | null {
+  const path = pushStateFile(run.dir);
+  if (!existsSync(path)) return null;
+  const state = JSON.parse(readFileSync(path, "utf8")) as PushState;
+  if (state.format !== "run-push/1" || state.run_key !== run.runKey) throw new RunArchiveError("index_mismatch");
+  return state;
+}
+
+function writePushState(run: ArchivedRun, state: PushState): void {
+  const path = pushStateFile(run.dir);
+  mkdirSync(`${run.dir}.push`, { recursive: true });
+  writeFileSync(`${path}.partial`, `${JSON.stringify(state)}\n`, { flush: true });
+  renameSync(`${path}.partial`, path);
+}
+
+const isExists = (error: unknown): boolean => error instanceof ObjectStoreError && error.code === "exists";
+
+/** Put a part unless it is there, then read it back: what the bucket holds must have the hash its name states. */
+async function putPart(store: ObjectStore, key: string, bytes: Uint8Array, hash: string): Promise<void> {
+  try {
+    await store.putIfAbsent(key, bytes);
+  } catch (error) {
+    if (!isExists(error)) throw error;
+  }
+  const stored = await store.get(key);
+  if (stored === null || sha256Of(stored) !== hash) throw new RunArchiveError("part_mismatch");
+}
+
+/** A stored index, read and held to the generation it is stored for; null when there is none. */
+export async function storedIndex(store: ObjectStore, runKey: string, generation: number): Promise<RunArchiveIndex | null> {
+  const bytes = await store.get(indexKey(runKey, generation));
+  if (bytes === null) return null;
+  let index: RunArchiveIndex;
+  try {
+    index = readRunArchiveIndex(JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes)));
+  } catch {
+    throw new RunArchiveError("index_invalid");
+  }
+  const canonical = Buffer.from(runArchiveIndexBytes(index)).equals(Buffer.from(bytes));
+  if (!canonical || index.run_key !== runKey || index.generation !== generation) throw new RunArchiveError("index_invalid");
+  return index;
+}
+
+/** Put one generation, or confirm the archive that is already there. Returns its index's hash. */
+export async function pushGeneration(store: ObjectStore, run: ArchivedRun, generation: number, previous: string | null, segmentBytes = SEGMENT_BYTES): Promise<string> {
+  let there = await storedIndex(store, run.runKey, generation);
+  const sink = async (bytes: Uint8Array): Promise<void> => {
+    const hash = sha256Of(bytes);
+    await putPart(store, partKey(run.runKey, hash), bytes, hash);
+  };
+  const index = await packGeneration(run, generation, previous, there === null ? sink : undefined, segmentBytes);
+  if (there === null) {
+    try {
+      await store.putIfAbsent(indexKey(run.runKey, generation), runArchiveIndexBytes(readRunArchiveIndex(index)));
+    } catch (error) {
+      if (!isExists(error)) throw error;
+    }
+    there = await storedIndex(store, run.runKey, generation);
+  }
+  if (there === null || !sameArchive(there, index)) throw new RunArchiveError("index_mismatch");
+  return runArchiveIndexHash(there);
+}
+
+export interface PushOptions {
+  readonly segmentBytes?: number;
+  readonly say?: (line: string) => void;
+}
+
+/**
+ * Push every committed generation that is not confirmed yet, oldest first; returns the newest confirmed one (null for
+ * none). The newest generation waits until the driver has written its metrics, which it does just after the commit.
+ */
+export async function pushCommitted(store: ObjectStore, run: ArchivedRun, options: PushOptions = {}): Promise<number | null> {
+  let state = readPushState(run);
+  for (;;) {
+    const newest = newestGeneration(run.dir);
+    const next = state === null ? 0 : state.confirmed_generation + 1;
+    if (newest === null || next > newest) break;
+    if (next === newest && !existsSync(join(run.dir, "metrics", `${generationName(next)}.json`))) break;
+    const hash = await pushGeneration(store, run, next, state?.index_hash ?? null, options.segmentBytes);
+    state = { format: "run-push/1", run_key: run.runKey, confirmed_generation: next, index_hash: hash };
+    writePushState(run, state);
+    options.say?.(`generation ${next} is in the bucket`);
+  }
+  return state?.confirmed_generation ?? null;
+}
