@@ -3,7 +3,7 @@
   "lineage_id": "public-main",
   "format_id": "gen9championsvgc2026regmd",
   "seeds": {
-    "run_key": "colab-speed-test-inputs-lr30",
+    "run_key": "colab-speed-test-inputs-768-lr30",
     "init_preview": 101,
     "init_battle": 102,
     "learner": 103
@@ -33,17 +33,17 @@
     "d_ff": 1024
   },
   "generation": {
-    "games": 1536,
+    "games": 512,
     "baseline_games": [
       {
         "actor": "random-legal",
         "policy_id": "random-legal@v1",
-        "games": 384
+        "games": 128
       },
       {
         "actor": "actor-rule",
         "policy_id": "actor-rule@v1",
-        "games": 384
+        "games": 128
       }
     ],
     "excluded_abilities": [

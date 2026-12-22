@@ -5,7 +5,7 @@ on a rented Colab machine. Both arms run on the same machine in the same session
 processor is. Synthetic data only, from the public repository and its public Releases.
 
 The games are the mix a training run plays. Half of the self-play games have open team sheets and half closed ones, the
-network reads the opponent's sheet in both, and the baseline games are always closed: of a generation's 2,304 games, 768
+network reads the opponent's sheet in both, and the baseline games are always closed: of a generation's 768 games, 256
 are open. The native arm audits a sample of its decisions, as a long run does.
 
 Besides the opponent's sheet the network reads candidate matchups, recent history and history facts, in both arms and in
@@ -38,7 +38,8 @@ measured.
 ## What it plays
 
 One native setting (2 threads, 3 workers) against one Showdown setting (4 game processes, the stronger baseline), in three
-pairs of runs. A run is one cold and one warm generation of 2,304 games. Both arms of a pair play
+pairs of runs. A run is one cold and one warm generation of 768 games, a third of a training
+run's, so that three pairs fit into one session. What a generation costs whatever its size weighs a little more then. Both arms of a pair play
 the same games and every pair plays others, so the interval over the pairs covers the machine's noise and the choice of
 games. The order inside a pair alternates, so a slow drift of the machine does not favour one arm.
 
@@ -50,8 +51,8 @@ if there is time, one more native run plays the first pair's games with 4 engine
 | --- | --- |
 | fetch, checks, install | 15 to 25 minutes |
 | smoke | 5 to 10 minutes |
-| two generations of the training loop | 20 to 40 minutes |
-| three pairs of runs | 25 to 45 minutes each |
+| two generations of the training loop | 20 to 35 minutes |
+| three pairs of runs | 20 to 30 minutes each |
 
 These times are estimates; the first real run replaces them. If the machine is slow, the time limit leaves the third pair
 out and the result says so: two pairs give a ratio with a wide interval, one pair gives no interval.

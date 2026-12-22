@@ -42,7 +42,7 @@ FORMAT = "speed-test/1"
 LABEL = "a measurement on this rented machine, not a window verdict, and not comparable with any other machine"
 #: The one run config of both arms, the smoke and the training loop. What the network reads is its encoder options.
 CONFIG = "config/training/colab-speed-test-inputs.json"
-PLAN = "config/throughput/colab-speed-test.json"
+PLAN = "config/throughput/colab-speed-test-inputs.json"
 
 #: What the native module is built from: a checkout may use the module of another commit exactly when these are equal.
 MODULE_SOURCES = ("crates", "vendor/ninjask")
@@ -963,6 +963,16 @@ def native_timers(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
         "note": "The rebuild is a part of what the opponent's sheet costs. The blocks built during play and the larger "
         "network input are not in it: the full sheet cost is not measured here, a session of its own measures it.",
     }
+
+
+def size_note(config: Mapping[str, Any]) -> str:
+    """The size of the generations played, and what a smaller one than a training run's does to the figures."""
+    generation = config["generation"]
+    games = generation["games"] + sum(b["games"] for b in generation["baseline_games"])
+    return (
+        f"Each generation has {games} games. A training run's has more, and what a generation costs whatever its size then "
+        "weighs less, so both arms are a little faster per decision there than the figures here."
+    )
 
 
 def input_facts(config: Mapping[str, Any]) -> dict[str, Any]:

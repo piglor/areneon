@@ -88,7 +88,9 @@ def test_the_plan_is_the_windows_with_fewer_warm_generations() -> None:
     plan, window = committed(st.PLAN), committed(base.BASE_PLAN)
     assert plan["generations"] == {"cold": 1, "warm": 1}
     changed = {k for k in window if plan[k] != window[k]}
-    assert changed == {"generations", "generation_timeout_minutes"} and plan.keys() == window.keys()
+    floors = {"min_games", "min_decisions", "min_native_games_per_generation", "shadow_min_games"}
+    assert changed == {"generations", "generation_timeout_minutes", *floors}
+    assert plan.keys() == window.keys()
     assert st.SHOWDOWN_PROCESSES in plan["game_processes"]
 
 
@@ -142,11 +144,17 @@ def test_the_config_is_the_public_one_for_the_live_ledger_with_the_low_learning_
         "closed_sheet_source": "belief",
     }
     backends = config["generation"].pop("backends")
+    size = [config["generation"].pop("games")]
+    size += [b.pop("games") for b in config["generation"]["baseline_games"]]
+    public_size = [public["generation"].pop("games")]
+    public_size += [b.pop("games") for b in public["generation"]["baseline_games"]]
     assert config["generation"] == public["generation"]
+    assert [3 * n for n in size] == public_size, "a third of the games, in the same mix"
     assert config["experiment_arm"] is True
     assert [b["tier"] for b in backends] == ["provisional"]
     plan = committed(st.PLAN)
-    assert config["generation"]["games"] >= plan["min_native_games_per_generation"]
+    assert size[0] >= plan["min_native_games_per_generation"]
+    assert sum(size) >= plan["min_games"]
 
 
 # ---- the machine ----
@@ -562,8 +570,8 @@ def test_a_good_run_of_either_arm_has_no_problem() -> None:
 @pytest.mark.parametrize(
     ("changed", "message"),
     [
-        ({"native_games": 1279}, "generation 2: fewer native games"),
-        ({"shadow_games": 63}, "shadow checked too few"),
+        ({"native_games": 511}, "generation 2: fewer native games"),
+        ({"shadow_games": 115}, "shadow checked too few"),
         ({"shadow_diffs": 1}, "shadow found a difference"),
         ({"audit_stride": 0}, "audit mode"),
         ({"audit_checked": 1023}, "too few decisions were audited"),
@@ -828,6 +836,10 @@ def test_the_audits_cost_is_stated_from_the_full_generations_only() -> None:
     assert note is not None and "3.0 ms for each decision" in note
     assert "costs slightly more" in note
     assert st.audit_note({"h": {"generations": [sampled]}}) is None
+
+
+def test_the_result_says_how_large_its_generations_were() -> None:
+    assert "768 games" in st.size_note(committed(st.CONFIG))
 
 
 def test_the_result_says_what_the_network_reads_and_what_is_left_out() -> None:
