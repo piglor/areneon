@@ -16,7 +16,7 @@ from areneon_contracts.contracts import jcs
 from areneon_ml.learner.__main__ import main as learner_main
 from areneon_ml.loop import __main__ as module
 from areneon_ml.loop.__main__ import EXIT_PLAY, EXIT_REFUSED, main
-from areneon_ml.loop.driver import Loop
+from areneon_ml.loop.driver import Loop, LoopError
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayError
 
@@ -549,6 +549,65 @@ def test_a_native_wave_run_starts_with_its_choice_of_routed_processes(
     assert [(a[3], a[4], a[5]) for a in made][1:] == [(True, None, False)]
     main(run(config, tmp_path / "r3", 1, *wave, "--switch-play-host"))
     assert made[-1][5] is True
+
+
+SERVICE = json.dumps(["python", "-m", "areneon_ml.native_play.service"])
+
+
+def test_the_service_flags_reach_the_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    made: list[Any] = []
+
+    def record(*args: Any) -> NativeRun:
+        made.append(args)
+        return NativeRun(*args)
+
+    monkeypatch.setattr(module, "NativeRun", record)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", SERVICE)
+    flags = ("--backend-ledger", str(ledger), "--native-wave", "--native-workers", "3")
+    main(run(config, tmp_path / "r", 1, *flags, "--native-threads", "2"))
+    main(run(config, tmp_path / "s", 1, *flags, "--per-generation-process"))
+    assert [args[6:] for args in made] == [(3, 2, False), (3, None, True)]
+    assert len(built) == 2
+
+
+@pytest.mark.parametrize(
+    "refused",
+    [
+        (("--native-workers", "3"), SERVICE, "--native-workers is for a --native-wave run"),
+        (("--native-threads", "3"), SERVICE, "--native-threads is for a --native-wave run"),
+        (("--native-wave", "--native-workers", "0"), SERVICE, "from 1 to 999"),
+        (("--native-wave", "--native-threads", "1025"), SERVICE, "from 1 to 1024"),
+        (("--native-wave", "--native-workers", "3"), "", "needs ARENEON_WAVE_SERVICE_COMMAND"),
+    ],
+)
+def test_service_flags_that_cannot_work_are_refused_before_a_player_is_built(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    refused: tuple[tuple[str, ...], str, str],
+) -> None:
+    flags, service, rule = refused
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", service)
+    assert main(run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger), *flags)) != 0
+    assert rule in capsys.readouterr().err
+    assert built == []
+
+
+def test_the_service_is_refused_for_a_run_whose_policy_workers_are_on_the_gpu() -> None:
+    args = module._parser().parse_args(
+        [
+            *("run", "--config", "c", "--run-dir", "r", "--engine-data", "e"),
+            *("--generations", "1", "--backend-ledger", "l", "--native-wave"),
+            *("--native-workers", "3"),
+        ]
+    )
+    raw = {"generation": {"inference": {"max_batch": 2, "device": "cuda"}}}
+    with pytest.raises(LoopError, match=r"generation\.inference names a device"):
+        module._check_native_wave(args, raw)
 
 
 def test_the_play_session_is_the_default_and_its_start_limit_is_a_flag(

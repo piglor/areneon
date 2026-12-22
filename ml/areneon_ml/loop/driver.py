@@ -89,6 +89,7 @@ from areneon_ml.loop.records import (
     RecordFacts,
     checkpoint_record,
     features_hash,
+    native_simulators,
     policy_id,
     team_set_hash,
     team_set_manifest,
@@ -187,6 +188,8 @@ class Sealing:
     #: ``game_manifests`` of a run with ``sheet_regimes`` (ADR-027 5a): its two formats'
     #: version manifests, sorted by JCS bytes; ``version_manifest`` is the closed one.
     game_manifests: tuple[dict[str, Any], ...] | None = None
+    #: ``simulators`` of a generation with native games (``records.native_simulators``).
+    simulators: tuple[dict[str, Any], ...] | None = None
 
 
 class Timing:
@@ -620,6 +623,7 @@ class Loop:
             summary["manifest"],
             label_set_hashes=label_sets,
             game_manifests=game_manifests,
+            simulators=native_simulators(self.config, league.native),
         )
         return self._finish_native(
             generation, native_summary, self._seal(generation, work, sealing, timing)
@@ -667,6 +671,8 @@ class Loop:
             standing = standing_state(self.native, self.run_dir, last_committed)
         except NativeStandingError as error:
             raise LoopError(str(error)) from error
+        if self.native.threads is not None:
+            standing["threads"] = self.native.threads
         layout.write_atomic(state_path, jcs(standing) + b"\n")
         return NativeRequest(
             state_path,
@@ -674,6 +680,8 @@ class Loop:
             routed_policy_id_of(pair),
             self.native.wave,
             self.native.routed,
+            self.native.workers,
+            self.native.threads,
         )
 
     def _stage_native(self, work: Path, request: NativeRequest | None) -> dict[str, Any] | None:
@@ -901,6 +909,7 @@ class Loop:
                         encoder_version=self.encoder_version,
                         manifest=sealing.version_manifest,
                         game_manifests=sealing.game_manifests,
+                        simulators=sealing.simulators,
                     ),
                 )
                 layout.write_json(work / "records" / f"{role}.json", record.to_json())

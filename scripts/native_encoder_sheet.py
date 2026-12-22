@@ -35,6 +35,7 @@ import sys
 from collections.abc import Iterator
 from typing import Any
 
+from areneon_contracts.opponent_sheet import engine_sheet_hash
 from areneon_ml.model import sheet as sheet_of
 from areneon_ml.model.encoder import Encoder, encoder_version
 from areneon_ml.model.gamedata import GameData
@@ -217,7 +218,7 @@ def _as_sent(block: Any) -> Any:
         or source.get("hash") != HASH
     ):
         return block
-    return {**block, "source": {**block["source"], "hash": sheet_of.engine_sheet_hash(HASH)}}
+    return {**block, "source": {**block["source"], "hash": engine_sheet_hash(HASH)}}
 
 
 def _with(
