@@ -45,7 +45,7 @@ export function runFiles(dir: string): string[] {
   return visible;
 }
 
-const EVENT_LOG = "backend-events.jsonl";
+export const EVENT_LOG = "backend-events.jsonl";
 /** While this is there, the loop is in the middle of changing a record and the event log together. */
 const BEING_CHANGED = "native/.own-model-check-next.json";
 
