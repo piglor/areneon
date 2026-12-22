@@ -56,7 +56,8 @@ node packages/team-dataset/scripts/native-campaign.ts ledger ... --pair-tests pa
 ```
 
 A file with another hash is refused. The report's `pair_tests_sources` says for each test `checked` or `not_given`; a test that is
-`not_given` rests on the results file alone.
+`not_given` rests on the results file alone, so the ledger stays provisional (`t1_files_checked`, `t2_files_checked` or
+`t3_files_checked` is not met). The full tier needs all three `checked`.
 
 | Exit status | Meaning |
 | --- | --- |

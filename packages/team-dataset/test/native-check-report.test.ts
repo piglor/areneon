@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { CampaignBattle, CampaignLine, CampaignSource } from "../src/native-campaign.ts";
-import { checkOne, type CheckOneReport, checkPairTestSources, type PairTests, PairTestsError, readPairTests } from "../src/native-check-report.ts";
+import { checkOne, type CheckOneReport, checkPairTestSources, type PairTests, PairTestsError, type PairTestSources, readPairTests } from "../src/native-check-report.ts";
 import { inRange, loadNativeCheckRule, type NativeCheckRule, readNativeCheckRule } from "../src/native-check-rule.ts";
 
 const POLICY = `policy:${"e".repeat(64)}`;
@@ -39,8 +39,9 @@ const battle = (index: number, over: Partial<CampaignBattle> = {}, sheet = true)
   };
 };
 const corpus = (edit: (b: CampaignBattle) => CampaignLine = (b) => b, sheet = true): CampaignLine[] => Array.from({ length: 16 }, (_, i) => edit(battle(i, {}, sheet)));
-const judge = (lines = corpus(), over: { rule?: Partial<NativeCheckRule["check_1"]>; audits?: string[]; tests?: PairTests | undefined; sheet?: boolean } = {}): CheckOneReport =>
-  checkOne({ ...RULE, check_1: { ...RULE.check_1, ...over.rule } }, source(over.sheet ?? true), lines, classes, over.audits ?? AUDITS, "tests" in over ? over.tests : TESTS) as CheckOneReport;
+const CHECKED: PairTestSources = { t1: "checked", t2: "checked", t3: "checked" };
+const judge = (lines = corpus(), over: { rule?: Partial<NativeCheckRule["check_1"]>; audits?: string[]; tests?: PairTests | undefined; sources?: Partial<PairTestSources>; sheet?: boolean } = {}): CheckOneReport =>
+  checkOne({ ...RULE, check_1: { ...RULE.check_1, ...over.rule } }, source(over.sheet ?? true), lines, classes, over.audits ?? AUDITS, "tests" in over ? over.tests : TESTS, "tests" in over && over.tests === undefined ? undefined : { ...CHECKED, ...over.sources }) as CheckOneReport;
 const missed = (report: CheckOneReport): string[] => report.floors.filter((f) => !f.met).map((f) => f.id);
 
 describe("a campaign held to the rule", () => {
@@ -101,20 +102,20 @@ describe("a campaign held to the rule", () => {
     expect(report.floors.map((f) => f.id)).not.toContain("refused_block_ppm");
     expect(Object.keys(report.groups)).toEqual(["uniform-all", "random-legal", "pending-first", "pair-closed"]);
     const { actor_mix: _none, ...scripted } = source();
-    expect(checkOne(RULE, scripted, corpus(), classes, AUDITS, undefined)).toBeUndefined();
+    expect(checkOne(RULE, scripted, corpus(), classes, AUDITS, undefined, undefined)).toBeUndefined();
   });
 
   it("counts a figure that is missing as not met, and says that it is missing", () => {
-    const t = ["t1_health_alarms", "t2_games", "t2_score_lower_bound_ppm", "t3_steps_per_group", "t3_distance_ppm", "t3_scripted_distance_ppm"];
+    const t = ["t1_health_alarms", "t2_games", "t2_score_lower_bound_ppm", "t3_steps_per_group", "t3_distance_ppm", "t3_scripted_distance_ppm", "t1_files_checked", "t2_files_checked", "t3_files_checked"];
     const none = judge(corpus(), { tests: undefined });
     expect(missed(none)).toEqual(t);
     expect(none.floors.filter((f) => t.includes(f.id)).every((f) => f.found === null)).toBe(true);
     const { t2: _t2, ...partial } = TESTS;
     expect(missed(judge(corpus(), { tests: partial }))).toEqual(["t2_games", "t2_score_lower_bound_ppm"]);
-    const empty = checkOne(RULE, source(), corpus(), { classes: [] } as never, AUDITS, TESTS) as CheckOneReport;
+    const empty = checkOne(RULE, source(), corpus(), { classes: [] } as never, AUDITS, TESTS, CHECKED) as CheckOneReport;
     // the battles name classes the file does not have: the figure is of those, never of nothing
     expect(empty.floors.filter((f) => f.id.startsWith("rarest")).map((f) => f.found)).toEqual([80, 20]);
-    const silent = checkOne(RULE, source(), corpus((b) => ({ ...b, classes: b.classes.map(() => []) })), { classes: [] } as never, AUDITS, TESTS) as CheckOneReport;
+    const silent = checkOne(RULE, source(), corpus((b) => ({ ...b, classes: b.classes.map(() => []) })), { classes: [] } as never, AUDITS, TESTS, CHECKED) as CheckOneReport;
     expect(silent.floors.filter((f) => f.id.startsWith("rarest"))).toMatchObject([{ found: null, met: false }, { found: null, met: false }]);
   });
 
@@ -128,6 +129,15 @@ describe("a campaign held to the rule", () => {
     ["t3_scripted_distance_ppm", { t3: { steps_per_group: 30_000, distance_ppm: 200_000, scripted_distance_ppm: 100_000, shards_sha256: [HASH] } }],
   ] as [string, Partial<PairTests>][])("misses %s at the pair's own mark", (id, over) => {
     expect(missed(judge(corpus(), { tests: { ...TESTS, ...over } }))).toEqual([id]);
+  });
+
+  it("does not count a test whose files were not given, whatever its figures", () => {
+    for (const part of ["t1", "t2", "t3"] as const) {
+      const report = judge(corpus(), { sources: { [part]: "not_given" } });
+      expect(report.met).toBe(false);
+      expect(missed(report)).toEqual([`${part}_files_checked`]);
+      expect(report.floors.find((f) => f.id === `${part}_files_checked`)).toEqual({ id: `${part}_files_checked`, rule: "exactly", need: 1, found: 0, met: false });
+    }
   });
 });
 

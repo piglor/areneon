@@ -69,7 +69,7 @@ const OPTIONS = {
   // pair is tested on are of a range of their own (`battle_ranges` of the rule) and need none.
   "pair-tests": { type: "string" },
   // Ledger step: the files those results were computed from (T1's health report, T2's evaluation record, T3's shards, separated by commas), held to the
-  // hashes the results name. One that is not given is `not_given` in the report.
+  // hashes the results name. A test whose files are not given is `not_given` in the report, and the ledger is provisional.
   "pair-tests-health": { type: "string" },
   "pair-tests-evaluation": { type: "string" },
   "pair-tests-shards": { type: "string" },
@@ -427,7 +427,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     regressionRefused = made.refused;
   }
   const audits = auditHashes(forkDir);
-  const check = checkOne(rule, source, taken, classes, audits, tests);
+  const check = checkOne(rule, source, taken, classes, audits, tests, testSources);
   const backend = { kind: "native-battle", backend_format: NATIVE_BATTLE_FORMAT, backend_commit: fork };
   const { ledger, corpus, native_share_ppm } = campaignLedger({ backend, showdown_commit: engine.commit, fresh, battles, pool_hash: source.pool_hash, classes, ...(pair === undefined ? {} : { actor_mix: [...new Set([...PAIR_MIXES.filter((m) => m !== "pair"), pair.policy_id])].sort() }), ...(check === undefined ? {} : { check_met: check.met }), audits, regression, verify: battleVerifier(source, pool), verifyUnplayable: unplayableVerifier(source, reRecorded) });
   writeFileSync(values.out, admissionLines(ledger));

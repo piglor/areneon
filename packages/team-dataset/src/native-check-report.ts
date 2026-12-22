@@ -58,7 +58,7 @@ export interface PairTestFiles {
   t3?: readonly string[];
 }
 
-/** By test: its files are the ones it names, or nobody gave them, so that its figures rest on the results file alone. */
+/** By test: its files are the ones it names, or nobody gave them, so that its figures rest on the results file alone: that is not enough for the full tier. */
 export type PairTestSources = Record<"t1" | "t2" | "t3", "checked" | "not_given">;
 
 /** Hold each given file to the hash the results name. A file that is another one, or of a test that was not measured, is refused; the message names the test, never the file. */
@@ -155,7 +155,7 @@ function newCombinations(pair: readonly CampaignBattle[], scripted: readonly Cam
 }
 
 /** Judge a campaign's fresh battles (the ledger's own, already cut to its count) by the rule; undefined for a corpus no learned pair played. */
-export function checkOne(rule: NativeCheckRule, source: CampaignSource, lines: readonly CampaignLine[], classes: InteractionClasses, audits: readonly string[], tests: PairTests | undefined): CheckOneReport | undefined {
+export function checkOne(rule: NativeCheckRule, source: CampaignSource, lines: readonly CampaignLine[], classes: InteractionClasses, audits: readonly string[], tests: PairTests | undefined, sources: PairTestSources | undefined): CheckOneReport | undefined {
   const mix = source.actor_mix;
   if (mix?.pair === undefined) return undefined;
   const { check_1: need } = rule;
@@ -198,5 +198,7 @@ export function checkOne(rule: NativeCheckRule, source: CampaignSource, lines: r
     floors.push({ ...share, met: blocks?.valid === true }); // decided on the integers; the share shown is rounded down
   }
   floors.push(...pairTestFloors(rule, tests));
+  // The results file is not signed: a test counts here only when the files it names were given and are those files.
+  for (const part of ["t1", "t2", "t3"] as const) floors.push(floor(`${part}_files_checked`, "exactly", 1, sources === undefined ? null : Number(sources[part] === "checked")));
   return { met: floors.every((f) => f.met), floors, groups, pair_classes, new_combinations: newCombinations(pair, scripted) };
 }

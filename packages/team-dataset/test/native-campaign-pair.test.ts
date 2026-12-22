@@ -15,7 +15,7 @@ import { CampaignUsageError, pairWorker, readShard, runCampaign, runShard } from
 import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIdentity, readPairIdentityFile } from "../src/native-campaign-pair.ts";
 import { loadNativeCheckRule } from "../src/native-check-rule.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
-import { passed, passingTests } from "./support/pair-tests.ts";
+import { passed, passingTests, sourceFiles } from "./support/pair-tests.ts";
 import { approveForTest } from "../src/feature-set-rebind-verify.ts";
 
 const FORMAT = ACTIVE_FORMAT;
@@ -206,7 +206,12 @@ describe("the pair's identity from a file (a scripted shard needs the corpus's s
     expect(report.fresh.battles).toBe(3);
     expect(report.fresh.differences).toBe(0);
     // A results file nobody can hold to its sources says so in the report; one given another file than it names makes no ledger.
+    const files = (r: unknown): unknown => (r as { check_1: { floors: { id: string; found: number; met: boolean }[] } }).check_1.floors.filter((f) => f.id.endsWith("_files_checked")).map((f) => [f.id, f.found, f.met]);
     expect(report).toMatchObject({ pair_tests_sources: { t1: "not_given", t2: "not_given", t3: "not_given" } });
+    expect(files(report)).toEqual([["t1_files_checked", 0, false], ["t2_files_checked", 0, false], ["t3_files_checked", 0, false]]);
+    const held = await runCampaign(ledger(...sourceFiles()), ROOT, undefined, seams);
+    expect(held).toMatchObject({ pair_tests_sources: { t1: "checked", t2: "checked", t3: "checked" } });
+    expect(files(held)).toEqual([["t1_files_checked", 1, true], ["t2_files_checked", 1, true], ["t3_files_checked", 1, true]]);
     for (const [option, part] of [["health", "t1"], ["evaluation", "t2"], ["shards", "t3"]]) await expect(runCampaign(ledger(`--pair-tests-${option}`, join(d, "s0.jsonl")), ROOT, undefined, seams)).rejects.toThrow(`${part} of the pair's test results was not computed from`);
     await expect(runCampaign(["shard", ...head, "--shard", "0/4", "--battles", "3", "--out", join(d, "s0.jsonl"), "--pair-tests-health", join(d, "s0.jsonl")], ROOT, undefined, seams)).rejects.toThrow("go with the ledger step's --pair-tests");
     const written = readAdmissionLines(readFileSync(join(d, "l.jsonl"), "utf8"), { showdown_commit: engine.commit });
