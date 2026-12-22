@@ -168,14 +168,23 @@ export function refusedSheet(opponent: PublicSide, code: SheetRefusalCode, hash:
   return { source: { kind: "belief", hash, refusal: code }, slots: slots as OpponentSheet["slots"] };
 }
 
+/** An identity-hiding member is unsettled while a position is shown: the position's identity is not settled, and a reader of slots refuses. */
+const isUnsettled = (belief: OpponentBelief): boolean => belief.disguise.unsettled.length > 0 && belief.disguise.positions.length > 0;
+
+/** The belief belongs to the roster. The mixed slots of an unsettled disguise are made when read, so there the assignments' are counted. */
+function checkRoster(belief: OpponentBelief, opponent: PublicSide): void {
+  const counted = isUnsettled(belief) ? belief.assignments.map((a) => a.slots) : [belief.slots];
+  if (counted.some((slots) => slots.length !== opponent.roster.length)) throw new RangeError("the belief and the opponent roster are of different sizes");
+}
+
 /**
  * The closed-regime block of the belief at a request. `opponent` is the reader's opponent half the belief was computed from.
  * Throws a `RangeError` for a belief that does not belong to that roster; returns a refused block for an unsettled
  * identity-hiding member with a shown position (`disguise_unsettled`).
  */
 export function opponentSheet(belief: OpponentBelief, opponent: PublicSide, hash: string, k: SheetK = SHEET_K): OpponentSheet {
-  if (belief.slots.length !== opponent.roster.length) throw new RangeError("the belief and the opponent roster are of different sizes");
-  if (belief.disguise.unsettled.length > 0 && belief.disguise.positions.length > 0) return refusedSheet(opponent, "disguise_unsettled", hash);
+  checkRoster(belief, opponent);
+  if (isUnsettled(belief)) return refusedSheet(opponent, "disguise_unsettled", hash);
   const slots = belief.slots.map((slot, i): SheetSlot => {
     const ev = slotEvidence(opponent.roster[i] as PublicSide["roster"][number]);
     const stone = ev.mega ? ev.megaStone : null;
@@ -205,8 +214,8 @@ export interface MoveInclusion {
  * a shown position is refused (`disguise_unsettled`), as the sheet block refuses it: the position's identity is not settled.
  */
 export function moveInclusions(belief: OpponentBelief, opponent: PublicSide): MoveInclusions {
-  if (belief.slots.length !== opponent.roster.length) throw new RangeError("the belief and the opponent roster are of different sizes");
-  if (belief.disguise.unsettled.length > 0 && belief.disguise.positions.length > 0) return { refused: "disguise_unsettled" };
+  checkRoster(belief, opponent);
+  if (isUnsettled(belief)) return { refused: "disguise_unsettled" };
   return { slots: belief.slots.map((slot, i) => {
     const shown = new Set(slotEvidence(opponent.roster[i] as PublicSide["roster"][number]).moves);
     return top(slot.moves.filter((m) => !shown.has(m.id)), Number.MAX_SAFE_INTEGER).map((m) => ({ id: m.id, inclusion_ppm: m.v }));

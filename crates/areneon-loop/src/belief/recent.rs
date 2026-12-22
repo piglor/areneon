@@ -6,7 +6,17 @@ use std::collections::{BTreeMap, HashMap};
 use std::hash::Hash;
 use std::sync::{Arc, Mutex, PoisonError};
 
+/// How often results were asked for and how often one had to be made, and how many are held now. A diagnostic: never part of a
+/// record.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemoCounts {
+    pub asked: u64,
+    pub made: u64,
+    pub held: usize,
+}
+
 struct Kept<K, V> {
+    counts: MemoCounts,
     values: HashMap<Arc<K>, (u64, V)>,
     order: BTreeMap<u64, Arc<K>>,
     clock: u64,
@@ -22,6 +32,7 @@ impl<K: Eq + Hash, V: Clone> Recent<K, V> {
     pub fn new(limit: usize) -> Self {
         Self {
             kept: Mutex::new(Kept {
+                counts: MemoCounts::default(),
                 values: HashMap::new(),
                 order: BTreeMap::new(),
                 clock: 0,
@@ -30,11 +41,13 @@ impl<K: Eq + Hash, V: Clone> Recent<K, V> {
         }
     }
 
-    /// The number of results held.
     #[must_use]
-    pub fn count(&self) -> usize {
+    pub fn counts(&self) -> MemoCounts {
         let kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        kept.values.len()
+        MemoCounts {
+            held: kept.values.len(),
+            ..kept.counts
+        }
     }
 
     /// The result for `key`: the one held, or `make(&key)`, which runs without the lock.
@@ -65,7 +78,11 @@ impl<K: Eq + Hash, V: Clone> Recent<K, V> {
     fn touch(&self, key: &K) -> Option<V> {
         let mut guard = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
         let kept = &mut *guard;
-        let (at, value) = kept.values.get_mut(key)?;
+        kept.counts.asked += 1;
+        let Some((at, value)) = kept.values.get_mut(key) else {
+            kept.counts.made += 1;
+            return None;
+        };
         kept.clock += 1;
         let held = kept.order.remove(at)?;
         *at = kept.clock;
@@ -90,7 +107,8 @@ mod tests {
             assert_eq!(got, key.to_uppercase());
         }
         assert_eq!(made, ["a", "b", "c", "b"]);
-        assert_eq!(recent.count(), 2);
+        let counts = recent.counts();
+        assert_eq!((counts.asked, counts.made, counts.held), (6, 4, 2));
     }
 
     #[test]
@@ -98,11 +116,11 @@ mod tests {
         let recent = Recent::new(2);
         // The inner call stands for another thread that asked for the same key while it was being made.
         let got = recent.of(1, |k| recent.of(*k, |k| k + 1));
-        assert_eq!((got, recent.count()), (2, 1));
+        assert_eq!((got, recent.counts().held), (2, 1));
         assert_eq!(recent.of(1, |_| 0), 2);
         for key in 2..6 {
             assert_eq!(recent.of(key, |k| k + 1), key + 1);
         }
-        assert_eq!(recent.count(), 2);
+        assert_eq!(recent.counts().held, 2);
     }
 }

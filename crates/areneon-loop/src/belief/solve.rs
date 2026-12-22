@@ -30,7 +30,7 @@ use super::disguise::{enumerate, has_matching};
 use super::names::Names;
 use super::prior::{BeliefConfig, Forme, Species, UsagePrior};
 use super::ratio::{Ratio, lcm};
-use super::recent::Recent;
+use super::recent::{MemoCounts, Recent};
 use super::slot::{BeliefError, Context, SheetEntry, SlotEvidence, slot_work};
 use super::slot_plan::{Shares, SlotPlan, Terms, joint_scale, solve_joint};
 use super::trapping::{TrapCheck, TrapMon, TrapSlot, trap_exclusions, trap_slot};
@@ -377,10 +377,10 @@ impl<'a> BeliefSolver<'a> {
         &self.names
     }
 
-    /// The number of slots' works held.
+    /// How often a slot's work was asked for and made (a diagnostic).
     #[must_use]
-    pub fn kept(&self) -> usize {
-        self.kept.count()
+    pub fn memo(&self) -> MemoCounts {
+        self.kept.counts()
     }
 
     /// The belief at a request of a closed-regime channel, every probability in lowest terms. The caller refuses reader flags and a

@@ -22,7 +22,7 @@ use areneon_loop::belief::sheet::{
 };
 use areneon_loop::belief::slot::{SheetEntry, SlotEvidence};
 use areneon_loop::belief::solve::{
-    Marginal, OpponentMon, Outcome, SlotBelief, Trapping, belief, belief_values,
+    BeliefSolver, Marginal, OpponentMon, Outcome, SlotBelief, Trapping,
 };
 use areneon_loop::belief::trapping::{TrapCandidate, TrapCheck, TrapLevel, TrapMon};
 use areneon_loop::belief::vocab::BeliefVocabulary;
@@ -273,8 +273,8 @@ fn the_belief_is_the_recorded_one_on_random_evidence() {
             let bytes = canonicalize(&block).unwrap();
             assert_eq!(Some(sha(&bytes).as_str()), case["block"].as_str(), "{name}");
         }
-        assert!(few.iter().all(|s| s.kept() == 3));
-        assert!(sheets.iter().all(|s| s.solver.kept() > 20));
+        assert!(few.iter().all(|s| s.memo().held == 3));
+        assert!(sheets.iter().all(|s| s.solver.memo().held > 20));
     }
     let all = normal + mixed + refused;
     assert!(
