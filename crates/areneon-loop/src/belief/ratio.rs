@@ -2,12 +2,14 @@
 //! [`Ratio`] and every normaliser an integer, with no floating point. A `Ratio` is always in lowest terms with a positive
 //! denominator, so two equal values are the same value and print the same text (`num/den`).
 
+use std::collections::HashMap;
+
 use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
 use num_traits::{One, Zero};
 
 /// A reduced fraction with a positive denominator (`Ratio` of the bridge).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ratio {
     num: BigInt,
     den: BigInt,
@@ -194,10 +196,19 @@ pub fn lcm(a: &BigInt, b: &BigInt) -> BigInt {
 /// `integerise`: the values scaled by the lcm of their denominators, as integers in the same proportion.
 #[must_use]
 pub fn integerise(values: &[Ratio]) -> (BigInt, Vec<BigInt>) {
-    let scale = values
-        .iter()
-        .fold(BigInt::one(), |all, v| lcm(&all, &v.den));
-    let weights = values.iter().map(|v| &v.num * (&scale / &v.den)).collect();
+    // Most values of a list share a few denominators: what each is multiplied by is worked out once.
+    let mut times: HashMap<&BigInt, BigInt> = HashMap::new();
+    let mut scale = BigInt::one();
+    for v in values {
+        times.entry(&v.den).or_insert_with(|| {
+            scale = lcm(&scale, &v.den);
+            BigInt::zero()
+        });
+    }
+    for (den, by) in &mut times {
+        *by = &scale / *den;
+    }
+    let weights = values.iter().map(|v| &v.num * &times[&v.den]).collect();
     (scale, weights)
 }
 
