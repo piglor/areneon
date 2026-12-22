@@ -123,6 +123,7 @@ fn bench(name: &str, reference: &str, folder: &str, regime: Regime, dex: &str, r
         let at = |p: usize| ns[(ns.len() - 1) * p / 1000] / 1000;
         let mean = ns.iter().sum::<u128>() / ns.len() as u128 / 1000;
         let hex: String = hash.finalize().iter().take(8).map(|b| format!("{b:02x}")).collect();
+        println!("{name} pass {pass}: memo so far {:?}", with.sheet_memo());
         println!("{name} pass {pass}: n {} refused {refused} mean {mean} us p50 {} p90 {} p99 {} blocks {hex}", ns.len(), at(500), at(900), at(990));
     }
 }
@@ -171,7 +172,7 @@ fn memory() {
             }
         }
         let us = since.elapsed().as_micros() / u128::from(asked);
-        println!("memory: limit {limit}: {} works held after {asked} requests ({ok} beliefs) of 1024 seats, {us} us each, resident +{} KiB", solver.kept(), rss_kib().saturating_sub(before));
+        println!("memory: limit {limit}: {} works held after {asked} requests ({ok} beliefs) of 1024 seats, {us} us each, resident +{} KiB", solver.memo().held, rss_kib().saturating_sub(before));
     }
 }
 
