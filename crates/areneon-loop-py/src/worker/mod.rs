@@ -33,6 +33,7 @@ use std::io::{BufRead, Write};
 
 use areneon_loop::json::Json;
 use areneon_loop::policy_id::Bucket;
+use areneon_loop::wave::{Skip, SkipCause};
 use serde_json::Value;
 
 use crate::core::{EncoderSetup, PlanRow, Setup};
@@ -655,7 +656,8 @@ fn play_group(
         policy.replays().saturating_sub(replays_before),
         played.policy_ns,
     )?;
-    let stats = with_skips(stats, played.skipped.len())?;
+    let refused = |skip: &&Skip| skip.cause == SkipCause::ReaderCapacity;
+    let stats = with_skips(stats, played.skipped.iter().filter(refused).count())?;
     let per_seat = host
         .seat_reports()
         .iter()

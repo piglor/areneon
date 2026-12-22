@@ -8,6 +8,7 @@
 //! `wave-request/1` protocol, the issuing loop, the policy behind a port and the events, with no Python.
 
 pub mod core;
+pub mod features_config;
 pub mod worker;
 
 #[cfg(feature = "python")]

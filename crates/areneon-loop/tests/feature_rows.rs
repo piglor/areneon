@@ -27,7 +27,7 @@ use areneon_loop::plan::{PlanEntry, SeatKind};
 use areneon_loop::policy::{DEFAULT_BUCKETS, NullPolicy};
 use areneon_loop::row_probe::{NativeOutcome, NativePool, PooledNative};
 use areneon_loop::sampler::Player;
-use areneon_loop::wave::{Config, RecordMode, SamplingMode};
+use areneon_loop::wave::{Config, RecordMode, SamplingMode, SkipCause};
 use areneon_loop::wire::{Transport, TransportError, query_value};
 use areneon_observe::cache::{Key, LegalityError, Limits, Outcome, Source};
 use areneon_observe::encoder_driver::decision_kind;
@@ -674,7 +674,7 @@ fn a_wave_records_the_rows_its_tensors_were_made_of_and_a_refused_seat_forfeits_
     assert!(bare.with_features(serve(Ledger::Empty)).is_err());
     let count = found.len();
     let found = Arc::new(found);
-    let play = |encoder: RowEncoder| {
+    let play = |encoder: RowEncoder, skips: bool| {
         let cfg = Arc::new(Config {
             policy_id: "policy:test".to_owned(),
             sampling: SamplingMode::Argmax,
@@ -706,16 +706,20 @@ fn a_wave_records_the_rows_its_tensors_were_made_of_and_a_refused_seat_forfeits_
             slots: vec![None; n],
         })
         .unwrap();
+        if skips {
+            host = host.skipping();
+        }
         let records = run_with_policy(&mut host, &mut NullPolicy);
-        (records, host.forfeits())
+        (records, host.forfeits(), host.skipped())
     };
-    let (failed, _) = play(load());
+    let (failed, ..) = play(load(), false);
     assert!(failed.is_err_and(|e| e.to_string().contains("no serving")));
 
     let mut waves = Vec::new();
     for ledger in [Ledger::Half, Ledger::Empty] {
-        let (records, forfeits) = play(load().with_features(serve(ledger)).unwrap());
+        let (records, forfeits, skipped) = play(load().with_features(serve(ledger)).unwrap(), true);
         let records = records.unwrap();
+        assert!(skipped.is_empty());
         assert_eq!(records.len() + 1, count, "every other game is played");
         assert_eq!(forfeits.len(), 1);
         assert_eq!(forfeits[0].plan_index as usize, flagged);
@@ -739,6 +743,33 @@ fn a_wave_records_the_rows_its_tensors_were_made_of_and_a_refused_seat_forfeits_
     }
     // who answered changes neither a row nor a tensor
     assert_eq!(waves[0], waves[1]);
+
+    // a game the services cannot answer for is the only one that stops, and the caller is told which it is and why; without the
+    // opt-in the attempt fails
+    let broken = (0..count).find(|at| *at != flagged).unwrap();
+    let kept: Vec<&Value> = pairs
+        .iter()
+        .enumerate()
+        .filter(|(at, _)| *at != broken)
+        .flat_map(|(_, pair)| pair)
+        .collect();
+    let part = merged(&kept);
+    let unserved = || {
+        let serving = Arc::new(serving(&part, Ledger::Empty, &answers(&part)));
+        load().with_features(serving).unwrap()
+    };
+    let (records, forfeits, skipped) = play(unserved(), true);
+    assert_eq!(forfeits.len(), 1);
+    assert_eq!(skipped.len(), 1);
+    assert_eq!(skipped[0].plan_index as usize, broken);
+    assert!(matches!(&skipped[0].cause, SkipCause::FeatureRows(why) if !why.is_empty()));
+    let others: Vec<_> = waves[0]
+        .iter()
+        .filter(|r| r.plan_index as usize != broken)
+        .cloned()
+        .collect();
+    assert_eq!(records.unwrap(), others);
+    assert!(play(unserved(), false).0.is_err());
 }
 
 /// How many of a seat's requests ask for a move.
