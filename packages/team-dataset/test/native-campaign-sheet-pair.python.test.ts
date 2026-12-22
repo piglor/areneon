@@ -2,15 +2,16 @@
 // generation, and its pair plays the pair battles of a shard behind the real policy worker, with blocks of the source the run config names.
 // Showdown stands in for the native engine. Needs the project's Python environment (skipped without it, unless
 // ARENEON_REQUIRE_PYTHON_WORKER=1, which the typescript CI job sets).
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { activeFormatSample, goldenTeamVocabulary, resolveFormat, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { dirname, join } from "node:path";
+import { activeFormatSample, type BeliefFeaturesFactory, goldenTeamVocabulary, resolveFormat, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
-import { type CampaignBattle } from "../src/native-campaign.ts";
+import { AUDIT_FILES, type CampaignBattle } from "../src/native-campaign.ts";
 import { pairWorker, readShard, runCampaign } from "../src/native-campaign-cli.ts";
 import { readPairIdentity } from "../src/native-campaign-pair.ts";
 import { DATA, json, loop, PYTHON, ROOT, SOURCE } from "./support/progress-run.ts";
@@ -38,15 +39,59 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const seams = { native: (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never, regression_limit: 1 };
     const out = join(dir, "s.jsonl");
     const args = ["shard", "--fork-commit", "a".repeat(40), "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--shard", "0/1", "--battles", "8", "--out", out];
-    const made = (await runCampaign(args, ROOT, undefined, seams)) as { written: number; sheets?: { requests: number; refused: number } };
+    const made = (await runCampaign(args, ROOT, undefined, seams)) as { written: number; blocks?: unknown };
     expect(made.written).toBe(8);
     const lines = readShard(out) as CampaignBattle[];
     expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first", "pair", "uniform-all", "random-legal", "pending-first", "pair"]);
     expect(lines.map((b) => b.difference)).toEqual(lines.map(() => null));
     expect(lines[0]?.source.actor_mix?.pair?.member).toBeNull();
-    // every request of the two pair battles, Team Preview included, had a block
-    expect(made.sheets?.requests).toBeGreaterThan(8);
-    expect(made.sheets?.refused).toBe(0);
+    // every request of the two pair battles, Team Preview included, had a block, and the shard states them over all its lines
+    const requests = lines.reduce((n, b) => n + (b.blocks?.requests ?? 0), 0);
+    expect(requests).toBeGreaterThan(8);
+    expect(lines.map((b) => b.blocks !== undefined)).toEqual([false, false, false, true, false, false, false, true]);
+    expect(made.blocks).toEqual({ requests, refused: 0, refused_ppm: 0, valid: true });
+    expect(lines[0]?.source.actor_mix?.pair?.sheet_hash).toMatch(/^[0-9a-f]{64}$/);
+  }, 900_000);
+
+  it("marks a shard whose blocks the belief refused as invalid, and the ledger refuses it", async () => {
+    const fork = mkdtempSync(join(dir, "fork-"));
+    for (const file of Object.values(AUDIT_FILES)) {
+      mkdirSync(dirname(join(fork, file)), { recursive: true });
+      writeFileSync(join(fork, file), file);
+    }
+    const git = (...args: string[]): string => execFileSync("git", ["-C", fork, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-q", "-m", "x");
+    /** The real belief's block with every field unknown, as the model gives one it refuses. */
+    const refusing: BeliefFeaturesFactory = (context) => {
+      const real = createBeliefFeatures(context);
+      const unknown = { source: "unknown" as const, entries: [], other_ppm: 0 };
+      return {
+        ...real,
+        features_hash: real.features_hash,
+        sheet: (input) => {
+          const slots = real.sheet(input).slots.map(({ species }) => ({ species, brought_ppm: 0, brought_source: "unknown", item: unknown, ability: unknown, nature: unknown, moves: { source: "unknown", entries: [], slots_known: 0 } }));
+          return { source: { kind: "belief", hash: real.features_hash, refusal: "evidence_has_no_support" }, slots } as unknown as ReturnType<typeof real.sheet>;
+        },
+      };
+    };
+    const native = (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never;
+    const head = ["--fork-commit", git("rev-parse", "HEAD"), "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--battles", "4"];
+    const said: string[] = [];
+    const ledger = (shard: string): Promise<unknown> => runCampaign(["ledger", ...head, "--shards", shard, "--out", `${shard}.ledger`, "--report", `${shard}.report`, "--fork-dir", fork], ROOT, undefined, { native, regression_limit: 1 });
+    const [bad, good] = [join(dir, "bad.jsonl"), join(dir, "good.jsonl")];
+    const made = (await runCampaign(["shard", ...head, "--shard", "0/1", "--out", bad], ROOT, (line) => said.push(line), { native, belief: refusing })) as { written: number; blocks: { requests: number; refused: number; valid: boolean } };
+    expect(made.written).toBe(4);
+    expect(made.blocks.refused).toBe(made.blocks.requests);
+    expect(made.blocks.valid).toBe(false);
+    expect(said.at(-1)).toContain("INVALID");
+    await expect(ledger(bad)).rejects.toThrow("more than the native check rule allows: no ledger");
+    expect(existsSync(`${bad}.ledger`)).toBe(false);
+    // The control: the same battles with the real belief give a ledger, whose report states the blocks.
+    await runCampaign(["shard", ...head, "--shard", "0/1", "--out", good], ROOT, undefined, { native });
+    const report = (await ledger(good)) as { pair_blocks: { refused: number; valid: boolean } };
+    expect(report.pair_blocks).toMatchObject({ refused: 0, valid: true });
   }, 900_000);
 
   it("refuses a run config whose sheet source this checkout does not compute, before a worker starts", async () => {

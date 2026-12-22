@@ -44,6 +44,8 @@ export interface PairIdentity {
   /** The policy id of the pair's sampled play, exactly the loop's (`areneon_ml.loop.records.policy_id`). */
   policy_id: string;
   mode: "sample";
+  /** The source hash of the opponent sheet the pair reads. Absent: it reads none, and the identity is today's bytes. */
+  sheet_hash?: string;
 }
 
 export class PairError extends Error {
@@ -89,6 +91,7 @@ function wellFormed(found: unknown): found is PairIdentity {
     typeof f.encoder_version === "string" &&
     /^policy:[0-9a-f]{64}$/.test(f.policy_id) &&
     f.mode === "sample" &&
+    (f.sheet_hash === undefined || HEX64.test(f.sheet_hash)) &&
     (f.member === null || typeof f.member === "string")
   );
 }

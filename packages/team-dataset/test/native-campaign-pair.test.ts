@@ -412,7 +412,7 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
     const seams = { native: stand as never, regression_limit: 2 };
     const out = (await runCampaign(["shard", ...head, ...pair("2"), "--shard", "0/1", "--battles", "5", "--out", join(d, "s.jsonl")], ROOT, undefined, seams)) as { written: number };
-    expect(out.written).toBe(5);
+    expect(out).toEqual({ written: 5 }); // a pair without the sheet: the result has no other key
     const lines = readShard(join(d, "s.jsonl")) as CampaignBattle[];
     expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first", "pair", "uniform-all"]);
     expect(lines.every((b) => JSON.stringify(b.source.actor_mix?.pair?.checkpoints) === JSON.stringify(found.checkpoints) && b.source.actor_mix?.pair?.policy_id === found.policy_id)).toBe(true);

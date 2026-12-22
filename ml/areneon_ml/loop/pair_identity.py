@@ -27,6 +27,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.records import features_hash, policy_id
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
+from areneon_ml.model.options import sheet_set
 from areneon_ml.progress.run import ProgressError, _source
 
 
@@ -84,7 +85,11 @@ def pair_identity(
     if battle.encoder_version != preview.encoder_version:
         raise PairIdentityError("the pair's two records name different encoder versions")
     play = config.generation.temperature_ppm
+    sheet = sheet_set(config.model.encoder.options)
     return {
+        # Only a pair that reads the opponent sheet has the key: the campaign then holds each of its
+        # battles to the blocks it read.
+        **({} if sheet is None else {"sheet_hash": sheet.feature_set_hash}),
         "lineage_id": config.lineage_id,
         "run_config_hash": config.hash,
         "generation": generation,

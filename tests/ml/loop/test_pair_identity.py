@@ -187,7 +187,9 @@ def test_the_policy_id_is_the_loops_for_a_tempered_config_and_for_a_features_con
     )
 
 
-def test_names_a_pair_that_reads_an_opponent_sheet_as_any_other(tmp_path: Path) -> None:
+def test_a_pair_that_reads_an_opponent_sheet_says_which_and_another_pair_has_no_such_key(
+    tmp_path: Path,
+) -> None:
     run = _copy(tmp_path)
     _with_config(
         run,
@@ -199,8 +201,8 @@ def test_names_a_pair_that_reads_an_opponent_sheet_as_any_other(tmp_path: Path) 
     )
     found = pair_identity(run, 2, "m0")
     plain = pair_identity(FIXTURE, 2, "m0")
-    # the sheet source is in the run config's hash; the identity has no field of its own for it
-    assert found["run_config_hash"] != plain["run_config_hash"]
+    assert found.pop("sheet_hash") == "b" * 64
+    assert "sheet_hash" not in plain
     assert {**found, "run_config_hash": ""} == {**plain, "run_config_hash": ""}
 
 
