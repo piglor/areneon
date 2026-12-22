@@ -52,6 +52,9 @@ class NativeRun:
     #: None: the play script's default). Operational: neither enters a hash.
     wave: bool = False
     routed: int | None = None
+    #: Continue the run with another native host than the one it is held to
+    #: (``--switch-native-host``, ``loop.native_host``).
+    switch_host: bool = False
 
 
 @dataclass(frozen=True)
