@@ -433,11 +433,12 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     expect(readFileSync(join(d, "s.jsonl"), "utf8")).toBe(before);
   }, 600_000);
 
-  it("needs the generation, the member and the interpreter named, and none of them without the run directory", async () => {
+  it("needs the generation and the interpreter named, and a population's member, and none of them without the run directory", async () => {
     const base = ["shard", "--fork-commit", COMMIT, "--shard", "0/1", "--battles", "1", "--out", join(tmp(), "s.jsonl")];
     const seams = { native: (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never };
     await expect(runCampaign([...base, "--pair-run-dir", FIXTURE_RUN], ROOT, undefined, seams)).rejects.toThrow(CampaignUsageError);
     await expect(runCampaign([...base, "--pair-run-dir", FIXTURE_RUN, "--pair-member", "m0", "--pair-python", PYTHON], ROOT, undefined, seams)).rejects.toThrow("--pair-generation");
+    await expect(runCampaign([...base, "--pair-run-dir", FIXTURE_RUN, "--pair-generation", "2", "--pair-python", wrapper({})], ROOT, undefined, seams)).rejects.toThrow("a population: name the member");
     await expect(runCampaign([...base, "--pair-generation", "2"], ROOT, undefined, seams)).rejects.toThrow("go with --pair-run-dir");
   }, 120_000);
 });

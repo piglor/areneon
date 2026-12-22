@@ -27,7 +27,6 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.records import features_hash, policy_id
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
-from areneon_ml.model.options import sheet_set
 from areneon_ml.progress.run import ProgressError, _source
 
 
@@ -69,12 +68,12 @@ def pair_identity(
 ) -> dict[str, Any]:
     raw = layout.read_json(run_dir / "run-config.json")
     config = read_run_config(raw)
-    if sheet_set(config.model.encoder.options) is not None:
-        raise PairIdentityError("the pair reads an opponent sheet, which the campaign cannot play")
     try:
         source = _source(run_dir, config, generation, needs_dataset=False, member=member)
     except (ProgressError, layout.RunDirError) as error:
         raise PairIdentityError(str(error)) from error
+    if source.member is not None and member is None:
+        raise PairIdentityError("the run is a population: name the member")
     records = (
         run_dir / "generations" / f"g{generation:06d}" / "members" / str(source.member) / "records"
         if source.member is not None
