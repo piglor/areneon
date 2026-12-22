@@ -104,6 +104,8 @@ export async function runWatchRecordSets(hash: (record: Rec) => Promise<string>)
     "judged-less": set(await chain({ judged_generation: 5 }, { judged_generation: 4 }), DOWN),
     "stop-gone": set(await chain({ stop }, { stop: null }), "a stop leaves only when it has been accepted"),
     "stop-exchanged": set(await chain({ stop }, { stop: { ...stop, cause: "disk" } }), "a stop leaves only when it has been accepted"),
+    "accepted-and-still-there": set(await chain({ stop }, { stops_accepted: 1 }), "an accepted stop is no longer in force"),
+    "accepted-and-another-stop": set(await chain({ stop }, { stops_accepted: 1, stop: { ...stop, cause: "disk" } }), null),
     "accepted-without-a-stop": set(await chain({ stops_accepted: 1 }), "only a stop that is there can be accepted, once"),
   };
 }

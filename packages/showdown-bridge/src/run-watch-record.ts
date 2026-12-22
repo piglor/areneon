@@ -58,9 +58,11 @@ function checkFollows(last: RunWatchRecord, next: RunWatchRecord, lastHash: stri
   if (next.previous_record_hash !== lastHash) fail("a watch record does not name the one before it");
   if (next.run_key !== last.run_key || next.run_config_hash !== last.run_config_hash || next.limits_hash !== last.limits_hash) fail("the watch records are not of one run under one limits file");
   if (next.used_seconds < last.used_seconds || next.judged_generation < last.judged_generation || next.stops_accepted < last.stops_accepted) fail("the seconds, the judged generation and the accepted stops never go down");
-  const accepted = last.stop === undefined ? 0 : 1;
-  if (next.stops_accepted > last.stops_accepted + accepted) fail("only a stop that is there can be accepted, once");
-  if (last.stop !== undefined && next.stops_accepted === last.stops_accepted && !same(next.stop, last.stop)) fail("a stop leaves only when it has been accepted");
+  const accepted = next.stops_accepted - last.stops_accepted;
+  if (accepted > (last.stop === undefined ? 0 : 1)) fail("only a stop that is there can be accepted, once");
+  const kept = last.stop !== undefined && next.stop !== undefined && same(next.stop, last.stop);
+  if (last.stop !== undefined && accepted === 0 && !kept) fail("a stop leaves only when it has been accepted");
+  if (accepted === 1 && kept) fail("an accepted stop is no longer in force");
 }
 
 /**

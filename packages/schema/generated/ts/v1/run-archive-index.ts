@@ -30,7 +30,7 @@ export interface RunArchiveIndex {
    */
   newest_watch_sequence?: number;
   /**
-   * Whether the run's changing files (the native event log and the records in native/) are among the files, as they were while this was the newest generation. False when the machine archived the generation only after others had followed and had kept no copy from its time: a later copy would hold events of a generation the archive may lack, so none is given, and a run cannot go on from this generation. True also for a run that has no such files.
+   * Whether the run's changing files (the native event log and the records in native/) are among the files, as they were while this was the newest generation. False when the machine archived the generation only after others had followed and had kept no copy from its time: a later copy would hold events of a generation the archive may lack, so none is given, and a run cannot go on from this generation. A command that rebuilds a run ending at such a generation refuses, and names the newest older generation that has them; it goes back to that one only when it is given its number, never by itself. True also for a run that has no such files.
    */
   run_records_kept: boolean;
   /**
