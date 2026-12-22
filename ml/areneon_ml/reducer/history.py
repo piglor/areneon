@@ -847,7 +847,7 @@ class HistoryTracker:
             if roster is not None:
                 roster.ate = True
         elif origin is None or origin in self._gem or _to_id(origin) in self._item_use:
-            if entry is not None and item not in self._direct_end:
+            if entry is not None and (origin is not None or item not in self._direct_end):
                 entry.last_item = item
             target = self._action.target if self._action is not None else None
             if (

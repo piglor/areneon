@@ -911,7 +911,8 @@ export class HistoryFactsReader {
       const roster = eater === null ? undefined : this.#sides[eater[1] as HistoryPlayer].roster.get(eater[3] as string);
       if (roster !== undefined) roster.ate = true;
     } else if (from === undefined || this.#gem.has(from) || this.#itemUse.has(toId(from))) {
-      if (entry !== undefined && !this.#directEnd.has(item)) entry.last_item = item;
+      // an item that ends on its own (a popped Air Balloon) is not the last item; the same item thrown by Fling is
+      if (entry !== undefined && (from !== undefined || !this.#directEnd.has(item))) entry.last_item = item;
       // A berry thrown at a target is eaten by it, which the engine records without a line of the target's own.
       const target = this.#action?.target;
       if (from !== undefined && !this.#gem.has(from) && target !== null && target !== undefined && this.#berries.has(item)) {

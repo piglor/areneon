@@ -1718,7 +1718,9 @@ impl<'a> HistoryReader<'a> {
             };
             let gem = from.is_some_and(|f| listed(self.data.gem_tags, f));
             if from.is_none() || gem || use_source {
-                if has_entry && !listed(self.data.direct_end_items, item.as_str()) {
+                if has_entry
+                    && (from.is_some() || !listed(self.data.direct_end_items, item.as_str()))
+                {
                     if let Some(entry) = self.roster_mut(reference.side, reference.name) {
                         entry.last_item = item;
                     }

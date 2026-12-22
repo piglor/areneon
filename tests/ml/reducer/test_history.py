@@ -596,6 +596,11 @@ def test_berries_and_the_last_item() -> None:
         "last_item": "normalgem",
     }
     assert roster(["|-enditem|p1a: Alpha|Air Balloon"]) == {"ate_berry": False, "last_item": None}
+    flung_balloon = [
+        "|move|p1a: Alpha|Fling|p2a: Gamma",
+        "|-enditem|p1a: Alpha|Air Balloon|[from] move: Fling",
+    ]
+    assert roster(flung_balloon) == {"ate_berry": False, "last_item": "airballoon"}
     none = {"ate_berry": False, "last_item": None}
     assert roster(["|-enditem|p1a: Alpha|Leftovers|[from] move: Knock Off|[of] p2a: Gamma"]) == none
     assert roster(

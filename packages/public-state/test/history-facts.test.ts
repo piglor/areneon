@@ -502,6 +502,7 @@ describe("berries and the last item", () => {
     expect(roster(["|-enditem|p1a: Alpha|White Herb"])).toEqual({ ate_berry: false, last_item: "whiteherb" });
     expect(roster(["|-enditem|p1a: Alpha|Normal Gem|[from] gem"])).toEqual({ ate_berry: false, last_item: "normalgem" });
     expect(roster(["|-enditem|p1a: Alpha|Air Balloon"])).toEqual({ ate_berry: false, last_item: null });
+    expect(roster(["|move|p1a: Alpha|Fling|p2a: Gamma", "|-enditem|p1a: Alpha|Air Balloon|[from] move: Fling"])).toEqual({ ate_berry: false, last_item: "airballoon" });
   });
 
   it("a theft or a removal sets neither, a stolen berry is eaten by the thief, a thrown item is the thrower's last item", () => {
