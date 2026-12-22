@@ -93,7 +93,7 @@ def protect(n: int, user: str = "p1a: Alpha") -> list[str]:
 
 def test_the_state_carries_the_facts_and_the_format() -> None:
     state = facts(HEAD)
-    assert state["history_facts_format"] == HISTORY_FACTS_FORMAT == "history-facts/3"
+    assert state["history_facts_format"] == HISTORY_FACTS_FORMAT == "history-facts/4"
     assert STATE_SCHEMA_VERSION == 3
     assert state["turn"] == 0
     assert state["field_last_move"] is None
@@ -373,6 +373,51 @@ def test_hits_hurt_and_attackers() -> None:
     assert mon(direct, "opponent", "b")["hurt_this_turn"] is False
     assert mon(direct, "own", "b")["times_attacked"] == 1
     assert mon(direct, "own", "b")["hurt_this_turn"] is True
+
+
+_FOE = "p2a: Gamma"
+_ABSORBED = f"|-activate|{_FOE}|move: Substitute|[damage]"
+_BROKEN = f"|-end|{_FOE}|Substitute"
+_DEALT = f"|-damage|{_FOE}|60/100"
+
+
+def _attacked(action: list[str]) -> int:
+    state = facts([*HEAD, *turn(1), f"|move|p1a: Alpha|Double Hit|{_FOE}", *action, *END, *turn(2)])
+    return int(mon(state, "opponent", "a")["times_attacked"])
+
+
+def test_a_hit_a_substitute_takes_counts_when_the_last_hit_dealt_damage() -> None:
+    assert _attacked([_BROKEN, _DEALT, f"|-hitcount|{_FOE}|2"]) == 2
+    assert _attacked([_ABSORBED, _DEALT, f"|-hitcount|{_FOE}|2"]) == 2
+
+
+def test_a_hit_a_substitute_takes_counts_none_when_it_was_the_last_hit() -> None:
+    assert _attacked([_DEALT, _ABSORBED, f"|-hitcount|{_FOE}|2"]) == 0
+    assert _attacked([_ABSORBED, _BROKEN]) == 0
+    assert _attacked([_ABSORBED]) == 0
+
+
+def test_plain_hits_are_unchanged_and_a_from_tagged_end_is_no_hit() -> None:
+    assert _attacked([_DEALT, _DEALT, f"|-hitcount|{_FOE}|2"]) == 2
+    assert _attacked([f"|-end|{_FOE}|Substitute|[from] move: Tidy Up"]) == 0
+
+
+def test_a_hit_a_substitute_took_is_an_effect_on_a_target() -> None:
+    def result(action: list[str]) -> bool | None:
+        state = facts(
+            [
+                *HEAD,
+                *turn(1),
+                f"|move|p1a: Alpha|Earthquake|{_FOE}|[spread] p1b",
+                *action,
+                *END,
+                *turn(2),
+            ]
+        )
+        return mon(state, "own", "a")["last_move_failed"]  # type: ignore[no-any-return]
+
+    assert result(["|-immune|p2b: Delta", _ABSORBED]) is False
+    assert result(["|-immune|p2b: Delta", f"|-immune|{_FOE}"]) is True
 
 
 def test_a_transform_copies_the_count_and_clears_the_moves_used() -> None:

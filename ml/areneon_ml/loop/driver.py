@@ -667,6 +667,8 @@ class Loop:
             standing = standing_state(self.native, self.run_dir, last_committed)
         except NativeStandingError as error:
             raise LoopError(str(error)) from error
+        if self.native.threads is not None:
+            standing["threads"] = self.native.threads
         layout.write_atomic(state_path, jcs(standing) + b"\n")
         return NativeRequest(
             state_path,
@@ -674,6 +676,8 @@ class Loop:
             routed_policy_id_of(pair),
             self.native.wave,
             self.native.routed,
+            self.native.workers,
+            self.native.threads,
         )
 
     def _stage_native(self, work: Path, request: NativeRequest | None) -> dict[str, Any] | None:

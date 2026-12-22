@@ -15,11 +15,11 @@ import { loadEngine } from "./engine.ts";
 import type { Engine } from "./engine.ts";
 import { type SeamStats, sumSeamStats } from "./probe-batch.ts";
 import type { FeatureConfigs } from "./candidate-features.ts";
-import { featureSetup, GenerationError, labelSetup, type SearchSetupFactory, sheetSetup, type PoolRequest, playEntries, playGeneration, type Shard, type TrainingPool, trainingTeamPool, writeGeneration } from "./league-generation.ts";
+import { featureSetup, GenerationError, type GenerationOptions, labelSetup, type SearchSetupFactory, sheetSetup, type PoolRequest, playEntries, playGeneration, type Shard, type TrainingPool, trainingTeamPool, writeGeneration } from "./league-generation.ts";
 import { type Json, jcs } from "./canonical-json.ts";
 import { resolveFormat } from "./formats.ts";
 import type { BeliefWorldsFactory } from "./damage-aware-worlds.ts";
-import { type BeliefFeaturesFactory, SheetTotals } from "./belief-features.ts";
+import { type BeliefFeaturesFactory, type SheetSetup, SheetTotals } from "./belief-features.ts";
 import { DivergenceRun, inferenceFlagsProblem } from "./inference-divergence.ts";
 import { labelCounts } from "./search-labeller.ts";
 import { type EvaluationClient, type PolicyClient, PolicyWorkerClient } from "./policy-worker.ts";
@@ -66,6 +66,9 @@ export interface NativeGenerationContext {
   state: unknown;
   /** The candidate features the run's pair reads (its seats attach rows to their queries); absent when the config names none. */
   features?: FeatureConfigs;
+  /** The opponent sheet the run's pair reads (`sheetSetup`), with the generation's own counter of its blocks; absent when the config names none. */
+  sheet?: SheetSetup;
+  on_sheet_counts?: NonNullable<GenerationOptions["on_sheet_counts"]>;
   /** The native probe router's opt-in (`--native-probe-ledger`, `--native-probe-admission-hash`): the probe admission ledger file and the hash it must have. Operational: no hashed record carries it. */
   native_probe?: { ledger: string; admission_hash?: string };
   /** `--native-wave` (ADR-032 section 7): the natively routed games are played by the batched wave loop; `routed` is `--native-routed`, the routed Showdown processes budgeted beside it. Operational. */
@@ -774,7 +777,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     if (runHost === undefined && request.native_state !== undefined && values.shard === undefined && nativeWave !== undefined) early = run.startEarly(() => nativeRunner?.start?.(nativeWave, pair));
     const vouched = values.shard !== undefined ? exitWhenParentDies() : undefined; // before the pool and the workers, which take long; it also brings the digest of the pool file
     // A native generation is played by one process: refuse before any further game process starts, so the refusal is the first thing said.
-    if (request.native_state !== undefined && (processes > 1 || sheet !== undefined || labelling)) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
+    if (request.native_state !== undefined && (processes > 1 || labelling)) throw new UsageError("a native generation is played by one game process, with no search labels yet");
     if (request.native_state !== undefined && workerCount > MAX_NATIVE_POLICY_WORKERS) throw new UsageError(`a native generation takes at most ${MAX_NATIVE_POLICY_WORKERS} --policy-workers`);
     // Start the further game processes first: each loads its own pool while this one does.
     if (scratch !== undefined) {
@@ -816,9 +819,8 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
     if (request.native_state !== undefined) {
       if (nativeRunner === undefined) throw new UsageError("--native-state needs the native generation runner of the team-dataset script");
       if (request.native_summary === undefined || request.routed_policy_id === undefined) throw new UsageError("--native-state needs --native-summary and --routed-policy-id");
-      if (processes > 1 || sheet !== undefined || labelling) throw new UsageError("a native generation is played by one game process, with no opponent sheet or search labels yet");
       const summaryPath = request.native_summary;
-      const ran = await nativeRunner({ engine, config, generation, pair, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
+      const ran = await nativeRunner({ engine, config, generation, pair, policy_id: request.policy_id, routed_policy_id: request.routed_policy_id, client, ...(peers.length === 0 ? {} : { peers }), pool, out: request.out, state: JSON.parse(readFileSync(request.native_state, "utf8")), ...(features === undefined ? {} : { features: features.configs }), ...sheetArgs.options, ...(nativeProbe === undefined ? {} : { native_probe: nativeProbe }), ...(nativeWave === undefined ? {} : { native_wave: nativeWave }), ...(early === undefined ? {} : { early }), batch1: () => makeClient(true), ...(seam.options.on_seam_stats === undefined ? {} : { seam: { on_seam_stats: seam.options.on_seam_stats } }) }).catch((error: unknown) => {
         // A generation that did not commit still leaves the events it wrote (a canary halt, revocations): the driver appends them.
         const summary = (error as { summary?: { aborted?: boolean } } | null)?.summary;
         if (summary?.aborted === true) {
@@ -831,6 +833,7 @@ export async function playOneGeneration(run: GenerationRun, request: GenerationR
         throw error;
       });
       writeFileSync(request.native_summary, `${jcs(ran.summary as Json)}\n`);
+      sheetArgs.report();
       seam.report();
       print(jcs({ generation, run_config_hash: await runConfigHash(config), training_set_hash: ran.training_set_hash, examples: ran.examples }));
       return 0;

@@ -28,6 +28,8 @@ from __future__ import annotations
 import itertools
 from typing import Any
 
+from areneon_contracts.contracts import jcs, sha256_hex
+
 FULL = 1_000_000
 MOVE_SLOTS = 4
 _FIELDS = ("item", "ability", "nature", "moves")
@@ -132,3 +134,19 @@ def sheet_problem(block: dict[str, Any]) -> str | None:
         if problem is not None:
             return problem
     return None
+
+
+def engine_sheet_hash(belief_features_hash: str) -> str:
+    """The ``source.hash`` of an open-regime block whose ``brought_ppm`` comes from the belief.
+
+    The twin of the TS ``engineSheetHashOf``: the SHA-256 of the JCS of the feature set, the
+    builders format and the belief's feature set hash, which is the source the worker states (and
+    the hash the encoder option names). A run names one belief source and the open-regime block's
+    source follows from it.
+    """
+    body = {
+        "belief_features_hash": belief_features_hash,
+        "feature_set": "engine-sheet/1",
+        "sheet_builders_format": "sheet-builders/1",
+    }
+    return sha256_hex(jcs(body))
