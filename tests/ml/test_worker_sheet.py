@@ -16,13 +16,13 @@ from typing import Any
 import pytest
 from areneon_ml.model.network import ModelConfig
 from areneon_ml.model.options import OPPONENT_SHEET, read_options
+from areneon_ml.model.sheet import engine_sheet_hash
 from areneon_ml.worker.__main__ import build
 from areneon_ml.worker.protocol import QueryError, check
 from areneon_ml.worker.serve import (
     EXIT_OK,
     SheetSupport,
     Worker,
-    engine_sheet_hash,
     read_query,
 )
 

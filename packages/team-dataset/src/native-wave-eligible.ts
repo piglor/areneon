@@ -20,7 +20,6 @@ export function nativeWaveRefusals(input: EligibleInput): string[] {
   const why: string[] = [];
   const tail = " is refused for native-wave runs (ADR-032 section 7)";
   const options = member(member(member(input.config, "model"), "encoder"), "options");
-  if (member(options, "opponent_sheet") !== undefined) why.push(`the opponent_sheet encoder option${tail}`);
   const set = member(member(options, "candidate_features"), "feature_set");
   if (set !== undefined && !NATIVE_FEATURE_SETS.includes(set as string)) why.push("the candidate feature set is not served natively (ADR-032 section 7)");
   if (member(member(input.config, "generation"), "search_labels") !== undefined) why.push(`generation.search_labels${tail}`);
