@@ -71,6 +71,7 @@ export function runInputManifestSamples(): { valid: Cases; invalid: Cases; reade
     "run-input-manifest/config-inside-dataset": mutated(base, (copy) => (copy.config_file = "dataset/manifest.json")),
     "run-input-manifest/dataset-dir-empty": mutated(base, (copy) => (copy.dataset_dir = "elsewhere")),
     "run-input-manifest/file-is-directory": withFiles([file("dataset/manifest.json", 1, "2"), file("dataset/manifest.json/part", 1, "3"), file("run-config.json", 1, "6")]),
+    "run-input-manifest/file-is-directory-by-case": withFiles([file("dataset/Manifest.json/part", 1, "3"), file("dataset/manifest.json", 1, "2"), file("run-config.json", 1, "6")]),
     "run-input-manifest/dataset-dir-is-file": withFiles([file("dataset", 1, "2"), file("dataset/records.dev.jsonl", 1, "3"), file("run-config.json", 1, "6")]),
   };
   return { valid, invalid, readerInvalid };

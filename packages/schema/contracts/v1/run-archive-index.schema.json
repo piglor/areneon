@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "urn:areneon:schema:contracts:v1:run-archive-index",
   "title": "RunArchiveIndex",
-  "description": "One committed generation of a public training run as its machine stored it in the results bucket. The files, sorted by path, are joined into one byte sequence; the sequence is cut every segment_size bytes, and each piece is compressed alone and stored write-once under the SHA-256 of its stored bytes. The index is written last, so an index means its generation is complete in the bucket, and it names the index of the generation before it, so a gap or an exchanged generation shows. Two archives of one generation are the same when they agree on everything but the parts: another compressor version may give other part names. Written as JCS bytes; its own hash is the SHA-256 of those bytes. The rules on paths, order, sums and the first generation are enforced by the reader (the contract profile cannot say them).",
+  "description": "One committed generation of a public training run as its machine stored it in the results bucket. The files, sorted by path, are joined into one byte sequence; the sequence is cut every segment_size bytes, and each piece is compressed alone and stored write-once under the SHA-256 of its stored bytes. The index is written last, so an index means its generation is complete in the bucket, and it names the index of the generation before it, so a gap or an exchanged generation shows. Two archives of one generation are the same when they agree on the files that do not change during the run and on the chain: another compressor version may give other part names, and the run's changing files and newest_watch_sequence depend on the moment. Written as JCS bytes; its own hash is the SHA-256 of those bytes. The rules on paths, order, sums and the first generation are enforced by the reader (the contract profile cannot say them).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -11,6 +11,7 @@
     "run_key",
     "run_config_hash",
     "generation",
+    "run_records_kept",
     "segment_size",
     "codec",
     "files",
@@ -44,6 +45,16 @@
       "description": "The hash of the index of the generation before; absent for generation 0 and only there (reader-checked).",
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "newest_watch_sequence": {
+      "description": "The number of the newest RunWatchRecord in the bucket when this generation was archived; absent when there was none. A reader refuses a set of watch records that ends before it.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999999
+    },
+    "run_records_kept": {
+      "description": "Whether the run's changing files (the native event log and the records in native/) are among the files, as they were while this was the newest generation. False when the machine archived the generation only after others had followed and had kept no copy from its time: a later copy would hold events of a generation the archive may lack, so none is given, and a run cannot go on from this generation. A command that rebuilds a run ending at such a generation refuses, and names the newest older generation that has them; it goes back to that one only when it is given its number, never by itself. True also for a run that has no such files.",
+      "type": "boolean"
     },
     "segment_size": {
       "description": "The size in bytes of every piece before compression, but the last, which may be smaller.",
