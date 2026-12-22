@@ -411,7 +411,7 @@ jobs:
     needs: scope
     if: needs.scope.outputs.ninjask == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 75
     env:
       CARGO_DENY_VERSION: 0.22.1
       CARGO_DENY_SHA256: 13f7e825e9cb811c2f8de63f29b0f45851dfb53004029f0f2501af524728364d
@@ -658,7 +658,9 @@ jobs:
         include:
           - { name: cover-1, shard: 1, cover: true, ref: false }
           - { name: cover-2, shard: 2, cover: true, ref: false }
-          - { name: cover-3, shard: 3, cover: true, ref: true }
+          - { name: cover-3, shard: 3, cover: true, ref: false }
+          - { name: cover-4, shard: 4, cover: true, ref: false }
+          - { name: cover-5, shard: 5, cover: true, ref: true }
           - { name: gates, shard: 0, cover: false, ref: false }
     env:
       CARGO_DENY_VERSION: 0.22.1

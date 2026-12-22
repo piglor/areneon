@@ -1,0 +1,5785 @@
+{
+ "note": "Engine entities a seat's opponent_sheet blocks can ask about (own team + every forme of the foe's species); null = a species the belief's data lacks. Read with the active format's usage prior and team vocabulary.",
+ "cases": [
+  {
+   "own": [
+    {
+     "name": "Hatterene",
+     "species": "Hatterene",
+     "item": "Scolipite",
+     "ability": "Healer",
+     "moves": [
+      "Skill Swap",
+      "Facade",
+      "Trick Room",
+      "Agility"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Rotom",
+     "species": "Rotom",
+     "item": "Golurkite",
+     "ability": "Levitate",
+     "moves": [
+      "Thunder",
+      "Hyper Voice",
+      "Thunder Wave",
+      "Electro Ball"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Meowscarada",
+     "species": "Meowscarada",
+     "item": "Galladite",
+     "ability": "Protean",
+     "moves": [
+      "Low Sweep",
+      "Trailblaze",
+      "Fling",
+      "Sucker Punch"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Runerigus",
+     "species": "Runerigus",
+     "item": "Big Root",
+     "ability": "Wandering Spirit",
+     "moves": [
+      "Taunt",
+      "Confuse Ray",
+      "Will-O-Wisp",
+      "Haze"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sandaconda",
+     "species": "Sandaconda",
+     "item": "Glimmoranite",
+     "ability": "Shed Skin",
+     "moves": [
+      "Sandstorm",
+      "Coil",
+      "Round",
+      "Giga Impact"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Indeedee",
+     "species": "Indeedee",
+     "item": "Heat Rock",
+     "ability": "Inner Focus",
+     "moves": [
+      "Round",
+      "Sleep Talk",
+      "Tri Attack",
+      "Power Split"
+     ],
+     "nature": "Serious",
+     "gender": "M",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Altaria",
+     "species": "Altaria",
+     "item": "Altarianite",
+     "ability": "Natural Cure",
+     "moves": [
+      "Substitute",
+      "Feather Dance",
+      "Hyper Beam",
+      "Fire Spin"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Delphox",
+     "species": "Delphox",
+     "item": "Pidgeotite",
+     "ability": "Blaze",
+     "moves": [
+      "Psych Up",
+      "Thunder Punch",
+      "Sunny Day",
+      "Blast Burn"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Arbok",
+     "species": "Arbok",
+     "item": "Alakazite",
+     "ability": "Intimidate",
+     "moves": [
+      "Rock Tomb",
+      "Hyper Beam",
+      "Knock Off",
+      "Acid Spray"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Espathra",
+     "species": "Espathra",
+     "item": "Lucarionite",
+     "ability": "Opportunist",
+     "moves": [
+      "Skill Swap",
+      "Lumina Crash",
+      "Confuse Ray",
+      "Sandstorm"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Golisopod",
+     "species": "Golisopod",
+     "item": "Golisopite",
+     "ability": "Emergency Exit",
+     "moves": [
+      "Rest",
+      "Snarl",
+      "Bug Buzz",
+      "Night Slash"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sableye",
+     "species": "Sableye",
+     "item": "Sablenite",
+     "ability": "Stall",
+     "moves": [
+      "Brick Break",
+      "Taunt",
+      "Wonder Room",
+      "Zen Headbutt"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:blaze",
+    "ability:cloudnine",
+    "ability:emergencyexit",
+    "ability:frisk",
+    "ability:healer",
+    "ability:innerfocus",
+    "ability:intimidate",
+    "ability:keeneye",
+    "ability:levitate",
+    "ability:magicbounce",
+    "ability:magician",
+    "ability:naturalcure",
+    "ability:opportunist",
+    "ability:pixilate",
+    "ability:prankster",
+    "ability:protean",
+    "ability:shedskin",
+    "ability:speedboost",
+    "ability:stall",
+    "ability:toughclaws",
+    "ability:unnerve",
+    "ability:wanderingspirit",
+    "item:altarianite",
+    "item:bigroot",
+    "item:delphoxite",
+    "item:galladite",
+    "item:glimmoranite",
+    "item:golisopite",
+    "item:golurkite",
+    "item:heatrock",
+    "item:sablenite",
+    "item:scolipite",
+    "move:acidspray",
+    "move:acrobatics",
+    "move:aerialace",
+    "move:agility",
+    "move:coil",
+    "move:confuseray",
+    "move:electroball",
+    "move:facade",
+    "move:fling",
+    "move:gigaimpact",
+    "move:haze",
+    "move:hypervoice",
+    "move:lowsweep",
+    "move:powersplit",
+    "move:round",
+    "move:sandstorm",
+    "move:skillswap",
+    "move:sleeptalk",
+    "move:suckerpunch",
+    "move:taunt",
+    "move:thunder",
+    "move:thunderwave",
+    "move:trailblaze",
+    "move:triattack",
+    "move:trickroom",
+    "move:willowisp",
+    "species:altaria",
+    "species:altariamega",
+    "species:arbok",
+    "species:delphox",
+    "species:delphoxmega",
+    "species:espathra",
+    "species:golisopod",
+    "species:golisopodmega",
+    "species:hatterene",
+    "species:indeedee",
+    "species:meowscarada",
+    "species:rotom",
+    "species:runerigus",
+    "species:sableye",
+    "species:sableyemega",
+    "species:sandaconda"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Altaria",
+     "species": "Altaria",
+     "item": "Altarianite",
+     "ability": "Natural Cure",
+     "moves": [
+      "Substitute",
+      "Feather Dance",
+      "Hyper Beam",
+      "Fire Spin"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Delphox",
+     "species": "Delphox",
+     "item": "Pidgeotite",
+     "ability": "Blaze",
+     "moves": [
+      "Psych Up",
+      "Thunder Punch",
+      "Sunny Day",
+      "Blast Burn"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Arbok",
+     "species": "Arbok",
+     "item": "Alakazite",
+     "ability": "Intimidate",
+     "moves": [
+      "Rock Tomb",
+      "Hyper Beam",
+      "Knock Off",
+      "Acid Spray"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Espathra",
+     "species": "Espathra",
+     "item": "Lucarionite",
+     "ability": "Opportunist",
+     "moves": [
+      "Skill Swap",
+      "Lumina Crash",
+      "Confuse Ray",
+      "Sandstorm"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Golisopod",
+     "species": "Golisopod",
+     "item": "Golisopite",
+     "ability": "Emergency Exit",
+     "moves": [
+      "Rest",
+      "Snarl",
+      "Bug Buzz",
+      "Night Slash"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sableye",
+     "species": "Sableye",
+     "item": "Sablenite",
+     "ability": "Stall",
+     "moves": [
+      "Brick Break",
+      "Taunt",
+      "Wonder Room",
+      "Zen Headbutt"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Hatterene",
+     "species": "Hatterene",
+     "item": "Scolipite",
+     "ability": "Healer",
+     "moves": [
+      "Skill Swap",
+      "Facade",
+      "Trick Room",
+      "Agility"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Rotom",
+     "species": "Rotom",
+     "item": "Golurkite",
+     "ability": "Levitate",
+     "moves": [
+      "Thunder",
+      "Hyper Voice",
+      "Thunder Wave",
+      "Electro Ball"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Meowscarada",
+     "species": "Meowscarada",
+     "item": "Galladite",
+     "ability": "Protean",
+     "moves": [
+      "Low Sweep",
+      "Trailblaze",
+      "Fling",
+      "Sucker Punch"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Runerigus",
+     "species": "Runerigus",
+     "item": "Big Root",
+     "ability": "Wandering Spirit",
+     "moves": [
+      "Taunt",
+      "Confuse Ray",
+      "Will-O-Wisp",
+      "Haze"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sandaconda",
+     "species": "Sandaconda",
+     "item": "Glimmoranite",
+     "ability": "Shed Skin",
+     "moves": [
+      "Sandstorm",
+      "Coil",
+      "Round",
+      "Giga Impact"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Indeedee",
+     "species": "Indeedee",
+     "item": "Heat Rock",
+     "ability": "Inner Focus",
+     "moves": [
+      "Round",
+      "Sleep Talk",
+      "Tri Attack",
+      "Power Split"
+     ],
+     "nature": "Serious",
+     "gender": "M",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:anticipation",
+    "ability:blaze",
+    "ability:emergencyexit",
+    "ability:healer",
+    "ability:innerfocus",
+    "ability:intimidate",
+    "ability:levitate",
+    "ability:magicbounce",
+    "ability:naturalcure",
+    "ability:opportunist",
+    "ability:overgrow",
+    "ability:protean",
+    "ability:psychicsurge",
+    "ability:sandspit",
+    "ability:sandveil",
+    "ability:shedskin",
+    "ability:stall",
+    "ability:synchronize",
+    "ability:wanderingspirit",
+    "item:alakazite",
+    "item:altarianite",
+    "item:golisopite",
+    "item:lucarionite",
+    "item:pidgeotite",
+    "item:sablenite",
+    "move:acidspray",
+    "move:acrobatics",
+    "move:afteryou",
+    "move:allyswitch",
+    "move:belch",
+    "move:blastburn",
+    "move:brickbreak",
+    "move:bugbuzz",
+    "move:charge",
+    "move:confuseray",
+    "move:featherdance",
+    "move:firespin",
+    "move:hyperbeam",
+    "move:knockoff",
+    "move:luminacrash",
+    "move:nightslash",
+    "move:psychup",
+    "move:rest",
+    "move:rocktomb",
+    "move:sandstorm",
+    "move:skillswap",
+    "move:snarl",
+    "move:substitute",
+    "move:sunnyday",
+    "move:taunt",
+    "move:thunderpunch",
+    "move:wonderroom",
+    "move:zenheadbutt",
+    "species:altaria",
+    "species:arbok",
+    "species:delphox",
+    "species:espathra",
+    "species:golisopod",
+    "species:hatterene",
+    "species:indeedee",
+    "species:meowscarada",
+    "species:rotom",
+    "species:runerigus",
+    "species:sableye",
+    "species:sandaconda"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Tyrantrum",
+     "species": "Tyrantrum",
+     "item": "Scovillainite",
+     "ability": "Strong Jaw",
+     "moves": [
+      "Brick Break",
+      "Earth Power",
+      "Stealth Rock",
+      "Body Slam"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Mamoswine",
+     "species": "Mamoswine",
+     "item": "Gengarite",
+     "ability": "Snow Cloak",
+     "moves": [
+      "Ice Beam",
+      "Mud Shot",
+      "Rest",
+      "Stomping Tantrum"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Serperior",
+     "species": "Serperior",
+     "item": "Charizardite X",
+     "ability": "Overgrow",
+     "moves": [
+      "Scary Face",
+      "Mean Look",
+      "Endure",
+      "Double-Edge"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Azumarill",
+     "species": "Azumarill",
+     "item": "Blastoisinite",
+     "ability": "Thick Fat",
+     "moves": [
+      "Surf",
+      "Copycat",
+      "Focus Punch",
+      "Dive"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Tauros",
+     "species": "Tauros-Paldea-Blaze",
+     "item": "Dragoninite",
+     "ability": "Anger Point",
+     "moves": [
+      "Endure",
+      "Sandstorm",
+      "Bulk Up",
+      "Fire Spin"
+     ],
+     "nature": "Serious",
+     "gender": "M",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Excadrill",
+     "species": "Excadrill",
+     "item": "Icy Rock",
+     "ability": "Sand Rush",
+     "moves": [
+      "Body Slam",
+      "Brutal Swing",
+      "Scary Face",
+      "Shadow Claw"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Mimikyu",
+     "species": "Mimikyu",
+     "item": "Red Card",
+     "ability": "Disguise",
+     "moves": [
+      "Drain Punch",
+      "Spite",
+      "Shadow Ball",
+      "Thunder"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Kangaskhan",
+     "species": "Kangaskhan",
+     "item": "Charcoal",
+     "ability": "Inner Focus",
+     "moves": [
+      "Body Slam",
+      "Bulldoze",
+      "Outrage",
+      "Counter"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Hatterene",
+     "species": "Hatterene",
+     "item": "Blazikenite",
+     "ability": "Anticipation",
+     "moves": [
+      "Draining Kiss",
+      "Endure",
+      "Helping Hand",
+      "Psycho Cut"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Tinkaton",
+     "species": "Tinkaton",
+     "item": "Icy Rock",
+     "ability": "Own Tempo",
+     "moves": [
+      "Stealth Rock",
+      "Ice Hammer",
+      "Endeavor",
+      "Helping Hand"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Maushold",
+     "species": "Maushold",
+     "item": "Gardevoirite",
+     "ability": "Cheek Pouch",
+     "moves": [
+      "Copycat",
+      "Rest",
+      "Baton Pass",
+      "Fake Tears"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Houndoom",
+     "species": "Houndoom",
+     "item": "Kebia Berry",
+     "ability": "Flash Fire",
+     "moves": [
+      "Double-Edge",
+      "Mud-Slap",
+      "Rest",
+      "Destiny Bond"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:angerpoint",
+    "ability:anticipation",
+    "ability:cheekpouch",
+    "ability:disguise",
+    "ability:earlybird",
+    "ability:flashfire",
+    "ability:friendguard",
+    "ability:healer",
+    "ability:innerfocus",
+    "ability:magicbounce",
+    "ability:moldbreaker",
+    "ability:overgrow",
+    "ability:owntempo",
+    "ability:parentalbond",
+    "ability:pickpocket",
+    "ability:sandrush",
+    "ability:scrappy",
+    "ability:snowcloak",
+    "ability:solarpower",
+    "ability:strongjaw",
+    "ability:technician",
+    "ability:thickfat",
+    "ability:unnerve",
+    "item:blastoisinite",
+    "item:charizarditex",
+    "item:dragoninite",
+    "item:gengarite",
+    "item:houndoominite",
+    "item:icyrock",
+    "item:kangaskhanite",
+    "item:scovillainite",
+    "move:aerialace",
+    "move:afteryou",
+    "move:assurance",
+    "move:babydolleyes",
+    "move:beatup",
+    "move:bodyslam",
+    "move:brickbreak",
+    "move:brutalswing",
+    "move:bulkup",
+    "move:copycat",
+    "move:dive",
+    "move:doubleedge",
+    "move:earthpower",
+    "move:endure",
+    "move:firespin",
+    "move:focuspunch",
+    "move:icebeam",
+    "move:meanlook",
+    "move:mudshot",
+    "move:rest",
+    "move:sandstorm",
+    "move:scaryface",
+    "move:shadowclaw",
+    "move:stealthrock",
+    "move:stompingtantrum",
+    "move:surf",
+    "species:azumarill",
+    "species:excadrill",
+    "species:hatterene",
+    "species:houndoom",
+    "species:houndoommega",
+    "species:kangaskhan",
+    "species:kangaskhanmega",
+    "species:mamoswine",
+    "species:maushold",
+    "species:mimikyu",
+    "species:serperior",
+    "species:taurospaldeablaze",
+    "species:tinkaton",
+    "species:tyrantrum"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Mimikyu",
+     "species": "Mimikyu",
+     "item": "Red Card",
+     "ability": "Disguise",
+     "moves": [
+      "Drain Punch",
+      "Spite",
+      "Shadow Ball",
+      "Thunder"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Kangaskhan",
+     "species": "Kangaskhan",
+     "item": "Charcoal",
+     "ability": "Inner Focus",
+     "moves": [
+      "Body Slam",
+      "Bulldoze",
+      "Outrage",
+      "Counter"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Hatterene",
+     "species": "Hatterene",
+     "item": "Blazikenite",
+     "ability": "Anticipation",
+     "moves": [
+      "Draining Kiss",
+      "Endure",
+      "Helping Hand",
+      "Psycho Cut"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Tinkaton",
+     "species": "Tinkaton",
+     "item": "Icy Rock",
+     "ability": "Own Tempo",
+     "moves": [
+      "Stealth Rock",
+      "Ice Hammer",
+      "Endeavor",
+      "Helping Hand"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Maushold",
+     "species": "Maushold",
+     "item": "Gardevoirite",
+     "ability": "Cheek Pouch",
+     "moves": [
+      "Copycat",
+      "Rest",
+      "Baton Pass",
+      "Fake Tears"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Houndoom",
+     "species": "Houndoom",
+     "item": "Kebia Berry",
+     "ability": "Flash Fire",
+     "moves": [
+      "Double-Edge",
+      "Mud-Slap",
+      "Rest",
+      "Destiny Bond"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Tyrantrum",
+     "species": "Tyrantrum",
+     "item": "Scovillainite",
+     "ability": "Strong Jaw",
+     "moves": [
+      "Brick Break",
+      "Earth Power",
+      "Stealth Rock",
+      "Body Slam"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Mamoswine",
+     "species": "Mamoswine",
+     "item": "Gengarite",
+     "ability": "Snow Cloak",
+     "moves": [
+      "Ice Beam",
+      "Mud Shot",
+      "Rest",
+      "Stomping Tantrum"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Serperior",
+     "species": "Serperior",
+     "item": "Charizardite X",
+     "ability": "Overgrow",
+     "moves": [
+      "Scary Face",
+      "Mean Look",
+      "Endure",
+      "Double-Edge"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Azumarill",
+     "species": "Azumarill",
+     "item": "Blastoisinite",
+     "ability": "Thick Fat",
+     "moves": [
+      "Surf",
+      "Copycat",
+      "Focus Punch",
+      "Dive"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Tauros",
+     "species": "Tauros-Paldea-Blaze",
+     "item": "Dragoninite",
+     "ability": "Anger Point",
+     "moves": [
+      "Endure",
+      "Sandstorm",
+      "Bulk Up",
+      "Fire Spin"
+     ],
+     "nature": "Serious",
+     "gender": "M",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Excadrill",
+     "species": "Excadrill",
+     "item": "Icy Rock",
+     "ability": "Sand Rush",
+     "moves": [
+      "Body Slam",
+      "Brutal Swing",
+      "Scary Face",
+      "Shadow Claw"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:angerpoint",
+    "ability:anticipation",
+    "ability:cheekpouch",
+    "ability:contrary",
+    "ability:cudchew",
+    "ability:disguise",
+    "ability:flashfire",
+    "ability:hugepower",
+    "ability:innerfocus",
+    "ability:intimidate",
+    "ability:moldbreaker",
+    "ability:oblivious",
+    "ability:overgrow",
+    "ability:owntempo",
+    "ability:piercingdrill",
+    "ability:rockhead",
+    "ability:sandforce",
+    "ability:sandrush",
+    "ability:sapsipper",
+    "ability:snowcloak",
+    "ability:strongjaw",
+    "ability:thickfat",
+    "item:blazikenite",
+    "item:charcoal",
+    "item:excadrite",
+    "item:gardevoirite",
+    "item:icyrock",
+    "item:kebiaberry",
+    "item:redcard",
+    "move:aerialace",
+    "move:alluringvoice",
+    "move:amnesia",
+    "move:ancientpower",
+    "move:batonpass",
+    "move:bodypress",
+    "move:bodyslam",
+    "move:bulldoze",
+    "move:copycat",
+    "move:counter",
+    "move:destinybond",
+    "move:doubleedge",
+    "move:drainingkiss",
+    "move:drainpunch",
+    "move:endeavor",
+    "move:endure",
+    "move:faketears",
+    "move:helpinghand",
+    "move:icehammer",
+    "move:mudslap",
+    "move:outrage",
+    "move:psychocut",
+    "move:rest",
+    "move:shadowball",
+    "move:spite",
+    "move:stealthrock",
+    "move:thunder",
+    "species:azumarill",
+    "species:excadrill",
+    "species:excadrillmega",
+    "species:hatterene",
+    "species:houndoom",
+    "species:kangaskhan",
+    "species:mamoswine",
+    "species:maushold",
+    "species:mimikyu",
+    "species:serperior",
+    "species:taurospaldeablaze",
+    "species:tinkaton",
+    "species:tyrantrum"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Charizard",
+     "species": "Charizard",
+     "item": "Charizardite X",
+     "ability": "Blaze",
+     "moves": [
+      "Crunch",
+      "Roost",
+      "Slash",
+      "Fire Blast"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Passimian",
+     "species": "Passimian",
+     "item": "Lucarionite Z",
+     "ability": "Defiant",
+     "moves": [
+      "Gyro Ball",
+      "Seed Bomb",
+      "Rock Slide",
+      "Focus Energy"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Decidueye",
+     "species": "Decidueye-Hisui",
+     "item": "Raichunite Y",
+     "ability": "Overgrow",
+     "moves": [
+      "Night Shade",
+      "Giga Impact",
+      "Baton Pass",
+      "Confuse Ray"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Tauros",
+     "species": "Tauros",
+     "item": "Malamarite",
+     "ability": "Sheer Force",
+     "moves": [
+      "Thief",
+      "Facade",
+      "Body Slam",
+      "Protect"
+     ],
+     "nature": "Serious",
+     "gender": "M",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Toxicroak",
+     "species": "Toxicroak",
+     "item": "Gengarite",
+     "ability": "Anticipation",
+     "moves": [
+      "Focus Punch",
+      "Bullet Punch",
+      "Helping Hand",
+      "Substitute"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Aerodactyl",
+     "species": "Aerodactyl",
+     "item": "Metronome",
+     "ability": "Rock Head",
+     "moves": [
+      "Dual Wingbeat",
+      "Fly",
+      "Substitute",
+      "Endure"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Sirfetch’d",
+     "species": "Sirfetch’d",
+     "item": "Sharp Beak",
+     "ability": "Steadfast",
+     "moves": [
+      "Leaf Blade",
+      "Double-Edge",
+      "Dual Wingbeat",
+      "Covet"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Volcarona",
+     "species": "Volcarona",
+     "item": "Glalitite",
+     "ability": "Flame Body",
+     "moves": [
+      "Hyper Beam",
+      "Hurricane",
+      "Thrash",
+      "Whirlwind"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Metagross",
+     "species": "Metagross",
+     "item": "Metagrossite",
+     "ability": "Clear Body",
+     "moves": [
+      "Grass Knot",
+      "Gravity",
+      "Mud-Slap",
+      "Trick"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sharpedo",
+     "species": "Sharpedo",
+     "item": "Medichamite",
+     "ability": "Rough Skin",
+     "moves": [
+      "Thief",
+      "Sleep Talk",
+      "Screech",
+      "Flip Turn"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Typhlosion",
+     "species": "Typhlosion",
+     "item": "Glimmoranite",
+     "ability": "Flash Fire",
+     "moves": [
+      "Body Slam",
+      "Endeavor",
+      "Thunder Punch",
+      "Reversal"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Roserade",
+     "species": "Roserade",
+     "item": "Shuca Berry",
+     "ability": "Poison Point",
+     "moves": [
+      "Venoshock",
+      "Sleep Powder",
+      "Giga Impact",
+      "Extrasensory"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:anticipation",
+    "ability:blaze",
+    "ability:clearbody",
+    "ability:defiant",
+    "ability:flamebody",
+    "ability:flashfire",
+    "ability:lightmetal",
+    "ability:naturalcure",
+    "ability:overgrow",
+    "ability:poisonpoint",
+    "ability:rockhead",
+    "ability:roughskin",
+    "ability:scrappy",
+    "ability:sheerforce",
+    "ability:speedboost",
+    "ability:steadfast",
+    "ability:strongjaw",
+    "ability:swarm",
+    "ability:technician",
+    "ability:toughclaws",
+    "item:charizarditex",
+    "item:gengarite",
+    "item:lucarionitez",
+    "item:malamarite",
+    "item:metagrossite",
+    "item:metronome",
+    "item:raichunitey",
+    "item:sharpedonite",
+    "move:acrobatics",
+    "move:aerialace",
+    "move:agility",
+    "move:attract",
+    "move:batonpass",
+    "move:bodyslam",
+    "move:bulletpunch",
+    "move:confuseray",
+    "move:crunch",
+    "move:dualwingbeat",
+    "move:endure",
+    "move:facade",
+    "move:fireblast",
+    "move:fly",
+    "move:focusenergy",
+    "move:focuspunch",
+    "move:gigaimpact",
+    "move:gyroball",
+    "move:helpinghand",
+    "move:nightshade",
+    "move:protect",
+    "move:rockslide",
+    "move:roost",
+    "move:seedbomb",
+    "move:slash",
+    "move:substitute",
+    "move:thief",
+    "species:aerodactyl",
+    "species:charizard",
+    "species:decidueyehisui",
+    "species:metagross",
+    "species:metagrossmega",
+    "species:passimian",
+    "species:roserade",
+    "species:sharpedo",
+    "species:sharpedomega",
+    "species:sirfetchd",
+    "species:tauros",
+    "species:toxicroak",
+    "species:typhlosion",
+    "species:volcarona"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Sirfetch’d",
+     "species": "Sirfetch’d",
+     "item": "Sharp Beak",
+     "ability": "Steadfast",
+     "moves": [
+      "Leaf Blade",
+      "Double-Edge",
+      "Dual Wingbeat",
+      "Covet"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Volcarona",
+     "species": "Volcarona",
+     "item": "Glalitite",
+     "ability": "Flame Body",
+     "moves": [
+      "Hyper Beam",
+      "Hurricane",
+      "Thrash",
+      "Whirlwind"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Metagross",
+     "species": "Metagross",
+     "item": "Metagrossite",
+     "ability": "Clear Body",
+     "moves": [
+      "Grass Knot",
+      "Gravity",
+      "Mud-Slap",
+      "Trick"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sharpedo",
+     "species": "Sharpedo",
+     "item": "Medichamite",
+     "ability": "Rough Skin",
+     "moves": [
+      "Thief",
+      "Sleep Talk",
+      "Screech",
+      "Flip Turn"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Typhlosion",
+     "species": "Typhlosion",
+     "item": "Glimmoranite",
+     "ability": "Flash Fire",
+     "moves": [
+      "Body Slam",
+      "Endeavor",
+      "Thunder Punch",
+      "Reversal"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Roserade",
+     "species": "Roserade",
+     "item": "Shuca Berry",
+     "ability": "Poison Point",
+     "moves": [
+      "Venoshock",
+      "Sleep Powder",
+      "Giga Impact",
+      "Extrasensory"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Charizard",
+     "species": "Charizard",
+     "item": "Charizardite X",
+     "ability": "Blaze",
+     "moves": [
+      "Crunch",
+      "Roost",
+      "Slash",
+      "Fire Blast"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Passimian",
+     "species": "Passimian",
+     "item": "Lucarionite Z",
+     "ability": "Defiant",
+     "moves": [
+      "Gyro Ball",
+      "Seed Bomb",
+      "Rock Slide",
+      "Focus Energy"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Decidueye",
+     "species": "Decidueye-Hisui",
+     "item": "Raichunite Y",
+     "ability": "Overgrow",
+     "moves": [
+      "Night Shade",
+      "Giga Impact",
+      "Baton Pass",
+      "Confuse Ray"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Tauros",
+     "species": "Tauros",
+     "item": "Malamarite",
+     "ability": "Sheer Force",
+     "moves": [
+      "Thief",
+      "Facade",
+      "Body Slam",
+      "Protect"
+     ],
+     "nature": "Serious",
+     "gender": "M",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Toxicroak",
+     "species": "Toxicroak",
+     "item": "Gengarite",
+     "ability": "Anticipation",
+     "moves": [
+      "Focus Punch",
+      "Bullet Punch",
+      "Helping Hand",
+      "Substitute"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Aerodactyl",
+     "species": "Aerodactyl",
+     "item": "Metronome",
+     "ability": "Rock Head",
+     "moves": [
+      "Dual Wingbeat",
+      "Fly",
+      "Substitute",
+      "Endure"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:angerpoint",
+    "ability:anticipation",
+    "ability:blaze",
+    "ability:clearbody",
+    "ability:defiant",
+    "ability:drought",
+    "ability:dryskin",
+    "ability:flamebody",
+    "ability:flashfire",
+    "ability:intimidate",
+    "ability:overgrow",
+    "ability:poisonpoint",
+    "ability:poisontouch",
+    "ability:pressure",
+    "ability:receiver",
+    "ability:rockhead",
+    "ability:roughskin",
+    "ability:scrappy",
+    "ability:sheerforce",
+    "ability:solarpower",
+    "ability:steadfast",
+    "ability:toughclaws",
+    "ability:unnerve",
+    "item:aerodactylite",
+    "item:charizarditex",
+    "item:charizarditey",
+    "item:glalitite",
+    "item:glimmoranite",
+    "item:medichamite",
+    "item:metagrossite",
+    "item:sharpbeak",
+    "item:shucaberry",
+    "move:acidspray",
+    "move:acrobatics",
+    "move:aerialace",
+    "move:assurance",
+    "move:bodyslam",
+    "move:covet",
+    "move:doubleedge",
+    "move:dualwingbeat",
+    "move:endeavor",
+    "move:extrasensory",
+    "move:flipturn",
+    "move:gigaimpact",
+    "move:grassknot",
+    "move:gravity",
+    "move:hurricane",
+    "move:hyperbeam",
+    "move:leafblade",
+    "move:mudslap",
+    "move:reversal",
+    "move:screech",
+    "move:sleeppowder",
+    "move:sleeptalk",
+    "move:thief",
+    "move:thrash",
+    "move:thunderpunch",
+    "move:trick",
+    "move:venoshock",
+    "move:whirlwind",
+    "species:aerodactyl",
+    "species:aerodactylmega",
+    "species:charizard",
+    "species:charizardmegax",
+    "species:charizardmegay",
+    "species:decidueyehisui",
+    "species:metagross",
+    "species:passimian",
+    "species:roserade",
+    "species:sharpedo",
+    "species:sirfetchd",
+    "species:tauros",
+    "species:toxicroak",
+    "species:typhlosion",
+    "species:volcarona"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Blastoise",
+     "species": "Blastoise",
+     "item": "Blastoisinite",
+     "ability": "Torrent",
+     "moves": [
+      "Chilling Water",
+      "Iron Tail",
+      "Wave Crash",
+      "Dig"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Passimian",
+     "species": "Passimian",
+     "item": "Hard Stone",
+     "ability": "Receiver",
+     "moves": [
+      "Iron Tail",
+      "Curse",
+      "Payback",
+      "Earthquake"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Ariados",
+     "species": "Ariados",
+     "item": "Golurkite",
+     "ability": "Sniper",
+     "moves": [
+      "Toxic Thread",
+      "Substitute",
+      "Round",
+      "Knock Off"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Toucannon",
+     "species": "Toucannon",
+     "item": "Wise Glasses",
+     "ability": "Skill Link",
+     "moves": [
+      "Hurricane",
+      "Air Slash",
+      "Hyper Beam",
+      "Throat Chop"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Altaria",
+     "species": "Altaria",
+     "item": "Altarianite",
+     "ability": "Natural Cure",
+     "moves": [
+      "Round",
+      "Roost",
+      "Sleep Talk",
+      "Aerial Ace"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Bastiodon",
+     "species": "Bastiodon",
+     "item": "Chople Berry",
+     "ability": "Soundproof",
+     "moves": [
+      "Substitute",
+      "Screech",
+      "Facade",
+      "Mud-Slap"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Castform",
+     "species": "Castform",
+     "item": "Glalitite",
+     "ability": "Forecast",
+     "moves": [
+      "Thunder",
+      "Hex",
+      "Rain Dance",
+      "Thief"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Orthworm",
+     "species": "Orthworm",
+     "item": "Heat Rock",
+     "ability": "Sand Veil",
+     "moves": [
+      "Body Slam",
+      "Mud-Slap",
+      "Rock Tomb",
+      "Stealth Rock"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Basculegion",
+     "species": "Basculegion-F",
+     "item": "Normal Gem",
+     "ability": "Swift Swim",
+     "moves": [
+      "Waterfall",
+      "Outrage",
+      "Psychic Fangs",
+      "Zen Headbutt"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Decidueye",
+     "species": "Decidueye",
+     "item": "Clefablite",
+     "ability": "Long Reach",
+     "moves": [
+      "Frenzy Plant",
+      "Knock Off",
+      "Night Shade",
+      "Air Cutter"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Kommo-o",
+     "species": "Kommo-o",
+     "item": "Ampharosite",
+     "ability": "Overcoat",
+     "moves": [
+      "Stealth Rock",
+      "Flash Cannon",
+      "Flamethrower",
+      "Brick Break"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Cofagrigus",
+     "species": "Cofagrigus",
+     "item": "Electric Seed",
+     "ability": "Mummy",
+     "moves": [
+      "Giga Impact",
+      "Energy Ball",
+      "Safeguard",
+      "Skill Swap"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:adaptability",
+    "ability:bulletproof",
+    "ability:eartheater",
+    "ability:forecast",
+    "ability:longreach",
+    "ability:moldbreaker",
+    "ability:mummy",
+    "ability:naturalcure",
+    "ability:overcoat",
+    "ability:overgrow",
+    "ability:receiver",
+    "ability:sandveil",
+    "ability:skilllink",
+    "ability:sniper",
+    "ability:soundproof",
+    "ability:swiftswim",
+    "ability:torrent",
+    "item:altarianite",
+    "item:blastoisinite",
+    "item:chopleberry",
+    "item:golurkite",
+    "item:hardstone",
+    "item:wiseglasses",
+    "move:acrobatics",
+    "move:aerialace",
+    "move:agility",
+    "move:airslash",
+    "move:allyswitch",
+    "move:amnesia",
+    "move:bodypress",
+    "move:chillingwater",
+    "move:curse",
+    "move:dig",
+    "move:earthquake",
+    "move:facade",
+    "move:hurricane",
+    "move:hyperbeam",
+    "move:irontail",
+    "move:knockoff",
+    "move:mudslap",
+    "move:payback",
+    "move:roost",
+    "move:round",
+    "move:screech",
+    "move:sleeptalk",
+    "move:substitute",
+    "move:throatchop",
+    "move:toxicthread",
+    "move:wavecrash",
+    "species:altaria",
+    "species:ariados",
+    "species:basculegionf",
+    "species:bastiodon",
+    "species:blastoise",
+    "species:castform",
+    "species:cofagrigus",
+    "species:decidueye",
+    "species:kommoo",
+    "species:orthworm",
+    "species:passimian",
+    "species:toucannon"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Castform",
+     "species": "Castform",
+     "item": "Glalitite",
+     "ability": "Forecast",
+     "moves": [
+      "Thunder",
+      "Hex",
+      "Rain Dance",
+      "Thief"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Orthworm",
+     "species": "Orthworm",
+     "item": "Heat Rock",
+     "ability": "Sand Veil",
+     "moves": [
+      "Body Slam",
+      "Mud-Slap",
+      "Rock Tomb",
+      "Stealth Rock"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Basculegion",
+     "species": "Basculegion-F",
+     "item": "Normal Gem",
+     "ability": "Swift Swim",
+     "moves": [
+      "Waterfall",
+      "Outrage",
+      "Psychic Fangs",
+      "Zen Headbutt"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Decidueye",
+     "species": "Decidueye",
+     "item": "Clefablite",
+     "ability": "Long Reach",
+     "moves": [
+      "Frenzy Plant",
+      "Knock Off",
+      "Night Shade",
+      "Air Cutter"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Kommo-o",
+     "species": "Kommo-o",
+     "item": "Ampharosite",
+     "ability": "Overcoat",
+     "moves": [
+      "Stealth Rock",
+      "Flash Cannon",
+      "Flamethrower",
+      "Brick Break"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Cofagrigus",
+     "species": "Cofagrigus",
+     "item": "Electric Seed",
+     "ability": "Mummy",
+     "moves": [
+      "Giga Impact",
+      "Energy Ball",
+      "Safeguard",
+      "Skill Swap"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Blastoise",
+     "species": "Blastoise",
+     "item": "Blastoisinite",
+     "ability": "Torrent",
+     "moves": [
+      "Chilling Water",
+      "Iron Tail",
+      "Wave Crash",
+      "Dig"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Passimian",
+     "species": "Passimian",
+     "item": "Hard Stone",
+     "ability": "Receiver",
+     "moves": [
+      "Iron Tail",
+      "Curse",
+      "Payback",
+      "Earthquake"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Ariados",
+     "species": "Ariados",
+     "item": "Golurkite",
+     "ability": "Sniper",
+     "moves": [
+      "Toxic Thread",
+      "Substitute",
+      "Round",
+      "Knock Off"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Toucannon",
+     "species": "Toucannon",
+     "item": "Wise Glasses",
+     "ability": "Skill Link",
+     "moves": [
+      "Hurricane",
+      "Air Slash",
+      "Hyper Beam",
+      "Throat Chop"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Altaria",
+     "species": "Altaria",
+     "item": "Altarianite",
+     "ability": "Natural Cure",
+     "moves": [
+      "Round",
+      "Roost",
+      "Sleep Talk",
+      "Aerial Ace"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Bastiodon",
+     "species": "Bastiodon",
+     "item": "Chople Berry",
+     "ability": "Soundproof",
+     "moves": [
+      "Substitute",
+      "Screech",
+      "Facade",
+      "Mud-Slap"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:cloudnine",
+    "ability:defiant",
+    "ability:forecast",
+    "ability:insomnia",
+    "ability:keeneye",
+    "ability:longreach",
+    "ability:megalauncher",
+    "ability:mummy",
+    "ability:naturalcure",
+    "ability:overcoat",
+    "ability:pixilate",
+    "ability:raindish",
+    "ability:receiver",
+    "ability:sandveil",
+    "ability:sheerforce",
+    "ability:skilllink",
+    "ability:sniper",
+    "ability:soundproof",
+    "ability:sturdy",
+    "ability:swarm",
+    "ability:swiftswim",
+    "ability:torrent",
+    "item:altarianite",
+    "item:ampharosite",
+    "item:blastoisinite",
+    "item:clefablite",
+    "item:electricseed",
+    "item:glalitite",
+    "item:heatrock",
+    "item:normalgem",
+    "move:acidspray",
+    "move:acrobatics",
+    "move:aircutter",
+    "move:ancientpower",
+    "move:aquajet",
+    "move:bodyslam",
+    "move:brickbreak",
+    "move:energyball",
+    "move:flamethrower",
+    "move:flashcannon",
+    "move:frenzyplant",
+    "move:gigaimpact",
+    "move:hex",
+    "move:knockoff",
+    "move:mudslap",
+    "move:nightshade",
+    "move:outrage",
+    "move:psychicfangs",
+    "move:raindance",
+    "move:rocktomb",
+    "move:safeguard",
+    "move:skillswap",
+    "move:stealthrock",
+    "move:thief",
+    "move:thunder",
+    "move:waterfall",
+    "move:zenheadbutt",
+    "species:altaria",
+    "species:altariamega",
+    "species:ariados",
+    "species:basculegionf",
+    "species:bastiodon",
+    "species:blastoise",
+    "species:blastoisemega",
+    "species:castform",
+    "species:cofagrigus",
+    "species:decidueye",
+    "species:kommoo",
+    "species:orthworm",
+    "species:passimian",
+    "species:toucannon"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Clefable",
+     "species": "Clefable",
+     "item": "Clefablite",
+     "ability": "Cute Charm",
+     "moves": [
+      "Wonder Room",
+      "Air Slash",
+      "Tri Attack",
+      "Snore"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Gallade",
+     "species": "Gallade",
+     "item": "Galladite",
+     "ability": "Sharpness",
+     "moves": [
+      "Encore",
+      "Skill Swap",
+      "Stored Power",
+      "Confuse Ray"
+     ],
+     "nature": "Serious",
+     "gender": "M",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Rotom",
+     "species": "Rotom",
+     "item": "Haban Berry",
+     "ability": "Levitate",
+     "moves": [
+      "Will-O-Wisp",
+      "Thunder Wave",
+      "Nasty Plot",
+      "Confuse Ray"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Skarmory",
+     "species": "Skarmory",
+     "item": "Charizardite Y",
+     "ability": "Weak Armor",
+     "moves": [
+      "Giga Impact",
+      "Spikes",
+      "Night Slash",
+      "Round"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Tyrantrum",
+     "species": "Tyrantrum",
+     "item": "Dragoninite",
+     "ability": "Strong Jaw",
+     "moves": [
+      "Roar",
+      "Draco Meteor",
+      "Sandstorm",
+      "Rock Polish"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Primarina",
+     "species": "Primarina",
+     "item": "Zoom Lens",
+     "ability": "Liquid Voice",
+     "moves": [
+      "Amnesia",
+      "Haze",
+      "Helping Hand",
+      "Misty Terrain"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Mabosstiff",
+     "species": "Mabosstiff",
+     "item": "Gardevoirite",
+     "ability": "Guard Dog",
+     "moves": [
+      "Spite",
+      "Reversal",
+      "Sleep Talk",
+      "Play Rough"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Excadrill",
+     "species": "Excadrill",
+     "item": "Excadrite",
+     "ability": "Sand Force",
+     "moves": [
+      "Round",
+      "Brick Break",
+      "Throat Chop",
+      "Snore"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sableye",
+     "species": "Sableye",
+     "item": "Sablenite",
+     "ability": "Keen Eye",
+     "moves": [
+      "Helping Hand",
+      "Dark Pulse",
+      "Payback",
+      "Feint"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Annihilape",
+     "species": "Annihilape",
+     "item": "Garchompite Z",
+     "ability": "Vital Spirit",
+     "moves": [
+      "Lash Out",
+      "Rage Fist",
+      "Thunder",
+      "Outrage"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Klefki",
+     "species": "Klefki",
+     "item": "Life Orb",
+     "ability": "Magician",
+     "moves": [
+      "Stored Power",
+      "Protect",
+      "Foul Play",
+      "Reflect"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Altaria",
+     "species": "Altaria",
+     "item": "Altarianite",
+     "ability": "Natural Cure",
+     "moves": [
+      "Flamethrower",
+      "Dragon Dance",
+      "Agility",
+      "Earthquake"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:cloudnine",
+    "ability:cutecharm",
+    "ability:defiant",
+    "ability:guarddog",
+    "ability:innerfocus",
+    "ability:intimidate",
+    "ability:keeneye",
+    "ability:levitate",
+    "ability:liquidvoice",
+    "ability:magicbounce",
+    "ability:magician",
+    "ability:moldbreaker",
+    "ability:naturalcure",
+    "ability:piercingdrill",
+    "ability:pixilate",
+    "ability:prankster",
+    "ability:sandforce",
+    "ability:sandrush",
+    "ability:sharpness",
+    "ability:stakeout",
+    "ability:stall",
+    "ability:strongjaw",
+    "ability:vitalspirit",
+    "ability:weakarmor",
+    "item:altarianite",
+    "item:charizarditey",
+    "item:clefablite",
+    "item:dragoninite",
+    "item:excadrite",
+    "item:galladite",
+    "item:habanberry",
+    "item:sablenite",
+    "item:zoomlens",
+    "move:acrobatics",
+    "move:aerialace",
+    "move:airslash",
+    "move:amnesia",
+    "move:bite",
+    "move:calmmind",
+    "move:confuseray",
+    "move:dracometeor",
+    "move:encore",
+    "move:gigaimpact",
+    "move:haze",
+    "move:helpinghand",
+    "move:mistyterrain",
+    "move:nastyplot",
+    "move:nightslash",
+    "move:roar",
+    "move:rockpolish",
+    "move:round",
+    "move:sandstorm",
+    "move:skillswap",
+    "move:snore",
+    "move:spikes",
+    "move:storedpower",
+    "move:thunderwave",
+    "move:triattack",
+    "move:willowisp",
+    "move:wonderroom",
+    "species:altaria",
+    "species:altariamega",
+    "species:annihilape",
+    "species:clefable",
+    "species:excadrill",
+    "species:excadrillmega",
+    "species:gallade",
+    "species:klefki",
+    "species:mabosstiff",
+    "species:primarina",
+    "species:rotom",
+    "species:sableye",
+    "species:sableyemega",
+    "species:skarmory",
+    "species:tyrantrum"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Mabosstiff",
+     "species": "Mabosstiff",
+     "item": "Gardevoirite",
+     "ability": "Guard Dog",
+     "moves": [
+      "Spite",
+      "Reversal",
+      "Sleep Talk",
+      "Play Rough"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Excadrill",
+     "species": "Excadrill",
+     "item": "Excadrite",
+     "ability": "Sand Force",
+     "moves": [
+      "Round",
+      "Brick Break",
+      "Throat Chop",
+      "Snore"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sableye",
+     "species": "Sableye",
+     "item": "Sablenite",
+     "ability": "Keen Eye",
+     "moves": [
+      "Helping Hand",
+      "Dark Pulse",
+      "Payback",
+      "Feint"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Annihilape",
+     "species": "Annihilape",
+     "item": "Garchompite Z",
+     "ability": "Vital Spirit",
+     "moves": [
+      "Lash Out",
+      "Rage Fist",
+      "Thunder",
+      "Outrage"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Klefki",
+     "species": "Klefki",
+     "item": "Life Orb",
+     "ability": "Magician",
+     "moves": [
+      "Stored Power",
+      "Protect",
+      "Foul Play",
+      "Reflect"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Altaria",
+     "species": "Altaria",
+     "item": "Altarianite",
+     "ability": "Natural Cure",
+     "moves": [
+      "Flamethrower",
+      "Dragon Dance",
+      "Agility",
+      "Earthquake"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Clefable",
+     "species": "Clefable",
+     "item": "Clefablite",
+     "ability": "Cute Charm",
+     "moves": [
+      "Wonder Room",
+      "Air Slash",
+      "Tri Attack",
+      "Snore"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Gallade",
+     "species": "Gallade",
+     "item": "Galladite",
+     "ability": "Sharpness",
+     "moves": [
+      "Encore",
+      "Skill Swap",
+      "Stored Power",
+      "Confuse Ray"
+     ],
+     "nature": "Serious",
+     "gender": "M",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Rotom",
+     "species": "Rotom",
+     "item": "Haban Berry",
+     "ability": "Levitate",
+     "moves": [
+      "Will-O-Wisp",
+      "Thunder Wave",
+      "Nasty Plot",
+      "Confuse Ray"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Skarmory",
+     "species": "Skarmory",
+     "item": "Charizardite Y",
+     "ability": "Weak Armor",
+     "moves": [
+      "Giga Impact",
+      "Spikes",
+      "Night Slash",
+      "Round"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Tyrantrum",
+     "species": "Tyrantrum",
+     "item": "Dragoninite",
+     "ability": "Strong Jaw",
+     "moves": [
+      "Roar",
+      "Draco Meteor",
+      "Sandstorm",
+      "Rock Polish"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Primarina",
+     "species": "Primarina",
+     "item": "Zoom Lens",
+     "ability": "Liquid Voice",
+     "moves": [
+      "Amnesia",
+      "Haze",
+      "Helping Hand",
+      "Misty Terrain"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:cutecharm",
+    "ability:guarddog",
+    "ability:innerfocus",
+    "ability:justified",
+    "ability:keeneye",
+    "ability:levitate",
+    "ability:liquidvoice",
+    "ability:magicbounce",
+    "ability:magicguard",
+    "ability:magician",
+    "ability:naturalcure",
+    "ability:rockhead",
+    "ability:sandforce",
+    "ability:sharpness",
+    "ability:stalwart",
+    "ability:steadfast",
+    "ability:strongjaw",
+    "ability:sturdy",
+    "ability:torrent",
+    "ability:unaware",
+    "ability:vitalspirit",
+    "ability:weakarmor",
+    "item:altarianite",
+    "item:clefablite",
+    "item:excadrite",
+    "item:galladite",
+    "item:garchompitez",
+    "item:gardevoirite",
+    "item:lifeorb",
+    "item:sablenite",
+    "item:skarmorite",
+    "move:acrobatics",
+    "move:aerialace",
+    "move:afteryou",
+    "move:agility",
+    "move:ancientpower",
+    "move:brickbreak",
+    "move:charge",
+    "move:darkpulse",
+    "move:dragondance",
+    "move:earthquake",
+    "move:feint",
+    "move:flamethrower",
+    "move:foulplay",
+    "move:helpinghand",
+    "move:lashout",
+    "move:outrage",
+    "move:payback",
+    "move:playrough",
+    "move:protect",
+    "move:ragefist",
+    "move:reflect",
+    "move:reversal",
+    "move:round",
+    "move:sleeptalk",
+    "move:snore",
+    "move:spite",
+    "move:storedpower",
+    "move:throatchop",
+    "move:thunder",
+    "species:altaria",
+    "species:annihilape",
+    "species:clefable",
+    "species:clefablemega",
+    "species:excadrill",
+    "species:gallade",
+    "species:gallademega",
+    "species:klefki",
+    "species:mabosstiff",
+    "species:primarina",
+    "species:rotom",
+    "species:sableye",
+    "species:skarmory",
+    "species:skarmorymega",
+    "species:tyrantrum"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Machamp",
+     "species": "Machamp",
+     "item": "Golurkite",
+     "ability": "Steadfast",
+     "moves": [
+      "Cross Chop",
+      "Dynamic Punch",
+      "Sleep Talk",
+      "Rock Tomb"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Meganium",
+     "species": "Meganium",
+     "item": "Meganiumite",
+     "ability": "Overgrow",
+     "moves": [
+      "Iron Tail",
+      "Grassy Glide",
+      "Fake Tears",
+      "Giga Impact"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Umbreon",
+     "species": "Umbreon",
+     "item": "Dragalgite",
+     "ability": "Synchronize",
+     "moves": [
+      "Thief",
+      "Round",
+      "Payback",
+      "Moonlight"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Leafeon",
+     "species": "Leafeon",
+     "item": "Heat Rock",
+     "ability": "Leaf Guard",
+     "moves": [
+      "Body Slam",
+      "Double-Edge",
+      "Giga Drain",
+      "Trailblaze"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Slowking",
+     "species": "Slowking-Galar",
+     "item": "Bright Powder",
+     "ability": "Regenerator",
+     "moves": [
+      "Sunny Day",
+      "Ice Beam",
+      "Stored Power",
+      "Fling"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Vileplume",
+     "species": "Vileplume",
+     "item": "Sitrus Berry",
+     "ability": "Effect Spore",
+     "moves": [
+      "Round",
+      "Petal Blizzard",
+      "Endure",
+      "Pollen Puff"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Reuniclus",
+     "species": "Reuniclus",
+     "item": "Bright Powder",
+     "ability": "Overcoat",
+     "moves": [
+      "Gravity",
+      "Thunder Wave",
+      "Reflect",
+      "Ice Punch"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Scolipede",
+     "species": "Scolipede",
+     "item": "Scolipite",
+     "ability": "Swarm",
+     "moves": [
+      "Round",
+      "Stomping Tantrum",
+      "Hyper Beam",
+      "Endure"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Cinderace",
+     "species": "Cinderace",
+     "item": "Metal Coat",
+     "ability": "Blaze",
+     "moves": [
+      "Snore",
+      "Court Change",
+      "Weather Ball",
+      "Blaze Kick"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Incineroar",
+     "species": "Incineroar",
+     "item": "Raichunite X",
+     "ability": "Blaze",
+     "moves": [
+      "Outrage",
+      "Roar",
+      "Shadow Claw",
+      "Snarl"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Aegislash",
+     "species": "Aegislash",
+     "item": "Starminite",
+     "ability": "Stance Change",
+     "moves": [
+      "Attract",
+      "Zen Headbutt",
+      "Wide Guard",
+      "Rest"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Scovillain",
+     "species": "Scovillain",
+     "item": "Scovillainite",
+     "ability": "Moody",
+     "moves": [
+      "Worry Seed",
+      "Double Hit",
+      "Super Fang",
+      "Endure"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:blaze",
+    "ability:chlorophyll",
+    "ability:effectspore",
+    "ability:insomnia",
+    "ability:intimidate",
+    "ability:leafguard",
+    "ability:libero",
+    "ability:magicguard",
+    "ability:moody",
+    "ability:overcoat",
+    "ability:overgrow",
+    "ability:poisonpoint",
+    "ability:regenerator",
+    "ability:shellarmor",
+    "ability:speedboost",
+    "ability:spicyspray",
+    "ability:stancechange",
+    "ability:steadfast",
+    "ability:swarm",
+    "ability:synchronize",
+    "item:brightpowder",
+    "item:dragalgite",
+    "item:golurkite",
+    "item:heatrock",
+    "item:meganiumite",
+    "item:scolipite",
+    "item:scovillainite",
+    "item:sitrusberry",
+    "move:acidarmor",
+    "move:acidspray",
+    "move:acrobatics",
+    "move:aerialace",
+    "move:bite",
+    "move:bodyslam",
+    "move:crosschop",
+    "move:doubleedge",
+    "move:dynamicpunch",
+    "move:endure",
+    "move:faketears",
+    "move:fling",
+    "move:gigadrain",
+    "move:gigaimpact",
+    "move:grassyglide",
+    "move:icebeam",
+    "move:irontail",
+    "move:moonlight",
+    "move:payback",
+    "move:petalblizzard",
+    "move:pollenpuff",
+    "move:rocktomb",
+    "move:round",
+    "move:sleeptalk",
+    "move:storedpower",
+    "move:sunnyday",
+    "move:thief",
+    "move:trailblaze",
+    "species:aegislash",
+    "species:cinderace",
+    "species:incineroar",
+    "species:leafeon",
+    "species:machamp",
+    "species:meganium",
+    "species:reuniclus",
+    "species:scolipede",
+    "species:scolipedemega",
+    "species:scovillain",
+    "species:scovillainmega",
+    "species:slowkinggalar",
+    "species:umbreon",
+    "species:vileplume"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Reuniclus",
+     "species": "Reuniclus",
+     "item": "Bright Powder",
+     "ability": "Overcoat",
+     "moves": [
+      "Gravity",
+      "Thunder Wave",
+      "Reflect",
+      "Ice Punch"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Scolipede",
+     "species": "Scolipede",
+     "item": "Scolipite",
+     "ability": "Swarm",
+     "moves": [
+      "Round",
+      "Stomping Tantrum",
+      "Hyper Beam",
+      "Endure"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Cinderace",
+     "species": "Cinderace",
+     "item": "Metal Coat",
+     "ability": "Blaze",
+     "moves": [
+      "Snore",
+      "Court Change",
+      "Weather Ball",
+      "Blaze Kick"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Incineroar",
+     "species": "Incineroar",
+     "item": "Raichunite X",
+     "ability": "Blaze",
+     "moves": [
+      "Outrage",
+      "Roar",
+      "Shadow Claw",
+      "Snarl"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Aegislash",
+     "species": "Aegislash",
+     "item": "Starminite",
+     "ability": "Stance Change",
+     "moves": [
+      "Attract",
+      "Zen Headbutt",
+      "Wide Guard",
+      "Rest"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Scovillain",
+     "species": "Scovillain",
+     "item": "Scovillainite",
+     "ability": "Moody",
+     "moves": [
+      "Worry Seed",
+      "Double Hit",
+      "Super Fang",
+      "Endure"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Machamp",
+     "species": "Machamp",
+     "item": "Golurkite",
+     "ability": "Steadfast",
+     "moves": [
+      "Cross Chop",
+      "Dynamic Punch",
+      "Sleep Talk",
+      "Rock Tomb"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Meganium",
+     "species": "Meganium",
+     "item": "Meganiumite",
+     "ability": "Overgrow",
+     "moves": [
+      "Iron Tail",
+      "Grassy Glide",
+      "Fake Tears",
+      "Giga Impact"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Umbreon",
+     "species": "Umbreon",
+     "item": "Dragalgite",
+     "ability": "Synchronize",
+     "moves": [
+      "Thief",
+      "Round",
+      "Payback",
+      "Moonlight"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Leafeon",
+     "species": "Leafeon",
+     "item": "Heat Rock",
+     "ability": "Leaf Guard",
+     "moves": [
+      "Body Slam",
+      "Double-Edge",
+      "Giga Drain",
+      "Trailblaze"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Slowking",
+     "species": "Slowking-Galar",
+     "item": "Bright Powder",
+     "ability": "Regenerator",
+     "moves": [
+      "Sunny Day",
+      "Ice Beam",
+      "Stored Power",
+      "Fling"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Vileplume",
+     "species": "Vileplume",
+     "item": "Sitrus Berry",
+     "ability": "Effect Spore",
+     "moves": [
+      "Round",
+      "Petal Blizzard",
+      "Endure",
+      "Pollen Puff"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": [
+    "ability:blaze",
+    "ability:chlorophyll",
+    "ability:curiousmedicine",
+    "ability:effectspore",
+    "ability:guts",
+    "ability:innerfocus",
+    "ability:leafguard",
+    "ability:megasol",
+    "ability:moody",
+    "ability:noguard",
+    "ability:overcoat",
+    "ability:overgrow",
+    "ability:owntempo",
+    "ability:regenerator",
+    "ability:stancechange",
+    "ability:steadfast",
+    "ability:swarm",
+    "ability:synchronize",
+    "item:brightpowder",
+    "item:meganiumite",
+    "item:metalcoat",
+    "item:raichunitex",
+    "item:scolipite",
+    "item:scovillainite",
+    "item:starminite",
+    "move:acidspray",
+    "move:aerialace",
+    "move:alluringvoice",
+    "move:ancientpower",
+    "move:assurance",
+    "move:attract",
+    "move:blazekick",
+    "move:courtchange",
+    "move:doublehit",
+    "move:endure",
+    "move:gravity",
+    "move:hyperbeam",
+    "move:icepunch",
+    "move:outrage",
+    "move:reflect",
+    "move:rest",
+    "move:roar",
+    "move:round",
+    "move:shadowclaw",
+    "move:snarl",
+    "move:snore",
+    "move:stompingtantrum",
+    "move:superfang",
+    "move:thunderwave",
+    "move:weatherball",
+    "move:wideguard",
+    "move:worryseed",
+    "move:zenheadbutt",
+    "species:aegislash",
+    "species:cinderace",
+    "species:incineroar",
+    "species:leafeon",
+    "species:machamp",
+    "species:meganium",
+    "species:meganiummega",
+    "species:reuniclus",
+    "species:scolipede",
+    "species:scovillain",
+    "species:slowkinggalar",
+    "species:umbreon",
+    "species:vileplume"
+   ]
+  },
+  {
+   "own": [
+    {
+     "name": "Hatterene",
+     "species": "Hatterene",
+     "item": "Scolipite",
+     "ability": "Healer",
+     "moves": [
+      "Skill Swap",
+      "Facade",
+      "Trick Room",
+      "Agility"
+     ],
+     "nature": "Serious",
+     "gender": "F",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Rotom",
+     "species": "Rotom",
+     "item": "Golurkite",
+     "ability": "Levitate",
+     "moves": [
+      "Thunder",
+      "Hyper Voice",
+      "Thunder Wave",
+      "Electro Ball"
+     ],
+     "nature": "Serious",
+     "gender": "N",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Meowscarada",
+     "species": "Meowscarada",
+     "item": "Galladite",
+     "ability": "Protean",
+     "moves": [
+      "Low Sweep",
+      "Trailblaze",
+      "Fling",
+      "Sucker Punch"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Runerigus",
+     "species": "Runerigus",
+     "item": "Big Root",
+     "ability": "Wandering Spirit",
+     "moves": [
+      "Taunt",
+      "Confuse Ray",
+      "Will-O-Wisp",
+      "Haze"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sandaconda",
+     "species": "Sandaconda",
+     "item": "Glimmoranite",
+     "ability": "Shed Skin",
+     "moves": [
+      "Sandstorm",
+      "Coil",
+      "Round",
+      "Giga Impact"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Indeedee",
+     "species": "Indeedee",
+     "item": "Heat Rock",
+     "ability": "Inner Focus",
+     "moves": [
+      "Round",
+      "Sleep Talk",
+      "Tri Attack",
+      "Power Split"
+     ],
+     "nature": "Serious",
+     "gender": "M",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "foe": [
+    {
+     "name": "Notaspecies",
+     "species": "Notaspecies",
+     "item": "Altarianite",
+     "ability": "Natural Cure",
+     "moves": [
+      "Substitute",
+      "Feather Dance",
+      "Hyper Beam",
+      "Fire Spin"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Delphox",
+     "species": "Delphox",
+     "item": "Pidgeotite",
+     "ability": "Blaze",
+     "moves": [
+      "Psych Up",
+      "Thunder Punch",
+      "Sunny Day",
+      "Blast Burn"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Arbok",
+     "species": "Arbok",
+     "item": "Alakazite",
+     "ability": "Intimidate",
+     "moves": [
+      "Rock Tomb",
+      "Hyper Beam",
+      "Knock Off",
+      "Acid Spray"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Espathra",
+     "species": "Espathra",
+     "item": "Lucarionite",
+     "ability": "Opportunist",
+     "moves": [
+      "Skill Swap",
+      "Lumina Crash",
+      "Confuse Ray",
+      "Sandstorm"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Golisopod",
+     "species": "Golisopod",
+     "item": "Golisopite",
+     "ability": "Emergency Exit",
+     "moves": [
+      "Rest",
+      "Snarl",
+      "Bug Buzz",
+      "Night Slash"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    },
+    {
+     "name": "Sableye",
+     "species": "Sableye",
+     "item": "Sablenite",
+     "ability": "Stall",
+     "moves": [
+      "Brick Break",
+      "Taunt",
+      "Wonder Room",
+      "Zen Headbutt"
+     ],
+     "nature": "Serious",
+     "gender": "",
+     "evs": {
+      "hp": 4,
+      "atk": 0,
+      "def": 0,
+      "spa": 0,
+      "spd": 0,
+      "spe": 4
+     },
+     "ivs": {
+      "hp": 31,
+      "atk": 31,
+      "def": 31,
+      "spa": 31,
+      "spd": 31,
+      "spe": 31
+     },
+     "level": 50
+    }
+   ],
+   "entities": null
+  }
+ ]
+}
