@@ -9,7 +9,7 @@
 //!
 //! # What the caller refuses first
 //!
-//! [`belief`] takes only what the player's own channel gives: the preview entries, the evidence of each and the engine-sent
+//! [`BeliefSolver::belief`] takes only what the player's own channel gives: the preview entries, the evidence of each and the engine-sent
 //! sheet entry of each ([`OpponentMon`] has no field for a reader flag), and the own request's trapping check. The caller MUST
 //! therefore, before calling it, refuse (with the TypeScript belief's own outcome, never by calling this function)
 //!
@@ -18,7 +18,6 @@
 //!
 //! `tests/belief_cases.rs` pins the input type to exactly these fields.
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -31,7 +30,7 @@ use super::names::Names;
 use super::prior::{BeliefConfig, Forme, Species, UsagePrior};
 use super::ratio::{Ratio, lcm};
 use super::recent::{MemoCounts, Recent};
-use super::slot::{BeliefError, Context, SheetEntry, SlotEvidence, slot_work};
+use super::slot::{BeliefError, Context, Index, SheetEntry, SlotEvidence, slot_work};
 use super::slot_plan::{Shares, SlotPlan, Terms, joint_scale, solve_joint};
 use super::trapping::{TrapCheck, TrapMon, TrapSlot, trap_exclusions, trap_slot};
 use super::vocab::BeliefVocabulary;
@@ -258,6 +257,22 @@ pub fn slot_species(
     })
 }
 
+fn context<'a>(records: &'a Records, index: &'a Index) -> Context<'a> {
+    Context {
+        vocabulary: &records.vocabulary,
+        index,
+        floor: records.config.support_floor_ppm.unwrap_or(0),
+    }
+}
+
+/// Whether the config names the ability as one that hides its holder's identity.
+fn is_hiding(config: &BeliefConfig, ability: &str) -> bool {
+    config
+        .identity_hiding_abilities
+        .iter()
+        .any(|a| a == ability)
+}
+
 /// Everything a slot's work is made from besides the solver's records. The work is made from this value and nothing else of the
 /// request, and it is the key the result is held under: what is not in the key cannot be read.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -277,98 +292,104 @@ struct WorkInput {
 type Work = Result<Arc<SlotPlan>, BeliefError>;
 
 /// The prior entry a previewed slot reads, and whether the species (or one of its formes) has an identity-hiding ability.
-struct Entry<'a> {
-    species: Cow<'a, Species>,
+struct Entry {
+    species: Found,
     hides: bool,
 }
 
-/// At most this many slots' works are held by one solver.
+/// A species as the prior has it, by its place there, or one made of several prior entries (`slot_species`).
+enum Found {
+    Listed(usize),
+    Made(Species),
+}
+
+/// At most this many slots' works are held by one solver, whatever the number of games it is asked about.
 pub const KEPT_LIMIT: usize = 8192;
 
-/// The belief over one prior, vocabulary and config. It holds the work of the Pokemon it has seen, which never changes a result;
-/// it may be asked from several threads.
-pub struct BeliefSolver<'a> {
-    prior: &'a UsagePrior,
-    config: &'a BeliefConfig,
-    ctx: Context<'a>,
+/// What a belief is computed over.
+#[derive(Clone, Debug)]
+pub struct Records {
+    pub prior: UsagePrior,
+    pub vocabulary: BeliefVocabulary,
+    pub config: BeliefConfig,
+}
+
+/// The belief over one prior, vocabulary and config, which it owns. It holds the work of the Pokemon it has seen, which never
+/// changes a result; it may be asked from several threads.
+pub struct BeliefSolver {
+    records: Records,
+    index: Index,
     names: Names,
-    hiding: BTreeSet<&'a str>,
-    /// Per id that decides a slot's prior entry: the entry (`slot_species`), or why there is none.
-    entries: BTreeMap<&'a str, Result<Entry<'a>, BeliefError>>,
+    /// Per id that decides a slot's prior entry: the entry, or why there is none.
+    entries: BTreeMap<String, Result<Entry, BeliefError>>,
     /// Every move of the vocabulary.
     moves: BTreeSet<String>,
     kept: Recent<WorkInput, Work>,
 }
 
-/// The belief at one request ([`BeliefSolver::belief`]).
-///
-/// # Errors
-/// Those of [`BeliefSolver::belief`].
-pub fn belief(
-    prior: &UsagePrior,
-    vocabulary: &BeliefVocabulary,
-    config: &BeliefConfig,
-    mons: &[OpponentMon],
-    trapping: Option<Trapping<'_>>,
-) -> Result<Outcome, BeliefError> {
-    BeliefSolver::new(prior, vocabulary, config, KEPT_LIMIT).belief(mons, trapping)
-}
-
-impl<'a> BeliefSolver<'a> {
+impl BeliefSolver {
     /// A solver that holds at most `limit` slots' works.
     #[must_use]
-    pub fn new(
-        prior: &'a UsagePrior,
-        vocabulary: &'a BeliefVocabulary,
-        config: &'a BeliefConfig,
-        limit: usize,
-    ) -> Self {
-        let ctx = Context::new(vocabulary, config.support_floor_ppm.unwrap_or(0));
-        let hiding: BTreeSet<&str> = config
-            .identity_hiding_abilities
-            .iter()
-            .map(String::as_str)
-            .collect();
-        let hidden_by = hidden_species(prior, &vocabulary.shown_species);
+    pub fn new(records: Records, limit: usize) -> Self {
+        let Records {
+            prior,
+            vocabulary,
+            config,
+        } = &records;
+        let index = Index::new(vocabulary);
+        let ctx = context(&records, &index);
         let hides = |id: &str| {
-            let entry = ctx.roster.get(id);
-            entry.is_some_and(|r| r.abilities.iter().any(|a| hiding.contains(a.as_str())))
+            let entry = ctx.roster(id);
+            entry.is_some_and(|r| r.abilities.iter().any(|a| is_hiding(config, a)))
         };
-        let ids: BTreeSet<&str> = prior
-            .species
-            .iter()
-            .map(|s| s.id.as_str())
-            .chain(hidden_by.keys().copied())
-            .collect();
-        let entries = ids
+        let hidden_by = hidden_species(prior, &vocabulary.shown_species);
+        let mut entries = BTreeMap::new();
+        for (at, own) in prior.species.iter().enumerate() {
+            // The first entry of an id is the one the prior gives for it.
+            entries
+                .entry(own.id.as_str())
+                .or_insert((Some((at, own)), &[][..]));
+        }
+        for (id, hidden) in &hidden_by {
+            entries.entry(*id).or_insert((None, &[][..])).1 = hidden.as_slice();
+        }
+        let entries = entries
             .into_iter()
-            .map(|id| {
-                let hidden = hidden_by.get(id).map(Vec::as_slice).unwrap_or_default();
-                let species = match (prior.species_of(id), hidden) {
-                    (Some(own), []) => Ok(Cow::Borrowed(own)),
-                    (own, hidden) => slot_species(id, own, hidden).map(Cow::Owned),
+            .map(|(id, (own, hidden))| {
+                let species = match (own, hidden) {
+                    (Some((at, _)), []) => Ok(Found::Listed(at)),
+                    (own, hidden) => slot_species(id, own.map(|(_, s)| s), hidden).map(Found::Made),
                 };
-                let entry = species.map(|species| Entry {
-                    hides: hides(&species.id) || species.formes.iter().any(|f| hides(&f.id)),
-                    species,
+                let entry = species.map(|species| {
+                    let formes = match &species {
+                        Found::Listed(at) => &prior.species[*at].formes,
+                        Found::Made(made) => &made.formes,
+                    };
+                    Entry {
+                        hides: hides(id) || formes.iter().any(|f| hides(&f.id)),
+                        species,
+                    }
                 });
-                (id, entry)
+                (id.to_owned(), entry)
             })
             .collect();
+        let names = Names::new(prior, vocabulary);
+        let roster = vocabulary.roster.iter();
+        let moves = roster.flat_map(|r| r.moves.iter().cloned()).collect();
         Self {
-            prior,
-            config,
-            names: Names::new(prior, vocabulary),
+            index,
+            names,
             entries,
-            moves: vocabulary
-                .roster
-                .iter()
-                .flat_map(|r| r.moves.iter().cloned())
-                .collect(),
+            moves,
             kept: Recent::new(limit),
-            hiding,
-            ctx,
+            records,
         }
+    }
+
+    /// What the solver's beliefs are computed over.
+    #[must_use]
+    pub const fn records(&self) -> &Records {
+        &self.records
     }
 
     /// The ids the solver's [`Shares`] number.
@@ -452,21 +473,27 @@ impl<'a> BeliefSolver<'a> {
         }
     }
 
-    fn entry(&self, id: &str) -> Result<&Entry<'a>, BeliefError> {
+    /// The prior entry the id decides, and whether it can hide its identity.
+    fn entry(&self, id: &str) -> Result<(&Species, bool), BeliefError> {
         let entry = self.entries.get(id);
-        entry.map_or(Err(BeliefError::SpeciesNotInPrior), |found| {
+        let entry = entry.map_or(Err(BeliefError::SpeciesNotInPrior), |found| {
             found.as_ref().map_err(|e| *e)
-        })
+        })?;
+        let species = match &entry.species {
+            Found::Listed(at) => &self.records.prior.species[*at],
+            Found::Made(made) => made,
+        };
+        Ok((species, entry.hides))
     }
 
     /// The work of a slot, held or made.
     fn work(&self, input: WorkInput) -> Work {
         self.kept.of(input, |input| {
-            let entry = self.entry(&input.species)?;
+            let (species, _) = self.entry(&input.species)?;
             let work = slot_work(
-                &entry.species,
+                species,
                 &input.evidence,
-                &self.ctx,
+                &context(&self.records, &self.index),
                 input.mixed.then_some(&self.moves),
                 input.trap.as_ref(),
                 input.sheet.as_ref(),
@@ -482,8 +509,12 @@ impl<'a> BeliefSolver<'a> {
         trapping: Option<Trapping<'_>>,
         terms: Terms,
     ) -> Result<Outcome<SlotShares>, BeliefError> {
-        let (prior, config, ctx) = (self.prior, self.config, &self.ctx);
-        let vocabulary = ctx.vocabulary;
+        let Records {
+            prior,
+            vocabulary,
+            config,
+        } = &self.records;
+        let ctx = &context(&self.records, &self.index);
         if prior.format_id != vocabulary.format_id
             || prior.engine_data_hash != vocabulary.engine_data_hash
             || prior.vocabulary_hash != vocabulary.vocabulary_hash
@@ -514,16 +545,16 @@ impl<'a> BeliefSolver<'a> {
                 .species_of(&mon.base_species)
                 .or_else(|| mon.species.as_deref().and_then(|s| prior.species_of(s)));
             let id = own.map_or(mon.base_species.as_str(), |s| s.id.as_str());
-            let entry = self.entry(id)?;
+            let (species, hides) = self.entry(id)?;
             let hides = match &mon.sheet {
                 // With a sheet the ability the Pokemon was built with decides whether it can hide its identity.
                 Some(sheet) => {
-                    check_entry(&entry.species, sheet, ctx, vocabulary)?;
-                    self.hiding.contains(sheet.ability.as_str())
+                    check_entry(species, sheet, ctx, vocabulary)?;
+                    is_hiding(config, &sheet.ability)
                 }
-                None => entry.hides,
+                None => hides,
             };
-            chosen.push((entry.species.as_ref(), hides));
+            chosen.push((species, hides));
         }
 
         let own: Vec<SlotEvidence> = mons.iter().map(|m| m.evidence.clone()).collect();
@@ -557,7 +588,7 @@ impl<'a> BeliefSolver<'a> {
                 .mons
                 .iter()
                 .enumerate()
-                .map(|(i, mon)| trap_slot(i, mon, &ctx.roster, !mixed))
+                .map(|(i, mon)| trap_slot(i, mon, |id: &str| ctx.roster(id), !mixed))
                 .collect();
             for (i, excluded) in trap_exclusions(found.check, &slots)? {
                 traps[i] = Some(excluded);
@@ -676,10 +707,7 @@ fn check_entry(
     vocabulary: &BeliefVocabulary,
 ) -> Result<(), BeliefError> {
     let named = sheet.species == species.id || species.formes.iter().any(|f| f.id == sheet.species);
-    let item = sheet
-        .item
-        .as_ref()
-        .is_none_or(|i| ctx.items.contains(i.as_str()));
+    let item = sheet.item.as_ref().is_none_or(|i| ctx.has_item(i));
     let nature = match (&sheet.nature, &vocabulary.natures) {
         (Some(n), Some(natures)) => natures.contains(n),
         _ => true,

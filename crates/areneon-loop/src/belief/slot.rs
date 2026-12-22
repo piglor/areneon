@@ -86,30 +86,35 @@ pub struct SheetEntry {
     pub level: i64,
 }
 
+/// Where a vocabulary's roster entries are, and its items: what is looked up by id.
+#[derive(Clone, Debug)]
+pub struct Index {
+    roster: BTreeMap<String, usize>,
+    items: BTreeSet<String>,
+}
+
+impl Index {
+    #[must_use]
+    pub fn new(vocabulary: &BeliefVocabulary) -> Self {
+        let roster = vocabulary.roster.iter().enumerate();
+        Self {
+            roster: roster.map(|(at, r)| (r.id.clone(), at)).collect(),
+            items: vocabulary.items.iter().cloned().collect(),
+        }
+    }
+}
+
 /// What a slot's work reads of the vocabulary and the config.
+#[derive(Clone, Copy)]
 pub struct Context<'a> {
     pub vocabulary: &'a BeliefVocabulary,
-    pub roster: BTreeMap<&'a str, &'a RosterEntry>,
-    pub items: BTreeSet<&'a str>,
+    /// The index of `vocabulary`.
+    pub index: &'a Index,
     /// `BeliefConfig.support_floor_ppm`, 0 when none.
     pub floor: i64,
 }
 
 impl<'a> Context<'a> {
-    #[must_use]
-    pub fn new(vocabulary: &'a BeliefVocabulary, floor: i64) -> Self {
-        Self {
-            vocabulary,
-            roster: vocabulary
-                .roster
-                .iter()
-                .map(|r| (r.id.as_str(), r))
-                .collect(),
-            items: vocabulary.items.iter().map(String::as_str).collect(),
-            floor,
-        }
-    }
-
     fn floor_of(&self, denominator: i64) -> Option<Floor> {
         (self.floor != 0).then_some(Floor {
             denominator,
@@ -117,11 +122,21 @@ impl<'a> Context<'a> {
         })
     }
 
+    /// The roster entry of a species or forme, if the vocabulary has one.
+    #[must_use]
+    pub fn roster(&self, id: &str) -> Option<&'a RosterEntry> {
+        let at = self.index.roster.get(id)?;
+        self.vocabulary.roster.get(*at)
+    }
+
+    /// Whether the format has the item.
+    #[must_use]
+    pub fn has_item(&self, id: &str) -> bool {
+        self.index.items.contains(id)
+    }
+
     fn entry(&self, id: &str) -> Result<&'a RosterEntry, BeliefError> {
-        self.roster
-            .get(id)
-            .copied()
-            .ok_or(BeliefError::FormeNotInPrior)
+        self.roster(id).ok_or(BeliefError::FormeNotInPrior)
     }
 }
 
@@ -449,10 +464,7 @@ pub fn slot_work(
     }
     let usable =
         ev.ability.is_some() && abilities_of.iter().any(|a| a.verdict != Verdict::Excluded);
-    let item_usable = ev
-        .item
-        .as_ref()
-        .is_some_and(|i| ctx.items.contains(i.as_str()));
+    let item_usable = ev.item.as_ref().is_some_and(|i| ctx.has_item(i));
 
     // With a sheet the move set is known; the count's prior is a factor of each forme's weight. When any forme's prior is silent on
     // the sheet's count that factor is not comparable between formes (a silent one would outweigh the others), so it is left out
@@ -629,6 +641,14 @@ mod tests {
     use super::*;
     use crate::belief::prior::{IdList, MoveList, SpreadList, Weighted};
 
+    fn context<'a>(vocabulary: &'a BeliefVocabulary, index: &'a Index) -> Context<'a> {
+        Context {
+            vocabulary,
+            index,
+            floor: 0,
+        }
+    }
+
     fn weighted(id: &str, weight: i64) -> Weighted {
         Weighted {
             id: id.to_owned(),
@@ -721,7 +741,7 @@ mod tests {
         slot_work(
             &species(),
             ev,
-            &Context::new(&vocabulary, 0),
+            &context(&vocabulary, &Index::new(&vocabulary)),
             None,
             None,
             None,
@@ -776,7 +796,7 @@ mod tests {
         let result = slot_work(
             &species(),
             &SlotEvidence::default(),
-            &Context::new(&vocabulary, 0),
+            &context(&vocabulary, &Index::new(&vocabulary)),
             None,
             None,
             None,
@@ -787,7 +807,8 @@ mod tests {
     #[test]
     fn a_real_move_no_forme_can_hold_is_evidence_against_the_slot_under_a_disguise() {
         let vocabulary = vocabulary();
-        let ctx = Context::new(&vocabulary, 0);
+        let index = Index::new(&vocabulary);
+        let ctx = context(&vocabulary, &index);
         let ev = SlotEvidence {
             moves: vec!["m1".to_owned(), "elsewhere".to_owned()],
             ..seen("alpha")
@@ -817,7 +838,7 @@ mod tests {
         let result = slot_work(
             &lone,
             &SlotEvidence::default(),
-            &Context::new(&vocabulary, 0),
+            &context(&vocabulary, &Index::new(&vocabulary)),
             None,
             None,
             None,
@@ -905,7 +926,7 @@ mod tests {
         slot_work(
             &species(),
             ev,
-            &Context::new(&vocabulary, 0),
+            &context(&vocabulary, &Index::new(&vocabulary)),
             None,
             Some(&excluded),
             None,

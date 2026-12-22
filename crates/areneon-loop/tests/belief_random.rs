@@ -22,7 +22,7 @@ use areneon_loop::belief::sheet::{
 };
 use areneon_loop::belief::slot::{SheetEntry, SlotEvidence};
 use areneon_loop::belief::solve::{
-    BeliefSolver, Marginal, OpponentMon, Outcome, SlotBelief, Trapping,
+    BeliefSolver, Marginal, OpponentMon, Outcome, Records, SlotBelief, Trapping,
 };
 use areneon_loop::belief::trapping::{TrapCandidate, TrapCheck, TrapLevel, TrapMon};
 use areneon_loop::belief::vocab::BeliefVocabulary;
@@ -215,10 +215,15 @@ fn the_belief_is_the_recorded_one_on_random_evidence() {
             features_hash: hash.clone(),
             k: SHEET_K,
         });
-        let sheets = setups.each_ref().map(SheetBelief::new);
-        let few = setups
-            .each_ref()
-            .map(|s| BeliefSolver::new(&s.prior, &s.vocabulary, &s.config, 3));
+        let few = setups.clone().map(|s| {
+            let records = Records {
+                prior: s.prior,
+                vocabulary: s.vocabulary,
+                config: s.config,
+            };
+            BeliefSolver::new(records, 3)
+        });
+        let sheets = setups.map(SheetBelief::new);
         for (at, case) in group["cases"].as_array().unwrap().iter().enumerate() {
             let name = format!("{format} case {at}");
             let config = usize::from(case["floor"].as_i64().unwrap() == 10);
@@ -310,7 +315,7 @@ fn one_solver_answers_several_threads_at_once() {
         features_hash: text(&reference["block_hash"]).unwrap(),
         k: SHEET_K,
     };
-    let sheets = SheetBelief::new(&setup);
+    let sheets = SheetBelief::new(setup);
     let cases: Vec<&Value> = group["cases"].as_array().unwrap().iter().collect();
     let cases: Vec<&Value> = cases
         .into_iter()

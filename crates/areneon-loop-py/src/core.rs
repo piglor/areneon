@@ -5,7 +5,8 @@
 //! opponent's team or a hidden verdict: the host's own rules (`areneon_loop::host`) carry over unchanged.
 
 use std::fmt;
-use std::path::Path;
+use std::fmt::Write as _;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -41,6 +42,7 @@ use areneon_observe::player_view::Regime;
 use areneon_observe_core::encoder::Config as EncoderConfig;
 use ninjask::Dex;
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 /// The Ninjask engine port with its construction result kept: [`Host::new`] builds the engines with an infallible
 /// closure, so a failure is held here and every call answers it as the attempt's engine error.
@@ -467,47 +469,99 @@ fn shape<E>(_: E) -> SetupError {
     refuse("a sheet belief file is not of its record's shape")
 }
 
-fn read_json(path: &Path) -> Result<Value, SetupError> {
-    let text =
-        std::fs::read_to_string(path).map_err(|_| refuse("a sheet belief file cannot be read"))?;
-    serde_json::from_str(&text).map_err(|_| refuse("a sheet belief file is not JSON"))
+fn json(text: &str) -> Result<Value, SetupError> {
+    serde_json::from_str(text).map_err(|_| refuse("a sheet belief file is not JSON"))
+}
+
+/// The content of every file a sheet belief is read from.
+struct SheetFiles {
+    prior: String,
+    vocabulary: String,
+    shown_species: String,
+    belief_config: String,
+    routing_ledger: String,
+    /// The format export the engine probe reads.
+    export: String,
+}
+
+/// The key of a serving: the SHA-256 over all it is built from, the engine-data root, the `sheet` member and each file's content.
+fn serving_key(root: &Path, sheet: &Value, files: &SheetFiles) -> String {
+    let (root, sheet) = (root.to_string_lossy(), sheet.to_string());
+    let mut whole = Sha256::new();
+    for part in [
+        root.as_bytes(),
+        sheet.as_bytes(),
+        files.prior.as_bytes(),
+        files.vocabulary.as_bytes(),
+        files.shown_species.as_bytes(),
+        files.belief_config.as_bytes(),
+        files.routing_ledger.as_bytes(),
+        files.export.as_bytes(),
+    ] {
+        whole.update(Sha256::digest(part));
+    }
+    whole
+        .finalize()
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, b| {
+            let _ = write!(hex, "{b:02x}");
+            hex
+        })
 }
 
 /// The sheet belief of an encoder configuration's `sheet` member: the belief's setup, the engine probe over the format export
-/// at `dex_path` and the routing ledger, all from files under the engine-data root.
-fn sheet_serving(root: &Path, sheet: &Value, dex_path: &str) -> Result<SheetServing, SetupError> {
+/// at `dex_path` and the routing ledger, all from files under the engine-data root. The process builds it once for as long as it
+/// holds it ([`SheetServing::shared`]): the files are read and hashed for each encoder, and parsed when their content is new.
+fn sheet_serving(
+    root: &Path,
+    sheet: &Value,
+    dex_path: &str,
+) -> Result<Arc<SheetServing>, SetupError> {
     let Some(map) = sheet.as_object() else {
         return Err(refuse("config sheet is an object"));
     };
     if map.len() != SHEET_KEYS.len() || SHEET_KEYS.iter().any(|key| !map.contains_key(*key)) {
         return Err(refuse("config sheet holds exactly its known keys"));
     }
-    let text = |key: &str| {
+    let member = |key: &str| {
         sheet
             .get(key)
             .and_then(Value::as_str)
             .ok_or_else(|| refuse("config sheet members are strings"))
     };
-    let file = |key: &str| read_json(&root.join(text(key)?));
-    // The shown-species table of the vocabulary's format sits beside the vocabulary (`shown-species.json`).
-    let shown = read_json(
-        &root
-            .join(text("vocabulary")?)
-            .with_file_name("shown-species.json"),
-    )?;
-    let vocabulary = BeliefVocabulary::read(&file("vocabulary")?, &shown).map_err(shape)?;
+    let read = |path: PathBuf| {
+        std::fs::read_to_string(path).map_err(|_| refuse("a sheet belief file cannot be read"))
+    };
+    let features_hash = member("features_hash")?;
+    let vocabulary = root.join(member("vocabulary")?);
+    let files = SheetFiles {
+        // The shown-species table of the vocabulary's format sits beside the vocabulary.
+        shown_species: read(vocabulary.with_file_name("shown-species.json"))?,
+        vocabulary: read(vocabulary)?,
+        prior: read(root.join(member("prior")?))?,
+        belief_config: read(root.join(member("belief_config")?))?,
+        routing_ledger: read(root.join(member("routing_ledger")?))?,
+        export: std::fs::read_to_string(dex_path)
+            .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?,
+    };
+    SheetServing::shared(&serving_key(root, sheet, &files), || {
+        build_serving(&files, features_hash)
+    })
+}
+
+fn build_serving(files: &SheetFiles, features_hash: &str) -> Result<SheetServing, SetupError> {
+    let shown = json(&files.shown_species)?;
+    let vocabulary = BeliefVocabulary::read(&json(&files.vocabulary)?, &shown).map_err(shape)?;
     let setup = BeliefSetup {
-        prior: UsagePrior::read(&file("prior")?).map_err(shape)?,
+        prior: UsagePrior::read(&json(&files.prior)?).map_err(shape)?,
         vocabulary: vocabulary.clone(),
-        config: BeliefConfig::read(&file("belief_config")?).map_err(shape)?,
-        features_hash: text("features_hash")?.to_owned(),
+        config: BeliefConfig::read(&json(&files.belief_config)?).map_err(shape)?,
+        features_hash: features_hash.to_owned(),
         k: SHEET_K,
     };
-    let ledger = RoutingLedger::read_file(&root.join(text("routing_ledger")?))
+    let ledger = RoutingLedger::read(&files.routing_ledger)
         .map_err(|e| SetupError::Encoder(e.to_string()))?;
-    let export = std::fs::read_to_string(dex_path)
-        .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
-    let dex = Arc::new(Dex::from_json(&export).map_err(SetupError::Dex)?);
+    let dex = Arc::new(Dex::from_json(&files.export).map_err(SetupError::Dex)?);
     Ok(SheetServing::new(
         setup,
         Box::new(NinjaskTrap::owned(dex, vocabulary)),
