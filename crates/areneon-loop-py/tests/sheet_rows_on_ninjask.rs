@@ -76,19 +76,16 @@ fn setup(reference: &Value, format: &str, teams: &[Vec<Value>], with_sheet: bool
 
 /// The closed corpus's requests with an own active at "0 fnt" (battle, seat, line), in corpus order: not served until the engine's
 /// scenario faint is in the pinned engine; the block is then built by the engine as the TypeScript check builds it.
-const FAINTED_OWN_ACTIVE: [&str; 12] = [
-    "b00 p1 line 230",
-    "b00 p1 line 242",
-    "b00 p1 line 253",
-    "b01 p1 line 235",
-    "b01 p1 line 246",
-    "b01 p1 line 262",
-    "b01 p1 line 275",
-    "b01 p1 line 287",
-    "b01 p1 line 296",
-    "b01 p2 line 287",
-    "b01 p2 line 296",
-    "b02 p1 line 153",
+const FAINTED_OWN_ACTIVE: [&str; 9] = [
+    "b00 p2 line 205",
+    "b00 p2 line 224",
+    "b00 p2 line 243",
+    "b02 p2 line 230",
+    "b02 p2 line 241",
+    "b02 p2 line 253",
+    "b03 p2 line 229",
+    "b03 p2 line 244",
+    "b03 p2 line 257",
 ];
 
 /// The requests the engine's check did not serve are exactly the pinned fainted own actives, each for the reason the engine cannot
