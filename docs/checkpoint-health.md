@@ -54,6 +54,19 @@ so a collapsed trunk alarms in both. If generation 0's checkpoints have been pru
 comparison with generation 0 is left out, the report says so, and the other checks still run.
 In `--json` output a non-finite number is `null`.
 
+## Runs that read the opponent's sheet
+
+A run whose encoder has the `opponent_sheet` option stores a sheet with each decision (the
+closed-regime belief, or the engine's sheet in an open game; a run can mix both). The two alarms
+need no change: the decisions are scored as stored. For the Preview swaps the opponent's six and
+their sheet move together, so every swapped row is one the encoder reads as a real decision: the
+decision takes the donor's six and the donor's sheet, whatever regime the donor was in. The donor
+must also agree on whether a sheet is stored. A decision that has no such donor, or whose swapped
+row the encoder refuses, is left out of the swap measure and counted in the report
+(`swap_left_out`); a row that does not fit is never scored. This assumes the stored sheet of a
+Preview decision depends on the opponent's six and the public evidence, not on the player's own
+six.
+
 ## Thresholds
 
 The thresholds are the named settings of `Thresholds` in

@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+use areneon_loop::belief::recent::MemoCounts;
 use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
 use areneon_loop::belief::trapping::{TrapCandidate, TrapInput, TrapLevel, TrapProbe};
 use areneon_loop::belief::vocab::BeliefVocabulary;
@@ -343,7 +344,10 @@ fn the_option_must_name_the_sheet_beliefs_feature_set_hash() {
     config.options.opponent_sheet = hash_of(reference["block_hash"].as_str().unwrap());
     // A closed encoder takes the belief's hash.
     let closed = RowEncoder::load(&root(), config, Vec::new(), Regime::Closed, 0).unwrap();
-    assert!(closed.with_sheets(serving(false)).is_ok());
+    // The memo's counts are a diagnostic of an encoder with blocks: nothing asked yet.
+    assert_eq!(closed.sheet_memo(), None);
+    let closed = closed.with_sheets(serving(false)).unwrap();
+    assert_eq!(closed.sheet_memo(), Some(MemoCounts::default()));
 }
 
 #[test]
