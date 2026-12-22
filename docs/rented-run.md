@@ -14,6 +14,9 @@ other real teams never go there. The tools refuse what is not proven synthetic, 
 2 x 384 baseline games), the encoder inputs, the exact start options, and the evaluation teams of the final matches.
 Every arm shares every input except the one the experiment is about.
 
+**Not built yet**, and needed before these runs can start: the damage numbers among the encoder inputs on the native
+engine. Do not rent before that is done.
+
 ## 1. Decide, before renting
 
 | Value | How to choose it |
