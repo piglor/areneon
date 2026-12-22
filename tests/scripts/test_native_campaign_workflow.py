@@ -68,8 +68,12 @@ def plan(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         "COMMIT": "",
         "SHA": "0" * 40,
         "PAIR": "",
+        "PAIR_TESTS": "",
         "GITHUB_OUTPUT": str(out),
     }
+    if env.get("PAIR"):
+        found = {"format": "pair-tests/1", "policy_id": json.loads(env["PAIR"]).get("policy_id")}
+        full["PAIR_TESTS"] = json.dumps(found)
     full.update(env)
     script = step("plan", "the shard plan")["run"]
     return subprocess.run(
@@ -134,6 +138,25 @@ def test_the_plan_refuses_a_pair_identity_that_is_not_the_allow_list(bad: dict[s
     assert "not a pair identity" in result.stderr
 
 
+@pytest.mark.parametrize(
+    "tests",
+    [
+        "",
+        "{}",
+        "not json",
+        json.dumps({"format": "pair-tests/2", "policy_id": pair()["policy_id"]}),
+        json.dumps({"format": "pair-tests/1", "policy_id": "policy:" + "0" * 64}),
+        json.dumps({"format": "pair-tests/1", "policy_id": pair()["policy_id"], "path": "/x"}),
+    ],
+)
+@needs_tools
+def test_a_campaign_with_a_pair_needs_the_passed_tests_of_that_pair(tests: str) -> None:
+    env = {"CAMPAIGN": "battle", "SHARDS": "4", "GROUPS_IN": "3", "PAIR": json.dumps(pair())}
+    result = plan(env | {"PAIR_TESTS": tests})
+    assert result.returncode != 0
+    assert "needs pair_tests: the passed tests of this pair" in result.stderr
+
+
 def matrix_of(result: subprocess.CompletedProcess[str]) -> list[int]:
     """The shard ids the plan's matrix runs, in order (the matrix is the last stdout line)."""
     groups = json.loads(result.stdout.strip().splitlines()[-1])
@@ -183,6 +206,7 @@ def test_the_shard_run_passes_the_pair_identity_only_when_a_pair_is_given() -> N
     assert re.search(r'-n "\$PAIR" \]\]', run)
     assert "--pair-identity" in run
     assert run.count("--pair-identity") == 1
+    assert run.count("--pair-tests") == 1
 
 
 def test_the_dataset_pins_are_one_marked_env_block_in_the_file() -> None:
