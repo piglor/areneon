@@ -7,6 +7,9 @@ Steps marked **[owner]** need money or a credential, and nobody else does them.
 This has not been done on a real rented machine yet. Do the whole list once with one short run (2 or 3 generations)
 before the real ones.
 
+**Only synthetic teams may ever be on a rented machine**: in the runs, in the evaluations, in rehearsals. Your own or any
+other real teams never go there. The tools refuse what is not proven synthetic, but they see only what they are given.
+
 **Not decided yet**, marked `<...>` below: the games of a generation (2,304 is a working figure: 1,536 self-play and
 2 x 384 baseline games), the encoder inputs, the exact start options, and the evaluation teams of the final matches.
 Every arm shares every input except the one the experiment is about.
@@ -85,10 +88,13 @@ bucket until you decide.
 ## 4. Bring the inputs and the credentials
 
 - [ ] Copy the limits files to `~/areneon` as `limits-<run_key>.json` (`scp`).
-- [ ] **[owner]** Make two temporary credentials per run, with the shortest life that will do:
+- [ ] **[owner]** Make three temporary credentials per run, with the shortest life that will do. The first two are for the
+  machine, the third stays at home:
   - inputs: read only, `runs/<run_key>/inputs/` of the inputs bucket;
-  - results: `PutObject`, `GetObject`, `HeadObject` and `ListObjectsV2` only, `results/<run_key>/` of the results bucket.
-- [ ] **[owner]** Put each into a file of its own on the machine, outside the checkout. Type or paste it in an editor, never
+  - results: `PutObject`, `GetObject`, `HeadObject` and `ListObjectsV2` only, `results/<run_key>/` of the results bucket;
+  - home: read only, `results/<run_key>/` of the results bucket. Step 9 uses it; make it only then if it would end before.
+- [ ] **[owner]** Put each into a file of its own, outside the checkout: the first two on the machine, the third at home
+  as `~/home-<run_key>.env`. Type or paste it in an editor, never
   on a command line:
 
   ```bash
@@ -178,7 +184,7 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 | `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on (rename it to `accepted-stop-1.json`, the next one to `accepted-stop-2.json` and so on, and start again) or go to step 7 |
 | `push_silent` has a reason | Read the push's log, start the push again |
 | The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
-| The machine is gone | Rent another, do steps 3 and 4, pull the run with the results credential (the command of step 9 without `--slim`, `--out .tmp/runs/$RUN`), then step 5 |
+| The machine is gone | Rent another, do steps 3 and 4, pull the run there: the command of step 9 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |
 
 To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
 played is lost.
@@ -203,8 +209,9 @@ They are too heavy for the PC at home, so they are played here, before the machi
 - [ ] Every run reached generation 40, and step 7 allowed each of them. If a run was lost with another machine, pull it
   onto this one first (the command of step 9 without `--slim`, `--out .tmp/runs/<run_key>`).
 - [ ] The evaluation teams are on the machine, and their dataset hash is the one of step 2.
-- [ ] For each pair of runs. **This line is a draft and has not been tried**; the final one comes with the run plan. Leave
-  the results where the command puts them, in `<first run>.progress/`: only there does the next step find them.
+- [ ] For each pair of runs. **This line is a draft and has not been tried**; the final one comes with the run plan. The
+  results go to `<first run>.progress/`. Leave them there: the next step finds only directories beside the run named
+  `<run>.progress`, `<run>.progress-<word>` (small letters and digits) and `<run>.plateau`.
 
   ```bash
   ml/gpu-env/.venv/bin/python -m areneon_ml.loop progress --run-dir ".tmp/runs/<first run>" --generation 40 \
@@ -216,27 +223,40 @@ They are too heavy for the PC at home, so they are played here, before the machi
   It also plays sampled matches and matches against scripted players, so it takes longer than the games asked for.
 - [ ] Look at the result by the recorded rule. A fault, or more forfeits than the rule allows, means playing the whole set
   again, and that needs the machine: with `--progress-dir ".tmp/runs/<first run>.progress-again"`.
-- [ ] Store the results in the bucket, and ask `release` once more. It stores them itself if you forget, and refuses while
-  one is not stored:
+- [ ] Store the results in the bucket:
 
   ```bash
   RUN=<first run>
-  with ~/results-$RUN.env node packages/team-dataset/scripts/run-archive.ts push-evaluations --run-dir ".tmp/runs/$RUN" --bucket <results bucket>
-  with ~/results-$RUN.env node packages/team-dataset/scripts/run-archive.ts release --run-dir ".tmp/runs/$RUN" --bucket <results bucket>
+  with ~/results-$RUN.env node packages/team-dataset/scripts/run-archive.ts push-evaluations --run-dir ".tmp/runs/$RUN" \
+    --bucket <results bucket> --evaluation-dataset <evaluation teams>
   ```
 
-  Only if that does not work, copy them by hand (`scp -r <machine>:areneon/.tmp/runs/<first run>.progress .`, and the file
-  `<first run>.progress.looks.jsonl` beside it).
+  It reads the evaluation teams and stores nothing (`evaluation_private`) unless all of them are synthetic.
+- [ ] Ask `release` again, now for **every** run. It refuses while an evaluation is not stored:
+
+  ```bash
+  RUN=<run_key>
+  with ~/results-$RUN.env node packages/team-dataset/scripts/run-archive.ts release --run-dir ".tmp/runs/$RUN" \
+    --bucket <results bucket> --evaluation-dataset <evaluation teams>
+  ```
+
+  Read every line that begins with `not stored:`. It names a directory beside the run that goes with the machine.
+
+  Only if storing does not work, copy the results by hand (`scp -r <machine>:areneon/.tmp/runs/<first run>.progress .`,
+  and the file `<first run>.progress.looks.jsonl` beside it).
 
 ## 9. Pull slim copies, at home
 
-- [ ] Pull a slim copy of each run, from a checkout at `COMMIT`, with a credential that may only read. Nothing here is heavy:
+- [ ] Pull a slim copy of each run, from a checkout at `COMMIT`, with the home credential of step 4. Nothing here is heavy:
 
   ```bash
-  node packages/team-dataset/scripts/run-archive.ts pull --run-key "$RUN" --out "runs/$RUN" --bucket <results bucket> --slim
+  RUN=<run_key>
+  with() ( set -a; . "$1"; set +a; shift; "$@" )
+  with ~/home-$RUN.env node packages/team-dataset/scripts/run-archive.ts pull --run-key "$RUN" --out "runs/$RUN" --bucket <results bucket> --slim
   ```
 
-- [ ] Keep the checkpoints private.
+- [ ] Keep the checkpoints private. The files in `<run>.progress/*/games/` show both sides' hidden information: they are for
+  your eyes only, never an input of a policy or of training.
 - [ ] For each run it printed `"slim":true`, and `runs/<first run>.progress/` has the match results.
 
 ## 10. Give the machine back
