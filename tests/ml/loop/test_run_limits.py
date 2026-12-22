@@ -1,0 +1,191 @@
+"""The declared limits and every refusal of a run's start, on a stand-in checkout."""
+
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from pathlib import Path
+from typing import Any
+
+import pytest
+from areneon_ml.loop import layout
+from areneon_ml.loop import run_limits as rl
+
+LIMITS: dict[str, Any] = {
+    "format": "run-limits/1",
+    "run_key": "a-run",
+    "max_hours": 10,
+    "max_generations": 50,
+    "calibration_generation": 2,
+    "calibration_seconds": 100,
+    "calibration_permille": 1300,
+    "clip_ppm": 300_000,
+    "kl_ppm": 30_000,
+    "forfeit_ppm": 20_000,
+    "collapse_generations": [1],
+    "disk_used_permille": 900,
+}
+HEAD = "c" * 40
+LEDGER = "1" * 64
+
+
+def write(path: Path, value: object) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(value))
+    return path
+
+
+def limits(tmp: Path, **change: object) -> rl.RunLimits:
+    return rl.read_limits(write(tmp / "limits.json", LIMITS | change))
+
+
+def test_the_limits_are_read_and_named_by_their_content(tmp_path: Path) -> None:
+    found = limits(tmp_path)
+    assert (found.max_hours, found.collapse_generations) == (10, (1,))
+    assert limits(tmp_path).hash == found.hash
+    assert limits(tmp_path, max_hours=11).hash != found.hash
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"max_hours": 0},
+        {"max_hours": 1.5},
+        {"max_hours": True},
+        {"extra": 1},
+        {"format": "run-limits/2"},
+        {"run_key": 1},
+        {"collapse_generations": []},
+        {"collapse_generations": [0]},
+        {"collapse_generations": 1},
+    ],
+)
+def test_a_limits_file_that_is_not_complete_whole_numbers_is_refused(
+    tmp_path: Path, change: dict[str, Any]
+) -> None:
+    with pytest.raises(rl.PreflightError, match="limits_invalid"):
+        limits(tmp_path, **change)
+
+
+def test_a_missing_key_or_file_is_refused(tmp_path: Path) -> None:
+    short = {k: v for k, v in LIMITS.items() if k != "max_hours"}
+    for path in (write(tmp_path / "short.json", short), tmp_path / "none.json"):
+        with pytest.raises(rl.PreflightError, match="limits_invalid"):
+            rl.read_limits(path)
+
+
+# ---- the start ----
+
+CONFIG: dict[str, Any] = {
+    "seeds": {"run_key": "a-run"},
+    "lineage_id": "public-main",
+    "team_dataset": {"path": "data"},
+    "generation": {"backends": [{"admission_hash": LEDGER}]},
+}
+
+
+@pytest.fixture
+def start(tmp_path: Path) -> rl.Start:
+    """A start that may go ahead."""
+    write(tmp_path / "data/manifest.json", {"data_class": "synthetic"})
+    for name, path in rl.NATIVE_FILES.items():
+        write(tmp_path / path, name)
+    native = {
+        "ledger_hash": LEDGER,
+        "sha256": {n: layout.sha256_file(tmp_path / p) for n, p in rl.NATIVE_FILES.items()},
+    }
+    write(tmp_path / rl.INSTALLED, {"commit": HEAD, "native": native})
+    return rl.Start(
+        limits=limits(tmp_path),
+        config=write(tmp_path / "config.json", CONFIG),
+        generations=50,
+        argv=["--config", "x", "--engine-data", "y"],
+        environ={"PATH": "/bin", "AWS_SESSION_TOKEN": ""},
+        repo=tmp_path,
+        head=HEAD,
+        dirty=False,
+        stopped=False,
+    )
+
+
+def codes(start: rl.Start) -> tuple[str, ...]:
+    with pytest.raises(rl.PreflightError) as caught:
+        rl.preflight(start)
+    return caught.value.codes
+
+
+def test_a_valid_start_passes_with_and_without_a_native_engine(start: rl.Start) -> None:
+    rl.preflight(start)
+    write(start.repo / rl.INSTALLED, {"commit": HEAD, "native": None})
+    write(start.config, CONFIG | {"generation": {}})
+    rl.preflight(start)
+    write(start.config, CONFIG)
+    assert codes(start) == ("ledger_other",)
+
+
+@pytest.mark.parametrize(
+    ("change", "code"),
+    [
+        ({"generations": 51}, "limits_generations"),
+        ({"argv": ["--secret-access-key=x"]}, "credentials_on_command_line"),
+        ({"argv": ["AWS_SECRET_ACCESS_KEY=x"]}, "credentials_on_command_line"),
+        ({"environ": {"AWS_ACCESS_KEY_ID": "x"}}, "credentials_in_environment"),
+        ({"environ": {"GH_TOKEN": "x"}}, "credentials_in_environment"),
+        ({"config": Path("/nowhere")}, "config_unreadable"),
+        ({"head": "d" * 40}, "host_other_commit"),
+        ({"dirty": True}, "tree_dirty"),
+        ({"stopped": True}, "run_stopped"),
+    ],
+)
+def test_each_broken_start_has_its_own_code(
+    start: rl.Start, change: dict[str, Any], code: str
+) -> None:
+    assert codes(replace(start, **change)) == (code,)
+
+
+@pytest.mark.parametrize(
+    ("change", "wanted"),
+    [
+        ({"seeds": {"run_key": "CHANGE-ME-1"}}, ("run_key_placeholder", "limits_other_run")),
+        ({"seeds": {"run_key": "b-run"}}, ("limits_other_run",)),
+        ({"population": {"members": 4}}, ("population_run",)),
+        ({"lineage_id": "private-main"}, ("private_run",)),
+        ({"team_dataset": None}, ("dataset_missing",)),
+        ({"team_dataset": {"path": "other"}}, ("dataset_missing",)),
+        ({"generation": {"backends": [{"admission_hash": "2" * 64}]}}, ("ledger_other",)),
+    ],
+)
+def test_a_config_that_is_not_the_declared_public_run_is_refused(
+    start: rl.Start, change: dict[str, Any], wanted: tuple[str, ...]
+) -> None:
+    write(start.config, CONFIG | change)
+    assert codes(start) == wanted
+
+
+@pytest.mark.parametrize("manifest", [{"data_class": "private"}, {}, []])
+def test_a_dataset_without_the_synthetic_label_is_refused(start: rl.Start, manifest: Any) -> None:
+    write(start.repo / "data/manifest.json", manifest)
+    assert codes(start) == ("dataset_not_synthetic",)
+
+
+def test_a_config_that_is_not_an_object_is_refused(start: rl.Start) -> None:
+    write(start.config, [])
+    assert codes(start) == ("config_unreadable",)
+
+
+def test_the_host_must_be_the_installed_one(start: rl.Start) -> None:
+    worker = start.repo / rl.NATIVE_FILES["worker"]
+    worker.write_text("another build")
+    assert codes(start) == ("native_changed",)
+    worker.unlink()
+    assert codes(start) == ("native_changed",)
+    (start.repo / rl.INSTALLED).unlink()
+    assert codes(start) == ("host_not_installed",)
+
+
+def test_every_broken_rule_is_named_and_no_value_is_shown(start: rl.Start) -> None:
+    broken = replace(start, environ={"AWS_SECRET_ACCESS_KEY": "canary-value"}, dirty=True)
+    with pytest.raises(rl.PreflightError) as caught:
+        rl.preflight(broken)
+    assert caught.value.codes == ("credentials_in_environment", "tree_dirty")
+    assert "canary-value" not in str(caught.value)
