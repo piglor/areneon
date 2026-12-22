@@ -81,7 +81,7 @@ def test_the_helper_imports_only_the_standard_library_and_the_other_helper() -> 
 
 def test_the_plan_is_the_windows_with_fewer_warm_generations() -> None:
     plan, window = committed(st.PLAN), committed(base.BASE_PLAN)
-    assert plan["generations"] == {"cold": 1, "warm": 2}
+    assert plan["generations"] == {"cold": 1, "warm": 1}
     changed = {k for k in window if plan[k] != window[k]}
     assert changed == {"generations", "generation_timeout_minutes"} and plan.keys() == window.keys()
     assert st.SETTINGS[st.NATIVE] in plan["native_threads"]
@@ -383,13 +383,13 @@ def generation(**changed: int) -> dict[str, int]:
 
 
 def native(**changed: int) -> dict[str, Any]:
-    return {"arm": st.NATIVE, "generations": [generation(), generation(), generation(**changed)]}
+    return {"arm": st.NATIVE, "generations": [generation(), generation(**changed)]}
 
 
 def showdown(cpu_ms: int = 1000000) -> dict[str, Any]:
     counts = dict.fromkeys(FIELDS[5:], 0)
     row = generation(native_games=0, cpu_ms=cpu_ms, **counts)
-    return {"arm": st.SHOWDOWN, "generations": [row, row, row]}
+    return {"arm": st.SHOWDOWN, "generations": [row, row]}
 
 
 def test_a_good_run_of_either_arm_has_no_problem() -> None:
@@ -401,7 +401,7 @@ def test_a_good_run_of_either_arm_has_no_problem() -> None:
 @pytest.mark.parametrize(
     ("changed", "message"),
     [
-        ({"native_games": 1279}, "generation 3: fewer native games"),
+        ({"native_games": 1279}, "generation 2: fewer native games"),
         ({"shadow_games": 63}, "shadow checked too few"),
         ({"shadow_diffs": 1}, "shadow found a difference"),
         ({"audit_stride": 0}, "audit mode"),
@@ -416,15 +416,15 @@ def test_a_native_run_that_breaks_a_rule_is_named(changed: dict[str, int], messa
 
 def test_a_short_or_small_run_is_a_problem() -> None:
     plan = committed(st.PLAN)
-    short = {"arm": st.SHOWDOWN, "generations": showdown()["generations"][:2]}
-    assert st.run_problems(plan, short) == ["2 generations are not the plan's"]
+    short = {"arm": st.SHOWDOWN, "generations": showdown()["generations"][:1]}
+    assert st.run_problems(plan, short) == ["1 generations are not the plan's"]
     small = {**plan, "min_decisions": 10**9}
     assert "below the plan's games or decisions" in st.run_problems(small, showdown())[0]
 
 
 def test_the_routed_share_is_the_games_showdown_played() -> None:
     assert st.routed_share(native()) == 0
-    assert st.routed_share(native(native_games=2304 - 69)) == Fraction(69, 6912)
+    assert st.routed_share(native(native_games=2304 - 69)) == Fraction(69, 4608)
     assert st.routed_share({"generations": []}) == 0
 
 
@@ -591,7 +591,7 @@ def test_a_void_run_is_played_once_more_and_kept_as_void(tmp_path: Path) -> None
 
 
 def test_more_than_one_percent_of_routed_games_stops_the_test_at_once(tmp_path: Path) -> None:
-    routed = {"record": native(native_games=2304 - 70), "void": "whatever else is wrong"}
+    routed = {"record": native(native_games=2304 - 47), "void": "whatever else is wrong"}
     player = Player({"pair1-native": [routed]})
     with pytest.raises(st.Refused, match=r"1\.0% of the native arm's games were routed"):
         player.play(stage(tmp_path), st.Store(tmp_path / "s"), "h")

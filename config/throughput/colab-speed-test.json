@@ -82,7 +82,7 @@
   "audit_min_decisions": 1024,
   "generations": {
     "cold": 1,
-    "warm": 2
+    "warm": 1
   },
   "min_native_games_per_generation": 1280,
   "shadow_min_share_permille": 50,
