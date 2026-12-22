@@ -4,7 +4,7 @@ import { InMemoryObjectStore, type ObjectStore, ObjectStoreError } from "@areneo
 import type { RunWatchRecord } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { type ArchivedRun, openRun, runArchiveLayout, RunArchiveError, sha256Of, stopKey, watchKey } from "../src/run-archive.ts";
-import { stopStoredFile, storedWatch, WATCH_SECONDS, WatchLog, writeWatch } from "../src/run-archive-watch.ts";
+import { stopStoredFile, storedWatch, WATCH_SECONDS, watchedFile, WatchLog, writeWatch } from "../src/run-archive-watch.ts";
 import { CONFIG_HASH, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir } from "./run-archive-support.ts";
 
 let root: string;
@@ -147,7 +147,8 @@ describe("what the watchdog knows, in the bucket", () => {
     const next = { ...run, dir: join(root, "elsewhere") };
     writeWatch(`${next.dir}.watch`, await stored());
     const { heartbeat_unix: _beat, pid: _pid, started: _started, ...kept } = STATE;
-    expect(JSON.parse(readFileSync(join(`${next.dir}.watch`, "watch.json"), "utf8"))).toEqual({ ...kept, used_seconds: 7205 });
+    expect(JSON.parse(readFileSync(join(`${next.dir}.watch`, "watch.json"), "utf8"))).toEqual({ ...kept, stops: 2, used_seconds: 7205 });
+    expect(JSON.parse(readFileSync(watchedFile(run.dir), "utf8"))).toEqual({ format: "run-watched/1", stops: 2, used_seconds: 7205 });
     expect(JSON.parse(readFileSync(join(`${next.dir}.watch`, "stop.json"), "utf8"))).toEqual(STOP);
     const there = await WatchLog.open(store, next); // the same state: nothing new to say yet
     await there.push();

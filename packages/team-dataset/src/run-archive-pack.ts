@@ -22,7 +22,9 @@ interface GenerationManifest {
   readonly checkpoints: Readonly<Record<string, string>>;
 }
 
-async function generationFiles(run: ArchivedRun, generation: number): Promise<{ sources: Source[]; manifest: GenerationManifest; kept: boolean }> {
+const byPath = (a: Source, b: Source): number => (a.path < b.path ? -1 : 1);
+
+async function generationFiles(run: ArchivedRun, generation: number, reading: boolean): Promise<{ sources: Source[]; manifest: GenerationManifest; kept: boolean }> {
   const own = `generations/${generationName(generation)}`;
   const manifest = parse(join(run.dir, own, "manifest.json")) as GenerationManifest & { run_config_hash: string };
   if (manifest.run_config_hash !== run.configHash) throw new RunArchiveError("generation_changed");
@@ -33,12 +35,13 @@ async function generationFiles(run: ArchivedRun, generation: number): Promise<{ 
     if (path.startsWith("native/")) checkRecordSize(readFileSync(join(run.dir, path)));
     sources.push({ path });
   }
+  if (reading) return { sources: sources.sort(byPath), manifest, kept: false };
   await keepRecords(run.dir);
   const records = keptRecords(run.dir, generation);
   // The newest generation's time is not over: wait for its records rather than go without.
   if (records === null && newestGeneration(run.dir) === generation) throw new RunArchiveError("run_busy");
   for (const [path, bytes] of records ?? []) sources.push({ path, bytes });
-  return { sources: sources.sort((a, b) => (a.path < b.path ? -1 : 1)), manifest, kept: records !== null };
+  return { sources: sources.sort(byPath), manifest, kept: records !== null };
 }
 
 /** What an index says of the rest of the archive when it is made. */
@@ -65,12 +68,17 @@ export type PartSink = (bytes: Uint8Array) => Promise<void>;
  * Read a committed generation: its files' sizes and hashes, checked against its manifest and the checkpoints' names, and,
  * with a sink, the compressed pieces handed over one at a time (at most one piece is held).
  */
-export async function packGeneration(run: ArchivedRun, generation: number, known: Known, sink?: PartSink, segmentBytes = SEGMENT_BYTES): Promise<RunArchiveIndex> {
+export const packGeneration = (run: ArchivedRun, generation: number, known: Known, sink?: PartSink, segmentBytes = SEGMENT_BYTES): Promise<RunArchiveIndex> => pack(run, generation, known, false, sink, segmentBytes);
+
+/** The same of a run at home, only read: nothing is kept beside it, and its changing records are left out. */
+export const readGeneration = (run: ArchivedRun, generation: number, known: Known): Promise<RunArchiveIndex> => pack(run, generation, known, true, undefined, SEGMENT_BYTES);
+
+async function pack(run: ArchivedRun, generation: number, known: Known, reading: boolean, sink: PartSink | undefined, segmentBytes: number): Promise<RunArchiveIndex> {
   let sources: Source[];
   let manifest: GenerationManifest;
   let kept: boolean;
   try {
-    ({ sources, manifest, kept } = await generationFiles(run, generation));
+    ({ sources, manifest, kept } = await generationFiles(run, generation, reading));
     if (sink !== undefined) checkSources(run, sources);
   } catch (error) {
     throw error instanceof RunArchiveError ? error : new RunArchiveError("generation_invalid");

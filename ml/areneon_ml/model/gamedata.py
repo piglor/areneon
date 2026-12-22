@@ -16,7 +16,7 @@ from __future__ import annotations
 import ctypes
 import hashlib
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -41,22 +41,27 @@ class IdVocab:
     name: str
     ids: tuple[str, ...]
     index: Mapping[str, int]
+    # An id that is another id's row (a cosmetic forme and its base species): looked up as the
+    # other id. It adds no index, so no position moves.
+    alias: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
-    def of(cls, name: str, ids: Sequence[str]) -> IdVocab:
-        return cls(name, tuple(ids), {item: i + RESERVED for i, item in enumerate(ids)})
+    def of(cls, name: str, ids: Sequence[str], alias: Mapping[str, str] | None = None) -> IdVocab:
+        return cls(
+            name, tuple(ids), {item: i + RESERVED for i, item in enumerate(ids)}, alias or {}
+        )
 
     def __len__(self) -> int:
         return len(self.ids) + RESERVED
 
     def lookup(self, item: str) -> int:
-        found = self.index.get(item)
+        found = self.index.get(self.alias.get(item, item))
         if found is None:
             raise GameDataError(f"{item!r} is not a {self.name} of the engine data")
         return found
 
     def lookup_or_unknown(self, item: str) -> int:
-        return self.index.get(item, UNKNOWN)
+        return self.index.get(self.alias.get(item, item), UNKNOWN)
 
 
 def _scaled(rows: list[list[float]], width: int) -> torch.Tensor:
@@ -163,13 +168,16 @@ class GameData:
         item_rows = [
             [1.0 if i["is_berry"] else 0.0, float(i["fling_power"])] for i in table["items"]
         ]
+        vocabulary = Vocabulary.from_engine_data(table, data_dir)
         return cls(
             engine_data_hash=sha256_hex(jcs(table)),
             showdown_commit=table["showdown_commit"],
             format_id=table["format_id"],
-            vocabulary=Vocabulary.from_engine_data(table, data_dir),
+            vocabulary=vocabulary,
             types=types,
-            species=IdVocab.of("species", [s["id"] for s in table["species"]]),
+            species=IdVocab.of(
+                "species", [s["id"] for s in table["species"]], vocabulary.cosmetic_forms
+            ),
             moves=IdVocab.of("move", [m["id"] for m in table["moves"]]),
             items=IdVocab.of("item", [i["id"] for i in table["items"]]),
             abilities=IdVocab.of("ability", [a["id"] for a in table["abilities"]]),

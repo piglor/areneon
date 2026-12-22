@@ -42,6 +42,7 @@ describe.skipIf(!ready && process.env.CI === undefined)("a native run whose pair
         env: ENV_TOKEN,
         openStore: () => store,
         deleteIsDenied: () => Promise.resolve(true),
+        alive: () => false,
         provenance: provenanceExport({ ...env, ...ENV_TOKEN }, (text) => void (warned += text)),
         sheetConfig: () => "",
         sleep: () => Promise.reject(new Error("no wait expected")),

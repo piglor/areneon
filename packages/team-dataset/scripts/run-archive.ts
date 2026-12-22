@@ -12,6 +12,13 @@ process.exitCode = await runArchiveCli(process.argv.slice(2), {
   deleteIsDenied: (settings, key) => deleteIsDenied(settings, key),
   provenance: provenanceExport(process.env, (text) => process.stderr.write(text)),
   sheetConfig: (config) => `${jcs(nativeSheetConfig(loadEngine(process.env.SHOWDOWN_DIR || undefined), config) as unknown as Json)}\n`,
+  alive: (pid) => {
+    try {
+      return process.kill(pid, 0);
+    } catch (error) {
+      return (error as NodeJS.ErrnoException).code === "EPERM"; // there, and another user's
+    }
+  },
   sleep: (ms) => sleep(ms),
   out: (line) => process.stdout.write(`${line}\n`),
   err: (line) => process.stderr.write(`${line}\n`),
