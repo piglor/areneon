@@ -251,7 +251,7 @@ describe("the native run", () => {
     expect(run.generations[0]).toEqual({ games: 6, native_games: 5, decisions: 122, cpu_ms: 8000 + STAND, wall_ms: run.generations[0]?.wall_ms, shadow_games: 2, shadow_diffs: 0, audit_stride: 13, audit_checked: 11, audit_eligible: 122, audit_ms: 7 });
   });
 
-  it("reports what the audited seats' opponent sheet blocks took, only when the seats read opponent sheets", async () => {
+  it("reports what building the opponent sheet blocks again took, only when the seats read opponent sheets", async () => {
     const first = async (ms: string): Promise<unknown> => {
       const s = setup();
       return readRun((await runGenerationLauncher(s.argv(), s.io({ FAKE_SHEET_MS: ms }))).path).generations[0];

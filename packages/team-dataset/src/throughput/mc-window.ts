@@ -595,7 +595,11 @@ export interface GenerationReport {
   audit_stride: number;
   audit_checked: number;
   audit_eligible: number;
-  /** What the audit took in ms, and what building the audited seats' opponent sheet blocks again took beside it (reported, never part of a gate; absent for a Showdown run, the second also for seats that read no opponent sheet). */
+  /**
+   * What the audit's digests took in ms, and beside it what building the opponent sheet blocks again took: those of every own seat of every native game, which the
+   * writers build for training and the hash check whatever is audited, and a second time those of the seats the audit's floor added. It is the summary's
+   * `sheet_blocks.ms`: count it once. Reported, never part of a gate; absent for a Showdown run, the second also for seats that read no opponent sheet.
+   */
   audit_ms?: number;
   audit_sheet_ms?: number;
 }

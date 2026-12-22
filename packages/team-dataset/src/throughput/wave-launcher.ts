@@ -92,7 +92,7 @@ function shadowCounts(summary: unknown): { name: string; value: number }[] {
 
 /**
  * The audit the run carried out, as ArmReport parameters for the window's verdict: `audit_stride` (0: full, else the stride of the setting it ran under), the decisions
- * it `audit_checked`, the decisions it could have checked (`audit_eligible`: those of the native games, read from the Episodes by the audit's own seat filter) and the time it took (`audit_ms`), with the time the audited seats' opponent sheet blocks took to build again beside it (`audit_sheet_ms`, only when the seats read opponent sheets). The summary's own audit mode must be the setting's: a run that audited otherwise has no figure.
+ * it `audit_checked`, the decisions it could have checked (`audit_eligible`: those of the native games, read from the Episodes by the audit's own seat filter) and the time it took (`audit_ms`), and beside it the time the opponent sheet blocks took to build again (`audit_sheet_ms`, the summary's `sheet_blocks.ms`, only when the seats read opponent sheets): those of every own seat of every native game, which the writers build for the training stream and the hash check whatever is audited, and a second time those of the seats the audit's floor added. The summary's own audit mode must be the setting's: a run that audited otherwise has no figure.
  */
 function auditCounts(summary: unknown, auditEnv: string | undefined, eligible: number): { name: string; value: number }[] {
   const audit = isObject(summary) ? summary.tensor_audit : undefined;
