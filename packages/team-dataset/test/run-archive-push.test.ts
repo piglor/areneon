@@ -4,12 +4,15 @@ import { zstdDecompressSync } from "node:zlib";
 import { MAX_OBJECT_BYTES, type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { readRunArchiveIndex, type RunArchiveIndex } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { deleteProbeKey, indexKey, newestGeneration, openRun, packGeneration, partKey, resultsPrefix, RUN_ARCHIVE_REFUSALS, RunArchiveError, type RunArchiveRefusal, runArchiveLayout, SEGMENT_BYTES, sha256Of } from "../src/run-archive.ts";
+import { deleteProbeKey, indexKey, newestGeneration, openRun, partKey, resultsPrefix, RUN_ARCHIVE_REFUSALS, RunArchiveError, type RunArchiveRefusal, runArchiveLayout, SEGMENT_BYTES, sha256Of } from "../src/run-archive.ts";
+import { packGeneration } from "../src/run-archive-pack.ts";
+import { checkRecord, growingFiles, keepRecords, keptRecords, MAX_RECORD_BYTES } from "../src/run-archive-records.ts";
 import { pushCommitted, pushGeneration, pushStateFile, readPushState, storedIndex } from "../src/run-archive-push.ts";
 import { commit, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, tinyConfig } from "./run-archive-support.ts";
 
 const SEGMENT = 1000;
 const small = { segmentBytes: SEGMENT };
+const FIRST = { previous: null, watch: null };
 let root: string;
 beforeEach(() => void (root = scratchDir()));
 afterEach(() => removeDir(root));
@@ -60,8 +63,8 @@ describe("the archive of one generation", () => {
   it("is the same objects each time, and its parts fit the store whatever they hold", async () => {
     const run = await openRun(makeRun(root, 1));
     const [a, b] = [newStore(), newStore()];
-    await pushGeneration(a, run, 0, null, SEGMENT);
-    await pushGeneration(b, run, 0, null, SEGMENT);
+    await pushGeneration(a, run, 0, FIRST, SEGMENT);
+    await pushGeneration(b, run, 0, FIRST, SEGMENT);
     expect(a.keys()).toEqual(b.keys());
     expect(SEGMENT_BYTES * 1.01).toBeLessThan(MAX_OBJECT_BYTES);
   });
@@ -71,6 +74,7 @@ describe("the archive of one generation", () => {
     const store = newStore();
     await pushCommitted(store, run, small);
     expect((await indexOf(store, 0)).previous_index_hash).toBeUndefined();
+    expect((await indexOf(store, 1)).newest_watch_sequence).toBeUndefined();
     expect((await indexOf(store, 1)).previous_index_hash).toBe(sha256Of((await store.get(indexKey(RUN_KEY, 0))) as Uint8Array));
     const state = readPushState(run);
     expect(state?.confirmed_generation).toBe(1);
@@ -82,17 +86,62 @@ describe("the archive of one generation", () => {
 });
 
 describe("the changing files of a run", () => {
-  it("are archived together as they stand, but for a line that is still being written", async () => {
-    const dir = makeRun(root, 2);
-    writeFileSync(join(dir, "backend-events.jsonl"), `${event(0)}${event(2)}{"torn`);
-    put(dir, "native/own-model-check.json", "{}");
+  const LOG = "backend-events.jsonl";
+
+  it("are archived as they were while the generation was the newest, but for a line that is still being written", async () => {
+    const dir = makeRun(root, 1);
+    const run = await openRun(dir);
+    const store = newStore();
+    writeFileSync(join(dir, LOG), `${event(0)}${event(1)}{"torn`);
+    put(dir, "native/own-model-check.json", '"at 0"');
+    await keepRecords(dir); // as every look at the run does
+    commit(dir, 1);
+    put(dir, "native/own-model-check.json", '"at 1"');
+    writeFileSync(join(dir, LOG), event(0) + event(1) + event(2));
+    await pushCommitted(store, run, small);
+    const [first, second] = [await unpacked(store, 0), await unpacked(store, 1)];
+    expect([first.get(LOG)?.toString(), first.get("native/own-model-check.json")?.toString()]).toEqual([event(0) + event(1), '"at 0"']);
+    expect([second.get(LOG)?.toString(), second.get("native/own-model-check.json")?.toString()]).toEqual([event(0) + event(1) + event(2), '"at 1"']);
+    expect((await indexOf(store, 0)).run_records_kept).toBe(true);
+    expect(keptRecords(dir, 0)).toBeNull(); // in the bucket: the copies are gone
+  });
+
+  it("are not stored with a generation whose time was missed: a later copy could be ahead of the archive", async () => {
+    const dir = makeRun(root, 3);
+    writeFileSync(join(dir, LOG), event(2));
     const store = newStore();
     await pushCommitted(store, await openRun(dir), small);
-    for (const generation of [0, 1]) {
-      const files = await unpacked(store, generation);
-      expect(files.get("backend-events.jsonl")?.toString()).toBe(event(0) + event(2));
-      expect(files.has("native/own-model-check.json")).toBe(true);
-    }
+    expect(await Promise.all([0, 1, 2].map(async (g) => (await indexOf(store, g)).run_records_kept))).toEqual([false, false, true]);
+    expect((await unpacked(store, 1)).has(LOG)).toBe(false);
+    expect((await unpacked(store, 2)).get(LOG)?.toString()).toBe(event(2));
+  });
+
+  it("are kept for a generation that is committed while an upload is going on", async () => {
+    const dir = makeRun(root, 1);
+    writeFileSync(join(dir, LOG), event(0));
+    const store = newStore();
+    let puts = 0;
+    const slow = Object.assign(Object.create(store) as typeof store, {
+      list: (prefix: string) => store.list(prefix),
+      get: (key: string) => store.get(key),
+      putIfAbsent: async (key: string, body: Uint8Array) => {
+        puts += 1;
+        if (puts === 2) commit(dir, 1);
+        if (puts === 3) commit(dir, 2);
+        await store.putIfAbsent(key, body);
+      },
+    });
+    await pushCommitted(slow, await openRun(dir), small);
+    expect(await Promise.all([0, 1, 2].map(async (g) => (await indexOf(store, g)).run_records_kept))).toEqual([true, true, true]);
+  });
+
+  it("are not kept when a generation is committed while they are read", async () => {
+    const dir = makeRun(root, 1);
+    await keepRecords(dir, async () => (commit(dir, 1), growingFiles(dir)));
+    expect(keptRecords(dir, 0)).toBeNull();
+    expect(keptRecords(dir, 1)).toBeNull();
+    const broken = Promise.reject(new Error("disk"));
+    await expect(keepRecords(dir, () => broken)).rejects.toThrow("disk");
   });
 
   it("are read until two readings agree, and never while the loop is changing them", async () => {
@@ -106,6 +155,9 @@ describe("the changing files of a run", () => {
     expect(reads).toBe(5);
     put(dir, "native/.own-model-check-next.json", "{}");
     expect(await refusal(() => growingFiles(dir, undefined, () => Promise.resolve()))).toBe("run_busy");
+    const kept = keptRecords(dir, 0);
+    await keepRecords(dir, () => growingFiles(dir, undefined, () => Promise.resolve())); // the older copy stays
+    expect(keptRecords(dir, 0)).toEqual(kept);
     rmSync(join(dir, "native/.own-model-check-next.json"));
     expect((await growingFiles(dir)).get("backend-events.jsonl")?.toString()).toBe(event(0));
   });
@@ -205,7 +257,7 @@ describe("pushing as the run commits", () => {
     for (const bytes of [new Uint8Array([0xff]), Buffer.from("{}"), Buffer.from(`${Buffer.from(first).toString()}\n`), (await good.get(indexKey(RUN_KEY, 1))) as Uint8Array]) {
       const store = newStore();
       store.seed(indexKey(RUN_KEY, 0), bytes);
-      expect(await refusal(() => pushGeneration(store, run, 0, null, SEGMENT))).toBe("index_invalid");
+      expect(await refusal(() => pushGeneration(store, run, 0, FIRST, SEGMENT))).toBe("index_invalid");
     }
   });
 
@@ -288,18 +340,41 @@ describe("what is never archived", () => {
     expect((await indexOf(store, 0)).files.map((file) => file.path)).toEqual(expect.arrayContaining(kept));
     for (const path of ["teacher/x/stream.jsonl", "native/other.txt", "native/x/y.json", "notes.txt"]) {
       put(dir, path, "x");
-      expect(await refusal(() => packGeneration(run, 0, null)), path).toBe("run_file_unknown");
+      expect(await refusal(() => packGeneration(run, 0, FIRST)), path).toBe("run_file_unknown");
       rmSync(join(dir, path));
     }
+  });
+
+  it("a record that is too large or names a home directory or this machine's user", async () => {
+    const says = (text: string, user = "ada"): string => {
+      try {
+        checkRecord(Buffer.from(text), user);
+      } catch (error) {
+        return (error as RunArchiveError).code;
+      }
+      return "none";
+    };
+    for (const text of ['{"p":"/home/ada/x"}', '{"p":"/mnt/c/Users/Ada/x"}', '{"p":"C:\\\\Users\\\\someone"}', '{"by":"ada"}', '{"p":"~/ADA-run"}']) expect(says(text), text).toBe("record_personal");
+    for (const text of ['{"p":"~/areneon/x"}', '{"ability":"adaptability"}', '{"home":"/homestead"}']) expect(says(text), text).toBe("none");
+    expect(says('{"by":"root"}', "root")).toBe("none");
+    expect(says("x".repeat(MAX_RECORD_BYTES + 1))).toBe("record_too_large");
+    const dir = makeRun(root, 1);
+    const store = newStore();
+    for (const path of ["native/profile.json", "native/g000000.json"]) {
+      put(dir, path, '{"p":"/home/ada/x"}');
+      expect(await refusal(async () => pushCommitted(store, await openRun(dir), small)), path).toBe("record_personal");
+      rmSync(join(dir, path));
+    }
+    expect(store.keys().some((key) => key.includes("/generations/"))).toBe(false);
   });
 
   it("a generation of another config, or a checkpoint that is not what its name says", async () => {
     const dir = makeRun(root, 1);
     const run = await openRun(dir);
-    expect(await refusal(() => packGeneration({ ...run, configHash: "0".repeat(64) }, 0, null))).toBe("generation_changed");
+    expect(await refusal(() => packGeneration({ ...run, configHash: "0".repeat(64) }, 0, FIRST))).toBe("generation_changed");
     const { checkpoints } = JSON.parse(readFileSync(join(dir, "generations/g000000/manifest.json"), "utf8")) as { checkpoints: { battle: string } };
     put(dir, `checkpoints/${checkpoints.battle}.safetensors`, "other");
-    expect(await refusal(() => packGeneration(run, 0, null))).toBe("generation_changed");
+    expect(await refusal(() => packGeneration(run, 0, FIRST))).toBe("generation_changed");
   });
 });
 

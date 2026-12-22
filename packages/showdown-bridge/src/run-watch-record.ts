@@ -54,7 +54,7 @@ export const runWatchRecordHash = (record: RunWatchRecord): Promise<string> => n
 const same = (a: unknown, b: unknown): boolean => jcs(a as Json) === jcs(b as Json);
 
 /** Refuse a record that cannot follow `last`. */
-function checkFollows(last: RunWatchRecord, next: RunWatchRecord, lastHash: string): void {
+export function checkFollows(last: RunWatchRecord, next: RunWatchRecord, lastHash: string): void {
   if (next.previous_record_hash !== lastHash) fail("a watch record does not name the one before it");
   if (next.run_key !== last.run_key || next.run_config_hash !== last.run_config_hash || next.limits_hash !== last.limits_hash) fail("the watch records are not of one run under one limits file");
   if (next.used_seconds < last.used_seconds || next.judged_generation < last.judged_generation || next.stops_accepted < last.stops_accepted) fail("the seconds, the judged generation and the accepted stops never go down");

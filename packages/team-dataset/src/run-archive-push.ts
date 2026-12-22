@@ -17,7 +17,9 @@ import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync 
 import { join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
 import { generationName, readRunArchiveIndex, type RunArchiveIndex, runArchiveIndexBytes, runArchiveIndexHash, sameArchive } from "@areneon/showdown-bridge";
-import { type ArchivedRun, indexesPrefix, indexKey, newestGeneration, packGeneration, partKey, RunArchiveError, SEGMENT_BYTES, sha256Of } from "./run-archive.ts";
+import { type ArchivedRun, indexesPrefix, indexKey, newestGeneration, partKey, RunArchiveError, SEGMENT_BYTES, sha256Of } from "./run-archive.ts";
+import { type Known, packGeneration } from "./run-archive-pack.ts";
+import { dropRecords, keepRecords } from "./run-archive-records.ts";
 
 export interface ConfirmedGeneration {
   readonly index_hash: string;
@@ -105,13 +107,14 @@ export async function storedIndex(store: ObjectStore, runKey: string, generation
 }
 
 /** Put one generation, or confirm the archive that is already there. Returns the index read back from the bucket. */
-export async function pushGeneration(store: ObjectStore, run: ArchivedRun, generation: number, previous: string | null, segmentBytes = SEGMENT_BYTES): Promise<RunArchiveIndex> {
+export async function pushGeneration(store: ObjectStore, run: ArchivedRun, generation: number, known: Known, segmentBytes = SEGMENT_BYTES): Promise<RunArchiveIndex> {
   let there = await storedIndex(store, run.runKey, generation);
   const sink = async (bytes: Uint8Array): Promise<void> => {
     const hash = sha256Of(bytes);
     await putPart(store, partKey(run.runKey, hash), bytes, hash);
+    await keepRecords(run.dir); // an upload can outlast a generation: do not miss the next one's records
   };
-  const index = await packGeneration(run, generation, previous, there === null ? sink : undefined, segmentBytes);
+  const index = await packGeneration(run, generation, known, there === null ? sink : undefined, segmentBytes);
   if (there === null) {
     try {
       await store.putIfAbsent(indexKey(run.runKey, generation), runArchiveIndexBytes(readRunArchiveIndex(index)));
@@ -129,6 +132,8 @@ export interface PushOptions {
   readonly say?: (line: string) => void;
   /** Read every confirmed index again, not only look for it: a command does so once, when it starts. */
   readonly recheck?: boolean;
+  /** The number of the newest watch record in the bucket. */
+  readonly watch?: number | null;
 }
 
 /**
@@ -136,6 +141,7 @@ export interface PushOptions {
  * none). The newest generation waits until the driver has written its metrics, which it does just after the commit.
  */
 export async function pushCommitted(store: ObjectStore, run: ArchivedRun, options: PushOptions = {}): Promise<number | null> {
+  await keepRecords(run.dir);
   let state = readPushState(run);
   if (state !== null) await checkConfirmed(store, run, state, options.recheck === true);
   for (;;) {
@@ -144,9 +150,10 @@ export async function pushCommitted(store: ObjectStore, run: ArchivedRun, option
     if (newest === null || next > newest) break;
     if (next === newest && !existsSync(join(run.dir, "metrics", `${generationName(next)}.json`))) break;
     const before = state?.generations ?? [];
-    const index = await pushGeneration(store, run, next, before.at(-1)?.index_hash ?? null, options.segmentBytes);
+    const index = await pushGeneration(store, run, next, { previous: before.at(-1)?.index_hash ?? null, watch: options.watch ?? null }, options.segmentBytes);
     state = { format: "run-push/1", run_key: run.runKey, confirmed_generation: next, generations: [...before, await confirmedBy(index)] };
     writePushState(run, state);
+    dropRecords(run.dir, next);
     options.say?.(`generation ${next} is in the bucket`);
   }
   return state?.confirmed_generation ?? null;
