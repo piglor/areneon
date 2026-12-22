@@ -8,7 +8,8 @@ import { join } from "node:path";
 import { constants, zstdCompressSync } from "node:zlib";
 import { generationName, isArchivedRunFile, isGrowingRunFile, type RunArchiveIndex } from "@areneon/showdown-bridge";
 import { type ArchivedRun, newestGeneration, parse, RunArchiveError, SEGMENT_BYTES, sha256Of, walk, ZSTD_LEVEL } from "./run-archive.ts";
-import { checkRecord, keepRecords, keptRecords, runFiles } from "./run-archive-records.ts";
+import { checkRecordSize, keepRecords, keptRecords, runFiles } from "./run-archive-records.ts";
+import { checkFile, checkText } from "./run-archive-scan.ts";
 
 /** One file of an archive: its path in the run directory, and its bytes when they are not simply the file's. */
 interface Source {
@@ -29,7 +30,7 @@ async function generationFiles(run: ArchivedRun, generation: number): Promise<{ 
   for (const id of new Set(Object.values(manifest.checkpoints))) sources.push({ path: `checkpoints/${id}.safetensors` });
   for (const path of runFiles(run.dir)) {
     if (!isArchivedRunFile(path, generation) || isGrowingRunFile(path)) continue;
-    if (path.startsWith("native/")) checkRecord(readFileSync(join(run.dir, path)));
+    if (path.startsWith("native/")) checkRecordSize(readFileSync(join(run.dir, path)));
     sources.push({ path });
   }
   await keepRecords(run.dir);
@@ -48,6 +49,15 @@ export interface Known {
   readonly watch: number | null;
 }
 
+/** Nothing of a generation is stored before all of it was searched for names, its files' names included. */
+function checkSources(run: ArchivedRun, sources: readonly Source[]): void {
+  for (const { path, bytes } of sources) {
+    checkText(path);
+    if (bytes === undefined) checkFile(join(run.dir, path));
+    else checkText(Buffer.from(bytes).toString("utf8"));
+  }
+}
+
 /** Where a packed piece goes; without one the files are only hashed. */
 export type PartSink = (bytes: Uint8Array) => Promise<void>;
 
@@ -61,6 +71,7 @@ export async function packGeneration(run: ArchivedRun, generation: number, known
   let kept: boolean;
   try {
     ({ sources, manifest, kept } = await generationFiles(run, generation));
+    if (sink !== undefined) checkSources(run, sources);
   } catch (error) {
     throw error instanceof RunArchiveError ? error : new RunArchiveError("generation_invalid");
   }

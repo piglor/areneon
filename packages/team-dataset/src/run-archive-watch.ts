@@ -11,7 +11,8 @@
 // `<run-dir>.watch/watch.json` and a stop in `stop.json` there; whoever lets the
 // run go on after a stop renames that file to `accepted-stop-<n>.json`. This
 // module only reads them, and says in `<run-dir>.push/stop-stored.json` when a
-// stop is safe in the bucket. `writeWatch` makes the files again on another
+// stop is safe in the bucket. The watchdog never waits for that: it ends the run
+// at once, and only giving up the machine has to wait. `writeWatch` makes the files again on another
 // machine, without anything of the old one (its processes, its clock).
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -163,7 +164,7 @@ export class WatchLog {
     if (this.#newest?.stop !== undefined) this.#say();
   }
 
-  /** The stop in the watchdog's file is in the bucket: the watchdog waits for this before it ends the run. */
+  /** The stop in the watchdog's file is in the bucket. A note for whoever gives up the machine; the watchdog ends the run without waiting for it. */
   #say(): void {
     const stop = join(watchDir(this.#run.dir), "stop.json");
     if (!existsSync(stop)) return;

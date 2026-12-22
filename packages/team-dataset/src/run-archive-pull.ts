@@ -60,7 +60,7 @@ export interface PullInput {
   readonly provenance: (runDir: string, outDir: string) => void;
   /** The sheet configuration this checkout makes from a run config: the file's text. */
   readonly sheetConfig: (config: TrainingRunConfig) => string;
-  /** To look at the run, not to go on with it: neither a watch record nor the run's records are needed, and no start is possible. */
+  /** To look at the run, not to go on with it: neither a watch record nor the run's records are needed, and the watchdog refuses to start it. */
   readonly readOnly?: boolean;
   /** Rebuild only up to this generation: how a run goes on from an older one, named by hand. */
   readonly toGeneration?: number;
@@ -182,7 +182,8 @@ function wanted(indexes: readonly RunArchiveIndex[], input: PullInput): number {
 export async function pullRun(input: PullInput): Promise<PullReceipt> {
   const { store, runKey } = input;
   const out = resolve(input.out);
-  if ([out, `${out}.pull`, `${out}.push`, `${out}.watch`].some(occupied)) throw new RunArchiveError("output_exists");
+  const taken = ["", ".pull", ".push", ".watch"].filter((suffix) => occupied(out + suffix));
+  if (taken.length > 0) throw new RunArchiveError("output_exists", `; in the way: ${taken.map((suffix) => basename(out) + suffix).join(", ")}`);
   const objects = await runObjects(store, runKey);
   const chain = await readChain(store, runKey, objects);
   const configHash = (chain.indexes[0] as RunArchiveIndex).run_config_hash;
