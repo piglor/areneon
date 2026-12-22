@@ -55,6 +55,14 @@ class NativeRun:
     #: Continue the run with another native host than the one it is held to
     #: (``--switch-native-host``, ``loop.native_host``).
     switch_host: bool = False
+    #: The Rust game workers of the run's inference service (``--native-workers``; None: the
+    #: in-process wave host) and the native engine's threads (``--native-threads``; None: the play
+    #: script's budget). Operational: neither enters a hash.
+    workers: int | None = None
+    threads: int | None = None
+    #: A play process, and so a service, is started for each generation
+    #: (``--per-generation-process``) and not once for the run.
+    per_generation: bool = False
 
 
 @dataclass(frozen=True)
@@ -67,6 +75,8 @@ class NativeRequest:
     routed_policy_id: str
     wave: bool = False
     routed: int | None = None
+    workers: int | None = None
+    threads: int | None = None
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

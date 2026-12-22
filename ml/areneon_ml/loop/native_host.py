@@ -26,11 +26,18 @@ HOST_FORMAT = "native-host/1"
 ENGINE = "engine"
 #: The batched wave host, one process for each generation (``--native-wave``).
 WAVE_HOST = "wave-host"
-HOSTS = (ENGINE, WAVE_HOST)
+#: The inference service and its Rust workers (``--native-workers``), started once for the run and
+#: reloaded for each generation.
+SERVICE = "service"
+#: The same, started again for each generation (with ``--per-generation-process``).
+SERVICE_PER_GENERATION = "service-per-generation"
+HOSTS = (ENGINE, WAVE_HOST, SERVICE, SERVICE_PER_GENERATION)
 
 
 def host_of(native: NativeRun) -> str:
     """The host the run's flags ask for."""
+    if native.workers is not None:
+        return SERVICE_PER_GENERATION if native.per_generation else SERVICE
     return WAVE_HOST if native.wave else ENGINE
 
 

@@ -7,7 +7,7 @@ import { readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { UsageError } from "../../src/throughput/errors.ts";
 import { GenerationRefusal } from "../../src/throughput/generation-facts.ts";
-import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, type LaunchPorts, type LaunchOutcome, playGenerations, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
+import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, LAUNCHER_OPTIONS, type LaunchPorts, type LaunchOutcome, playGenerations, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
 import { evaluateGenerationWindow, type GenerationRun, readGenerationRuns, readWindowPlan, type WindowPlanV4 } from "../../src/throughput/mc-window.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 import type { StandingServer, StandingServerRequest } from "../../src/throughput/native-loop-arm.ts";
@@ -147,6 +147,21 @@ describe("the native run", () => {
     expect(first.rayon).toBe("2");
     expect(first.service).toBe(s.w.service);
     expect(JSON.parse(first.auditCommand)).toEqual(["/py", "-m", "areneon_ml.loop.digest_service", "--config", s.w.config, "--engine-data", "/e.json"]);
+  });
+
+  it("starts the session exactly as the training loop does (fixtures/native-loop/session-command.json; the loop's side is tests/ml/loop/test_native_service.py)", async () => {
+    const expected = JSON.parse(readFileSync(new URL("../../../../fixtures/native-loop/session-command.json", import.meta.url), "utf8")) as { run: { native_threads: number }; play_script: string; arguments: string[]; environment: Record<string, string | string[]> };
+    const s = setup("native-wave", String(expected.run.native_threads));
+    await runGenerationLauncher(s.argv(), s.io());
+    const first = s.log()[0] as { argv: string[]; auditCommand: string; rayon: string; threads: string; service: string };
+    const names = new Map([[s.w.config, "<config>"], [s.w.runDir, "<run-dir>"], ["/e.json", "<engine-data>"], ["/py", "<worker-python>"], ["enc1:abc", "<encoder-version>"]]);
+    const named = (list: string[]): string[] => list.map((item) => names.get(item) ?? item);
+    expect(named(first.argv)).toEqual(expected.arguments);
+    // The service command is the shell's own, unchanged, on both sides (the launcher refuses the fixture's: it names no seat configuration).
+    expect(first.service).toBe(s.w.service);
+    const { ARENEON_WAVE_SERVICE_COMMAND: _service, ...environment } = expected.environment;
+    expect({ ARENEON_AUDIT_COMMAND: named(JSON.parse(first.auditCommand) as string[]), ARENEON_NATIVE_THREADS: first.threads, RAYON_NUM_THREADS: first.rayon }).toEqual(environment);
+    expect(LAUNCHER_OPTIONS["play-script"].default).toBe(expected.play_script);
   });
 
   it("measures each generation from the tree around its request: the CPU delta of the tree, the wall time, the counts of its own files", async () => {

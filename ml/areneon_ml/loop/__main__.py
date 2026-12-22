@@ -38,6 +38,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
+import os
 import signal
 import sys
 import threading
@@ -67,6 +68,12 @@ from areneon_ml.loop.driver import Loop, LoopError, export_provenance, populatio
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.native_eligible import native_wave_refusals
 from areneon_ml.loop.native_run import NativeRun
+from areneon_ml.loop.native_service import (
+    MAX_THREADS,
+    MAX_WORKERS,
+    ServiceCommandError,
+    service_command,
+)
 from areneon_ml.loop.play import NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
@@ -258,11 +265,28 @@ def _add_run(commands: Any) -> None:
         "0 to 8 (operational; default: the play script's 4)",
     )
     run.add_argument(
+        "--native-workers",
+        type=int,
+        default=None,
+        help="with --native-wave: play the native games on one inference service and this many "
+        "Rust game workers, started once for the run and given each generation's weights "
+        f"(1 to {MAX_WORKERS}; operational; ARENEON_WAVE_SERVICE_COMMAND names the service; "
+        "default: the in-process wave host)",
+    )
+    run.add_argument(
+        "--native-threads",
+        type=int,
+        default=None,
+        help="with --native-wave: the native engine's threads, shared by the workers "
+        f"(1 to {MAX_THREADS}; operational; default: the play script's budget)",
+    )
+    run.add_argument(
         "--switch-native-host",
         action="store_true",
         help="continue a run with another native host than the one that played its generations "
-        "(--native-wave or not): refused without this flag, and recorded in native/host.json "
-        "with the first generation of the new host",
+        "(--native-wave, --native-workers and --per-generation-process choose it): refused "
+        "without this flag, and recorded in native/host.json with the first generation of the "
+        "new host",
     )
     run.add_argument(
         "--load-processes",
@@ -932,6 +956,24 @@ def _check_native_wave(args: argparse.Namespace, raw: Any) -> None:
         raise LoopError("--native-routed is for a --native-wave run")
     if args.native_routed is not None and not 0 <= args.native_routed <= MAX_ROUTED:
         raise LoopError(f"--native-routed is a whole number from 0 to {MAX_ROUTED}")
+    for name, value, most in (
+        ("--native-workers", args.native_workers, MAX_WORKERS),
+        ("--native-threads", args.native_threads, MAX_THREADS),
+    ):
+        if value is not None and not args.native_wave:
+            raise LoopError(f"{name} is for a --native-wave run")
+        if value is not None and not 1 <= value <= most:
+            raise LoopError(f"{name} is a whole number from 1 to {most}")
+    if args.native_workers is not None:
+        if (raw["generation"].get("inference") or {}).get("device") is not None:
+            raise LoopError(
+                "--native-workers: a run whose generation.inference names a device plays each "
+                "generation in its own process, without the run's inference service"
+            )
+        try:
+            service_command(os.environ)
+        except ServiceCommandError as error:
+            raise LoopError(str(error)) from error
     refused = native_wave_refusals(raw) if args.native_wave else []
     if refused:
         raise LoopError("; ".join(refused))
@@ -980,6 +1022,9 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
             args.native_wave,
             args.native_routed,
             args.switch_native_host,
+            args.native_workers,
+            args.native_threads,
+            args.per_generation_process,
         )
     else:
         native = None
