@@ -11,9 +11,10 @@ import { GOLDEN_FORMAT } from "../src/golden.ts";
 
 const engine = loadEngine();
 const FORMATS = [GOLDEN_FORMAT, "gen9championsvgc2026regmc"];
+// Pinned hashes, in the order of FORMATS: the active regulation first, the previous one second.
 const HASHES: Record<string, string> = {
-  gen9championsvgc2026regmd: "896461fd3c6c444cb705c61ab4aa3a0f96ce361b16950ca670461ed1259682ca",
-  gen9championsvgc2026regmc: "e8f95fefa74f8177f32b4ebf27f542bf819b5f86d797273d0cbb012909675183",
+  [FORMATS[0] as string]: "896461fd3c6c444cb705c61ab4aa3a0f96ce361b16950ca670461ed1259682ca",
+  [FORMATS[1] as string]: "e8f95fefa74f8177f32b4ebf27f542bf819b5f86d797273d0cbb012909675183",
 };
 const dexOf = (format: string) => engine.sim.Dex.mod(engine.sim.Dex.formats.get(format).mod) as unknown as { species: { get(name: string): { id: string; exists: boolean; isNonstandard: string | null; cosmeticFormes?: string[] } } };
 
