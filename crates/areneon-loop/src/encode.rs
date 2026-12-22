@@ -13,8 +13,8 @@
 //!   `areneon-observe`, held equal to the Python `Encoder` by the encoder-view gate; `tests/rows_gate.rs` holds this
 //!   path (incremental feed, arena layout) equal to a fresh Python run in CI.
 //! * **Fail closed.** An option set outside the native predicate ([`EncodeError::Options`], from the encoder's own
-//!   refusal) and every feature set but `probe-damage/1` ([`EncodeError::Features`]: the others have rows this arena has no
-//!   tensors for) are refused when the [`RowEncoder`] is built. A line the validator or the reader refuses, a
+//!   refusal) and every feature set with more than the damage rows ([`EncodeError::Features`]: this arena has no
+//!   tensors for them) are refused when the [`RowEncoder`] is built. A line the validator or the reader refuses, a
 //!   request the encoder cannot read and an arena that is too small fail the attempt.
 //! * **Layout.** The state tensors have a fixed stride per row ordinal (`mon_*` hold [`MAX_ROWS`] token rows of
 //!   which the first `mon_rows` are written, the rest zero); the candidate tensors are ragged, a row's candidates
@@ -594,7 +594,7 @@ impl RowEncoder {
     /// widest the half could need).
     ///
     /// # Errors
-    /// The data cannot be loaded, `config` names a feature set but `probe-damage/1` ([`EncodeError::Features`]) or an option the
+    /// The data cannot be loaded, `config` names a feature set the arena has no tensors for ([`EncodeError::Features`]) or an option the
     /// native encoder refuses ([`EncodeError::Options`]).
     pub fn load(
         root: &Path,
@@ -603,8 +603,9 @@ impl RowEncoder {
         regime: Regime,
         candidate_budget: usize,
     ) -> Result<Self, EncodeError> {
+        // the rows alone have a tensor here: not the arrays of the wider sets, nor the belief's rows, which no builder here makes
         if let Some(set) = &config.options.candidate_features
-            && set.id != FeatureSetId::Damage1
+            && (set.id.reads_arrays() || set.id == FeatureSetId::DamageBelief1)
         {
             return Err(EncodeError::Features(set.id.name()));
         }
