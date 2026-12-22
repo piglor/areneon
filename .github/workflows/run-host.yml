@@ -10,6 +10,7 @@ on:
       - config/run-host/**
       - ml/areneon_ml/loop/plateau.py
       - ml/areneon_ml/loop/run_limits.py
+      - ml/areneon_ml/progress/run.py
       - ml/areneon_ml/loop/watchdog.py
       - ml/gpu-env/**
       - scripts/check_cuda_separation.py
@@ -17,6 +18,7 @@ on:
       - scripts/native_profile.py
       - scripts/run_host.py
       - scripts/setup-run-host.sh
+      - tests/ml/loop/plateau_smoke.py
   workflow_dispatch:
 
 permissions:
@@ -77,3 +79,13 @@ jobs:
           test -f .tmp/smoke-run/generations/g000001/manifest.json
           jq -e '.judged_generation == 1' .tmp/smoke-run.watch/watch.json
           test ! -e .tmp/smoke-run.watch/stop.json
+      - name: a plateau match with the real progress command puts a score into the watchdog's state
+        run: |
+          set -euo pipefail
+          cd "$HOST"
+          export PATH="$(jq -r .node_bin .tmp/run-host/installed.json):$PATH"
+          format=$(jq -r .format_id .tmp/smoke.json)
+          .venv/bin/python tests/ml/loop/plateau_smoke.py --limits .tmp/limits.json --config .tmp/smoke.json --run-dir .tmp/smoke-run --generations 1 \
+            --engine-data "fixtures/showdown/$format/engine-data.json" --worker-python .venv/bin/python --node node ||
+            { cat .tmp/smoke-run.watch/watchdog.log; exit 1; }
+          jq -e '.plateau.missed == 0 and .plateau.results[0][0] == 1' .tmp/smoke-run.watch/watch.json

@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 from areneon_ml.loop import left_behind
-from areneon_ml.loop.left_behind import MARK, Started, named
+from areneon_ml.loop.left_behind import Started, named
+from areneon_ml.loop.tether import MARK
 
 SLEEP = "import time; print(flush=True); time.sleep(60)"
 

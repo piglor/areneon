@@ -11,12 +11,13 @@ the process carries the mark.
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-MARK = "ARENEON_WATCHED_RUN"
+from areneon_ml.loop.tether import marked
+
 PROC = Path("/proc")
 #: The fields after the command name of ``/proc/<pid>/stat``.
 _STATE, _GROUP, _STARTED = 0, 2, 19
@@ -70,33 +71,38 @@ class Started:
     def tethered(self) -> bool:
         return self.boot == boot_id() and self._tether() is True
 
+    def unmarked(self) -> bool:
+        """Whether something lives in the run's group, marked or not.
+
+        A play worker is started with an empty environment, so it has no mark. A group number is
+        not given away while the group has a member, but it could have been empty in between: not
+        sure enough to end anything, and enough not to start beside it.
+        """
+        if self.boot != boot_id() or self._tether() is None:
+            return False
+        return any(True for _ in _members(self.pid))
+
     def groups(self) -> set[int]:
         """The process groups with a live process of this start."""
         if self.boot != boot_id() or self._tether() is None:
             return set()
-        wanted = f"{MARK}={self.mark}".encode()
-        found = set()
-        for entry in PROC.iterdir():
-            if not entry.name.isdigit():
-                continue
-            try:
-                marked = wanted in (entry / "environ").read_bytes().split(b"\0")
-            except OSError:
-                continue  # it ended, or it is another user's
-            fields = _stat(int(entry.name)) if marked else None
-            if fields is not None:
-                found.add(int(fields[_GROUP]))
-        return found
+        fields = map(_stat, marked(self.mark, PROC))
+        return {int(found[_GROUP]) for found in fields if found is not None}
+
+
+def _members(group: int) -> Iterator[Path]:
+    """The other live processes of a group number, by their directory."""
+    for entry in PROC.iterdir():
+        if not entry.name.isdigit() or entry.name == str(os.getpid()):
+            continue
+        fields = _stat(int(entry.name))
+        if fields is not None and int(fields[_GROUP]) == group:
+            yield entry
 
 
 def named(group: int, run_dir: Path) -> bool:
     """Whether another live process of this group number names the run on its command line."""
-    for entry in PROC.iterdir():
-        if entry.name == str(os.getpid()):
-            continue
-        fields = _stat(int(entry.name)) if entry.name.isdigit() else None
-        if fields is None or int(fields[_GROUP]) != group:
-            continue
+    for entry in _members(group):
         try:
             words = (entry / "cmdline").read_bytes().split(b"\0")
         except OSError:

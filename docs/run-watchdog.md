@@ -43,10 +43,11 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `collapse_unchecked` | That check could not be made |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |
 | `plateau` | Every `plateau_every` generations the newest pair plays its own pair from as many generations before; `plateau_results` scores in a row are under `plateau_score_ppm` (520000 is 52%) |
+| `plateau_unchecked` | Two of those matches in a row gave no score |
 
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
-that cannot be played is noted and never stops the run. `plateau_every` above `max_generations` turns it off.
+that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
 
 ## Start a run
 
