@@ -250,6 +250,10 @@ class Vocabulary:
     # protocol, kept in the state under its own id, and every index, prior or roster lookup takes
     # its base.
     cosmetic_forms: Mapping[str, str] = field(default_factory=dict)
+    # Species id -> the engine's name of that species. The engine names an own Pokemon that has no
+    # nickname by the name of its base species (`Rotom` for a Rotom-Fan), which is what the
+    # protocol's ident carries.
+    species_names: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
     def from_engine_data(
@@ -292,6 +296,7 @@ class Vocabulary:
             format_id=str(data["format_id"]),
             species_base={str(r["id"]): str(r["base_species"]) for r in data["species"]},
             cosmetic_forms=forms,
+            species_names={str(r["id"]): str(r["name"]) for r in data["species"]},
             moves=_ids(data, "moves"),
             items=_ids(data, "items"),
             abilities=_ids(data, "abilities"),
@@ -334,6 +339,11 @@ class Vocabulary:
 
     def base_species(self, species_id: str) -> str:
         return self.species_base[self.row(species_id)]
+
+    def ident_name(self, species_id: str) -> str:
+        """The name the protocol gives a Pokemon of `species_id` that has no nickname: the engine's
+        name of its base species."""
+        return self.species_names[self.base_species(species_id)]
 
     def move(self, name: str) -> str:
         return self._check("move", name, self.moves)
