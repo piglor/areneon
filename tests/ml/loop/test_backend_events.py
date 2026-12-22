@@ -176,3 +176,54 @@ def test_an_uncommitted_generation_leaves_nothing_in_the_log(tmp_path: Path) -> 
     with run_lock(tmp_path):
         assert reconcile_run(tmp_path, []) == 0
     assert read_run_log(tmp_path) == []
+
+
+# -- a run rebuilt from an archive: its log may hold what a generation it lacks wrote ------------
+
+
+def difference(generation: int, attempt: int, earlier: list[int]) -> dict[str, Any]:
+    return {
+        "generation": generation,
+        "attempt": attempt,
+        "kind": "taint",
+        "cause": "shadow_difference",
+        "generations": earlier,
+    }
+
+
+def rebuilt(run: Path, *lost: dict[str, Any]) -> list[dict[str, Any]]:
+    """A run rebuilt up to generation 2, with the log as it was while that was the newest."""
+    committed = {"generation": 1, "kind": "ledger", "cause": "shadow_difference"}
+    log = chain(committed | {"admission_hash": H}, *lost)
+    generation(run, 1, log[:1])
+    generation(run, 2, log[:1])
+    (run / EVENT_LOG).write_text(backend_event_log_text(log))
+    return log
+
+
+def bare(event: dict[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in event.items() if k not in ("schema_version", "seq", "prev")}
+
+
+def test_a_lost_generation_is_played_again_with_other_events(tmp_path: Path) -> None:
+    """The attempts of generation 3 went with the old machine; its replay finds something else.
+
+    The attempt machine counts on from the generation's last logged attempt, so the replay's
+    events follow the lost ones: both stay in the log, and nothing is stuck.
+    """
+    log = rebuilt(tmp_path, difference(3, 1, [1]), difference(3, 2, [2]))
+    again = chain(*map(bare, log), difference(3, 3, [1, 2]))
+    g3 = generation(tmp_path, 3, again)
+    there = [tmp_path / "generations" / f"g{n:06d}" for n in (1, 2)]
+    with run_lock(tmp_path):
+        assert reconcile_run(tmp_path, there) == 0
+        assert append_committed(tmp_path, g3) == 1
+    assert read_run_log(tmp_path) == again
+
+
+def test_a_log_two_generations_ahead_would_be_stuck(tmp_path: Path) -> None:
+    """Why an archive holds the log only from the time its generation was the newest."""
+    log = rebuilt(tmp_path, difference(4, 1, [1]))
+    again = chain(*map(bare, log), difference(3, 1, [2]))
+    with pytest.raises(BackendEventError, match="must not go back"):
+        read_backend_event_log(backend_event_log_text(again))

@@ -15,7 +15,9 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { indexesPrefix, openRun, runArchiveLayout, sha256Of } from "../src/run-archive.ts";
 import { pullRun } from "../src/run-archive-pull.ts";
 import { pushCommitted } from "../src/run-archive-push.ts";
+import { WatchLog } from "../src/run-archive-watch.ts";
 import { buildRunInputs, fetchRunInputs, runInputLayout, uploadRunInputs } from "../src/run-inputs.ts";
+import { put, watchState } from "./run-archive-support.ts";
 import { COMMIT, configFor, configText, RUN_KEY, SOURCE } from "./run-inputs-support.ts";
 import { engine } from "./support.ts";
 
@@ -43,8 +45,15 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     JSON.parse(execFileSync(PYTHON, args(generations), { encoding: "utf8", env })) as never;
   const fetchInputs = () => fetchRunInputs({ store: inputs, engine, runKey: RUN_KEY, outDir: join(machine, "inputs"), headCommit: () => COMMIT });
   const provenance = (from: string, out: string): void => void execFileSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "provenance", "--run-dir", from, "--out", out], { env });
-  const pull = (store: InMemoryObjectStore) => pullRun({ store, runKey: RUN_KEY, out: runDir(), provenance });
-  const push = async (store: InMemoryObjectStore): Promise<number | null> => pushCommitted(store, await openRun(runDir()));
+  const pull = (store: InMemoryObjectStore) => pullRun({ store, runKey: RUN_KEY, out: runDir(), provenance, sheetConfig: () => "" });
+  /** What the push command does, with a state as the watchdog leaves it (its own test has the real one). */
+  const push = async (store: InMemoryObjectStore, state: object): Promise<number | null> => {
+    put(`${runDir()}.watch`, "watch.json", watchState(state));
+    const run = await openRun(runDir());
+    const watch = await WatchLog.open(store, run);
+    await watch.push();
+    return pushCommitted(store, run, { watch: watch.newest?.sequence ?? null });
+  };
   const lose = (): void => rmSync(machine, { recursive: true, force: true });
   const copyOf = async (store: InMemoryObjectStore): Promise<InMemoryObjectStore> => {
     const copy = new InMemoryObjectStore(runArchiveLayout(RUN_KEY));
@@ -83,7 +92,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     await fetchInputs();
     run(1);
     pushed = new InMemoryObjectStore(runArchiveLayout(RUN_KEY));
-    expect(await push(pushed)).toBe(1);
+    expect(await push(pushed, { judged_generation: 1, used_seconds: 500 })).toBe(1);
     learnerState = run(2).learner_state_hash;
     uninterrupted = tree();
     lose();
@@ -107,9 +116,10 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     await fetchInputs();
     const receipt = await pull(bucket);
     expect(receipt.index_hashes).toHaveLength(2);
+    expect(JSON.parse(readFileSync(`${runDir()}.watch/watch.json`, "utf8"))).toMatchObject({ judged_generation: 1, used_seconds: 500 });
     expect(run(2)).toMatchObject({ resumed_from: 1, played: [2], learner_state_hash: learnerState });
     expect(tree()).toEqual(uninterrupted);
-    expect(await push(bucket)).toBe(2);
+    expect(await push(bucket, { judged_generation: 2, used_seconds: 800 })).toBe(2);
     expect(await bucket.list(indexesPrefix(RUN_KEY))).toHaveLength(3);
     lose();
   }, 300_000);
