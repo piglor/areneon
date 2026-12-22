@@ -39,7 +39,7 @@ interface Arguments {
 
 export function readArguments(argv: readonly string[]): Arguments {
   const text = { type: "string" } as const;
-  const { values } = parseArgs({ args: [...argv], options: { kind: text, design: text, "run-dir": text, datasets: text, python: text, out: text, processes: text, machine: text, minutes: text } });
+  const { values } = parseArgs({ args: [...argv], options: { kind: text, design: text, "run-dir": text, "opponent-run-dir": text, datasets: text, python: text, out: text, processes: text, machine: text, minutes: text } });
   const need = (name: keyof typeof values): string => {
     const value = values[name];
     if (value === undefined) throw new PracticeError(`--${name} is required`);
@@ -52,7 +52,7 @@ export function readArguments(argv: readonly string[]): Arguments {
   if (!Object.hasOwn(KINDS, kind)) throw new PracticeError(`--kind is one of ${Object.keys(KINDS).join(", ")}`);
   return {
     ...KINDS[kind as keyof typeof KINDS](JSON.parse(readFileSync(need("design"), "utf8"))),
-    files: { run_dir: need("run-dir"), datasets_dir: need("datasets"), python: need("python") },
+    files: { run_dir: need("run-dir"), ...(values["opponent-run-dir"] === undefined ? {} : { opponent_run_dir: values["opponent-run-dir"] }), datasets_dir: need("datasets"), python: need("python") },
     out: need("out"),
     processes,
     machine: values.machine ?? "unnamed",

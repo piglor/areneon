@@ -15,6 +15,8 @@ import type { Pair } from "./games.ts";
 export interface SetupFiles {
   /** Holds `run-config.json` and `checkpoints/`. */
   readonly run_dir: string;
+  /** The same for the opponent pair, when it lies elsewhere. */
+  readonly opponent_run_dir?: string;
   /** Holds one directory per dataset id. */
   readonly datasets_dir: string;
   /** The Python of the policy worker. */
@@ -48,12 +50,12 @@ export function openSetup<D extends PlayedDesign>(design: D, files: SetupFiles):
   if (features === undefined) throw new PracticeError("the pair reads no candidate features: this driver is for one that does");
   const engineDataFile = join(ROOT, "fixtures/showdown", format_id, "engine-data.json");
   const engine_data_hash = engineDataHash(readEngineDataAny(json(engineDataFile)));
-  const open = (ids: PairIds) => {
+  const open = (ids: PairIds, run_dir: string) => {
     const policy_id = policyId({ preview: ids.preview, battle: ids.battle }, "sample", {}, features.statement.feature_set_hash);
     if (policy_id !== ids.sample_policy_id) throw new PracticeError("the policy id is not the design's");
     const client = frozenPairClient({
       python: files.python,
-      runDir: files.run_dir,
+      runDir: run_dir,
       pair: { preview: ids.preview, battle: ids.battle },
       encoderVersion: ids.encoder_version,
       engineDataFile,
@@ -64,8 +66,8 @@ export function openSetup<D extends PlayedDesign>(design: D, files: SetupFiles):
     });
     return { client, policy_id, features: features.configs };
   };
-  const main = open(pair);
-  const other = opponent_pair === undefined ? undefined : open(opponent_pair);
+  const main = open(pair, files.run_dir);
+  const other = opponent_pair === undefined ? undefined : open(opponent_pair, files.opponent_run_dir ?? files.run_dir);
   const opponent: Pair | undefined = other === undefined || opponent_pair?.blind_to === undefined ? other : { ...other, blind_to: opponent_pair.blind_to };
   const vocabulary = goldenTeamVocabulary();
   const manifest = resolveFormat(engine, format_id, loadRulesSnapshot(engine.commit)).manifest;
