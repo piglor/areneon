@@ -345,6 +345,28 @@ def test_a_plateau_stop_too_is_on_disk_before_anything_is_ended_or_saved(tmp_pat
     assert all(seen)
 
 
+def test_a_stop_says_loudly_when_no_push_takes_it_off_the_machine(tmp_path: Path) -> None:
+    commit(tmp_path / "run", 1, forfeits=50)
+    beat = tmp_path / "run.push" / "heartbeat.json"
+    now = time.time()
+    for value, why in (
+        (None, "it is not running"),
+        ([], "its heartbeat cannot be read"),
+        ({"heartbeat_unix": now - 3600, "failing": None}, "it has been silent for 60 minutes"),
+        ({"heartbeat_unix": now, "failing": "denied"}, "it fails: denied"),
+        ({"heartbeat_unix": now, "failing": None}, None),
+    ):
+        if value is not None:
+            write(beat, value)
+        found, said = watch(tmp_path, FakeChild())
+        assert found.run() == watchdog.EXIT_STOPPED
+        state = json.loads((tmp_path / "run.watch" / watchdog.WATCH).read_text())
+        assert state["push_silent"] == why
+        loud = f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}"
+        assert (loud in said) == (why is not None)
+        assert ("release" in said[-1]) == (why is not None)
+
+
 def test_a_push_state_that_cannot_be_read_confirms_nothing(tmp_path: Path) -> None:
     write(tmp_path / "run.push" / "state.json", [])
     assert watchdog.unpushed_generations(tmp_path / "run", 4) == 5
@@ -352,6 +374,7 @@ def test_a_push_state_that_cannot_be_read_confirms_nothing(tmp_path: Path) -> No
 
 def test_the_last_generation_of_a_finished_run_is_judged_too(tmp_path: Path) -> None:
     commit(tmp_path / "run", 1, forfeits=50)
+    write(tmp_path / "run.push/heartbeat.json", {"heartbeat_unix": time.time(), "failing": None})
     found, said = watch(tmp_path, FakeChild(ends_after=0))
     assert found.run() == watchdog.EXIT_STOPPED
     assert said[-2:] == [

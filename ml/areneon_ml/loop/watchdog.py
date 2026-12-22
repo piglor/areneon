@@ -80,6 +80,8 @@ POLL_SECONDS = 15.0
 #: The driver's own cleanup is bounded; past this the whole process group is killed.
 GRACE_SECONDS = 120.0
 LOCK_POLL_SECONDS = 1.0
+#: The push writes its heartbeat at every look and after every part of an upload.
+PUSH_SILENT_SECONDS = 300.0
 WATCH = "watch.json"
 STOP = "stop.json"
 LOG = "watchdog.log"
@@ -211,6 +213,24 @@ def unpushed_generations(run_dir: Path, newest: int) -> int:
         return newest + 1
 
 
+def push_silence(run_dir: Path, now: float) -> str | None:
+    """Why nothing is taking the run's results away right now, or None while the push goes on.
+
+    The push keeps ``<run-dir>.push/heartbeat.json`` while it follows the run.
+    """
+    beat = run_dir.with_name(f"{run_dir.name}.push") / "heartbeat.json"
+    if not beat.exists():
+        return "it is not running"
+    try:
+        state = _finite_json(beat)
+        age, failing = now - float(state["heartbeat_unix"]), state["failing"]
+    except UNREADABLE:
+        return "its heartbeat cannot be read"
+    if age > PUSH_SILENT_SECONDS:
+        return f"it has been silent for {int(age // 60)} minutes"
+    return None if failing is None else f"it fails: {failing}"
+
+
 def disk_used_permille(path: Path) -> int:
     usage = shutil.disk_usage(path)
     return (usage.total - usage.free) * 1000 // usage.total
@@ -244,6 +264,7 @@ class Watch:
             "heartbeat_unix": int(time.time()),
             "metrics_missed": self.judge.missed,
             "pid": os.getpid(),
+            "push_silent": push_silence(self.judge.run_dir, time.time()),
             "started": self.started_as.as_dict(),
             "judged_generation": self.judge.done,
             "limits_hash": self.judge.limits.hash,
@@ -289,6 +310,12 @@ class Watch:
                 if stop is not None:
                     self._reap()
                     self.say(f"watchdog: the run ended after {stop.cause}")
+                    if (why := push_silence(self.judge.run_dir, time.time())) is not None:
+                        self.say(f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}")
+                        self.say(
+                            "watchdog: a rented machine goes on costing money: start the push,"
+                        )
+                        self.say("watchdog: then ask with `run-archive.ts release` if it may go")
                     return EXIT_STOPPED
                 if code is not None:
                     return code

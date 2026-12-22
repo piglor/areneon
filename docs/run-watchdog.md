@@ -161,11 +161,18 @@ done' > /dev/null 2>&1 &
 
 The committed generations are whole; the one in flight is dropped. The watchdog writes only beside the run directory,
 in `<run-dir>.watch/`: `watch.json` (the heartbeat, hours used, last generation judged, whether the calibration was
-checked), the two logs, and `stop.json` (the cause and counts). To go
-on after reading why it stopped, move `stop.json` away and start the same command again.
+checked, and in `push_silent` why no push is taking the results away, if none is), the two logs, and `stop.json` (the
+cause and counts).
+
+The run ends at once; nothing is waited for. **A rented machine goes on costing money after a stop.** When no push is
+running, the watchdog's log says `NO PUSH IS TAKING THIS STOP OFF THE MACHINE` with the reason. Then start the push
+again, and follow "Giving up the machine" in `docs/run-results.md`.
+
+To go on after reading why it stopped, rename `stop.json` to `accepted-stop-1.json` (the next one
+`accepted-stop-2.json`, and so on) and start the same command again. The push stores that the stop was accepted.
 
 The exit code is 20 after a stop, 21 when the start was refused, 2 for a wrong command line, and the run's own code
 otherwise.
 
-The hours are counted on one machine. On a new machine the count starts again, so also set the provider's own maximum
-runtime or budget limit.
+The hours are counted in `watch.json`. A run pulled from the results bucket onto a new machine goes on with them;
+otherwise the count starts again there. Also set the provider's own maximum runtime or budget limit.
