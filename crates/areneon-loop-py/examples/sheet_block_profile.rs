@@ -91,24 +91,15 @@ fn summary(mut ns: Vec<u128>) -> String {
     format!("median {} mean {mean} p99 {}", at(500), at(990))
 }
 
-/// The timings of one kind of request.
-#[derive(Default)]
-struct Kind {
-    refused: usize,
-    block: Vec<u128>,
-    bare: Vec<u128>,
-    read: Vec<u128>,
-}
 
-/// The kind of a request line that has a row: its position in [`KINDS`].
-const KINDS: [&str; 3] = ["move", "forced switch", "team preview"];
+use areneon_loop::belief::prof;
+use std::collections::{BTreeMap, HashSet};
 
-fn kind_of(raw: &str) -> usize {
-    if raw.contains("\"teamPreview\":true") {
-        2
-    } else {
-        usize::from(raw.contains("\"forceSwitch\":"))
-    }
+fn spread(mut v: Vec<u64>) -> String {
+    if v.is_empty() { return "none".to_owned(); }
+    v.sort_unstable();
+    let at = |p: usize| v[(v.len() - 1) * p / 1000];
+    format!("n {} p50 {} p90 {} p99 {} max {}", v.len(), at(500), at(900), at(990), at(1000))
 }
 
 fn profile(name: &str, reference: &str, folder: &str, regime: Regime, dex: &str, repeats: usize) {
@@ -121,61 +112,78 @@ fn profile(name: &str, reference: &str, folder: &str, regime: Regime, dex: &str,
     let reference = read(reference);
     let prior = reference["prior"].as_str().expect("a prior");
     let with = encoder(closed, prior, regime, dex, true);
-    let without = encoder(closed, prior, regime, dex, false);
     let mut arena = RowArena::new(&with, 1, MAX_CANDIDATES);
-    let mut bare = RowArena::new(&without, 1, MAX_CANDIDATES);
-    let mut kinds: [Kind; 3] = std::array::from_fn(|_| Kind::default());
-    for battle in reference["battles"].as_array().expect("battles") {
-        let id = battle["id"].as_str().expect("a battle id");
-        let file = read(&format!("fixtures/showdown/{format}/{folder}/{id}.json"));
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root().join(format!("fixtures/showdown/{format}/{folder}")))
+        .expect("a folder").map(|e| e.expect("an entry").path())
+        .filter(|p| p.extension().is_some_and(|e| e == "json")).collect();
+    files.sort();
+    let (mut plain, mut kinds) = (Vec::new(), [0usize; 3]);
+    let mut totals: BTreeMap<usize, (u64, u64)> = BTreeMap::new();
+    let (mut rows, mut refused, mut beliefs) = (0u64, 0u64, 0u64);
+    let (mut slot_seen, mut slot_same_prev, mut slot_new_game, mut block_same_prev, mut block_new_game, mut changed) = (0u64, 0u64, 0u64, 0u64, 0u64, [0u64; 7]);
+    let mut corpus: HashSet<String> = HashSet::new();
+    let mut slowest: Vec<u64> = Vec::new();
+    for path in &files {
+        let file: Value = serde_json::from_slice(&std::fs::read(path).expect("a file")).expect("json");
+        if file.get("channels").is_none() || file.get("teams").is_none() { continue; }
         for player in ["p1", "p2"] {
-            let team = file["teams"][player].as_array().expect("a team").clone();
-            let lines: Vec<String> = file["channels"][player]["lines"]
-                .as_array()
-                .expect("lines")
-                .iter()
-                .map(|l| l.as_str().expect("a line").to_owned())
-                .collect();
-            for _ in 0..repeats {
+            let Some(team) = file["teams"][player].as_array().cloned() else { continue };
+            let Some(lines) = file["channels"][player]["lines"].as_array() else { continue };
+            let lines: Vec<String> = lines.iter().map(|l| l.as_str().expect("a line").to_owned()).collect();
+            for pass in 0..=repeats {
+                // The last pass is instrumented, the others only timed.
+                let timed = pass < repeats;
+                prof::ON.set(!timed);
                 let mut a = SeatRows::open(&with, player, &team).expect("a seat");
-                let mut b = SeatRows::open(&without, player, &team).expect("a seat");
+                let mut last: Vec<String> = Vec::new();
+                let mut game: HashSet<String> = HashSet::new();
+                let mut blocks: HashSet<String> = HashSet::new();
                 for (at, raw) in lines.iter().enumerate() {
-                    let Some(kind) = decision_kind(raw) else {
-                        continue;
-                    };
-                    let since = Instant::now();
-                    a.sync(&lines[..=at]).expect("the channel is read");
-                    let read = since.elapsed().as_nanos();
-                    b.sync(&lines[..=at]).expect("the channel is read");
+                    let Some(kind) = decision_kind(raw) else { continue };
+                    if a.sync(&lines[..=at]).is_err() { break; }
+                    prof::SLOTS.with(|s| s.borrow_mut().clear());
                     let since = Instant::now();
                     let found = a.encode(&with, kind, &[], &mut arena, 0, 0);
                     let took = since.elapsed().as_nanos();
-                    let since = Instant::now();
-                    b.encode(&without, kind, &[], &mut bare, 0, 0)
-                        .expect("a row without the block");
-                    let plain = since.elapsed().as_nanos();
-                    let of = &mut kinds[kind_of(raw)];
-                    if found.is_err() {
-                        of.refused += 1;
+                    if timed {
+                        if found.is_ok() { plain.push(took); slowest.push(took as u64 / 1000); }
                         continue;
                     }
-                    of.block.push(took.saturating_sub(plain));
-                    of.bare.push(plain);
-                    of.read.push(read);
+                    kinds[usize::from(raw.contains("\"forceSwitch\":")) + 2 * usize::from(raw.contains("\"teamPreview\":true"))] += 1;
+                    rows += 1;
+                    if found.is_err() { refused += 1; }
+                    let slots = prof::SLOTS.with(|s| std::mem::take(&mut *s.borrow_mut()));
+                    if slots.is_empty() { continue; }
+                    beliefs += 1;
+                    let key: Vec<String> = slots.iter().map(|s| s.split('\u{1}').next().expect("a part").to_owned()).collect();
+                    let mut differ = 0;
+                    for (i, k) in key.iter().enumerate() {
+                        slot_seen += 1;
+                        if last.get(i).map(|l| l.split('\u{1}').next().expect("a part")) == Some(k.as_str()) { slot_same_prev += 1; } else { differ += 1; }
+                        if game.insert(k.clone()) { slot_new_game += 1; }
+                        corpus.insert(k.splitn(2, '|').nth(1).expect("a part").to_owned());
+                    }
+                    changed[differ] += 1;
+                    if last == slots { block_same_prev += 1; }
+                    if blocks.insert(slots.join("/")) { block_new_game += 1; }
+                    last = slots;
                 }
             }
         }
     }
-    for (kind, of) in KINDS.iter().zip(kinds) {
-        println!(
-            "{name}, {kind}: {} rows, {} refused; us per decision: the block adds {}; the row without it {}; new lines read {}",
-            of.block.len(),
-            of.refused,
-            summary(of.block),
-            summary(of.bare),
-            summary(of.read),
-        );
+    prof::ON.set(false);
+    println!("== {name}: {} files, {rows} rows (move, switch, preview: {kinds:?}), {refused} refused, {beliefs} beliefs", files.len());
+    println!("us per row, not instrumented: {}", summary(plain));
+    println!("us spread: {}", spread(slowest));
+    for (i, span) in prof::NAMES.iter().enumerate() {
+        let ns = prof::NS.with(|n| n[i].replace(0));
+        let calls = prof::CALLS.with(|n| n[i].replace(0));
+        totals.insert(i, (ns, calls));
+        println!("  {span:22} {:10.1} us/row {:10.1} calls/row", ns as f64 / 1000.0 / rows as f64, calls as f64 / rows as f64);
     }
+    prof::BITS.with(|b| for (k, v) in std::mem::take(&mut *b.borrow_mut()) { println!("  size {k}: {}", spread(v)); });
+    println!("  slots {slot_seen}: same as the decision before {slot_same_prev}, new in the game {slot_new_game}, distinct in the corpus {}", corpus.len());
+    println!("  blocks: same inputs as the decision before {block_same_prev}, new in the game {block_new_game}; slots changed per decision (0..6) {changed:?}");
 }
 
 fn main() {

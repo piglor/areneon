@@ -152,6 +152,7 @@ pub fn move_model(
     exact_size: Option<usize>,
     floor_ppm: i64,
 ) -> Option<MoveFit> {
+    crate::prof!("move_model");
     let all = inclusions(list, pool, floor_ppm);
     let forced: Vec<String> = all
         .iter()
@@ -168,7 +169,9 @@ pub fn move_model(
         .iter()
         .map(|m| Ratio::new(m.a.clone(), &m.b - &m.a))
         .collect::<Option<_>>()?;
-    let (_, weights) = integerise(&odds);
+    let (_, weights) = { crate::prof!("move_odds_integerise"); integerise(&odds) };
+    super::prof::bits("move_open", open.len() as u64);
+    super::prof::bits("move_weight_bits", weights.iter().map(BigInt::bits).max().unwrap_or(0));
     let weight_of: BTreeMap<&str, &BigInt> = open
         .iter()
         .zip(&weights)
@@ -255,6 +258,7 @@ pub fn move_model(
         .iter()
         .filter_map(|m| weight_of.get(m.id.as_str()).map(|w| (*w).clone()))
         .collect();
+    crate::prof!("move_draws");
     let full = elementary(&open_weights, highest - forced.len());
     let mut draws: Vec<(Ratio, Vec<Ratio>)> = Vec::new();
     for (size, prior) in &sizes {

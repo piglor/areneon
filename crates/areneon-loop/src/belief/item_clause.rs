@@ -91,6 +91,7 @@ pub struct ClauseTables {
 /// # Errors
 /// More slots than the DP is built for, or weights of different shapes.
 pub fn clause_tables(w: &ClauseWeights) -> Result<ClauseTables, ClauseError> {
+    crate::prof!("clause_tables");
     let slots = w.none.len();
     if slots > MAX_CLAUSE_SLOTS || w.items.len() != slots {
         return Err(ClauseError);
@@ -162,6 +163,7 @@ pub fn solve_item_clause(w: &ClauseWeights, enforce: bool) -> Result<ClauseResul
         return independent(w);
     }
     let tables = clause_tables(w)?;
+    crate::prof!("clause_marginals");
     let slots = tables.slots;
     let m = w.items.first().map_or(0, Vec::len);
     let size = 1usize << slots;

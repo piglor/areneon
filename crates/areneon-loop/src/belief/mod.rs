@@ -6,6 +6,7 @@ pub mod fields;
 pub mod item_clause;
 pub mod moves;
 pub mod prior;
+pub mod prof;
 pub mod ratio;
 pub mod sheet;
 pub mod slot;

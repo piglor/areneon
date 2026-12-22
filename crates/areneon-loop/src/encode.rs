@@ -1435,7 +1435,9 @@ impl SeatRows {
         probe: Option<&dyn TrapProbe>,
         opponent: &areneon_observe_core::reducer::state::Side,
     ) -> Result<(Vec<OpponentMon>, Result<Outcome, BeliefError>), BlockError> {
-        let input = self.trap_input();
+        crate::prof!("believe");
+        let input = { crate::prof!("trap_input"); self.trap_input() };
+        let read_span = crate::belief::prof::span(const { crate::belief::prof::id("read_evidence") });
         let check = match (&input, probe) {
             (None, _) => None,
             (Some(input), Some(probe)) => Some(ProbedCheck::new(input, probe)),
@@ -1544,6 +1546,7 @@ impl SeatRows {
             })
             .collect();
         let trapping = check.as_ref().map(|check| Trapping { check, mons: &foes });
+        drop(read_span);
         let found = belief(
             &setup.prior,
             &setup.vocabulary,
@@ -1727,6 +1730,7 @@ impl SeatRows {
         let serving = encoder.sheets.as_ref().ok_or_else(|| {
             EncodeError::Sheet("the encoder has the option and no sheet belief".into())
         })?;
+        crate::prof!("block_total");
         let probe: &dyn TrapProbe = serving.probe.as_ref();
         let built = match encoder.regime {
             Regime::Closed => self.belief_sheet(&serving.setup, Some(probe)),

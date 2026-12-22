@@ -43,7 +43,7 @@ impl Ratio {
         if den.is_zero() {
             return None;
         }
-        let g = num.gcd(&den);
+        let g = { crate::prof!("gcd"); super::prof::bits("gcd_den", den.bits()); num.gcd(&den) };
         if g.is_zero() {
             return Some(Self::zero());
         }
@@ -155,7 +155,7 @@ impl Ratio {
     }
 
     fn reduced(num: BigInt, den: BigInt) -> Self {
-        let g = num.gcd(&den);
+        let g = { crate::prof!("gcd"); super::prof::bits("gcd_den", den.bits()); num.gcd(&den) };
         if g.is_zero() || g.is_one() {
             return Self { num, den };
         }

@@ -144,7 +144,9 @@ fn solve(
     picked: usize,
     clause: bool,
 ) -> Result<Option<Solved>, BeliefError> {
+    crate::prof!("solve");
     let n = works.len();
+    let cells_span = super::prof::span(const { super::prof::id("cells_integerise") });
     // Each slot's cells on one integer scale, then the Item Clause DP over all slots.
     let mut cells: Vec<Vec<Cell>> = Vec::with_capacity(n);
     let mut scale = BigInt::from(1);
@@ -172,6 +174,8 @@ fn solve(
                 .collect(),
         );
     }
+    drop(cells_span);
+    let columns_span = super::prof::span(const { super::prof::id("clause_columns") });
     let item_ids: Vec<String> = cells
         .iter()
         .flat_map(|slot| slot.iter().filter_map(|c| c.item.clone()))
@@ -183,18 +187,22 @@ fn solve(
             .filter(|c| c.item.as_ref() == item)
             .fold(BigInt::zero(), |s, c| s + &c.weight)
     };
-    let solved = solve_item_clause(
-        &ClauseWeights {
+    let clause_weights = 
+        ClauseWeights {
             items: cells
                 .iter()
                 .map(|slot| item_ids.iter().map(|id| weight(slot, Some(id))).collect())
                 .collect(),
             none: cells.iter().map(|slot| weight(slot, None)).collect(),
-        },
-        clause,
-    )
+        };
+    drop(columns_span);
+    super::prof::bits("items", item_ids.len() as u64);
+    super::prof::bits("distinct_columns", (0..item_ids.len()).map(|j| clause_weights.items.iter().map(|r| r[j].clone()).collect::<Vec<_>>()).collect::<BTreeSet<_>>().len() as u64);
+    for r in clause_weights.items.iter() { super::prof::bits("clause_weight_bits", r.iter().map(BigInt::bits).max().unwrap_or(0)); }
+    let solved = solve_item_clause(&clause_weights, clause)
     .map_err(|_| BeliefError::EvidenceHasNoSupport)?;
     let z = solved.normaliser.clone();
+    super::prof::bits("normaliser_bits", z.bits());
     if z.is_zero() {
         return Ok(None);
     }
@@ -221,11 +229,14 @@ fn solve(
             reduced.insert(j, r.clone());
             Ok(r)
         };
+        let over_span = super::prof::span(const { super::prof::id("over_z") });
         let mut item_p: BTreeMap<Option<String>, Ratio> = BTreeMap::new();
         item_p.insert(None, over_z(joint(None))?);
         for id in &item_ids {
             item_p.insert(Some(id.clone()), over_z(joint(Some(id)))?);
         }
+        drop(over_span);
+        let forme_span = super::prof::span(const { super::prof::id("forme_p") });
         // The weight of each item over the slot's cells: the cells of one item split its joint in proportion to their weights.
         let mut item_weight: BTreeMap<Option<&String>, BigInt> = BTreeMap::new();
         for c in slot_cells {
@@ -245,6 +256,9 @@ fn solve(
                 formes.push((w.id.clone(), w.mega, p, w));
             }
         }
+        drop(forme_span);
+        super::prof::bits("formes_live", formes.len() as u64);
+        crate::prof!("marginals");
         let mut abilities: BTreeMap<String, Ratio> = BTreeMap::new();
         let mut spreads: BTreeMap<String, Ratio> = BTreeMap::new();
         let mut moves: BTreeMap<String, Ratio> = BTreeMap::new();
@@ -406,13 +420,14 @@ pub fn belief(
         return Err(BeliefError::TeamSize);
     }
     let picked = usize::try_from(picked).map_err(|_| BeliefError::TeamSize)?;
-    let ctx = Context::new(vocabulary, config.support_floor_ppm.unwrap_or(0));
+    let ctx = { crate::prof!("context"); Context::new(vocabulary, config.support_floor_ppm.unwrap_or(0)) };
     let hiding: BTreeSet<&str> = config
         .identity_hiding_abilities
         .iter()
         .map(String::as_str)
         .collect();
 
+    let species_span = super::prof::span(const { super::prof::id("species") });
     let hidden_by = hidden_species(prior, &vocabulary.shown_species);
     let mut chosen: Vec<(Species, bool)> = Vec::with_capacity(mons.len());
     for mon in mons {
@@ -439,6 +454,7 @@ pub fn belief(
         chosen.push((species, hides));
     }
 
+    drop(species_span);
     let own: Vec<SlotEvidence> = mons.iter().map(|m| m.evidence.clone()).collect();
     let shown: Vec<usize> = own
         .iter()
@@ -470,6 +486,7 @@ pub fn belief(
     if let Some(found) = trapping
         && !found.check.observed().is_empty()
     {
+        crate::prof!("trap_exclusions");
         if found.mons.len() != mons.len() {
             return Err(BeliefError::TrapCheckShape);
         }
@@ -484,6 +501,11 @@ pub fn belief(
         }
     }
 
+    for (i, mon) in mons.iter().enumerate() {
+        let settled = mon.evidence.settled;
+        let ev = SlotEvidence { settled: false, ..mon.evidence.clone() };
+        super::prof::slot(|| format!("{}|{}|{:?}|{:?}|{:?}|{mixed}\u{1}{settled}", i, species[i].id, ev, traps[i], mon.sheet));
+    }
     let mut memo = Memo::default();
     let work_of = |memo: &mut Memo, i: usize, ev: &SlotEvidence| {
         memo.work(

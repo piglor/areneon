@@ -143,6 +143,7 @@ pub struct ProbedCheck<'a> {
 impl<'a> ProbedCheck<'a> {
     #[must_use]
     pub fn new(input: &'a TrapInput, probe: &'a dyn TrapProbe) -> Self {
+        crate::prof!("unmodelled");
         Self {
             input,
             probe,
@@ -167,6 +168,7 @@ impl TrapCheck for ProbedCheck<'_> {
         if let Some(hit) = self.memo.borrow().get(candidate) {
             return hit.clone();
         }
+        crate::prof!("probe_scenario");
         let found = self
             .probe
             .shows(self.input, candidate)

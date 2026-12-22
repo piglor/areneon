@@ -225,6 +225,7 @@ fn slot_block(slot: &SlotBelief, mon: &OpponentMon, k: SheetK) -> Value {
 /// `disguise_unsettled`, as the bridge refuses it.
 #[must_use]
 pub fn closed_block(outcome: &Outcome, mons: &[OpponentMon], hash: &str, k: SheetK) -> Value {
+    crate::prof!("block_json");
     match outcome {
         Outcome::Mixture(_) => refused_block(mons, "disguise_unsettled", hash),
         Outcome::Slots(slots) => json!({

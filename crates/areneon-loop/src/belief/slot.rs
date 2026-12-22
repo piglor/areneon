@@ -304,6 +304,7 @@ pub fn slot_work(
     trap: Option<&BTreeSet<String>>,
     sheet: Option<&SheetEntry>,
 ) -> Result<Vec<FormeWork>, BeliefError> {
+    crate::prof!("slot_work");
     let mega_of =
         |f: &Forme| -> Result<bool, BeliefError> { Ok(is_mega(species, f, ctx.entry(&f.id)?)) };
     // An ability that differs from the sheet's is the battle's change, not the set's: it is no evidence and the own request's
@@ -544,6 +545,7 @@ pub fn slot_work(
         };
         let abilities = claim.map_or(dist, only);
 
+        crate::prof!("slot_items");
         let stone = entry.required_item.clone();
         let full: Dist<Option<String>> = match stone {
             Some(s) => only(Some(s)),
