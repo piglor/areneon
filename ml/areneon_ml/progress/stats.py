@@ -151,18 +151,25 @@ def _draws(key: bytes, n: int, count: int) -> list[int]:
     return out
 
 
-def pair_interval(values: Sequence[int], key: bytes, *, b_boot: int = B_BOOT) -> PairInterval:
+def pair_interval(
+    values: Sequence[int],
+    key: bytes,
+    *,
+    b_boot: int = B_BOOT,
+    tail_permille: int = TAIL_PERMILLE,
+) -> PairInterval:
     """Mean and percentile bootstrap interval of per-pair integer values in half-games.
 
     ``values`` are pair scores (0 to 4) or per-pair differences (-4 to 4). The mean is
-    ``sum / (4 n)`` in parts per million, rounded down; the bounds round outward.
+    ``sum / (4 n)`` in parts per million, rounded down; the bounds round outward. With
+    ``tail_permille`` 50 the lower bound is the one-sided 95% one.
     """
     n = len(values)
     if n < 1 or b_boot < MIN_RESAMPLES:
         raise ValueError("an interval needs at least one pair and two resamples")
     draws = _draws(key, n, n * b_boot)
     sums = sorted(sum(values[j] for j in draws[b * n : (b + 1) * n]) for b in range(b_boot))
-    tail = b_boot * TAIL_PERMILLE // 1000
+    tail = b_boot * tail_permille // 1000
     denominator = HALVES_PER_PAIR * n
     return PairInterval(
         mean_ppm=sum(values) * PPM // denominator,
