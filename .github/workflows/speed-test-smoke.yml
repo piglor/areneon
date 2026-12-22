@@ -6,6 +6,9 @@ name: speed-test-smoke
 # tests run first with the whole history, so the check that its pin is in the history of this commit is never skipped here.
 # Only for pull requests that touch what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
 on:
+  # THROWAWAY (trial branch only)
+  push:
+    branches: [1726-speed-test-trial]
   pull_request:
     paths:
       - .github/workflows/speed-test-smoke.yml
@@ -22,6 +25,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: speed-test-smoke-${{ github.ref }}
@@ -42,6 +46,20 @@ jobs:
       - run: uv sync --locked
       - name: the notebook's own tests, with the whole history
         run: uv run --no-sync pytest tests/scripts/test_speed_test_notebook.py tests/scripts/test_speed_test.py --no-cov -p no:cacheprovider -rs
+      - name: THROWAWAY (trial branch only) - the module's CI artifact, packed as its Release would be
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILT: e9e1463c51c76d44f1f485b0b8be41cae5de1e55
+        run: |
+          set -euo pipefail
+          run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow native-module.yml --event workflow_dispatch --limit 100 --json databaseId,displayTitle,conclusion,headSha \
+            --jq "[.[] | select(.headSha == \"$BUILT\" and .displayTitle == \"native module @ $BUILT\" and .conclusion == \"success\")] | (.[0].databaseId // empty)")
+          echo "module run $run"
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/dl"
+          pinned=$(sed -n 's/.*PINNED_NINJASK_COMMIT = "\([0-9a-f]\{40\}\)".*/\1/p' packages/showdown-bridge/src/ninjask-pin.ts)
+          python3 -I scripts/native_module_release.py pack --download "$RUNNER_TEMP/dl" --pinned "$pinned" --sha "$BUILT" --out "$RUNNER_TEMP/releases/native-module-${BUILT:0:12}"
+          ls -l "$RUNNER_TEMP/releases/"*
+          test "$RUNNER_TEMP" = /home/runner/work/_temp
       # As root, like a rented runtime: the install uses apt-get and the system Python.
       - name: the notebook from its first cell to its last, in smoke mode
         run: |
