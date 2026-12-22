@@ -52,3 +52,15 @@ def test_a_vocabulary_without_the_data_keeps_the_old_state(player: str) -> None:
     bare = {k: v for k, v in VOCAB.history_data.items() if k != "field_activations"}
     state = _state(player, 2, replace(VOCAB, history_data=bare))
     assert "fairylock" not in state.field_conditions
+
+
+@pytest.mark.parametrize("player", PLAYERS)
+def test_it_is_gone_at_the_end_of_turn_request_of_the_last_turn(player: str) -> None:
+    """The engine counts it down in the residual phase, before `|upkeep`, so a replacement
+    request at the end of that turn no longer sees it."""
+    lines = _through(player, 3)
+    upkeep = len(lines) - 1 - lines[::-1].index("|upkeep")
+    before = reduce_channel(player, lines[:upkeep], BATTLE["teams"][player], VOCAB)
+    after = reduce_channel(player, lines[: upkeep + 1], BATTLE["teams"][player], VOCAB)
+    assert "fairylock" in before.field_conditions
+    assert "fairylock" not in after.field_conditions

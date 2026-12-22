@@ -85,7 +85,7 @@ def test_the_encoder_version_names_the_harness_option_set() -> None:
     code, records = run(job("encoder", "encoder-version", "-", "-"))
     assert code == 0
     assert list(records[0]["value"]) == [ref.OPTION_SET]
-    assert records[0]["value"][ref.OPTION_SET].startswith("enc1:")
+    assert records[0]["value"][ref.OPTION_SET].startswith("enc2:")
 
 
 def test_an_encoding_refusal_is_a_record(monkeypatch: pytest.MonkeyPatch) -> None:

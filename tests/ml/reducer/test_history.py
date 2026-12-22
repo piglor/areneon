@@ -438,6 +438,22 @@ def _counts(move: str, action: list[str], who: str) -> int:
     return int(mon(state, "opponent", "a" if who == _FOE else "b")["times_attacked"])
 
 
+def _attackers(move: str, action: list[str], who: str) -> list[str] | None:
+    state = facts([*HEAD, *turn(1), f"|move|p1a: Alpha|{move}|{_FOE}", *action])
+    return mon(state, "opponent", "a" if who == _FOE else "b")["attackers_this_turn"]  # type: ignore[no-any-return]
+
+
+def test_the_attackers_follow_the_hits_that_count() -> None:
+    both = [_absorbed(_FOE), f"|-anim|p1a: Alpha|Dragon Darts|{_FOE_B}", _absorbed(_FOE_B)]
+    assert _attackers("Dragon Darts", both, _FOE) == ["own:a"]
+    assert _attackers("Dragon Darts", both, _FOE_B) == ["own:a"]
+    assert _attackers("Dragon Darts", [_absorbed(_FOE), _absorbed(_FOE)], _FOE) == []
+    assert _attackers("Double Hit", [_dealt(_FOE), _absorbed(_FOE_B)], _FOE_B) == []
+    ended = [_absorbed(_FOE), _absorbed(_FOE), f"|-hitcount|{_FOE}|2"]
+    assert _attackers("Population Bomb", ended, _FOE) == ["own:a"]
+    assert _attackers("Population Bomb", [_absorbed(_FOE), f"|-hitcount|{_FOE_B}|1"], _FOE) == []
+
+
 def test_a_smart_target_move_that_hit_two_pokemon_counts_one_hit_on_each() -> None:
     def both(first: str, second: str) -> list[str]:
         return [first, f"|-anim|p1a: Alpha|Dragon Darts|{_FOE_B}", second]
@@ -810,6 +826,29 @@ def test_faints_the_last_move_pending_slots_and_volatiles() -> None:
         "after_residual": False,
     }
     assert facts([*HEAD, "|-start|p1a: Alpha|"]) == {"refused": "malformed_line"}
+
+
+def test_an_end_line_ends_every_numbered_or_stat_suffixed_form_of_a_volatile() -> None:
+    stock = [
+        *HEAD,
+        *turn(1),
+        "|-start|p1a: Alpha|stockpile1",
+        *END,
+        *turn(2),
+        "|-start|p1a: Alpha|stockpile2",
+        "|-start|p1a: Alpha|perish3",
+        "|-start|p1b: Beta|stockpile1",
+    ]
+    assert sorted(mon(facts(stock), "own", "a")["volatile_started"]) == [
+        "perish3",
+        "stockpile1",
+        "stockpile2",
+    ]
+    ended = facts([*stock, "|-end|p1a: Alpha|Stockpile"])
+    assert sorted(mon(ended, "own", "a")["volatile_started"]) == ["perish3"]
+    assert sorted(mon(ended, "own", "b")["volatile_started"]) == ["stockpile1"]
+    stat = facts([*HEAD, "|-start|p1a: Alpha|protosynthesisatk", "|-end|p1a: Alpha|Protosynthesis"])
+    assert mon(stat, "own", "a")["volatile_started"] == {}
     assert (
         facts([*HEAD, "|-start|p1c: Nobody|confusion", "|-end|p1c: Nobody|confusion"])["turn"] == 0
     )

@@ -69,7 +69,7 @@ from areneon_ml.reducer.state import STAT_KEYS
 from areneon_ml.reducer.vocab import PROTOCOL_VOLATILES
 
 # Bump when the meaning of a feature changes without its name or width changing.
-ENCODER_FORMAT = 1
+ENCODER_FORMAT = 2
 
 REQUEST_KINDS = ("preview", "move", "forceSwitch")
 GENDERS = (None, "M", "F", "N")
@@ -548,7 +548,10 @@ class Layout:
 
 
 def encoder_version(
-    game: GameData, config: EncoderConfig, history_facts_format: str = HISTORY_FACTS_FORMAT
+    game: GameData,
+    config: EncoderConfig,
+    history_facts_format: str = HISTORY_FACTS_FORMAT,
+    encoder_format: int | None = None,
 ) -> str:
     """``enc<format>:`` + SHA-256 of everything the feature values depend on.
 
@@ -565,9 +568,14 @@ def encoder_version(
     ``history_facts_format`` names the history-facts format the ``history_facts`` option's columns
     were computed under; only a verified rebind (``checkpoint/rebind.py``) names another than the
     current one, to give the version a checkpoint of the previous format carries.
+
+    ``encoder_format`` is the ``ENCODER_FORMAT`` the version is stated under: only the check of a
+    record made under an older one (``scripts/verify_encoder_rebind.py``) names another than the
+    current one; the values the encoder computes are always the current format's.
     """
+    encoder_format = ENCODER_FORMAT if encoder_format is None else encoder_format
     body: dict[str, Any] = {
-        "encoder_format": ENCODER_FORMAT,
+        "encoder_format": encoder_format,
         "engine_data_hash": game.engine_data_hash,
         "attribute_digest": game.attribute_digest,
         "config": config.as_dict(),
@@ -692,7 +700,7 @@ def encoder_version(
                 "belief_priority_kind": "none",
                 "refusals": list(rows_of.BELIEF_REFUSALS),
             }
-    return f"enc{ENCODER_FORMAT}:{sha256_hex(jcs(body))}"
+    return f"enc{encoder_format}:{sha256_hex(jcs(body))}"
 
 
 def bucket(text: str, buckets: int) -> int:

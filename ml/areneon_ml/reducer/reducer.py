@@ -658,11 +658,7 @@ class _Reducer:
         _arity(line, 1, 1)
         self._require_stall_outcome(line)
         self.state.turn = _integer(line.args[0], line)
-        for name, duration in self._activations.items():
-            began = self.state.field_started.get(name)
-            if began is not None and self.state.turn - began >= duration:
-                self.state.field_conditions.discard(name)
-                del self.state.field_started[name]
+        self._expire_activations(0)
         self._actions, self._actor = 0, None
         self._guards.clear()
         for side in (self.state.own, self.state.opponent):
@@ -725,6 +721,7 @@ class _Reducer:
             self._acted(self._mon(line.args[0], line))
         elif line.kind == "upkeep":
             self._actor = None
+            self._expire_activations(1)
         elif line.kind == "-singleturn":
             side, _, _ = self._ref(line.args[0], line)
             shown = to_id(line.args[1].removeprefix("move: "))
@@ -1473,6 +1470,16 @@ class _Reducer:
         if line.args[0].startswith("move: ") and found in self._activations:
             self.state.field_conditions.add(found)
             self.state.field_started.setdefault(found, self.state.turn)
+
+    def _expire_activations(self, early: int) -> None:
+        """End the activated conditions whose duration has run out. The engine counts a condition
+        down in the residual phase, before `|upkeep`, so an end-of-turn request already sees it
+        gone (`early` is 1 at that line); the turn line is the fallback for a log without one."""
+        for name, duration in self._activations.items():
+            began = self.state.field_started.get(name)
+            if began is not None and self.state.turn - began >= duration - early:
+                self.state.field_conditions.discard(name)
+                del self.state.field_started[name]
 
     def _fieldend(self, line: _Line) -> None:
         _, found = self._field_effect(line)

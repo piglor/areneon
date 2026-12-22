@@ -71,7 +71,7 @@ def test_the_ready_message_names_the_worker_it_is(tmp_path: Path) -> None:
     message = ready["message"]
     assert message["contracts"] == hello()["message"]["contracts"]
     assert message["encoder_version"] == encoder_version(game(), TINY_MODEL.encoder)
-    assert message["encoder_version"].startswith("enc1:")
+    assert message["encoder_version"].startswith("enc2:")
     assert message["engine_data_hash"] == ENGINE_DATA_HASH
     assert [c["role"] for c in message["checkpoints"]] == ["battle", "preview"]
 

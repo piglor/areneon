@@ -7,6 +7,7 @@ import { GOLDEN_DIR, goldenBattle } from "../src/golden.ts";
 import { goldenHistoryFactsData } from "../src/history-facts-data.ts";
 import { type Engine, loadEngine } from "../src/index.ts";
 import { loadRandomCorpus, pendingFirstActor, playRandomBattle, type RandomBattleFile } from "../src/random-corpus.ts";
+import { sweepSpecs } from "../src/random-sweep.ts";
 import { randomLegalActor } from "../src/random-legal.ts";
 import type { Actor } from "../src/runner.ts";
 
@@ -36,6 +37,8 @@ const hit = (what: string, when = true): void => {
 const refusals = new Map<string, number>();
 let requestsChecked = 0;
 let unknownSkipped = 0;
+/** Set in the sweep over fresh battles: a volatile the facts hold and the engine does not is a difference. */
+let strictVolatiles = false;
 
 type Diff = string;
 
@@ -87,7 +90,14 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
       else expect(f.moves_used, "an opponent's moves_used is not known").toBeNull();
       for (const id of Object.keys(f.volatile_started)) {
         const v = p.volatiles[id];
-        if (v === undefined) continue; // an id the engine names differently (a derived name): not compared
+        if (v === undefined) {
+          // A volatile the facts hold and the engine does not (an ended one the lines named differently): compared in the sweep only, where
+          // the id is looked up as the engine names it (the id itself, without a number, without a stat suffix) and an ability's own state is left out.
+          const candidates = [id, id.replace(/\d+$/, ""), id.replace(/(atk|def|spa|spd|spe)$/, "")];
+          const ownAbility = [p.ability, p.baseAbility].some((a: unknown) => String(a) === id);
+          if (strictVolatiles && !ownAbility && !candidates.some((c) => p.volatiles[c] !== undefined)) diffs.push(`${where}: ${at} volatile_started ${id}: in the facts, not in the engine`);
+          continue;
+        }
         hit("volatile_started present");
       }
     }
@@ -237,6 +247,19 @@ describe("history facts equal the live engine's fields at every request of both 
       expect(exercised.get(what) ?? 0, what).toBeGreaterThan(0);
     }
   });
+
+  // The sweep over fresh random battles (CI: `.github/workflows/sweep-random.yml`): `ARENEON_SWEEP_FROM` and `ARENEON_SWEEP_COUNT` name its range.
+  // The differences are written to `ARENEON_SWEEP_OUT` (one line each) and the test fails on any.
+  it.skipIf(process.env.ARENEON_SWEEP_COUNT === undefined)("fresh random battles: the facts equal the engine's fields at every request", async () => {
+    strictVolatiles = true;
+    const from = Number(process.env.ARENEON_SWEEP_FROM ?? "0");
+    const all: Diff[] = [];
+    for (const spec of sweepSpecs(engine, from, Number(process.env.ARENEON_SWEEP_COUNT))) all.push(...(await replay(spec as Spec)));
+    strictVolatiles = false;
+    if (process.env.ARENEON_SWEEP_OUT !== undefined) appendFileSync(process.env.ARENEON_SWEEP_OUT, all.map((d) => `facts ${d}\n`).join(""));
+    console.log(`sweep ${from}+${process.env.ARENEON_SWEEP_COUNT}: ${all.length} differences, first:\n${all.slice(0, 20).join("\n")}`);
+    expect(all).toEqual([]);
+  }, 7_200_000);
 
   it("has teeth: one fact computed off by one is seen", async () => {
     if (SKIP.size > 0) return;

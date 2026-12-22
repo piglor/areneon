@@ -12,7 +12,9 @@ import {
   exportHistoryFactsData,
   externalActionSources,
   gemTags,
+  fieldActivations,
   goldenHistoryFactsData,
+  hitLoopMoves,
   HISTORY_FACTS_DIR,
   HistoryFactsDataError,
   historyFactsDataHash,
@@ -125,5 +127,18 @@ describe("a source that no longer has the shape the reader expects is a typed fa
     expect(externalActionSources(DEFAULT_SHOWDOWN_DIR, { ...table, abilities: table.abilities.filter((a) => a.id === "static") })).toEqual([]);
     // the one live extraction of each stays untouched
     expect(gemTags(DEFAULT_SHOWDOWN_DIR)).toEqual(["gem"]);
+  });
+});
+
+describe("the hit-loop and field-activation data", () => {
+  it("reads the smartTarget, multiaccuracy and -fieldactivate moves of the format from the engine's source", () => {
+    expect(hitLoopMoves(DEFAULT_SHOWDOWN_DIR, table)).toEqual({ smart: ["dragondarts"], multiaccuracy: [{ move: "populationbomb", hits: 10 }, { move: "tripleaxel", hits: 3 }] });
+    expect(fieldActivations(DEFAULT_SHOWDOWN_DIR, table)).toEqual([{ id: "fairylock", duration: 2 }]);
+  });
+
+  it("refuses a format that has an item shortening a multiaccuracy move (Loaded Dice)", () => {
+    const withDice = { ...table, items: [...(table.items ?? []), { id: "loadeddice" }] };
+    expect(() => hitLoopMoves(DEFAULT_SHOWDOWN_DIR, withDice)).toThrow(/loadeddice.*multiaccuracy/);
+    expect(() => hitLoopMoves(DEFAULT_SHOWDOWN_DIR, table)).not.toThrow();
   });
 });

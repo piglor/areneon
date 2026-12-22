@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -25,6 +26,7 @@ from areneon_ml.checkpoint.record import read_record
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout
 from areneon_ml.loop.records import features_hash, policy_id
+from areneon_ml.model import encoder
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.options import sheet_set
@@ -33,6 +35,12 @@ from areneon_ml.progress.run import ProgressError, _source
 
 class PairIdentityError(ValueError):
     """The pair cannot be named: the run, the generation or a record is not a public pair's."""
+
+
+def _format_of(version: str) -> int | None:
+    """The encoder format an ``enc<N>:<hash>`` version names, or None for any other text."""
+    match = re.fullmatch(r"enc(\d+):[0-9a-f]+", version)
+    return None if match is None else int(match.group(1))
 
 
 def _encoder_version_at(
@@ -48,6 +56,14 @@ def _encoder_version_at(
     current = encoder_version(game, config.model.encoder)
     if stored == current:
         return current
+    written = _format_of(stored)
+    if written is not None and written < encoder.ENCODER_FORMAT:
+        raise PairIdentityError(
+            f"the pair's encoder version was written under encoder format {written}, this "
+            f"checkout's is {encoder.ENCODER_FORMAT}: a pair of the Regulation M-C lineage can "
+            "be read only by the code of the last commit with encoder format 1 (see "
+            "docs/architecture/reducer-encoder.md, 'A historical cut')"
+        )
     try:
         rebinds = None if rebind_dir is None else load_rebinds(rebind_dir)
         rebound = stored in old_versions(game, config.model.encoder, rebinds)

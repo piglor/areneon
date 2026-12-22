@@ -6,10 +6,11 @@
 // half of the Pokémon hold their Mega Stone when they have one. The found
 // specs are committed; CI replays them and never re-runs this search.
 // SHOWDOWN_DIR points at another built checkout (a worktree without its own).
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadEngine, type PokemonSet } from "../src/engine.ts";
-import { GOLDEN_DIR, GOLDEN_FORMAT } from "../src/golden.ts";
+import { loadEngine } from "../src/engine.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
+import { teamDrawer } from "../src/random-teams.ts";
 import {
   playRandomBattle,
   RANDOM_DIR,
@@ -21,99 +22,8 @@ import {
 const BATTLES = 40;
 const engine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
 
-let state = 0x5eed1234;
-const next = (): number => {
-  state = (state + 0x6d2b79f5) >>> 0;
-  let t = Math.imul(state ^ (state >>> 15), state | 1);
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-};
-const pick = <T>(items: T[]): T => items[Math.floor(next() * items.length)] as T;
-
-interface Named {
-  id: string;
-  name: string;
-}
-const data = JSON.parse(readFileSync(join(GOLDEN_DIR, "engine-data.json"), "utf8")) as {
-  species: Named[];
-  moves: Named[];
-  items: Named[];
-};
-const moveIds = new Set(data.moves.map((m) => m.id));
-const format = engine.sim.Dex.formats.get(GOLDEN_FORMAT);
-// The narrow interfaces have no learnsets; this script reads them untyped.
-interface RawDex {
-  species: {
-    get(name: string): {
-      exists: boolean;
-      id: string;
-      name: string;
-      abilities: Record<string, string>;
-    };
-    getLearnsetData?(id: string): { learnset?: Record<string, unknown> };
-  };
-  moves: { get(name: string): { name: string } };
-  items: { get(name: string): { megaStone?: Record<string, string> } };
-}
-const dex = engine.sim.Dex.mod(format.mod) as unknown as RawDex;
-const validator = engine.sim.TeamValidator.get(GOLDEN_FORMAT);
-
-const stones = new Map<string, string[]>();
-for (const item of data.items) {
-  for (const base of Object.keys(dex.items.get(item.name).megaStone ?? {})) {
-    stones.set(base, [...(stones.get(base) ?? []), item.name]);
-  }
-}
-
-function randomSet(): PokemonSet {
-  for (;;) {
-    const species = dex.species.get(pick(data.species).name);
-    if (!species.exists) continue;
-    const learnt = Object.keys(dex.species.getLearnsetData?.(species.id)?.learnset ?? {}).filter((m) =>
-      moveIds.has(m),
-    );
-    if (learnt.length < 4) continue;
-    const moves: string[] = [];
-    while (moves.length < 4) {
-      const move = dex.moves.get(pick(learnt)).name;
-      if (!moves.includes(move)) moves.push(move);
-    }
-    const stone = stones.get(species.name);
-    const item = stone && next() < 0.5 ? pick(stone) : pick(data.items).name;
-    return {
-      name: "",
-      species: species.name,
-      item,
-      ability: pick(Object.values(species.abilities)),
-      moves,
-      nature: "Serious",
-      gender: "",
-      evs: { hp: 4, atk: 0, def: 0, spa: 0, spd: 0, spe: 4 },
-      ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 },
-      level: 50,
-    };
-  }
-}
-
-function randomTeam(): PokemonSet[] {
-  for (let attempt = 0; attempt < 2000; attempt++) {
-    const team = Array.from({ length: 6 }, randomSet);
-    for (let repair = 0; repair < 40; repair++) {
-      const problems = validator.validateTeam(team);
-      if (!problems || problems.length === 0) return team;
-      // Re-roll every Pokémon a problem names.
-      let changed = false;
-      team.forEach((set, i) => {
-        if (problems.some((p) => p.includes(set.species))) {
-          team[i] = randomSet();
-          changed = true;
-        }
-      });
-      if (!changed) break;
-    }
-  }
-  throw new Error("no valid random team found");
-}
+const drawer = teamDrawer(engine, 0x5eed1234);
+const randomTeam = drawer.team;
 
 rmSync(RANDOM_DIR, { recursive: true, force: true });
 mkdirSync(RANDOM_DIR, { recursive: true });

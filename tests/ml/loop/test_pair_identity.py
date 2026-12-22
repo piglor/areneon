@@ -20,6 +20,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop import pair_identity as module
 from areneon_ml.loop.pair_identity import PairIdentityError, main, pair_identity
 from areneon_ml.loop.records import policy_id
+from areneon_ml.model import encoder as encoder_module
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.regulation import ACTIVE_FORMAT
@@ -223,12 +224,24 @@ def test_runs_as_a_module_and_writes_nothing(tmp_path: Path) -> None:
     assert _snapshot(FIXTURE) == before
 
 
+def test_a_pair_of_an_older_encoder_format_is_refused_with_its_reason() -> None:
+    """The Regulation M-C lineage was written under encoder format 1: this checkout, which has
+    format 2, names the format and the code that reads it instead of a generic mismatch."""
+    with pytest.raises(
+        PairIdentityError, match=r"written under encoder format 1, this checkout's is 2"
+    ):
+        pair_identity(OLD_FIXTURE, 2, "m0", OLD_ENGINE_DATA)
+
+
 def test_states_the_current_encoder_version_for_a_rebound_pair_and_refuses_any_other(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """A checkpoint of the old cut is played at this one through an approved rebind: the worker
-    states the current version, and a version no approved record rebinds is refused (#1636)."""
+    """The rebind mechanism, run under the encoder format the committed record was made under
+    (the checkout's own is newer, so the record itself rebinds nothing here).
 
+    A checkpoint of the old cut is played at this one through an approved rebind: the worker
+    states the current version, and a version no approved record rebinds is refused (#1636)."""
+    monkeypatch.setattr(encoder_module, "ENCODER_FORMAT", 1)
     stored = pair_identity(OLD_FIXTURE, 2, "m0")["encoder_version"]
     game = GameData.from_table(json.loads(OLD_ENGINE_DATA.read_text(encoding="utf-8")))
     config = read_run_config(layout.read_json(OLD_FIXTURE / "run-config.json"))

@@ -34,7 +34,7 @@ use crate::reducer_driver::{ReducerData, engine_file, feed_line, make_reducer};
 use crate::sheet_block;
 
 /// `ENCODER_FORMAT`: bumped when a value is computed differently with the same names and widths.
-pub const ENCODER_FORMAT: i64 = 1;
+pub const ENCODER_FORMAT: i64 = 2;
 const REQUEST: &str = "|request|";
 /// The lists of the engine-data export whose ids the encoder indexes in export order.
 const INDEXED: [&str; 7] = [

@@ -80,7 +80,7 @@ def test_run_prints_one_canonical_line_and_builds_the_node_player_from_its_flags
     assert kwargs["run_dir"] == (tmp_path / "r").resolve()
     assert kwargs["config_path"] == (tmp_path / "r").resolve() / "run-config.json"
     assert kwargs["engine_data"] == DATA.resolve()
-    assert kwargs["encoder_version"].startswith("enc1:")
+    assert kwargs["encoder_version"].startswith("enc2:")
     assert kwargs["play_script"] == "packages/showdown-bridge/scripts/play-generation.ts"
     assert (kwargs["policy_workers"], kwargs["game_processes"]) == (1, 1)
 

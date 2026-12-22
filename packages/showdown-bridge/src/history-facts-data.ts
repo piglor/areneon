@@ -222,6 +222,13 @@ export function hitLoopMoves(dir: string, table: FactsTable): { smart: string[];
     }
   }
   if (!anySmart || !anyMultiaccuracy) throw new HistoryFactsDataError("no smartTarget or multiaccuracy move found in the engine source");
+  // An item that removes `multiaccuracy` (Loaded Dice) shortens such a move without a failed check, which the reader's rule cannot tell from a
+  // sequence that ran to its last hit: a format that holds one is refused, not read wrongly.
+  const items = new Set((table.items ?? []).map((i) => i.id));
+  for (const block of readFileSync(join(dir, "data", "items.ts"), "utf8").split(/\n\t(?=[a-z0-9]+: \{)/)) {
+    const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
+    if (id !== undefined && items.has(id) && /delete move\.multiaccuracy/.test(block)) throw new HistoryFactsDataError(`the format has the item ${id}, which shortens a multiaccuracy move with no failed check: the history facts cannot read it`);
+  }
   return { smart: smart.sort(), multiaccuracy: multiaccuracy.sort((a, b) => (a.move < b.move ? -1 : 1)) };
 }
 

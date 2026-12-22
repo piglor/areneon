@@ -352,6 +352,17 @@ describe("hits, hurt and attackers", () => {
       expect(counts("Dragon Darts", both(absorbed(foeA), absorbed(foeB)), foeB)).toBe(1);
       expect(counts("Dragon Darts", both(absorbed(foeA), `|-end|${foeB}|Substitute`), foeB)).toBe(1);
     });
+    it("the attackers this turn follow the hits that count: a Substitute's hit of a smart-target move, or of a move that ended at a failed check, names the user", () => {
+      const attackers = (move: string, action: string[], who: string): string[] | null =>
+        mon(run([...HEAD, ...TURN(1), `|move|p1a: Alpha|${move}|${foeA}`, ...action]), "opponent", who === foeA ? "a" : "b").attackers_this_turn;
+      const both = [absorbed(foeA), `|-anim|p1a: Alpha|Dragon Darts|${foeB}`, absorbed(foeB)];
+      expect(attackers("Dragon Darts", both, foeA)).toEqual(["own:a"]);
+      expect(attackers("Dragon Darts", both, foeB)).toEqual(["own:a"]);
+      expect(attackers("Dragon Darts", [absorbed(foeA), absorbed(foeA)], foeA)).toEqual([]);
+      expect(attackers("Double Hit", [dealt(foeA), absorbed(foeB)], foeB)).toEqual([]);
+      expect(attackers("Population Bomb", [absorbed(foeA), absorbed(foeA), `|-hitcount|${foeA}|2`], foeA)).toEqual(["own:a"]);
+      expect(attackers("Population Bomb", [absorbed(foeA), `|-hitcount|${foeB}|1`], foeA)).toEqual([]);
+    });
     it("a smart-target move that hit one Pokemon twice counts a Substitute's hits as any move's, and a move not marked counts none", () => {
       expect(counts("Dragon Darts", [absorbed(foeA), absorbed(foeA)], foeA)).toBe(0);
       expect(counts("Dragon Darts", [dealt(foeA), absorbed(foeA)], foeA)).toBe(0);
@@ -567,6 +578,16 @@ describe("faints, the field's last move, pending slots and volatiles", () => {
     expect(code(() => run([...HEAD, "|-start|p1a: Alpha|"]))).toBe("malformed_line");
     expect(run([...HEAD, "|-start|p1c: Nobody|confusion", "|-end|p1c: Nobody|confusion"]).turn).toBe(0);
     expect(mon(run([...HEAD, "|-start|p1a: Alpha|move: Taunt", "|-start|p1a: Alpha|move: Taunt"]), "own", "a").volatile_started.taunt?.after_residual).toBe(true);
+  });
+
+  it("ends every numbered or stat-suffixed form of a volatile at its end line", () => {
+    const stock = [...HEAD, ...TURN(1), "|-start|p1a: Alpha|stockpile1", ...END, ...TURN(2), "|-start|p1a: Alpha|stockpile2", "|-start|p1a: Alpha|perish3", "|-start|p1b: Beta|stockpile1"];
+    expect(Object.keys(mon(run(stock), "own", "a").volatile_started)).toEqual(["perish3", "stockpile1", "stockpile2"]);
+    const ended = run([...stock, "|-end|p1a: Alpha|Stockpile"]);
+    expect(Object.keys(mon(ended, "own", "a").volatile_started)).toEqual(["perish3"]);
+    expect(Object.keys(mon(ended, "own", "b").volatile_started)).toEqual(["stockpile1"]);
+    const stat = run([...HEAD, "|-start|p1a: Alpha|protosynthesisatk", "|-end|p1a: Alpha|Protosynthesis"]);
+    expect(mon(stat, "own", "a").volatile_started).toEqual({});
   });
 });
 

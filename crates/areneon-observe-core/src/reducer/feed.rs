@@ -969,7 +969,7 @@ impl<'a> Reducer<'a> {
         p.arity(1, Some(1))?;
         self.require_stall_outcome()?;
         self.state.turn = integer(p.arg(0))?;
-        self.expire_activations();
+        self.expire_activations(0);
         self.actions = 0;
         self.actor = None;
         self.guards.clear();
@@ -1090,6 +1090,7 @@ impl<'a> Reducer<'a> {
             }
             "upkeep" => {
                 self.actor = None;
+                self.expire_activations(1);
                 Ok(())
             }
             "-singleturn" => {
@@ -2498,15 +2499,17 @@ impl<'a> Reducer<'a> {
             .map(|&(_, duration)| duration)
     }
 
-    /// The `turn` line's end of the conditions whose duration has run out.
-    fn expire_activations(&mut self) {
+    /// The end of the activated conditions whose duration has run out. The engine counts a condition down in the residual phase,
+    /// before `|upkeep`, so an end-of-turn request already sees it gone (`early` is 1 at that line); the `turn` line is the
+    /// fallback for a log without one.
+    fn expire_activations(&mut self, early: i64) {
         let turn = self.state.turn;
         let Some(data) = self.vocab.history else {
             return;
         };
         for &(name, duration) in data.field_activations {
             let began = counter_get(self.state.field_started.as_slice(), name);
-            if began.is_some_and(|began| turn - began >= duration) {
+            if began.is_some_and(|began| turn - began >= duration - early) {
                 self.state
                     .field_conditions
                     .remove_where(|id| id.as_str() == name);
@@ -2987,9 +2990,15 @@ mod tests {
         assert_eq!(up(&reducer), (true, Some(1)));
         reducer.feed("|-fieldactivate|move: Fairy Lock").unwrap();
         assert_eq!(up(&reducer), (true, Some(1)));
+        reducer.feed("|upkeep").unwrap();
+        assert_eq!(up(&reducer), (true, Some(1)));
         reducer.feed("|turn|2").unwrap();
         assert_eq!(up(&reducer), (true, Some(1)));
-        reducer.feed("|turn|3").unwrap();
+        reducer.feed("|upkeep").unwrap();
+        assert_eq!(up(&reducer), (false, None));
+        reducer.feed("|-fieldactivate|move: Fairy Lock").unwrap();
+        assert_eq!(up(&reducer), (true, Some(2)));
+        reducer.feed("|turn|4").unwrap();
         assert_eq!(up(&reducer), (false, None));
         // other `-fieldactivate` lines change nothing, and a reducer without the history data keeps the old state
         reducer.feed("|-fieldactivate|move: Pay Day").unwrap();

@@ -271,6 +271,19 @@ pub(crate) fn to_id(text: &str) -> Res<Id> {
 }
 
 /// The reference's `effectId`: `toId` of the text without a leading `[a-z ]+: `.
+/// `_DERIVED_SUFFIX.sub("", id)`: the id without a trailing number or stat suffix.
+fn strip_derived(id: &str) -> &str {
+    if id.bytes().last().is_some_and(|b| b.is_ascii_digit()) {
+        return id.trim_end_matches(|c: char| c.is_ascii_digit());
+    }
+    for suffix in ["atk", "def", "spa", "spd", "spe"] {
+        if let Some(stripped) = id.strip_suffix(suffix) {
+            return stripped;
+        }
+    }
+    id
+}
+
 pub(crate) fn effect_id(text: &str) -> Res<Id> {
     let run = text
         .char_indices()
@@ -1500,18 +1513,24 @@ impl<'a> HistoryReader<'a> {
             o.hit_count += 1;
             o.times_attacked = o.hit_base + if damaged { o.hit_count } else { 0 };
             if damaged {
-                match seen {
-                    None => o.attackers_unsettled = true,
-                    Some(code) => {
-                        if !o.attackers.as_slice().contains(&code) {
-                            // at most six distinct positions exist, so this cannot overflow
-                            let _ = o.attackers.push(Field::Moves, code);
-                        }
-                    }
-                }
+                Self::add_attacker(o, seen);
             }
         }
         self.note_target(action, side, letter);
+    }
+
+    /// The target's attackers this turn take the move's user (`None`: a user the channel cannot place): the engine's `gotAttacked`
+    /// records it for every hit it counts, with damage 0 for a Substitute's.
+    fn add_attacker(o: &mut Occupant, seen: Option<u8>) {
+        match seen {
+            None => o.attackers_unsettled = true,
+            Some(code) => {
+                if !o.attackers.as_slice().contains(&code) {
+                    // at most six distinct positions exist, so this cannot overflow
+                    let _ = o.attackers.push(Field::Moves, code);
+                }
+            }
+        }
     }
 
     /// A move marked `smartTarget` that hit two Pokemon counts its hit on each of them, a Substitute's too (the engine puts the
@@ -1537,10 +1556,12 @@ impl<'a> HistoryReader<'a> {
         if !smart || count < 2 {
             return;
         }
+        let seen = action.letter.map(|l| self.seen(action.side, l));
         for (s, l) in targets.iter().take(count).copied() {
             if let Some(o) = self.occupant_mut(s, l) {
                 if o.hit_action == action.serial {
                     o.times_attacked = o.hit_base + o.hit_count;
+                    Self::add_attacker(o, seen);
                 }
             }
         }
@@ -1573,8 +1594,10 @@ impl<'a> HistoryReader<'a> {
         if made >= hits {
             return Ok(());
         }
+        let seen = action.letter.map(|l| self.seen(action.side, l));
         if let Some(o) = self.occupant_mut(side, letter) {
             o.times_attacked = o.hit_base + o.hit_count;
+            Self::add_attacker(o, seen);
         }
         Ok(())
     }
@@ -1796,7 +1819,10 @@ impl<'a> HistoryReader<'a> {
         let id = effect_id(name.unwrap_or(""))?;
         if let Some((side, letter)) = self.at(text) {
             if let Some(o) = self.occupant_mut(side, letter) {
-                o.volatiles.remove_where(|v| v.id == id);
+                // The engine has one volatile (`stockpile`) that the lines print as `stockpile1`, `stockpile2` and end as
+                // `-end|Stockpile`: the end line ends every numbered or stat-suffixed form of the name.
+                o.volatiles
+                    .remove_where(|v| v.id == id || strip_derived(v.id.as_str()) == id.as_str());
             }
         }
         Ok(())
@@ -2625,6 +2651,44 @@ mod tests {
     }
 
     #[test]
+    fn an_end_line_ends_every_numbered_or_stat_suffixed_form_of_a_volatile() {
+        let held = |extra: &[&str]| -> std::vec::Vec<std::string::String> {
+            let mut lines = std::vec![
+                "|switch|p1a: A|x",
+                "|switch|p1b: C|x",
+                "|switch|p2a: B|y",
+                "|turn|1",
+                "|-start|p1a: A|stockpile1",
+                "|-start|p1a: A|stockpile2",
+                "|-start|p1a: A|perish3",
+                "|-start|p1a: A|protosynthesisatk",
+                "|-start|p1b: C|stockpile1",
+            ];
+            lines.extend_from_slice(extra);
+            let facts: serde_json::Value = serde_json::from_str(&run(&lines).unwrap()).unwrap();
+            let mut keys: std::vec::Vec<std::string::String> =
+                facts["own"]["active"]["a"]["volatile_started"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .cloned()
+                    .collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(
+            held(&[]),
+            ["perish3", "protosynthesisatk", "stockpile1", "stockpile2"]
+        );
+        assert_eq!(
+            held(&["|-end|p1a: A|Stockpile"]),
+            ["perish3", "protosynthesisatk"]
+        );
+        assert_eq!(held(&["|-end|p1a: A|Protosynthesis"]).len(), 3);
+        assert_eq!(held(&["|-end|p1b: C|Stockpile"]).len(), 4);
+    }
+
+    #[test]
     fn a_smart_target_move_that_hit_two_pokemon_counts_one_hit_on_each() {
         let sub_a = "|-activate|p2a: B|move: Substitute|[damage]";
         let sub_b = "|-activate|p2b: D|move: Substitute|[damage]";
@@ -2643,6 +2707,39 @@ mod tests {
         assert_eq!(counts("Dragon Darts", &[dealt, sub_a], "a"), 0);
         assert_eq!(counts("Double Hit", &[dealt, sub_b], "a"), 1);
         assert_eq!(counts("Double Hit", &[dealt, sub_b], "b"), 0);
+    }
+
+    #[test]
+    fn the_attackers_follow_the_hits_that_count() {
+        let attackers = |mv: &str, action: &[&str], letter: &str| -> std::string::String {
+            let line = std::format!("|move|p1a: A|{mv}|p2a: B");
+            let mut lines = std::vec![
+                "|switch|p1a: A|x",
+                "|switch|p1b: C|x",
+                "|switch|p2a: B|y",
+                "|switch|p2b: D|y",
+                "|turn|1",
+                line.as_str(),
+            ];
+            lines.extend_from_slice(action);
+            let facts: serde_json::Value = serde_json::from_str(&run(&lines).unwrap()).unwrap();
+            facts["opponent"]["active"][letter]["attackers_this_turn"].to_string()
+        };
+        let sub_a = "|-activate|p2a: B|move: Substitute|[damage]";
+        let sub_b = "|-activate|p2b: D|move: Substitute|[damage]";
+        let anim = "|-anim|p1a: A|Dragon Darts|p2b: D";
+        assert_eq!(
+            attackers("Dragon Darts", &[sub_a, anim, sub_b], "a"),
+            "[\"own:a\"]"
+        );
+        assert_eq!(
+            attackers("Dragon Darts", &[sub_a, anim, sub_b], "b"),
+            "[\"own:a\"]"
+        );
+        assert_eq!(attackers("Dragon Darts", &[sub_a, sub_a], "a"), "[]");
+        assert_eq!(attackers("Double Hit", &[sub_a, sub_b], "b"), "[]");
+        let ended = [sub_a, sub_a, "|-hitcount|p2a: B|2"];
+        assert_eq!(attackers("Population Bomb", &ended, "a"), "[\"own:a\"]");
     }
 
     #[test]

@@ -411,7 +411,7 @@ def test_the_worker_command_follows_the_spawn_contract(service: Any) -> None:
     ]  # fmt: skip
     assert is_ring_fd(int(command[command.index("--ring-fd") + 1]))
     assert service.worker_command(0, "/bin/worker", "e.json", ["--dex", "d"])[-2:] == ["--dex", "d"]
-    assert service.encoder_version.startswith("enc1:")
+    assert service.encoder_version.startswith("enc2:")
     assert service.params.encoder_digest.hex() == service.encoder_version.split(":")[1]
     assert not [p for p in os.listdir("/dev/shm") if p.startswith("areneon-ring-")]  # no name
 

@@ -1,0 +1,170 @@
+name: sweep-random
+
+# The sweep over fresh random battles: at every request of both seats of every battle, the reader's history facts and the reducer's state (as
+# the encoder reads them) are compared with the live engine's own fields. Battle n has its own seeds and teams (`src/random-sweep.ts`), so the
+# shards (`battles` each, `shards` of them) tile the range. Manual (`gh workflow run sweep-random.yml --ref <branch>`), or by pushing a branch
+# named `sweep/...` (a workflow that is new on a branch cannot be dispatched until it is on the default branch). Nothing is committed or
+# published: the artifact `sweep-random` holds every difference, one per line, and the run fails after the upload if there is any.
+run-name: sweep-random @ ${{ github.ref_name }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      battles:
+        description: battles per shard
+        default: "100"
+  push:
+    branches: ["sweep/**"]
+  pull_request:
+    paths:
+      - "fixtures/showdown/*/engine-data*.json"
+      - "config/regulation/**"
+      - "ml/areneon_ml/reducer/**"
+      - "crates/areneon-observe-core/src/reducer/**"
+      - "packages/showdown-bridge/src/random-*.ts"
+      - "ml/areneon_ml/model/gamedata.py"
+      - "packages/team-dataset/scripts/reducer-sweep.ts"
+      - "packages/team-dataset/src/reducer-sweep.ts"
+      - "scripts/reducer_sweep.py"
+      - ".github/workflows/sweep-random.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  shard:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      max-parallel: 10
+      matrix:
+        shard: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29]
+    name: shard ${{ matrix.shard }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The whole history: pin-and-rules reads the rules channel's base commit (merge-base with origin/main).
+          fetch-depth: 0
+          persist-credentials: false
+      # Only the pinned Showdown: the vendored Ninjask engine is neither built nor read here.
+      - run: git submodule update --init --force --depth=1 vendor/pokemon-showdown
+      # pnpm comes only from corepack, which checks the packageManager hash.
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked
+      # No step declared here saves a cache (restore only: CI on main saves them), and no local action runs, so the composite
+      # actions' steps are written out, with the keys CI uses. tests/scripts/test_migration_workflow.py holds both.
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - name: the facts against the engine
+        shell: bash
+        env:
+          BATTLES: ${{ inputs.battles || '100' }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -uo pipefail
+          mkdir -p "$RUNNER_TEMP/out"
+          export ARENEON_SWEEP_COUNT="$BATTLES" ARENEON_SWEEP_FROM="$((SHARD * BATTLES))" ARENEON_SWEEP_OUT="$RUNNER_TEMP/out/shard-$SHARD.txt" ARENEON_SWEEP_COUNTS="$RUNNER_TEMP/out/counts-$SHARD.txt"
+          : > "$ARENEON_SWEEP_OUT"; : > "$ARENEON_SWEEP_COUNTS"
+          status=0
+          pnpm exec vitest run packages/showdown-bridge/test/history-facts-parity.test.ts -t "fresh random battles" --coverage.enabled=false || status=1
+          pnpm exec vitest run packages/showdown-bridge/test/sweep-random.python.test.ts --coverage.enabled=false || status=1
+          # The refusal sweep: the live format's fixture teams, three mixes, the reducer and the encoder at every request of both
+          # players on the version-2 table, as real play runs after the switch. Each refusal is printed with its count and an example.
+          cat > "$RUNNER_TEMP/sweep-config.ts" <<'TS'
+          import { readFileSync, writeFileSync } from "node:fs";
+          import { ACTIVE_FORMAT, loadEngine } from "./packages/showdown-bridge/src/index.ts";
+          import { verifiedDatasetHash } from "./packages/team-dataset/src/dataset-hash.ts";
+          const path = `fixtures/teams/${ACTIVE_FORMAT}/datasets/fixtures-v1`;
+          const tiny = JSON.parse(readFileSync("fixtures/contracts/v1/training-run-config/valid/tiny.json", "utf8"));
+          const generation = { ...tiny.generation, max_turns: 200, excluded_abilities: [] };
+          const team_dataset = { path, dataset_hash: verifiedDatasetHash(loadEngine(), path, ACTIVE_FORMAT) };
+          writeFileSync("sweep.json", JSON.stringify({ ...tiny, format_id: ACTIVE_FORMAT, generation, team_dataset }));
+          TS
+          cp "$RUNNER_TEMP/sweep-config.ts" ./sweep-config.ts
+          node sweep-config.ts || status=1
+          : > "$RUNNER_TEMP/out/refusals-$SHARD.txt"
+          for mix in random-legal uniform-all pending-first; do
+            node packages/team-dataset/scripts/reducer-sweep.ts --config sweep.json --mix "$mix" --start "$((SHARD * 34))" --battles 34 --out "sweep-$mix.jsonl" || status=1
+            uv run python scripts/reducer_sweep.py --engine-data fixtures/showdown/gen9championsvgc2026regmd/engine-data-2.json "sweep-$mix.jsonl" 2>&1 | sed "s/^/$mix /" >> "$RUNNER_TEMP/out/refusals-$SHARD.txt"
+            test "${PIPESTATUS[0]}" -eq 0 || status=1
+          done
+          # a test that could not run at all leaves no lines: the run fails on its exit status, the lines are the evidence
+          echo "$status" > "$RUNNER_TEMP/out/status-$SHARD.txt"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sweep-part-${{ matrix.shard }}
+          path: ${{ runner.temp }}/out
+          retention-days: 14
+          if-no-files-found: error
+
+  merge:
+    needs: shard
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    name: merge
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: sweep-part-*
+          path: ${{ runner.temp }}/parts
+          merge-multiple: true
+      - name: the differences
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          cat "$RUNNER_TEMP"/parts/shard-*.txt > out/differences.txt
+          cat "$RUNNER_TEMP"/parts/status-*.txt > out/status.txt
+          {
+            echo "shards reported: $(ls "$RUNNER_TEMP"/parts/status-*.txt | wc -l)"
+            echo "differences: $(wc -l < out/differences.txt)"
+            echo "refusal sweep (version-2 table, 3 mixes, about 1000 battles each), every line of every shard:"
+            cat "$RUNNER_TEMP"/parts/refusals-*.txt | sort | uniq -c | sort -rn | head -60
+            echo "requests and refusals by code (all shards, the expected Illusion refusals included):"
+            cat "$RUNNER_TEMP"/parts/counts-*.txt | awk '$1=="requests"{r+=$2; next} {k=$1" "$2; c[k]+=$3} END{print "requests", r; for(k in c) print k, c[k]}' | sort
+            echo "by kind (the id of each difference left out):"
+            sed -E 's#^(facts|reducer) [^ ]+ ?##; s#[0-9]+#N#g' out/differences.txt | cut -c1-160 | sort | uniq -c | sort -rn | head -60
+          } | tee out/summary.txt
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sweep-random
+          path: out
+          retention-days: 30
+          if-no-files-found: error
+      - name: no difference, and every shard ran
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(ls "$RUNNER_TEMP"/parts/status-*.txt | wc -l)" -eq 30
+          ! grep -qv '^0$' out/status.txt
+          test ! -s out/differences.txt

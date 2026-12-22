@@ -116,7 +116,7 @@ def test_one_generation_prints_one_canonical_line_and_builds_the_player_from_its
     assert kwargs["run_dir"] == run.resolve()
     assert kwargs["config_path"] == run.resolve() / "run-config.json"
     assert kwargs["engine_data"] == DATA.resolve()
-    assert kwargs["encoder_version"].startswith("enc1:")
+    assert kwargs["encoder_version"].startswith("enc2:")
     assert (tmp_path / "p" / "g000001" / "progress.json").is_file()
 
 

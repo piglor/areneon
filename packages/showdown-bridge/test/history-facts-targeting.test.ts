@@ -74,6 +74,9 @@ function sweptMoves(): Named[] {
   });
 }
 
+/** How many mid-turn switch requests the sweep compared (the foe's U-turn after the attack). */
+const midTurn = { count: 0 };
+
 interface Scenario {
   move: string;
   subs: [boolean, boolean];
@@ -85,7 +88,10 @@ interface Scenario {
 async function play(sc: Scenario, attacker: string, readerData: HistoryFactsData): Promise<{ diffs: string[]; choices: string[] }> {
   const pool = roster().filter((n) => n !== attacker && valid(n, filler(n) as string));
   const p1 = [set(attacker, [sc.move, "Substitute", filler(attacker) as string]), ...pool.slice(0, 5).map((n) => set(n, [filler(n) as string, "Substitute"]))];
-  const p2 = pool.slice(5, 11).map((n) => set(n, [filler(n) as string, "Substitute"]));
+  // The foe in slot a also knows U-turn (when one of the pool does): if it moves after the attack its switch request comes mid-turn.
+  const pivot = pool.slice(5, 11).findIndex((n) => learns(n, "U-turn") && valid(n, "U-turn"));
+  const p2 = pool.slice(5, 11).map((n, i) => set(n, i === pivot ? [filler(n) as string, "Substitute", "U-turn"] : [filler(n) as string, "Substitute"]));
+  if (pivot > 0) [p2[0], p2[pivot]] = [p2[pivot] as PokemonSet, p2[0] as PokemonSet];
   let captured: any = null;
   const Base = engine.sim.BattleStream as unknown as new () => { battle: unknown };
   const capture = (stream: unknown): void => {
@@ -103,6 +109,7 @@ async function play(sc: Scenario, attacker: string, readerData: HistoryFactsData
   const diffs: string[] = [];
   const choices: string[] = [];
   const done = new Set<string>();
+  const doneMid = new Set<string>();
   const actor =
     (player: Player): Actor =>
     (request, ctx) => {
@@ -127,6 +134,25 @@ async function play(sc: Scenario, attacker: string, readerData: HistoryFactsData
           }
         }
       }
+      if (facts.turn === 2 && first.startsWith("switch") && !doneMid.has(player)) {
+        // a switch request inside the turn (the foe's U-turn after the attack): the attackers of this turn are still held
+        doneMid.add(player);
+        midTurn.count += 1;
+        const seat = player === "p1" ? 0 : 1;
+        for (const [label, index] of [["own", seat], ["opponent", 1 - seat]] as const) {
+          for (const [letter, entry] of Object.entries(facts[label].active) as [string, any][]) {
+            const live = captured.battle.sides[index].active[letter.charCodeAt(0) - 97];
+            if (entry === null || entry.unknown || !live || live.fainted || entry.attackers_this_turn === null) continue;
+            const engineSays = live.attackedBy
+              .filter((a: any) => a.thisTurn && typeof a.damageValue === "number")
+              .map((a: any) => `${String(a.slot).slice(0, 2) === (seat === 0 ? "p1" : "p2") ? "own" : "opponent"}:${String(a.slot).slice(2)}`)
+              .sort();
+            if (JSON.stringify(entry.attackers_this_turn) !== JSON.stringify(engineSays)) {
+              diffs.push(`${sc.move} subs=${sc.subs} ${sc.choice} seed=${sc.seed} ${player}/${label}:${letter} ${entry.name}: attackers_this_turn mid-turn fact ${JSON.stringify(entry.attackers_this_turn)} engine ${JSON.stringify(engineSays)}`);
+            }
+          }
+        }
+      }
       if (facts.turn === 1) {
         if (player === "p1") return legal.includes("move 2, move 2") ? "move 2, move 2" : first;
         const want = `${sc.subs[0] ? "move 2" : "move 1"}, ${sc.subs[1] ? "move 2" : "move 1"}`;
@@ -138,7 +164,8 @@ async function play(sc: Scenario, attacker: string, readerData: HistoryFactsData
           for (const o of options) if (!choices.includes(o)) choices.push(o);
           return options.find((c) => c === sc.choice) ?? options[0] ?? first;
         }
-        return legal.includes("move 1, move 1") ? "move 1, move 1" : first;
+        const uturn = pivot >= 0 && player === "p2" ? legal.find((c) => /^move 3 -?\d, move 1$/.test(c)) : undefined;
+        return uturn ?? (legal.includes("move 1, move 1") ? "move 1, move 1" : first);
       }
       return first;
     };
@@ -153,16 +180,23 @@ async function play(sc: Scenario, attacker: string, readerData: HistoryFactsData
   return { diffs, choices };
 }
 
+/** The swept moves no roster Pokemon can use: the list is printed by the sweep and pinned here. */
+const SKIPPED: string[] = [];
+
 const SCENARIOS: [boolean, boolean][] = [[false, false], [true, false], [false, true], [true, true]];
 
-async function sweep(readerData: HistoryFactsData, only?: Set<string>, seeds = 2): Promise<{ diffs: string[]; battles: number; moves: number }> {
+async function sweep(readerData: HistoryFactsData, only?: Set<string>, seeds = 2): Promise<{ diffs: string[]; battles: number; moves: number; skipped: string[] }> {
   const diffs: string[] = [];
+  const skipped: string[] = [];
   let battles = 0;
   let moves = 0;
   for (const m of sweptMoves()) {
     if (only !== undefined && !only.has(m.id)) continue;
     const attacker = roster().find((n) => learns(n, m.name) && valid(n, m.name));
-    if (attacker === undefined) continue;
+    if (attacker === undefined) {
+      skipped.push(m.id);
+      continue;
+    }
     moves += 1;
     const probe = await play({ move: m.name, subs: [false, false], choice: "", seed: 1 }, attacker, readerData);
     for (const choice of probe.choices.length > 0 ? probe.choices : [""]) {
@@ -174,14 +208,17 @@ async function sweep(readerData: HistoryFactsData, only?: Set<string>, seeds = 2
       }
     }
   }
-  return { diffs, battles, moves };
+  return { diffs, battles, moves, skipped };
 }
 
 describe("the moves with several hits or several targets, against Substitutes", () => {
   it("the facts equal the engine's fields after every such move", async () => {
     const result = await sweep(data);
-    console.log(`${result.moves} moves, ${result.battles} battles`);
+    console.log(`${result.moves} moves, ${result.battles} battles, ${midTurn.count} mid-turn switch requests; no suitable attacker: ${result.skipped.join(", ")}`);
     expect(result.moves).toBeGreaterThan(60);
+    expect(midTurn.count).toBeGreaterThan(0);
+    // The moves left out because no legal Pokemon in the roster learns them: a change of this list is a change of what the sweep covers.
+    expect(result.skipped).toEqual(SKIPPED);
     expect(result.diffs).toEqual([]);
   }, 600_000);
 

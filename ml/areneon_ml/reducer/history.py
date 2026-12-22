@@ -31,6 +31,8 @@ UNSETTLED = "unsettled"
 _TAG = re.compile(r"^\[([A-Za-z_]+)\]\s?(.*)$")
 _IDENT = re.compile(r"^(p[12])([a-c])?: (.+)$")
 _NON_ID = re.compile(r"[^a-z0-9]+")
+# The number or stat suffix of a volatile the engine prints under a derived name.
+_DERIVED_SUFFIX = re.compile(r"(?:\d+|atk|def|spa|spd|spe)$")
 _CALLED = re.compile(r"^(move|ability|item):")
 _PREFIX = re.compile(r"^[a-z ]+: ")
 
@@ -731,8 +733,13 @@ class HistoryTracker:
         if action.move in self._smart_target and len(action.targets) >= _SMART_TARGETS:
             for hit in action.targets:
                 hit.times_attacked = hit.hit_base + hit.hit_count
-        if not damaged:
-            return
+                self._attacker(action, hit)
+        if damaged:
+            self._attacker(action, occupant)
+
+    def _attacker(self, action: _Action, occupant: _Occupant) -> None:
+        """The target's attackers this turn take the move's user: the engine's `gotAttacked`
+        records it for every hit it counts, with damage 0 for a Substitute's."""
         if action.letter == "?":
             occupant.attackers_unsettled = True
         else:
@@ -751,6 +758,7 @@ class HistoryTracker:
             return
         occupant = found[2]
         occupant.times_attacked = occupant.hit_base + occupant.hit_count
+        self._attacker(action, occupant)
 
     def _substitute_hit(self, text: str | None, line: _Line) -> None:
         """A hit a Substitute took: a hit of the action and an effect on a target."""
@@ -876,7 +884,13 @@ class HistoryTracker:
     def _volatile_end(self, text: str | None, name: str | None) -> None:
         found = self._at(text)
         if found is not None:
-            found[2].volatiles.pop(_effect_id(name or ""), None)
+            # The engine has one volatile (`stockpile`) that the lines print as `stockpile1`,
+            # `stockpile2` and end as `-end|Stockpile`: the end line ends every numbered or
+            # stat-suffixed form of the name (see the TS module).
+            held = found[2].volatiles
+            effect = _effect_id(name or "")
+            for key in [k for k in held if k == effect or _DERIVED_SUFFIX.sub("", k) == effect]:
+                del held[key]
 
 
 def _int(text: str | None) -> int:

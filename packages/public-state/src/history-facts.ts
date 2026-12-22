@@ -778,8 +778,17 @@ export class HistoryFactsReader {
     // A move marked `smartTarget` that hit two Pokemon counts its hit on each of them, a Substitute's too: `hitStepMoveHitLoop` puts the
     // whole target list back after the loop and reads the result of each target's own hit, which is a number for a Substitute's.
     action.targets.add(occupant);
-    if (this.#smartTarget.has(action.move) && action.targets.size >= 2) for (const hit of action.targets) hit.times_attacked = hit.hit_base + hit.hit_count;
-    if (!damaged) return;
+    if (this.#smartTarget.has(action.move) && action.targets.size >= 2) {
+      for (const hit of action.targets) {
+        hit.times_attacked = hit.hit_base + hit.hit_count;
+        this.#attacker(action, hit);
+      }
+    }
+    if (damaged) this.#attacker(action, occupant);
+  }
+
+  /** The target's attackers this turn take the move's user: the engine's `gotAttacked` records it for every hit it counts, with damage 0 for a Substitute's. */
+  #attacker(action: Action, occupant: Occupant): void {
     if (action.letter === "?") occupant.attackers_unsettled = true;
     else occupant.attackers.add(this.#seen(action.side, action.letter));
   }
@@ -810,6 +819,7 @@ export class HistoryFactsReader {
     if (!Number.isInteger(made)) throw new HistoryFactsError("malformed_line", this.#index);
     if (made >= hits) return;
     target.occupant.times_attacked = target.occupant.hit_base + target.occupant.hit_count;
+    this.#attacker(action, target.occupant);
   }
 
   #stat(text: string | undefined, raise: boolean): void {
@@ -909,9 +919,16 @@ export class HistoryFactsReader {
 
   #volatileEnd(text: string | undefined, name: string | undefined): void {
     const found = this.#at(text);
-    if (found !== null) found.occupant.volatiles.delete(effectId(name ?? ""));
+    if (found === null) return;
+    // The engine has one volatile (`stockpile`) that the lines print as `stockpile1`, `stockpile2` and end as `-end|Stockpile`
+    // (a stat-suffixed one such as `protosynthesisatk` likewise): the end line ends every numbered or stat-suffixed form of the name.
+    const id = effectId(name ?? "");
+    for (const held of [...found.occupant.volatiles.keys()]) if (held === id || held.replace(DERIVED_SUFFIX, "") === id) found.occupant.volatiles.delete(held);
   }
 }
+
+/** The number or stat suffix the engine adds to a volatile it prints under a derived name (`stockpile2`, `protosynthesisatk`). */
+const DERIVED_SUFFIX = /(?:\d+|atk|def|spa|spd|spe)$/;
 
 function newSide(): SideState {
   return { active: new Map(), total_fainted: 0, slots: new Map(), roster: new Map() };
