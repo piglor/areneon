@@ -368,7 +368,8 @@ requires the same training set hash and the same summary outside the `wave` bloc
 
 `--native-workers N` (1 to 999, only with `--native-wave`) plays each attempt through the per-GPU inference service and N Rust game workers (`areneon-wave-worker`)
 instead of one Python wave host process. `ARENEON_WAVE_SERVICE_COMMAND` (a JSON list: program, fixed arguments such as `-m areneon_ml.native_play.service --worker-bin <worker> --dex <export> --run-dir ...`)
-names the service; without the flag `ARENEON_WAVE_HOST_COMMAND` names the in-process host as before. The flag is operational: it is not a run-config field and changes no hash.
+names the service; without the flag `ARENEON_WAVE_HOST_COMMAND` names the in-process host as before. Leave the checkpoints out of either command: the play adds
+the generation's own (`--run-dir`, `--preview`, `--battle`), and refuses a command that names another checkpoint or gives `--seeded-config`. The flag is operational: it is not a run-config field and changes no hash.
 Records are handed on only after every worker and the service ended cleanly. One service lives for one attempt. The play starts the service before it reads the team pool, so the
 service's start-up (networks, row-invariance gate, cross-worker check) runs beside that read; a plan with fewer games than workers gets a service of its own size instead.
 
