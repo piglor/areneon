@@ -59,7 +59,11 @@ describe("the shards of the class sweep", () => {
   const whole = (n: number) =>
     Array.from({ length: n }, (_, shard) => {
       const made = newClassShard({ ...of, shard, shards: n });
-      for (const family of CLASS_FAMILIES) made.compared[family] = 5;
+      for (const family of CLASS_FAMILIES) {
+        made.compared[family] = 4;
+        made.abstained[family] = 1;
+        made.asked[family] = 5 * n;
+      }
       return made;
     });
 
@@ -77,7 +81,7 @@ describe("the shards of the class sweep", () => {
 
   it("make one whole sweep, or none: a missing, repeated or foreign shard, an empty family and a new difference are refused", () => {
     const read = (shards: unknown[]) => readClassShards(shards, PINNED_NINJASK_COMMIT, known.hash);
-    expect(read(whole(3)).compared["ability-pair"]).toBe(15);
+    expect(read(whole(3))).toMatchObject({ compared: { "ability-pair": 12 }, abstained: { "ability-pair": 3 }, asked: { "ability-pair": 15 } });
     const [one, two] = whole(2);
     expect(() => read([])).toThrow("not whole");
     expect(() => read([one])).toThrow("not whole");
@@ -85,7 +89,9 @@ describe("the shards of the class sweep", () => {
     expect(() => read([one, { ...two, format: "x" }])).toThrow("not a shard");
     expect(() => read([one, { ...two, record_hash: "0" }])).toThrow("other known errors");
     expect(() => read([one, { ...two, backend_commit: "0" }])).toThrow("another probe version");
-    expect(() => read(whole(1).map((s) => ({ ...s, compared: { ...s.compared, "speed-order": 0 } })))).toThrow("compared nothing of speed-order");
+    expect(() => read(whole(1).map((s) => ({ ...s, compared: { ...s.compared, "speed-order": 0 } })))).toThrow("not complete for speed-order");
+    expect(() => read(whole(2).map((s) => ({ ...s, compared: { ...s.compared, "user-item": 3 } })))).toThrow("not complete for user-item");
+    expect(() => read([one, { ...two, asked: { ...two?.asked, "user-item": 11 } }])).toThrow("different sweeps");
     const found = { family: "user-item", effect: "x", showdown: "computed", native: "computed", query: {} };
     expect(() => read(whole(1).map((s) => ({ ...s, unexplained: [found] })))).toThrow("1 differences that no known error explains");
   });

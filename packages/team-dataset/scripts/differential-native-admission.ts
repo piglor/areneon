@@ -224,6 +224,7 @@ if (mode === "regression") {
   const shard = newClassShard({ backend_commit: forkCommit, record_hash: known.hash, shard: k, shards: s });
   let index = 0;
   for (const asked of classSweep(engine, FORMAT, maxHpOf(probe, FORMAT))) {
+    shard.asked[asked.family] = (shard.asked[asked.family] ?? 0) + 1;
     if (index++ % s !== k) continue;
     const native = h.native.run([asked.query])[0] as Settled;
     addToShard(shard, asked, nativeAbstained(native) ? null : { showdown: probe.run([asked.query])[0] as Settled, native }, known);
