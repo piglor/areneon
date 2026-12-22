@@ -11,6 +11,7 @@ fixed code and states a rule, never a value, a path or an environment variable's
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -23,10 +24,12 @@ from areneon_ml.loop import layout
 FORMAT = "run-limits/1"
 PRIVATE_LINEAGE = "private-"
 PLACEHOLDER = "CHANGE-ME"
-#: Names that hold a credential, by how they start. A run reads local files only, so it needs none:
-#: the upload of its results is another process with its own environment.
-CREDENTIAL_NAMES = ("AWS_", "R2_", "CLOUDFLARE_", "CF_API", "GH_TOKEN", "GITHUB_TOKEN", "HF_TOKEN")
-CREDENTIAL_FLAGS = ("access", "secret", "session-token", "token", "credential", "endpoint")
+#: Names of variables that hold a secret. A run reads local files only, so it needs none: the upload
+#: of its results is another process with its own environment. ``AWS_REGION`` and the like are fine.
+SECRET_NAME = re.compile(
+    r"(^|_)(SECRETS?|TOKENS?|PASSWORD|PASSWD|CREDENTIALS?|ACCESS_KEY|API_KEY|PRIVATE_KEY)(_|$)"
+)
+SECRET_FLAGS = ("access-key", "secret", "session-token", "token", "credential", "password")
 
 REFUSALS = {
     "limits_invalid": "the limits file is not a complete run-limits/1 file of whole numbers",
@@ -41,11 +44,13 @@ REFUSALS = {
     "dataset_not_synthetic": "the team dataset is not labelled synthetic",
     "credentials_on_command_line": "a credential option or variable is on the command line",
     "credentials_in_environment": "a credential is set in the run's environment; a run needs none",
-    "host_not_installed": "this checkout has no record of a finished run-host setup",
+    "host_not_installed": "the checkout has no record of a finished run-host setup by its version",
     "host_other_commit": "the checkout is not at the commit the run-host setup installed",
     "tree_dirty": "the checkout has changed tracked files",
     "native_changed": "an installed native file or the ledger is not the one the setup recorded",
     "ledger_other": "the run config declares another ledger than the installed one",
+    "watch_state_invalid": "the watchdog's own state of this run cannot be read",
+    "run_in_progress": "another process is still running this run",
     "run_stopped": "the watchdog stopped this run; read its stop record before starting it again",
 }
 
@@ -151,15 +156,9 @@ class Start:
     stopped: bool
 
 
-#: Where the run-host setup records what it installed, and the files it recorded by hash.
+#: Where the run-host setup records what it installed: the commit and, for the native engine, the
+#: ledger's hash and every file by its path in the checkout with its hash.
 INSTALLED = ".tmp/run-host/installed.json"
-NATIVE_FILES = {
-    "module": ".tmp/ninjask/python/ninjask/_core.abi3.so",
-    "probe": ".tmp/ninjask/target/release/ninjask-probe",
-    "extension": ".tmp/loop-py/python/areneon_loop_py.abi3.so",
-    "worker": ".tmp/loop-py/bin/areneon-wave-worker",
-    "ledger": ".tmp/native-ledger.jsonl",
-}
 
 
 def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
@@ -189,31 +188,34 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     try:
         host = json.loads((start.repo / INSTALLED).read_text(encoding="utf-8"))
         commit, native = host["commit"], host["native"]
-    except (OSError, ValueError, KeyError, TypeError):
+        ledger = None if native is None else str(native["ledger_hash"])
+        files = {} if native is None else {str(p): str(h) for p, h in native["files"].items()}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return [*codes, "host_not_installed"]
     if commit != start.head:
         codes.append("host_other_commit")
     declared = {b.get("admission_hash") for b in raw.get("generation", {}).get("backends", [])}
-    if native is None:
-        return [*codes, "ledger_other"] if declared else codes
-    if declared - {native["ledger_hash"]}:
+    if declared - {ledger}:
         codes.append("ledger_other")
-    for name, path in NATIVE_FILES.items():
+    for path, digest in files.items():
         file = start.repo / path
-        if not file.is_file() or layout.sha256_file(file) != native["sha256"].get(name):
+        if not file.is_file() or layout.sha256_file(file) != digest:
             return [*codes, "native_changed"]
     return codes
+
+
+def _is_secret(name: str) -> bool:
+    return SECRET_NAME.search(name) is not None
 
 
 def preflight(start: Start) -> None:
     """Raise :class:`PreflightError` with every rule the start breaks."""
     codes = ["run_stopped"] if start.stopped else []
     words = [word.lstrip("-").lower().replace("_", "-") for word in start.argv if word[:2] == "--"]
-    if any(w.startswith(CREDENTIAL_FLAGS) for w in words) or any(
-        word.startswith(CREDENTIAL_NAMES) for word in start.argv
-    ):
+    assigned = [word.partition("=")[0] for word in start.argv if "=" in word]
+    if any(w.startswith(SECRET_FLAGS) for w in words) or any(map(_is_secret, assigned)):
         codes.append("credentials_on_command_line")
-    if any(value and name.startswith(CREDENTIAL_NAMES) for name, value in start.environ.items()):
+    if any(value and _is_secret(name) for name, value in start.environ.items()):
         codes.append("credentials_in_environment")
     if start.generations > start.limits.max_generations:
         codes.append("limits_generations")

@@ -94,11 +94,10 @@ CONFIG: dict[str, Any] = {
 def start(tmp_path: Path) -> rl.Start:
     """A start that may go ahead."""
     write(tmp_path / "data/manifest.json", {"data_class": "synthetic"})
-    for name, path in rl.NATIVE_FILES.items():
-        write(tmp_path / path, name)
+    files = [write(tmp_path / ".tmp" / name, name) for name in ("worker", "ledger")]
     native = {
         "ledger_hash": LEDGER,
-        "sha256": {n: layout.sha256_file(tmp_path / p) for n, p in rl.NATIVE_FILES.items()},
+        "files": {str(p.relative_to(tmp_path)): layout.sha256_file(p) for p in files},
     }
     write(tmp_path / rl.INSTALLED, {"commit": HEAD, "native": native})
     return rl.Start(
@@ -106,7 +105,7 @@ def start(tmp_path: Path) -> rl.Start:
         config=write(tmp_path / "config.json", CONFIG),
         generations=50,
         argv=["--config", "x", "--engine-data", "y"],
-        environ={"PATH": "/bin", "AWS_SESSION_TOKEN": ""},
+        environ={"PATH": "/bin", "AWS_SESSION_TOKEN": "", "AWS_REGION": "x", "AWS_PROFILE": "y"},
         repo=tmp_path,
         head=HEAD,
         dirty=False,
@@ -137,6 +136,8 @@ def test_a_valid_start_passes_with_and_without_a_native_engine(start: rl.Start) 
         ({"argv": ["AWS_SECRET_ACCESS_KEY=x"]}, "credentials_on_command_line"),
         ({"environ": {"AWS_ACCESS_KEY_ID": "x"}}, "credentials_in_environment"),
         ({"environ": {"GH_TOKEN": "x"}}, "credentials_in_environment"),
+        ({"environ": {"SOME_API_KEY": "x"}}, "credentials_in_environment"),
+        ({"environ": {"DB_PASSWORD": "x"}}, "credentials_in_environment"),
         ({"config": Path("/nowhere")}, "config_unreadable"),
         ({"head": "d" * 40}, "host_other_commit"),
         ({"dirty": True}, "tree_dirty"),
@@ -180,11 +181,14 @@ def test_a_config_that_is_not_an_object_is_refused(start: rl.Start) -> None:
 
 
 def test_the_host_must_be_the_installed_one(start: rl.Start) -> None:
-    worker = start.repo / rl.NATIVE_FILES["worker"]
+    worker = start.repo / ".tmp/worker"
     worker.write_text("another build")
     assert codes(start) == ("native_changed",)
     worker.unlink()
     assert codes(start) == ("native_changed",)
+    old = {"ledger_hash": LEDGER, "sha256": {"worker": "x"}}  # by an earlier version
+    write(start.repo / rl.INSTALLED, {"commit": HEAD, "native": old})
+    assert codes(start) == ("host_not_installed",)
     (start.repo / rl.INSTALLED).unlink()
     assert codes(start) == ("host_not_installed",)
 

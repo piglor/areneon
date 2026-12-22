@@ -10,15 +10,18 @@ look is logged there. An evaluation that fails is noted and gives no result: it 
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import signal
 import subprocess
+import sys
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
+from areneon_ml.loop import tether
 from areneon_ml.loop.run_limits import RunLimits
 
 OUTPUT = "plateau.json"
@@ -37,15 +40,18 @@ class Child(Protocol):
 
 
 def end_group(child: Child, grace: float, kill: Callable[[int, int], None] = os.killpg) -> None:
-    """End a child that leads its process group, and the group with it: politely, then not."""
-    for sig, seconds in ((signal.SIGTERM, grace), (signal.SIGKILL, None)):
-        if child.poll() is not None:
-            return
-        kill(child.pid, sig)
-        try:
-            child.wait(seconds)
-        except subprocess.TimeoutExpired:
-            continue
+    """End a child that leads its process group: politely, then what is left of the group."""
+
+    def send(sig: int) -> None:
+        with contextlib.suppress(ProcessLookupError):  # nothing of the group is left
+            kill(child.pid, sig)
+
+    if child.poll() is None:
+        send(signal.SIGTERM)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            child.wait(grace)
+    send(signal.SIGKILL)
+    child.wait()
 
 
 def shared_options(run_options: Sequence[str]) -> list[str]:
@@ -73,6 +79,7 @@ class Plateau:
     playing: tuple[int, Child] | None = None
     #: The last generation evaluated, with or without a result.
     asked: int = 0
+    kill: Callable[[int, int], None] = os.killpg
 
     def __post_init__(self) -> None:
         self.asked = max((generation for generation, _ in self.results), default=0)
@@ -89,6 +96,7 @@ class Plateau:
         code = child.poll()
         if code is None:
             return None
+        end_group(child, 0.0, self.kill)  # whatever it left behind
         self.playing = None
         score = self._score(generation) if code == 0 else None
         if score is None:
@@ -118,9 +126,11 @@ class Plateau:
         }
         options = [word for name, value in words.items() for word in (f"--{name}", str(value))]
         shared = shared_options(self.run_options)
+        # Like the run, it ends when the watchdog is gone.
+        lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
         with (self.folder / OUTPUT).open("wb") as output:
             return subprocess.Popen(
-                ["nice", "-n", "19", *self.command, "progress", *options, *shared],
+                [*lead, "nice", "-n", "19", *self.command, "progress", *options, *shared],
                 stdout=output,
                 env=dict(self.environ),
                 start_new_session=True,
@@ -138,5 +148,5 @@ class Plateau:
     def end(self) -> None:
         """Drop an evaluation still being played."""
         if self.playing is not None:
-            end_group(self.playing[1], 10.0)
+            end_group(self.playing[1], 10.0, self.kill)
             self.playing = None

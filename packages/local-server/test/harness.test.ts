@@ -12,6 +12,7 @@ import {
   findServerLog,
   type HarnessFixture,
   HarnessError,
+  IncompleteLogError,
   harnessSettings,
   parseInputLog,
   readServerInputLog,
@@ -90,6 +91,39 @@ describe("the server's input log file", () => {
     const room = `battle-${FIXTURE_FORMAT}-3`;
     setTimeout(() => logFile(dir, room, { inputLog: [">start {}"], turns: 9 }), 120);
     expect(await readServerInputLog(dir, FIXTURE_FORMAT, room)).toEqual({ lines: [">start {}"], winner: "", turns: 9 });
+  });
+
+  it("waits for a log the server is still writing, and reads it once it is whole", async () => {
+    const dir = tempDir("partial");
+    const room = `battle-${FIXTURE_FORMAT}-4`;
+    const whole = JSON.stringify({ inputLog: [">start {}"], turns: 2, winner: "W" });
+    const path = logFile(dir, room, {});
+    writeFileSync(path, whole.slice(0, 20));
+    let seen = 0;
+    // The rest is written when the reader reports it found the file incomplete: the order is the handshake, not a delay.
+    const read = readServerInputLog(dir, FIXTURE_FORMAT, room, {
+      onIncomplete: () => {
+        seen++;
+        writeFileSync(path, whole);
+      },
+    });
+    expect(await read).toEqual({ lines: [">start {}"], winner: "W", turns: 2 });
+    expect(seen).toBe(1);
+  });
+
+  it("fails with a typed error for a log that never completes, and plainly for one that is whole and malformed", async () => {
+    const dir = tempDir("never");
+    const room = `battle-${FIXTURE_FORMAT}-5`;
+    const path = logFile(dir, room, {});
+    for (const cut of ["", '{"inputLog":[">start {}"],"tu', '{"inputLog":[">start {}"],']) {
+      writeFileSync(path, cut);
+      const error = await readServerInputLog(dir, FIXTURE_FORMAT, room, { timeoutMs: 120 }).catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(IncompleteLogError);
+    }
+    writeFileSync(path, '{"inputLog":[],"turns":1}x');
+    const bad = await readServerInputLog(dir, FIXTURE_FORMAT, room, { timeoutMs: 120 }).catch((caught: unknown) => caught);
+    expect(bad).toBeInstanceOf(SyntaxError);
+    expect(bad).not.toBeInstanceOf(HarnessError);
   });
 
   it("refuses a missing file (logchallenges off) and a file that is not a battle log", async () => {
