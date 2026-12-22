@@ -1,13 +1,14 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { zstdCompressSync } from "node:zlib";
+import { zstdCompressSync, zstdDecompressSync } from "node:zlib";
 import type { InMemoryObjectStore } from "@areneon/object-store";
 import { jcs, readRunArchiveIndex, type RunArchiveIndex } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { indexKey, openRun, partKey, RunArchiveError, sha256Of } from "../src/run-archive.ts";
-import { pullRun, receiptFile } from "../src/run-archive-pull.ts";
+import { indexKey, openRun, partKey, RunArchiveError, sha256Of, stopKey, watchKey } from "../src/run-archive.ts";
+import { type PullInput, pullRun, receiptFile } from "../src/run-archive-pull.ts";
 import { pushCommitted, readPushState } from "../src/run-archive-push.ts";
-import { commit, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir } from "./run-archive-support.ts";
+import { WatchLog } from "../src/run-archive-watch.ts";
+import { commit, CONFIG_HASH, event, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
 
 const small = { segmentBytes: 1000 };
 let root: string;
@@ -18,10 +19,10 @@ beforeEach(() => {
 });
 afterEach(() => removeDir(root));
 
-const pull = (store: InMemoryObjectStore, provenance: (runDir: string, outDir: string) => void = () => undefined) => pullRun({ store, runKey: RUN_KEY, out, provenance });
-async function refusal(store: InMemoryObjectStore, provenance?: () => void): Promise<string> {
+const pull = (store: InMemoryObjectStore, change: Partial<PullInput> = {}) => pullRun({ store, runKey: RUN_KEY, out, provenance: () => undefined, sheetConfig: () => "", ...change });
+async function refusal(store: InMemoryObjectStore, change: Partial<PullInput> = {}): Promise<string> {
   try {
-    await pull(store, provenance);
+    await pull(store, change);
   } catch (error) {
     if (!(error instanceof RunArchiveError)) throw error;
     // Nothing is left behind, not even a partial directory.
@@ -39,14 +40,24 @@ function tree(dir: string): Record<string, string> {
       .map((path) => [path.slice(dir.length + 1), sha256Of(readFileSync(path))]),
   );
 }
+/** What the push command does with what there is now. */
+async function push(store: InMemoryObjectStore, dir: string): Promise<number | null> {
+  const run = await openRun(dir);
+  const watch = await WatchLog.open(store, run);
+  await watch.push();
+  return pushCommitted(store, run, { ...small, watch: watch.newest?.sequence ?? null });
+}
 async function pushed(generations: number, change: (dir: string) => void = () => undefined): Promise<{ dir: string; store: InMemoryObjectStore }> {
+  for (const name of ["run", "run.push", "run.watch"]) removeDir(join(root, name));
   const dir = makeRun(root, generations);
+  put(`${dir}.watch`, "watch.json", watchState());
   change(dir);
   const store = newStore();
-  await pushCommitted(store, await openRun(dir), small);
+  await push(store, dir);
   return { dir, store };
 }
 /** The same objects, with one index rewritten (and what it says made canonical). */
+const refusalText = async (store: InMemoryObjectStore): Promise<string> => pull(store).then(() => "", (error: Error) => error.message);
 async function doctored(store: InMemoryObjectStore, generation: number, change: (index: RunArchiveIndex, copy: InMemoryObjectStore) => void): Promise<InMemoryObjectStore> {
   const copy = newStore();
   for (const key of store.keys()) copy.seed(key, (await store.get(key)) as Uint8Array);
@@ -70,49 +81,137 @@ describe("pulling a run", () => {
     });
     store.seed(partKey(RUN_KEY, "f".repeat(64)), new Uint8Array([1])); // left by a crashed push: ignored
     const seen: string[][] = [];
-    const receipt = await pull(store, (runDir, outDir) => {
+    const provenance = (runDir: string, outDir: string): void => {
       seen.push(readdirSync(runDir).sort());
       mkdirSync(outDir);
-    });
+    };
+    const receipt = await pull(store, { provenance });
     expect(tree(out)).toEqual(tree(dir));
     expect(seen).toEqual([["backend-events.jsonl", "checkpoints", "generations", "metrics", "native", "run-config.json"]]);
     expect(receipt.objects).toEqual(store.keys());
     expect(receipt.index_hashes).toHaveLength(3);
     expect(JSON.parse(readFileSync(receiptFile(out), "utf8"))).toEqual(receipt);
-    expect(readdirSync(join(root, "home")).sort()).toEqual(["run", "run.pull", "run.push"]);
+    expect(readdirSync(join(root, "home")).sort()).toEqual(["run", "run.pull", "run.push", "run.watch"]);
   });
 
-  it("lets a new machine go on: the next generation is all it pushes", async () => {
+  it("lets a new machine go on: the next generation is all it pushes, and the hours go on", async () => {
     const { dir, store } = await pushed(2);
     await pull(store);
-    const run = await openRun(out);
-    expect(readPushState(run)).toEqual(readPushState(await openRun(dir)));
+    expect(readPushState(await openRun(out))).toEqual(readPushState(await openRun(dir)));
     commit(out, 2);
-    const before = store.keys().length;
-    expect(await pushCommitted(store, run, small)).toBe(2);
-    expect(store.keys().slice(0, 3)).toEqual([0, 1, 2].map((g) => indexKey(RUN_KEY, g)));
-    expect(store.keys().length).toBeGreaterThan(before);
+    put(`${out}.watch`, "watch.json", watchState({ judged_generation: 2, used_seconds: 90 }));
+    const before = store.keys();
+    expect(await push(store, out)).toBe(2);
+    const added = store.keys().filter((key) => !before.includes(key) && !key.includes("/parts/"));
+    expect(added).toEqual([indexKey(RUN_KEY, 2), watchKey(RUN_KEY, 1)]);
   });
 
-  it("has the growing files as the newest generation has them", async () => {
+  it("carries a stop to the new machine, and refuses records of the watchdog that are missing or do not hold together", async () => {
+    const { dir, store } = await pushed(2);
+    put(`${dir}.watch`, "stop.json", stopRecord());
+    await push(store, dir);
+    commit(dir, 2);
+    await push(store, dir); // this generation knows of the stop
+    await pull(store);
+    expect(JSON.parse(readFileSync(join(`${out}.watch`, "stop.json"), "utf8"))).toEqual(JSON.parse(stopRecord()));
+    removeDir(join(root, "home"));
+    const torn = await without(store, watchKey(RUN_KEY, 1));
+    torn.seed(watchKey(RUN_KEY, 1), new Uint8Array([1]));
+    expect(await refusal(torn)).toBe("watch_invalid"); // never the older one instead
+    let gone = store;
+    for (const key of [watchKey(RUN_KEY, 1), stopKey(RUN_KEY, 1)]) gone = await without(gone, key);
+    expect(await refusal(gone)).toBe("watch_invalid"); // both copies of the stop are gone, and a generation knew of it
+    const never = await pushed(1, (at) => removeDir(`${at}.watch`));
+    expect(await refusal(never.store)).toBe("watch_missing");
+  });
+
+  it("gives a run to look at without the watchdog's records, and nobody can start it", async () => {
+    const { store } = await pushed(1, (at) => removeDir(`${at}.watch`));
+    await pull(store, { readOnly: true });
+    expect(readdirSync(`${out}.watch`)).toEqual(["watch.json"]);
+    expect(readFileSync(join(`${out}.watch`, "watch.json"), "utf8")).toBe('{"read_only":true}');
+  });
+
+  it("refuses to go on from a generation without the run's records, and goes back only to one that is named", async () => {
     const dir = makeRun(root, 1);
-    const store = newStore();
-    const run = await openRun(dir);
-    put(dir, "native/ledger-delta.json", '{"after_seq":0}');
+    put(`${dir}.watch`, "watch.json", watchState());
     writeFileSync(join(dir, "backend-events.jsonl"), event(0));
-    await pushCommitted(store, run, small);
-    writeFileSync(join(dir, "native/ledger-delta.json"), '{"after_seq":9}');
+    const store = newStore();
+    await push(store, dir);
+    for (const g of [1, 2, 3]) commit(dir, g); // the push was not running
+    writeFileSync(join(dir, "backend-events.jsonl"), event(0) + event(3));
+    await push(store, dir);
+    let cut = store;
+    cut = await without(cut, indexKey(RUN_KEY, 3)); // and the machine was lost before the last one was through
+    await expect(pull(cut)).rejects.toThrow("the newest older one that has them is generation 0: give --to-generation 0 to go back to it");
+    expect(await refusal(cut, { toGeneration: 1 })).toBe("records_missing");
+    expect(await refusal(cut, { toGeneration: 9 })).toBe("nothing_stored");
+    const receipt = await pull(cut, { toGeneration: 0 });
+    expect(receipt.index_hashes).toHaveLength(1);
+    expect(readdirSync(join(out, "generations"))).toEqual(["g000000"]);
+    expect(readFileSync(join(out, "backend-events.jsonl"), "utf8")).toBe(event(0));
+    removeDir(join(root, "home"));
+    await pull(cut, { readOnly: true });
+    expect(existsSync(join(out, "backend-events.jsonl"))).toBe(false);
+    removeDir(join(root, "home"));
+    const late = await pushed(3); // the push was started only after generation 2
+    expect(await refusalText(await without(late.store, indexKey(RUN_KEY, 2)))).toContain("no older generation has them");
+  });
+
+  it("holds the archived config to the run and the hash the indexes name", async () => {
+    const other = { ...tinyConfig(), lineage_id: "another-lineage" };
+    const { store } = await pushed(1, (at) => {
+      put(at, "run-config.json", JSON.stringify(other));
+      const path = join(at, "generations/g000000/manifest.json");
+      writeFileSync(path, readFileSync(path, "utf8").replace(CONFIG_HASH, "e".repeat(64)));
+    }).catch(() => ({ store: null }));
+    expect(store).toBeNull(); // the push makes no such archive
+    const good = (await pushed(1)).store;
+    const index = readRunArchiveIndex(JSON.parse(Buffer.from((await good.get(indexKey(RUN_KEY, 0))) as Uint8Array).toString()));
+    const bytes = Buffer.concat(await Promise.all(index.parts.map(async (part) => zstdDecompressSync((await good.get(partKey(RUN_KEY, part.sha256))) as Uint8Array))));
+    for (const change of [{ lineage_id: "another-lineage" }, { seeds: { ...(tinyConfig().seeds as object), run_key: "another-run" } }]) {
+      const text = Buffer.from(JSON.stringify({ ...tinyConfig(), ...change }));
+      const at = index.files.findIndex((file) => file.path === "run-config.json");
+      const start = index.files.slice(0, at).reduce((sum, file) => sum + file.size, 0);
+      const whole = Buffer.concat([bytes.subarray(0, start), text, bytes.subarray(start + (index.files[at] as { size: number }).size)]);
+      const part = zstdCompressSync(whole);
+      const forged = await doctored(good, 0, (copy, store2) => {
+        Object.assign(copy.files[at] as object, { size: text.byteLength, sha256: sha256Of(text) });
+        copy.segment_size = whole.byteLength;
+        copy.parts = [{ sha256: sha256Of(part), size: part.byteLength, raw_size: whole.byteLength }];
+        store2.seed(partKey(RUN_KEY, sha256Of(part)), part);
+      });
+      expect(await refusal(forged), JSON.stringify(change)).toBe("config_mismatch");
+    }
+  });
+
+  it("makes the sheet configuration again and compares it", async () => {
+    const { store } = await pushed(1, (at) => put(at, "native/sheet-config.json", '{"prior":"x"}\n'));
+    expect(await refusal(store, { sheetConfig: () => '{"prior":"y"}\n' })).toBe("sheet_config_mismatch");
+    const asked: string[] = [];
+    await pull(store, { sheetConfig: (config) => (asked.push(config.seeds.run_key), '{"prior":"x"}\n') });
+    expect(asked).toEqual([RUN_KEY]);
+  });
+
+  it("has the changing files as the newest generation has them", async () => {
+    const dir = makeRun(root, 1);
+    put(`${dir}.watch`, "watch.json", watchState());
+    const store = newStore();
+    put(dir, "native/own-model-check.json", "{}");
+    writeFileSync(join(dir, "backend-events.jsonl"), event(0));
+    await push(store, dir);
+    rmSync(join(dir, "native/own-model-check.json"));
     writeFileSync(join(dir, "backend-events.jsonl"), event(0) + event(1));
     commit(dir, 1);
-    await pushCommitted(store, run, small); // the delta names an event the log does not have: left out
+    await push(store, dir);
     await pull(store);
     expect(readFileSync(join(out, "backend-events.jsonl"), "utf8")).toBe(event(0) + event(1));
-    expect(existsSync(join(out, "native/ledger-delta.json"))).toBe(false);
+    expect(existsSync(join(out, "native/own-model-check.json"))).toBe(false);
   });
 
   it("refuses an output that is there, and a bucket with nothing complete", async () => {
     const { store } = await pushed(1);
-    await expect(pullRun({ store, runKey: RUN_KEY, out: root, provenance: () => undefined })).rejects.toThrow("already exists");
+    await expect(pull(store, { out: root })).rejects.toThrow("already exists");
     expect(await refusal(newStore())).toBe("nothing_stored");
   });
 
@@ -172,7 +271,7 @@ describe("pulling a run", () => {
     const fail = (): void => {
       throw new Error("detail");
     };
-    expect(await refusal(store, fail)).toBe("provenance_failed");
+    expect(await refusal(store, { provenance: fail })).toBe("provenance_failed");
   });
 
   it("reports a disk it cannot write to in fixed words", async () => {

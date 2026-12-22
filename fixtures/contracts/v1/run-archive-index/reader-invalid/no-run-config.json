@@ -3,6 +3,7 @@
   "data_class": "synthetic",
   "run_key": "tiny-run",
   "run_config_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "run_records_kept": true,
   "generation": 1,
   "segment_size": 100,
   "codec": {
@@ -48,8 +49,13 @@
     },
     {
       "path": "native/ledger-delta.json",
-      "size": 20,
+      "size": 15,
       "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+    },
+    {
+      "path": "native/profile.json",
+      "size": 5,
+      "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
     }
   ],
   "parts": [
@@ -69,5 +75,6 @@
       "raw_size": 50
     }
   ],
-  "previous_index_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  "previous_index_hash": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "newest_watch_sequence": 3
 }

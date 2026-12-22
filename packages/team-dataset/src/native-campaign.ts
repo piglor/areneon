@@ -29,6 +29,7 @@ import { NATIVE_BATTLE_FORMAT, newStanding, routeGame } from "@areneon/native-en
 import { type GenerationTeamPool, teamHash, TraceRecordError } from "@areneon/showdown-bridge";
 import { type FreshMix, freshSpec } from "./differential-battle.ts";
 import type { PairIdentity } from "./native-campaign-pair.ts";
+import { type BlockCounts, type BlockVerdict, judgeBlocks, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 
 export type Mode = "natural" | "forced";
 
@@ -90,6 +91,8 @@ export interface CampaignBattle {
   /** Per step, the interaction classes it shows. */
   classes: string[][];
   difference: CampaignDifference | null;
+  /** The opponent sheet blocks both seats read in a battle of a pair that reads them; absent in every other battle, and the line is today's bytes. */
+  blocks?: BlockCounts;
   /** Milliseconds spent recording on Showdown and replaying natural-seed and forced (informational: wall clock). */
   ms: { record: number; natural: number; forced: number };
 }
@@ -167,7 +170,7 @@ export const campaignSeed = (backend: Pick<BackendIdentity, "backend_commit">): 
 const REASON: Record<BattleDifference["kind"], "value" | "settled" | "count"> = { channel: "value", request: "value", mask: "value", draws: "value", state: "value", outcome: "value", refusal: "settled", count: "count", projection: "value" };
 
 /** Compare one recorded trace on both native backends and keep the compact facts. */
-export function campaignBattle(source: CampaignSource, index: number, trace: BattleTrace, classes: InteractionClasses, natural: BattleBackend, forced: BattleBackend, record_ms: number, shown?: ShownTable): CampaignBattle {
+export function campaignBattle(source: CampaignSource, index: number, trace: BattleTrace, classes: InteractionClasses, natural: BattleBackend, forced: BattleBackend, record_ms: number, shown?: ShownTable, blocks?: BlockCounts): CampaignBattle {
   if ((shown === undefined ? undefined : shownSpeciesHash(shown)) !== source.shown_species) throw new CampaignError("the shown-species table is not the one the corpus names");
   const time = (backend: BattleBackend): { difference: BattleDifference | null; ms: number } => {
     const t0 = performance.now();
@@ -192,6 +195,7 @@ export function campaignBattle(source: CampaignSource, index: number, trace: Bat
     exercised: facts.map((f) => f.exercised),
     classes: trace.steps.map((s) => classifyStep(classes, s)),
     difference,
+    ...(blocks === undefined ? {} : { blocks: { requests: blocks.requests, refused: blocks.refused } }),
     ms: { record: Math.round(record_ms), natural: a.ms, forced: b.ms },
   };
 }
@@ -209,6 +213,30 @@ export function battleVerifier(source: CampaignSource, pool: GenerationTeamPool)
     const want = expectedBattle(source, pool, b.index);
     if (b.seed !== want.seed || b.team_hashes.p1 !== want.team_hashes.p1 || b.team_hashes.p2 !== want.team_hashes.p2) throw new CampaignError(`battle ${b.index} does not have the seed and teams its index draws`);
   };
+}
+
+/** Whether battle `index` of the corpus is played by a pair that reads the opponent sheet. */
+export const readsSheet = (source: CampaignSource, index: number): boolean => {
+  const mix = source.actor_mix;
+  return mix?.pair?.sheet_hash !== undefined && mix.mixes[index % mix.mixes.length] === "pair";
+};
+
+/**
+ * The blocks a sheet-reading pair's battles were played with, judged by the rule; undefined for a corpus without such a pair or none of
+ * its battles. Fails closed: a battle of the pair with no counts, or counts in any other battle, is refused.
+ */
+export function pairBlocks(rule: NativeCheckRule, source: CampaignSource, lines: readonly CampaignLine[]): BlockVerdict | undefined {
+  const found: BlockCounts[] = [];
+  for (const b of lines) {
+    if (isUnplayable(b)) continue;
+    const { blocks } = b;
+    const whole = (n: unknown): boolean => Number.isSafeInteger(n) && (n as number) >= 0;
+    if (readsSheet(source, b.index) !== (blocks !== undefined) || (blocks !== undefined && (!whole(blocks.requests) || !whole(blocks.refused) || blocks.refused > blocks.requests))) {
+      throw new CampaignError(`battle ${b.index} does not state the sheet blocks its players read as its corpus asks`);
+    }
+    if (blocks !== undefined) found.push(blocks);
+  }
+  return found.length === 0 ? undefined : judgeBlocks(rule, sumBlocks(found));
 }
 
 /** Re-record every unplayable line below `battles` (`reRecordUnplayable`); the indices that held up, for `unplayableVerifier`. */

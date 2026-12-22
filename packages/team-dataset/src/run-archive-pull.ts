@@ -10,19 +10,27 @@
 // generation's manifest, every checkpoint record) before it gets its name. On
 // any failure the sibling is removed. A part no index names is ignored.
 //
-// Beside the run it leaves `<out>.pull/` with the provenance export and
+// The archived config must be the one the indexes name, and a sheet configuration
+// the one this checkout makes from it. The watchdog's records are read as one set:
+// without them, or with a set that does not hold together, the run is not given
+// to anybody who could start it.
+//
+// Beside the run it leaves the watchdog's state in `<out>.watch/`, so its hours
+// and a stop hold here too, and `<out>.pull/` with the provenance export and
 // `receipt.json`, which names every object it saw: the only thing that lets the
 // owner delete them. It also leaves the push state, so a run that goes on from
 // here pushes from the next generation.
 
 import { createHash } from "node:crypto";
-import { closeSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync, writeSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
 import type { ObjectStore } from "@areneon/object-store";
-import { ARCHIVED_RUN_CONFIG, GROWING_RUN_FILES, type RunArchiveIndex, runArchiveIndexHash } from "@areneon/showdown-bridge";
-import { indexesPrefix, indexKey, partKey, partsPrefix, RunArchiveError, sha256Of } from "./run-archive.ts";
+import { ARCHIVED_RUN_CONFIG, isGrowingRunFile, type RunArchiveIndex, runArchiveIndexHash, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { indexesPrefix, indexKey, openRun, parse, partKey, partsPrefix, RunArchiveError, sha256Of, stopsPrefix, watchPrefix } from "./run-archive.ts";
 import { confirmedBy, storedIndex, writePushState } from "./run-archive-push.ts";
+import { runFiles } from "./run-archive-records.ts";
+import { storedWatch, writeWatch } from "./run-archive-watch.ts";
 
 export interface PullReceipt {
   readonly format: "run-pull/1";
@@ -37,7 +45,11 @@ export interface PullReceipt {
 export const receiptFile = (runDir: string): string => join(`${runDir}.pull`, "receipt.json");
 
 /** Every object of a run, sorted. */
-export const runObjects = async (store: ObjectStore, runKey: string): Promise<string[]> => [...(await store.list(indexesPrefix(runKey))), ...(await store.list(partsPrefix(runKey)))].sort();
+export async function runObjects(store: ObjectStore, runKey: string): Promise<string[]> {
+  const found: string[] = [];
+  for (const prefix of [indexesPrefix, partsPrefix, stopsPrefix, watchPrefix]) found.push(...(await store.list(prefix(runKey))));
+  return found.sort();
+}
 
 export interface PullInput {
   readonly store: ObjectStore;
@@ -46,6 +58,12 @@ export interface PullInput {
   readonly out: string;
   /** The loop's `provenance` export of a run directory into another; it throws when the run does not verify. */
   readonly provenance: (runDir: string, outDir: string) => void;
+  /** The sheet configuration this checkout makes from a run config: the file's text. */
+  readonly sheetConfig: (config: TrainingRunConfig) => string;
+  /** To look at the run, not to go on with it: neither a watch record nor the run's records are needed, and no start is possible. */
+  readonly readOnly?: boolean;
+  /** Rebuild only up to this generation: how a run goes on from an older one, named by hand. */
+  readonly toGeneration?: number;
   readonly say?: (line: string) => void;
 }
 
@@ -84,8 +102,8 @@ async function unpack(store: ObjectStore, runKey: string, part: RunArchiveIndex[
 
 /** Write one generation's files under `dir`, one part in memory at a time. */
 async function unpackGeneration(store: ObjectStore, index: RunArchiveIndex, dir: string): Promise<void> {
-  // The run's growing files are as the newest generation has them.
-  for (const path of GROWING_RUN_FILES) onDisk(() => rmSync(join(dir, path), { force: true }));
+  // The run's changing files are as the newest generation has them.
+  if (occupied(dir)) for (const path of runFiles(dir).filter(isGrowingRunFile)) onDisk(() => rmSync(join(dir, path)));
   let piece: Uint8Array = new Uint8Array();
   let at = 0;
   let next = 0;
@@ -141,13 +159,39 @@ async function readChain(store: ObjectStore, runKey: string, objects: readonly s
   return { indexes, hashes };
 }
 
+const SHEET_CONFIG = "native/sheet-config.json";
+
+/** The archived config is the one the indexes name, by its run and its hash. */
+async function checkConfig(dir: string, index: RunArchiveIndex): Promise<void> {
+  const run = await openRun(dir);
+  if (run.runKey !== index.run_key || run.configHash !== index.run_config_hash) throw new RunArchiveError("config_mismatch");
+}
+
+/** The generations to rebuild: refused when the run could not go on from the last of them, naming the newest one it could. */
+function wanted(indexes: readonly RunArchiveIndex[], input: PullInput): number {
+  const newest = input.toGeneration ?? indexes.length - 1;
+  if (indexes[newest] === undefined) throw new RunArchiveError("nothing_stored");
+  if (input.readOnly !== true && !indexes[newest].run_records_kept) {
+    const older = indexes.slice(0, newest).findLast((index) => index.run_records_kept);
+    throw new RunArchiveError("records_missing", older === undefined ? "; no older generation has them" : `; the newest older one that has them is generation ${older.generation}: give --to-generation ${older.generation} to go back to it`);
+  }
+  return newest + 1;
+}
+
 /** Rebuild a run at `out`; returns the receipt it left beside it. */
 export async function pullRun(input: PullInput): Promise<PullReceipt> {
   const { store, runKey } = input;
   const out = resolve(input.out);
-  if (occupied(out) || occupied(`${out}.pull`) || occupied(`${out}.push`)) throw new RunArchiveError("output_exists");
+  if ([out, `${out}.pull`, `${out}.push`, `${out}.watch`].some(occupied)) throw new RunArchiveError("output_exists");
   const objects = await runObjects(store, runKey);
-  const { indexes, hashes } = await readChain(store, runKey, objects);
+  const chain = await readChain(store, runKey, objects);
+  const configHash = (chain.indexes[0] as RunArchiveIndex).run_config_hash;
+  // Every index is of this run and config by now, so what they knew of the watch records can be held against those.
+  const known = Math.max(-1, ...chain.indexes.map((index) => index.newest_watch_sequence ?? -1));
+  const watch = await storedWatch(store, runKey, configHash, known < 0 ? null : known);
+  if (watch === null && input.readOnly !== true) throw new RunArchiveError("watch_missing");
+  const count = wanted(chain.indexes, input);
+  const [indexes, hashes] = [chain.indexes.slice(0, count), chain.hashes.slice(0, count)];
   const scratch = onDisk(() => {
     mkdirSync(dirname(out), { recursive: true });
     return mkdtempSync(join(dirname(out), `.${basename(out)}.partial-`));
@@ -156,7 +200,12 @@ export async function pullRun(input: PullInput): Promise<PullReceipt> {
   try {
     for (const index of indexes) {
       await unpackGeneration(store, index, partial);
+      if (index.generation === 0) await checkConfig(partial, index); // every later one has the same config file
       input.say?.(`generation ${index.generation} is rebuilt`);
+    }
+    if (occupied(join(partial, SHEET_CONFIG))) {
+      const made = input.sheetConfig(parse(join(partial, ARCHIVED_RUN_CONFIG)) as TrainingRunConfig);
+      if (made !== readFileSync(join(partial, SHEET_CONFIG), "utf8")) throw new RunArchiveError("sheet_config_mismatch");
     }
     const beside = join(scratch, "pull");
     onDisk(() => mkdirSync(beside));
@@ -165,14 +214,16 @@ export async function pullRun(input: PullInput): Promise<PullReceipt> {
     } catch {
       throw new RunArchiveError("provenance_failed");
     }
-    const newest = indexes.at(-1) as RunArchiveIndex;
-    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: newest.run_config_hash, index_hashes: hashes, objects };
+    const receipt: PullReceipt = { format: "run-pull/1", run_key: runKey, run_config_hash: configHash, index_hashes: hashes, objects };
     const generations = await Promise.all(indexes.map(confirmedBy));
     onDisk(() => {
       writeFileSync(join(beside, "receipt.json"), `${JSON.stringify(receipt)}\n`, { flush: true });
-      renameSync(partial, out);
+      writeWatch(join(scratch, "watch"), input.readOnly === true ? null : watch);
+      // The watchdog's state first: the run never stands there without its hours and its stop.
+      renameSync(join(scratch, "watch"), `${out}.watch`);
+      writePushState(out, { format: "run-push/1", run_key: runKey, confirmed_generation: indexes.length - 1, generations });
       renameSync(beside, `${out}.pull`);
-      writePushState(out, { format: "run-push/1", run_key: runKey, confirmed_generation: newest.generation, generations });
+      renameSync(partial, out);
     });
     return receipt;
   } finally {
