@@ -1418,6 +1418,9 @@ The run schedules its tensor audit: every decision until five clean generations 
 in full again after a change of the inference environment or the worker program, and in the first generation after a
 start. `native/g<N>.json` says what each generation was asked for (`audit`), and `metrics/g<N>.json` what was compared
 and what it cost (`tensor_audit`). `ARENEON_NATIVE_AUDIT` has no effect on such a run.
+A full audit costs about 3 ms of CPU per decision and a sampled one about a thirteenth of that, so each start of the
+driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions. Restart a run when you need to,
+not as a routine.
 
 If the service or a worker dies, the generation fails with a `PlayError` that carries the end of their error output,
 every process of the session is ended and the run stops. Start the same command again: it plays that generation again
