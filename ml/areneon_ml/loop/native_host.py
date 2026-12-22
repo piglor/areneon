@@ -17,6 +17,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from areneon_contracts.contracts import jcs
+
 from areneon_ml.loop import layout
 from areneon_ml.loop.native_run import NativeRun, NativeStandingError, summary_dir
 
@@ -99,4 +101,5 @@ def bind_host(run_dir: Path, native: NativeRun, last_committed: int) -> None:
         kept.append({"from_generation": last_committed + 1, "host": host})
     directory = summary_dir(run_dir)
     directory.mkdir(exist_ok=True)
-    layout.write_json(directory / HOST_RECORD, {"format": HOST_FORMAT, "hosts": kept})
+    record = {"format": HOST_FORMAT, "hosts": kept}
+    layout.write_atomic(directory / HOST_RECORD, jcs(record) + b"\n")  # a kill leaves it whole
