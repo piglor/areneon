@@ -637,6 +637,22 @@ jobs:
           export ARENEON_NATIVE_LEDGER="$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
           pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts --coverage.enabled=false
+          echo "ARENEON_NATIVE_LEDGER=$ARENEON_NATIVE_LEDGER" >> "$GITHUB_ENV"
+      - name: the training loop on one inference service equals a fresh process for each generation (play, train, kill, resume)
+        # `loop run --native-wave --native-workers 2`: three generations with the real learner between them on one service and its Rust workers,
+        # against the same run with a process per generation, a run killed and started again, and a run whose service is killed. No skip (ARENEON_REQUIRE_NINJASK=1).
+        timeout-minutes: 30
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          export ARENEON_NINJASK_PYTHON=python3
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
+          export ARENEON_LOOP_PY_PATH="$PWD/.tmp/loop-py/python"
+          export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
+          export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
+          pnpm exec vitest run packages/team-dataset/test/native-service-loop.python.test.ts --coverage.enabled=false
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and

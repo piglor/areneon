@@ -1,0 +1,244 @@
+// The training loop on its inference service, end to end on the real engine: `python -m areneon_ml.loop run --native-wave --native-workers N` plays, trains and
+// commits three generations on ONE service and its Rust workers, and the run is compared with the same run whose every generation is played by a fresh process and a
+// fresh service, with a run killed in its second generation and started again, and with a run whose service is killed. The network is untrained and small, on the CPU.
+//
+// What must be the same bytes: every checkpoint, and every file of every generation but three. `inference-env.json` names the checks that vouched for the weights
+// (`r_inv.report_sha256`, a chain over the service's life), `served-weights.json` holds the digest a long-lived service gave, and `manifest.json` hashes both: those
+// three are compared with exactly these entries set aside.
+//
+// Needs what `native-wave-e2e.test.ts` needs, with the built worker (`ARENEON_WAVE_WORKER`). The `ninjask` CI job sets them and requires them
+// (ARENEON_REQUIRE_NINJASK=1); elsewhere the suite is skipped.
+import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { admissionHash, readAdmissionLines } from "@areneon/differential";
+import { ACTIVE_FORMAT, activeFormatSample, loadEngine } from "@areneon/showdown-bridge";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
+import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
+import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
+import { verifiedDatasetHash } from "../src/dataset-hash.ts";
+import { DATASETS_DIR } from "../src/fixtures.ts";
+
+const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+const FORMAT = ACTIVE_FORMAT;
+const python = process.env.ARENEON_WAVE_HOST_PYTHON;
+const loopPy = process.env.ARENEON_LOOP_PY_PATH;
+const ledgerPath = process.env.ARENEON_NATIVE_LEDGER;
+const data = process.env.ARENEON_NINJASK_DATA;
+const worker = process.env.ARENEON_WAVE_WORKER;
+const ENGINE_DATA = join(GOLDEN_DIR, "engine-data.json");
+const available = HAVE_NATIVE && python !== undefined && loopPy !== undefined && data !== undefined && worker !== undefined && existsSync(worker) && ledgerPath !== undefined && existsSync(ledgerPath);
+if (!available && REQUIRED) throw new Error("ARENEON_REQUIRE_NINJASK=1: the native module, ARENEON_WAVE_HOST_PYTHON, ARENEON_LOOP_PY_PATH, ARENEON_WAVE_WORKER (a built worker) and ARENEON_NATIVE_LEDGER (a fetched ledger) are needed");
+
+const GAMES = 12;
+const WORKERS = 2;
+const GENERATIONS = 3;
+/** The files whose bytes say which service played, compared apart. */
+const SERVICE_FILES = ["inference-env.json", "served-weights.json", "manifest.json"];
+const gen = (n: number): string => `g${String(n).padStart(6, "0")}`;
+const json = <T>(...path: string[]): T => JSON.parse(readFileSync(join(...path), "utf8")) as T;
+
+/** Every file below a directory, by its relative path. */
+const filesOf = (directory: string): Map<string, Buffer> =>
+  new Map(
+    readdirSync(directory, { recursive: true, encoding: "utf8" })
+      .filter((name) => statSync(join(directory, name)).isFile())
+      .sort()
+      .map((name) => [name, readFileSync(join(directory, name))]),
+  );
+
+interface Seen {
+  pid: number;
+  command: string;
+}
+/** The live processes below `root` (zombies left out): the play session, the service, its workers and the policy workers of a driver. */
+function below(root: number): Seen[] {
+  const all = readdirSync("/proc").filter((name) => /^\d+$/.test(name)).flatMap((name) => {
+    try {
+      const fields = readFileSync(`/proc/${name}/stat`, "utf8").replace(/^.*\) /s, "").split(" ");
+      return fields[0] === "Z" ? [] : [{ pid: Number(name), parent: Number(fields[1]), command: readFileSync(`/proc/${name}/cmdline`, "utf8").replaceAll("\0", " ") }];
+    } catch {
+      return []; // it ended while it was read
+    }
+  });
+  const found: Seen[] = [];
+  for (let parents = new Set([root]); parents.size > 0; ) {
+    const children = all.filter((process_) => parents.has(process_.parent));
+    found.push(...children);
+    parents = new Set(children.map((child) => child.pid));
+  }
+  return found;
+}
+const alive = (seen: readonly Seen[]): Seen[] =>
+  seen.filter(({ pid, command }) => {
+    try {
+      return readFileSync(`/proc/${pid}/cmdline`, "utf8").replaceAll("\0", " ") === command && command !== "";
+    } catch {
+      return false;
+    }
+  });
+const isService = (seen: Seen): boolean => seen.command.includes("areneon_ml.native_play.service");
+const isPlayWorker = (seen: Seen): boolean => seen.command.startsWith(worker as string);
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+describe.skipIf(!available)("the training loop on one inference service for the run", () => {
+  let dir: string;
+  let config: string;
+  let persistent: string;
+  let service: string;
+
+  const start = (runDir: string, ...extra: string[]): { child: ChildProcess; ended: Promise<{ code: number | null; signal: string | null; stderr: string }> } => {
+    const child = spawn(
+      python as string,
+      [
+        "-I", "-m", "areneon_ml.loop", "run", "--config", config, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", String(GENERATIONS), "--node", process.execPath,
+        "--worker-python", python as string, "--backend-ledger", ledgerPath as string, "--native-wave", "--native-workers", String(WORKERS), "--native-threads", "2", ...extra,
+      ],
+      // A cache of the run's own: its events say which gate each generation took.
+      { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: service, ARENEON_RINV_CACHE: `${runDir}-cache` }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
+    );
+    let stderr = "";
+    child.stderr?.on("data", (chunk: Buffer) => (stderr = `${stderr}${chunk.toString()}`.slice(-8000)));
+    return { child, ended: new Promise((resolve) => child.once("exit", (code, signal) => resolve({ code, signal, stderr }))) };
+  };
+  const run = async (runDir: string, ...extra: string[]): Promise<void> => {
+    const { code, stderr } = await start(runDir, ...extra).ended;
+    expect(code, stderr).toBe(0);
+  };
+  /** Starts a run and waits until its second generation is in play on the service; the processes of the driver then. */
+  const intoGenerationTwo = async (runDir: string): Promise<ReturnType<typeof start> & { seen: Seen[] }> => {
+    const started = start(runDir);
+    const deadline = Date.now() + 900_000;
+    while (!existsSync(join(runDir, "generations", `.${gen(2)}.partial`))) {
+      if (started.child.exitCode !== null) throw new Error(`the run ended before its second generation: ${(await started.ended).stderr}`);
+      if (Date.now() > deadline) throw new Error("the run never reached its second generation");
+      await pause(20);
+    }
+    return { ...started, seen: below(started.child.pid as number) };
+  };
+  /** A session whose driver is gone may finish the generation in play before it ends, so this waits minutes at most. */
+  const goneSoon = async (seen: readonly Seen[]): Promise<void> => {
+    for (let round = 0; round < 3000 && alive(seen).length > 0; round++) await pause(100);
+    expect(alive(seen)).toEqual([]);
+  };
+  /** The reload gates of a run, in order: `<generation> <kind>`. */
+  const gates = (runDir: string): string[] =>
+    [...filesOf(`${runDir}-cache`).values()]
+      .flatMap((file) => file.toString("utf8").split("\n"))
+      .filter((line) => line.includes('"reload_gate"'))
+      .map((line) => JSON.parse(line) as { generation: number; gate: string; passed: boolean })
+      .map((event) => `${event.generation} ${event.gate}${event.passed ? "" : " failed"}`);
+
+  /** Holds a run to the persistent one, but for the three files that say which service played. */
+  const sameRun = (other: string): void => {
+    const checkpoints = (runDir: string): Map<string, Buffer> => filesOf(join(runDir, "checkpoints"));
+    expect([...checkpoints(other).keys()]).toEqual([...checkpoints(persistent).keys()]);
+    for (const [name, bytes] of checkpoints(persistent)) expect(checkpoints(other).get(name)?.equals(bytes), name).toBe(true);
+    for (let g = 0; g <= GENERATIONS; g++) {
+      const [a, b] = [persistent, other].map((runDir) => join(runDir, "generations", gen(g))) as [string, string];
+      const [ours, theirs] = [filesOf(a), filesOf(b)];
+      expect([...theirs.keys()], gen(g)).toEqual([...ours.keys()]);
+      for (const [name, bytes] of ours) if (!SERVICE_FILES.includes(name)) expect(theirs.get(name)?.equals(bytes), `${gen(g)} ${name}`).toBe(true);
+      const plain = (directory: string): unknown => {
+        const found = json<{ files: Record<string, string> }>(directory, "manifest.json");
+        return { ...found, files: Object.fromEntries(Object.entries(found.files).filter(([name]) => !SERVICE_FILES.includes(name))) };
+      };
+      expect(plain(b), `${gen(g)} manifest`).toEqual(plain(a));
+      if (g === 0) continue;
+      const environment = (directory: string): unknown => {
+        const found = json<{ r_inv: object }>(directory, "inference-env.json");
+        return { ...found, r_inv: { ...found.r_inv, report_sha256: "" } };
+      };
+      expect(environment(b), `${gen(g)} environment`).toEqual(environment(a));
+      const served = (directory: string): unknown => {
+        const { preview, battle } = json<{ preview: { id: string }; battle: { id: string } }>(directory, "served-weights.json");
+        return { preview: preview.id, battle: battle.id };
+      };
+      expect(served(b), `${gen(g)} weights`).toEqual(served(a));
+    }
+  };
+
+  beforeAll(async () => {
+    dir = mkdtempSync(join(tmpdir(), "areneon-service-loop-"));
+    const engine = loadEngine();
+    const ledger = readAdmissionLines(readFileSync(ledgerPath as string, "utf8"), { showdown_commit: engine.commit });
+    const source = join(DATASETS_DIR(FORMAT), "fixtures-v1");
+    const tiny = activeFormatSample(json<{ generation: Record<string, unknown>; seeds: Record<string, unknown> }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"));
+    const backends = [{ kind: "battle-native", backend_format: ledger.backend.backend_format, backend_commit: ledger.backend.backend_commit, admission_hash: admissionHash(ledger), routing_format: 2, tier: ledger.tier }];
+    config = join(dir, "config.json");
+    writeFileSync(
+      config,
+      JSON.stringify({
+        ...tiny,
+        seeds: { ...tiny.seeds, run_key: "native-service-loop" },
+        ...(ledger.tier === "provisional" ? { experiment_arm: true } : {}),
+        team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) },
+        generation: { ...tiny.generation, games: GAMES, max_turns: 100, backends },
+      }),
+    );
+    service = JSON.stringify([
+      "env", `PYTHONPATH=${loopPy}`, python as string, "-m", "areneon_ml.native_play.service", "--worker-bin", worker as string, "--dex", `${data}/format/${FORMAT}.json`, "--root", ROOT,
+      "--engine-data", ENGINE_DATA, "--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4",
+    ]);
+    persistent = join(dir, "persistent");
+    await run(persistent);
+  }, 1_800_000);
+  afterAll(() => {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("plays native games in every generation, with each generation's own weights, on one service", () => {
+    const served = [1, 2, 3].map((g) => json<Record<"preview" | "battle", { id: string; served_weights_digest?: string }>>(persistent, "generations", gen(g), "served-weights.json"));
+    for (const [index, found] of served.entries()) {
+      const before = json<{ checkpoints: { preview: string; battle: string } }>(persistent, "generations", gen(index), "manifest.json").checkpoints;
+      expect({ preview: found.preview.id, battle: found.battle.id }).toEqual({ preview: before.preview, battle: before.battle });
+      expect(found.battle.served_weights_digest).toMatch(/^[0-9a-f]{64}$/);
+      const { native } = json<{ native: { native_games: number; divergences: number } }>(persistent, "generations", gen(index + 1), "league-run.json");
+      expect(native.native_games).toBeGreaterThanOrEqual(WORKERS);
+      expect(native.divergences).toBe(0);
+    }
+    expect(new Set(served.map((found) => found.battle.id)).size).toBe(GENERATIONS); // the learner moved the weights each time
+    expect(gates(persistent)).toEqual(["1 full", "2 probe", "3 probe"]);
+    expect(json(persistent, "native", "host.json")).toEqual({ format: "native-host/1", hosts: [{ from_generation: 1, host: "service" }] });
+  });
+
+  it("gives the bytes of the run that starts a play process and a service for each generation", async () => {
+    const fresh = join(dir, "fresh");
+    await run(fresh, "--per-generation-process");
+    sameRun(fresh);
+    expect(json<{ battle: object }>(fresh, "generations", gen(1), "served-weights.json").battle).not.toHaveProperty("served_weights_digest");
+  }, 1_800_000);
+
+  it("gives the same bytes after a kill in the second generation and a new start, which takes the full gate; nothing outlives the kill", async () => {
+    const killed = join(dir, "killed");
+    const { child, ended, seen } = await intoGenerationTwo(killed);
+    expect(seen.some(isService)).toBe(true);
+    expect(seen.filter(isPlayWorker)).toHaveLength(WORKERS);
+    process.kill(child.pid as number, "SIGKILL"); // the driver alone: what it started must end by itself
+    expect((await ended).signal).toBe("SIGKILL");
+    await goneSoon(seen);
+    expect(existsSync(join(killed, "generations", gen(2)))).toBe(false);
+    const before = gates(killed).length;
+    await run(killed);
+    sameRun(killed);
+    expect(gates(killed).slice(before)).toEqual(["2 full", "3 probe"]);
+  }, 1_800_000);
+
+  it("fails the generation when the service dies, leaves no process behind, and plays it again on a new start", async () => {
+    const broken = join(dir, "broken");
+    const { ended, seen } = await intoGenerationTwo(broken);
+    const found = seen.filter(isService);
+    expect(found.length).toBeGreaterThan(0);
+    for (const { pid } of found) process.kill(pid, "SIGKILL");
+    const { code, stderr } = await ended;
+    expect(code).toBe(4); // the loop's exit code of a play that failed
+    expect(stderr).toMatch(/the inference service ended|a worker/);
+    await goneSoon(seen);
+    expect(existsSync(join(broken, "generations", gen(3)))).toBe(false);
+    await run(broken);
+    sameRun(broken);
+  }, 1_800_000);
+});
