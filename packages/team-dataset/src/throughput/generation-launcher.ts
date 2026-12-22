@@ -382,6 +382,8 @@ export function readNativeGeneration(input: NativeRead, stdout: string): Outcome
     audit_stride: param("audit_stride"),
     audit_checked: param("audit_checked"),
     audit_eligible: param("audit_eligible"),
+    audit_ms: param("audit_ms"),
+    ...(report.arm.parameters.some((p) => p.name === "audit_sheet_ms") ? { audit_sheet_ms: param("audit_sheet_ms") } : {}),
   };
 }
 

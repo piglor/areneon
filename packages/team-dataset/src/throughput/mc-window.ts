@@ -595,6 +595,9 @@ export interface GenerationReport {
   audit_stride: number;
   audit_checked: number;
   audit_eligible: number;
+  /** What the audit took in ms, and what building the audited seats' opponent sheet blocks again took beside it (reported, never part of a gate; absent for a Showdown run, the second also for seats that read no opponent sheet). */
+  audit_ms?: number;
+  audit_sheet_ms?: number;
 }
 
 /** One run of an arm: its generations in order, the cold one first. `setting` is its `game_processes` (Showdown) or `native_threads` (native-wave). */
@@ -614,6 +617,7 @@ export class WindowReportError extends Error {
 }
 
 const REPORT_FIELDS = ["games", "native_games", "decisions", "cpu_ms", "wall_ms", "shadow_games", "shadow_diffs", "audit_stride", "audit_checked", "audit_eligible"] as const;
+const OPTIONAL_REPORT_FIELDS = ["audit_ms", "audit_sheet_ms"] as const;
 
 /** The generation reports, closed: a run with a missing, extra or non-integer field is refused, not judged. */
 export function readGenerationRuns(value: unknown): GenerationRun[] {
@@ -623,7 +627,8 @@ export function readGenerationRuns(value: unknown): GenerationRun[] {
     if (run.startup !== undefined && readStartup(run.startup) === null) throw new WindowReportError(`${run.run_id}: the startup has exactly roles and phases, each entry its fields with whole numbers`);
     if (run.teardown !== undefined && (!isObject(run.teardown) || Object.keys(run.teardown).length !== 2 || !isCount(run.teardown.cpu_ms, 0) || !isCount(run.teardown.wall_ms, 0))) throw new WindowReportError(`${run.run_id}: the teardown has exactly cpu_ms and wall_ms, whole numbers`);
     for (const gen of run.generations as unknown[]) {
-      if (!isObject(gen) || Object.keys(gen).length !== REPORT_FIELDS.length || !REPORT_FIELDS.every((key) => isCount(gen[key], 0))) throw new WindowReportError(`${run.run_id}: a generation has exactly ${REPORT_FIELDS.join(", ")}, whole numbers`);
+      const fields = isObject(gen) ? [...REPORT_FIELDS, ...OPTIONAL_REPORT_FIELDS.filter((key) => key in gen)] : [];
+      if (!isObject(gen) || Object.keys(gen).length !== fields.length || !fields.every((key) => isCount(gen[key], 0))) throw new WindowReportError(`${run.run_id}: a generation has exactly ${REPORT_FIELDS.join(", ")} and optionally ${OPTIONAL_REPORT_FIELDS.join(", ")}, whole numbers`);
     }
     return run as unknown as GenerationRun;
   });

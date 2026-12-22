@@ -92,7 +92,7 @@ function shadowCounts(summary: unknown): { name: string; value: number }[] {
 
 /**
  * The audit the run carried out, as ArmReport parameters for the window's verdict: `audit_stride` (0: full, else the stride of the setting it ran under), the decisions
- * it `audit_checked`, the decisions it could have checked (`audit_eligible`: those of the native games, read from the Episodes by the audit's own seat filter) and the time it took (`audit_ms`). The summary's own audit mode must be the setting's: a run that audited otherwise has no figure.
+ * it `audit_checked`, the decisions it could have checked (`audit_eligible`: those of the native games, read from the Episodes by the audit's own seat filter) and the time it took (`audit_ms`), with the time the audited seats' opponent sheet blocks took to build again beside it (`audit_sheet_ms`, only when the seats read opponent sheets). The summary's own audit mode must be the setting's: a run that audited otherwise has no figure.
  */
 function auditCounts(summary: unknown, auditEnv: string | undefined, eligible: number): { name: string; value: number }[] {
   const audit = isObject(summary) ? summary.tensor_audit : undefined;
@@ -104,10 +104,14 @@ function auditCounts(summary: unknown, auditEnv: string | undefined, eligible: n
   }
   if (!isObject(audit) || !count(audit.checked) || !count(audit.ms)) throw new WaveLauncherError("the native summary has no tensor audit with whole-number checked and ms: the run is void");
   if (audit.mode !== setting.mode) throw new WaveLauncherError(`the native summary's tensor audit ran in ${String(audit.mode)} mode, not the ${setting.mode} of ARENEON_NATIVE_AUDIT: the run is void`);
+  // null or absent: the seats read no opponent sheet
+  const sheets = (summary as Record<string, unknown>).sheet_blocks ?? null;
+  if (sheets !== null && (!isObject(sheets) || !count(sheets.ms))) throw new WaveLauncherError("the native summary's sheet blocks have no whole-number ms: the run is void");
   return [
     { name: "audit_checked", value: audit.checked },
     { name: "audit_eligible", value: eligible },
     { name: "audit_ms", value: audit.ms },
+    ...(sheets === null ? [] : [{ name: "audit_sheet_ms", value: sheets.ms as number }]),
     { name: "audit_stride", value: setting.mode === "full" ? 0 : setting.stride },
   ];
 }

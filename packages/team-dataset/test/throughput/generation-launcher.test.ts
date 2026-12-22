@@ -248,7 +248,18 @@ describe("the native run", () => {
     expect(run.teardown).toMatchObject({ cpu_ms: 200 });
     expect(run.teardown?.wall_ms).toBeGreaterThan(0);
     expect(run.generations.every((g) => g.wall_ms > 0 && Number.isInteger(g.wall_ms))).toBe(true);
-    expect(run.generations[0]).toEqual({ games: 6, native_games: 5, decisions: 122, cpu_ms: 8000 + STAND, wall_ms: run.generations[0]?.wall_ms, shadow_games: 2, shadow_diffs: 0, audit_stride: 13, audit_checked: 11, audit_eligible: 122 });
+    expect(run.generations[0]).toEqual({ games: 6, native_games: 5, decisions: 122, cpu_ms: 8000 + STAND, wall_ms: run.generations[0]?.wall_ms, shadow_games: 2, shadow_diffs: 0, audit_stride: 13, audit_checked: 11, audit_eligible: 122, audit_ms: 7 });
+  });
+
+  it("reports what the audited seats' opponent sheet blocks took, only when the seats read opponent sheets", async () => {
+    const first = async (ms: string): Promise<unknown> => {
+      const s = setup();
+      return readRun((await runGenerationLauncher(s.argv(), s.io({ FAKE_SHEET_MS: ms }))).path).generations[0];
+    };
+    expect(await first("9")).toMatchObject({ audit_ms: 7, audit_sheet_ms: 9 });
+    expect(await first("null")).not.toHaveProperty("audit_sheet_ms");
+    const s = setup();
+    expect((await runGenerationLauncher(s.argv(), s.io({ FAKE_SHEET_MS: "1.5" }))).outcome).toMatchObject({ status: "void", reason: expect.stringContaining("sheet blocks") as string });
   });
 
   it("counts every kind of shadow evidence of failure as a difference", async () => {
