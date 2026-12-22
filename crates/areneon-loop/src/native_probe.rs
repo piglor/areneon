@@ -23,6 +23,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Write};
 use std::os::unix::fs::OpenOptionsExt;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -423,6 +424,41 @@ pub fn response_of(bytes: &[u8]) -> Result<Value, String> {
     match value.get("error") {
         Some(error) => Err(format!("the native probe refused the frame: {error}")),
         None => Ok(value),
+    }
+}
+
+/// A layer called in this process: its state and the function that serves one frame on it.
+///
+/// A panic of the engine is caught: the link reports itself gone and drops the layer with whatever state it was left in, the pinned
+/// probe answers the query, and the next query makes a new link.
+pub struct InProcess<S> {
+    /// `None` after a panic.
+    layer: Option<S>,
+    serve: fn(&mut S, &[u8]) -> Vec<u8>,
+}
+
+impl<S> InProcess<S> {
+    #[must_use]
+    pub const fn new(layer: S, serve: fn(&mut S, &[u8]) -> Vec<u8>) -> Self {
+        Self {
+            layer: Some(layer),
+            serve,
+        }
+    }
+}
+
+impl<S> Frames for InProcess<S> {
+    fn request(&mut self, frame: &Value) -> Result<Value, String> {
+        let body = serde_json::to_vec(frame).map_err(|e| format!("the native probe: {e}"))?;
+        let mut layer = self.layer.take().ok_or("the native probe is gone")?;
+        let serve = self.serve;
+        let served = catch_unwind(AssertUnwindSafe(move || {
+            let bytes = serve(&mut layer, &body);
+            (layer, bytes)
+        }));
+        let (layer, bytes) = served.map_err(|_| "the native probe's engine panicked")?;
+        self.layer = Some(layer);
+        response_of(&bytes)
     }
 }
 
@@ -1632,6 +1668,70 @@ mod tests {
             Err(NativeFailure::Abstain("ledger:unadmitted".to_string()))
         );
         let _yes: &Yes = shut.inner();
+    }
+
+    /// A layer that counts its batches, answers stats, and panics at its third batch.
+    fn brittle(batches: &mut u32, body: &[u8]) -> Vec<u8> {
+        let frame: Value = serde_json::from_slice(body).unwrap();
+        let reply = match frame["op"].as_str() {
+            Some("sets") => json!({"failed": []}),
+            Some("batch") => {
+                *batches += 1;
+                assert!(*batches < 3, "planted");
+                json!({"results": [{"kind": "computed", "answer": {"kind": "stats", "stats": {"hp": *batches}}}]})
+            }
+            _ => json!({"ok": true}),
+        };
+        serde_json::to_vec(&reply).unwrap()
+    }
+
+    fn in_process() -> NativeProbeProcess {
+        NativeProbeProcess::over(
+            Box::new(|| Ok(Box::new(InProcess::new(0_u32, brittle)) as Box<dyn Frames + Send>)),
+            (Vec::new(), Vec::new()),
+        )
+    }
+
+    #[test]
+    fn a_panic_of_the_engine_is_an_abstention_and_the_next_query_has_a_new_layer() {
+        let mut probe = in_process();
+        let query = ProbeQuery::Stats {
+            set: PASTE.to_string(),
+        };
+        let mut hp = || {
+            probe
+                .outcome(&query)
+                .map(|o| o["answer"]["stats"]["hp"].as_i64())
+        };
+        assert_eq!(hp(), Ok(Some(1)));
+        assert_eq!(hp(), Ok(Some(2)));
+        assert_eq!(
+            hp(),
+            Err(NativeFailure::Abstain("native:process".to_string()))
+        );
+        assert_eq!(hp(), Ok(Some(1)));
+        assert_eq!(probe.counts().restarts, 1);
+        let mut gone = InProcess {
+            layer: None::<u32>,
+            serve: brittle,
+        };
+        assert!(gone.request(&json!({"op": "counts"})).is_err());
+    }
+
+    #[test]
+    fn a_link_that_holds_too_many_sets_is_made_anew_without_a_death() {
+        let mut probe = in_process();
+        let query = ProbeQuery::Stats {
+            set: PASTE.to_string(),
+        };
+        assert!(probe.outcome(&query).is_ok());
+        for n in 1..SETS_LIMIT {
+            probe.registered.insert(n.to_string(), n as u64);
+        }
+        // the third batch of one link would panic: a new one starts at its first
+        assert!(probe.outcome(&query).is_ok());
+        assert!(probe.outcome(&query).is_ok());
+        assert_eq!((probe.counts().restarts, probe.registered.len()), (0, 1));
     }
 
     /// A probe server in Python that speaks the frame protocol over the two pipes: it answers `sets` with the sets it dislikes
