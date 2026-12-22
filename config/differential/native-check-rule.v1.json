@@ -15,7 +15,9 @@
     "min_steps": 250000,
     "min_class_steps": 200,
     "max_extra_steps": 100000,
-    "max_differences": 0
+    "max_differences": 0,
+    "min_generation": 30,
+    "deadline_generation": 50
   },
   "pair_tests": {
     "t2_games": 400,
@@ -23,5 +25,19 @@
     "t3_steps_per_group": 30000,
     "t3_min_distance_ppm": 200000,
     "t3_scripted_distance_below_ppm": 100000
+  },
+  "battle_ranges": {
+    "check_1": {
+      "first": 0,
+      "last": 399999
+    },
+    "check_2": {
+      "first": 400000,
+      "last": 899999
+    },
+    "pair_tests": {
+      "first": 900000,
+      "last": 999999
+    }
   }
 }

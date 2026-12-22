@@ -108,11 +108,16 @@ def distance_ppm(first: Counter[str], second: Counter[str], *, up: bool) -> int:
 
 
 def move_use(
-    shards: Sequence[Path], identity: Mapping[str, Any], steps_per_group: int
+    shards: Sequence[Path],
+    identity: Mapping[str, Any],
+    steps_per_group: int,
+    battles_of: Mapping[str, int],
 ) -> dict[str, Any]:
     """How far the pair's move use is from random play, and the furthest two scripted players are
     from each other. Of each group the battles with the lowest indices are taken until they hold
-    ``steps_per_group`` steps, so every group is about as large; a group with fewer says so."""
+    ``steps_per_group`` steps, so every group is about as large; a group with fewer says so. Every
+    battle lies in ``battles_of``, the range the rule keeps for these tests: none is one of the
+    campaign's."""
     battles: dict[str, list[tuple[int, int, Counter[str]]]] = {}
     source: bytes | None = None
     seen: set[int] = set()
@@ -122,6 +127,8 @@ def move_use(
         pair = line["source"].get("actor_mix", {}).get("pair", {})
         if own != source or pair.get("policy_id") != identity["policy_id"]:
             raise PairTestsError("T3: the shards are not of one campaign with this pair")
+        if not battles_of["first"] <= line["index"] <= battles_of["last"]:
+            raise PairTestsError("T3: a battle is not of the range the rule keeps for these tests")
         if line["index"] in seen:
             raise PairTestsError("T3: a battle is in the shards twice")
         seen.add(line["index"])
@@ -183,7 +190,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--member", default=None, help="of a population run")
     parser.add_argument("--engine-data", type=Path, default=None)
     parser.add_argument("--progress-record", type=Path, help="T2: the evaluation's progress.json")
-    parser.add_argument("--shards", type=Path, nargs="+", default=[], help="T3: campaign shards")
+    parser.add_argument(
+        "--shards", type=Path, nargs="+", default=[], help="T3: shards of the test range"
+    )
     parser.add_argument("--out", type=Path, required=True, help="where the figures are written")
     args = parser.parse_args(argv)
     try:
@@ -197,7 +206,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     measures: dict[str, Callable[[], dict[str, Any]]] = {
         "t1": lambda: health(args.run_dir, args.generation, args.engine_data),
         "t2": lambda: strength(args.progress_record or Path(), identity),
-        "t3": lambda: move_use(args.shards, identity, steps),
+        "t3": lambda: move_use(args.shards, identity, steps, rule["battle_ranges"]["pair_tests"]),
     }
     for part, measure in measures.items():
         try:

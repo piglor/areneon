@@ -2,7 +2,7 @@
 // generation, and its pair plays the pair battles of a shard behind the real policy worker, with blocks of the source the run config names.
 // Showdown stands in for the native engine. Needs the project's Python environment (skipped without it, unless
 // ARENEON_REQUIRE_PYTHON_WORKER=1, which the typescript CI job sets).
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -14,6 +14,7 @@ import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { AUDIT_FILES, type CampaignBattle } from "../src/native-campaign.ts";
 import { pairWorker, readShard, runCampaign } from "../src/native-campaign-cli.ts";
 import { readPairIdentity } from "../src/native-campaign-pair.ts";
+import { passed, passingTests } from "./support/pair-tests.ts";
 import { DATA, json, loop, PYTHON, ROOT, SOURCE } from "./support/progress-run.ts";
 import { engine, FORMAT } from "./support.ts";
 
@@ -38,7 +39,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
   it("plays the pair battles with blocks, counts them, and the ledger takes the shard; a single-lineage run needs no member", async () => {
     const seams = { native: (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never, regression_limit: 1 };
     const out = join(dir, "s.jsonl");
-    const args = ["shard", "--fork-commit", "a".repeat(40), "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--shard", "0/1", "--battles", "8", "--out", out];
+    const args = ["shard", "--fork-commit", "a".repeat(40), "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--shard", "0/1", "--battles", "8", "--out", out, ...passed(readPairIdentity(run, 1, null, PYTHON, DATA).policy_id)];
     const made = (await runCampaign(args, ROOT, undefined, seams)) as { written: number; blocks?: unknown };
     expect(made.written).toBe(8);
     const lines = readShard(out) as CampaignBattle[];
@@ -79,7 +80,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
       };
     };
     const native = (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never;
-    const head = ["--fork-commit", git("rev-parse", "HEAD"), "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--battles", "4"];
+    const head = ["--fork-commit", git("rev-parse", "HEAD"), "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--battles", "4", ...passed(readPairIdentity(run, 1, null, PYTHON, DATA).policy_id)];
     const said: string[] = [];
     const ledger = (shard: string, ...more: string[]): Promise<unknown> => runCampaign(["ledger", ...head, ...more, "--shards", shard, "--out", `${shard}.ledger`, "--report", `${shard}.report`, "--fork-dir", fork], ROOT, undefined, { native, regression_limit: 1 });
     const [bad, good] = [join(dir, "bad.jsonl"), join(dir, "good.jsonl")];
@@ -99,20 +100,34 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const found = (r: Report, id: string) => r.check_1.floors.find((f) => f.id === id);
     expect(report.pair).toEqual(readPairIdentity(run, 1, null, PYTHON, DATA));
     expect(report.native_check_rule_sha256).toMatch(/^[0-9a-f]{64}$/);
-    expect([report.tier, report.check_1.met, report.pair_tests]).toEqual(["provisional", false, null]);
+    expect([report.tier, report.check_1.met]).toEqual(["provisional", false]);
+    expect(report.pair_tests).toEqual(passingTests(report.pair.policy_id));
     expect(found(report, "battles")).toMatchObject({ found: 4, met: false });
-    expect(found(report, "t2_score_lower_bound_ppm")).toMatchObject({ found: null, met: false });
+    expect(found(report, "t2_score_lower_bound_ppm")).toMatchObject({ found: 700_000, met: true });
     expect(Object.values(report.check_1.groups).reduce((n, g) => n + g.battles, 0)).toBe(4);
-    // With the pair's test results the report holds them; those of another pair are refused.
-    const tests = join(dir, "tests.json");
-    const results = { format: "pair-tests/1", policy_id: report.pair.policy_id, t2: { games: 400, score_lower_bound_ppm: 700_000 } };
-    writeFileSync(tests, JSON.stringify(results));
-    const tested = (await ledger(good, "--pair-tests", tests)) as Report;
-    expect(tested.pair_tests).toEqual(results);
-    expect(found(tested, "t2_score_lower_bound_ppm")).toMatchObject({ found: 700_000, met: true });
-    expect(found(tested, "t1_health_alarms")).toMatchObject({ found: null, met: false });
-    writeFileSync(tests, JSON.stringify({ ...results, policy_id: `policy:${"0".repeat(64)}` }));
-    await expect(ledger(good, "--pair-tests", tests)).rejects.toThrow("of another pair");
+    // Another pass of the same pair is another campaign's: the lines name the one they were played on.
+    await expect(ledger(good, ...passed(report.pair.policy_id, { t2: { games: 402, score_lower_bound_ppm: 700_000 } }))).rejects.toThrow("another corpus");
+  }, 900_000);
+
+  it("plays the test range's battles, which the pair's test command reads and the campaign's does not", async () => {
+    const out = join(dir, "t3.jsonl");
+    const native = (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never;
+    const first = 900_000;
+    await runCampaign(["shard", "--fork-commit", "a".repeat(40), "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--shard", "0/1", "--from", String(first), "--battles", String(first + 8), "--out", out], ROOT, undefined, { native });
+    expect((readShard(out) as CampaignBattle[]).map((b) => b.index)).toEqual(Array.from({ length: 8 }, (_, i) => first + i));
+    const judge = (shard: string): { status: number | null; out: { t3?: { steps_per_group: number; distance_ppm: number; scripted_distance_ppm: number }; missed: string[] }; err: string } => {
+      const done = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop.pair_tests", "--run-dir", run, "--generation", "1", "--engine-data", DATA, "--shards", shard, "--out", join(dir, "figures.json")], { encoding: "utf8" });
+      return { status: done.status, out: JSON.parse(done.stdout), err: done.stderr };
+    };
+    const tested = judge(out);
+    expect(tested.status).toBe(1); // eight battles are far from 30,000 steps, and there is no evaluation
+    expect(tested.out.t3?.steps_per_group).toBeGreaterThan(5);
+    expect(tested.out.t3?.distance_ppm).toBeGreaterThan(0);
+    expect(tested.out.missed).toContain("T3");
+    // A battle of the campaign itself is not taken.
+    const mixed = judge(join(dir, "s.jsonl"));
+    expect(mixed.out.t3).toBeUndefined();
+    expect(mixed.err).toContain("not of the range the rule keeps for these tests");
   }, 900_000);
 
   it("refuses a run config whose sheet source this checkout does not compute, before a worker starts", async () => {

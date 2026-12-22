@@ -6,6 +6,7 @@ Its values live in the record, never in code.
 
 from __future__ import annotations
 
+import itertools
 import json
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,16 @@ _KEYS: dict[str, frozenset[str]] = {
             "max_differences",
         }
     ),
-    "check_2": frozenset({"min_steps", "min_class_steps", "max_extra_steps", "max_differences"}),
+    "check_2": frozenset(
+        {
+            "min_steps",
+            "min_class_steps",
+            "max_extra_steps",
+            "max_differences",
+            "min_generation",
+            "deadline_generation",
+        }
+    ),
     "pair_tests": frozenset(
         {
             "t2_games",
@@ -57,10 +67,23 @@ def read_native_check_rule(raw: Any) -> dict[str, Any]:
     """The record as it is, after its checks."""
     if not isinstance(raw, dict) or raw.get("schema_version") != 1:
         raise NativeCheckRuleError("the native check rule is not a version 1 record")
-    own = {k: v for k, v in raw.items() if k != "schema_version" and k not in _KEYS}
+    named = {"schema_version", "battle_ranges", *_KEYS}
+    own = {k: v for k, v in raw.items() if k not in named}
     _numbers(own, "the native check rule", frozenset({"max_refused_block_ppm"}))
     for part, keys in _KEYS.items():
         _numbers(raw.get(part), part, keys)
+    if raw["check_2"]["min_generation"] >= raw["check_2"]["deadline_generation"]:
+        raise NativeCheckRuleError("check_2.min_generation is not before its deadline_generation")
+    ranges = raw.get("battle_ranges")
+    if not isinstance(ranges, dict) or ranges.keys() != {"check_1", "check_2", "pair_tests"}:
+        raise NativeCheckRuleError("battle_ranges does not have exactly its known keys")
+    for name, found in ranges.items():
+        _numbers(found, f"battle_ranges.{name}", frozenset({"first", "last"}))
+    ordered = sorted((r["first"], r["last"]) for r in ranges.values())
+    if any(last < first for first, last in ordered) or any(
+        after[0] <= before[1] for before, after in itertools.pairwise(ordered)
+    ):
+        raise NativeCheckRuleError("battle_ranges are not disjoint ranges")
     return raw
 
 

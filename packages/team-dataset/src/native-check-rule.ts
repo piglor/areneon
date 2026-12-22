@@ -27,6 +27,9 @@ export interface CheckTwoRule {
   readonly min_class_steps: number;
   readonly max_extra_steps: number;
   readonly max_differences: number;
+  /** The earliest generation whose checkpoint may play it, and the generation by whose end a pass must be recorded for native play to go on. */
+  readonly min_generation: number;
+  readonly deadline_generation: number;
 }
 
 /** What the learned pair must show before it may play the first campaign. */
@@ -40,6 +43,22 @@ export interface PairTestsRule {
   readonly t3_scripted_distance_below_ppm: number;
 }
 
+/** The first and the last index, both included, of the battles one purpose may play. */
+export interface BattleRange {
+  readonly first: number;
+  readonly last: number;
+}
+
+/**
+ * A battle's seed and teams follow from the engine commit and its index, so the purposes play disjoint ranges: no battle the pair is judged
+ * on before the campaign is a battle of the campaign, and none of the second check is one of the first.
+ */
+export interface BattleRanges {
+  readonly check_1: BattleRange;
+  readonly check_2: BattleRange;
+  readonly pair_tests: BattleRange;
+}
+
 export interface NativeCheckRule {
   readonly schema_version: 1;
   /** The share of a sheet-reading pair's blocks the belief may refuse, in parts per million: above it the pair played too often without its sheet. */
@@ -47,6 +66,7 @@ export interface NativeCheckRule {
   readonly check_1: CheckOneRule;
   readonly check_2: CheckTwoRule;
   readonly pair_tests: PairTestsRule;
+  readonly battle_ranges: BattleRanges;
 }
 
 export class NativeCheckRuleError extends Error {
@@ -55,7 +75,7 @@ export class NativeCheckRuleError extends Error {
 
 const KEYS = {
   check_1: ["min_battles", "min_pair_battles", "min_pair_steps", "min_scripted_steps", "min_class_steps", "min_pair_class_steps", "audits", "max_differences"],
-  check_2: ["min_steps", "min_class_steps", "max_extra_steps", "max_differences"],
+  check_2: ["min_steps", "min_class_steps", "max_extra_steps", "max_differences", "min_generation", "deadline_generation"],
   pair_tests: ["t2_games", "t2_score_lower_bound_above_ppm", "t3_steps_per_group", "t3_min_distance_ppm", "t3_scripted_distance_below_ppm"],
 } as const;
 
@@ -73,13 +93,21 @@ function numbers(raw: unknown, name: string, keys: readonly string[]): void {
 export function readNativeCheckRule(raw: unknown): NativeCheckRule {
   const r = raw as Partial<NativeCheckRule> | null;
   if (typeof r !== "object" || r === null || r.schema_version !== 1) throw new NativeCheckRuleError("the native check rule is not a version 1 record");
-  const { schema_version: _version, check_1, check_2, pair_tests, ...own } = r;
+  const { schema_version: _version, check_1, check_2, pair_tests, battle_ranges, ...own } = r;
   numbers(own, "the native check rule", ["max_refused_block_ppm"]);
   numbers(check_1, "check_1", KEYS.check_1);
   numbers(check_2, "check_2", KEYS.check_2);
+  if ((check_2 as CheckTwoRule).min_generation >= (check_2 as CheckTwoRule).deadline_generation) throw new NativeCheckRuleError("check_2.min_generation is not before its deadline_generation");
   numbers(pair_tests, "pair_tests", KEYS.pair_tests);
+  if (typeof battle_ranges !== "object" || battle_ranges === null || Object.keys(battle_ranges).sort().join() !== "check_1,check_2,pair_tests") throw new NativeCheckRuleError("battle_ranges does not have exactly its known keys");
+  for (const [name, range] of Object.entries(battle_ranges)) numbers(range, `battle_ranges.${name}`, ["first", "last"]);
+  const ordered = Object.values(battle_ranges as BattleRanges).sort((a, b) => a.first - b.first);
+  if (ordered.some((range, i) => range.last < range.first || (i > 0 && range.first <= (ordered[i - 1] as BattleRange).last))) throw new NativeCheckRuleError("battle_ranges are not disjoint ranges");
   return r as NativeCheckRule;
 }
+
+/** Whether battles `from` to `end - 1` all lie in the range. */
+export const inRange = (range: BattleRange, from: number, end: number): boolean => from >= range.first && end - 1 <= range.last && from < end;
 
 export const loadNativeCheckRule = (path = NATIVE_CHECK_RULE_FILE): NativeCheckRule => readNativeCheckRule(JSON.parse(readFileSync(path, "utf8")));
 

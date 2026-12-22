@@ -75,6 +75,8 @@ export interface ActorMixRecord {
   pair?: PairIdentity;
   /** The format half of the pair's battles are played in with open team sheets. Absent: every battle is a closed one, and the line is today's bytes. */
   open_format?: string;
+  /** The SHA-256 (canonical JSON) of the pair's passed tests the campaign was started on. Absent: these battles are the ones the pair is tested on. */
+  pair_tests_sha256?: string;
 }
 
 /** One compared fresh battle in the compact form a shard writes (one JSON line). */

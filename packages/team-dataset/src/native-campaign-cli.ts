@@ -26,8 +26,8 @@ import { type BeliefFeaturesFactory, type Engine, committedBattles, engineDataHa
 import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
-import { checkOne, readPairTests } from "./native-check-report.ts";
-import { type BlockCounts, loadNativeCheckRule, sumBlocks } from "./native-check-rule.ts";
+import { checkOne, type PairTests, pairTestFloors, readPairTests } from "./native-check-report.ts";
+import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
@@ -65,7 +65,8 @@ const OPTIONS = {
   "pair-engine-data": { type: "string" },
   // The pair's identity as a file (what `areneon_ml.loop.pair_identity` prints): the source of a shard of scripted battles, with no run directory and no worker.
   "pair-identity": { type: "string" },
-  // What the pair's test command measured (`pair-tests/1`), for the ledger step: without it the pair's tests are not met and the ledger is provisional.
+  // What the pair's test command measured (`pair-tests/1`). A campaign with a learned pair starts only on a pass of exactly this pair; the battles the
+  // pair is tested on are of a range of their own (`battle_ranges` of the rule) and need none.
   "pair-tests": { type: "string" },
   // Where the approved feature-set rebind records are read from (default config/identity): a pair named for the old pin's feature set runs at this pin only through one (#1636). A test or a smoke points it at a temporary directory.
   "feature-rebind-dir": { type: "string" },
@@ -194,6 +195,29 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
     ports.log?.(`shard ${k}/${s} battle ${index}: ${battle.difference === null ? "equal" : `${battle.difference.mode} ${battle.difference.kind} at step ${battle.difference.step}`}`);
   }
   return written;
+}
+
+/**
+ * The pass a learned pair's battles `from` to `end - 1` are played on. The campaign's own range needs the pair's test results, every mark met,
+ * so that the pair is judged before the campaign's first battle; the range the pair is tested on takes none; any other range is refused.
+ */
+function testsOf(rule: NativeCheckRule, values: Values, pair: PairIdentity | undefined, from: number, end: number): PairTests | undefined {
+  const file = values["pair-tests"];
+  if (pair === undefined) {
+    if (file !== undefined) throw new CampaignUsageError("--pair-tests goes with a learned pair");
+    return undefined;
+  }
+  const ranges = rule.battle_ranges;
+  if (inRange(ranges.pair_tests, from, end)) {
+    if (file !== undefined) throw new CampaignUsageError("the battles a pair is tested on take no --pair-tests");
+    return undefined;
+  }
+  if (!inRange(ranges.check_1, from, end)) throw new CampaignUsageError(`a learned pair's battles are ${ranges.check_1.first} to ${ranges.check_1.last}, or ${ranges.pair_tests.first} to ${ranges.pair_tests.last} for its tests (--from and --battles)`);
+  if (file === undefined) throw new CampaignUsageError("a campaign with a learned pair starts on the pair's passed tests: give --pair-tests (docs/native-pair-tests.md)");
+  const tests = readPairTests(JSON.parse(readFileSync(file, "utf8")), pair.policy_id);
+  const missed = pairTestFloors(rule, tests).filter((f) => !f.met).map((f) => f.id);
+  if (missed.length > 0) throw new CampaignError(`the pair did not pass its tests (${missed.join(", ")}): the campaign does not start`);
+  return tests;
 }
 
 /** The recorder of the fresh corpus's battles (a shard's, and the ledger's re-recording): the pinned engine's trace of battle `index`, and how far the last recording got. */
@@ -336,9 +360,11 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
   // A pair that reads the opponent sheet plays half of its battles with open sheets, as its run trains on both kinds.
   const openFormat = pair === undefined ? undefined : openFormatOfPair(pair);
+  const rule = loadNativeCheckRule();
+  const tests = testsOf(rule, values, pair, mode === "shard" ? count("from", values.from, 0) : 0, battles);
   // The engine's shown-species table: a hidden forme (Greninja-Bond, printed as Greninja) exercises the set's species, so its evidence counts.
   const shown: ShownTable = { shown_as: shownSpecies(FORMAT) };
-  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair, ...(openFormat === undefined ? {} : { open_format: openFormat }) } }) };
+  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair, ...(openFormat === undefined ? {} : { open_format: openFormat }), ...(tests === undefined ? {} : { pair_tests_sha256: sha256Jcs(tests as unknown as Json) }) } }) };
   if (mode === "shard") {
     const parts = (values.shard ?? "").split("/").map(Number);
     const [k, s] = parts as [number, number];
@@ -356,7 +382,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
       const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker, openFormat);
       const written = await runShard({ record, progress, natural, forced, ...(open === undefined ? {} : { open }), classes, source, shown, log }, [k, s], battles, values.out, count("from", values.from, 0));
       // Over every line of the shard, the ones an earlier process wrote included. A shard above the limit says so and is no evidence: the ledger refuses such battles.
-      const blocks = pairBlocks(loadNativeCheckRule(), source, readShard(values.out));
+      const blocks = pairBlocks(rule, source, readShard(values.out));
       if (blocks?.valid === false) log(`shard ${k}/${s}: INVALID, the belief refused ${blocks.refused} of ${blocks.requests} opponent sheet blocks`);
       return { written, ...(blocks === undefined ? {} : { blocks }) };
     } finally {
@@ -370,11 +396,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const forkDir = values["fork-dir"] ?? join(repoRoot, "vendor/ninjask");
   assertForkCheckout(forkDir, fork);
   const fresh = (values.shards as string).split(",").flatMap((file) => readShard(file));
-  const testsFile = values["pair-tests"];
-  if (testsFile !== undefined && pair === undefined) throw new CampaignUsageError("--pair-tests goes with a learned pair");
-  const tests = testsFile === undefined || pair === undefined ? undefined : readPairTests(JSON.parse(readFileSync(testsFile, "utf8")), pair.policy_id);
   // Before anything slow: a pair that played too often without its sheet is no evidence of how it plays with one.
-  const rule = loadNativeCheckRule();
   const taken = fresh.filter((b) => b.index < battles);
   const blocks = pairBlocks(rule, source, taken);
   if (blocks?.valid === false) throw new CampaignError(`the belief refused ${blocks.refused} of the pair's ${blocks.requests} opponent sheet blocks, more than the native check rule allows: no ledger`);
