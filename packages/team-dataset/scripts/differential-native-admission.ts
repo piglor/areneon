@@ -37,7 +37,7 @@ import { type KnownErrors, readKnownErrors } from "../src/native-probe-known-err
 import { newProfile } from "../src/differential-native-profile.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
 import { remembering } from "../src/differential-mechanics.ts";
-import { eachLine } from "../src/dataset-io.ts";
+import { mergedShards } from "../src/native-probe-shards.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const args = process.argv.slice(2);
@@ -141,19 +141,28 @@ if (mode === "regression") {
   const spec = freshCorpusSpec(h.native, poolHash(pool), featureSets, scope);
   const left = { spec: { ...spec, id: `${spec.id}-left-out` }, items: [] as ParsedMechanicsQuery[], by_entity: {} as Record<string, number> };
   const classes = readClassShards(flag("classes").split(",").map((file) => JSON.parse(readFileSync(file, "utf8")) as unknown), h.native.backend_commit, known.hash);
-  type Line = { battle: number; corpus?: string; pool?: string; query?: ParsedMechanicsQuery; oracle?: unknown; done?: boolean; queries?: number; covered?: number; ability?: number };
-  // Read line by line: a 600k-query shard exceeds the largest string Node can hold.
-  const shards = flag("shards").split(",").map((file) => { const out: Line[] = []; eachLine(file, (l) => { if (l !== "") out.push(JSON.parse(l) as Line); }); return out; });
-  for (const lines of shards) for (const l of lines) if (l.done) checkShardTag(l, spec);
-  const last = Math.min(...shards.map((lines) => Math.max(...lines.filter((l) => l.done).map((l) => l.battle))));
-  const lines = shards.flat().filter((l) => l.battle <= last).sort((a, b) => a.battle - b.battle);
+  // The answers of the queries not yet compared, and of those left out: the corpus itself is never held whole.
   const answers = new Map<string, Settled>();
-  const items: ParsedMechanicsQuery[] = [];
+  const recorded: Backend<ParsedMechanicsQuery, MechanicsResult> = { id: "showdown-probe-recorded", backend_format: 2, backend_commit: engine.commit, run: (batch) => batch.map((q) => answers.get(mechanicsQueryHash(q)) as Settled) as never };
+  const tally = newTally(spec);
+  const noteDifferences: Record<string, number> = {};
+  const differing: ParsedMechanicsQuery[] = [];
+  let compared = 0;
+  let batch: ParsedMechanicsQuery[] = [];
+  const compare = (): void => {
+    if (batch.length === 0) return;
+    const before = tally.differences.length;
+    addBatch(tally, compareNoted(h.level, recorded, h.native as Backend<ParsedMechanicsQuery, MechanicsResult>, batch, compared, noteDifferences));
+    for (const { position } of tally.differences.slice(before)) if (differing.length < 200) differing.push(batch[position - compared] as ParsedMechanicsQuery);
+    for (const q of batch) answers.delete(mechanicsQueryHash(q));
+    compared += batch.length;
+    batch = [];
+  };
   const seen = new Set<string>();
   let issued = 0;
   let battles = 0;
   const profile = newProfile(engine, FORMAT);
-  for (const l of lines) {
+  for (const l of mergedShards(flag("shards").split(","), (end) => checkShardTag(end, spec))) {
     const sheets = freshSheets(spec.seed, featureSets, l.battle);
     if (l.done) {
       profile.battle(sheets, l.queries ?? 0, l.ability ?? 0);
@@ -163,7 +172,7 @@ if (mode === "regression") {
     }
     const q = readMechanicsQuery(l.query);
     const key = mechanicsQueryHash(q);
-    if (seen.has(key) || items.length >= size) continue;
+    if (seen.has(key) || compared + batch.length >= size) continue;
     seen.add(key);
     // Known errors of the backend: compared below on their own, and no evidence.
     const concerned = known.names(q);
@@ -173,16 +182,14 @@ if (mode === "regression") {
       answers.set(key, readRecordedOracle(l.oracle));
       continue;
     }
-    items.push(q);
+    batch.push(q);
     const answer = readRecordedOracle(l.oracle);
     answers.set(key, answer);
     profile.query(sheets, q, answer.ok);
+    if (batch.length === 256) compare();
   }
-  if (items.length < size) throw new Error(`the shards hold ${items.length} distinct answered queries, below ${size}: run them longer`);
-  const recorded: Backend<ParsedMechanicsQuery, MechanicsResult> = { id: "showdown-probe-recorded", backend_format: 2, backend_commit: engine.commit, run: (batch) => batch.map((q) => answers.get(mechanicsQueryHash(q)) as Settled) as never };
-  const tally = newTally(spec);
-  const noteDifferences: Record<string, number> = {};
-  for (let first = 0; first < items.length; first += 256) addBatch(tally, compareNoted(h.level, recorded, h.native as Backend<ParsedMechanicsQuery, MechanicsResult>, items.slice(first, first + 256), first, noteDifferences));
+  compare();
+  if (compared < size) throw new Error(`the shards hold ${compared} distinct answered queries, below ${size}: run them longer`);
   const apart = newTally(left.spec);
   for (let first = 0; first < left.items.length; first += 256) addBatch(apart, compareNoted(h.level, recorded, h.native as Backend<ParsedMechanicsQuery, MechanicsResult>, left.items.slice(first, first + 256), first, noteDifferences));
   const explained: Record<string, number> = {};
@@ -201,8 +208,8 @@ if (mode === "regression") {
   const report = {
     admission_hash: admissionHash(ledger),
     corpus: { id: spec.id, first_battle: scope.first ?? 0, feature_sets: featureSets, pool_hash: spec.pool },
-    differing: tally.differences.slice(0, 200).map((d) => items[d.position]?.query),
-    fresh: { battles, queries: issued, answered: items.length, differences: tally.differences.length, note_differences: noteDifferences, count_mismatches: tally.count_mismatches },
+    differing: differing.map((q) => q.query),
+    fresh: { battles, queries: issued, answered: compared, differences: tally.differences.length, note_differences: noteDifferences, count_mismatches: tally.count_mismatches },
     by_sheets: profile.report,
     // Queries of the entities a known error concerns: no evidence, compared apart. `unexplained` holds any that differs in another way.
     left_out: { known_errors: known.errors, record_hash: known.hash, queries: left.items.length, by_entity: left.by_entity, explained, unexplained },

@@ -1,0 +1,65 @@
+// The shards of a native-probe campaign read as one stream: their queries battle by battle, as a run in one process would have written
+// them. A corpus of a million queries is gigabytes of text, so no shard is held in memory.
+import type { ParsedMechanicsQuery } from "@areneon/showdown-bridge";
+import { linesOf } from "./dataset-io.ts";
+
+/** One line of a shard: an answered query, or a battle's end with its counts. */
+export interface ShardLine {
+  battle: number;
+  corpus?: string;
+  pool?: string;
+  query?: ParsedMechanicsQuery;
+  oracle?: unknown;
+  done?: boolean;
+  queries?: number;
+  covered?: number;
+  ability?: number;
+}
+
+export class ProbeShardError extends Error {
+  override name = "ProbeShardError";
+}
+
+function* shardLines(file: string, wanted: (text: string) => boolean = () => true): Generator<ShardLine> {
+  for (const text of linesOf(file)) if (text !== "" && wanted(text)) yield JSON.parse(text) as ShardLine;
+}
+
+/**
+ * The lines of `files` in the order of their battles, up to the last battle that every shard has reached. A shard holds its battles in
+ * rising order and no two hold the same one. `check` sees the end line of every battle first, those past the last one included.
+ */
+export function* mergedShards(files: readonly string[], check: (end: ShardLine) => void): Generator<ShardLine> {
+  const reached = files.map((file) => {
+    let most = -1;
+    for (const line of shardLines(file, (text) => text.includes('"done":true'))) {
+      if (line.done !== true) continue;
+      check(line);
+      most = Math.max(most, line.battle);
+    }
+    return most;
+  });
+  const last = Math.min(...reached);
+  const open = files.map((file) => ({ lines: shardLines(file), next: null as ShardLine | null, battle: -1 }));
+  const step = (shard: (typeof open)[number]): void => {
+    const { value, done } = shard.lines.next();
+    shard.next = done === true || value.battle > last ? null : value;
+    if (shard.next !== null && shard.next.battle < shard.battle) throw new ProbeShardError("a shard's battles are not in rising order");
+    if (shard.next !== null) shard.battle = shard.next.battle;
+  };
+  try {
+    open.forEach(step);
+    for (;;) {
+      const waiting = open.filter((shard) => shard.next !== null);
+      if (waiting.length === 0) return;
+      const battle = Math.min(...waiting.map((shard) => shard.battle));
+      const [shard, other] = waiting.filter((s) => s.battle === battle) as [(typeof open)[number], (typeof open)[number]?];
+      if (other !== undefined) throw new ProbeShardError(`two shards hold battle ${battle}`);
+      while (shard.next !== null && shard.battle === battle) {
+        yield shard.next;
+        step(shard);
+      }
+    }
+  } finally {
+    for (const shard of open) shard.lines.return(undefined);
+  }
+}
