@@ -1885,6 +1885,8 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mc --out .tmp/m
 export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json","--root","<repo>","--run-dir",".tmp/mc/run","--preview","<P>","--battle","<B>","--engine-data","<repo>/fixtures/showdown/gen9championsvgc2026regmc/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
 ```
 
+   A run with `sheet_regimes` also needs `"--open-dex","<repo>/.tmp/ninjask/data/format/<open format>.json"` in the command. A run whose encoder reads `opponent_sheet` also needs `"--sheet-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-sheet-config.ts --config <config> --out <file>`. The workers refuse to start without it.
+
    The service keeps its start-up checks in `.tmp/rinv-cache` and a later service with the same code, weights, device and pool adopts them (about half the start-up time). `ARENEON_RINV_CACHE=<dir>` or `--rinv-cache <dir>` in the command picks another directory; `ARENEON_RINV_CACHE=` (empty) turns it off.
 
 3. Run step 1.6 and step 2 as before, then step 3 with `--native-workers N` on the harness and `--native-workers {workers}` on the launcher, and no `--wave-host-command` (the launcher reads the service command from the environment and refuses to start without it):

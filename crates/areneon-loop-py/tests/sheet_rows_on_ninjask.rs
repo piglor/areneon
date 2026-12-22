@@ -8,6 +8,7 @@
 
 mod common;
 
+use std::fmt::Write;
 use std::path::{Path, PathBuf};
 
 use areneon_loop::encode::{EncodeError, RowArena, SeatRows};
@@ -17,6 +18,7 @@ use areneon_observe::encoder_driver::decision_kind;
 use areneon_observe::player_view::Regime;
 use areneon_observe_core::encoder::MAX_CANDIDATES;
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -27,6 +29,16 @@ fn root() -> PathBuf {
 
 fn read(path: &str) -> Value {
     serde_json::from_str(&std::fs::read_to_string(root().join(path)).unwrap()).unwrap()
+}
+
+/// The SHA-256 of a committed file's bytes, as an encoder configuration names it.
+fn sha256(path: &str) -> String {
+    Sha256::digest(std::fs::read(root().join(path)).unwrap())
+        .iter()
+        .fold(String::new(), |mut hex, b| {
+            write!(hex, "{b:02x}").unwrap();
+            hex
+        })
 }
 
 fn on_a_worker(body: impl FnOnce() + Send + 'static) {
@@ -50,12 +62,28 @@ fn setup(reference: &Value, format: &str, teams: &[Vec<Value>], with_sheet: bool
     if with_sheet {
         // The live ledger's path under the root, as an encoder configuration names it.
         let ledger = ledger_path(Path::new(""), format, BATTLE_LEDGER_SUFFIX);
+        let vocabulary = format!("fixtures/showdown/{format}/team-vocabulary.json");
+        let prior = format!(
+            "config/opponent-model/{format}/{}",
+            reference["prior"].as_str().unwrap()
+        );
+        let belief = format!(
+            "config/opponent-model/{format}/{}",
+            reference["config"].as_str().unwrap()
+        );
         config["sheet"] = json!({
-            "prior": format!("config/opponent-model/{format}/{}", reference["prior"].as_str().unwrap()),
-            "vocabulary": format!("fixtures/showdown/{format}/team-vocabulary.json"),
-            "belief_config": format!("config/opponent-model/{format}/{}", reference["config"].as_str().unwrap()),
+            "prior": prior,
+            "vocabulary": vocabulary,
+            "belief_config": belief,
             "features_hash": reference["block_hash"],
             "routing_ledger": ledger.to_str().unwrap(),
+            "sha256": {
+                "prior": sha256(&prior),
+                "vocabulary": sha256(&vocabulary),
+                "shown_species": sha256(&format!("fixtures/showdown/{format}/shown-species.json")),
+                "belief_config": sha256(&belief),
+                "routing_ledger": sha256(ledger.to_str().unwrap()),
+            },
         });
     }
     EncoderSetup {
