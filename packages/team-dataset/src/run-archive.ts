@@ -30,6 +30,12 @@ export const RUN_ARCHIVE_REFUSALS = [
   "index_mismatch",
   "confirmed_lost",
   "delete_allowed",
+  "output_exists",
+  "nothing_stored",
+  "part_missing",
+  "file_mismatch",
+  "write_failed",
+  "provenance_failed",
 ] as const;
 export type RunArchiveRefusal = (typeof RUN_ARCHIVE_REFUSALS)[number];
 
@@ -46,6 +52,12 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   index_mismatch: "the bucket holds another archive of this generation",
   confirmed_lost: "the bucket no longer holds an index that was confirmed; nothing counts as confirmed any more",
   delete_allowed: "the credential may delete objects; give the machine one that may only put, get, head and list",
+  output_exists: "the output path already exists; a run is rebuilt in a fresh directory only",
+  nothing_stored: "the bucket holds no complete generation of this run",
+  part_missing: "a part an index names is not in the bucket",
+  file_mismatch: "an unpacked file does not have the size and hash its index states",
+  write_failed: "the run could not be written to the local disk",
+  provenance_failed: "the rebuilt run does not pass the provenance check",
 };
 
 export class RunArchiveError extends Error {
@@ -64,7 +76,7 @@ export const ZSTD_LEVEL = 3;
 
 const RUN_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH = /^[0-9a-f]{64}$/;
-const INDEX_NAME = /^g([0-9]{6})\.json$/;
+const INDEX_NAME = /^g[0-9]{6}\.json$/;
 
 export const resultsPrefix = (runKey: string): string => {
   if (!RUN_KEY.test(runKey)) throw new RunArchiveError("run_key_invalid");

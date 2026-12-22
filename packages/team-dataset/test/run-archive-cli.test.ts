@@ -22,6 +22,7 @@ const cli = (argv: string[], change: Partial<RunArchiveDeps> = {}): Promise<numb
     env: ENV_TOKEN,
     openStore: () => store,
     deleteIsDenied: () => Promise.resolve(true),
+    provenance: () => undefined,
     sleep: () => Promise.reject(new Error("no wait expected")),
     out: (line) => said.push(line),
     err: (line) => said.push(line),
@@ -83,7 +84,9 @@ describe("the results archive command", () => {
   });
 
   it.each([
-    [["pull"]],
+    [["delete"]],
+    [["pull", "--bucket", BUCKET]],
+    [["pull", "--bucket", BUCKET, "--run-key", "x", "--out", "y", "--force"]],
     [["push", "--bucket", BUCKET]],
     [["push", "--run-dir", "x"]],
     [["push", "--run-dir", "x", "--bucket", BUCKET, "--force"]],
@@ -93,6 +96,18 @@ describe("the results archive command", () => {
   ])("a bad command line is a usage error: %j", async (argv) => {
     expect(await cli(argv)).toBe(2);
     expect(said).toHaveLength(1);
+  });
+
+  it("pulls a run with a credential that may only read, and checks it with the given Python", async () => {
+    expect(await cli(args("push", makeRun(root, 2)))).toBe(0);
+    said = [];
+    const checked: string[] = [];
+    const deps = { deleteIsDenied: () => Promise.reject(new Error("not asked")), provenance: (python: string) => void checked.push(python) };
+    expect(await cli(["pull", "--run-key", RUN_KEY, "--out", join(root, "back"), "--bucket", BUCKET, "--python", "py"], deps)).toBe(0);
+    expect(checked).toEqual(["py"]);
+    expect(said.at(-1)).toMatch(new RegExp(`^{"run_key":"${RUN_KEY}","generations":2,"objects":[0-9]+}$`));
+    expect(await cli(["pull", "--run-key", RUN_KEY, "--out", join(root, "back"), "--bucket", BUCKET], deps)).toBe(1);
+    expect(said.at(-1)).toContain("output_exists");
   });
 
   it("reports what it does not expect in fixed words", async () => {

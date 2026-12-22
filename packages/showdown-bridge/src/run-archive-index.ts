@@ -74,7 +74,7 @@ export const runArchiveIndexBytes = (index: RunArchiveIndex): Uint8Array => new 
 export const runArchiveIndexHash = (index: RunArchiveIndex): Promise<string> => nodeSha256(runArchiveIndexBytes(index));
 
 /** The two files of a run that keep growing: what an archive holds of them depends on when it was made. */
-const GROWING = new Set(["backend-events.jsonl", "native/ledger-delta.json"]);
+export const GROWING_RUN_FILES: readonly string[] = ["backend-events.jsonl", "native/ledger-delta.json"];
 
 /**
  * Whether two indexes describe the same generation, by its files' hashes: all but the parts and the compressor that wrote
@@ -82,6 +82,6 @@ const GROWING = new Set(["backend-events.jsonl", "native/ledger-delta.json"]);
  */
 export function sameArchive(a: RunArchiveIndex, b: RunArchiveIndex): boolean {
   const content = ({ parts: _parts, codec: _codec, segment_size: _segment, files, ...rest }: RunArchiveIndex): string =>
-    jcs({ ...rest, files: files.filter((file) => !GROWING.has(file.path)) } as unknown as Json);
+    jcs({ ...rest, files: files.filter((file) => !GROWING_RUN_FILES.includes(file.path)) } as unknown as Json);
   return content(a) === content(b);
 }

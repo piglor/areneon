@@ -44,9 +44,9 @@ export function readPushState(run: ArchivedRun): PushState | null {
   return state;
 }
 
-function writePushState(run: ArchivedRun, state: PushState): void {
-  const path = pushStateFile(run.dir);
-  mkdirSync(`${run.dir}.push`, { recursive: true });
+export function writePushState(runDir: string, state: PushState): void {
+  const path = pushStateFile(runDir);
+  mkdirSync(`${runDir}.push`, { recursive: true });
   writeFileSync(`${path}.partial`, `${JSON.stringify(state)}\n`, { flush: true });
   renameSync(`${path}.partial`, path);
 }
@@ -146,7 +146,7 @@ export async function pushCommitted(store: ObjectStore, run: ArchivedRun, option
     const before = state?.generations ?? [];
     const index = await pushGeneration(store, run, next, before.at(-1)?.index_hash ?? null, options.segmentBytes);
     state = { format: "run-push/1", run_key: run.runKey, confirmed_generation: next, generations: [...before, await confirmedBy(index)] };
-    writePushState(run, state);
+    writePushState(run.dir, state);
     options.say?.(`generation ${next} is in the bucket`);
   }
   return state?.confirmed_generation ?? null;

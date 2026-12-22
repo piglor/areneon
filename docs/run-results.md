@@ -51,3 +51,19 @@ Under `results/<run_key>/`, every object written once:
 An archive holds the generation's directory, the checkpoints it names, the run config, the generation's metrics and
 native summary, and the native event log up to it. A generation of 2,304 games takes about 270 MB in the bucket and
 2.4 GB on disk; nearly all of the 270 MB is weights.
+
+## Getting a run back
+
+At home, or on a new machine that goes on with the run, with a credential that may only read:
+
+```bash
+node packages/team-dataset/scripts/run-archive.ts pull --run-key <run_key> --out runs/my-run --bucket <results bucket>
+```
+
+It rebuilds every generation in a fresh directory and checks everything: the chain of indexes, every part, every file,
+and at the end the loop's own `provenance` export (`--python` names the Python that has `areneon_ml`, default
+`.venv/bin/python`). The directory appears only when all of it passed. Beside it, `<out>.pull/` holds the provenance
+export and `receipt.json`, which names every object that was checked.
+
+To go on with the run on a new machine, set the machine up at the same commit (`docs/run-host.md`), fetch the inputs,
+pull, and start the run again with the same options. `push` then goes on from the next generation.
