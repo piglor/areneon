@@ -632,7 +632,7 @@ def test_the_matrix_runs_every_case_and_every_equivalence_on_one_set_of_inputs(
     assert [r["status"] for r in record["results"]] == ["ok", "ok"]
     assert [r["load_processes"] for r in record["results"]] == [1, 2]
     assert record["results"][1]["precision"] == "bf16"
-    assert len(seen) == 2
+    assert [entry.get("case") or entry["pair"] for entry in seen][2:] == ["64,128"]
     assert record["teacher_cache_build_seconds"] >= 0.0
     assert record["equivalence"][0]["pair"] == "64,128"
     assert record["equivalence"][0]["status"] == "ok"
@@ -722,6 +722,58 @@ def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
     summary = matrix.summarise(record)
     assert summary["cases"][2]["minibatch_size"] == 16
     assert summary["equivalence"][0]["bit_identical"] is True
+
+
+def test_the_md_recipe_is_the_committed_run_config_s_training_settings(inputs: lp.Inputs) -> None:
+    committed = json.loads((lp.ROOT / lp.MD_CONFIG).read_text())
+    ppo = committed["ppo"]
+    assert ppo["learning_rate_micro"] == 30
+    assert lp.recipe_ppo("md") == ppo
+    cfg = lp.production_config(
+        "tiny-sheet", ppo["minibatch_size"], ppo["epochs"], "cpu", "0" * 64, recipe="md"
+    )
+    assert cfg.ppo.anchor is None
+    assert cfg.ppo.imitation is None
+    learner = lp.build_learner(cfg, inputs.game, CPU, 64, None)
+    assert not learner.anchors
+    preview, battle = (learner.networks[role].state_dict() for role in ("preview", "battle"))
+    assert any(not torch.equal(preview[k], battle[k]) for k in preview), "two networks of their own"
+    with pytest.raises(lp.BenchmarkError, match="recipe is one of"):
+        lp.production_config("tiny", 256, 2, "cpu", "0" * 64, recipe="other")
+
+
+def test_the_production_profile_runs_without_a_teacher_and_goes_on_from_what_is_done(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(graphs, "backend_for", lambda device: EagerBackend())
+    cases = [
+        matrix.Case(n, 1, False, "fp32", g, None, "tiny-sheet") for n, g in ((8, False), (8, True))
+    ]
+    seen: list[dict[str, Any]] = []
+    arguments = {
+        **MATRIX_ARGS,
+        "cases": cases,
+        "equivalences": [("8", "8+graphs")],
+        "work_dir": tmp_path,
+        "profile": "production",
+        "pair_model": "tiny-sheet",
+        "progress": seen.append,
+        "profile_runs": 1,
+    }
+    record = lp.run_matrix(**arguments)
+    assert [r["status"] for r in record["results"]] == ["ok", "ok"]
+    assert {r["recipe"] for r in record["results"]} == {record["recipe"]} == {"md"}
+    assert record["results"][0]["phase_seconds"]["teacher_fetch"] == 0.0
+    assert record["equivalence"][0]["bit_identical"] is True
+    assert matrix.summarise(record)["cases"][0]["recipe"] == "md"
+    # a second run measures only what is missing
+    done = {entry.get("case") or entry["pair"]: entry for entry in seen}
+    assert len(done) == 3
+    del done[cases[1].name]
+    seen.clear()
+    again = lp.run_matrix(**arguments, done=done)
+    assert again["results"][0] is done[cases[0].name]
+    assert [entry.get("case") for entry in seen if "case" in entry] == [cases[1].name]
 
 
 def test_the_matrix_refuses_a_private_directory(tmp_path: Path) -> None:
