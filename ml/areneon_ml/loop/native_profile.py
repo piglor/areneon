@@ -223,21 +223,34 @@ def machine_user() -> tuple[str, str]:
     return os.path.expanduser("~"), name
 
 
+#: An absolute path, or one below the ``~`` that took a home directory's place.
+_ABSOLUTE = re.compile(r"(?<![A-Za-z0-9_.~/\\-])(?:[A-Za-z]:|~)?[/\\][^\s:\"'=,]*")
+#: The system's own directories: what stands in them is named by the system, not after a user.
+_SYSTEM = re.compile(r"(?:[A-Za-z]:)?/(?:usr|bin|sbin|lib|lib64|opt|etc)(?:/|$)")
+
+
 def kept_text(text: str, root: Path, user: tuple[str, str] | None = None) -> str:
     """Text for the record, without a user's name: a path in the repository is relative to it, one
-    in a home directory begins with ``~``, and the name of ``user`` (a home directory and a name,
-    by default this machine's) is ``<user>`` anywhere else (``kept-text-cases.json``)."""
+    in a home directory begins with ``~``, and a directory or file named as ``user`` (a home
+    directory and a name, by default this machine's) is ``<user>`` in any other absolute path
+    outside the system's directories (``kept-text-cases.json``)."""
     home, name = machine_user() if user is None else user
     here = rf"(?<![\w.~/-]){re.escape(str(root))}"
     text = re.sub(rf"{here}/(?=[^\s:/])", "", text)
     text = re.sub(rf"{here}/?(?=$|[\s:])", ".", text)
-    if home.rstrip("/") not in ("", "~"):
-        own = re.escape(home.rstrip("/"))
-        text = re.sub(rf"(?<![A-Za-z0-9_.~/-]){own}(?=$|[/\\:\s\"'=,])", "~", text)
+    home = home.rstrip("/")
+    if home not in ("", "~") and _SYSTEM.fullmatch(home) is None:
+        own = rf"(?<![A-Za-z0-9_.~/-]){re.escape(home)}(?=$|[/\\:\s\"'=,])"
+        text = re.sub(own, "~", text)
     text = _HOME.sub("~", text)
-    if name in ("", "root"):  # no person's name, and a part of the service's own flags
+    if name in ("", "root"):  # no person's name
         return text
-    return re.sub(rf"(?<![A-Za-z0-9]){re.escape(name)}(?![A-Za-z0-9])", "<user>", text)
+    segment = re.compile(rf"(?<=[/\\]){re.escape(name)}(?=$|[/\\])")
+
+    def named(path: re.Match[str]) -> str:
+        return path[0] if _SYSTEM.match(path[0]) else segment.sub("<user>", path[0])
+
+    return _ABSOLUTE.sub(named, text)
 
 
 def speed_environment(env: Mapping[str, str], root: Path) -> dict[str, str]:

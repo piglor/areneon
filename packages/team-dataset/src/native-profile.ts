@@ -175,19 +175,25 @@ export function machineUser(read: () => { username: string } = userInfo): Machin
   return { home: homedir(), name };
 }
 
+/** An absolute path, or one below the `~` that took a home directory's place. */
+const ABSOLUTE = /(?<![A-Za-z0-9_.~/\\-])(?:[A-Za-z]:|~)?[/\\][^\s:"'=,]*/g;
+/** The system's own directories: what stands in them is named by the system, not after a user. */
+const SYSTEM = /^(?:[A-Za-z]:)?\/(?:usr|bin|sbin|lib|lib64|opt|etc)(?:\/|$)/;
+
 /**
- * Text for the record, without a user's name: a path in the repository is relative to it, one in a home directory begins with `~`, and the name of
- * `user` (by default this machine's) is `<user>` anywhere else
+ * Text for the record, without a user's name: a path in the repository is relative to it, one in a home directory begins with `~`, and a directory or file
+ * named as `user` (by default this machine's) is `<user>` in any other absolute path outside the system's directories
  * (`fixtures/native-loop/kept-text-cases.json`; the training loop's twin is `kept_text` of `native_profile.py`).
  */
 export function keptText(text: string, root: string, user: MachineUser = machineUser()): string {
   const here = `(?<![\\w.~/-])${escaped(root)}`;
   let kept = text.replace(new RegExp(`${here}/(?=[^\\s:/])`, "g"), "").replace(new RegExp(`${here}/?(?=$|[\\s:])`, "g"), ".");
   const home = user.home.replace(/\/+$/, "");
-  if (home !== "") kept = kept.replace(new RegExp(`(?<![A-Za-z0-9_.~/-])${escaped(home)}(?=$|[/\\\\:\\s"'=,])`, "g"), "~");
+  if (home !== "" && SYSTEM.exec(home)?.[0] !== home) kept = kept.replace(new RegExp(`(?<![A-Za-z0-9_.~/-])${escaped(home)}(?=$|[/\\\\:\\s"'=,])`, "g"), "~");
   kept = kept.replace(HOME, "~");
-  if (user.name === "" || user.name === "root") return kept; // no person's name, and a part of the service's own flags
-  return kept.replace(new RegExp(`(?<![A-Za-z0-9])${escaped(user.name)}(?![A-Za-z0-9])`, "g"), "<user>");
+  if (user.name === "" || user.name === "root") return kept; // no person's name
+  const segment = new RegExp(`(?<=[/\\\\])${escaped(user.name)}(?=$|[/\\\\])`, "g");
+  return kept.replace(ABSOLUTE, (path) => (SYSTEM.test(path) ? path : path.replace(segment, "<user>")));
 }
 
 /** What the service command names beside files it reads as they are: a directory, a cache that grows, a number. */
