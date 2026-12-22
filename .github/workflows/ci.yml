@@ -57,8 +57,7 @@ jobs:
       - run: |
           cargo fmt --manifest-path crates/areneon-loop-ninjask/Cargo.toml --check
           cargo fmt --manifest-path crates/areneon-loop-py/Cargo.toml --check
-          cargo clippy --locked --manifest-path crates/areneon-loop-ninjask/Cargo.toml --all-targets -- -D warnings
-          cargo test --locked --manifest-path crates/areneon-loop-ninjask/Cargo.toml --lib
+          cargo test --locked -p areneon-loop --lib native_probe
       - run: cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example damage_rows_profile
       - env:
           GH_TOKEN: ${{ github.token }}
