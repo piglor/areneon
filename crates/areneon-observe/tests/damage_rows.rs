@@ -26,6 +26,7 @@ use areneon_observe::rows_driver::{
     AssumedSets, Built, Exporter, FoeRequest, FoeSet, FoeSets, Game, Kept, Probe, Query, Reply,
     RowsEnv, SeatRows, Sets, records,
 };
+use areneon_observe::sheet_sets::SheetSets;
 use serde_json::Value;
 
 fn root() -> PathBuf {
@@ -35,14 +36,18 @@ fn root() -> PathBuf {
         .unwrap()
 }
 
-/// The reference directory, or `None` when the gate is not asked for here.
-fn reference_dir() -> Option<PathBuf> {
-    let dir = std::env::var_os("ARENEON_ROWS_REF").map(PathBuf::from);
+/// The reference directory `name` states, or `None` when the gate is not asked for here.
+fn directory(name: &str) -> Option<PathBuf> {
+    let dir = std::env::var_os(name).map(PathBuf::from);
     assert!(
         dir.is_some() || std::env::var_os("ARENEON_REQUIRE_ROWS_REF").is_none(),
-        "ARENEON_REQUIRE_ROWS_REF is set but ARENEON_ROWS_REF is not"
+        "ARENEON_REQUIRE_ROWS_REF is set but {name} is not"
     );
     dir
+}
+
+fn reference_dir() -> Option<PathBuf> {
+    directory("ARENEON_ROWS_REF")
 }
 
 /// The probe's recorded answers; counts what was asked.
@@ -220,9 +225,9 @@ fn run(env: &RowsEnv, file: &Value) -> Result<Run, String> {
 /// The change a test makes to a source's answer for the request at a line.
 type Change<'s> = &'s mut dyn FnMut(usize, &mut Vec<FoeSet>);
 
-/// The assumed sets, `change` applied to what they answer.
+/// The sets of the sheet where a request has one, else the assumed ones, `change` applied to what they answer.
 struct Changed<'s> {
-    inner: AssumedSets<'s>,
+    inner: SheetSets<'s>,
     change: Change<'s>,
 }
 
@@ -307,10 +312,13 @@ fn run_with<T>(
     let mut kept = Kept::default();
     let out = env.tables.with(|data| {
         let mut foe_sets = Changed {
-            inner: AssumedSets {
-                data,
-                cache: &mut cache,
-                source: &mut source,
+            inner: SheetSets {
+                assumed: AssumedSets {
+                    data,
+                    cache: &mut cache,
+                    source: &mut source,
+                },
+                env,
             },
             change,
         };
@@ -824,4 +832,101 @@ fn the_leaked_tables_are_the_borrowed_ones() {
         .with(|data| assert_eq!(format!("{data:?}"), format!("{:?}", env.public.leaked())));
     env.tables
         .with(|data| assert_eq!(format!("{data:?}"), format!("{:?}", env.tables.leaked())));
+}
+
+/// The two sets of the state on the field, each alone and its channel read forward: the reference's objects, its queries and no other. In a
+/// closed-sheet game they are the same rows; in an open-sheet game the sheet makes others.
+#[test]
+fn the_sets_of_the_state_on_the_field_equal_the_references() {
+    let Some(dir) = directory("ARENEON_FIELD_STATE_REF") else {
+        return;
+    };
+    let env = RowsEnv::load(&root()).unwrap();
+    let names = [
+        (Sets::Four, "probe-damage/4"),
+        (Sets::Sheet, "probe-damage-sheet/1"),
+    ];
+    let (mut compared, mut refusals, mut state_rows) = (0, 0, 0);
+    let mut unpriced: BTreeMap<&str, usize> = BTreeMap::new();
+    let mut differ = BTreeMap::from([("closed", 0), ("open", 0)]);
+    for fixture in fixtures(&dir) {
+        let want = reference_values(&fixture.file);
+        let refusal = reference_refusal(&fixture.file);
+        let mut used = BTreeSet::new();
+        for (sets, name) in names {
+            let ((got, counts), run) = run_with(
+                &env,
+                &fixture.file,
+                sets,
+                &mut |_, _| {},
+                |game, seat, lines, team| {
+                    let built = step_by_step(&env, game, seat, lines, team)?;
+                    Ok((built, (game.kept.state_rows, game.kept.unpriced.clone())))
+                },
+            )
+            .unwrap_or_else(|e| panic!("{} {name}: {e}", fixture.name));
+            assert_eq!(
+                got.len(),
+                want.len() + usize::from(refusal.is_some()),
+                "{} {name}: another number of requests",
+                fixture.name
+            );
+            let mut rows = 0;
+            for (built, (index, value)) in got.iter().zip(&want) {
+                assert_eq!(built.index, *index, "{} {name}", fixture.name);
+                let expected = serde_json::json!({name: value[name]});
+                assert_eq!(
+                    built
+                        .features
+                        .as_ref()
+                        .map(|features| canonicalize(features).unwrap()),
+                    Ok(canonicalize(&expected).unwrap()),
+                    "{} {name}: line {index}",
+                    fixture.name
+                );
+                let parsed = feature_rows::parse(&value[name]).unwrap();
+                assert_eq!(parsed.features().feature_set, name);
+                rows += value[name]["rows"].as_array().unwrap().len();
+                compared += 1;
+            }
+            if let Some((index, class, message)) = &refusal {
+                let last = got.last().unwrap();
+                let have = last.features.as_ref().unwrap_err();
+                assert_eq!(
+                    (last.index, &have.class, &have.message),
+                    (*index, class, message),
+                    "{} {name}: another refusal",
+                    fixture.name
+                );
+                refusals += 1;
+            }
+            assert_eq!(counts.0, rows, "{} {name}: the rows counted", fixture.name);
+            state_rows += counts.0;
+            for (cause, count) in counts.1 {
+                *unpriced.entry(cause).or_default() += count;
+            }
+            used.extend(run.used);
+        }
+        let table: BTreeSet<String> = replies(&fixture.file).into_keys().collect();
+        if refusal.is_none() {
+            assert_eq!(
+                used, table,
+                "{}: the queries asked are not the reference's",
+                fixture.name
+            );
+        }
+        let regime = fixture.file["team_sheets"].as_str().unwrap();
+        for (_, value) in &want {
+            let [four, sheet] = names.map(|(_, name)| &value[name]["rows"]);
+            *differ.get_mut(regime).unwrap() += usize::from(four != sheet);
+        }
+    }
+    println!(
+        "rows gate, the state on the field: {compared} objects and {refusals} refusals; {state_rows} rows, without a number {unpriced:?}; \
+         requests whose rows the sheet changes {differ:?}"
+    );
+    assert!(compared > 0 && refusals > 0);
+    assert!(unpriced.contains_key("changed_types"));
+    assert_eq!(differ["closed"], 0);
+    assert!(differ["open"] > 0);
 }

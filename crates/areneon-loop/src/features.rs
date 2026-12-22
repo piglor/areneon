@@ -7,7 +7,8 @@
 //! * **Player perspective only.** The inputs are the seat's own channel, its own team and the candidates of its own request.
 //! * **An error is of the game, never of the run.** [`FeatureError`] says that this game can't have its rows here: the caller sends
 //!   the game to Showdown. No row is ever guessed or left out.
-//! * The opposing sets are the assumed ones, in every game. Another source is another feature set.
+//! * The opposing sets are the assumed ones, but for `probe-damage-sheet/1` in an open-sheet game: there they are the opponent's sheet,
+//!   read from the seat's own channel.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -16,8 +17,9 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use areneon_observe::cache::{LegalityCache, Limits, Source, Verdict};
 use areneon_observe::rows_driver::{
-    AssumedSets, Built, Exporter, Game, Kept, RowsEnv, SET_1, SeatRows, Sets,
+    AssumedSets, Built, Exporter, Game, Kept, RowsEnv, SET_1, SET_4, SET_SHEET, SeatRows, Sets,
 };
+use areneon_observe::sheet_sets::SheetSets;
 use areneon_observe_core::assumed::Data;
 use areneon_observe_core::public::PublicData;
 use serde_json::{Value, json};
@@ -105,16 +107,21 @@ impl FeatureServing {
         feature_set_hash: String,
         services: RowServices,
     ) -> Result<Self, FeatureError> {
-        if feature_set != SET_1 {
-            return Err(FeatureError::Failed(
-                "no native builder makes this feature set".to_owned(),
-            ));
-        }
+        let sets = match feature_set {
+            SET_1 => Sets::One,
+            SET_4 => Sets::Four,
+            SET_SHEET => Sets::Sheet,
+            _ => {
+                return Err(FeatureError::Failed(
+                    "no native builder makes this feature set".to_owned(),
+                ));
+            }
+        };
         Ok(Self {
             tables: tables(root)?,
             services,
             set: feature_set.to_owned(),
-            sets: Sets::One,
+            sets,
             hashes: BTreeMap::from([(feature_set.to_owned(), feature_set_hash)]),
             counts: Mutex::new(RouteCounts::default()),
         })
@@ -247,10 +254,13 @@ impl SeatFeatures {
             &mut Game {
                 env: &serving.tables.env,
                 sets: serving.sets,
-                foe_sets: &mut AssumedSets {
-                    data: serving.tables.assumed,
-                    cache: &mut self.assumed,
-                    source: &mut foes,
+                foe_sets: &mut SheetSets {
+                    assumed: AssumedSets {
+                        data: serving.tables.assumed,
+                        cache: &mut self.assumed,
+                        source: &mut foes,
+                    },
+                    env: &serving.tables.env,
                 },
                 probe: &mut probe,
                 exporter: &mut Pastes {

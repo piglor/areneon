@@ -6,8 +6,8 @@
 // table (mechanics, assumed-set rules, vocabulary, the queries' format) is the run's, that is the closed format's. The rows assume the
 // typical set of an opposing Pokemon there too: the `|showteam|` lines change none of them (test/native-rows-ref.test.ts).
 //
-// Usage: node packages/showdown-bridge/scripts/native-rows-ref.ts <out dir> [--sheet-set] [<battle file> ...]
-// With `--sheet-set` the rows are those of `probe-damage-sheet/1` alone.
+// Usage: node packages/showdown-bridge/scripts/native-rows-ref.ts <out dir> [--field-state] [<battle file> ...]
+// With `--field-state` the rows are those of `probe-damage/4` and `probe-damage-sheet/1`, the sets that take each Pokemon as it is on the field now.
 //
 // Writes one JSON file per (battle file, seat) into <out dir>, nothing else, and nothing that is committed: the CI job that
 // runs the Rust gate makes the directory in $RUNNER_TEMP. A file holds
@@ -33,10 +33,10 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const FORMATS_DIR = "fixtures/showdown/";
 const FORMAT_DIR = `${FORMATS_DIR}${ACTIVE_FORMAT}/`;
 const OPEN_DIR = `${FORMATS_DIR}${ACTIVE_OPEN_FORMAT}/open-regime`;
-type SetId = "probe-damage/1" | "probe-damage/2" | "probe-damage-sheet/1";
+type SetId = "probe-damage/1" | "probe-damage/2" | "probe-damage/4" | "probe-damage-sheet/1";
 const SETS: readonly SetId[] = ["probe-damage/1", "probe-damage/2"];
-/** The set of the opponent's sheet, written alone (`--sheet-set`): the reference of the other sets stays as it is. */
-export const SHEET_SETS: readonly SetId[] = ["probe-damage-sheet/1"];
+/** The sets of the state on the field, written to a directory of their own (`--field-state`): the reference of the other sets stays as it is. */
+export const FIELD_STATE_SETS: readonly SetId[] = ["probe-damage/4", "probe-damage-sheet/1"];
 const REQUEST = "|request|";
 
 export interface Recorded {
@@ -179,9 +179,9 @@ export async function rowsReference(file: string, seat: string, document: Battle
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
-  const sets = args.includes("--sheet-set") ? SHEET_SETS : SETS;
-  const [out, ...only] = args.filter((arg) => arg !== "--sheet-set");
-  if (out === undefined) throw new Error("usage: native-rows-ref.ts <out dir> [--sheet-set] [<battle file> ...]");
+  const sets = args.includes("--field-state") ? FIELD_STATE_SETS : SETS;
+  const [out, ...only] = args.filter((arg) => arg !== "--field-state");
+  if (out === undefined) throw new Error("usage: native-rows-ref.ts <out dir> [--field-state] [<battle file> ...]");
   const release = JSON.parse(readFileSync(join(root, "config/native-observation/bit-equality.json"), "utf8")) as Parameters<typeof corpusFiles>[0];
   const files = only.length > 0 ? only : [...corpusFiles(release), ...openSheetFiles()];
   mkdirSync(out, { recursive: true });

@@ -11,6 +11,9 @@
 //! answer and is remembered like one (the #1246 rule: a refused declared state makes the rows that ask it `unsupported`
 //! (`query_kind`), never the whole request), and one game's memo serves every request and both sets.
 //!
+//! `probe-damage/4` and `probe-damage-sheet/1` are `/1`'s rows with each Pokemon as it is on the field now (`corrected`); the second one
+//! reads the opposing sets of an open-sheet game from the sheet in the player's own channel ([`crate::sheet_sets`]).
+//!
 //! Nothing here knows a rule of the game. The numbers are the probe's answers; the ids come from the request, the player's
 //! own team, the reader's state and the engine's exported tables ([`RowsEnv`]); the legality of an assumed set is the
 //! `LegalityCache`'s, through the assumed-set machine. The queries are built as the reference builds them (closed objects,
@@ -37,7 +40,9 @@
     clippy::indexing_slicing
 )]
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+mod corrected;
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
 use areneon_observe_core::CoreError;
@@ -57,11 +62,20 @@ use crate::corpus::hex;
 use crate::history_driver::Record;
 use crate::jcs::canonicalize;
 use crate::public_driver::{OwnedPublicData, SHAPE_MESSAGE, with_request};
+use crate::sheet_sets::{SheetEntry, parse_sheet};
+use crate::shown_state::{FoeAbilities, Unpriced, to_id};
+
+pub(crate) use corrected::battle_form;
+use corrected::{Seen, evolving};
 
 /// The feature set of `rows`.
 pub const SET_1: &str = "probe-damage/1";
 /// The feature set that adds threats, speeds and priorities.
 pub const SET_2: &str = "probe-damage/2";
+/// `probe-damage/1`'s rows with each Pokemon as it is on the field now.
+pub const SET_4: &str = "probe-damage/4";
+/// `probe-damage/4` with the opponent's sheet in an open-sheet game.
+pub const SET_SHEET: &str = "probe-damage-sheet/1";
 
 /// The engine's table of the active format's moves and species, the item names and the terrain ids, relative to the repository root.
 ///
@@ -77,6 +91,14 @@ pub fn engine_data_file() -> Result<String, RowsError> {
 /// The active regulation record is malformed.
 pub fn names_file() -> Result<String, RowsError> {
     crate::active::fixture_file("assumed-set-names.json").map_err(RowsError::Data)
+}
+
+/// The forms of the active format; its `battle_formes` are the engine's `battleOnly` ones without the Mega Evolutions.
+///
+/// # Errors
+/// The active regulation record is malformed.
+pub fn forms_file() -> Result<String, RowsError> {
+    crate::active::fixture_file("form-table.json").map_err(RowsError::Data)
 }
 /// The terrain ids of the engine (the world facts' data).
 pub const TERRAINS_FILE: &str = "fixtures/native-observation/world-facts/data.json";
@@ -188,6 +210,8 @@ pub struct FoeRequest<'q> {
     pub actives: &'q [(char, MonFacts)],
     /// The line of the request in the channel.
     pub index: usize,
+    /// The opponent's sheet as the player's own channel gives it, in the order of the preview; only for `probe-damage-sheet/1`.
+    pub sheet: Option<&'q [SheetEntry]>,
 }
 
 /// The set a builder takes for one opposing active.
@@ -197,6 +221,8 @@ pub struct FoeSet {
     pub slot: char,
     /// The set, or `None` when the source has none (the request is then refused as `assumed_set`).
     pub set: Option<FoeFacts>,
+    /// Why this Pokemon has no number: its rows are then `unsupported` and the request stands.
+    pub unpriced: Option<Unpriced>,
 }
 
 /// What a builder reads of an opposing set.
@@ -210,6 +236,10 @@ pub struct FoeFacts {
     pub shown_hp_percent: Option<i64>,
     /// The moves whose threat `probe-damage/2` asks about.
     pub moves: Vec<String>,
+    /// The set's ability, by name or id.
+    pub ability: String,
+    /// The source did not ask whether the set's ability blocks the status shown.
+    pub status_unchecked: bool,
 }
 
 /// Where the sets of the opposing actives come from. A build depends on its source only through this answer, so another source needs no
@@ -264,7 +294,11 @@ fn assumed_entry(entry: &Value) -> Result<FoeSet, AssumedError> {
         .ok_or_else(|| AssumedError::Data("an assumed-set entry has no slot".to_owned()))?;
     let result = &entry["result"];
     if !result["refusal"].is_null() {
-        return Ok(FoeSet { slot, set: None });
+        return Ok(FoeSet {
+            slot,
+            set: None,
+            unpriced: None,
+        });
     }
     let paste = result["paste"]
         .as_str()
@@ -285,7 +319,13 @@ fn assumed_entry(entry: &Value) -> Result<FoeSet, AssumedError> {
             mega: result["mega"].as_bool().unwrap_or(false),
             shown_hp_percent: result["shown_hp_percent"].as_i64(),
             moves,
+            ability: result["set"]["ability"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            status_unchecked: false,
         }),
+        unpriced: None,
     })
 }
 
@@ -298,6 +338,10 @@ pub enum Sets {
     Two,
     /// Both, on one memo.
     Both,
+    /// `probe-damage/4` alone.
+    Four,
+    /// `probe-damage-sheet/1` alone.
+    Sheet,
 }
 
 /// The reference's refusal of a request: an error class and its words.
@@ -380,6 +424,10 @@ pub struct RowsEnv {
     items: HashMap<String, String>,
     /// A species' base species name, by species id.
     bases: HashMap<String, String>,
+    /// A species' name and its first ability as an id, by species id.
+    species: HashMap<String, (String, String)>,
+    /// The forms that exist only in battle, the Mega Evolutions apart.
+    battle_forms: HashSet<String>,
     terrains: Vec<String>,
     hp_rounding: String,
 }
@@ -419,6 +467,23 @@ impl RowsEnv {
             .iter()
             .filter_map(|e| Some((e["id"].as_str()?.to_owned(), e["name"].as_str()?.to_owned())))
             .collect();
+        let facts = species
+            .iter()
+            .filter_map(|e| {
+                let text = |value: &Value| value.as_str().map(str::to_owned);
+                Some((
+                    text(&e["id"])?,
+                    (text(&e["name"])?, text(&e["abilities"][0])?),
+                ))
+            })
+            .collect();
+        let battle_forms = read_json(root, &forms_file()?)?["battle_formes"]
+            .as_object()
+            .ok_or_else(|| RowsError::Data("battle_formes is not an object".to_owned()))?
+            .values()
+            .flat_map(|forms| forms.as_array().map_or(&[][..], Vec::as_slice))
+            .map(|form| string_of(form, "a battle form"))
+            .collect::<Result<HashSet<_>, _>>()?;
         let mut bases = HashMap::new();
         for entry in species {
             let id = string_of(&entry["id"], "a species id")?;
@@ -450,24 +515,18 @@ impl RowsEnv {
             moves,
             items,
             bases,
+            species: facts,
+            battle_forms,
             terrains,
             hp_rounding,
         })
     }
 }
 
-/// The id the engine gives a name (`toID`): lowercase letters and digits.
-fn to_id(name: &str) -> String {
-    name.chars()
-        .filter(char::is_ascii_alphanumeric)
-        .map(|c| c.to_ascii_lowercase())
-        .collect()
-}
-
 // ------------------------------------------------------------------------------------------------ fighters
 
 /// One Pokemon as a probe combatant.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Fighter {
     paste: String,
     hp: Option<i64>,
@@ -475,6 +534,8 @@ struct Fighter {
     /// atk, def, spa, spd, spe.
     boosts: [i64; 5],
     mega: bool,
+    /// The ability in force, where the set does not give it.
+    ability: Option<String>,
 }
 
 const STATS: [&str; 5] = ["atk", "def", "spa", "spd", "spe"];
@@ -485,12 +546,20 @@ impl Fighter {
         for (key, n) in STATS.iter().zip(self.boosts) {
             boosts.insert((*key).to_owned(), json!(n));
         }
-        json!({"set": self.paste, "boosts": boosts, "status": self.status, "hp": self.hp, "mega": mega})
+        let mut out = json!({"set": self.paste, "boosts": boosts, "status": self.status, "hp": self.hp, "mega": mega});
+        if let Some(ability) = &self.ability {
+            out["ability"] = json!(ability);
+        }
+        out
     }
 }
 
 struct OwnSlot {
     fighter: Fighter,
+    /// The name the request gives it, and the ability of its set.
+    name: String,
+    ability: String,
+    unpriced: Option<Unpriced>,
 }
 
 struct Foe {
@@ -498,6 +567,7 @@ struct Foe {
     moves: Vec<String>,
     fighter: Fighter,
     loc: i64,
+    unpriced: Option<Unpriced>,
 }
 
 struct Entry {
@@ -533,6 +603,11 @@ struct Pass<'a> {
     /// The queries this pass reached that the memo lacks, in the order reached.
     pending: Vec<Query>,
     foes: Option<Vec<Foe>>,
+    /// Given for the sets that take each Pokemon as it is on the field now.
+    seen: Option<Seen<'a>>,
+    /// The rows without a number of this pass, by cause, and all rows of a corrected set.
+    unpriced: BTreeMap<&'static str, usize>,
+    state_rows: usize,
 }
 
 enum Asked {
@@ -747,8 +822,8 @@ impl Pass<'_> {
     }
 
     /// The own Pokemon at index `slot` of the request's `side.pokemon`, from its own request and own team (`ownSlot`).
-    fn own_slot(&mut self, slot: usize, bench: bool) -> R<OwnSlot> {
-        let (env, body, state, team) = (self.env, self.body, self.state, self.team);
+    fn own_slot(&mut self, team: &[Value], slot: usize, bench: bool) -> R<OwnSlot> {
+        let (env, body, state) = (self.env, self.body, self.state);
         let side = object_of(&body["side"], "side")?;
         let pokemon = array_of(side.get("pokemon").unwrap_or(&Value::Null), "side.pokemon")?;
         let mon = object_of(
@@ -832,6 +907,9 @@ impl Pass<'_> {
             _ => [0; 5],
         };
         Ok(OwnSlot {
+            name: name.to_owned(),
+            ability: matched["ability"].as_str().unwrap_or_default().to_owned(),
+            unpriced: None,
             fighter: Fighter {
                 paste,
                 hp: match max {
@@ -847,6 +925,7 @@ impl Pass<'_> {
                     (Some(mon), _) => mon["mega"].as_bool().unwrap_or(false),
                     _ => false,
                 },
+                ability: None,
             },
         })
     }
@@ -856,7 +935,10 @@ impl Pass<'_> {
         if self.foes.is_some() {
             return Ok(());
         }
-        let results = self.sets_of_foes()?;
+        if let Some(seen) = self.seen {
+            return self.foes_corrected(seen);
+        }
+        let results = self.sets_of_foes(self.actives, None)?;
         let state = self.state;
         let slots = state["opponent"]["slots"]
             .as_object()
@@ -908,8 +990,10 @@ impl Pass<'_> {
                     status: mon["status"].as_str().map(str::to_owned),
                     boosts: boosts_of(mon),
                     mega: set.mega,
+                    ability: None,
                 },
                 loc: i64::try_from(position + 1).unwrap_or(i64::MAX),
+                unpriced: None,
             });
         }
         if deferred {
@@ -920,7 +1004,11 @@ impl Pass<'_> {
     }
 
     /// The sets of the opposing actives from the build's source, its declared-status questions asked of the probe.
-    fn sets_of_foes(&mut self) -> R<Vec<FoeSet>> {
+    fn sets_of_foes(
+        &mut self,
+        actives: &[(char, MonFacts)],
+        sheet: Option<&[SheetEntry]>,
+    ) -> R<Vec<FoeSet>> {
         if let Some(sets) = &*self.given {
             return Ok(sets.clone());
         }
@@ -956,8 +1044,9 @@ impl Pass<'_> {
         };
         let request = FoeRequest {
             state,
-            actives: self.actives,
+            actives,
             index: self.index,
+            sheet,
         };
         match self.foe_sets.sets(&request, &mut oracle) {
             Ok(sets) => {
@@ -1129,7 +1218,25 @@ impl Pass<'_> {
                         .iter()
                         .position(|foe| foe.loc == loc)
                         .ok_or(Stop::Assumed)?;
-                    let (theirs, mine) = (self.foes()[foe].fighter.clone(), mine.clone());
+                    let base = keyed(&[
+                        ("slot", json!(slot)),
+                        ("move", json!(index)),
+                        ("target", json!(loc)),
+                        ("mega", json!(mega)),
+                    ]);
+                    if let Some(cause) = own[slot].unpriced.or(self.foes()[foe].unpriced) {
+                        *self.unpriced.entry(cause.name()).or_default() += 1;
+                        let none = [
+                            ("kind", json!("unsupported")),
+                            ("reason", json!("query_kind")),
+                        ];
+                        rows.insert(key, merged(base, keyed(&none)));
+                        continue;
+                    }
+                    let (theirs, mut mine) = (self.foes()[foe].fighter.clone(), mine.clone());
+                    if mega {
+                        mine = evolving(mine);
+                    }
                     match self.damage_values_of(
                         &mine,
                         mine.mega || mega,
@@ -1141,12 +1248,6 @@ impl Pass<'_> {
                         Err(Stop::Pending) => deferred = true,
                         Err(other) => return Err(other),
                         Ok(values) => {
-                            let base = keyed(&[
-                                ("slot", json!(slot)),
-                                ("move", json!(index)),
-                                ("target", json!(loc)),
-                                ("mega", json!(mega)),
-                            ]);
                             rows.insert(key, merged(base, values));
                         }
                     }
@@ -1655,7 +1756,7 @@ impl Pass<'_> {
         let body = self.body;
         let slots = array_of(&body["active"], "active")?.len();
         let own = (0..slots)
-            .map(|slot| self.own_slot(slot, false))
+            .map(|slot| self.own_slot(self.team, slot, false))
             .collect::<R<Vec<_>>>()?;
         let parsed = parsed_candidates(candidates, slots)?;
         let rows = self.damage_rows(&own, &parsed)?;
@@ -1676,7 +1777,7 @@ impl Pass<'_> {
         let parsed = parsed_candidates(candidates, slots)?;
         self.foes_now()?; // every array but the rows needs the foes
         let own = (0..slots)
-            .map(|slot| self.own_slot(slot, false))
+            .map(|slot| self.own_slot(self.team, slot, false))
             .collect::<R<Vec<_>>>()?;
         let rows = self.damage_rows(&own, &parsed)?;
 
@@ -1708,7 +1809,7 @@ impl Pass<'_> {
                 damage_error("a switch candidate names a Pokemon the request does not list")
             })?;
             if !fainted(member)? {
-                let slot = self.own_slot(at, true)?;
+                let slot = self.own_slot(self.team, at, true)?;
                 entries.push(Entry {
                     position: at,
                     fighter: slot.fighter,
@@ -1792,6 +1893,9 @@ pub struct Kept {
     /// Rounds taken and queries asked of the probe, for the report.
     pub rounds: usize,
     pub asked: usize,
+    /// The rows of the corrected sets, and those without a number by cause.
+    pub state_rows: usize,
+    pub unpriced: BTreeMap<&'static str, usize>,
 }
 
 /// Everything the builds of one call share.
@@ -1819,6 +1923,7 @@ impl Game<'_> {
         state: &Value,
         body: &Value,
         actives: &[(char, MonFacts)],
+        seen: Seen<'_>,
     ) -> Result<Result<Value, Refusal>, RowsError> {
         let candidates = self
             .candidates
@@ -1837,8 +1942,21 @@ impl Game<'_> {
                 .map(Some)
                 .ok_or_else(|| RowsError::Data(format!("no feature_set_hash for {set}")))
         };
-        let hash_1 = hash_of(SET_1, self.sets != Sets::Two)?;
-        let hash_2 = hash_of(SET_2, self.sets != Sets::One)?;
+        let hash_1 = hash_of(SET_1, matches!(self.sets, Sets::One | Sets::Both))?;
+        let hash_2 = hash_of(SET_2, matches!(self.sets, Sets::Two | Sets::Both))?;
+        // Without a source for it, a set would read a sheet it does not name.
+        let (set_now, seen) = match self.sets {
+            Sets::Four => (
+                SET_4,
+                Some(Seen {
+                    sheet: None,
+                    ..seen
+                }),
+            ),
+            Sets::Sheet => (SET_SHEET, Some(seen)),
+            Sets::One | Sets::Two | Sets::Both => ("", None),
+        };
+        let hash_now = hash_of(set_now, seen.is_some())?;
         let mut given = None;
         for _ in 0..MAX_ROUNDS {
             let mut pass = Pass {
@@ -1855,7 +1973,13 @@ impl Game<'_> {
                 pastes: &mut self.kept.pastes,
                 pending: Vec::new(),
                 foes: None,
+                seen,
+                unpriced: BTreeMap::new(),
+                state_rows: 0,
             };
+            let now = hash_now
+                .as_ref()
+                .map(|hash| pass.features_now(set_now, hash, &candidates));
             let first = hash_1
                 .as_ref()
                 .map(|hash| pass.features_1(hash, &candidates));
@@ -1866,6 +1990,7 @@ impl Game<'_> {
                 _ => None,
             };
             let pending = std::mem::take(&mut pass.pending);
+            let (unpriced, state_rows) = (std::mem::take(&mut pass.unpriced), pass.state_rows);
             drop(pass);
             if !pending.is_empty() {
                 let replies = self.probe.answer(&pending).map_err(RowsError::Source)?;
@@ -1882,7 +2007,7 @@ impl Game<'_> {
                 continue;
             }
             let mut value = Map::new();
-            for (set, built) in [(SET_1, first), (SET_2, second)] {
+            for (set, built) in [(SET_1, first), (SET_2, second), (set_now, now)] {
                 match built {
                     Some(Ok(features)) => {
                         value.insert(set.to_owned(), features);
@@ -1890,6 +2015,10 @@ impl Game<'_> {
                     Some(Err(stop)) => return refusal_of(stop).map(Err),
                     None => {}
                 }
+            }
+            self.kept.state_rows += state_rows;
+            for (cause, count) in unpriced {
+                *self.kept.unpriced.entry(cause).or_default() += count;
             }
             return Ok(Ok(Value::Object(value)));
         }
@@ -1910,6 +2039,11 @@ where
         .finish()
         .map_err(|e| RowsError::Data(format!("{e:?}")))?;
     Ok(out)
+}
+
+fn state_of(reader: &PublicReader<'_>) -> Result<Value, RowsError> {
+    serde_json::from_str(&render(|w| reader.write_state(w))?)
+        .map_err(|e| RowsError::Data(e.to_string()))
 }
 
 fn record(index: usize, value: &Value) -> Result<Record, RowsError> {
@@ -1940,6 +2074,9 @@ pub struct SeatRows<'p> {
     failed: bool,
     /// A request was refused: the reference's stream ends there, and a seat in play forfeits.
     ended: bool,
+    /// What the corrected sets read beside the reader's state: the opponent's abilities as shown, and its sheet in an open-sheet game.
+    abilities: FoeAbilities,
+    sheet: Option<Vec<SheetEntry>>,
 }
 
 impl<'p> SeatRows<'p> {
@@ -1964,6 +2101,8 @@ impl<'p> SeatRows<'p> {
             previous: None,
             failed: false,
             ended: false,
+            abilities: FoeAbilities::against(seat),
+            sheet: None,
         })
     }
 
@@ -2013,6 +2152,9 @@ impl<'p> SeatRows<'p> {
         })?;
         for line in rest {
             let index = self.fed;
+            if matches!(game.sets, Sets::Four | Sets::Sheet) {
+                self.note(line)?;
+            }
             self.feed(index, line)?;
             self.fed += 1;
             if !line.starts_with("|request|") {
@@ -2039,19 +2181,41 @@ impl<'p> SeatRows<'p> {
             let features = if flagged {
                 Err(build_error("reader_flagged"))
             } else {
-                let state: Value = serde_json::from_str(&render(|w| self.reader.write_state(w))?)
-                    .map_err(|e| RowsError::Data(e.to_string()))?;
+                let state = state_of(&self.reader)?;
                 let mut actives = Vec::new();
                 for (n, letter) in ('a'..='c').enumerate().take(POSITIONS) {
                     if let Some(mon) = self.reader.opponent_active(n).filter(|m| !m.fainted) {
                         actives.push((letter, mon));
                     }
                 }
-                game.request(index, team, &state, &body, &actives)?
+                let seen = Seen {
+                    abilities: &self.abilities,
+                    sheet: self.sheet.as_deref(),
+                };
+                game.request(index, team, &state, &body, &actives, seen)?
             };
             return Ok(Some(Built { index, features }));
         }
         Ok(None)
+    }
+
+    /// What the corrected sets keep of a line, before the reader takes it.
+    fn note(&mut self, line: &str) -> Result<(), RowsError> {
+        let foe = if self.seat == "p1" { "p2" } else { "p1" };
+        let packed = line
+            .strip_prefix("|showteam|")
+            .and_then(|rest| rest.strip_prefix(foe)?.strip_prefix('|'));
+        if let Some(packed) = packed {
+            let sheet = parse_sheet(packed).map_err(|why| RowsError::Reader(why.to_owned()))?;
+            self.sheet = Some(sheet);
+        }
+        let reader = &self.reader;
+        self.abilities.read(line, |name| {
+            let state = state_of(reader)?;
+            let roster = state["opponent"]["roster"].as_array();
+            let mon = roster.and_then(|all| all.iter().find(|mon| mon["name"] == name));
+            Ok(mon.and_then(|mon| mon["ability"].as_str().map(str::to_owned)))
+        })
     }
 
     fn feed(&mut self, index: usize, line: &str) -> Result<(), RowsError> {

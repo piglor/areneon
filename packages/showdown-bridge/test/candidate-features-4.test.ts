@@ -1,4 +1,6 @@
 // `probe-damage/4` against `probe-damage/1`, row by row over the committed random games, and its forms against the engine's own damage.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { createInterpreter, type PublicMon, type PublicState } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
 import { emitted } from "../src/battle-trace.ts";
@@ -7,7 +9,7 @@ import { candidateFeatures4, candidateFeatures4G } from "../src/candidate-featur
 import { enumerateCandidates } from "../src/choices.ts";
 import type { PokemonSet } from "../src/engine.ts";
 import { buildFeatures, buildFeaturesG, isFeatureSetId } from "../src/feature-build.ts";
-import { GOLDEN_FORMAT } from "../src/golden.ts";
+import { GOLDEN_DIR, GOLDEN_FORMAT } from "../src/golden.ts";
 import type { ParsedMechanicsQuery } from "../src/mechanics-query.ts";
 import { probeMechanics } from "../src/mechanics-probe.ts";
 import { playerChannel } from "../src/player-channel.ts";
@@ -293,5 +295,16 @@ describe("the feature set", () => {
     const run = (query: ParsedMechanicsQuery) => probeMechanics({ engine, config: mechanics, snapshot }, query).result;
     expect(driveSync(buildFeaturesG(engine, bare, channel, team, candidates, createFeatureMemo()), run)).toEqual(made);
     expect(driveSync(candidateFeatures4G(engine, bare, channel, team, candidates), run)).toEqual(made);
+  });
+});
+
+describe("the forms the native twin reads", () => {
+  it("are the ones the engine marks as battle-only, but for one that no Pokemon of the format can become", () => {
+    const table = JSON.parse(readFileSync(join(GOLDEN_DIR, "form-table.json"), "utf8")) as { battle_formes: Record<string, string[]> };
+    const all = (dex.species as unknown as { all(): { id: string; battleOnly?: unknown; isMega?: boolean }[] }).all();
+    const battleOnly = all.filter((one) => one.battleOnly !== undefined && one.isMega !== true).map((one) => one.id);
+    const listed = new Set(Object.values(table.battle_formes).flat());
+    expect(battleOnly.filter((id) => !listed.has(id))).toEqual(["greninjaash"]);
+    expect([...listed].filter((id) => !battleOnly.includes(id))).toEqual([]);
   });
 });

@@ -2,7 +2,7 @@
 // The rows are the builders' own, with the real probe: about a second a game and seat.
 import type { PublicMon } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
-import { battleDocument, type BattleDocument, corpusFiles, formatOf, openSheetFiles, referenceName, rowsReference, SHEET_SETS } from "../scripts/native-rows-ref.ts";
+import { battleDocument, type BattleDocument, corpusFiles, formatOf, openSheetFiles, referenceName, rowsReference, FIELD_STATE_SETS } from "../scripts/native-rows-ref.ts";
 import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
 import type { AssumedSet } from "../src/damage-aware-assumed-set.ts";
 import type { PokemonSet } from "../src/engine.ts";
@@ -93,12 +93,13 @@ describe("a closed game of the reference", () => {
     expect(text(await rowsReference(file, seat, changed, ACTIVE_FORMAT, leaking(changed, seat)))).not.toBe(text(leaked));
   }, 300_000);
 
-  it("holds the sheet's set alone when it is asked for: no state or sheet to correct here, others in an open game", async () => {
+  it("holds the sets of the state on the field when they are asked for: equal in a closed game, and by the sheet in an open one", async () => {
     const value = (one: Reference, set: string): unknown[] => (one.records as { value: Record<string, { rows: unknown[] }> }[]).map((record) => record.value[set]?.rows);
-    const closed = await rowsReference(file, "p1", battleDocument(file), ACTIVE_FORMAT, undefined, SHEET_SETS);
-    expect(Object.keys(closed.hashes as object)).toEqual(["probe-damage-sheet/1"]);
-    expect(value(closed, "probe-damage-sheet/1")).toEqual(value(await rowsReference(file, "p1"), "probe-damage/1"));
+    const closed = await rowsReference(file, "p1", battleDocument(file), ACTIVE_FORMAT, undefined, FIELD_STATE_SETS);
+    expect(Object.keys(closed.hashes as object)).toEqual(FIELD_STATE_SETS);
+    expect(value(closed, "probe-damage-sheet/1")).toEqual(value(closed, "probe-damage/4"));
     const open = openSheetFiles()[0] as string;
-    expect(value(await rowsReference(open, "p1", battleDocument(open), ACTIVE_OPEN_FORMAT, undefined, SHEET_SETS), "probe-damage-sheet/1")).not.toEqual(value(await rowsReference(open, "p1"), "probe-damage/1"));
+    const both = await rowsReference(open, "p1", battleDocument(open), ACTIVE_OPEN_FORMAT, undefined, FIELD_STATE_SETS);
+    expect(value(both, "probe-damage-sheet/1")).not.toEqual(value(both, "probe-damage/4"));
   }, 120_000);
 });

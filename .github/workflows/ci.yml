@@ -687,14 +687,14 @@ jobs:
       - uses: ./.github/actions/pnpm-install
       - name: pinned Showdown (cached by the submodule commit)
         uses: ./.github/actions/showdown
-      - name: the TypeScript reference of the native feature rows (probe-damage/1 and /2 over the committed corpora), made in the background
+      - name: the TypeScript reference of the native feature rows (every set the crates build, over the committed corpora), made in the background
         if: matrix.ref
-        # About 5 minutes of one core, read only by the row gate of the coverage step below: it is made beside the toolchain setup, the cache
+        # About 5 minutes of one core for each of the two directories, read only by the row gate of the coverage step below: it is made beside the toolchain setup, the cache
         # restore and the lint (the step "wait for the TypeScript reference" fails the job if it failed).
         run: |
           set -euo pipefail
           rm -f "$RUNNER_TEMP/rows-ref.status"
-          setsid nohup bash -c 'node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/rows-ref"; echo $? > "$RUNNER_TEMP/rows-ref.status"' > "$RUNNER_TEMP/rows-ref.log" 2>&1 < /dev/null &
+          setsid nohup bash -c 'node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/rows-ref" & node packages/showdown-bridge/scripts/native-rows-ref.ts "$RUNNER_TEMP/field-state-ref" --field-state && wait $!; echo $? > "$RUNNER_TEMP/rows-ref.status"' > "$RUNNER_TEMP/rows-ref.log" 2>&1 < /dev/null &
       # The Python environment of the rows gate (ADR-032 step L3c): `crates/areneon-loop/tests/rows_gate.rs` runs
       # `scripts/native_rows_reference.py` into $RUNNER_TEMP, encodes the committed corpora with the Python `Encoder`,
       # and holds the loop's rows equal to it. Nothing the script writes is committed.
@@ -749,6 +749,7 @@ jobs:
         if: matrix.cover
         env:
           ARENEON_ROWS_REF: ${{ runner.temp }}/rows-ref
+          ARENEON_FIELD_STATE_REF: ${{ runner.temp }}/field-state-ref
           ARENEON_REQUIRE_ROWS_REF: ${{ matrix.ref && '1' || '' }}
         run: make rust-cover-shard SHARD=${{ matrix.shard }}
       - name: the shard's line coverage
