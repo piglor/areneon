@@ -1415,12 +1415,16 @@ command that names one. Use absolute paths, or start the run in the directory th
 command (`ARENEON_AUDIT_COMMAND`) is made from the run's own files unless you export one.
 
 The run schedules its tensor audit: every decision until five clean generations have been audited in full, then a sample, and
-in full again (five generations) after a change of the inference environment, the worker program or the repository's playing
-and encoding code, and in the first generation after a start. `native/g<N>.json` says what each generation was asked for (`audit`), and `metrics/g<N>.json` what was compared
+in full again (five generations) after a change of the inference environment, the worker program or the checkout, and in the
+first generation after a start. `native/g<N>.json` says what each generation was asked for (`audit`), and `metrics/g<N>.json` what was compared
 and what it cost (`tensor_audit`). `ARENEON_NATIVE_AUDIT` has no effect on such a run.
 A full audit costs about 3 ms of CPU per decision and a sampled one about a thirteenth of that, so each start of the
-driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions. A start on a commit that changed
-that code costs five of them. Restart a run when you need to, not as a routine.
+driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions. A start on another
+commit costs five of them, unless only tests or documents changed. Restart a run when you need to, not as a routine.
+
+Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
+error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in
+full again. Stop the run first, update, then start it again.
 
 If the service or a worker dies, the generation fails with a `PlayError` that carries the end of their error output,
 every process of the session is ended and the run stops. Start the same command again: it plays that generation again

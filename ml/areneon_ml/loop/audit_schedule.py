@@ -7,8 +7,12 @@ game. What it depends on is recorded with each generation:
 
 * the environment the policy ran in (``inference-env.json`` of the generation);
 * the worker program that builds the tensors;
-* the code that plays and re-reads them: the encoder, the reducer, the inference service and the
-  TypeScript that writes and reads the Episodes (``CODE``).
+* the code and data that played: what the session and its service were started from;
+* the code and data that audited: the digest service starts anew for every generation, so in a
+  session it can be newer than what plays.
+
+"Code and data" is every file of the checkout a running play or audit can read (``SOURCES``),
+tests left out, not a selection of the ones that matter.
 
 A change of any of them starts the count again, also when it first shows in a sampled generation.
 
@@ -18,16 +22,19 @@ first generation of every driver process is audited in full.
 
 The play script holds a sample to its floor (at least 5% of the auditable decisions and 1,024 of
 them): it audits further games before the generation can commit. What a generation was asked for is
-kept beside its summary, in ``native/g<N>.json`` under ``audit`` (outside every hash):
-``{"setting": "full" | "sampled:13", "worker_sha256": ..., "code_sha256": ...}``.
+kept beside its summary, in ``native/g<N>.json`` under ``audit`` (outside every hash): the
+``setting`` ("full" or "sampled:13") and the three program hashes. When the checkout changed under
+the running process it also says ``checkout_changed`` (what plays is older than what audits) or
+``checkout_changed_during_play`` (the generation counts for nothing).
 """
 
 from __future__ import annotations
 
 import hashlib
 import itertools
+import os
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 from typing import Any
 
@@ -41,45 +48,61 @@ SAMPLED = "sampled:13"
 #: Clean generations audited in full before the audit is sampled.
 FULL_GENERATIONS = 5
 ENVIRONMENT = "inference-env.json"
-#: The sources a recorded or a recomputed tensor is made by, below the repository.
-CODE = (
-    ("ml/areneon_ml", "*.py"),
-    ("packages/public-state/src", "*"),
-    ("packages/showdown-bridge/src", "*"),
-    ("packages/opponent-model/src", "*"),
-    ("packages/native-engine-bridge/src", "*"),
-    ("packages/team-dataset/src", "*"),
-)
+#: What a play or an audit reads of its checkout, below the repository. Not here: the crates (they
+#: are the worker program), the vendored engines (their commits are the ledger's) and
+#: ``ml/gpu-env`` (its packages are the environment record's).
+SOURCES = ("config", "fixtures", "ml/areneon_ml", "packages", "rules")
+_LEFT_OUT = frozenset({"__pycache__", "node_modules", "test", "tests"})
+
+
+def covered(path: str) -> bool:
+    """Whether a file, by its path in the repository, is part of the code hash."""
+    parts = path.split("/")
+    inside = any(path.startswith(f"{source}/") for source in SOURCES)
+    return inside and not any(p in _LEFT_OUT or p.startswith(".") for p in parts[:-1])
 
 
 @dataclass(frozen=True)
 class Programs:
-    """What a generation's tensors are made and re-made by, apart from its environment."""
+    """What a generation's tensors were made and re-made by, apart from its environment."""
 
     worker_sha256: str
-    code_sha256: str
+    played_code_sha256: str
+    audited_code_sha256: str
 
 
 @dataclass(frozen=True)
 class ProgramFiles:
-    """Where the programs of a run are, to be read whenever a play process starts."""
+    """Where the programs of a run are."""
 
     worker: Path
     repo: Path
 
-    def read(self) -> Programs:
+    def worker_digest(self) -> str:
         try:
-            worker = hashlib.sha256(self.worker.read_bytes()).hexdigest()
+            return hashlib.sha256(self.worker.read_bytes()).hexdigest()
         except OSError as error:
             raise ServiceCommandError("the --worker-bin program cannot be read") from error
+
+    def code_digest(self) -> str:
+        """The hash of every covered file, by path and content."""
         code = hashlib.sha256()
-        for directory, pattern in CODE:
-            for path in sorted((self.repo / directory).rglob(pattern)):
-                if path.is_file() and path.suffix != ".pyc":
-                    name = path.relative_to(self.repo).as_posix()
+        for source in SOURCES:
+            for directory, below, names in os.walk(self.repo / source):
+                below[:] = sorted(n for n in below if n not in _LEFT_OUT and not n.startswith("."))
+                for name in sorted(names):
+                    path = Path(directory, name)
                     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-                    code.update(f"{name} {digest}\n".encode())
-        return Programs(worker, code.hexdigest())
+                    code.update(f"{path.relative_to(self.repo).as_posix()} {digest}\n".encode())
+        return code.hexdigest()
+
+    def read(self, session: Programs | None = None) -> Programs:
+        """The programs of the next generation. ``session``: those of the generation before, when
+        the same play session plays on; only the audit then reads the checkout again."""
+        code = self.code_digest()
+        if session is None:
+            return Programs(self.worker_digest(), code, code)
+        return replace(session, audited_code_sha256=code)
 
 
 @dataclass(frozen=True)
@@ -107,9 +130,11 @@ def _played(run_dir: Path, generation: int) -> _Played | None:
         # The report hash names the checks of one generation, not the environment.
         environment["r_inv"] = {**environment["r_inv"], "report_sha256": ""}
         audit = summary["audit"]
+        if audit.get("checkout_changed_during_play"):
+            return None
         return _Played(
             environment,
-            Programs(audit["worker_sha256"], audit["code_sha256"]),
+            Programs(**{field.name: audit[field.name] for field in fields(Programs)}),
             audit["setting"] == FULL,
             summary["committed_attempt"] == 1,
         )

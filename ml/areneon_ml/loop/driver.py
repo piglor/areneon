@@ -21,6 +21,7 @@ across machines or torch builds, and a CUDA learner is not bit-reproducible.
 from __future__ import annotations
 
 import shutil
+import sys
 import time
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
@@ -289,6 +290,7 @@ class Loop:
         #: process has played a native generation yet.
         self._audit: str | None = None
         self._programs: Programs | None = None
+        self._changed_during_play = False
         self._played_native = False
 
     # -- the run directory ---------------------------------------------------
@@ -682,12 +684,16 @@ class Loop:
         if self.native.threads is not None:
             standing["threads"] = self.native.threads
         if self.native.programs is not None:
-            # Read when the processes that run them start: once for a session, else each time.
-            if self._programs is None or self.native.per_generation:
-                try:
-                    self._programs = self.native.programs.read()
-                except ServiceCommandError as error:
-                    raise LoopError(str(error)) from error
+            before = self._programs
+            try:
+                self._programs = self.native.programs.read(
+                    None if self.native.per_generation else before
+                )
+            except ServiceCommandError as error:
+                raise LoopError(str(error)) from error
+            changed = before and before.audited_code_sha256 != self._programs.audited_code_sha256
+            if changed and not self._changed_during_play:  # that one was said already
+                self._say_checkout_changed(f"before generation {generation}")
             self._audit = standing["audit"] = audit_setting(
                 self.run_dir, last_committed, self._programs, first=not self._played_native
             )
@@ -702,6 +708,16 @@ class Loop:
             self.native.threads,
         )
 
+    def _say_checkout_changed(self, when: str) -> None:
+        """A run plays on when its checkout changes under it, but never without a word."""
+        sys.stderr.write(
+            f"areneon loop: WARNING: the checkout this run was started from changed {when}: the "
+            "processes that were already running keep the old files and new ones read the new "
+            "files, so the tensor audit is full again. Stop the run and start it again to have "
+            "one version throughout.\n"
+        )
+        sys.stderr.flush()
+
     def _stage_native(self, work: Path, request: NativeRequest | None) -> dict[str, Any] | None:
         """Read what the play script says it did, and stage the generation's part of it: the
         whole event chain so far (the contract's reader needs a chain from seq 0) and the native
@@ -709,6 +725,14 @@ class Loop:
         if request is None:
             return None
         self._played_native = True
+        self._changed_during_play = (
+            self._programs is not None
+            and self.native is not None
+            and self.native.programs is not None
+            and self.native.programs.code_digest() != self._programs.audited_code_sha256
+        )
+        if self._changed_during_play:
+            self._say_checkout_changed("while a generation played")
         summary = layout.read_json(request.summary_path)
         assert_run_lock_held(self.run_dir)
         chain = [*read_run_log(self.run_dir), *summary["events"]]
@@ -731,7 +755,12 @@ class Loop:
         append_committed(self.run_dir, layout.generation_dir(self.run_dir, generation))
         directory = summary_dir(self.run_dir)
         if self._programs is not None:
-            summary = {**summary, "audit": {"setting": self._audit, **asdict(self._programs)}}
+            audit: dict[str, Any] = {"setting": self._audit, **asdict(self._programs)}
+            if self._programs.played_code_sha256 != self._programs.audited_code_sha256:
+                audit["checkout_changed"] = True
+            if self._changed_during_play:
+                audit["checkout_changed_during_play"] = True
+            summary = {**summary, "audit": audit}
         layout.write_atomic(directory / f"g{generation:06d}.json", jcs(summary) + b"\n")
         for scratch in directory.glob(f".*-g{generation:06d}.json"):
             scratch.unlink()

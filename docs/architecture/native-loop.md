@@ -454,7 +454,7 @@ On the wave path it is always on; the other native paths record no digest (`tens
   ADR rule names the stride or the generation at which to switch. The default is full; a sampled steady state needs the owner to choose the stride.
 - **Schedule of a training run.** `loop run --native-workers` sets the mode of each generation itself (`audit` in the standing file, which wins over
   `ARENEON_NATIVE_AUDIT`): full until five clean generations have been audited in full, then every 13th game. The count starts again when the inference environment, the worker
-  program or the code that plays and re-reads the tensors changes, and the first generation of every process is audited in full. It is read from the
+  program or the checkout's code and data change (every file under `config`, `fixtures`, `ml/areneon_ml`, `packages` and `rules`, tests left out), and the first generation of every process is audited in full. It is read from the
   committed generations, so a resume goes on with it (`ml/areneon_ml/loop/audit_schedule.py`).
 - **Floor of a sample.** A sampled audit compares at least 5% of the auditable decisions and at least 1,024 (all of them when there are fewer). What the
   sampled games lack is audited from further games, in plan order, before the attempt can commit (`native-audit-floor.ts`); the summary's `audit_floor`
