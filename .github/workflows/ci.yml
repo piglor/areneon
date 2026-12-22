@@ -52,7 +52,7 @@ jobs:
       - name: the versions side by side (main before the work, each PR)
         run: |
           set -euo pipefail
-          for v in "old e91bceaf" "pr1 088b00ed611638b522fba673432800488d78143a" "pr2 07f4a43065049dd465472a41ca6af714e41ca764" "pr3 5502b961f34a37bcacfa126f7c9c69ce0055361d"; do
+          for v in "old e91bceaf" "pr1 589dad7ef36eefeee23157df847c993bc156524d" "pr2 1c20d2316e100d9dcf5d0de8b09ce295c670155f" "pr3 e50cfe4dc7c88af692f6b3340367738b57bf6b20"; do
             set -- $v
             git worktree add -q --detach "$RUNNER_TEMP/$1" "$2"
             (cd "$RUNNER_TEMP/$1" && pnpm install --frozen-lockfile --prefer-offline >/dev/null)
@@ -84,7 +84,7 @@ jobs:
       - name: the versions side by side (main before the work, each PR)
         run: |
           set -euo pipefail
-          for v in "old e91bceaf" "pr1 088b00ed611638b522fba673432800488d78143a" "pr2 07f4a43065049dd465472a41ca6af714e41ca764" "pr3 5502b961f34a37bcacfa126f7c9c69ce0055361d"; do
+          for v in "old e91bceaf" "pr1 589dad7ef36eefeee23157df847c993bc156524d" "pr2 1c20d2316e100d9dcf5d0de8b09ce295c670155f" "pr3 e50cfe4dc7c88af692f6b3340367738b57bf6b20"; do
             set -- $v
             git worktree add -q --detach "$RUNNER_TEMP/$1" "$2"
             (cd "$RUNNER_TEMP/$1" && pnpm install --frozen-lockfile --prefer-offline >/dev/null)
