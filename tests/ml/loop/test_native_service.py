@@ -62,7 +62,10 @@ def test_the_loop_starts_the_session_the_window_measures(monkeypatch: pytest.Mon
     before = {SERVICE_COMMAND: json.dumps(RUN["service_command"], indent=1), "PATH": "/bin"}
     found = native_environment(asked, FILES, before) or {}
     changed = {name: value for name, value in found.items() if before.get(name) != value}
-    shown = {k: json.loads(v) if v.startswith("[") else v for k, v in changed.items()}
+    shown: dict[str, Any] = {
+        name: json.loads(value) if value.startswith("[") else value
+        for name, value in changed.items()
+    }
     assert shown[AUDIT_COMMAND][0] == RUN["worker_python"]
     shown[AUDIT_COMMAND][0] = "<audit-python>"
     assert shown == EXPECTED["environment"]
