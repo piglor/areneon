@@ -21,7 +21,11 @@ One JSON file per run, whole numbers only. Every key is required and there are n
   "forfeit_ppm": 20000,
   "collapse_generations": [1],
   "disk_used_permille": 900,
-  "max_unpushed_generations": 3
+  "max_unpushed_generations": 3,
+  "plateau_every": 25,
+  "plateau_games": 200,
+  "plateau_score_ppm": 520000,
+  "plateau_results": 2
 }
 ```
 
@@ -38,9 +42,12 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`). A warm-started run is noted, not stopped |
 | `collapse_unchecked` | That check could not be made |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |
+| `plateau` | Every `plateau_every` generations the newest pair plays its own pair from as many generations before; `plateau_results` scores in a row are under `plateau_score_ppm` (520000 is 52%) |
+| `plateau_unchecked` | Two of those matches in a row gave no score |
 
-**Not here yet: the plateau stop**, which ends a run that no longer improves on its own earlier networks. It follows as
-a change of its own. Do not start a production run before it is there.
+The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
+number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
+that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
 
 ## Start a run
 
@@ -82,7 +89,18 @@ What happens to the run:
   the next start. That start finds it, ends it (asked first, then killed), says so, and goes on from the last committed
   generation. It does this also when the start itself is then refused. Under systemd this case does not arise: the whole
   service is ended with its main process.
-- **A run started by hand**, without a watchdog, is never ended: the start is refused as `run_in_progress`.
+- **Anything else on the run**, such as a run started by hand, is never ended: the start is refused as
+  `run_in_progress`. A left-behind run is known by the boot, the start time of its process and a mark in its
+  environment, never by a process number alone.
+
+When a start is refused as `run_in_progress` because of a play worker the last run left, the message names the process
+group and what is in it, for example `process group 4711 still has: 4803 (python)`. Look at it, and if it is of the old
+run, end the group and start again:
+
+```bash
+ps -eo pid,pgid,lstart,args | awk '$2 == 4711'     # what it is, and since when
+kill -- -4711                                      # end the whole group; add -9 if it stays
+```
 
 A stop is written to disk before the run is ended, so a watchdog that dies while ending the run does not forget it: the
 next start is refused as `run_stopped`.

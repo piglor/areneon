@@ -8,14 +8,19 @@ on:
     paths:
       - .github/workflows/run-host.yml
       - config/run-host/**
+      - ml/areneon_ml/loop/left_behind.py
+      - ml/areneon_ml/loop/plateau.py
       - ml/areneon_ml/loop/run_limits.py
+      - ml/areneon_ml/loop/tether.py
       - ml/areneon_ml/loop/watchdog.py
+      - ml/areneon_ml/progress/run.py
       - ml/gpu-env/**
       - scripts/check_cuda_separation.py
       - scripts/native_module_release.py
       - scripts/native_profile.py
       - scripts/run_host.py
       - scripts/setup-run-host.sh
+      - tests/ml/loop/plateau_smoke.py
   workflow_dispatch:
 
 permissions:
@@ -68,10 +73,21 @@ jobs:
             fixtures/contracts/v1/training-run-config/valid/tiny.json > .tmp/smoke.json
           jq -n --arg run_key "$(jq -r .seeds.run_key .tmp/smoke.json)" '{format: "run-limits/1", run_key: $run_key, max_hours: 1,
             max_generations: 1, calibration_generation: 1, calibration_seconds: 600, calibration_permille: 1300, clip_ppm: 1000000,
-            kl_ppm: 1000000, forfeit_ppm: 1000000, collapse_generations: [1], disk_used_permille: 990, max_unpushed_generations: 2}' > .tmp/limits.json
+            kl_ppm: 1000000, forfeit_ppm: 1000000, collapse_generations: [1], disk_used_permille: 990, max_unpushed_generations: 2,
+            plateau_every: 1, plateau_games: 2, plateau_score_ppm: 1, plateau_results: 1}' > .tmp/limits.json
           .venv/bin/python -m areneon_ml.loop.watchdog --limits .tmp/limits.json --config .tmp/smoke.json --run-dir .tmp/smoke-run --generations 1 \
             --engine-data "fixtures/showdown/$format/engine-data.json" --worker-python .venv/bin/python --node node ||
             { cat .tmp/smoke-run.watch/run.log; exit 1; }
           test -f .tmp/smoke-run/generations/g000001/manifest.json
           jq -e '.judged_generation == 1' .tmp/smoke-run.watch/watch.json
           test ! -e .tmp/smoke-run.watch/stop.json
+      - name: a plateau match with the real progress command puts a score into the watchdog's state
+        run: |
+          set -euo pipefail
+          cd "$HOST"
+          export PATH="$(jq -r .node_bin .tmp/run-host/installed.json):$PATH"
+          format=$(jq -r .format_id .tmp/smoke.json)
+          .venv/bin/python tests/ml/loop/plateau_smoke.py --limits .tmp/limits.json --config .tmp/smoke.json --run-dir .tmp/smoke-run --generations 1 \
+            --engine-data "fixtures/showdown/$format/engine-data.json" --worker-python .venv/bin/python --node node ||
+            { cat .tmp/smoke-run.watch/watchdog.log; exit 1; }
+          jq -e '.plateau.missed == 0 and .plateau.results[0][0] == 1' .tmp/smoke-run.watch/watch.json

@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { activeFormatSample, type BeliefFeaturesFactory, goldenTeamVocabulary, resolveFormat, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { ACTIVE_OPEN_FORMAT, activeFormatSample, type BeliefFeaturesFactory, goldenTeamVocabulary, resolveFormat, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
@@ -45,6 +45,8 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first", "pair", "uniform-all", "random-legal", "pending-first", "pair"]);
     expect(lines.map((b) => b.difference)).toEqual(lines.map(() => null));
     expect(lines[0]?.source.actor_mix?.pair?.member).toBeNull();
+    // one of the two pair battles is an open-sheet game
+    expect(lines.filter((b) => b.format_id === ACTIVE_OPEN_FORMAT).map((b) => b.battle_id.split("/")[1])).toEqual(["pair"]);
     // every request of the two pair battles, Team Preview included, had a block, and the shard states them over all its lines
     const requests = lines.reduce((n, b) => n + (b.blocks?.requests ?? 0), 0);
     expect(requests).toBeGreaterThan(8);
