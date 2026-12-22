@@ -3959,7 +3959,7 @@
       {
        "line": 33,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0,
@@ -3971,7 +3971,7 @@
       {
        "line": 47,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0,
@@ -3983,7 +3983,7 @@
       {
        "line": 62,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0,
@@ -3995,13 +3995,13 @@
       {
        "line": 84,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": null
       },
       {
        "line": 88,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0,
@@ -4013,19 +4013,19 @@
       {
        "line": 105,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": null
       },
       {
        "line": 109,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": null
       },
       {
        "line": 126,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0
@@ -4036,7 +4036,7 @@
       {
        "line": 143,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0,
@@ -4048,13 +4048,13 @@
       {
        "line": 158,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": null
       },
       {
        "line": 162,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0,
@@ -4066,7 +4066,7 @@
       {
        "line": 178,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0
@@ -4077,7 +4077,7 @@
       {
        "line": 195,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0,
@@ -4089,13 +4089,13 @@
       {
        "line": 210,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": null
       },
       {
        "line": 214,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0,
@@ -4107,7 +4107,7 @@
       {
        "line": 233,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0
@@ -4118,7 +4118,7 @@
       {
        "line": 249,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0
@@ -4129,7 +4129,7 @@
       {
        "line": 268,
        "sha256": "84be6bda39cd6a442286b0b91495e1de22d90d6982e7b47e067547bc2c6997af",
-       "refusal": null,
+       "refusal": "disguise_unsettled",
        "trap": {
         "observed": [
          0

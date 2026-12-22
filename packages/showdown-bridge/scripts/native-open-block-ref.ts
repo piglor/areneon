@@ -83,7 +83,10 @@ function reference(file: RandomBattleFile, player: "p1" | "p2"): { player: strin
                 },
               };
         try {
-          return opponentSheet(belief({ prior, vocabulary, config, opponent, flags, trapping: recording }), opponent, BLOCK_HASH, SHEET_K);
+          const block = opponentSheet(belief({ prior, vocabulary, config, opponent, flags, trapping: recording }), opponent, BLOCK_HASH, SHEET_K);
+          // A refusal the block itself carries (an identity-hiding member unsettled at a shown position) is a refusal too.
+          if (block.source.refusal !== undefined) seen.refusal = block.source.refusal;
+          return block;
         } catch (error) {
           const code = sheetRefusalOf(error);
           if (code === null) throw error;
