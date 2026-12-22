@@ -8,7 +8,9 @@ One command for the machine that has the pair's checkpoints (``docs/native-pair-
    the first one that is not passed;
 3. the pair's battles of the campaign: every fourth of the first ``min_battles`` battles of the
    rule. The scripted three quarters are played elsewhere, under the same identity and results;
-4. ``files.json``: every file the ledger step needs, with its size and SHA-256.
+4. ``files.json``: how it ended, and every file to save with its size and SHA-256. It is written at
+   every end, also of a campaign that did not pass: a difference between the engines is worth more
+   than a pass. Only a campaign that passed is taken by the ledger step.
 
 A battle on which the two engines differ, or that the referee could not play, stops it: the
 campaign does not pass then, and every further hour is wasted.
@@ -35,6 +37,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -48,7 +51,11 @@ from areneon_contracts.contracts import jcs
 
 from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.loop import layout, pair_tests, tether
-from areneon_ml.loop.native_check_rule import NativeCheckRuleError, load_native_check_rule
+from areneon_ml.loop.native_check_rule import (
+    RULE_FILE,
+    NativeCheckRuleError,
+    load_native_check_rule,
+)
 from areneon_ml.loop.pair_identity import PairIdentityError, pair_identity
 from areneon_ml.loop.run_limits import is_secret
 
@@ -57,6 +64,7 @@ STATE, FILES, LOCK, LOGS = "campaign.json", "files.json", ".lock", "logs"
 IDENTITY, RESULTS, HEALTH = "pair-identity.json", "pair-tests.json", "pair-tests.health.json"
 #: The mixes a battle's index takes in turn; the pair plays the last.
 MIXES = 4
+CAMPAIGN = str(REPO / "packages/team-dataset/scripts/native-campaign.ts")
 #: More than the steps asked for, so that battles shorter than the sample's need no second round.
 STEPS_MARGIN = 1.1
 #: The estimate leaves out the start of every process and the few larger battles of a small sample.
@@ -64,19 +72,56 @@ HOURS_MARGIN = 1.25
 #: Battles per process of the sample: the pair's, and those of each scripted player.
 SAMPLE_PAIR, SAMPLE_SCRIPTED = 6, 2
 POLL_SECONDS = 5.0
+#: How long processes of an earlier start may take to end before this one gives up.
+LEFT_SECONDS = tether.GRACE + 30.0
+#: Free disk at the start: several times what a whole campaign and its logs take.
+FREE_BYTES = 2 * 1024**3
+HOME = re.compile(r"[/\\](?:home|Users)[/\\]+[^/\\\s\"']", re.IGNORECASE)
+#: Accounts that name nobody: those of rented machines' images and of CI.
+NOBODY = frozenset({"root", "ubuntu", "debian", "admin", "user", "runner"})
+SAVED = re.compile(
+    r"campaign\.json|pair-identity\.json|pair-tests(\.health)?\.json"
+    r"|progress/g\d{6}/progress\.json|(shards|tests)/shard-\d{3,}\.jsonl"
+)
 DONE, FAILED, WRONG, UNFINISHED = 0, 1, 2, 3
 
 
-class CampaignError(Exception):
-    """Ends the command; the message states the rule, never a path or a value of a battle."""
+#: How a campaign can end. ``files.json`` says it, and only ``PASSED`` is evidence for a ledger.
+PASSED, DIFFERENCE, UNPLAYABLE = "passed", "difference", "unplayable"
+TESTS_FAILED, RULE_NOT_MET = "tests_failed", "rule_not_met"
+HOURS_USED, STOPPED = "hours_used", "stopped"
+#: The ends after which the same command goes on; after any other nothing is played again.
+RESUMABLE = frozenset({HOURS_USED, STOPPED})
+#: A campaign that is playing, or whose machine was cut off: no end, and no ``files.json``.
+RUNNING = "running"
 
-    def __init__(self, code: int, message: str) -> None:
+
+class CampaignError(Exception):
+    """Ends the command. ``state`` is the campaign's end and ``cause`` a fixed word for it; without
+    a state the request was wrong and nothing changed. The message states the rule, never a value
+    of a battle."""
+
+    def __init__(
+        self, message: str, state: str | None = None, cause: str | None = None, battle: int = -1
+    ) -> None:
         super().__init__(message)
-        self.code = code
+        self.state, self.cause, self.battle = state, cause, battle
 
 
 def wrong(message: str) -> CampaignError:
-    return CampaignError(WRONG, message)
+    return CampaignError(message)
+
+
+def stopped(cause: str, message: str) -> CampaignError:
+    return CampaignError(message, STOPPED, cause)
+
+
+def exit_code(state: str | None) -> int:
+    if state is None:
+        return WRONG
+    if state == PASSED:
+        return DONE
+    return UNFINISHED if state in RESUMABLE else FAILED
 
 
 # ---- what is played ----
@@ -88,7 +133,7 @@ class Host:
 
     node: str
     python: Path
-    native: Path
+    native: Mapping[str, str]
     engine_data: Path
     dataset: Path
 
@@ -110,26 +155,22 @@ class Job:
     shard: Path | None = None
 
 
-def fork_commit(root: Path = REPO) -> str:
-    """The native engine's commit this checkout pins."""
+def native_facts(node: str) -> dict[str, str]:
+    """The native engine of this checkout, as the campaign's own command states it: its commit and
+    the hash of its build."""
     done = subprocess.run(
-        ["git", "ls-tree", "HEAD", "vendor/ninjask"],
-        cwd=root,
-        capture_output=True,
-        text=True,
-        check=False,
+        [node, CAMPAIGN, "host"], cwd=REPO, capture_output=True, text=True, check=False
     )
-    words = done.stdout.split()
-    if done.returncode != 0 or len(words) < 3:  # noqa: PLR2004
-        raise wrong("the checkout does not name the native engine's commit")
-    return words[2]
+    if done.returncode != 0:
+        raise wrong("the native module is not installed (docs/run-host.md)")
+    facts: dict[str, str] = json.loads(done.stdout)
+    return facts
 
 
 @dataclasses.dataclass(frozen=True)
 class Commands:
     pair: Pair
     host: Host
-    fork: str
     out: Path
     shards: int
 
@@ -138,16 +179,14 @@ class Commands:
         path = self.out / folder / f"shard-{shard:03d}.jsonl"
         member = () if self.pair.member is None else ("--pair-member", self.pair.member)
         command = (
-            self.host.node, str(REPO / "packages/team-dataset/scripts/native-campaign.ts"),
-            "shard", "--fork-commit", self.fork, "--shard", f"{shard}/{self.shards}",
+            self.host.node, CAMPAIGN, "shard",
+            "--fork-commit", self.host.native["fork_commit"], "--shard", f"{shard}/{self.shards}",
             "--from", str(first), "--battles", str(end), "--pool", f"dataset:{self.host.dataset}",
             "--pair-run-dir", str(self.pair.run_dir),
             "--pair-generation", str(self.pair.generation), *member,
             "--pair-python", str(self.host.python),
             "--pair-engine-data", str(self.host.engine_data),
             "--native-python", str(self.host.python),
-            "--native-data", str(self.host.native / "data"),
-            "--native-module", str(self.host.native / "python"),
             "--native-threads", "1", "--out", str(path), *more,
         )  # fmt: skip
         return Job(f"{folder}-{shard:03d}", command, path)
@@ -200,12 +239,15 @@ class Shards:
                 battle = json.loads(line)
                 if "unplayable" in battle:
                     raise CampaignError(
-                        FAILED,
                         f"battle {battle['index']} could not be played: this needs a decision",
+                        UNPLAYABLE,
+                        battle=battle["index"],
                     )
                 if battle["difference"] is not None:
                     raise CampaignError(
-                        FAILED, f"the engines differ in battle {battle['index']}: no pass"
+                        f"the engines differ in battle {battle['index']}: no pass",
+                        DIFFERENCE,
+                        battle=battle["index"],
                     )
                 known[battle["index"]] = {
                     "steps": len(battle["exercised"]),
@@ -219,6 +261,25 @@ class Shards:
             if path.parent == folder:
                 found |= battles
         return found
+
+
+def mark_of(out: Path) -> str:
+    """What every process of this campaign carries, whichever start it is of."""
+    return f"pair-campaign-{hashlib.sha256(os.fsencode(out)).hexdigest()[:32]}"
+
+
+def wait_for_left(out: Path, *, end: bool = False, seconds: float = LEFT_SECONDS) -> None:
+    """Until no process of this campaign is left: one that is ending may still add a battle to its
+    shard, and two of them on one file would spoil it. ``end`` ends them at once."""
+    until = time.monotonic() + seconds
+    while left := tether.marked(mark_of(out)):
+        if end:
+            for pid in left:
+                with contextlib.suppress(OSError):
+                    os.kill(pid, signal.SIGKILL)
+        if time.monotonic() > until:
+            raise wrong("processes of an earlier start of this campaign are still running")
+        time.sleep(0.2)
 
 
 def end_all(children: Mapping[str, subprocess.Popen[bytes]], grace: float = 30.0) -> None:
@@ -247,9 +308,7 @@ class Player:
     shards: Shards = dataclasses.field(default_factory=Shards)
 
     def save(self) -> None:
-        part = self.out / f"{STATE}.part"
-        part.write_bytes(jcs(self.state) + b"\n")
-        part.replace(self.out / STATE)
+        layout.write_atomic(self.out / STATE, jcs(self.state) + b"\n")
 
     def tick(self, since: float) -> float:
         """Count the time since ``since``; the limit ends the command."""
@@ -257,14 +316,14 @@ class Player:
         self.state["used_ms"] += round((now - since) * 1000)
         self.save()
         if self.max_hours is not None and self.state["used_ms"] >= self.max_hours * 3_600_000:
-            raise CampaignError(UNFINISHED, "the limit in hours is used up")
+            raise CampaignError("the limit in hours is used up", HOURS_USED)
         return now
 
     def start(self, job: Job) -> subprocess.Popen[bytes]:
         if job.shard is not None:
             job.shard.parent.mkdir(parents=True, exist_ok=True)
         lead = [sys.executable, "-I", tether.__file__, str(os.getpid())]
-        env = {**os.environ, tether.MARK: f"{os.getpid()}-{time.monotonic_ns()}"}
+        env = {**os.environ, tether.MARK: mark_of(self.out)}
         with (self.out / LOGS / f"{job.name}.log").open("ab") as output:
             return subprocess.Popen(
                 [*lead, *job.command],
@@ -295,10 +354,11 @@ class Player:
                         self.shards.look(path)
                 for name in ended:
                     if running.pop(name).returncode != 0:
-                        raise CampaignError(UNFINISHED, f"{name} failed: see its file in {LOGS}/")
+                        raise stopped("process_failed", f"{name} failed: see its file in {LOGS}/")
                 since = self.tick(since)
         finally:
             end_all(running)
+            wait_for_left(self.out, end=True)
 
 
 # ---- the steps ----
@@ -345,7 +405,7 @@ def plan_of(
     first = ranges["pair_tests"]["first"]
     by_mix = [[b for i, b in played.items() if i % MIXES == m] for m in range(MIXES)]
     if not all(by_mix):
-        raise CampaignError(UNFINISHED, "the sample is not complete")
+        raise stopped("process_failed", "the sample is not complete")
     fewest = min(mean([b["steps"] for b in mix]) for mix in by_mix)
     rounds = math.ceil(tests["t3_steps_per_group"] * STEPS_MARGIN / fewest)
     # never fewer than are there: a shard with battles past the end is refused
@@ -367,17 +427,22 @@ def agree(
     """Whether to go on after the estimate: by the limit, or by a yes."""
     if max_hours is not None:
         if used_hours + plan.hours > max_hours:
-            raise CampaignError(
-                UNFINISHED, f"the estimate does not fit into {max_hours:g} hours: nothing started"
+            raise stopped(
+                "not_agreed", f"the estimate is over the {max_hours:g} hours: nothing started"
             )
         return
     if ask("Go on? Type yes: ").strip().lower() != "yes":
-        raise CampaignError(UNFINISHED, "not started")
+        raise stopped("not_agreed", "not started")
 
 
-def judge(part: str, name: str, found: Mapping[str, Any], rule: Mapping[str, Any]) -> None:
+def judge(player: Player, part: str, found: Mapping[str, Any], rule: Mapping[str, Any]) -> None:
+    """Keep a test's figures, passed or not, and end the campaign if it is not passed."""
+    player.state["tests"][part] = dict(found)
+    player.save()
+    name = part.upper()
     if name in pair_tests.missed({part: found}, rule):
-        raise CampaignError(FAILED, f"{name} is not passed: the pair does not play the campaign")
+        message = f"{name} is not passed: the pair does not play the campaign"
+        raise CampaignError(message, TESTS_FAILED, part)
 
 
 def tests(player: Player, commands: Commands, rule: Mapping[str, Any], plan: Plan) -> None:
@@ -388,9 +453,8 @@ def tests(player: Player, commands: Commands, rule: Mapping[str, Any], plan: Pla
     try:
         since = time.monotonic()
         table = commands.host.engine_data
-        judge(
-            "t1", "T1", pair_tests.health(pair.run_dir, pair.generation, table, out / HEALTH), rule
-        )
+        found = pair_tests.health(pair.run_dir, pair.generation, table, out / HEALTH)
+        judge(player, "t1", found, rule)
         player.tick(since)
         player.say("T1 passed: no alarm of the health check.")
         if not commands.record.exists():
@@ -398,7 +462,7 @@ def tests(player: Player, commands: Commands, rule: Mapping[str, Any], plan: Pla
             commands.record.parent.mkdir(parents=True, exist_ok=True)
             made = commands.evaluation / commands.record.parent.name / commands.record.name
             shutil.copyfile(made, commands.record)
-        judge("t2", "T2", pair_tests.strength(commands.record, pair.identity), rule)
+        judge(player, "t2", pair_tests.strength(commands.record, pair.identity), rule)
         player.say("T2 passed: stronger than its own generation 0.")
         ranges = rule["battle_ranges"]["pair_tests"]
         # never fewer than an earlier start began: the shards hold those battles
@@ -416,13 +480,13 @@ def tests(player: Player, commands: Commands, rule: Mapping[str, Any], plan: Pla
             # too few steps: play as many battles more as are missing, by what a battle gave
             more = (end - plan.test_first) * marks["t3_steps_per_group"] * STEPS_MARGIN / held
             end = min(plan.test_first + MIXES * math.ceil(more / MIXES), ranges["last"] + 1)
-        judge("t3", "T3", moves, rule)
+        judge(player, "t3", moves, rule)
         player.say("T3 passed: it does not play at random.")
     except pair_tests.PairTestsError as error:
-        raise CampaignError(FAILED, f"not measured: {error}") from error
+        raise stopped("not_measured", f"not measured: {error}") from error
     # the command of its own writes the results, from the same files
     member = [] if pair.member is None else ["--member", pair.member]
-    part = out / f"{RESULTS}.part"
+    part = out / LOGS / RESULTS
     with (out / LOGS / "pair-tests.log").open("a") as log, contextlib.redirect_stdout(log):
         code = pair_tests.main(
             ["--run-dir", str(pair.run_dir), "--generation", str(pair.generation), *member,
@@ -430,7 +494,7 @@ def tests(player: Player, commands: Commands, rule: Mapping[str, Any], plan: Pla
              "--shards", *map(str, paths), "--out", str(part)]
         )  # fmt: skip
     if code != 0:
-        raise CampaignError(FAILED, "the pair's tests are not passed")
+        raise stopped("not_measured", "the pair's tests gave no results file")
     part.with_suffix(".health.json").replace(out / HEALTH)
     part.replace(out / RESULTS)
 
@@ -447,9 +511,9 @@ def campaign(player: Player, commands: Commands, rule: Mapping[str, Any], plan: 
     refused = sum(b["blocks"]["refused"] for b in played.values())
     player.say(f"{len(played)} battles of the pair, {steps} steps, no difference.")
     if len(played) < need["min_pair_battles"] or steps < need["min_pair_steps"]:
-        raise CampaignError(FAILED, "the rule asks for more battles or steps of the pair")
+        raise CampaignError("the rule asks for more battles or steps", RULE_NOT_MET, "too_few")
     if refused * 1_000_000 > asked * rule["max_refused_block_ppm"]:
-        raise CampaignError(FAILED, "the belief refused more sheet blocks than the rule allows")
+        raise CampaignError("the belief refused too many sheet blocks", RULE_NOT_MET, "refused")
 
 
 def sha256_of(path: Path) -> str:
@@ -457,25 +521,50 @@ def sha256_of(path: Path) -> str:
         return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
-def personal(path: Path, words: Sequence[bytes]) -> bool:
-    with path.open("rb") as handle:
-        return any(word in line for line in handle for word in words)
+def person(text: str, user: str) -> bool:
+    """Whether a text names a home directory, or the machine's user as a word of its own (a short
+    name inside another word is chance). The same rules as the archive's scan, which reads the
+    files once more before they leave the machine."""
+    while True:
+        name = rf"(?<![^\W_]){re.escape(user)}(?![^\W_])"
+        if HOME.search(text) or (user not in NOBODY and re.search(name, text, re.IGNORECASE)):
+            return True
+        plain = re.sub(r"\\u([0-9a-fA-F]{4})", lambda found: chr(int(found[1], 16)), text)
+        plain = re.sub(r"\\([\"\\/])", r"\1", plain)
+        if plain == text:
+            return False
+        text = plain
+
+
+def refuse_personal(files: Sequence[Path]) -> None:
+    for path in files:
+        with path.open(encoding="utf-8") as handle:
+            if any(person(line, getpass.getuser()) for line in handle):
+                raise wrong(
+                    f"{path.name} names this machine's user or a home directory: it could not be "
+                    "saved, so nothing more is played"
+                )
 
 
 def saved_files(out: Path) -> list[Path]:
-    kept = [
-        path
-        for path in out.rglob("*")
-        if path.is_file() and path.relative_to(out).parts[0] not in {LOGS, LOCK, FILES}
-    ]
-    return sorted(kept, key=lambda path: path.relative_to(out).as_posix())
+    """What the ledger step and a later look need; anything else in the folder is not listed."""
+    named = {path: path.relative_to(out).as_posix() for path in out.rglob("*") if path.is_file()}
+    return sorted((p for p, name in named.items() if SAVED.fullmatch(name)), key=named.__getitem__)
 
 
-def files_record(out: Path, facts: Mapping[str, Any], words: Sequence[bytes]) -> dict[str, Any]:
-    """Every file to save; one that names the machine's user or home directory is refused."""
+def cut_torn_lines(out: Path) -> None:
+    """A battle whose writing was cut short is none: the next start plays it again."""
+    for path in out.glob("*/shard-*.jsonl"):
+        data = path.read_bytes()
+        if not data.endswith(b"\n"):
+            os.truncate(path, data.rfind(b"\n") + 1)
+
+
+def files_record(out: Path, facts: Mapping[str, Any]) -> dict[str, Any]:
+    """Every file to save. ``data_class`` alone proves nothing: whoever stores the files checks
+    that their teams are the synthetic dataset's."""
     files = saved_files(out)
-    if any(personal(path, words) for path in files):
-        raise CampaignError(FAILED, "a file names this machine's user or home directory")
+    refuse_personal(files)
     return {
         "schema_version": 1,
         "data_class": "synthetic",
@@ -494,13 +583,6 @@ def files_record(out: Path, facts: Mapping[str, Any], words: Sequence[bytes]) ->
 # ---- the command ----
 
 
-def machine_words() -> list[bytes]:
-    """What no saved file may hold: the home directory and the user's name, if it names somebody."""
-    general = {"root", "ubuntu", "debian", "admin", "user", "runner"}
-    user = getpass.getuser()
-    return [str(Path.home()).encode(), *([] if user in general else [user.encode()])]
-
-
 @contextlib.contextmanager
 def locked(out: Path) -> Iterator[None]:
     with (out / LOCK).open("w") as handle:
@@ -516,7 +598,7 @@ def ended_by_signals() -> Iterator[None]:
     """SIGTERM and Ctrl-C end the processes and leave whole battles; a lost terminal does not."""
 
     def leave(*_: object) -> None:
-        raise CampaignError(UNFINISHED, "stopped")
+        raise stopped("signal", "stopped by a signal")
 
     wanted: dict[signal.Signals, Any] = {
         signal.SIGTERM: leave,
@@ -541,44 +623,149 @@ def installed_node(root: Path = REPO) -> str:
 
 
 def ask_terminal(question: str) -> str:
-    if not sys.stdin.isatty():
-        raise wrong("without a terminal give --max-hours; --estimate-only gives the hours first")
     return input(question)
 
 
-def open_state(out: Path, settings: Mapping[str, Any]) -> dict[str, Any]:
-    """The state an earlier start left, if it was started with the same settings."""
-    path = out / STATE
-    if not path.exists():
+def read_state(out: Path) -> dict[str, Any] | None:
+    """The state an earlier start left. One that cannot be read is refused: a new one would count
+    the hours from zero again."""
+    if not (out / STATE).exists():
+        if saved_files(out):
+            raise wrong(f"{STATE} is missing beside files of this campaign: the hours are unknown")
+        return None
+    try:
+        state = layout.read_json(out / STATE)
+    except layout.RunDirError:
+        state = None
+    if not isinstance(state, dict) or state.get("format") != FORMAT:
+        raise wrong(f"{STATE} cannot be read, so the hours used so far are unknown")
+    return state
+
+
+def open_state(before: dict[str, Any] | None, settings: Mapping[str, Any]) -> dict[str, Any]:
+    if before is None:
         return {
             "format": FORMAT,
             "settings": dict(settings),
             "used_ms": 0,
             "sampled": False,
             "test_end": 0,
-            "complete": False,
+            "state": RUNNING,
+            "cause": None,
+            "battle": None,
+            "tests": {},
         }
-    state: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    if state.get("format") != FORMAT or state["settings"] != settings:
-        raise wrong("this campaign was started with other settings, or at another commit")
-    return state
+    if before["settings"] != settings:
+        raise wrong(
+            "this campaign was started with other settings, another commit or native module"
+        )
+    return before
 
 
-def processes_of(state_file: Path, asked: int | None) -> int:
+def processes_of(before: Mapping[str, Any] | None, asked: int | None) -> int:
     """How many battles are played at once. The first start fixes it, because it cuts the shards."""
-    before = None
-    if state_file.exists():
-        before = json.loads(state_file.read_text(encoding="utf-8"))["settings"]["processes"]
-    if asked is not None and before is not None and asked != before:
-        raise wrong(f"this campaign was started with --processes {before}")
-    return int(before or asked or max(1, len(os.sched_getaffinity(0)) // 2))
+    fixed = None if before is None else before["settings"]["processes"]
+    if asked is not None and fixed is not None and asked != fixed:
+        raise wrong(f"this campaign was started with --processes {fixed}")
+    return int(fixed or asked or max(1, len(os.sched_getaffinity(0)) // 2))
+
+
+def refuse_changed_rule(root: Path = REPO) -> None:
+    """The marks are the committed ones: a campaign on others is worth nothing."""
+    name = RULE_FILE.relative_to(REPO).as_posix()
+    done = subprocess.run(
+        ["git", "show", f"HEAD:{name}"], cwd=root, capture_output=True, check=False
+    )
+    if done.returncode != 0 or done.stdout != (root / name).read_bytes():
+        raise wrong("the rule file is not the committed one")
+
+
+def play_all(
+    player: Player,
+    commands: Commands,
+    rule: Mapping[str, Any],
+    args: argparse.Namespace,
+    ask: Callable[[str], str],
+) -> None:
+    """Everything that is still to play; returns when the campaign is passed."""
+    out, state = player.out, player.state
+    for path in sorted(out.glob("*/shard-*.jsonl")):
+        player.shards.look(path)
+    first = rule["battle_ranges"]["pair_tests"]["first"]
+    if not state["sampled"]:
+        player.say("Playing a small sample to estimate the time.")
+        player.play(sample_jobs(commands, first, player.processes))
+        state["sampled"] = True
+        player.save()
+    # now, on the first files, and not after all hours are paid
+    refuse_personal(saved_files(out))
+    plan = plan_of(
+        rule,
+        player.shards.of(out / "tests"),
+        player.processes,
+        tested=(out / RESULTS).exists(),
+        done=len(player.shards.of(out / "shards")),
+    )
+    used = state["used_ms"] / 3_600_000
+    player.say(
+        f"Estimate: {plan.hours:.1f} hours to go ({plan.test_hours:.1f} for the pair's tests), "
+        f"{used:.1f} used so far, with {player.processes} battles at once."
+    )
+    player.say(
+        "Not in it: the start of each process, battles longer than the sample's, and more battles "
+        "if T3 needs them. A quarter is added for these. It was never compared with a long run."
+    )
+    if args.estimate_only:
+        raise stopped("not_agreed", "only the estimate was asked for")
+    agree(plan, used, args.max_hours, ask)
+    tests(player, commands, rule, plan)
+    refuse_personal(saved_files(out))
+    campaign(player, commands, rule, plan)
+
+
+def finish(player: Player, facts: Mapping[str, Any]) -> None:
+    """Write the list of files, whatever the end was, and say what to do with them."""
+    out, state = player.out, player.state
+    cut_torn_lines(out)
+    record = files_record(out, {**facts, "state": state["state"]})
+    layout.write_atomic(out / FILES, jcs(record))
+    size = sum(entry["size"] for entry in record["files"]) / 1_000_000
+    hours = state["used_ms"] / 3_600_000
+    if state["state"] == PASSED:
+        player.say(f"DONE after {hours:.1f} hours. These files must be saved:")
+    elif state["state"] in RESUMABLE:
+        player.say(f"NOT FINISHED after {hours:.1f} hours. The same command goes on from here.")
+        player.say("If it does not go on, these files must still be saved:")
+    else:
+        player.say(f"THE CAMPAIGN DID NOT PASS ({state['state']}), after {hours:.1f} hours.")
+        player.say("More hours do not help. These files must still be saved, they show why:")
+    player.say(f"  {out} ({len(record['files'])} files, {size:.0f} MB, listed in {FILES})")
+    player.say("Do not give the machine back before they are stored (docs/run-results.md).")
+
+
+def check_start(args: argparse.Namespace, ask: Callable[[str], str], *, any_rule: bool) -> None:
+    """What can be known before anything is played or written."""
+    if not any_rule:
+        refuse_changed_rule()
+    unasked = args.max_hours is None and not args.estimate_only
+    if unasked and ask is ask_terminal and not sys.stdin.isatty():
+        raise wrong("without a terminal give --max-hours; --estimate-only shows the hours first")
+    if shutil.disk_usage(args.run_dir).free < FREE_BYTES:
+        raise wrong(f"less than {FREE_BYTES // 1024**3} GiB of disk are free")
 
 
 def run(
-    args: argparse.Namespace, ask: Callable[[str], str], say: Callable[[str], None], poll: float
-) -> None:
+    args: argparse.Namespace,
+    ask: Callable[[str], str],
+    say: Callable[[str], None],
+    poll: float,
+    *,
+    any_rule: bool,
+) -> str:
+    """The campaign's end."""
     if any(value and is_secret(name) for name, value in os.environ.items()):
         raise wrong("a credential is set in the environment; this command needs none")
+    check_start(args, ask, any_rule=any_rule)
     run_dir = args.run_dir.resolve()
     rule = load_native_check_rule()
     identity = pair_identity(run_dir, args.generation, args.member, args.engine_data)
@@ -588,70 +775,58 @@ def run(
         raise wrong("the run has no team dataset to draw the battles from")
     out: Path = run_dir.with_name(f"{run_dir.name}.campaign")
     (out / LOGS).mkdir(parents=True, exist_ok=True)
-    with locked(out), ended_by_signals():
-        processes = processes_of(out / STATE, args.processes)
-        fork = fork_commit()
+    with locked(out):
+        wait_for_left(out)
+        before = read_state(out)
+        processes = processes_of(before, args.processes)
+        node = args.node or installed_node()
+        native = native_facts(node)
         settings = {
             "policy_id": identity["policy_id"],
-            "fork_commit": fork,
+            "fork_commit": native["fork_commit"],
             "dataset_hash": dataset["dataset_hash"],
             "rule_sha256": hashlib.sha256(jcs(rule)).hexdigest(),
+            "native_sha256": native["native_sha256"],
             "processes": processes,
         }
-        state = open_state(out, settings)
+        state = open_state(before, settings)
         host = Host(
-            args.node or installed_node(),
+            node,
             args.python.absolute(),
-            args.native.resolve(),
+            native,
             args.engine_data.resolve(),
             (REPO / dataset["path"]).resolve(),
         )
         pair = Pair(run_dir, args.generation, args.member, identity)
-        commands = Commands(pair, host, fork, out, MIXES * processes)
+        commands = Commands(pair, host, out, MIXES * processes)
         player = Player(out, processes, state, say, args.max_hours, poll)
-        (out / IDENTITY).write_bytes(jcs(identity) + b"\n")
-        for path in [*out.glob("tests/shard-*.jsonl"), *out.glob("shards/shard-*.jsonl")]:
-            player.shards.look(path)
-        if not state["complete"]:
-            first = rule["battle_ranges"]["pair_tests"]["first"]
-            if not state["sampled"]:
-                say("Playing a small sample to estimate the time.")
-                player.play(sample_jobs(commands, first, processes))
-                state["sampled"] = True
-                player.save()
-            plan = plan_of(
-                rule,
-                player.shards.of(out / "tests"),
-                processes,
-                tested=(out / RESULTS).exists(),
-                done=len(player.shards.of(out / "shards")),
-            )
-            used = state["used_ms"] / 3_600_000
-            say(
-                f"Estimate: {plan.hours:.1f} hours to go ({plan.test_hours:.1f} for the pair's "
-                f"tests), {used:.1f} used so far, with {processes} battles at once."
-            )
-            if args.estimate_only:
-                return
-            agree(plan, used, args.max_hours, ask)
-            tests(player, commands, rule, plan)
-            campaign(player, commands, rule, plan)
-            state["complete"] = True
+        if state["state"] in {RUNNING, *RESUMABLE}:
+            # first of all: while it goes on, no list says how it ended
+            (out / FILES).unlink(missing_ok=True)
+            state |= {"state": RUNNING, "cause": None, "battle": None}
             player.save()
-        facts = {
-            "run_key": config["seeds"]["run_key"],
-            "run_config_hash": identity["run_config_hash"],
-            "generation": args.generation,
-            "dataset_hashes": [dataset["dataset_hash"]],
-        }
-        record = files_record(out, facts, machine_words())
-        part = out / LOGS / FILES
-        part.write_bytes(jcs(record))
-        part.replace(out / FILES)
-        size = sum(entry["size"] for entry in record["files"]) / 1_000_000
-        say(f"DONE after {state['used_ms'] / 3_600_000:.1f} hours. These files must be saved:")
-        say(f"  {out} ({len(record['files'])} files, {size:.0f} MB, listed in {FILES})")
-        say("Do not give the machine back before they are stored (docs/run-results.md).")
+            (out / IDENTITY).write_bytes(jcs(identity) + b"\n")
+            try:
+                with ended_by_signals():
+                    play_all(player, commands, rule, args, ask)
+                state["state"] = PASSED
+            except CampaignError as error:
+                if error.state is None:
+                    raise
+                say(f"pair_campaign: {error}")
+                battle = None if error.battle < 0 else error.battle
+                state |= {"state": error.state, "cause": error.cause, "battle": battle}
+            player.save()
+        finish(
+            player,
+            {
+                "run_key": config["seeds"]["run_key"],
+                "run_config_hash": identity["run_config_hash"],
+                "generation": args.generation,
+                "dataset_hashes": [dataset["dataset_hash"]],
+            },
+        )
+        return str(state["state"])
 
 
 def _hours(text: str) -> float:
@@ -673,7 +848,9 @@ def main(
     *,
     ask: Callable[[str], str] = ask_terminal,
     poll: float = POLL_SECONDS,
+    any_rule: bool = False,
 ) -> int:
+    """``any_rule`` is for tests alone and no option: it takes a rule that is not committed."""
     parser = argparse.ArgumentParser(prog="python -m areneon_ml.loop.pair_campaign")
     parser.add_argument("--run-dir", type=Path, required=True)
     parser.add_argument("--generation", type=int, required=True)
@@ -694,25 +871,23 @@ def main(
     )
     parser.add_argument("--node", help="default: the one the run-host setup installed")
     parser.add_argument("--python", type=Path, default=REPO / ".venv/bin/python")
-    parser.add_argument(
-        "--native", type=Path, default=REPO / ".tmp/ninjask", help="the native module's directory"
-    )
     args = parser.parse_args(argv)
 
     def say(text: str) -> None:
         print(text, flush=True)
 
     try:
-        run(args, ask, say, poll)
-    except CampaignError as error:
-        say(f"pair_campaign: {error}")
-        if error.code == UNFINISHED:
-            say("NOT FINISHED. The same command goes on from here.")
-        return error.code
-    except (NativeCheckRuleError, PairIdentityError, layout.RunDirError, OSError) as error:
+        end = run(args, ask, say, poll, any_rule=any_rule)
+    except (
+        CampaignError,
+        NativeCheckRuleError,
+        PairIdentityError,
+        layout.RunDirError,
+        OSError,
+    ) as error:
         say(f"pair_campaign: {error}")
         return WRONG
-    return DONE
+    return DONE if args.estimate_only and end == STOPPED else exit_code(end)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 // A pair's passed tests, as `areneon_ml.loop.pair_tests` writes them: what a campaign with a learned pair starts on. The figures are made up.
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { PairTests } from "../../src/native-check-report.ts";
@@ -31,4 +31,22 @@ export function passed(policy_id: string, over: Partial<PairTests> = {}): string
   const file = join(mkdtempSync(join(tmpdir(), "pair-tests-")), "pair-tests.json");
   writeFileSync(file, JSON.stringify({ ...passingTests(policy_id), ...over }));
   return ["--pair-tests", file];
+}
+
+/** The ledger's arguments with the list of the campaign their files are from: every file they name, as `pair_campaign` lists it (`state`: how it ended). */
+export function fromCampaign(args: readonly string[], state = "passed"): string[] {
+  const where: Record<string, (k: number) => string> = {
+    "--shards": (k) => `shards/shard-${k}.jsonl`,
+    "--pair-tests-shards": (k) => `tests/shard-${k}.jsonl`,
+    "--pair-tests": () => "pair-tests.json",
+    "--pair-tests-health": () => "pair-tests.health.json",
+    "--pair-tests-evaluation": () => "progress/g000001/progress.json",
+    "--pair-identity": () => "pair-identity.json",
+  };
+  const files = args.flatMap((option, i) =>
+    where[option] === undefined ? [] : (args[i + 1] as string).split(",").map((file, k) => ({ path: (where[option] as (k: number) => string)(k), size: readFileSync(file).length, sha256: createHash("sha256").update(readFileSync(file)).digest("hex") })),
+  );
+  const list = join(mkdtempSync(join(tmpdir(), "pair-campaign-")), "files.json");
+  writeFileSync(list, JSON.stringify({ schema_version: 1, state, files }));
+  return [...args, "--pair-campaign", list];
 }

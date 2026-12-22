@@ -1,11 +1,11 @@
 """The whole of ``pair_campaign`` with the real engines, on a tiny pair and a few battles.
 
-The ``pair-campaign-smoke`` workflow runs it: it needs the built native module, which the Python
-tests do not have. A tiny network that reads the opponent sheet is trained for one generation. The
-rule's marks are replaced by tiny ones in this checkout's rule file, because the tiny pair would
-pass no real mark, and put back at the end. The command is stopped in the middle of the pair's
-battles and started again; then the scripted battles are played and the ledger is built from the
-files the command lists. This plays no battle of a real campaign's pair.
+The CI job that builds the native engine runs it, because the Python tests do not have the module.
+A tiny network that reads the opponent sheet is trained for one generation. The rule's marks are
+replaced by tiny ones in this checkout's rule file, because the tiny pair would pass no real mark,
+and put back at the end. The command is stopped in the middle of the pair's battles and started
+again; then the scripted battles are played and the ledger is built from the files the command
+lists. This plays no battle of a real campaign's pair.
 """
 
 from __future__ import annotations
@@ -21,12 +21,15 @@ from pathlib import Path
 from typing import Any
 
 from areneon_contracts.contracts import jcs
+from areneon_ml.loop import pair_campaign
 from areneon_ml.loop.native_check_rule import RULE_FILE
 
 ROOT = Path(__file__).resolve().parents[3]
 PYTHON = sys.executable
 CAMPAIGN = "packages/team-dataset/scripts/native-campaign.ts"
 BATTLES = 32
+#: This file as the command itself, on a rule that is not the committed one.
+COMMAND = "--pair-campaign"
 CONFIG = """
 import { readFileSync, writeFileSync } from "node:fs";
 import { goldenTeamVocabulary, loadEngine, resolveFormat, activeFormatSample } from "@areneon/showdown-bridge";
@@ -83,7 +86,7 @@ def main(work: Path) -> int:
     common = ("--engine-data", str(table), "--node", node)
     call(PYTHON, "-m", "areneon_ml.loop", "run", "--config", str(config), "--run-dir",
          str(run_dir), "--generations", "1", *common, "--worker-python", PYTHON)  # fmt: skip
-    command = (PYTHON, "-m", "areneon_ml.loop.pair_campaign", "--run-dir", str(run_dir),
+    command = (PYTHON, str(Path(__file__).resolve()), COMMAND, "--run-dir", str(run_dir),
                "--generation", "1", *common, "--processes", "1", "--python", PYTHON)  # fmt: skip
     out = work / "run.campaign"
     print(call(*command, "--estimate-only"))
@@ -97,28 +100,29 @@ def main(work: Path) -> int:
     assert first.wait() == 3, "stopped, not finished"
     kept = shard_lines(out)
     assert 2 <= kept < BATTLES // 4, "whole battles are kept"
-    assert not (out / "files.json").exists()
+    assert json.loads((out / "files.json").read_text())["state"] == "stopped"
 
     print(call(*command, "--max-hours", "2"))
     assert shard_lines(out) == BATTLES // 4
-    listed = json.loads((out / "files.json").read_text())["files"]
+    record = json.loads((out / "files.json").read_text())
+    listed = record["files"]
+    assert record["state"] == "passed"
     assert {"campaign.json", "pair-tests.json"} <= {entry["path"] for entry in listed}
 
     # the ledger step, from the listed files and scripted battles played with the pair's identity
-    fork = call("git", "ls-tree", "HEAD", "vendor/ninjask").split()[2]
-    native = ROOT / ".tmp/ninjask"
+    host = json.loads(call(node, CAMPAIGN, "host"))
     scripted = work / "scripted"
     scripted.mkdir()
-    shared = ("--fork-commit", fork, "--battles", str(BATTLES), "--pool",
+    shared = ("--fork-commit", host["fork_commit"], "--battles", str(BATTLES), "--pool",
               f"dataset:{raw['team_dataset']['path']}", "--pair-identity",
               str(out / "pair-identity.json"), "--pair-tests", str(out / "pair-tests.json"),
-              "--native-python", PYTHON, "--native-data", str(native / "data"),
-              "--native-module", str(native / "python"))  # fmt: skip
+              "--native-python", PYTHON)  # fmt: skip
     for k in range(3):
         call(node, CAMPAIGN, "shard", *shared, "--shard", f"{k}/4", "--out", str(scripted / f"{k}"))
     shards = [*sorted(scripted.iterdir()), *sorted(out.glob("shards/*.jsonl"))]
     tests = ",".join(map(str, sorted(out.glob("tests/*.jsonl"))))
     call(node, CAMPAIGN, "ledger", *shared, "--shards", ",".join(map(str, shards)),
+         "--pair-campaign", str(out / "files.json"),
          "--pair-tests-health", str(out / "pair-tests.health.json"), "--pair-tests-evaluation",
          str(out / "progress/g000001/progress.json"), "--pair-tests-shards", tests,
          "--out", str(work / "ledger.jsonl"), "--report", str(work / "report.json"))  # fmt: skip
@@ -131,6 +135,8 @@ def main(work: Path) -> int:
 
 
 if __name__ == "__main__":
+    if sys.argv[1] == COMMAND:
+        sys.exit(pair_campaign.main(sys.argv[2:], any_rule=True))
     before = RULE_FILE.read_bytes()
     for name in [n for n in os.environ if n.endswith("_TOKEN")]:
         del os.environ[name]

@@ -13,8 +13,9 @@ import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, ex
 import { CampaignUsageError, pairWorker, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIdentity, readPairIdentityFile } from "../src/native-campaign-pair.ts";
 import { loadNativeCheckRule } from "../src/native-check-rule.ts";
+import { PAIR_CAMPAIGN_ENDS } from "../src/pair-campaign-files.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
-import { passed, passingTests, sourceFiles } from "./support/pair-tests.ts";
+import { fromCampaign, passed, passingTests, sourceFiles } from "./support/pair-tests.ts";
 import { approveForTest } from "../src/feature-set-rebind-verify.ts";
 import { commitFork } from "./support/fork-repo.ts";
 
@@ -422,7 +423,7 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     const d = tmp();
     await runCampaign(["shard", ...head, ...pairArgs(good), "--shard", "0/1", "--battles", "4", "--out", join(d, "s.jsonl")], ROOT, undefined, seams);
     const lines = readShard(join(d, "s.jsonl")) as CampaignBattle[];
-    const ledger = (py: string, shards: string): string[] => ["ledger", ...head, ...pairArgs(py), "--shards", shards, "--battles", "4", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir];
+    const ledger = (py: string, shards: string): string[] => fromCampaign(["ledger", ...head, ...pairArgs(py), "--shards", shards, "--battles", "4", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir]);
     // No unplayable line: no worker is started, so a worker that would refuse its handshake is never reached.
     await expect(runCampaign(ledger(broken, join(d, "s.jsonl")), ROOT, undefined, seams)).resolves.toBeTruthy();
     // Battle 3 is the pair mix. Claimed unplayable, it needs the worker: a broken one stops the ledger (and is closed), a good one plays the
@@ -453,7 +454,16 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first", "pair", "uniform-all"]);
     expect(lines.every((b) => JSON.stringify(b.source.actor_mix?.pair?.checkpoints) === JSON.stringify(found.checkpoints) && b.source.actor_mix?.pair?.policy_id === found.policy_id)).toBe(true);
     // The ledger recomputes seed and teams from the recorded mixes and reads the same identity ...
-    const ledger = (generation: string): string[] => ["ledger", ...head, ...pair(generation), "--shards", join(d, "s.jsonl"), "--battles", "5", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir];
+    const ledger = (generation: string): string[] => fromCampaign(["ledger", ...head, ...pair(generation), "--shards", join(d, "s.jsonl"), "--battles", "5", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir]);
+    // The pair's battles are evidence only as files of a campaign that passed.
+    const bare = ledger("2").slice(0, -2);
+    await expect(runCampaign(bare, ROOT, undefined, seams)).rejects.toThrow("needs the list of the pair's campaign");
+    for (const state of PAIR_CAMPAIGN_ENDS.filter((end) => end !== "passed")) await expect(runCampaign(fromCampaign(bare, state), ROOT, undefined, seams), state).rejects.toThrow("did not pass: its files are no evidence");
+    const edited = join(d, "edited.jsonl");
+    writeFileSync(edited, readFileSync(join(d, "s.jsonl"), "utf8").replace('"record":', '"record": '));
+    await expect(runCampaign(ledger("2").map((word) => (word === join(d, "s.jsonl") ? edited : word)), ROOT, undefined, seams)).rejects.toThrow("(shards) is not one its campaign's list names");
+    await expect(runCampaign([...ledger("2"), ...sourceFiles()], ROOT, undefined, seams)).rejects.toThrow(/\((tests|health|evaluation)\) is not one/);
+    expect(existsSync(join(d, "l.jsonl"))).toBe(false);
     const report = (await runCampaign(ledger("2"), ROOT, undefined, seams)) as { fresh: { battles: number; differences: number } };
     expect(report.fresh.battles).toBe(5);
     expect(report.fresh.differences).toBe(0);

@@ -5,7 +5,17 @@ A full-tier battle ledger needs a campaign in which a learned pair plays a quart
 pair's checkpoints, so that the weights stay there. The scripted battles are played elsewhere, by the `native-campaign` workflow.
 
 It needs a machine set up with `docs/run-host.md`, and a run whose generation is committed. It reads the run directory and
-writes beside it, into `<run-dir>.campaign/`. Take every credential out of the environment first: it refuses to start with one.
+writes beside it, into `<run-dir>.campaign/`. Before it plays anything it refuses to start with
+
+- a credential in the environment;
+- a rule file that is not the committed one;
+- less than 2 GiB of free disk;
+- neither a terminal to ask in nor `--max-hours`;
+- a `campaign.json` that cannot be read, because the hours used so far would be lost;
+- another commit, native module, dataset or `--processes` than the campaign was started with.
+
+After the sample it looks once whether a file names the machine's user or a home directory. Such a file could not be saved, so it
+stops there and not after all hours are paid.
 
 ## Running it
 
@@ -15,6 +25,10 @@ First the time it will take. This plays a small sample, prints the hours and end
 RUN=<run directory>; G=<generation>; ED=<engine-data table the run was trained with>
 .venv/bin/python -m areneon_ml.loop.pair_campaign --run-dir $RUN --generation $G --engine-data $ED --estimate-only
 ```
+
+**The estimate is a guess from a few battles.** It leaves out the start of every process, battles longer than the sample's, and
+more battles if T3 needs them; a quarter is added for these. It has never been compared with a long run, so give a limit
+above it and look at the hours again after a while.
 
 Then all of it, with a limit in hours. It goes on only if the estimate fits, and it stops when the limit is used up. The hours
 of every start count, the sample's too. `nohup` keeps it alive when the connection to the machine is lost:
@@ -39,7 +53,7 @@ In a terminal the command also works without `--max-hours`: it then shows the es
 1. **Sample.** Some battles of every kind of player, at the load the campaign will have. They count for step 2.
 2. **The pair's tests,** T1 to T3 in this order. It stops at the first one that is not passed.
 3. **The campaign.** 50,000 battles of the pair, each compared between Showdown and the native engine.
-4. **The list.** `files.json` names every file to save, with its size and SHA-256.
+4. **The list.** `files.json` says how the campaign ended and names every file to save, with its size and SHA-256.
 
 It stops at once when the two engines differ in a battle, or when a battle could not be played: the campaign does not pass
 then, and more hours would be wasted.
@@ -56,14 +70,30 @@ limit (with a higher one), for Ctrl-C, and for a machine that restarted.
 
 ## At the end
 
-`DONE` and "These files must be saved" are printed when everything is complete. **Do not give the machine back before the files
-are stored.** Everything in `<run-dir>.campaign/` is needed except `logs/` and `.lock`. No weights are in it. Expect about 300 MB.
+Every end writes `files.json` and says what to do. **Do not give the machine back before the files are stored, also when the
+campaign did not pass:** a difference between the engines is the most valuable result, and only these files show it.
 
-The ledger step takes these files together with the scripted battles. Those must be played with the same `pair-identity.json`
+| `state` in `files.json` | Meaning | The same command goes on |
+| --- | --- | --- |
+| `passed` | `DONE`: everything the rule asks of the pair is there | no |
+| `difference` | the two engines differ in a battle; `campaign.json` has its number | no |
+| `unplayable` | a battle could not be played; `campaign.json` has its number | no |
+| `tests_failed` | T1, T2 or T3 is not passed | no |
+| `rule_not_met` | too few battles or steps, or too many refused sheet blocks | no |
+| `hours_used` | the limit in hours is used up | yes |
+| `stopped` | a signal, a failed process, a test that could not be measured, or no yes to the estimate | yes |
+
+There is no `files.json` while the command runs, or after the machine was cut off: start it again then.
+Everything in `<run-dir>.campaign/` is to be saved except `logs/` and `.lock`. No weights are in it. A complete campaign has about
+300 MB.
+
+The ledger step takes these files together with the scripted battles. It needs `files.json` for that, takes only a campaign that
+passed, and refuses a file the list does not name. The scripted battles must be played with the same `pair-identity.json`
 and `pair-tests.json`:
 
 ```bash
-node packages/team-dataset/scripts/native-campaign.ts ledger ... --pair-identity pair-identity.json --pair-tests pair-tests.json \
+node packages/team-dataset/scripts/native-campaign.ts ledger ... --pair-campaign files.json \
+  --pair-identity pair-identity.json --pair-tests pair-tests.json \
   --pair-tests-health pair-tests.health.json --pair-tests-evaluation progress/g<generation, six digits>/progress.json \
   --pair-tests-shards tests/shard-000.jsonl,... --shards <all shards of both parts>
 ```
