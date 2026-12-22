@@ -140,6 +140,7 @@ impl OwnedData {
     ///
     /// # Errors
     /// The data is malformed.
+    #[allow(clippy::too_many_lines)]
     pub fn with<R>(&self, f: impl FnOnce(&HistoryData<'_>) -> R) -> Result<R, String> {
         let ids = |key: &str| -> Result<Vec<String>, String> {
             Ok(self.strings(key)?.iter().map(|s| to_id(s)).collect())
