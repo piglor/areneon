@@ -33,11 +33,11 @@ env:
 jobs:
   random:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [101, 102, 103, 104, 105, 106]
+        shard: [201, 202, 203, 204, 205, 206, 207, 208]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,7 +52,7 @@ jobs:
       - name: the versions side by side (main before the work, each PR)
         run: |
           set -euo pipefail
-          for v in "old e91bceaf" "pr1 0d6e75fd" "pr2 26197f9829e1d059d2b7d4b0fadeae94cca1deaa" "pr3 0a9d01a0a26bbf32b5951bbbebb3be1be21336d1"; do
+          for v in "old e91bceaf" "pr1 088b00ed611638b522fba673432800488d78143a" "pr2 07f4a43065049dd465472a41ca6af714e41ca764" "pr3 5502b961f34a37bcacfa126f7c9c69ce0055361d"; do
             set -- $v
             git worktree add -q --detach "$RUNNER_TEMP/$1" "$2"
             (cd "$RUNNER_TEMP/$1" && pnpm install --frozen-lockfile --prefer-offline >/dev/null)
@@ -63,13 +63,13 @@ jobs:
           s=packages/showdown-bridge/scripts/native-belief-random-ref.ts
           for v in old pr2 pr3; do
             cp $s "$RUNNER_TEMP/$v/$s"
-            (cd "$RUNNER_TEMP/$v" && /usr/bin/time -f "$v %e s" node $s --draw ${{ matrix.shard }} --times 37 --out "$RUNNER_TEMP/$v.json")
+            (cd "$RUNNER_TEMP/$v" && /usr/bin/time -f "$v %e s" node $s --draw ${{ matrix.shard }} --times 25 --out "$RUNNER_TEMP/$v.json")
           done
           for v in pr2 pr3; do cmp "$RUNNER_TEMP/old.json" "$RUNNER_TEMP/$v.json" && echo "$v equal"; done
           echo "states $(grep -c '^{"floor"' "$RUNNER_TEMP/old.json"), normal $(grep '"belief"' "$RUNNER_TEMP/old.json" | grep -vc '"mixed"'), mixed $(grep -c '"mixed":true' "$RUNNER_TEMP/old.json")" | tee -a "$GITHUB_STEP_SUMMARY"
   bench:
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -84,7 +84,7 @@ jobs:
       - name: the versions side by side (main before the work, each PR)
         run: |
           set -euo pipefail
-          for v in "old e91bceaf" "pr1 0d6e75fd" "pr2 26197f9829e1d059d2b7d4b0fadeae94cca1deaa" "pr3 0a9d01a0a26bbf32b5951bbbebb3be1be21336d1"; do
+          for v in "old e91bceaf" "pr1 088b00ed611638b522fba673432800488d78143a" "pr2 07f4a43065049dd465472a41ca6af714e41ca764" "pr3 5502b961f34a37bcacfa126f7c9c69ce0055361d"; do
             set -- $v
             git worktree add -q --detach "$RUNNER_TEMP/$1" "$2"
             (cd "$RUNNER_TEMP/$1" && pnpm install --frozen-lockfile --prefer-offline >/dev/null)

@@ -8,12 +8,12 @@ const engine = loadEngine();
 const vocabulary = goldenTeamVocabulary();
 const scenario_id = checkScenario(engine, loadMechanicsConfig(ACTIVE_FORMAT));
 const port = createBeliefFeatures({ engine, vocabulary, reader_sha256: readerSha256(), manifest: resolveFormat(engine, ACTIVE_FORMAT).manifest });
-let inBelief = 0; let calls = 0;
-const timed = { ...port, sheet: (i: Parameters<typeof port.sheet>[0]) => { const t = process.hrtime.bigint(); try { return port.sheet(i); } finally { inBelief += Number(process.hrtime.bigint() - t); calls++; } } };
+let inBelief = 0; let calls = 0; let port_ms: number[] = [];
+const timed = { ...port, sheet: (i: Parameters<typeof port.sheet>[0]) => { const t = process.hrtime.bigint(); try { return port.sheet(i); } finally { const d = Number(process.hrtime.bigint() - t); inBelief += d; port_ms.push(d / 1e6); calls++; } } };
 const only = process.argv[2]; const LIMIT = Number(process.argv[3] ?? 99);
 for (const [regime, battles] of [["closed", loadRandomCorpus()], ["open", loadOpenSheetCorpus()]] as const) {
   if (only !== undefined && only !== "both" && only !== regime) continue;
-  inBelief = 0; calls = 0;
+  inBelief = 0; calls = 0; port_ms = [];
   const h = createHash("sha256"); const ms: number[] = [];
   for (const battle of battles.slice(0, LIMIT)) for (const player of ["p1", "p2"] as const) {
     const { lines } = battle.channels[player]; const team = battle.teams[player] as unknown as PokemonSet[];
@@ -26,6 +26,6 @@ for (const [regime, battles] of [["closed", loadRandomCorpus()], ["open", loadOp
     });
   }
   const s = [...ms].sort((a, b) => a - b); const at = (p: number) => (s[Math.floor((s.length - 1) * p)] as number).toFixed(2);
-  console.log(regime, "n", s.length, "mean", (s.reduce((a, b) => a + b, 0) / s.length).toFixed(2), "p50", at(0.5), "p90", at(0.9), "p99", at(0.99), "port-only mean", (inBelief / calls / 1e6).toFixed(2), h.digest("hex").slice(0, 16));
+  console.log(regime, "n", s.length, "mean", (s.reduce((a, b) => a + b, 0) / s.length).toFixed(2), "p50", at(0.5), "p90", at(0.9), "p99", at(0.99), "port-only mean", (inBelief / calls / 1e6).toFixed(2), "p50", [...port_ms].sort((a, b) => a - b)[Math.floor((port_ms.length - 1) * 0.5)]!.toFixed(2), "p99", [...port_ms].sort((a, b) => a - b)[Math.floor((port_ms.length - 1) * 0.99)]!.toFixed(2), "memo", JSON.stringify((port as any).memo?.() ?? null), h.digest("hex").slice(0, 16));
 }
 
