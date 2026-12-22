@@ -696,6 +696,7 @@ impl<'s, 'a> ObservedView<'s, 'a> {
                 stage("spe"),
             ],
             mega: shown["mega"].as_bool().unwrap_or(false),
+            ability: None,
         })
     }
 }

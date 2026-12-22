@@ -922,7 +922,12 @@ impl LedgerAdmission {
             let Some(fighter) = fighter else {
                 return Some(());
             };
-            out.push(format!("ability:{}", to_id(set["ability"].as_str()?)));
+            // the ability in force: the set's own is written over when the query declares another
+            let ability = match &fighter.ability {
+                Some(declared) => declared.clone(),
+                None => to_id(set["ability"].as_str()?),
+            };
+            out.push(format!("ability:{ability}"));
             let item = to_id(set["item"].as_str()?);
             if !item.is_empty() {
                 out.push(format!("item:{item}"));
@@ -1117,6 +1122,7 @@ mod tests {
             status: status.map(ToString::to_string),
             boosts: [0; 5],
             mega,
+            ability: None,
         }
     }
 
@@ -1217,6 +1223,14 @@ mod tests {
             assert!(!entities.contains(&id.to_string()), "{id}");
         }
         assert!(entities.windows(2).all(|w| w[0] < w[1]), "sorted, unique");
+        // an ability in force stands in the place of the set's own
+        let mut query = damage(false, None);
+        if let ProbeQuery::Damage { attacker, .. } = &mut query {
+            attacker.ability = Some("noability".to_string());
+        }
+        let entities = LedgerAdmission::entities(&query).unwrap();
+        assert!(entities.contains(&"ability:noability".to_string()));
+        assert!(!entities.contains(&"ability:corrosion".to_string()));
         // a declared Mega Evolution names a forme the loop has no table for
         assert_eq!(LedgerAdmission::entities(&damage(true, None)), None);
         let stats = ProbeQuery::Stats {

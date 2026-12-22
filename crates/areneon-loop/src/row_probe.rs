@@ -350,13 +350,17 @@ mod tests {
         let replies = found.answer(&[query(&body)]).unwrap();
         assert_eq!(result(&replies[0]), answer);
         assert_eq!(found.counts().unadmitted_by["query:shape"], 1);
-        // an ability received in battle: the layer has no such member, so it must not be asked
+        // an ability received in battle is the layer's too, and it is asked with it; one the contract does not have there is not
         let mut changed = json!({"kind": "damage", "attacker": side("A"), "defender": side("B"), "move": "tackle", "state": body["state"]});
         let answer = json!({"kind": "unsupported", "reason": "query_kind"});
         let mut plain = probe(Ok(answer.clone()), true, Vec::new());
         assert!(plain.answer(&[query(&changed)]).is_ok());
         assert_eq!(plain.counts().native, 1);
         changed["defender"]["ability"] = json!("levitate");
+        let mut plain = probe(Ok(answer.clone()), true, Vec::new());
+        assert!(plain.answer(&[query(&changed)]).is_ok());
+        assert_eq!(plain.counts().native, 1);
+        changed["defender"]["ability"] = Value::Null;
         let mut found = probe(Ok(hp(9)), true, vec![(changed.clone(), answer.clone())]);
         let replies = found.answer(&[query(&changed)]).unwrap();
         assert_eq!(result(&replies[0]), answer);

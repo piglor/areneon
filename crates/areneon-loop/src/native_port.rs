@@ -61,6 +61,8 @@ pub struct Fighter {
     /// The stages: atk, def, spa, spd, spe.
     pub boosts: [i64; 5],
     pub mega: bool,
+    /// The ability in force (an engine id), where the set does not give it; a damage query's alone.
+    pub ability: Option<String>,
 }
 
 /// The declared field, the attacker's side first. `sides[n]` holds aurora veil, light screen, reflect and tailwind.
@@ -455,6 +457,7 @@ impl<'a, V: View, A: Assumer, P: Probe> NativePort<'a, V, A, P> {
             status: None,
             boosts: mon.boosts,
             mega: set.mega,
+            ability: None,
         };
         let defender = Fighter {
             status: mon.status.clone(),
@@ -515,6 +518,7 @@ impl<'a, V: View, A: Assumer, P: Probe> NativePort<'a, V, A, P> {
                     status: mon.status.clone(),
                     boosts: mon.boosts,
                     mega: assumed.mega,
+                    ability: None,
                 },
             ));
             out.push(Foe {
@@ -613,6 +617,7 @@ mod tests {
             status: None,
             boosts: [0; 5],
             mega: false,
+            ability: None,
         }
     }
 
