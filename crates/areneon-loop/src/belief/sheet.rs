@@ -9,10 +9,12 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 
+use super::names::Names;
 use super::prior::{BeliefConfig, UsagePrior};
 use super::ratio::Ratio;
 use super::slot::BeliefError;
-use super::solve::{OpponentMon, Outcome, SlotBelief};
+use super::slot_plan::Shares;
+use super::solve::{BeliefSolver, OpponentMon, Outcome, SlotBelief, SlotShares};
 use super::vocab::BeliefVocabulary;
 
 const PPM: i64 = 1_000_000;
@@ -63,32 +65,36 @@ fn ppm(p: &Ratio) -> i64 {
     p.round_ppm().unwrap_or(0)
 }
 
+/// The options of a field with their probabilities.
+type Field<'v, T> = Vec<(T, &'v Ratio)>;
+
 /// The entries of a field: rounded alone, zeros dropped, sorted, cut to `k`.
-fn top<T: Ord + Clone>(
-    marginals: &[(T, Ratio)],
+fn top<T: Ord + Copy>(
+    marginals: &[(T, &Ratio)],
     k: usize,
     null_last: impl Fn(&T) -> bool,
 ) -> Vec<(T, i64)> {
     // Options the belief weighs alike hold the same ratio: it is rounded once.
     let mut rounded: Vec<(&Ratio, i64)> = Vec::new();
-    let mut kept: Vec<(&T, i64)> = Vec::with_capacity(marginals.len());
+    let mut kept: Vec<(T, i64)> = Vec::with_capacity(marginals.len());
     for (id, p) in marginals {
-        let known = rounded.iter().rev().find(|(r, _)| *r == p);
-        let value = known.map_or_else(|| ppm(p), |(_, v)| *v);
+        let known = rounded.iter().rev();
+        let known = known.copied().find(|(r, _)| std::ptr::eq(*r, *p) || r == p);
+        let value = known.map_or_else(|| ppm(p), |(_, v)| v);
         if known.is_none() {
-            rounded.push((p, value));
+            rounded.push((*p, value));
         }
         if value > 0 {
-            kept.push((id, value));
+            kept.push((*id, value));
         }
     }
     kept.sort_by(|a, b| {
         b.1.cmp(&a.1)
-            .then_with(|| null_last(a.0).cmp(&null_last(b.0)))
-            .then_with(|| a.0.cmp(b.0))
+            .then_with(|| null_last(&a.0).cmp(&null_last(&b.0)))
+            .then_with(|| a.0.cmp(&b.0))
     });
     kept.truncate(k);
-    kept.into_iter().map(|(id, v)| (id.clone(), v)).collect()
+    kept
 }
 
 fn other_of<T>(entries: &[(T, i64)]) -> i64 {
@@ -97,8 +103,8 @@ fn other_of<T>(entries: &[(T, i64)]) -> i64 {
 
 /// A fact is revealed when the reader shows it and the belief has it, alone among the options with a positive probability,
 /// at probability exactly 1.
-fn is_revealed<T: PartialEq>(marginals: &[(T, Ratio)], fact: Option<&T>) -> bool {
-    let live: Vec<&(T, Ratio)> = marginals.iter().filter(|(_, p)| !p.is_zero()).collect();
+fn is_revealed<T: PartialEq>(marginals: &[(T, &Ratio)], fact: Option<&T>) -> bool {
+    let live: Vec<&(T, &Ratio)> = marginals.iter().filter(|(_, p)| !p.is_zero()).collect();
     match (fact, live.as_slice()) {
         (Some(f), [(id, p)]) => id == f && p.is_one(),
         _ => false,
@@ -109,24 +115,24 @@ fn source(revealed: bool) -> &'static str {
     if revealed { "revealed" } else { "predicted" }
 }
 
-fn id_field(marginals: &[(String, Ratio)], k: usize, revealed: Option<&String>) -> Value {
+fn id_field(marginals: &[(&str, &Ratio)], k: usize, revealed: Option<&String>) -> Value {
     let kept = top(marginals, k, |_| false);
     if kept.is_empty() {
         return json!({"source": "unknown", "entries": [], "other_ppm": 0});
     }
     json!({
-        "source": source(is_revealed(marginals, revealed)),
+        "source": source(is_revealed(marginals, revealed.map(String::as_str).as_ref())),
         "entries": kept.iter().map(|(id, v)| json!({"id": id, "ppm": v})).collect::<Vec<_>>(),
         "other_ppm": other_of(&kept),
     })
 }
 
-fn item_field(marginals: &[(Option<String>, Ratio)], k: usize, revealed: Option<&String>) -> Value {
+fn item_field(marginals: &[(Option<&str>, &Ratio)], k: usize, revealed: Option<&String>) -> Value {
     let kept = top(marginals, k, Option::is_none);
     if kept.is_empty() {
         return json!({"source": "unknown", "entries": [], "other_ppm": 0});
     }
-    let fact = revealed.map(|r| Some(r.clone()));
+    let fact = revealed.map(|r| Some(r.as_str()));
     json!({
         "source": source(is_revealed(marginals, fact.as_ref())),
         "entries": kept.iter().map(|(id, v)| json!({"id": id, "ppm": v})).collect::<Vec<_>>(),
@@ -153,29 +159,30 @@ pub(crate) fn nature_of(key: &str) -> Option<&str> {
 }
 
 /// The nature marginal of a slot: the named spreads' natures summed.
-fn nature_marginals(spreads: &[(String, Ratio)]) -> Vec<(String, Ratio)> {
-    let mut sums: BTreeMap<String, Ratio> = BTreeMap::new();
+fn nature_marginals<'v>(spreads: &[(&'v str, &Ratio)]) -> Vec<(&'v str, Ratio)> {
+    let mut sums: BTreeMap<&str, Ratio> = BTreeMap::new();
     for (key, p) in spreads {
         if let Some(nature) = nature_of(key) {
             let had = sums.remove(nature).unwrap_or_else(Ratio::zero);
-            sums.insert(nature.to_owned(), had.add(p));
+            sums.insert(nature, had.add(p));
         }
     }
     sums.into_iter().collect()
 }
 
-fn move_field(marginals: &[(String, Ratio)], k: usize, revealed: &[String]) -> Value {
+fn move_field(marginals: &[(&str, &Ratio)], k: usize, revealed: &[String]) -> Value {
     let kept = top(marginals, k, |_| false);
     if kept.is_empty() {
         return json!({"source": "unknown", "entries": [], "slots_known": 0});
     }
     // Only a revealed move the belief holds is known evidence: one it does not place is skipped, as the belief skips it.
-    let placed: Vec<&String> = kept
+    let placed: Vec<&str> = kept
         .iter()
         .filter(|(_, v)| *v == PPM)
-        .map(|(id, _)| id)
+        .map(|(id, _)| *id)
         .collect();
-    let mut seen: Vec<&String> = revealed.iter().filter(|m| placed.contains(m)).collect();
+    let revealed = revealed.iter().map(String::as_str);
+    let mut seen: Vec<&str> = revealed.filter(|m| placed.contains(m)).collect();
     seen.sort();
     seen.dedup();
     let known = seen.len().min(4);
@@ -207,34 +214,116 @@ pub fn refused_block(mons: &[OpponentMon], code: &str, hash: &str) -> Value {
     json!({"source": {"kind": "belief", "hash": hash, "refusal": code}, "slots": slots})
 }
 
-fn slot_block(slot: &SlotBelief, mon: &OpponentMon, k: SheetK) -> Value {
+/// What a block reads of one slot's belief.
+struct SlotView<'v> {
+    species: &'v str,
+    settled: bool,
+    p_brought: &'v Ratio,
+    abilities: Field<'v, &'v str>,
+    items: Field<'v, Option<&'v str>>,
+    moves: Field<'v, &'v str>,
+    spreads: Field<'v, &'v str>,
+}
+
+impl<'v> SlotView<'v> {
+    fn of_belief(slot: &'v SlotBelief) -> Self {
+        let view = |list: &'v [(String, Ratio)]| list.iter().map(|(id, p)| (id.as_str(), p));
+        let items = slot.items.iter();
+        Self {
+            species: &slot.species,
+            settled: slot.settled,
+            p_brought: &slot.p_brought,
+            abilities: view(&slot.abilities).collect(),
+            items: items.map(|(id, p)| (id.as_deref(), p)).collect(),
+            moves: view(&slot.moves).collect(),
+            spreads: view(&slot.spreads).collect(),
+        }
+    }
+
+    fn of_shares(slot: &'v SlotShares, names: &'v Names) -> Self {
+        let view = |shares: &'v Shares| shares.iter().map(|(n, p)| (names.id(n), p));
+        let items = slot.items.iter();
+        Self {
+            species: &slot.species,
+            settled: slot.settled,
+            p_brought: &slot.p_brought,
+            abilities: view(&slot.abilities).collect(),
+            items: items.map(|(n, p)| (names.item(n), p)).collect(),
+            moves: view(&slot.moves).collect(),
+            spreads: view(&slot.spreads).collect(),
+        }
+    }
+}
+
+fn slot_block(slot: &SlotView<'_>, mon: &OpponentMon, k: SheetK) -> Value {
     let ev = &mon.evidence;
     let stone = if ev.mega {
         ev.mega_stone.as_ref()
     } else {
         None
     };
+    let natures = nature_marginals(&slot.spreads);
+    let natures: Field<'_, &str> = natures.iter().map(|(id, p)| (*id, p)).collect();
     json!({
         "species": slot.species,
-        "brought_ppm": ppm(&slot.p_brought),
+        "brought_ppm": ppm(slot.p_brought),
         "brought_source": if slot.settled { "revealed" } else { "predicted" },
         "item": item_field(&slot.items, k.item, ev.item.as_ref().or(stone)),
         "ability": id_field(&slot.abilities, k.ability, ev.ability.as_ref()),
-        "nature": id_field(&nature_marginals(&slot.spreads), k.nature, None),
+        "nature": id_field(&natures, k.nature, None),
         "moves": move_field(&slot.moves, k.moves, &ev.moves),
     })
+}
+
+fn block_of<S>(
+    outcome: &Outcome<S>,
+    mons: &[OpponentMon],
+    hash: &str,
+    k: SheetK,
+    view: impl Fn(&S) -> SlotView<'_>,
+) -> Value {
+    match outcome {
+        Outcome::Mixture(_) => refused_block(mons, "disguise_unsettled", hash),
+        Outcome::Slots(slots) => json!({
+            "source": {"kind": "belief", "hash": hash},
+            "slots": slots.iter().zip(mons).map(|(s, m)| slot_block(&view(s), m, k)).collect::<Vec<_>>(),
+        }),
+    }
 }
 
 /// The block of a belief at a request: the closed-regime `OpponentSheet`. A disguise mixture is refused with the fixed code
 /// `disguise_unsettled`, as the bridge refuses it.
 #[must_use]
 pub fn closed_block(outcome: &Outcome, mons: &[OpponentMon], hash: &str, k: SheetK) -> Value {
-    match outcome {
-        Outcome::Mixture(_) => refused_block(mons, "disguise_unsettled", hash),
-        Outcome::Slots(slots) => json!({
-            "source": {"kind": "belief", "hash": hash},
-            "slots": slots.iter().zip(mons).map(|(s, m)| slot_block(s, m, k)).collect::<Vec<_>>(),
-        }),
+    block_of(outcome, mons, hash, k, SlotView::of_belief)
+}
+
+/// The closed-regime blocks of a run: its setup and the solver over it.
+pub struct SheetBelief<'a> {
+    pub setup: &'a BeliefSetup,
+    pub solver: BeliefSolver<'a>,
+}
+
+impl<'a> SheetBelief<'a> {
+    #[must_use]
+    pub fn new(setup: &'a BeliefSetup) -> Self {
+        let solver = BeliefSolver::new(
+            &setup.prior,
+            &setup.vocabulary,
+            &setup.config,
+            super::solve::KEPT_LIMIT,
+        );
+        Self { setup, solver }
+    }
+
+    /// [`closed_block`] of what [`BeliefSolver::values`] gave: the bytes are those of the belief in lowest terms, since the block
+    /// reads the values alone.
+    #[must_use]
+    pub fn block(&self, outcome: &Outcome<SlotShares>, mons: &[OpponentMon]) -> Value {
+        let (hash, k) = (&self.setup.features_hash, self.setup.k);
+        block_of(outcome, mons, hash, k, |slot| {
+            SlotView::of_shares(slot, self.solver.names())
+        })
     }
 }
 
@@ -269,6 +358,14 @@ mod tests {
         assert_eq!(nature_of("Adamant:1-1-1-1-1-1"), None);
     }
 
+    fn ids(list: &[(String, Ratio)]) -> Field<'_, &str> {
+        list.iter().map(|(id, p)| (id.as_str(), p)).collect()
+    }
+
+    fn items(list: &[(Option<String>, Ratio)]) -> Field<'_, Option<&str>> {
+        list.iter().map(|(id, p)| (id.as_deref(), p)).collect()
+    }
+
     fn p(n: i64, d: i64) -> Ratio {
         Ratio::new(n.into(), d.into()).unwrap()
     }
@@ -281,7 +378,7 @@ mod tests {
             (Some("a".to_owned()), p(1, 4)),
             (Some("c".to_owned()), p(1, 4_000_000)),
         ];
-        let field = item_field(&marginals, 8, None);
+        let field = item_field(&items(&marginals), 8, None);
         let ids: Vec<&Value> = field["entries"]
             .as_array()
             .unwrap()
@@ -293,7 +390,7 @@ mod tests {
         assert_eq!(field["source"], "predicted");
         // The cut keeps the first `k`.
         assert_eq!(
-            item_field(&marginals, 1, None)["entries"]
+            item_field(&items(&marginals), 1, None)["entries"]
                 .as_array()
                 .unwrap()
                 .len(),
@@ -305,18 +402,18 @@ mod tests {
     fn a_fact_is_revealed_only_alone_and_certain() {
         let sure = vec![("a".to_owned(), Ratio::one())];
         assert_eq!(
-            id_field(&sure, 3, Some(&"a".to_owned()))["source"],
+            id_field(&ids(&sure), 3, Some(&"a".to_owned()))["source"],
             "revealed"
         );
         assert_eq!(
-            id_field(&sure, 3, Some(&"b".to_owned()))["source"],
+            id_field(&ids(&sure), 3, Some(&"b".to_owned()))["source"],
             "predicted"
         );
-        assert_eq!(id_field(&sure, 3, None)["source"], "predicted");
+        assert_eq!(id_field(&ids(&sure), 3, None)["source"], "predicted");
         assert_eq!(id_field(&[], 3, None)["source"], "unknown");
         let split = vec![("a".to_owned(), p(1, 2)), ("b".to_owned(), p(1, 2))];
         assert_eq!(
-            id_field(&split, 3, Some(&"a".to_owned()))["source"],
+            id_field(&ids(&split), 3, Some(&"a".to_owned()))["source"],
             "predicted"
         );
     }
@@ -331,10 +428,10 @@ mod tests {
         let revealed: Vec<String> = ["a", "b", "c", "d", "e", "struggle"]
             .map(str::to_owned)
             .to_vec();
-        let field = move_field(&marginals, 8, &revealed);
+        let field = move_field(&ids(&marginals), 8, &revealed);
         assert_eq!(field["slots_known"], 4);
         assert_eq!(field["source"], "revealed");
-        let few = move_field(&marginals, 8, &revealed[..2]);
+        let few = move_field(&ids(&marginals), 8, &revealed[..2]);
         assert_eq!(few["slots_known"], 2);
         assert_eq!(few["source"], "predicted");
         assert_eq!(move_field(&[], 8, &[])["source"], "unknown");
