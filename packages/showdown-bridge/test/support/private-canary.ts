@@ -75,10 +75,7 @@ export function makeCanaryWorld(engine: Engine, count = 2, options: { legal?: tr
   const outside = join(base, "outside");
   for (const dir of [parent, root, teamsDir, outside]) mkdirSync(dir, { mode: 0o700 });
 
-  const pool = readFileSync(DEV_TEAMS, "utf8").split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { paste: string }).paste)
-    // a paste that names a Mega forme directly (Charizard-Mega-Y @ Charizardite Y) is left out: the Team Preview request shows the base forme and its base
-    // ability, which the own-team check compares with the set as written, so such a team stands in for nothing a canary needs
-    .filter((paste) => !/-Mega/.test(paste));
+  const pool = readFileSync(DEV_TEAMS, "utf8").split("\n").filter(Boolean).map((line) => (JSON.parse(line) as { paste: string }).paste);
   if (pool.length < count) throw new Error("not enough stand-in teams");
   const markers: string[] = [];
   const teams: StandInTeam[] = pool.slice(0, count).map((source, t) => {

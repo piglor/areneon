@@ -36,6 +36,7 @@ from areneon_ml.checkpoint.rebind import REPO, Rebind, old_engine_hashes, old_ve
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ConfigError, ModelConfig, PolicyNetwork, init_network
+from areneon_ml.reducer.history import HISTORY_FACTS_FORMAT
 
 FORMAT = "1"
 # Written only for a model config with a layout-changing option (ADR-010 erratum A4 item 2);
@@ -240,8 +241,12 @@ def load_checkpoint(  # noqa: PLR0912, PLR0913, PLR0917
     configured: ModelConfig | None = None,
     rebinds: Sequence[Rebind] | None = None,
     root: Path = REPO,
+    facts_format: str = HISTORY_FACTS_FORMAT,
 ) -> PolicyNetwork:
     """Rebuild the network a checkpoint holds, refusing anything that does not fit.
+
+    ``facts_format`` is the facts format the running code uses (the current one); a rebind record of
+    another facts format is a historical cut and is refused (only tests name another value).
 
     ``expected_id`` is required: the hash gate runs before the header is read or
     anything is allocated, and the configuration is bounded as well, so a crafted
@@ -285,7 +290,7 @@ def load_checkpoint(  # noqa: PLR0912, PLR0913, PLR0917
                 "the checkpoint was made for another engine-data table (no rebind record names it)"
             )
         if meta[f"{PREFIX}encoder_version"] not in old_versions(
-            game, config.encoder, rebinds, root
+            game, config.encoder, rebinds, root, facts_format
         ):
             raise CheckpointRebindError(
                 "the checkpoint was made for another encoder version than the record's old one"
