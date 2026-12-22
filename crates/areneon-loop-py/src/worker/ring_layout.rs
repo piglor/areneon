@@ -1,14 +1,20 @@
-//! The byte layout of the `ring/1` shared-memory object (ADR-034 section 2; `docs/architecture/native-inference-ring.md`).
+//! The byte layout of the `ring/1` and `ring/2` shared-memory objects (ADR-034 section 2; `docs/architecture/native-inference-ring.md`).
 //!
 //! The worker never trusts the object's header: it builds the whole static region (header and section table) from
 //! its own parameters and requires the object's first `static_end` bytes to be equal to it, byte for byte. Equal bytes
 //! mean equal encoder format and digest, strides, buckets, rows, offsets and size, and the layout hash is checked with
 //! them. The golden image `fixtures/native-loop/ring-v1-tiny.hex` pins this builder to the Python twin
 //! (`ring_layout.py`).
+//!
+//! `ring/2` is `ring/1` with one more tensor at the end, the numbers of the candidate slots (`cand_num`), for an encoder with a
+//! feature set. An encoder without one has a `ring/1`, byte for byte as before; the number of strides says which.
 
 use sha2::{Digest, Sha256};
 
+/// The format of a ring with the eight tensors every encoder has.
 pub const RING_FORMAT: u32 = 1;
+/// The format of a ring that also holds `cand_num`.
+pub const RING_FORMAT_FEATURES: u32 = 2;
 pub const MAGIC: [u8; 8] = *b"ARNRING\0";
 pub const ALIGN: u64 = 64;
 pub const HEADER_SIZE: u64 = 256;
@@ -19,9 +25,11 @@ pub const ROLES: u32 = 2;
 pub const MAX_BUCKETS: usize = 64;
 pub const MAX_HALVES: u32 = 64;
 pub const N_TENSORS: usize = 8;
+/// The tensors of a `ring/2`.
+pub const MAX_TENSORS: usize = N_TENSORS + 1;
 /// The arena's buffers in order (`RowArena::tensors`): names, whether indexed per row or per candidate, and whether the
 /// buffer is `int64` (code 1, 8 bytes) or `float32` (code 2, 4 bytes).
-pub const TENSOR_NAMES: [&str; N_TENSORS] = [
+pub const TENSOR_NAMES: [&str; MAX_TENSORS] = [
     "mon_cat",
     "mon_num",
     "field_cat",
@@ -30,10 +38,11 @@ pub const TENSOR_NAMES: [&str; N_TENSORS] = [
     "cand_tok",
     "team_tok",
     "pending",
+    "cand_num",
 ];
-pub const TENSOR_PER_CANDIDATE: [bool; N_TENSORS] =
-    [false, false, false, false, true, true, true, true];
-pub const TENSOR_DTYPE: [u8; N_TENSORS] = [1, 2, 1, 2, 1, 1, 1, 2];
+pub const TENSOR_PER_CANDIDATE: [bool; MAX_TENSORS] =
+    [false, false, false, false, true, true, true, true, true];
+pub const TENSOR_DTYPE: [u8; MAX_TENSORS] = [1, 2, 1, 2, 1, 1, 1, 2, 2];
 
 /// The `mon_*` buffers hold `max_rows` token rows per row; only the written ones are content.
 pub const MON_TENSORS: usize = 2;
@@ -64,8 +73,8 @@ pub struct RingParams {
     pub max_picks: u32,
     pub max_rows: u32,
     pub slots: u32,
-    /// Values per block, in tensor order (`RowTensor::stride`).
-    pub strides: [u32; N_TENSORS],
+    /// Values per block, in tensor order (`RowTensor::stride`): [`N_TENSORS`] or [`MAX_TENSORS`] of them.
+    pub strides: Vec<u32>,
 }
 
 /// One section: a (half, role, bucket) graph's request and answer area.
@@ -75,7 +84,7 @@ pub struct Section {
     pub max_candidates: u32,
     pub control_offset: u64,
     pub meta_offset: u64,
-    pub tensor_offsets: [u64; N_TENSORS],
+    pub tensor_offsets: Vec<u64>,
     pub probs_offset: u64,
     /// From `meta_offset` to the end of the section, aligned.
     pub size: u64,
@@ -120,11 +129,24 @@ impl RingParams {
         (half * ROLES as usize + role) * self.buckets.len() + bucket
     }
 
+    /// The format of a ring of these parameters.
+    #[must_use]
+    pub fn format(&self) -> u32 {
+        if self.strides.len() > N_TENSORS {
+            RING_FORMAT_FEATURES
+        } else {
+            RING_FORMAT
+        }
+    }
+
     /// The offsets of every block.
     ///
     /// # Errors
     /// Parameters outside the format's limits.
     pub fn layout(&self) -> Result<Layout, LayoutError> {
+        if self.strides.len() != N_TENSORS && self.strides.len() != MAX_TENSORS {
+            return Err(LayoutError("a ring has eight or nine tensors"));
+        }
         if self.buckets.is_empty() || self.buckets.len() > MAX_BUCKETS {
             return Err(LayoutError("a ring has 1 to 64 buckets"));
         }
@@ -149,7 +171,7 @@ impl RingParams {
                     let (rows64, width64) = (u64::from(rows), u64::from(width));
                     let meta_offset = at;
                     let mut cursor = meta_offset + align(rows64 * ROW_META_SIZE);
-                    let mut tensor_offsets = [0; N_TENSORS];
+                    let mut tensor_offsets = vec![0; self.strides.len()];
                     for (t, slot) in tensor_offsets.iter_mut().enumerate() {
                         *slot = cursor;
                         let per = if TENSOR_PER_CANDIDATE[t] { width64 } else { 1 };
@@ -200,7 +222,7 @@ impl RingParams {
         };
         let word = |n: u32| n.to_le_bytes();
         put(0, &MAGIC);
-        put(8, &word(RING_FORMAT));
+        put(8, &word(self.format()));
         put(12, &word(u32::try_from(layout.static_end).unwrap_or(0)));
         put(H_ENCODER_FORMAT, &word(self.encoder_format));
         put(H_ENCODER_DIGEST, &self.encoder_digest);
@@ -217,7 +239,9 @@ impl RingParams {
         for (t, stride) in self.strides.iter().enumerate() {
             put(144 + 4 * t, &word(*stride));
         }
-        put(176, &TENSOR_DTYPE);
+        // the codes follow the strides, on the next multiple of eight
+        let codes = (144 + 4 * self.strides.len()).next_multiple_of(8);
+        put(codes, &TENSOR_DTYPE[..self.strides.len()]);
         for (i, s) in layout.sections.iter().enumerate() {
             let base = usize::try_from(HEADER_SIZE).unwrap_or(0) + 64 * i;
             put(base, &word(s.rows));
@@ -270,7 +294,7 @@ pub mod tests {
             max_picks: 2,
             max_rows: 3,
             slots: 2,
-            strides: [6, 3, 2, 1, 2, 4, 2, 1],
+            strides: vec![6, 3, 2, 1, 2, 4, 2, 1],
         }
     }
 
@@ -314,6 +338,27 @@ pub mod tests {
         assert!(p.layout().is_err());
         let mut p = golden_params();
         p.buckets = vec![(2, 0)];
+        assert!(p.layout().is_err());
+    }
+
+    #[test]
+    fn a_ninth_tensor_is_a_ring_of_the_second_format_and_changes_no_earlier_block() {
+        let one = golden_params();
+        let mut two = golden_params();
+        two.strides.push(10);
+        assert_eq!((one.format(), two.format()), (1, 2));
+        let (a, b) = (one.layout().unwrap(), two.layout().unwrap());
+        let (s, t) = (&a.sections[0], &b.sections[0]);
+        assert_eq!(s.tensor_offsets[..], t.tensor_offsets[..8]);
+        // three rows of two candidates, ten numbers each
+        assert_eq!(t.tensor_offsets[8], s.probs_offset);
+        assert_eq!(t.probs_offset, s.probs_offset + align(3 * 2 * 10 * 4));
+        let image = two.static_image().unwrap();
+        assert_eq!(image[8], 2);
+        assert_eq!(image[176..180], 10_u32.to_le_bytes());
+        assert_eq!(image[184..193], TENSOR_DTYPE);
+        let mut p = golden_params();
+        p.strides.pop();
         assert!(p.layout().is_err());
     }
 

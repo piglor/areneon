@@ -37,8 +37,8 @@ use areneon_loop::json::Json;
 use super::policy::{Batch, PolicyPort, PortError};
 use super::ring_layout::{
     C_DONE_SEQ, C_LIVE_ROWS, C_REQ_SEQ, C_STATUS, G_SERVICE_STATE, G_WORKER_STATE, Layout,
-    MON_TENSORS, N_TENSORS, ROW_META_SIZE, RingParams, SERVICE_READY, SERVICE_STOPPED, STATUS_OK,
-    Section, TENSOR_DTYPE, TENSOR_NAMES, TENSOR_PER_CANDIDATE, dtype_bytes,
+    MAX_TENSORS, MON_TENSORS, N_TENSORS, ROW_META_SIZE, RingParams, SERVICE_READY, SERVICE_STOPPED,
+    STATUS_OK, Section, TENSOR_DTYPE, TENSOR_NAMES, TENSOR_PER_CANDIDATE, dtype_bytes,
 };
 use super::ring_sys::{ArenaView, views};
 
@@ -463,10 +463,10 @@ fn put(buf: &mut [u8], at: usize, bytes: &[u8]) -> Result<(), PortError> {
 }
 
 /// The arena's strides in tensor order, checked against the ring's tensor table.
-fn strides_of(tensors: &[RowTensor]) -> Result<[u32; N_TENSORS], PortError> {
-    let mut strides = [0_u32; N_TENSORS];
-    if tensors.len() != N_TENSORS {
-        return refuse("the arena does not hold the eight ring tensors");
+fn strides_of(tensors: &[RowTensor]) -> Result<Vec<u32>, PortError> {
+    let mut strides = vec![0_u32; tensors.len()];
+    if tensors.len() != N_TENSORS && tensors.len() != MAX_TENSORS {
+        return refuse("the arena does not hold the ring's tensors");
     }
     for (t, tensor) in tensors.iter().enumerate() {
         let per_candidate = matches!(tensor.per, areneon_loop::encode::Per::Candidate);
@@ -509,8 +509,8 @@ impl<B: Backing, W: Wakeups> PolicyPort for RingPolicy<B, W> {
     fn infer(&mut self, batch: &mut Batch<'_>) -> Result<(), PortError> {
         check_temperature(batch.temperature_ppm)?;
         let views = views(batch).map_err(|e| PortError(e.to_string()))?;
-        if views.len() != N_TENSORS {
-            return refuse("the arena does not hold the eight ring tensors");
+        if views.len() != self.params.strides.len() {
+            return refuse("the arena does not hold the ring's tensors");
         }
         let layout = self.layout()?.clone();
         if batch.half >= self.params.halves as usize {
