@@ -247,7 +247,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
           for (const [game, why] of error.games) rerouted.set(game, why);
           backend.forget();
           rmSync(dir, { recursive: true, force: true });
-          return ports.play({ attempt, standing });
+          return ports.play({ generation, attempt, standing });
         }
         throw error;
       }
