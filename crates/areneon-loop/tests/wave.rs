@@ -145,6 +145,7 @@ fn reference_game(entry: &PlanEntry, sampling: SamplingMode) -> NativeGameRecord
                     decisions.push(DecisionRecord {
                         player: seat,
                         request_seq: request.request_seq,
+                        rows: None,
                         tensor_sha256: NULL_DIGEST.to_owned(),
                         sheet_sha256: None,
                     });
