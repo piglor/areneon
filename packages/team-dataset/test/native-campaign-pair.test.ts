@@ -482,6 +482,12 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     const alone = join(tmp(), "files.json");
     writeFileSync(alone, readFileSync(ledger("2").at(-1) as string));
     await expect(runCampaign([...bare, "--pair-campaign", alone], ROOT, undefined, seams)).rejects.toThrow("is not beside its list");
+    // A pair's battle that does not say who played is no scripted one: refused, with the list and without it.
+    const nameless = join(d, "nameless.jsonl");
+    const strip = (b: CampaignBattle): object => ({ ...b, source: { ...b.source, actor_mix: undefined } });
+    writeFileSync(nameless, lines.map((b) => `${JSON.stringify(strip(b))}\n`).join(""));
+    const withNameless = bare.map((word) => (word === join(d, "s.jsonl") ? nameless : word));
+    for (const args of [withNameless, fromCampaign(withNameless)]) await expect(runCampaign(args, ROOT, undefined, seams)).rejects.toThrow("names no pair: it is of another corpus");
     const edited = join(d, "edited.jsonl");
     writeFileSync(edited, readFileSync(join(d, "s.jsonl"), "utf8").replace('"record":', '"record": '));
     await expect(runCampaign(ledger("2").map((word) => (word === join(d, "s.jsonl") ? edited : word)), ROOT, undefined, seams)).rejects.toThrow("(shards) is not one its campaign's list names");

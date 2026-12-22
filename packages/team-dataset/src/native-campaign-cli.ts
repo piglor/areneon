@@ -236,7 +236,13 @@ function testsOf(rule: NativeCheckRule, values: Values, pair: PairIdentity | und
  */
 function assertCampaignPassed(values: Values, shards: readonly string[], tests: readonly string[], source: CampaignSource): void {
   const mixes = source.actor_mix?.mixes ?? [];
-  const pairs = shards.filter((file) => readShard(file).some((b) => mixes[b.index % mixes.length] === "pair"));
+  const asked = source.actor_mix?.pair !== undefined;
+  const pairs = shards.filter((file) => {
+    const lines = readShard(file);
+    // A line that does not say who played cannot be told from a scripted battle, so it is refused here and never passes as one.
+    if (lines.some((b) => (b.source.actor_mix?.pair !== undefined) !== asked)) throw new CampaignError(asked ? "a shard holds a battle that names no pair: it is of another corpus" : "a shard holds a battle of a pair's campaign: it is of another corpus");
+    return lines.some((b) => mixes[b.index % mixes.length] === "pair");
+  });
   const list = values["pair-campaign"];
   if (list === undefined) {
     if (pairs.length > 0) throw new CampaignUsageError("a ledger with battles of a pair needs the list of the pair's campaign: give --pair-campaign (docs/native-pair-campaign.md)");
