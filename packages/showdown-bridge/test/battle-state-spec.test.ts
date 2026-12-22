@@ -259,6 +259,7 @@ const COMPARE: Record<string, Compare> = {
       for (const shown of p.entry.volatiles) {
         const id = [toId(shown), toId(shown).replace(/\d+$/, ""), toId(shown).replace(/(atk|def|spa|spd|spe)$/, "")].find((x) => known.has(x) && !c.slotIds.has(x));
         // An ability that keeps its counter in its own state (Slow Start) is announced as `-start|ability: ...`: the reader shows it as a volatile, the engine has none.
+        // Left as it is, on purpose: the seat was shown that line, so the volatile is a fact about the ability it already knows, and no policy, belief or sheet input reads it as anything else. Removing it would need the reader's own file, whose hash is part of every identity.
         const ownAbility = id !== undefined && [p.state.ability, p.state.baseAbility].some((a) => toId(String(a)) === id);
         if (id !== undefined && !(id in p.state.volatiles) && !ownAbility) out.push(`volatile ${id} shown but not in the engine`);
       }
@@ -272,6 +273,8 @@ const COMPARE: Record<string, Compare> = {
   // compare like for like, so a record that calls them public fails on a value. Hit points as a share of the
   // maximum (the seat sees points of 100, the last ones it was shown), the status the seat was last shown (the
   // engine's fnt marker, or the status a fainted Pokemon keeps at this pin, is the reader's fainted flag) and the held item.
+  // A fainted Pokemon keeping its status in the engine is left as a difference of representation, on purpose: the reader's `fainted` flag already says the Pokemon is out,
+  // and every consumer reads that flag first, so no input holds a wrong fact. The engine's `draggedIn` field no longer exists at this pin (the Reg M-D record has no such path), so there is nothing left to pin.
   "roster.hp": each((p) => (p.entry.hp_num === null || p.entry.hp_den === null ? null : same("hp share", p.state.hp * p.entry.hp_den, p.entry.hp_num * p.state.maxhp))),
   "roster.status": each((p) => same("status", p.state.status === "fnt" || p.state.fainted === true ? "" : toId(p.state.status), toId(p.entry.status ?? ""))),
   "roster.item": each((p) => (p.entry.item_known ? same("item", engineId(p.state.item), p.entry.item_lost ? "" : (p.entry.item ?? "")) : null)),
