@@ -5,8 +5,9 @@ project is installed. It builds on `scripts/native_profile.py` (installing a run
 
 * the pins: the native module's public Release, the damage-aware seat's admission record, the run config and the plan;
 * early refusals: too few vCPUs, too little memory or disk, a wrong pin, games routed to Showdown;
-* the runs as pairs (one native, one Showdown run beside each other in time on one machine, the order alternating), each
-  finished run written at once to a results directory, so a later session goes on where an earlier one stopped;
+* the runs as pairs (one native, one Showdown run of the same games beside each other in time on one machine, the order
+  alternating, every pair on games of its own), each finished run written at once to a results directory, so a later
+  session goes on where an earlier one stopped;
 * the figures: decisions per host-core-hour of each arm, the ratio per pair with an interval over the pairs, the
   amortised ratio, games per hour, CPU by process role, the learner's seconds per generation.
 
@@ -521,9 +522,9 @@ def stop_leftovers(
     return stopped
 
 
-def run_arm(stage: Stage, run_id: str, arm: str) -> dict[str, Any]:
+def run_arm(stage: Stage, pair: int, arm: str) -> dict[str, Any]:
     """One launcher call: its record and the machine's stolen time, or why it is void."""
-    ctx = stage.ctx
+    ctx, run_id = stage.ctx, run_name(pair, arm)
     spec = base.RunSpec(run_id, arm, SETTINGS[arm], "A", 1, False)
     stop_leftovers(ctx.root)
     out = ctx.out / run_id
@@ -532,7 +533,11 @@ def run_arm(stage: Stage, run_id: str, arm: str) -> dict[str, Any]:
     log = out / "launcher.log"
     with log.open("w") as handle:
         done = subprocess.run(
-            base.launcher_argv(ctx, spec),
+            [
+                *base.launcher_argv(ctx, spec),
+                "--skip-generations",
+                str(skipped_generations(stage.plan, pair)),
+            ],
             cwd=ctx.root,
             env={**os.environ, **ctx.env},
             stdout=handle,
@@ -570,6 +575,12 @@ def run_name(pair: int, arm: str) -> str:
     return f"pair{pair}-{'native' if arm == NATIVE else 'showdown'}"
 
 
+def skipped_generations(plan: Mapping[str, Any], pair: int) -> int:
+    """How far a pair's generations start past the checkpoints': a generation's games are drawn from its number, so both
+    runs of a pair play the same games and every pair plays others."""
+    return pair * int(plan["generations"]["cold"] + plan["generations"]["warm"])
+
+
 def finished_pair(store: Store, pair: int) -> dict[str, dict[str, Any]] | None:
     """Both runs of a pair when both are finished and of one machine, else None."""
     runs = {arm: store.load(run_name(pair, arm)) for arm in SETTINGS}
@@ -590,14 +601,14 @@ def arms_to_run(store: Store, pair: int, host: str) -> list[str]:
     ]
 
 
-Run = Callable[[Stage, str, str], dict[str, Any]]
+Run = Callable[[Stage, int, str], dict[str, Any]]
 
 
 def play_run(stage: Stage, store: Store, pair: int, arm: str, host: str, run: Run) -> None:
     """Plays one run and saves it; a void run is played once more, then stops the test."""
     name = run_name(pair, arm)
     for attempt in range(1, ATTEMPTS + 1):
-        done = {**run(stage, name, arm), "host": host, "pair": pair}
+        done = {**run(stage, pair, arm), "host": host, "pair": pair}
         if arm == NATIVE and "record" in done:
             share = routed_share(done["record"])
             if share > MAX_ROUTED_SHARE:
@@ -695,7 +706,7 @@ def pairs_of(store: Store, plan: Mapping[str, Any]) -> list[dict[str, Any]]:
 def interval(values: Sequence[float]) -> dict[str, Any]:
     """The geometric mean of the pairs' ratios and its 95% interval (Student's t on the logarithms; none for one pair).
 
-    Every pair plays the same games, so the interval covers the machine's noise and not the choice of games.
+    The pairs play different games, so the interval covers the machine's noise and the choice of games together.
     """
     if not values:
         return {"pairs": 0}
@@ -710,10 +721,12 @@ def interval(values: Sequence[float]) -> dict[str, Any]:
 
 
 def arm_figures(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
-    """One arm over its warm generations: rates, CPU per game, and where the CPU goes by process role."""
+    """One arm over its warm generations (the cold rate apart): rates, CPU per game, and the CPU by process role."""
     warm = [g for run in runs for g in run["record"]["generations"][1:]]
     games, decisions = sum(g["games"] for g in warm), sum(g["decisions"] for g in warm)
     cpu, wall = sum(g["cpu_ms"] for g in warm), sum(g["wall_ms"] for g in warm)
+    cold = [run["record"]["generations"][0] for run in runs]
+    cold_rate = Fraction(sum(g["decisions"] for g in cold), sum(g["cpu_ms"] for g in cold))
     roles: dict[str, list[int]] = {}
     for run in runs:
         for row in run["record"].get("startup", {}).get("roles", []):
@@ -721,6 +734,7 @@ def arm_figures(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     return {
         "setting": SETTINGS[runs[0]["arm"]],
         "decisions_per_core_hour": round(decisions * MS_PER_HOUR / cpu),
+        "cold_decisions_per_core_hour": round(cold_rate * MS_PER_HOUR),
         "cpu_ms_per_decision": round(cpu / decisions, 3),
         "cpu_ms_per_game": round(cpu / games, 1),
         "games_per_hour": round(games * MS_PER_HOUR / wall),
@@ -770,14 +784,16 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
 
 
 def headline(result: Mapping[str, Any]) -> str:
-    """The result in two plain lines."""
-    warm = result["ratio"]["warm"]
+    """The result in plain lines: the warm ratio first, as the main number, then the cold and the amortised one."""
+    warm, cold, amortised = (result["ratio"][key] for key in ("warm", "cold", "amortised"))
     if not warm["pairs"]:
         return "No pair finished, so there is no ratio yet."
     span = f", 95% interval {warm['low']} to {warm['high']}" if "low" in warm else ", no interval"
     return (
         f"The native arm makes {warm['ratio']} times the decisions per core-hour of the Showdown arm "
-        f"({warm['pairs']} of {result['plan']['pairs']} pairs{span}).\nThis is {LABEL}."
+        f"in warm generations ({warm['pairs']} of {result['plan']['pairs']} pairs{span}).\n"
+        f"Apart from that: {cold['ratio']} times in the cold first generation, {amortised['ratio']} times over a run of "
+        f"{result['amortised_generations']} generations.\nThis is {LABEL}."
     )
 
 

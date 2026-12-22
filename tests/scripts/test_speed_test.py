@@ -453,7 +453,7 @@ args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
 out = pathlib.Path(args["--out"]) / args["--run-id"]
 out.mkdir(parents=True, exist_ok=True)
 pathlib.Path(args["--work-dir"]).mkdir(parents=True)
-print("launched", args["--arm"], args["--setting"])
+print("launched", args["--arm"], args["--setting"], *sys.argv[-2:])
 mode = sys.argv[1]
 if mode == "void":
     (out / "generation-void.json").write_text(json.dumps({"reason": "a rule"}))
@@ -469,7 +469,7 @@ def launch(tmp: Path, mode: str) -> dict[str, Any]:
     script.write_text(LAUNCHER)
     made = stage(tmp)
     ctx = replace(made.ctx, launcher=(sys.executable, str(script), mode))
-    done = st.run_arm(st.Stage(ctx, made.plan), "pair1-native", st.NATIVE)
+    done = st.run_arm(st.Stage(ctx, made.plan), 1, st.NATIVE)
     assert not (ctx.out / "work/pair1-native").exists(), "the run's games are deleted"
     return done
 
@@ -482,7 +482,9 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
 
 def test_a_failed_launcher_call_or_a_broken_rule_is_void(tmp_path: Path) -> None:
     void = launch(tmp_path / "a", "void")
-    assert void["void"] == "a rule" and "launched native-wave 2" in void["tail"]
+    assert (
+        void["void"] == "a rule" and "launched native-wave 2 --skip-generations 2" in void["tail"]
+    )
     assert launch(tmp_path / "b", "silent")["void"] == "the launcher left no record"
     broken = launch(tmp_path / "c", json.dumps(native(shadow_diffs=1)))
     assert "found a difference" in broken["void"] and "record" in broken
@@ -499,7 +501,8 @@ class Player:
         self.played: list[str] = []
         self.now = 0.0
 
-    def __call__(self, _stage: st.Stage, run_id: str, arm: str) -> dict[str, Any]:
+    def __call__(self, _stage: st.Stage, pair: int, arm: str) -> dict[str, Any]:
+        run_id = st.run_name(pair, arm)
         self.played.append(run_id)
         self.now += 100
         waiting = self.scripted.get(run_id)
@@ -532,6 +535,17 @@ def test_the_arms_alternate_and_a_rerun_plays_nothing_again(tmp_path: Path) -> N
     assert player.played == ALL_RUNS, "finished pairs are kept, on another machine too"
 
 
+def test_every_pair_starts_at_generations_no_other_pair_plays() -> None:
+    plan = committed(st.PLAN)
+    length = sum(plan["generations"].values())
+    played = [
+        st.skipped_generations(plan, pair) + index
+        for pair in range(1, plan["repeats"] + 1)
+        for index in range(length)
+    ]
+    assert len(set(played)) == len(played) == plan["repeats"] * length
+
+
 def test_an_interrupted_pair_goes_on_here_and_starts_again_on_another_machine(
     tmp_path: Path,
 ) -> None:
@@ -539,10 +553,10 @@ def test_an_interrupted_pair_goes_on_here_and_starts_again_on_another_machine(
         pass
 
     class StopsAfter(Player):
-        def __call__(self, made: st.Stage, run_id: str, arm: str) -> dict[str, Any]:
+        def __call__(self, made: st.Stage, pair: int, arm: str) -> dict[str, Any]:
             if len(self.played) == 3:
                 raise Stopped
-            return super().__call__(made, run_id, arm)
+            return super().__call__(made, pair, arm)
 
     made = stage(tmp_path)
     for host, expected in (("h1", ALL_RUNS[3:]), ("h2", ALL_RUNS[2:])):
@@ -632,11 +646,14 @@ def test_the_summary_holds_the_ratio_the_arms_and_the_machines(tmp_path: Path) -
     assert result["machines"] == {"h1": {"vcpus": 12}} and "h1" in result["learner"]
     figures = result["arms"][st.NATIVE]
     assert figures["cpu_ms_per_game"] == 43.4 and figures["games_per_hour"] == 41472
+    assert figures["cold_decisions_per_core_hour"] == 2016000
     assert figures["decisions_per_core_hour"] == 2016000 and figures["mean_busy_cores"] == 0.5
     assert result["runs"][0]["generations"][0] == [2304, 2304, 56000, 100000, 200000]
     assert len(base.compact(result)) < 6000, "it is short enough to paste"
     text = st.headline(result)
-    assert "10.0 times" in text and "3 of 3 pairs, 95% interval" in text
+    assert text.startswith("The native arm makes 10.0 times")
+    assert "in warm generations" in text and "10.0 times in the cold first generation" in text
+    assert "3 of 3 pairs, 95% interval" in text
     assert "not a window verdict" in text
 
 
