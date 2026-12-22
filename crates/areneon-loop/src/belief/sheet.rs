@@ -131,7 +131,7 @@ fn item_field(marginals: &[(Option<String>, Ratio)], k: usize, revealed: Option<
 }
 
 /// The nature a spread key spells, `None` for the "other spread" entry (`parseSpreadKey`).
-fn nature_of(key: &str) -> Option<&str> {
+pub(crate) fn nature_of(key: &str) -> Option<&str> {
     let (nature, points) = key.split_once(':')?;
     if nature.is_empty()
         || !nature
