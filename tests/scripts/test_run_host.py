@@ -344,8 +344,9 @@ def test_a_setup_installs_from_the_locks_then_the_assets_and_reports_hashes(
     assert facts["commit"] == SHA
     assert facts["gpu_torch"] == "2.14.1+cu130"
     assert facts["native"]["ledger_tier"] == "full"
-    assert facts["native"]["sha256"] == {
-        n: hashlib.sha256(n.encode()).hexdigest() for n in NATIVE_FILES
+    assert facts["native"]["files"] == {
+        f".tmp/{path}": hashlib.sha256(name.encode()).hexdigest()
+        for name, path in NATIVE_FILES.items()
     }
     host.steps.clear()
     assert host.main() == 0  # a second run on the same checkout is fine

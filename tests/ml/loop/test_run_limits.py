@@ -89,11 +89,10 @@ CONFIG: dict[str, Any] = {
 def start(tmp_path: Path) -> rl.Start:
     """A start that may go ahead."""
     write(tmp_path / "data/manifest.json", {"data_class": "synthetic"})
-    for name, path in rl.NATIVE_FILES.items():
-        write(tmp_path / path, name)
+    files = [write(tmp_path / ".tmp" / name, name) for name in ("worker", "ledger")]
     native = {
         "ledger_hash": LEDGER,
-        "sha256": {n: layout.sha256_file(tmp_path / p) for n, p in rl.NATIVE_FILES.items()},
+        "files": {str(p.relative_to(tmp_path)): layout.sha256_file(p) for p in files},
     }
     write(tmp_path / rl.INSTALLED, {"commit": HEAD, "native": native})
     return rl.Start(
@@ -175,7 +174,7 @@ def test_a_config_that_is_not_an_object_is_refused(start: rl.Start) -> None:
 
 
 def test_the_host_must_be_the_installed_one(start: rl.Start) -> None:
-    worker = start.repo / rl.NATIVE_FILES["worker"]
+    worker = start.repo / ".tmp/worker"
     worker.write_text("another build")
     assert codes(start) == ("native_changed",)
     worker.unlink()

@@ -393,7 +393,7 @@ def native_facts(root: Path, header: Mapping[str, Any], run: Run) -> dict[str, A
         "showdown_commit": built_for,
         "ledger_hash": header["admission_hash"],
         "ledger_tier": header["tier"],
-        "sha256": {name: _sha256(path) for name, path in files.items()},
+        "files": {os.path.relpath(path, root): _sha256(path) for path in files.values()},
     }
 
 

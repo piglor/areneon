@@ -140,15 +140,9 @@ class Start:
     stopped: bool
 
 
-#: Where the run-host setup records what it installed, and the files it recorded by hash.
+#: Where the run-host setup records what it installed: the commit and, for the native engine, the
+#: ledger's hash and every file by its path in the checkout with its hash.
 INSTALLED = ".tmp/run-host/installed.json"
-NATIVE_FILES = {
-    "module": ".tmp/ninjask/python/ninjask/_core.abi3.so",
-    "probe": ".tmp/ninjask/target/release/ninjask-probe",
-    "extension": ".tmp/loop-py/python/areneon_loop_py.abi3.so",
-    "worker": ".tmp/loop-py/bin/areneon-wave-worker",
-    "ledger": ".tmp/native-ledger.jsonl",
-}
 
 
 def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
@@ -187,9 +181,9 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
         return [*codes, "ledger_other"] if declared else codes
     if declared - {native["ledger_hash"]}:
         codes.append("ledger_other")
-    for name, path in NATIVE_FILES.items():
+    for path, digest in native["files"].items():
         file = start.repo / path
-        if not file.is_file() or layout.sha256_file(file) != native["sha256"].get(name):
+        if not file.is_file() or layout.sha256_file(file) != digest:
             return [*codes, "native_changed"]
     return codes
 
