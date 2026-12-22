@@ -103,7 +103,7 @@ def cmd_gb(args: argparse.Namespace) -> int:  # pragma: no cover
         view = next(v for v in views if v["observation"]["kind"] == role)
         cands = view["candidates"]
         pool = (cands * (n // len(cands) + 1)) if role == "battle" else cands
-        sample[(role, n)] = encoder.encode({**view, "candidates": pool[:n]})
+        sample[(role, n)] = queries.encode_view(encoder, {**view, "candidates": pool[:n]})
     result = gates.graph_rate(inference, sample, mix, args.seconds, args.seed)
     result["mix"] = sorted({f"{r}:{n}" for r, n in mix})
     result["rows"] = [b.rows for b in inference.buckets]

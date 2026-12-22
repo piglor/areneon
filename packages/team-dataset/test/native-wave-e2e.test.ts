@@ -13,11 +13,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { admissionHash, readAdmissionLines } from "@areneon/differential";
-import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, loadEngine, readArmReport, readEpisode, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, goldenTeamVocabulary, loadEngine, readArmReport, readEpisode, readTrainingExample, readTrainingRunConfig, resolveFormat } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
+import { readerSha256 } from "../../public-state/src/index.ts";
+import { createBeliefFeatures } from "../src/belief-features.ts";
+import { nativeSheetConfig } from "../src/native-sheet-config.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
 import { datasetTeamPool } from "../src/loop-pool.ts";
@@ -50,8 +53,13 @@ child.on("close", (code) => process.exit(code ?? 1));
 `;
 
 const OPEN_FORMAT = ACTIVE_OPEN_FORMAT;
-// Two runs: the closed format on the in-process host, and a run with `sheet_regimes` (half the games in the open-sheet format) on the inference service with a Rust worker.
-const VARIANTS = [{ name: "a tiny native-wave generation end to end", regimes: false }, { name: "a tiny native-wave generation end to end with sheet_regimes", regimes: true }] as const;
+// Three runs: the closed format on the in-process host, and two with `sheet_regimes` (half the games in the open-sheet format) on the inference service with a Rust
+// worker: one whose encoder reads no opponent sheet, and one whose encoder reads it (the belief's block in a closed game, the engine's sheet in an open one).
+const VARIANTS = [
+  { name: "a tiny native-wave generation end to end", regimes: false, sheet: false },
+  { name: "a tiny native-wave generation end to end with sheet_regimes", regimes: true, sheet: false },
+  { name: "a tiny native-wave generation end to end with sheet_regimes and the opponent sheet", regimes: true, sheet: true },
+] as const;
 
 for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes && (process.env.ARENEON_WAVE_WORKER === undefined || data === undefined || !existsSync(`${data}/format/${OPEN_FORMAT}.json`))))(variant.name, () => {
   let dir: string;
@@ -78,23 +86,27 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), "areneon-wave-e2e-"));
     engine = loadEngine();
+    const { features_hash } = createBeliefFeatures({ engine, vocabulary: goldenTeamVocabulary(), reader_sha256: readerSha256(), manifest: resolveFormat(engine, FORMAT).manifest });
     const ledger = readAdmissionLines(readFileSync(ledgerPath as string, "utf8"), { showdown_commit: engine.commit });
     const source = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-    const tiny = activeFormatSample(json<{ generation: Record<string, unknown>; seeds: Record<string, unknown> }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"));
+    const tiny = activeFormatSample(json<{ generation: Record<string, unknown>; seeds: Record<string, unknown>; model: { encoder: object } }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"));
     const backends = [{ kind: "battle-native", backend_format: ledger.backend.backend_format, backend_commit: ledger.backend.backend_commit, admission_hash: admissionHash(ledger), routing_format: 2, tier: ledger.tier }];
     const config = {
       ...tiny,
       seeds: { ...tiny.seeds, run_key: "native-wave-e2e" },
+      ...(variant.sheet ? { model: { ...tiny.model, encoder: { ...tiny.model.encoder, options: { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: features_hash } } } } } : {}),
       // A provisional ledger routes entities in an experiment arm only.
       ...(ledger.tier === "provisional" ? { experiment_arm: true } : {}),
       team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) },
       // The config's max_turns reaches the engine through the wave request, and the shadow replays under the same number. It stays 100, as the production configs do:
       // a game the engine's limit stops ends without the runner's `|tie` (docs/architecture/native-loop.md), so a limit these games reach would diverge from the shadow.
       generation: { ...tiny.generation, games: GAMES, max_turns: 100, backends },
-      ...(variant.regimes ? { sheet_regimes: { open_format: OPEN_FORMAT, closed_share_ppm: 500_000, open_only_generations: 0, closed_sheet_source: "revealed-only/1" } } : {}),
+      ...(variant.regimes ? { sheet_regimes: { open_format: OPEN_FORMAT, closed_share_ppm: 500_000, open_only_generations: 0, closed_sheet_source: variant.sheet ? "belief" : "revealed-only/1" } } : {}),
     };
     configPath = join(dir, "config.json");
     writeFileSync(configPath, JSON.stringify(config));
+    const sheetConfig = join(dir, "sheet-config.json");
+    if (variant.sheet) writeFileSync(sheetConfig, JSON.stringify(nativeSheetConfig(engine, readTrainingRunConfig(config))));
     pool = datasetTeamPool(engine, readTrainingRunConfig(config) as never);
     // The generation-0 checkpoints: the seeded untrained pair the generation plays with.
     runDir = join(dir, "run");
@@ -105,6 +117,7 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
       ? [
           "-m", "areneon_ml.native_play.service", "--worker-bin", process.env.ARENEON_WAVE_WORKER as string, "--dex", `${data}/format/${FORMAT}.json`, "--open-dex", `${data}/format/${OPEN_FORMAT}.json`, "--root", ROOT,
           "--run-dir", runDir, "--preview", preview, "--battle", battle, "--engine-data", ENGINE_DATA, "--device", "cpu", "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4",
+          ...(variant.sheet ? ["--sheet-config", sheetConfig] : []),
         ]
       : [
       "-m", "areneon_ml.native_play.wave_host", "--dex", `${data}/format/${FORMAT}.json`, "--root", ROOT, "--run-dir", runDir, "--preview", preview, "--battle", battle,
@@ -146,6 +159,41 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     for (const name of names) await readEpisode(json(episodes, name), { known_synthetic: pool.known_synthetic, engine });
     // A sheet_regimes run's native games are played in both formats, each Episode under its own format's manifest.
     if (variant.regimes) expect(new Set(names.map((name) => json<{ provenance: { manifest: { format_id: string } } }>(episodes, name).provenance.manifest.format_id))).toEqual(new Set([FORMAT, OPEN_FORMAT]));
+    // Played by the native engine in each format, not only written in it: a run that routed every game of one format to Showdown would pass the line above.
+    if (variant.regimes) {
+      const formatOf = new Map(json<{ game: number; format_id?: string }[]>(work, "work", "play", "plan.json").map((entry) => [entry.game, entry.format_id]));
+      const native = json<{ games: { game: number; engine?: string }[] }>(work, "work", "play", "generation.json").games.filter((game) => game.engine === "native").map((game) => formatOf.get(game.game));
+      expect(new Set(native)).toEqual(new Set([FORMAT, OPEN_FORMAT]));
+    }
+  }, 1_200_000);
+
+  it.skipIf(!variant.regimes)("canary: a |showteam| line is in every open game's Episode and in no closed game's; with the opponent sheet, each example's block is of its game's regime", () => {
+    const play = join(dir, "good", "work", "play");
+    const seen = { open: 0, closed: 0 };
+    for (const line of readFileSync(join(play, "stream.jsonl"), "utf8").split("\n").filter((text) => text !== "")) {
+      const { observation, opponent_sheet } = readTrainingExample(JSON.parse(line));
+      const open = observation.manifest.format_id === OPEN_FORMAT;
+      seen[open ? "open" : "closed"]++;
+      expect(observation.log.filter((text) => text.startsWith("|showteam|"))).toHaveLength(open ? 2 : 0);
+      expect(opponent_sheet?.source.kind).toBe(variant.sheet ? (open ? "engine-sheet" : "belief") : undefined);
+      const fields = (opponent_sheet?.slots ?? []).flatMap((slot) => [slot.item.source, slot.ability.source, slot.nature.source, slot.moves.source]);
+      expect(fields.every((source) => (source === "sheet") === open)).toBe(true);
+    }
+    expect(seen.open).toBeGreaterThan(0);
+    expect(seen.closed).toBeGreaterThan(0);
+    // The whole channel of each closed Episode, both seats, played natively or on Showdown.
+    for (const name of readdirSync(join(play, "episodes"))) {
+      const text = readFileSync(join(play, "episodes", name), "utf8");
+      const { provenance } = JSON.parse(text) as { provenance: { manifest: { format_id: string } } };
+      expect(text.includes("|showteam|"), name).toBe(provenance.manifest.format_id === OPEN_FORMAT);
+    }
+  });
+
+  it.skipIf(!variant.sheet)("is byte-identical on a rerun", async () => {
+    const work = join(dir, "again");
+    mkdirSync(work);
+    await launch(work, ["env", `PYTHONPATH=${loopPy}`, python as string, ...hostArgs]);
+    for (const name of ["stream.jsonl", "plan.json", "training-set.json", "generation.json", "league-run.json"]) expect(readFileSync(join(work, "work", "play", name), "utf8"), name).toBe(readFileSync(join(dir, "good", "work", "play", name), "utf8"));
   }, 1_200_000);
 
   it.skipIf(variant.regimes)("voids the attempt when a recorded digest is corrupted: the canary fires, no report, and no native game's Episode is written", async () => {

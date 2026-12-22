@@ -21,6 +21,8 @@ export interface NativeBackend {
   forced(id: string): Promise<ForcedOutcome>;
   /** The counts of a game's native damage-aware seat, once the attempt's play has ended (the wave host reports them in its done line); absent for a backend that seats none. */
   seat_counts?(game: number): Readonly<Record<string, number>> | undefined;
+  /** Whether its records name the opponent sheet block of every policy decision by its hash (the wave loop's do; seats this process builds have none). */
+  sheet_hashes?: boolean;
   /** Drop what the attempt kept. */
   forget(): void;
   backend_commit: string;
