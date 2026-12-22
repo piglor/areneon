@@ -11,7 +11,8 @@ before the real ones.
 other real teams never go there. The tools refuse what is not proven synthetic, but they see only what they are given.
 
 **Not decided yet**, marked `<...>` below: the games of a generation (2,304 is a working figure: 1,536 self-play and
-2 x 384 baseline games), the encoder inputs, the exact start options, and the evaluation teams of the final matches.
+2 x 384 baseline games), the encoder inputs, and the exact start
+options.
 Every arm shares every input except the one the experiment is about.
 
 **Not built yet**, and needed before these runs can start: the damage numbers among the encoder inputs on the native
@@ -59,9 +60,8 @@ bucket until you decide.
 - [ ] One limits file per run (`docs/run-watchdog.md`), with `max_hours` and `max_generations` 40.
 - [ ] The start options of the runs are written down (`docs/training-run.md`), and are the same for every run of an arm.
 - [ ] The config hashes, the decision rule and the evaluation teams are recorded before the first game.
-- [ ] The evaluation teams `<not decided: which dataset, and how each set of matches gets its own pairs>` can be brought to
-  the machine, and their dataset hash is written down.
-- [ ] **[owner]** For each run, with a credential that may write the inputs bucket, from a checkout at `COMMIT`:
+- [ ] The two sets of evaluation teams, one for each pair of runs, need nothing from you: the machine makes them itself in step 8, from
+  `config/evaluation/sheet-policy-teams.json`. That file is at `COMMIT`, and the runs train on the dataset it names.
 
   ```bash
   node packages/team-dataset/scripts/run-inputs.ts publish --run-config <run_key>.json --dataset-dir <dataset> \
@@ -211,7 +211,17 @@ They are too heavy for the PC at home, so they are played here, before the machi
 
 - [ ] Every run reached generation 40, and step 7 allowed each of them. If a run was lost with another machine, pull it
   onto this one first (the command of step 9 without `--slim`, `--out .tmp/runs/<run_key>`).
-- [ ] The evaluation teams are on the machine, and their dataset hash is the one of step 2.
+- [ ] Make the evaluation teams, in a few minutes. The command refuses a set whose hash is not the one in the reviewed file,
+  and teams that a run trained on:
+
+  ```bash
+  node packages/team-dataset/scripts/evaluation-teams.ts --training ".tmp/inputs/$RUN/dataset" --out .tmp/evaluation-teams
+  ```
+
+  | Set | For | Directory | Hash |
+  | --- | --- | --- | --- |
+  | 1 | the pair of runs with seed A | `.tmp/evaluation-teams/eval-sheet-policy-1` | `172a0cd67e04cc1112f03f9b1827da59c69705d84f44586ffecfc51e92cc3007` |
+  | 2 | the pair of runs with seed B | `.tmp/evaluation-teams/eval-sheet-policy-2` | `23db4770dd90be6ef08b5290e0412d08e1355b86af50a7fca448b2d8bad56cb5` |
 - [ ] For each pair of runs. **This line is a draft and has not been tried**; the final one comes with the run plan. The
   results go to `<first run>.progress/`. Leave them there: the next step finds only directories beside the run named
   `<run>.progress`, `<run>.progress-<word>` (small letters and digits) and `<run>.plateau`.
@@ -219,28 +229,30 @@ They are too heavy for the PC at home, so they are played here, before the machi
   ```bash
   ml/gpu-env/.venv/bin/python -m areneon_ml.loop progress --run-dir ".tmp/runs/<first run>" --generation 40 \
     --versus-run-dir ".tmp/runs/<second run>" --versus-generation 40 --run-games <games> --allow-pruned \
-    --eval-dataset-dir <evaluation teams> --eval-dataset-hash <hash> \
+    --eval-dataset-dir <directory of its set> --eval-dataset-hash <hash of its set> \
     --engine-data <engine data> --worker-python .venv/bin/python
   ```
 
   It also plays sampled matches and matches against scripted players, so it takes longer than the games asked for.
 - [ ] Look at the result by the recorded rule. A fault, or more forfeits than the rule allows, means playing the whole set
   again, and that needs the machine: with `--progress-dir ".tmp/runs/<first run>.progress-again"`.
-- [ ] Store the results in the bucket:
+- [ ] Store the results in the bucket, for the first run of **each** pair:
 
   ```bash
   RUN=<first run>
   with ~/results-$RUN.env node packages/team-dataset/scripts/run-archive.ts push-evaluations --run-dir ".tmp/runs/$RUN" \
-    --bucket <results bucket> --evaluation-dataset <evaluation teams>
+    --bucket <results bucket> --evaluation-dataset .tmp/evaluation-teams/eval-sheet-policy-1 \
+    --evaluation-dataset .tmp/evaluation-teams/eval-sheet-policy-2
   ```
 
-  It reads the evaluation teams and stores nothing (`evaluation_private`) unless all of them are synthetic.
+  It reads both sets and stores nothing (`evaluation_private`) unless all of them are synthetic.
 - [ ] Ask `release` again, now for **every** run. It refuses while an evaluation is not stored:
 
   ```bash
   RUN=<run_key>
   with ~/results-$RUN.env node packages/team-dataset/scripts/run-archive.ts release --run-dir ".tmp/runs/$RUN" \
-    --bucket <results bucket> --evaluation-dataset <evaluation teams>
+    --bucket <results bucket> --evaluation-dataset .tmp/evaluation-teams/eval-sheet-policy-1 \
+    --evaluation-dataset .tmp/evaluation-teams/eval-sheet-policy-2
   ```
 
   Read every line that begins with `not stored:`. It names a directory beside the run that goes with the machine.
