@@ -1394,8 +1394,30 @@ process per generation, for comparison; a GPU-inference run (`generation.inferen
 run always start one process per generation.
 
 A native run is held to its native host: `native/host.json` in the run directory names the host of its
-generations (`engine`, or `wave-host` with `--native-wave`), and a resume that asks for another one is refused. To
+generations (`engine`; `wave-host` with `--native-wave`; `service` with `--native-workers`, or
+`service-per-generation` when `--per-generation-process` is given too), and a resume that asks for another one is refused. To
 change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
+
+### Native games on one inference service (`--native-workers N`)
+
+`loop run ... --native-wave --native-workers N` plays the native games on one inference service and N Rust game
+workers. They start with the first generation, stay for the whole run (they wait while the learner trains) and end with
+it. Before each generation the service loads that generation's weights and checks itself; the first check after a start,
+a resume included, is the full one. Add `--native-threads T` for the native engine's threads.
+
+Export the service's command first, a JSON list with the program and its fixed arguments:
+
+```bash
+export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","<repo>/ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/<format>.json","--root","<repo>","--engine-data","<repo>/fixtures/showdown/<format>/engine-data.json","--slots","512","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
+```
+
+Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
+command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's
+command (`ARENEON_AUDIT_COMMAND`) is made from the run's own files unless you export one.
+
+If the service or a worker dies, the generation fails with a `PlayError` that carries the end of their error output,
+every process of the session is ended and the run stops. Start the same command again: it plays that generation again
+with a new service.
 
 A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
 process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`
@@ -1862,6 +1884,8 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mc --out .tmp/m
 ```bash
 export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json","--root","<repo>","--run-dir",".tmp/mc/run","--preview","<P>","--battle","<B>","--engine-data","<repo>/fixtures/showdown/gen9championsvgc2026regmc/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
 ```
+
+   A run with `sheet_regimes` also needs `"--open-dex","<repo>/.tmp/ninjask/data/format/<open format>.json"` in the command. A run whose encoder reads `opponent_sheet` also needs `"--sheet-config","<file>"`: write the file once per run config with `node packages/team-dataset/scripts/native-sheet-config.ts --config <config> --out <file>`. The workers refuse to start without it.
 
    The service keeps its start-up checks in `.tmp/rinv-cache` and a later service with the same code, weights, device and pool adopts them (about half the start-up time). `ARENEON_RINV_CACHE=<dir>` or `--rinv-cache <dir>` in the command picks another directory; `ARENEON_RINV_CACHE=` (empty) turns it off.
 

@@ -15,7 +15,8 @@ from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id
 from areneon_ml.inspector import checkpoint_health as health
 from areneon_ml.inspector.checkpoint_health import HealthError, Thresholds
 from areneon_ml.loop import layout
-from areneon_ml.model.encoder import Encoder
+from areneon_ml.model import sheet as sheet_of
+from areneon_ml.model.encoder import Encoder, EncodingError
 from areneon_ml.model.network import (
     ModelConfig,
     PolicyNetwork,
@@ -28,6 +29,9 @@ from areneon_ml.worker.view import encoder_input
 
 from tests.ml.helpers import game, preview_query
 from tests.ml.model.support import FORMAT_DIR, TINY_MODEL, observation
+from tests.ml.model.test_sheet import HASH as SHEET_HASH
+from tests.ml.model.test_sheet import ON_MODEL
+from tests.ml.model.test_sheet import block as sheet_block
 
 FORMAT = ACTIVE_FORMAT
 SIZE = 16
@@ -76,8 +80,10 @@ def preview_decision(i: int) -> dict[str, Any]:
     bit = 0
     for k, line in enumerate(log):
         if line.startswith("|poke|p2|"):
+            # the last of the six changes species too, as real teams do
+            text = line.replace("Gengar", ("Gengar", "Garchomp", "Dragonite")[i % 3])
             sex = "M" if (i >> bit) & 1 else "F"
-            log[k] = line.replace(", M|", f", {sex}|").replace(", F|", f", {sex}|")
+            log[k] = text.replace(", M|", f", {sex}|").replace(", F|", f", {sex}|")
             bit += 1
     return query
 
@@ -97,9 +103,26 @@ def lively(net: PolicyNetwork) -> PolicyNetwork:
         for name, parameter in block.named_parameters():
             if name.startswith(("attention.value.", "attention.out.")):
                 parameter.data.mul_(3.0)
+    for module in (net.side, net.field_cat, net.field_num):  # constants shared by every decision
+        for parameter in module.parameters():
+            parameter.data.mul_(0.1)
     for parameter in net.value.parameters():
         parameter.data.mul_(10.0)
     return net
+
+
+def sheet_for(decision: dict[str, Any], *, open_game: bool, variant: int = 0) -> dict[str, Any]:
+    """The decision's ``opponent_sheet`` block: closed (a belief) or open (the engine's sheet).
+
+    ``variant`` changes the invented numbers, as real sheets differ from game to game."""
+    made = sheet_block(decision)
+    items = sorted(game().items.ids)
+    for k, slot in enumerate(made["slots"]):
+        slot["item"]["entries"][0]["id"] = items[(variant + k) % 20]
+        slot["item"]["entries"][0]["ppm"] = 100000 * (variant % 6 + 1)
+    if open_game:
+        made["source"].update(kind="engine-sheet", hash=sheet_of.engine_sheet_hash(SHEET_HASH))
+    return made
 
 
 def write_run(  # noqa: PLR0913
@@ -108,6 +131,7 @@ def write_run(  # noqa: PLR0913
     collapsed: bool,
     warm: bool = False,
     previews: int = 40,
+    sheets: str | None = None,
     damage: str | None = None,
     model: ModelConfig = TINY_MODEL,
 ) -> Path:
@@ -139,6 +163,13 @@ def write_run(  # noqa: PLR0913
                 {"checkpoint_id": ident, "manifest": {"format_id": FORMAT}},
             )
     lines = [preview_decision(i) for i in range(previews)] + battle_decisions()
+    if sheets is not None:
+        for n, line in enumerate(lines):
+            line["opponent_sheet"] = sheet_for(
+                line,
+                open_game=sheets == "open" or (n % 2 == 1 and sheets == "mixed"),
+                variant=n,
+            )
     stream = layout.generation_dir(run, 1) / "stream.jsonl"
     stream.write_text(
         "".join(json.dumps(line, sort_keys=True, separators=(",", ":")) + "\n" for line in lines),
@@ -246,7 +277,7 @@ def encode(decision: dict[str, Any]) -> Any:
 def test_an_opponent_swap_changes_only_the_opponent_rows() -> None:
     base, other = preview_decision(0), preview_decision(21)
     assert health.foe_details(base) != health.foe_details(other)
-    a, b = encode(base), encode(health.with_foes(base, health.foe_details(other)))
+    a, b = encode(base), encode(health.with_foes_of(base, other))
     for name in a.tensors():
         left, right = a.tensors()[name], b.tensors()[name]
         if name == "mon_cat":
@@ -259,9 +290,9 @@ def test_an_opponent_swap_changes_only_the_opponent_rows() -> None:
 def test_a_swap_with_the_same_six_changes_nothing_and_an_own_swap_does(tmp_path: Path) -> None:
     """Negative control: the comparison sees no change when there is none, and sees an own one."""
     base, other = preview_decision(0), preview_decision(21)
-    same = encode(health.with_foes(base, health.foe_details(base)))
+    same = encode(health.with_foes_of(base, base))
     assert all(torch.equal(v, same.tensors()[k]) for k, v in encode(base).tensors().items())
-    own = encode(health.with_foes(other, health.foe_details(base)))
+    own = encode(health.with_foes_of(other, base))
     assert not torch.equal(encode(base).mon_cat[:6], own.mon_cat[:6])
     assert torch.equal(encode(base).mon_cat[6:], own.mon_cat[6:])
 
@@ -272,11 +303,11 @@ def test_a_network_that_ignores_the_opponent_reads_no_sensitivity() -> None:
         for parameter in module.parameters():
             parameter.data.zero_()
     decisions = [preview_decision(i) for i in range(6)]
-    donors = health.pick_donors(decisions)
+    donors = [j for j in health.pick_donors(decisions) if j is not None]
+    assert len(donors) == len(decisions)
     queries = [encode(d) for d in decisions]
     swapped = [
-        encode(health.with_foes(d, health.foe_details(decisions[j])))
-        for d, j in zip(decisions, donors, strict=True)
+        encode(health.with_foes_of(d, decisions[j])) for d, j in zip(decisions, donors, strict=True)
     ]
     result = health.sensitivity(health.score(net, queries), health.score(net, swapped))
     assert result == health.Sensitivity(0.0, 0.0)
@@ -296,10 +327,10 @@ def test_a_responsive_network_reads_a_sensitivity(tmp_path: Path) -> None:
 def test_donors_differ_in_both_teams_and_never_point_at_themselves() -> None:
     decisions = [preview_decision(i) for i in range(8)]
     for i, j in enumerate(health.pick_donors(decisions)):
+        assert j is not None
         assert i != j
         assert set(health.foe_details(decisions[i])) != set(health.foe_details(decisions[j]))
-    with pytest.raises(HealthError, match="too little variety"):
-        health.pick_donors([preview_decision(0)] * 4)
+    assert health.pick_donors([preview_decision(0)] * 4) == [None] * 4
 
 
 # -- bad input -----------------------------------------------------------------------------------
@@ -509,3 +540,89 @@ def test_a_shared_trunk_run_is_checked_like_any_other(tmp_path: Path) -> None:
     assert healthy.alarms == ()
     broken = check(write_run(tmp_path / "b", collapsed=True, model=shared))
     assert {a.role for a in broken.alarms} == {"preview", "battle"}  # one trunk collapsed
+
+
+# -- runs that read the opponent's sheet ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("sheets", ["closed", "open", "mixed"])
+def test_a_collapsed_network_alarms_and_a_healthy_one_does_not_on_a_run_with_sheets(
+    tmp_path: Path, sheets: str
+) -> None:
+    healthy = check(write_run(tmp_path / "h", collapsed=False, sheets=sheets, model=ON_MODEL))
+    assert healthy.alarms == ()
+    broken = check(write_run(tmp_path / "c", collapsed=True, sheets=sheets, model=ON_MODEL))
+    assert {a.check for a in broken.alarms} == {"state_spread", "state_spread_vs_start", "value_sd"}
+    assert broken.exit_code == health.EXIT_ALARM
+    preview = roles(healthy)["preview"]
+    assert preview.swap_left_out == 0
+    assert preview.opponent_swap is not None
+    assert preview.opponent_swap.total_variation > 0
+
+
+def test_a_swap_moves_the_opponents_six_and_their_sheet_together() -> None:
+    closed = {
+        **preview_decision(0),
+        "opponent_sheet": sheet_for(preview_decision(0), open_game=False),
+    }
+    other = preview_decision(21)
+    opened = {**other, "opponent_sheet": sheet_for(other, open_game=True)}
+    moved = health.with_foes_of(closed, opened)
+    assert moved["opponent_sheet"] == opened["opponent_sheet"]
+    assert health.foe_details(moved) == health.foe_details(opened)
+    assert moved["opponent_sheet"] is not opened["opponent_sheet"]
+    assert closed["opponent_sheet"]["source"]["kind"] == "belief"  # the input is untouched
+    encoder = Encoder(game(), ON_MODEL.encoder)
+    assert encode_with(encoder, moved).mon_cat.shape[0] > 0  # the encoder reads the row
+    bare = health.with_foes_of(closed, other)
+    assert "opponent_sheet" not in bare
+
+
+def encode_with(encoder: Encoder, decision: dict[str, Any]) -> Any:
+    return encoder.encode(encoder_input(decision))
+
+
+def test_the_old_swap_of_the_six_alone_is_refused_by_the_encoder() -> None:
+    """Negative control: the six moved without their sheet is the row the reader refuses."""
+    a = {**preview_decision(0), "opponent_sheet": sheet_for(preview_decision(0), open_game=False)}
+    b = preview_decision(22)
+    mismatched = health.with_foes_of(a, b)
+    mismatched["opponent_sheet"] = a["opponent_sheet"]
+    with pytest.raises(EncodingError, match="another species"):
+        encode_with(Encoder(game(), ON_MODEL.encoder), mismatched)
+
+
+def test_decisions_that_cannot_be_swapped_faithfully_are_left_out_and_counted() -> None:
+    decisions = [preview_decision(i) for i in range(8)]
+    decisions[0]["opponent_sheet"] = sheet_for(decisions[0], open_game=False)
+    donors = health.pick_donors(decisions)
+    assert donors[0] is None  # the only one with a sheet has no donor with one
+    assert all(j != 0 for j in donors)  # and nobody without a sheet is paired with it
+    encoder = Encoder(game(), TINY_MODEL.encoder)
+    kept, theirs, ours = health._swapped(encoder, decisions)
+    assert 0 not in kept
+    assert len(kept) == len(theirs) == len(ours) == 7
+
+
+def test_a_swap_the_encoder_refuses_is_left_out_not_scored() -> None:
+    decisions = [preview_decision(i) for i in range(4)]
+    wrong = Encoder(game(), ON_MODEL.encoder)  # reads sheets, and these decisions carry none
+    kept, _, _ = health._swapped(wrong, decisions)
+    assert kept == []
+
+
+def test_the_report_counts_the_decisions_left_out_of_the_swap(tmp_path: Path) -> None:
+    run = write_run(tmp_path, collapsed=False, previews=40)
+    stream = layout.generation_dir(run, 1) / "stream.jsonl"
+    same = preview_decision(3)
+    stream.write_text(
+        "".join(
+            json.dumps(d, sort_keys=True, separators=(",", ":")) + "\n"
+            for d in [same] * 5 + battle_decisions()
+        ),
+        encoding="utf-8",
+    )
+    preview = roles(check(run))["preview"]
+    assert preview.swap_left_out == 5
+    assert preview.opponent_swap is None
+    assert "5 decisions left out" in health.Report(1, 0, False, (preview,)).text()
