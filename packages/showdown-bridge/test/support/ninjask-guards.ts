@@ -143,6 +143,7 @@ export const ALLOWED = new Set([
   "tests/scripts/test_native_profile.py",
   // The Colab speed test names the installed module's files in the seat's configuration (training play only).
   "scripts/speed_test.py",
+  "tests/scripts/test_speed_test.py",
   "tests/scripts/test_native_module_release.py",
   // The CI scope map and its test name the `ninjask` CI job (a job name, not the engine): they build and import nothing.
   "scripts/ci_scope.py",
