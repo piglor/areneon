@@ -155,7 +155,7 @@ export const speedEnvironment = (env: Readonly<Record<string, string | undefined
   Object.fromEntries(SPEED_VARIABLES.flatMap((name) => (env[name] === undefined ? [] : [[name, keptText(env[name], root)]])));
 
 /** A home directory of anybody, with whatever stands before it (a drive, a mount). */
-const HOME = /(?:\/[^/:\s"'=,]+)*(?:[A-Za-z]:)?[/\\](?:home|Users)[/\\](?:[^/\\:"'=,\s]+(?: [^/\\:"'=,\s-][^/\\:"'=,\s]*(?=[/\\]))*)/g;
+const HOME = /(?:\/[^/:\s"'=,]+)*(?:(?<![A-Za-z0-9])[A-Za-z]:)?[/\\](?:home|Users)[/\\](?:[^/\\:"'=,\s]+(?: [^/\\:"'=,\s-][^/\\:"'=,\s]*(?=[/\\]))*)/g;
 
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 

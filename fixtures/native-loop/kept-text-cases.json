@@ -229,6 +229,18 @@
   {
    "given": "/usr2/ada",
    "kept": "/usr2/<user>"
+  },
+  {
+   "given": "PYTHONPATH=ml:/home/other/x",
+   "kept": "PYTHONPATH=ml:~/x"
+  },
+  {
+   "given": "PYTHONPATH=/srv/v2:/home/other/x",
+   "kept": "PYTHONPATH=/srv/v2:~/x"
+  },
+  {
+   "given": "--dir=C:/Users/other/x",
+   "kept": "--dir=~/x"
   }
  ]
 }

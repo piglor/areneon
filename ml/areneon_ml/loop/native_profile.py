@@ -209,7 +209,7 @@ def read_machine(query: Sequence[str] = _SMI) -> Machine:
 
 #: A home directory of anybody, with whatever stands before it (a drive, a mount).
 _HOME = re.compile(
-    r"(?:/[^/:\s\"'=,]+)*(?:[A-Za-z]:)?[/\\](?:home|Users)[/\\]"
+    r"(?:/[^/:\s\"'=,]+)*(?:(?<![A-Za-z0-9])[A-Za-z]:)?[/\\](?:home|Users)[/\\]"
     r"(?:[^/\\:\"'=,\s]+(?: [^/\\:\"'=,\s-][^/\\:\"'=,\s]*(?=[/\\]))*)"
 )
 
