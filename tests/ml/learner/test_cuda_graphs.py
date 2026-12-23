@@ -27,7 +27,7 @@ from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.network import ROLES, init_network
 from areneon_ml.model.options import sheet_set
 
-from scripts.learner_benchmark import SHEET_OPTIONS, with_sheets
+from scripts.learner_benchmark import training_inputs, with_sheets
 from tests.ml.learner.support import (
     POLICY,
     edited_config,
@@ -81,7 +81,9 @@ def production_like(warmup: int | None = None, *, sheet: bool = False) -> RunCon
 
     def edit(config: dict[str, Any]) -> None:
         if sheet:
-            config["model"]["encoder"]["options"] = dict(SHEET_OPTIONS)
+            config["model"]["encoder"]["options"] = {
+                "opponent_sheet": training_inputs()["opponent_sheet"]
+            }
         config["warm_start"] = {"battle": "b" * 64}
         config["model"]["options"] = {"shared_trunk": True}
         config["ppo"]["anchor"] = {
