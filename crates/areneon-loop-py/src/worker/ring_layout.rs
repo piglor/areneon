@@ -4,7 +4,7 @@
 //! its own parameters and requires the object's first `static_end` bytes to be equal to it, byte for byte. Equal bytes
 //! mean equal encoder format and digest, strides, buckets, rows, offsets and size, and the layout hash is checked with
 //! them. The golden image `fixtures/native-loop/ring-v1-tiny.hex` pins this builder to the Python twin
-//! (`ring_layout.py`).
+//! (`ring_layout.py`), `ring-v2-tiny.hex` the one with a feature set.
 //!
 //! `ring/2` is `ring/1` with one more tensor at the end, the numbers of the candidate slots (`cand_num`), for an encoder with a
 //! feature set. An encoder without one has a `ring/1`, byte for byte as before; the number of strides says which.
@@ -270,9 +270,13 @@ pub mod tests {
     /// When the fixture is missing or is not valid hex.
     #[must_use]
     pub fn golden() -> Vec<u8> {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../fixtures/native-loop/ring-v1-tiny.hex"
+        image_of("ring-v1-tiny")
+    }
+
+    fn image_of(name: &str) -> Vec<u8> {
+        let path = format!(
+            "{}/../../fixtures/native-loop/{name}.hex",
+            env!("CARGO_MANIFEST_DIR")
         );
         let text = std::fs::read_to_string(path).unwrap();
         let hex: String = text.split_whitespace().collect();
@@ -365,6 +369,28 @@ pub mod tests {
         let mut short = golden_params();
         short.strides.pop();
         assert!(short.layout().is_err());
+    }
+
+    /// `ring-v2-tiny` is the golden ring with ten numbers per candidate: the image the Python twin writes and reads.
+    #[test]
+    fn a_ring_with_the_candidates_numbers_is_the_golden_image_of_its_format() {
+        let mut params = golden_params();
+        params.strides.push(10);
+        let image = image_of("ring-v2-tiny");
+        let layout = params.layout().unwrap();
+        assert_eq!(usize::try_from(layout.file_size).unwrap(), image.len());
+        assert_eq!(
+            params.static_image().unwrap(),
+            image[..usize::try_from(layout.static_end).unwrap()]
+        );
+        // the numbers of the one row in it: two candidates of ten, 900 upwards
+        let at = usize::try_from(layout.sections[0].tensor_offsets[8]).unwrap();
+        let number =
+            |i: usize| f32::from_le_bytes(image[at + 4 * i..at + 4 * i + 4].try_into().unwrap());
+        let read: Vec<f32> = (0..21).map(number).collect();
+        let mut want: Vec<f32> = (900_u16..920).map(f32::from).collect();
+        want.push(0.0);
+        assert_eq!(read, want);
     }
 
     #[test]
