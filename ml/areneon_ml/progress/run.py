@@ -305,6 +305,8 @@ class ProgressRequest:
     #: Also play the open twin (``open-<match id>``) of every baseline and cross-run match in the
     #: engine's open-sheet format (ADR-027 section 5a, ADR-017 erratum E4).
     team_sheets_open: bool = False
+    #: One of the ordinary matches, played alone; None plays them all.
+    only_match: str | None = None
 
 
 class ProgressPlayer(Protocol):
@@ -403,6 +405,7 @@ class NodeProgressPlayer(NodePlayer):
             *(() if request.eval_dataset is None else request.eval_dataset.node_args()),
             *ekey.node_args(request.evaluation_key),
             *(("--team-sheets", "open") if request.team_sheets_open else ()),
+            *(() if request.only_match is None else ("--only-match", request.only_match)),
             *(() if request.search_mode is None else ("--search-mode", request.search_mode)),
             *(
                 ()
@@ -1530,6 +1533,35 @@ def _team_sheets_part(record: dict[str, Any]) -> dict[str, Any]:
     return {"team_sheets": view} if view["rows"] else {}
 
 
+#: The ordinary matches, one of which ``only_match`` may name.
+ORDINARY_MATCHES = tuple(
+    f"{actor}-{mode}" for actor in ("actor-rule", "random-legal") for mode in ("argmax", "sample")
+)
+
+
+def _check_only_match(only_match: str | None, *others: object) -> None:
+    """Refuse an unknown match, and one match beside an option that adds or changes others."""
+    if only_match is None:
+        return
+    if only_match not in ORDINARY_MATCHES:
+        raise ProgressError(f"--only-match must be one of {', '.join(ORDINARY_MATCHES)}")
+    if any(others):
+        raise ProgressError(
+            "--only-match plays that match alone: no option that adds or changes matches"
+        )
+
+
+def _held_alone(record: dict[str, Any]) -> str | None:
+    """The one ordinary match a record of ``only_match`` holds; None for any other record."""
+    held = [match["match_id"] for match in record["matches"]]
+    return held[0] if len(held) == 1 and held[0] in ORDINARY_MATCHES else None
+
+
+def _check_played(record: dict[str, Any], only_match: str | None) -> None:
+    if _held_alone(record) != only_match:
+        raise ProgressError("progress.json does not hold the matches asked for")
+
+
 def _check_asked(  # noqa: PLR0912, PLR0913, PLR0917
     generation: int,
     sizes: tuple[int, int, int],
@@ -1624,6 +1656,7 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
     preview_solve: str | None = None,
     team_sheets_open: bool = False,
     allow_pruned: bool = False,
+    only_match: str | None = None,
 ) -> dict[str, Any]:
     """Evaluate one generation into ``root``; a committed directory is verified and kept.
 
@@ -1661,6 +1694,9 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
     ablation, search, solver, anchors or previous generation; a committed generation is never
     rewritten.
 
+    ``only_match`` plays one of ``ORDINARY_MATCHES`` and nothing else, with the games the whole
+    evaluation plays in it. A committed record of the other kind is refused, never added to.
+
     ``eval_dataset`` measures on the validation split of another verified dataset than the run's
     own (ADR-020 E-17.1; the same refusals, plus: the dataset is not the run's own training
     dataset, and its hash is the one given). The record names it
@@ -1692,6 +1728,18 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
         generation,
         (games, record_games, anchor_games),
         (anchors, previous_matches, preview_ablation, versus),
+        search_mode,
+        modes,
+        preview_solve,
+        team_sheets_open,
+    )
+    _check_only_match(
+        only_match,
+        anchors,
+        previous_matches,
+        preview_ablation,
+        damage_aware_budget_minutes is not None,
+        versus,
         search_mode,
         modes,
         preview_solve,
@@ -1754,6 +1802,7 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
                 preview_solve,
                 team_sheets_open,
                 allow_pruned=allow_pruned,
+                only_match=only_match,
             )
         source = _source(run_dir, config, generation, member=member)
         previous = (
@@ -1827,6 +1876,7 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
                     preview_solve_mode=preview_solve,
                     extra_modes=extra_modes,
                     team_sheets_open=team_sheets_open,
+                    only_match=only_match,
                 )
             )
             record = _verify_output(
@@ -1850,6 +1900,7 @@ def progress_generation(  # noqa: PLR0913, PLR0915, PLR0917
                 team_sheets_open,
                 allow_pruned=allow_pruned,
             )
+            _check_played(record, only_match)
             layout.fsync_tree(work)
             layout.write_json(
                 work / layout.MANIFEST,
@@ -1903,6 +1954,7 @@ def _skipped(  # noqa: PLR0913, PLR0917
     team_sheets_open: bool = False,
     *,
     allow_pruned: bool = False,
+    only_match: str | None = None,
 ) -> dict[str, Any]:
     """A committed directory is verified and reported, never rewritten."""
     pair = (
@@ -1946,6 +1998,12 @@ def _skipped(  # noqa: PLR0913, PLR0917
         raise ProgressError(
             f"{target.name} already holds "
             f"{'a solver record of another kind' if _is_solve(record) else 'a normal record'}: "
+            "use a progress directory of its own for the other kind"
+        )
+    if (alone := _held_alone(record)) != only_match:
+        raise ProgressError(
+            f"{target.name} already holds "
+            f"{'other matches' if alone is None else f'the match {alone} alone'}: "
             "use a progress directory of its own for the other kind"
         )
     if team_sheets_open != any(is_open(m) for m in record["matches"]):

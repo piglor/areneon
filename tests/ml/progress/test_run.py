@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 from pathlib import Path
@@ -987,3 +988,59 @@ def test_a_head_to_head_summary_carries_the_pair_score_minus_one_half() -> None:
     )
     assert all("diff_mean_ppm" not in r for r in base)
     assert summary_of(record) == summary_of(json.loads(json.dumps(record)))  # a rerun is identical
+
+
+def test_one_match_alone_has_the_games_of_the_whole_evaluation(run: Path, tmp_path: Path) -> None:
+    whole, alone = tmp_path / "whole", tmp_path / "alone"
+    progress_generation(run, 1, whole, player(run))
+    fake = player(run)
+    found = progress_generation(run, 1, alone, fake, only_match="actor-rule-argmax")
+    assert [m["match_id"] for m in found["matches"]] == ["actor-rule-argmax"]
+    records = [json.loads((d / "g000001/progress.json").read_text()) for d in (whole, alone)]
+    rows = [
+        [row for row in record["games"] if row["match_id"] == "actor-rule-argmax"]
+        for record in records
+    ]
+    assert rows[0] == rows[1] == records[1]["games"]
+    again = progress_generation(run, 1, alone, fake, only_match="actor-rule-argmax")
+    assert again["skipped"] is True
+
+
+def test_one_match_alone_and_the_whole_evaluation_never_mix(run: Path, tmp_path: Path) -> None:
+    whole, alone = tmp_path / "whole", tmp_path / "alone"
+    fake = player(run)
+    progress_generation(run, 1, whole, fake)
+    progress_generation(run, 1, alone, fake, only_match="actor-rule-argmax")
+    with pytest.raises(ProgressError, match="already holds other matches"):
+        progress_generation(run, 1, whole, fake, only_match="actor-rule-argmax")
+    for other in (None, "random-legal-sample"):
+        with pytest.raises(ProgressError, match="holds the match actor-rule-argmax alone"):
+            progress_generation(run, 1, alone, fake, only_match=other)
+
+
+def test_one_match_alone_is_refused_when_it_is_unknown_or_not_alone(
+    run: Path, tmp_path: Path
+) -> None:
+    fake = player(run)
+    with pytest.raises(ProgressError, match="--only-match must be one of"):
+        progress_generation(run, 1, tmp_path / "p", fake, only_match="previous-argmax")
+    with pytest.raises(ProgressError, match="plays that match alone"):
+        progress_generation(
+            run, 1, tmp_path / "p", fake, only_match="actor-rule-argmax", previous_matches=True
+        )
+
+
+def test_a_player_that_plays_other_matches_than_asked_is_refused(run: Path, tmp_path: Path) -> None:
+    class Deaf(FakeProgressPlayer):
+        def progress(self, request: ProgressRequest) -> dict[str, Any]:
+            return super().progress(dataclasses.replace(request, only_match=None))
+
+    with pytest.raises(ProgressError, match="does not hold the matches asked for"):
+        progress_generation(
+            run,
+            1,
+            tmp_path / "p",
+            Deaf(dataset_config(), committed_manifest(run, 0)),
+            only_match="actor-rule-argmax",
+        )
+    assert not (tmp_path / "p/g000001").exists()
