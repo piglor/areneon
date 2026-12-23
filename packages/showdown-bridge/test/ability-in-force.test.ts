@@ -12,7 +12,6 @@ import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { MECHANICS_ADAPTER_FORMAT } from "../src/mechanics-result.ts";
 import { MechanicsQueryError, mechanicsQueryHash, type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
 import { probeMechanics } from "../src/mechanics-probe.ts";
-import { nativeCase } from "../src/native-probe-backend.ts";
 import { playerChannel } from "../src/player-channel.ts";
 import { declaresAbility } from "../src/query-history.ts";
 import { decodeRequest } from "../src/request.ts";
@@ -26,7 +25,7 @@ const plainSet = (species: string, ability: string, moves: string[], item = ""):
   ({ name: "", species, item, ability, moves, nature: "Hardy", gender: "", evs: { ...config.assumed_set.stat_points }, ivs: { hp: 31, atk: 31, def: 31, spa: 31, spd: 31, spe: 31 }, level: 50 }) as unknown as PokemonSet;
 const FILL = [["Venusaur", "Overgrow"], ["Blastoise", "Torrent"], ["Pikachu", "Static"], ["Gengar", "Cursed Body"]].map(([species, ability]) => plainSet(species as string, ability as string, ["Protect"]));
 
-interface SimPokemon { maxhp: number; ability: string; boosts: Record<string, number>; setAbility(id: string, source: SimPokemon, effect: null, fromForm: boolean): unknown; addVolatile(id: string, source: SimPokemon): unknown; clearBoosts(): void }
+interface SimPokemon { maxhp: number; ability: string; boosts: Record<string, number>; setAbility(id: string, source: SimPokemon, effect: null, fromForm: boolean): unknown; addVolatile(id: string, source: SimPokemon): unknown; setStatus(id: string, source: SimPokemon, effect: null, ignoreImmunities: boolean): unknown; clearBoosts(): void }
 interface Sim {
   log: string[];
   sides: { active: SimPokemon[]; activeRequest: unknown }[];
@@ -47,13 +46,14 @@ const start = (own: PokemonSet, foe: PokemonSet, before: (battle: Sim) => void =
   battle.makeChoices("team 1234", "team 1234");
   return battle;
 };
-type Change = { gained?: string; suppressed?: true; mega?: true };
+type Change = { gained?: string; suppressed?: true; mega?: true; status?: "brn" };
 /** The engine's lowest and highest roll, no critical hit, once `ours` and `theirs` happened in a real battle. */
 function engineRolls(own: PokemonSet, foe: PokemonSet, move: string, ours: Change, theirs: Change): [number, number] {
   const battle = start(own, foe);
   const [source, target] = battle.sides.map((side) => side.active[0]) as [SimPokemon, SimPokemon];
   for (const [pokemon, other, change] of [[source, target, ours], [target, source, theirs]] as const) {
     if (change.mega) battle.actions.runMegaEvo(pokemon);
+    if (change.status !== undefined) pokemon.setStatus(change.status, other, null, true);
     if (change.gained !== undefined) pokemon.setAbility(change.gained, pokemon, null, true);
     if (change.suppressed) pokemon.addVolatile("gastroacid", other);
   }
@@ -77,7 +77,7 @@ function engineRolls(own: PokemonSet, foe: PokemonSet, move: string, ours: Chang
 
 const NONE = { atk: 0, def: 0, spa: 0, spd: 0, spe: 0 };
 const side = { aurora_veil: false, light_screen: false, reflect: false, tailwind: false };
-const query = (own: PokemonSet, foe: PokemonSet, move: string, ours: { ability?: string; mega?: boolean } = {}, theirs: { ability?: string; mega?: boolean } = {}): ParsedMechanicsQuery =>
+const query = (own: PokemonSet, foe: PokemonSet, move: string, ours: { ability?: string; mega?: boolean; status?: string } = {}, theirs: { ability?: string; mega?: boolean; status?: string } = {}): ParsedMechanicsQuery =>
   readMechanicsQuery({
     schema_version: 1, data_class: "synthetic", format_id: GOLDEN_FORMAT,
     query: {
@@ -110,16 +110,18 @@ describe("a declared ability in force gives the engine's own damage", () => {
     ["the target's Levitate is suppressed", GARCHOMP, plainSet("Rotom", "Levitate", ["Protect"]), "earthquake", {}, { suppressed: true }],
     ["the target's Thick Fat is suppressed", plainSet("Charizard", "Blaze", ["Flamethrower"]), plainSet("Snorlax", "Thick Fat", ["Protect"]), "flamethrower", {}, { suppressed: true }],
     ["the target's Multiscale is suppressed", plainSet("Charizard", "Blaze", ["Flamethrower"]), plainSet("Dragonite", "Multiscale", ["Protect"]), "flamethrower", {}, { suppressed: true }],
+    ["the target's Marvel Scale is suppressed", GARCHOMP, plainSet("Milotic", "Marvel Scale", ["Protect"]), "earthquake", {}, { status: "brn", suppressed: true }],
+    ["the attacker's Adaptability is suppressed", plainSet("Basculegion", "Adaptability", ["Wave Crash"]), CLEFABLE, "wavecrash", { suppressed: true }, {}],
     ["the attacker's Huge Power is suppressed", plainSet("Azumarill", "Huge Power", ["Aqua Tail"]), CLEFABLE, "aquatail", { suppressed: true }, {}],
     ["the attacker's Technician is suppressed", plainSet("Scizor", "Technician", ["Bullet Punch"]), CLEFABLE, "bulletpunch", { suppressed: true }, {}],
     ["the attacker's Mold Breaker is suppressed, into Levitate", plainSet("Excadrill", "Mold Breaker", ["Earthquake"]), plainSet("Rotom", "Levitate", ["Protect"]), "earthquake", { suppressed: true }, {}],
     ["a Mega gained Huge Power after it evolved", plainSet("Charizard", "Blaze", ["Dragon Claw"], "Charizardite X"), GARCHOMP, "dragonclaw", { mega: true, gained: "hugepower" }, {}],
   ] as [string, PokemonSet, PokemonSet, string, Change, Change][])("%s", (_name, own, foe, move, ours, theirs) => {
-    const declared = ({ gained, suppressed, mega }: Change) => ({ ...(mega ? { mega } : {}), ...(suppressed ? { ability: "noability" } : gained === undefined ? {} : { ability: gained }) });
+    const declared = ({ gained, suppressed, mega, status }: Change) => ({ ...(mega ? { mega } : {}), ...(status === undefined ? {} : { status }), ...(suppressed ? { ability: "noability" } : gained === undefined ? {} : { ability: gained }) });
     const now = rolls(query(own, foe, move, declared(ours), declared(theirs)));
     expect(now).toEqual(engineRolls(own, foe, move, ours, theirs));
-    // Without the declaration the answer is another: the case is one that needs it. (Mega aside, which stays declared.)
-    expect(rolls(query(own, foe, move, { ...(ours.mega ? { mega: true } : {}) }, {}))).not.toEqual(now);
+    // Without the declaration the answer is another: the case is one that needs it. (Mega and status aside, which stay declared.)
+    expect(rolls(query(own, foe, move, { ...(ours.mega ? { mega: true } : {}) }, { ...(theirs.status === undefined ? {} : { status: theirs.status }) }))).not.toEqual(now);
   });
 
   it("does nothing on entering: no stage from Intimidate, no weather, no terrain", () => {
@@ -158,11 +160,9 @@ describe("the field in the contract and beside the other engines", () => {
     expect(() => readMechanicsQuery(order)).toThrow("declared by a damage query only");
   });
 
-  it("is never sent to the native layer, and a ledger refuses it as a declared history", () => {
+  it("is told apart by the check that keeps it from the native layer, and a ledger refuses it as a declared history", () => {
     expect(declaresAbility(declared.query)).toBe(true);
     expect(declaresAbility(plain.query)).toBe(false);
-    expect(nativeCase({ engine, config: mechanics, snapshot }, plain)).not.toBeNull();
-    expect(nativeCase({ engine, config: mechanics, snapshot }, declared)).toBeNull();
     const facts = queryFacts(engine);
     expect([facts.describe(plain).history, facts.describe(declared).history]).toEqual([false, true]);
   });

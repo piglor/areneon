@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterpreter, type PublicMon, type PublicState } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
+import { type BattleDocument, battleDocument, corpusFiles, formatOf, openSheetFiles } from "../scripts/native-rows-ref.ts";
 import { emitted } from "../src/battle-trace.ts";
 import { candidateFeatures, createFeatureMemo, FEATURE_SET_4, FeatureBuildError, type FeatureConfigs, type FeatureRow, featureSetIdentity } from "../src/candidate-features.ts";
 import { candidateFeatures4, candidateFeatures4G } from "../src/candidate-features-4.ts";
@@ -16,7 +17,7 @@ import { playerChannel } from "../src/player-channel.ts";
 import { driveSync } from "../src/probe-batch.ts";
 import { decodeRequest } from "../src/request.ts";
 import { battleForm, unpricedState } from "../src/shown-state.ts";
-import { config, corpus, engine, mechanics, snapshot, vocabulary } from "./damage-aware-support.ts";
+import { config, engine, mechanics, snapshot, vocabulary } from "./damage-aware-support.ts";
 
 type Seat = "p1" | "p2";
 const configs = (change: Partial<FeatureConfigs> = {}): FeatureConfigs => ({ vocabulary, config, mechanics, snapshot, data_class: "synthetic", ...change });
@@ -26,8 +27,8 @@ const stateAfter = (lines: readonly string[], seat: Seat): PublicState => {
   return reader.snapshot();
 };
 const requestsOf = (lines: readonly string[]): number[] => lines.flatMap((line, index) => (line.startsWith("|request|{") && (JSON.parse(line.slice("|request|".length)) as { active?: unknown }).active !== undefined ? [index] : []));
-const input = (lines: string[], seat: Seat) => ({
-  channel: playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines }),
+const input = (lines: string[], seat: Seat, regime: "closed" | "open" = "closed") => ({
+  channel: playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines }, regime),
   candidates: enumerateCandidates(decodeRequest((lines.at(-1) as string).slice("|request|".length))).candidates,
 });
 const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod);
@@ -66,54 +67,70 @@ const otherAbility = (mon: PublicMon | undefined, ours?: { stated: string; team:
 const namedOnly = (lines: readonly string[], mon: PublicMon | undefined): boolean =>
   mon !== undefined && !mon.mega && mon.ability === null && lines.some((line) => !line.startsWith("|request|") && line.includes(`: ${mon.name}`) && /ability: |\|Skill Swap\|/.test(line));
 
-describe("probe-damage/4 on the committed random games", () => {
-  it("differs from probe-damage/1 only in rows a rule names, and nowhere else", () => {
-    const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, ability: 0, ability_equal: 0, named: 0, named_equal: 0, already: 0 };
-    const counted: Record<string, number> = {};
-    for (const battle of corpus) {
-      for (const seat of ["p1", "p2"] as const) {
-        const lines = (battle.channels as unknown as Record<Seat, { lines: string[] }>)[seat].lines;
-        const team = battle.teams[seat];
-        const [old, now] = [createFeatureMemo(), createFeatureMemo()];
-        for (const index of requestsOf(lines)) {
-          const { channel, candidates } = input(lines.slice(0, index + 1), seat);
-          const before = rowsOr(() => candidateFeatures(engine, configs(), channel, team, candidates, old).rows);
-          const after = rowsOr(() => candidateFeatures4(engine, configs(), channel, team, candidates, now).rows);
-          if (typeof before === "string" || typeof after === "string") {
-            // A request the one refuses (a line the reader flags, a hidden cosmetic form) the other refuses alike.
-            expect(after, `${battle.id} ${seat} line ${index}`).toEqual(before);
-            found.refused += 1;
-            continue;
-          }
-          const { own, opponent } = stateAfter(lines.slice(0, index + 1), seat);
-          const at = (side: typeof own, position: number): PublicMon | undefined => side.roster[side.slots[Object.keys(side.slots).sort()[position] as string] ?? -1];
-          const stated = (JSON.parse((lines[index] as string).slice("|request|".length)) as { side: { pokemon: { ability: string }[] } }).side.pokemon.map((one) => one.ability);
-          const where = (row: FeatureRow) => [row.slot, row.move, row.target, row.mega];
-          expect(after.map(where)).toEqual(before.map(where));
-          for (const [k, row] of after.entries()) {
-            const plain = before[k] as FeatureRow;
-            const states = [stateOf(at(own, row.slot)), stateOf(at(opponent, row.target - 1))];
-            const rule = states.find((one) => one === "transformed" || one === "changed_types") as "transformed" | "changed_types" | undefined;
-            found.rows += 1;
-            if (rule !== undefined) {
-              expect(row, `${battle.id} ${seat} line ${index}`).toMatchObject({ kind: "unsupported", reason: "query_kind" });
-              found[rule] += 1;
-              if (plain.kind === "unsupported") found.already += 1;
-            } else if (otherAbility(at(own, row.slot), { stated: stated[row.slot] as string, team }) || otherAbility(at(opponent, row.target - 1))) {
-              found[JSON.stringify(row) === JSON.stringify(plain) ? "ability_equal" : "ability"] += 1;
-            } else if (namedOnly(lines.slice(0, index), at(opponent, row.target - 1))) {
-              found[JSON.stringify(row) === JSON.stringify(plain) ? "named_equal" : "named"] += 1;
-            } else if (states.includes("form")) {
-              found[JSON.stringify(row) === JSON.stringify(plain) ? "form_equal" : "form"] += 1;
-            } else {
-              expect(row, `${battle.id} ${seat} line ${index}`).toEqual(plain);
-              found.equal += 1;
-            }
+interface Game { id: string; document: BattleDocument; regime: "closed" | "open" }
+const gameOf = (file: string): Game => ({ id: file, document: battleDocument(file), regime: formatOf(file) === GOLDEN_FORMAT ? "closed" : "open" });
+const release = JSON.parse(readFileSync(new URL("../../../config/native-observation/bit-equality.json", import.meta.url), "utf8")) as Parameters<typeof corpusFiles>[0];
+const closedGames = corpusFiles(release).map(gameOf);
+const isRandom = ({ id }: Game): boolean => id.includes("/random/");
+
+/** Every row of both sets at every move request of `games`: each is equal, or a rule names why not. */
+function compare(games: readonly Game[]) {
+  const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, ability: 0, ability_equal: 0, named: 0, named_equal: 0, already: 0 };
+  const counted: Record<string, number> = {};
+  for (const { id, document, regime } of games) {
+    for (const seat of Object.keys(document.channels) as Seat[]) {
+      const { lines } = document.channels[seat] as { lines: string[] };
+      const team = document.teams[seat] as PokemonSet[];
+      // The answers are shared: a query both sets ask is one question.
+      const old = createFeatureMemo();
+      const now = { ...createFeatureMemo(), results: old.results };
+      for (const index of requestsOf(lines)) {
+        const { channel, candidates } = input(lines.slice(0, index + 1), seat, regime);
+        const before = rowsOr(() => candidateFeatures(engine, configs(), channel, team, candidates, old).rows);
+        const after = rowsOr(() => candidateFeatures4(engine, configs(), channel, team, candidates, now).rows);
+        if (typeof before === "string" || typeof after === "string") {
+          // A request the one refuses (a line the reader flags, a hidden cosmetic form) the other refuses alike.
+          expect(after, `${id} ${seat} line ${index}`).toEqual(before);
+          found.refused += 1;
+          continue;
+        }
+        const { own, opponent } = stateAfter(lines.slice(0, index + 1), seat);
+        const at = (side: typeof own, position: number): PublicMon | undefined => side.roster[side.slots[Object.keys(side.slots).sort()[position] as string] ?? -1];
+        const stated = (JSON.parse((lines[index] as string).slice("|request|".length)) as { side: { pokemon: { ability: string }[] } }).side.pokemon.map((one) => one.ability);
+        const where = (row: FeatureRow) => [row.slot, row.move, row.target, row.mega];
+        expect(after.map(where)).toEqual(before.map(where));
+        for (const [k, row] of after.entries()) {
+          const plain = before[k] as FeatureRow;
+          const states = [stateOf(at(own, row.slot)), stateOf(at(opponent, row.target - 1))];
+          const rule = states.find((one) => one === "transformed" || one === "changed_types") as "transformed" | "changed_types" | undefined;
+          found.rows += 1;
+          if (rule !== undefined) {
+            expect(row, `${id} ${seat} line ${index}`).toMatchObject({ kind: "unsupported", reason: "query_kind" });
+            found[rule] += 1;
+            if (plain.kind === "unsupported") found.already += 1;
+          } else if (otherAbility(at(own, row.slot), { stated: stated[row.slot] as string, team }) || otherAbility(at(opponent, row.target - 1))) {
+            found[JSON.stringify(row) === JSON.stringify(plain) ? "ability_equal" : "ability"] += 1;
+          } else if (namedOnly(lines.slice(0, index), at(opponent, row.target - 1))) {
+            found[JSON.stringify(row) === JSON.stringify(plain) ? "named_equal" : "named"] += 1;
+          } else if (states.includes("form")) {
+            found[JSON.stringify(row) === JSON.stringify(plain) ? "form_equal" : "form"] += 1;
+          } else {
+            expect(row, `${id} ${seat} line ${index}`).toEqual(plain);
+            found.equal += 1;
           }
         }
-        for (const [cause, count] of Object.entries(now.unpriced ?? {})) counted[cause] = (counted[cause] ?? 0) + count;
       }
+      for (const [cause, count] of Object.entries(now.unpriced ?? {})) counted[cause] = (counted[cause] ?? 0) + count;
     }
+  }
+  // The builder's own count per cause, which a run reports, is the same.
+  expect(counted).toEqual(Object.fromEntries((["transformed", "changed_types"] as const).filter((cause) => found[cause] > 0).map((cause) => [cause, found[cause]])));
+  return found;
+}
+
+describe("probe-damage/4 on the committed games", () => {
+  it("differs from probe-damage/1 only in rows a rule names, and nowhere else: the random games", () => {
+    const found = compare(closedGames.filter(isRandom));
     // The rows each rule touches; a change of the rules or of the corpus shows here. The forms in these games (busted Mimikyu, hungry Morpeko,
     // rainy Castform) change no number of these rows: the cases below hold the ones that do.
     expect(found).toMatchInlineSnapshot(`
@@ -132,9 +149,27 @@ describe("probe-damage/4 on the committed random games", () => {
         "transformed": 0,
       }
     `);
-    // The builder's own count per cause, which a run reports, is the same.
-    expect(counted).toEqual(Object.fromEntries((["transformed", "changed_types"] as const).filter((cause) => found[cause] > 0).map((cause) => [cause, found[cause]])));
   }, 300_000);
+
+  it("so in the games built to reach rare states, and in the open-sheet ones, whose sheets it does not read", () => {
+    const found = compare([...closedGames.filter((game) => !isRandom(game)), ...openSheetFiles().map(gameOf)]);
+    expect(found).toMatchInlineSnapshot(`
+      {
+        "ability": 108,
+        "ability_equal": 1674,
+        "already": 94,
+        "changed_types": 483,
+        "equal": 41720,
+        "form": 185,
+        "form_equal": 470,
+        "named": 63,
+        "named_equal": 3888,
+        "refused": 0,
+        "rows": 48993,
+        "transformed": 402,
+      }
+    `);
+  }, 1_800_000);
 });
 
 // ---------------------------------------------------------------- the forms, against the engine
@@ -223,6 +258,31 @@ describe("a form that exists only in battle", () => {
     expect(first(candidateFeatures(engine, configs(), channel, team, candidates).rows).max_ppm).not.toBe(now.max_ppm);
   });
 
+  const FORMS = [
+    ["Aegislash-Blade", "Stance Change", "Iron Head"], ["Palafin-Hero", "Zero to Hero", "Wave Crash"], ["Morpeko-Hangry", "Hunger Switch", "Aura Wheel"], ["Mimikyu-Busted", "Disguise", "Play Rough"],
+    ["Castform-Sunny", "Forecast", "Flamethrower"], ["Castform-Rainy", "Forecast", "Hydro Pump"], ["Castform-Snowy", "Forecast", "Ice Beam"],
+  ] as const;
+
+  it("these are all of them that the format's Pokemon can take", () => {
+    const listed = new Set(vocabulary.roster.map((one) => one.id));
+    const all = (dex.species as unknown as { all(): { id: string; name: string; battleOnly?: string | string[]; isMega?: boolean }[] }).all();
+    const reachable = all.filter((form) => form.battleOnly !== undefined && form.isMega !== true && !/gmax$/.test(form.id) && [form.battleOnly].flat().some((one) => listed.has(toId(one))));
+    // Greninja-Ash comes from Battle Bond, which no longer changes the form at this generation.
+    expect(reachable.map(({ name }) => name).filter((name) => name !== "Greninja-Ash").sort()).toEqual(FORMS.map(([name]) => name).sort());
+  });
+
+  it.each(FORMS.flatMap(([name, ability, move]) => ([0, 1] as const).map((side) => [side === 0 ? "ours" : "theirs", name, ability, move, side] as const)))("%s, %s, is priced as the engine's own damage", (_whose, name, ability, move, side) => {
+    const base = plainSet(name.split("-")[0] as string, ability, [move]);
+    const [own, foe] = side === 0 ? [base, plainSet("Milotic", "Marvel Scale", ["Protect"])] : [plainSet("Garchomp", "Rough Skin", ["Bulldoze"]), base];
+    const { lines, team } = handmade(own, foe, `|-formechange|p${side + 1}a: ${base.species}|${name}||[from] ability: ${ability}`);
+    const { channel, candidates } = input(lines, "p1");
+    const row = candidateFeatures4(engine, configs(), channel, team, candidates).rows.find((one) => one.slot === 0 && one.move === 1 && one.target === 1 && !one.mega);
+    expect(row).toMatchObject({ kind: "computed" });
+    const { min_ppm, max_ppm } = row as Extract<FeatureRow, { kind: "computed" }>;
+    expect([min_ppm, max_ppm]).toEqual(engineShare(own, foe, { side, name }));
+    expect(max_ppm).toBeGreaterThan(0);
+  });
+
   it("our own Palafin-Hero after the switches that make it one, at every request on the way", () => {
     const own = plainSet("Palafin", "Zero to Hero", ["Jet Punch", "Wave Crash"]);
     const { lines, team } = played(own, GARCHOMP, ["switch 3, move protect", "switch 3, move protect"]);
@@ -254,6 +314,7 @@ describe("a Pokemon that has no number", () => {
     ["theirs, a type added", "|-start|p2a: Milotic|typeadd|Grass", "changed_types", (row: FeatureRow) => row.target === 1],
     ["ours, transformed", "|-transform|p1a: Garchomp|p2a: Milotic", "transformed", (row: FeatureRow) => row.slot === 0],
     ["ours, its type changed", "|-start|p1a: Garchomp|typechange|Water", "changed_types", (row: FeatureRow) => row.slot === 0],
+    ["ours, a type added", "|-start|p1a: Garchomp|typeadd|Grass", "changed_types", (row: FeatureRow) => row.slot === 0],
   ] as const)("%s: its rows are unsupported and counted, the others are untouched", (_name, line, cause, concerns) => {
     const { lines, team } = handmade(GARCHOMP, foe, line);
     const { channel, candidates } = input(lines, "p1");
