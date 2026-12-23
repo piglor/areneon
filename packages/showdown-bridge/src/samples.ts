@@ -15,6 +15,7 @@ import { evaluationSamples } from "./evaluation-samples.ts";
 import { type EngineData, engineDataHash, exportEngineData, exportEngineDataV2 } from "./engine-data.ts";
 import type { Engine } from "./engine.ts";
 import { episodeFromRecord } from "./episode-io.ts";
+import type { Episode } from "./episode.ts";
 import { LEAGUE_SEED_DERIVATION } from "./league-seed.ts";
 import { damageAwareSamples } from "./damage-aware-samples.ts";
 import { usagePriorSamples } from "./usage-prior-samples.ts";
@@ -53,6 +54,7 @@ import { readTeamVocabulary, teamVocabularyHash } from "./team-vocabulary.ts";
 import { evaluationRunManifest, loadTrainingSet } from "./training-loader.ts";
 import { runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
 import type { RequestRecord } from "./runner.ts";
+import { CANDIDATE_RULE } from "./waiting-switches.ts";
 
 export const SAMPLES_DIR = fileURLToPath(new URL("../../../fixtures/contracts", import.meta.url));
 export const SAMPLE_HASHES = "hashes.json";
@@ -116,6 +118,16 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const classed = { opponent_team_data_class: "synthetic" } as const;
   const collected = (collection: unknown) =>
     mutated(episode, (e) => ((e.provenance as Record<string, unknown>).collection = collection));
+  const ruled = (value: unknown, candidate_rule: string) => mutated(value as Episode, (e) => ((e.provenance as Record<string, unknown>).candidate_rule = candidate_rule));
+  // The golden battle with p1's answers to its move requests rewritten to a switch whose slot shows none: it still waits at the
+  // next forced switch, so the rule changes that list. A sample of the record's shape, not of a battle the engine would play.
+  const waitingEpisode = ruled(
+    mutated(episode, (e) => {
+      const moves = new Set(record.requests.p1.filter((r) => r.phase === "move").map((r) => r.request_seq));
+      for (const d of e.decisions as Episode["decisions"]) if (moves.has(d.identity.request_seq)) d.choice = "switch 3, switch 4";
+    }),
+    CANDIDATE_RULE,
+  );
   const identity = { request_seq: turn.request_seq, request_hash: turn.request_hash };
 
   const leagueEpisode = await episodeFromRecord(record, "p1", {
@@ -1179,6 +1191,12 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       r.peak_accelerator_reserved_bytes = 4_294_967_296;
       r.peak_rss_bytes = { driver: 2_147_483_648, game_process: 629_145_600, policy_worker: 452_984_832 };
     }),
+    "run-metrics/device-memory": runMetricsWith((r) => {
+      r.device = "cuda";
+      r.peak_accelerator_memory_bytes = 3_221_225_472;
+      r.peak_accelerator_reserved_bytes = 4_294_967_296;
+      r.device_memory_at_end = { in_use: 7_516_192_768, total: 17_179_869_184 };
+    }),
     "run-metrics/rss-only": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1_073_741_824 })),
     "run-metrics/profile": runMetricsWith((r) => (r.profile = profileSample())),
     "run-metrics/tensor-audit": runMetricsWith((r) => (r.tensor_audit = { mode: "full", checked: 480, mismatched: 0, ms: 1250 })),
@@ -1208,6 +1226,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "league-run-record/native": nativeLeagueRun,
     "league-run-record/native-exposure": { ...nativeLeagueRun, native: exposureCounts },
     // One native game skipped for a reader capacity refusal: neither played nor forfeited, and no Episode (played + forfeits + skips = games).
+    "league-run-record/native-refused-choice": { ...nativeLeagueRun, played: 4, episodes: 8, refused_choice_skips: 1 },
     "league-run-record/native-skipped": { ...nativeLeagueRun, played: 4, episodes: 8, reader_capacity_skips: 1 },
     "training-run-config/sheet-regimes": sheetRegimesWith(() => undefined),
     "training-run-config/candidate-features-4": runConfigWith((c) => {
@@ -1327,6 +1346,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "episode/p1": episode,
     "episode/league": leagueEpisode,
     "episode/evaluation-sealed": sealedEpisode,
+    "episode/own-waiting-switch": waitingEpisode,
   };
   // Schema-valid, refused by readEpisode (the sparring rule and the class rule).
   // No valid sparring sample exists: it must be private, and the data-class
@@ -1382,6 +1402,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-run-config/sheet-regimes-population": populated((_p, c) => (c.sheet_regimes = { ...sheetRegimes })),
     "league-run-record/native-exposure-max-wrong": mutated(nativeLeagueRun, (r) => (r.native = { ...exposureCounts, max_expected_contaminated: 2 })),
     "league-run-record/native-exposure-half": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, exposure_p_bound_ppb: 150_000_000 })),
+    "league-run-record/refused-skips-do-not-sum": mutated(nativeLeagueRun, (r) => (r.refused_choice_skips = 2)),
     "league-run-record/skips-do-not-sum": mutated(nativeLeagueRun, (r) => (r.reader_capacity_skips = 2)),
     "league-run-record/skips-exceed-native": mutated(nativeLeagueRun, (r) => {
       r.played = 4;
@@ -1670,6 +1691,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-set/unsorted-episodes": { ...training.set, episode_hashes: [hashB, hashA] },
     "training-set/duplicate-manifests": { ...training.set, evaluation_manifest_hashes: [hashA, hashA] },
     "episode/sparring-synthetic": collected({ kind: "sparring", session_id: "sparring-session-1" }),
+    // The rule named on an Episode whose lists it does not change.
+    "episode/candidate-rule-unneeded": ruled(episode, CANDIDATE_RULE),
     "episode/class-below-opponent": collected({ ...league, opponent_team_data_class: "private" }),
     // A private run's league Episode (ADR-015 erratum E1, #1062) whose opponent's team is private, kept synthetic-labelled: the
     // class may rise above its teams (a floor) but never fall below them. The private loader's tests flip the label in code.
@@ -1724,6 +1747,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "run-metrics/inference-divergence-fractional": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2, sampled: 1, differing: 0, max_prior_diff_ppm: 0.5, target_met: true })),
     "run-metrics/fractional-ms": runMetricsWith((r) => (r.phase_ms = { ...runMetrics.phase_ms, play: 1.5 })),
     "run-metrics/negative-reserved": runMetricsWith((r) => (r.peak_accelerator_reserved_bytes = -1)),
+    "run-metrics/device-memory-extra-field": runMetricsWith((r) => (r.device_memory_at_end = { in_use: 1, total: 2, free: 1 })),
     "run-metrics/profile-unknown-field": runMetricsWith((r) => (r.profile = { ...profileSample(), kernel: 1 })),
     "run-metrics/profile-fractional-ms": runMetricsWith((r) => {
       const profile = profileSample();
@@ -2200,6 +2224,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       elapsed_ms: 3,
       deadline_outcome: "late",
     },
+    "episode/candidate-rule-unknown": ruled(waitingEpisode, "own-waiting-switches/2"),
     "episode/omniscient-log": { ...episode, omniscient_log: [] },
     "episode/collection-no-run-id": collected({ ...classed, kind: "league", seed: record.seed, opponent_policy_id: "first-legal@golden" }),
     "episode/collection-league-sealed": collected({ ...league, ...classed, sealed: false }),

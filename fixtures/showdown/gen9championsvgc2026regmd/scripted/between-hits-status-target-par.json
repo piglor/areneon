@@ -1,0 +1,387 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: generated teams and choices",
+  "id": "between-hits-status-target-par",
+  "what": "Something changes between two hits of Thunder, and the later hit meets it: status target side par.",
+  "seed": "sodium,0000000000000000000000000000043a",
+  "max_turns": 1,
+  "teams": {
+    "p1": [
+      {
+        "name": "Kangaskhan",
+        "species": "Kangaskhan",
+        "item": "Kangaskhanite",
+        "ability": "Scrappy",
+        "moves": [
+          "Thunder",
+          "Sleep Talk",
+          "Rain Dance"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 31,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Alcremie",
+        "species": "Alcremie-Lemon-Cream",
+        "item": "",
+        "ability": "Aroma Veil",
+        "moves": [
+          "Entrainment",
+          "Decorate",
+          "Charm"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Gluttony",
+        "moves": [
+          "Protect",
+          "Curse"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Clear Body",
+        "moves": [
+          "Protect",
+          "Wide Guard"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Inner Focus",
+        "moves": [
+          "Protect",
+          "Sunny Day"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "",
+        "ability": "Competitive",
+        "moves": [
+          "Protect",
+          "Life Dew"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ],
+    "p2": [
+      {
+        "name": "Mimikyu",
+        "species": "Mimikyu",
+        "item": "Aspear Berry",
+        "ability": "Disguise",
+        "moves": [
+          "Substitute",
+          "Rest",
+          "Bulk Up"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 4,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Greninja",
+        "species": "Greninja",
+        "item": "",
+        "ability": "Torrent",
+        "moves": [
+          "Role Play",
+          "Helping Hand",
+          "Snowscape"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Gluttony",
+        "moves": [
+          "Protect",
+          "Attract"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Clear Body",
+        "moves": [
+          "Protect",
+          "Rain Dance"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Inner Focus",
+        "moves": [
+          "Protect",
+          "Thunder Wave"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "",
+        "ability": "Competitive",
+        "moves": [
+          "Protect",
+          "Rest"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1234",
+      "move 1 1 mega, move 2 1"
+    ],
+    "p2": [
+      "team 1234",
+      "move 1, move 1 -1"
+    ]
+  },
+  "shows": [
+    "|move|p1a: Kangaskhan|Thunder|p2a: Mimikyu",
+    "|-activate|p2a: Mimikyu|ability: Disguise",
+    "|-damage|p2a: Mimikyu|100/100",
+    "|-status|p2a: Mimikyu|par",
+    "|detailschange|p2a: Mimikyu|Mimikyu-Busted, L50, M",
+    "|-damage|p2a: Mimikyu|88/100 par|[from] pokemon: Mimikyu-Busted",
+    "|-damage|p2a: Mimikyu|82/100 par",
+    "|-hitcount|p2a: Mimikyu|2"
+  ]
+}

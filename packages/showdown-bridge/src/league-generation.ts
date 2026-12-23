@@ -40,7 +40,7 @@ import { guardActor, type LatencyBudget, type PlayedGame } from "./evaluation-ha
 import { firstLegal, GOLDEN_FORMAT, goldenTeamVocabulary, syntheticTeam, TEAMS_DIR, teamFixtureManifest } from "./golden.ts";
 import { goldenWorldFactsData } from "./world-facts-data.ts";
 import { type NativeAttemptResult, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
-import { type NativeForfeit, type NativeGameRecord, type NativeSkip, skipCap } from "./native-episode.ts";
+import { type NativeForfeit, type NativeGameRecord, type NativeSkip, SKIP_REFUSED_CHOICE, type SkipCause, skipCap } from "./native-episode.ts";
 import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import { type PolicyClient } from "./policy-worker.ts";
@@ -595,10 +595,12 @@ export interface GameRow {
   seed: string;
   opponent: string;
   /**
-   * `skipped` is only a native game the host skipped for a reader capacity refusal (`native.reader_capacity_skips`): it has no winner, no turns and no Episode,
+   * `skipped` is only a native game the host skipped (`SKIP_CAUSES`): it has no winner, no turns and no Episode,
    * and is neither played nor forfeited. Absent from every run that skipped no game, so those keep their bytes.
    */
   outcome: "played" | "forfeit" | "skipped";
+  /** Why a game was skipped, written for a refused choice only: a skipped game without it met the reader's capacity. */
+  skip_cause?: typeof SKIP_REFUSED_CHOICE;
   winner: Player | null;
   turns: number;
   /** Only on a forfeited game: the seat that lost, why, at which request of its channel, and the harness's detail (#912). */
@@ -1330,7 +1332,7 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   const manifestOf = (record: NativeGameRecord): VersionManifest =>
     regimes !== undefined && (byGame.get(record.plan_index) as GamePlan).format_id === config.sheet_regimes?.open_format ? regimes.open : closedManifest;
   const forfeited = new Map<number, NativeForfeit>();
-  const skipped = new Set<number>();
+  const skipped = new Map<number, SkipCause>();
   async function* seen(): AsyncGenerator<NativeGameRecord> {
     const tools = nativeTools(options);
     for await (const record of native.play(plan, tools)) {
@@ -1340,7 +1342,7 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
       const rows = tools.finish(record.plan_index);
       // A skipped game has no Episode and no result: it is listed as skipped and counted, and never reaches the Episode writer.
       if ("skipped" in record) {
-        skipped.add(record.plan_index);
+        skipped.set(record.plan_index, record.skipped);
         continue;
       }
       // A forfeit has no Episode: it is a scored loss with its cause, and never reaches the Episode writer.
@@ -1374,9 +1376,9 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
     return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "forfeit" as const, winner, turns, forfeit: { loser, cause, request_seq, detail }, ...(feature_state === undefined ? {} : { feature_state }) }, episodes: [], stored: [], ...(native.seat_counts?.(plan_index) === undefined ? {} : nativeBaseline(withRecords, native, entry)) };
   });
   // A skipped game keeps its place in the plan's order, with no winner, no turns and no Episode.
-  const left = [...skipped].map((plan_index) => {
+  const left = [...skipped].map(([plan_index, cause]) => {
     const entry = byGame.get(plan_index) as GamePlan;
-    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "skipped" as const, winner: null, turns: 0, engine: "native" as const }, episodes: [], stored: [] };
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "skipped" as const, ...(cause === SKIP_REFUSED_CHOICE ? { skip_cause: cause } : {}), winner: null, turns: 0, engine: "native" as const }, episodes: [], stored: [] };
   });
   return [...played, ...lost, ...left].sort((a, b) => a.game - b.game);
 }

@@ -663,7 +663,7 @@ impl Engine for Script {
         for (slot, seat, _) in picks {
             self.slots[*slot].as_mut().unwrap().1[seat.index()] += 1;
         }
-        Ok(picks.iter().map(|_| Picked { refused: None }).collect())
+        Ok(picks.iter().map(|_| Picked::default()).collect())
     }
 
     fn outcome(&self, slot: Slot) -> Option<GameOutcome> {

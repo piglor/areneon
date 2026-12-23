@@ -23,6 +23,7 @@
 //   pastes              the sets the builders exported as PokePaste (the set as exported and the engine's text);
 //   legality            the validator's outcome of each pre-validation set the assumed-set builder asked about, by legality key.
 // This file decides nothing: every value is a builder's or the probe's own.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT } from "../src/active-regulation.ts";
 import type { FeatureConfigs } from "../src/candidate-features.ts";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -160,7 +161,7 @@ export async function rowsReference(file: string, seat: string, document: Battle
       const upTo = lines.slice(0, index + 1);
       const decoded = decodeRequest(line.slice(REQUEST.length));
       if (decoded.phase !== "move") continue;
-      const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+      const candidates = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map(({ choice, pending }) => ({ choice, pending }));
       const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines: upTo }, team_sheets);
       requests.push({ index, candidates: candidates.map((c) => c.choice) });
       const value: { [set: string]: unknown } = {};

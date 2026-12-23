@@ -207,10 +207,10 @@ describe("the state counts of a native game's feature rows", () => {
 
 describe("a native game the backend skipped for a reader capacity refusal", () => {
   /** The backend plays every routed game but the ones named, which it says it skipped. */
-  const skipping = (skip: ReadonlySet<number>) =>
+  const skipping = (skip: ReadonlySet<number>, cause: NativeSkip["skipped"] = "reader_capacity") =>
     async function* (entries: readonly GamePlan[]): AsyncGenerator<NativeGameRecord | NativeSkip> {
       for (const entry of entries) {
-        if (skip.has(entry.game)) yield { plan_index: entry.game, skipped: "reader_capacity" };
+        if (skip.has(entry.game)) yield { plan_index: entry.game, skipped: cause };
         else yield* nativePlay([entry]);
       }
     };
@@ -229,6 +229,11 @@ describe("a native game the backend skipped for a reader capacity refusal", () =
     expect(played.filter((e) => e.game !== target)).toEqual(whole.filter((e) => e.game !== target));
     const files = readdirSync(join(dir, "skipped", "episodes")).filter((n) => n.endsWith(".json")).map((n) => n.replace(".json", "")).sort();
     expect(files).toEqual(stored(played));
+    expect(skipped?.row).not.toHaveProperty("skip_cause");
+    // the same game skipped because the engine refused a listed choice: its row says so, and nothing else changes
+    const refused = await playEntries(opts("refused", { routed_policy_id: ROUTED, native: { ...route, play: skipping(new Set([target]), "refused_choice") } }));
+    expect(refused.find((e) => e.game === target)?.row).toEqual({ ...skipped?.row, skip_cause: "refused_choice" });
+    expect(refused.filter((e) => e.game !== target)).toEqual(whole.filter((e) => e.game !== target));
   }, 300_000);
 
   it("is held to the cap: one game in a hundred, at least one; a second skip in a small generation fails it and leaves no Episode", async () => {

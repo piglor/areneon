@@ -7,7 +7,7 @@ import { readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { UsageError } from "../../src/throughput/errors.ts";
 import { GenerationRefusal } from "../../src/throughput/generation-facts.ts";
-import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, LAUNCHER_OPTIONS, type LaunchPorts, type LaunchOutcome, playGenerations, PROFILE_FILE, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
+import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, LAUNCHER_OPTIONS, type LaunchPorts, type LaunchOutcome, playGenerations, PROFILE_FILE, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionHandle, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
 import { evaluateGenerationWindow, type GenerationRun, readGenerationRuns, readWindowPlan, type WindowPlanV4 } from "../../src/throughput/mc-window.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 import type { StandingServer, StandingServerRequest } from "../../src/throughput/native-loop-arm.ts";
@@ -65,6 +65,14 @@ const TOTAL = COSTS.reduce((a, b) => a + b, 0);
 /** What the launcher reaps for a native run of 7 generations: the tree, the 7 standings, and 200 ms of the session's end. */
 const NATIVE_EXIT = TOTAL + 7 * STAND + 200;
 const TOLERANCE = { permille: 20, floor_ms: 1000 };
+/** A limit no test should reach, however slowly a loaded machine starts a process; under vitest's own, so that the launcher's reason is what a failure shows. */
+const LONG_MS = 30_000;
+/** A limit a test waits out. Only for a session that is sure to be in the state under test by then, or that a slow start leaves in it. */
+const SHORT_MS = 600;
+/** Waits until a process has written the file. */
+const written = async (path: string): Promise<void> => {
+  for (const end = Date.now() + LONG_MS; Date.now() < end && !(existsSync(path) && readFileSync(path, "utf8").trim() !== ""); ) await new Promise((done) => setTimeout(done, 20));
+};
 
 const AUDIT_ENV = { FAKE_AUDIT_MODE: "sampled", FAKE_AUDIT_CHECKED: "11" };
 const policyIdsRun = (command: string, args: readonly string[]): string => {
@@ -416,30 +424,42 @@ describe("playGenerations against a session that misbehaves", () => {
     return {
       run_id: "x", arm: "native-wave", setting: 1, command: process.execPath, args: [FAKE_SESSION, "--session", "--native-wave", "--native-threads", "1"], cwd: dir, env: { ...process.env, ...env },
       generations: [{ generation: 1, request: { preview: "p", battle: "b", policy_id: "q", out: join(dir, "g1"), native_state: "s", native_summary: join(dir, "s1.json"), routed_policy_id: "r" }, read: () => ({ games: 1, native_games: 1, decisions: 1, shadow_games: 0, shadow_diffs: 0, audit_stride: 0, audit_checked: 0, audit_eligible: 0 }) }],
-      timeout_ms: 600, tolerance: TOLERANCE, ...extra,
+      timeout_ms: LONG_MS, tolerance: TOLERANCE, ...extra,
     };
   };
   const run = (s: SessionSpec, costs = [100]) => playGenerations(s, ports(snapshotsOf(costs), costs.reduce((a, b) => a + b, 0)));
 
   it("voids a generation that does not finish in time, and ends the session", async () => {
-    const result = await run(spec({ FAKE_HANG_AT: "1" }));
+    const result = await run(spec({ FAKE_HANG_AT: "1" }, { timeout_ms: SHORT_MS }));
     expect(result).toEqual({ status: "void", run_id: "x", reason: "generation 1 did not finish within 1 s" });
   });
 
   it("voids a session that closes its output and does not exit", async () => {
-    expect(await run(spec({ FAKE_CLOSE_AT: "1" }))).toEqual({ status: "void", run_id: "x", reason: "the session closed its output and did not exit before generation 1 ended" });
+    // The output is seen closed before the generation starts, so its limit runs only while the launcher waits for the exit.
+    const base = ports(snapshotsOf([100]), 100);
+    let session: SessionHandle | undefined;
+    const prepare = async (): Promise<number> => {
+      while ((await session?.next()) !== null) {
+        // the session's own line
+      }
+      return 0;
+    };
+    const plain = spec({ FAKE_CLOSE: "1" }, { timeout_ms: SHORT_MS });
+    const result = await playGenerations({ ...plain, generations: plain.generations.map((g) => ({ ...g, prepare })) }, { ...base, start: (...given) => (session = base.start(...given)) });
+    expect(result).toEqual({ status: "void", run_id: "x", reason: "the session closed its output and did not exit before generation 1 ended" });
   });
 
   it("voids the same way when the standing server cannot be closed while the run is being voided", async () => {
     let closes = 0;
     const close = async (): Promise<void> => { closes++; throw new Error("close refused"); };
-    expect(await run(spec({ FAKE_HANG_AT: "1" }, { close }))).toEqual({ status: "void", run_id: "x", reason: "generation 1 did not finish within 1 s" });
+    expect(await run(spec({ FAKE_HANG_AT: "1" }, { close, timeout_ms: SHORT_MS }))).toEqual({ status: "void", run_id: "x", reason: "generation 1 did not finish within 1 s" });
     expect(await run(spec({ FAKE_END_CODE: "3" }, { close }))).toEqual({ status: "void", run_id: "x", reason: "the session exited with code 3 after its last generation" });
     expect(closes).toBe(2);
   });
 
   it("voids a session that does not exit after its end request, or exits with a code", async () => {
-    expect(await run(spec({ FAKE_NO_EXIT: "1", FAKE_AUDIT_MODE: "full" }, { timeout_ms: 800 }))).toMatchObject({ status: "void", reason: "the session did not exit within 1 s of its end request" });
+    // No generation is played: it would have to end within the same short limit.
+    expect(await run(spec({ FAKE_NO_EXIT: "1" }, { timeout_ms: SHORT_MS, generations: [] }))).toMatchObject({ status: "void", reason: "the session did not exit within 1 s of its end request" });
     expect(await run(spec({ FAKE_END_CODE: "3" }))).toEqual({ status: "void", run_id: "x", reason: "the session exited with code 3 after its last generation" });
   });
 });
@@ -541,9 +561,7 @@ const alive = (pid: number): boolean => {
   }
 };
 const pidsIn = (dir: string): number[] => ["plain", "grouped"].map((name) => Number(readFileSync(join(dir, name), "utf8").trim()));
-const waitForPids = async (dir: string): Promise<void> => {
-  for (let i = 0; i < 100 && !existsSync(join(dir, "grouped")); i++) await new Promise((done) => setTimeout(done, 20));
-};
+const waitForPids = (dir: string): Promise<void> => written(join(dir, "grouped"));
 
 describe("a void run ends the whole session, not only its first process", () => {
   it("kills the session's group and every other member of its session, and returns only when none is left", async () => {
@@ -559,9 +577,13 @@ describe("a void run ends the whole session, not only its first process", () => 
     const dir = tempDir();
     const children = join(dir, "children");
     mkdirSync(children);
+    const prepare = async (): Promise<number> => {
+      await waitForPids(children); // there is something to end before the limit starts to run
+      return 0;
+    };
     const spec: SessionSpec = {
       run_id: "x", arm: "native-wave", setting: 1, command: process.execPath, args: [FAKE_SESSION, "--session", "--native-wave", "--native-threads", "1"], cwd: dir, env: { ...process.env, FAKE_CHILDREN: children, FAKE_HANG_AT: "1" },
-      generations: [{ generation: 1, request: { out: join(dir, "g1") }, read: () => { throw new Error("unreachable"); } }], timeout_ms: 700, tolerance: TOLERANCE,
+      generations: [{ generation: 1, request: { out: join(dir, "g1") }, prepare, read: () => { throw new Error("unreachable"); } }], timeout_ms: SHORT_MS, tolerance: TOLERANCE,
     };
     const result = await playGenerations(spec, ports(snapshotsOf([100]), 100));
     expect(result).toMatchObject({ status: "void", reason: "generation 1 did not finish within 1 s" });
@@ -610,20 +632,20 @@ describe("the real ports without timing", () => {
 });
 
 describe("kill() is bounded", () => {
-  it("returns within its short bound when a member left the session holding the output pipe, and says whether it timed out", async () => {
+  it("returns within its bound when a member left the session holding the output pipe, and says whether it timed out", async () => {
     const dir = tempDir();
     const pidFile = join(dir, "away");
-    const real = realPorts(undefined, 200);
+    const real = realPorts(undefined, 5000);
     // `setsid` puts the sleeper in a session of its own; it keeps the inherited stdout pipe open, so the session's output never closes by itself
     const session = real.start("sh", ["-c", `setsid sh -c 'echo $$ > ${pidFile}; exec sleep 30' & sleep 30`], { cwd: dir, env: process.env });
-    for (let i = 0; i < 200 && !existsSync(pidFile); i++) await new Promise((resolve) => setTimeout(resolve, 20));
+    await written(pidFile);
     const away = Number(readFileSync(pidFile, "utf8").trim());
     try {
       const started = Date.now();
       const timedOut = await session.kill();
-      expect(Date.now() - started).toBeLessThan(1000);
-      expect(timedOut).toBe(false); // the dropped pipe is what closes the output: with the destroy removed this is true after the 200 ms wait
-      expect(session.killWaitMs).toBe(200);
+      expect(Date.now() - started).toBeLessThan(15_000); // the sleeper holds the pipe for 30 s
+      expect(timedOut).toBe(false); // the dropped pipe is what closes the output: with the destroy removed this is true after the 5 s wait
+      expect(session.killWaitMs).toBe(5000);
       expect(alive(away)).toBe(true); // out of the session's reach: the bound, not a hang, is what is promised
     } finally {
       process.kill(away, "SIGKILL");
@@ -879,7 +901,7 @@ describe("the start-up breakdown of a run", () => {
     const spec: SessionSpec = {
       run_id: "x", arm: "native-wave", setting: 1, command: process.execPath, args: [FAKE_SESSION, "--session", "--native-wave", "--native-threads", "1"], cwd: dir, env: { ...process.env, ...AUDIT_ENV, ARENEON_PHASE_LOG: "" },
       generations: [{ generation: 1, request: { preview: "p", battle: "b", policy_id: "q", out: join(dir, "g1"), native_state: "s", native_summary: join(dir, "s1.json"), routed_policy_id: "r" }, read: () => ({ games: 1, native_games: 1, decisions: 1, shadow_games: 0, shadow_diffs: 0, audit_stride: 0, audit_checked: 0, audit_eligible: 0 }) }],
-      timeout_ms: 30_000, tolerance: TOLERANCE,
+      timeout_ms: LONG_MS, tolerance: TOLERANCE,
     };
     const quiet = await playGenerations(spec, ports([0, 100], 100));
     expect(quiet).toMatchObject({ status: "ok" });

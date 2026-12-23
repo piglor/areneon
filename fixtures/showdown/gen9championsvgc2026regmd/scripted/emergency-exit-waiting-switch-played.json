@@ -1,0 +1,443 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: battle 17975 of a native campaign's targeted battles on synthetic generator teams, cut after turn 20",
+  "id": "emergency-exit-waiting-switch-played",
+  "what": "Both Pokemon of a side switch, and Emergency Exit after Stealth Rock sends the first one out again while its partner's switch still waits: the Pokemon that switch brings in is not offered.",
+  "seed": "sodium,2913055ce09a2a53968ba98319214e15",
+  "max_turns": 20,
+  "teams": {
+    "p1": [
+      {
+        "name": "Lopunny",
+        "species": "Lopunny",
+        "item": "Lopunnite",
+        "ability": "Cute Charm",
+        "gender": "",
+        "nature": "Adamant",
+        "evs": {
+          "hp": 0,
+          "atk": 2,
+          "def": 3,
+          "spa": 4,
+          "spd": 28,
+          "spe": 29
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Grass Knot",
+          "Triple Axel",
+          "Thunder Punch",
+          "Hyper Voice"
+        ]
+      },
+      {
+        "name": "Heliolisk",
+        "species": "Heliolisk",
+        "item": "Roseli Berry",
+        "ability": "Dry Skin",
+        "gender": "",
+        "nature": "Naughty",
+        "evs": {
+          "hp": 21,
+          "atk": 3,
+          "def": 8,
+          "spa": 12,
+          "spd": 0,
+          "spe": 22
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Volt Switch",
+          "Glare",
+          "Thunderbolt",
+          "Protect"
+        ]
+      },
+      {
+        "name": "Alcremie",
+        "species": "Alcremie",
+        "item": "Toxic Orb",
+        "ability": "Aroma Veil",
+        "gender": "F",
+        "nature": "Naughty",
+        "evs": {
+          "hp": 10,
+          "atk": 17,
+          "def": 7,
+          "spa": 0,
+          "spd": 29,
+          "spe": 3
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Protect",
+          "Decorate",
+          "Dazzling Gleam",
+          "Alluring Voice"
+        ]
+      },
+      {
+        "name": "Banette",
+        "species": "Banette",
+        "item": "Banettite",
+        "ability": "Frisk",
+        "gender": "",
+        "nature": "Quiet",
+        "evs": {
+          "hp": 0,
+          "atk": 3,
+          "def": 22,
+          "spa": 0,
+          "spd": 32,
+          "spe": 9
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Protect",
+          "Thunder Wave",
+          "Will-O-Wisp",
+          "Encore"
+        ]
+      },
+      {
+        "name": "Cinderace",
+        "species": "Cinderace",
+        "item": "Light Clay",
+        "ability": "Blaze",
+        "gender": "",
+        "nature": "Sassy",
+        "evs": {
+          "hp": 6,
+          "atk": 0,
+          "def": 28,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "U-turn",
+          "Pyro Ball",
+          "Protect",
+          "Sucker Punch"
+        ]
+      },
+      {
+        "name": "Golisopod",
+        "species": "Golisopod",
+        "item": "Golisopite",
+        "ability": "Emergency Exit",
+        "gender": "",
+        "nature": "Timid",
+        "evs": {
+          "hp": 22,
+          "atk": 8,
+          "def": 0,
+          "spa": 0,
+          "spd": 15,
+          "spe": 21
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "U-turn",
+          "Leech Life",
+          "Iron Head",
+          "Protect"
+        ]
+      }
+    ],
+    "p2": [
+      {
+        "name": "Gardevoir",
+        "species": "Gardevoir",
+        "item": "Roseli Berry",
+        "ability": "Trace",
+        "gender": "",
+        "nature": "Modest",
+        "evs": {
+          "hp": 29,
+          "atk": 0,
+          "def": 10,
+          "spa": 6,
+          "spd": 16,
+          "spe": 5
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Wish",
+          "Psychic Terrain",
+          "Psychic",
+          "Ice Punch"
+        ]
+      },
+      {
+        "name": "Gallade",
+        "species": "Gallade",
+        "item": "Galladite",
+        "ability": "Steadfast",
+        "gender": "M",
+        "nature": "Calm",
+        "evs": {
+          "hp": 7,
+          "atk": 0,
+          "def": 31,
+          "spa": 0,
+          "spd": 27,
+          "spe": 1
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Psychic",
+          "Confuse Ray",
+          "Reflect",
+          "Air Slash"
+        ]
+      },
+      {
+        "name": "Clefable",
+        "species": "Clefable",
+        "item": "Clefablite",
+        "ability": "Unaware",
+        "gender": "",
+        "nature": "Timid",
+        "evs": {
+          "hp": 19,
+          "atk": 4,
+          "def": 15,
+          "spa": 0,
+          "spd": 28,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Dazzling Gleam",
+          "Icy Wind",
+          "Life Dew",
+          "Protect"
+        ]
+      },
+      {
+        "name": "Cobalion",
+        "species": "Cobalion",
+        "item": "Normal Gem",
+        "ability": "Justified",
+        "gender": "N",
+        "nature": "Impish",
+        "evs": {
+          "hp": 30,
+          "atk": 0,
+          "def": 15,
+          "spa": 0,
+          "spd": 3,
+          "spe": 18
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Body Press",
+          "Stealth Rock",
+          "Thunder Wave",
+          "Coaching"
+        ]
+      },
+      {
+        "name": "Gourgeist",
+        "species": "Gourgeist-Super",
+        "item": "Leftovers",
+        "ability": "Frisk",
+        "gender": "",
+        "nature": "Quiet",
+        "evs": {
+          "hp": 12,
+          "atk": 0,
+          "def": 22,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Poltergeist",
+          "Protect",
+          "Shadow Sneak",
+          "Trick Room"
+        ]
+      },
+      {
+        "name": "Infernape",
+        "species": "Infernape",
+        "item": "Shell Bell",
+        "ability": "Blaze",
+        "gender": "",
+        "nature": "Sassy",
+        "evs": {
+          "hp": 25,
+          "atk": 0,
+          "def": 20,
+          "spa": 0,
+          "spd": 0,
+          "spe": 21
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50,
+        "moves": [
+          "Knock Off",
+          "Close Combat",
+          "Overheat",
+          "Fake Out"
+        ]
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1265",
+      "move 4 mega, move 4",
+      "move 2 1, move 4",
+      "move 2 1, move 4",
+      "move 2 1, move 4",
+      "move 3 2, switch 4",
+      "move 3 2, switch 3",
+      "move 2 1, move 4",
+      "move 2 1, move 4",
+      "move 2 1, move 4",
+      "move 2 1, move 4",
+      "move 1 -2, move 2 1",
+      "move 2 1, move 4",
+      "move 2 1, move 4",
+      "move 2 1, move 4",
+      "move 2 1, move 4",
+      "move 3 1, switch 3",
+      "move 2 1, move 3",
+      "move 3 1, move 2 1",
+      "move 2 1, move 3",
+      "switch 4, switch 3",
+      "pass, switch 3"
+    ],
+    "p2": [
+      "team 1264",
+      "move 2, move 3 mega",
+      "move 2, move 2 2",
+      "move 2, move 2 1",
+      "move 2, move 3",
+      "switch 4, pass",
+      "move 2, move 3",
+      "move 3 1, move 2 2",
+      "move 4 -2, move 1 -1",
+      "move 3 1, move 3",
+      "move 3 1, move 3",
+      "move 3 1, move 3",
+      "move 3 1, move 4 -1",
+      "move 3 2, move 2 1",
+      "move 3 1, move 3",
+      "move 3 2, move 2 2",
+      "move 3 1, move 3",
+      "move 1 -2, move 1 1",
+      "move 3 2, move 3",
+      "move 2, move 2 1",
+      "switch 3, pass",
+      "move 4 2, move 2 2",
+      "move 3 1, move 2 2"
+    ]
+  },
+  "shows": [
+    "|switch|p1b: Golisopod|Golisopod, L50, M|108/172",
+    "|-damage|p1b: Golisopod|65/172|[from] Stealth Rock",
+    "|-activate|p1b: Golisopod|ability: Emergency Exit"
+  ]
+}

@@ -231,6 +231,12 @@ describe("a game the host skipped for a reader capacity refusal", () => {
     expect(backend.has("game-10")).toBe(true);
   });
 
+  it("keeps the cause the host gave", async () => {
+    const refused: WaveEvent = { kind: "skipped", skipped: { plan_index: 11, cause: "refused_choice" } };
+    const { items } = await collect(scriptedHost([played(2), refused, played(0), done(3)]), plan);
+    expect(items[1]).toEqual({ plan_index: 11, skipped: "refused_choice" });
+  });
+
   it("is not a damage-aware seat to wait a report for", async () => {
     const counters = new WaveCounters();
     const seated = plan.map((entry) => ({ ...entry, opponent: { actor: "damage-aware", policy_id: "damage-aware@v3" }, policy_seat: "p1" }) as unknown as GamePlan);
@@ -273,8 +279,9 @@ describe("a game the host skipped for a reader capacity refusal", () => {
     for (const bad of [{ plan_index: 1, cause: "feature_rows" }, { plan_index: -1, cause: "feature_rows", detail: "x" }, { plan_index: 1, cause: "feature_rows", detail: 1 }, { plan_index: 1, cause: "reader_capacity", detail: "x" }]) expect(() => parseWaveEvent({ kind: "skipped", skipped: bad })).toThrow(WaveHostError);
   });
 
-  it("is a line of exactly a plan index and the cause reader_capacity", () => {
+  it("is a line of exactly a plan index and a known cause", () => {
     expect(parseWaveEvent({ kind: "skipped", skipped: { plan_index: 3, cause: "reader_capacity" } }).kind).toBe("skipped");
+    expect(parseWaveEvent({ kind: "skipped", skipped: { plan_index: 3, cause: "refused_choice" } }).kind).toBe("skipped");
     for (const bad of [{ kind: "skipped" }, { kind: "skipped", skipped: { plan_index: 3 } }, { kind: "skipped", skipped: { plan_index: -1, cause: "reader_capacity" } }, { kind: "skipped", skipped: { plan_index: 1.5, cause: "reader_capacity" } }, { kind: "skipped", skipped: { plan_index: 3, cause: "other" } }, { kind: "skipped", skipped: { plan_index: 3, cause: "reader_capacity", extra: 1 } }, { kind: "skipped", skipped: [] }]) {
       expect(() => parseWaveEvent(bad)).toThrow(WaveHostError);
     }

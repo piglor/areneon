@@ -170,11 +170,19 @@ def test_what_is_not_there_is_named(tmp_path: Path, capsys: pytest.CaptureFixtur
     assert json.loads(capsys.readouterr().out)["adoptable"] is True
 
 
-def test_a_population_has_no_single_pair() -> None:
+def test_a_population_has_no_single_pair(capsys: pytest.CaptureFixture[str]) -> None:
     root = Path(__file__).resolve().parents[3] / "fixtures" / "loop" / ACTIVE_FORMAT
     with pytest.raises(LoopError, match="reads a single lineage"):
         adoptable(root / "population-run")
     assert native_answer(root / "population-run") is None  # so its export is what it was
+    # Asked for the origin of a member, it says that this proves nothing of the engine.
+    run = root / "population-run"
+    record = next((run / "generations").rglob("records/**/battle.json"))
+    pair = json.loads(record.read_text())["checkpoint_id"]
+    ask = ["classify", "--run-dir", str(run), "--candidate", pair, "--opponent", pair]
+    assert checkpoint_main(ask) == 0
+    found = json.loads(capsys.readouterr().out)
+    assert (found["adoption"], found["adoption_evidence"]) == (None, False)
 
 
 # -- what is declared is accounted for -------------------------------------------------------------

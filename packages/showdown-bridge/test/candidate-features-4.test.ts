@@ -1,4 +1,5 @@
 // `probe-damage/4` against `probe-damage/1`, row by row over the committed random games, and its forms against the engine's own damage.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { createInterpreter, type PublicMon, type PublicState } from "@areneon/public-state";
@@ -29,7 +30,7 @@ const stateAfter = (lines: readonly string[], seat: Seat): PublicState => {
 const requestsOf = (lines: readonly string[]): number[] => lines.flatMap((line, index) => (line.startsWith("|request|{") && (JSON.parse(line.slice("|request|".length)) as { active?: unknown }).active !== undefined ? [index] : []));
 const input = (lines: string[], seat: Seat, regime: "closed" | "open" = "closed") => ({
   channel: playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines }, regime),
-  candidates: enumerateCandidates(decodeRequest((lines.at(-1) as string).slice("|request|".length))).candidates,
+  candidates: enumerateCandidates(withoutTurnChoice(decodeRequest((lines.at(-1) as string).slice("|request|".length)))).candidates,
 });
 const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(GOLDEN_FORMAT).mod);
 

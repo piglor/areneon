@@ -283,8 +283,8 @@ impl<E: Engine> Host<E> {
         })
     }
 
-    /// Let the attempt skip a game whose reader refuses a line for capacity or whose feature rows cannot be built: the game has no record and no rows, the
-    /// next game of the plan takes its slot and [`Host::skipped`] names it. The skips are held to [`skip_cap`] of the
+    /// Let the attempt skip a game whose reader refuses a line for capacity, whose engine refuses a candidate it listed as
+    /// legal, or whose feature rows cannot be built: the game has no record and no rows, the next game of the plan takes its slot and [`Host::skipped`] names it. The skips are held to [`skip_cap`] of the
     /// plan's games; one more fails the attempt, and any other reader refusal still does. Call it before the first
     /// `advance`.
     #[must_use]

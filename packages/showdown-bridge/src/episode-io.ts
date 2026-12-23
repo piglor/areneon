@@ -16,6 +16,7 @@ import { nodeSha256, playerChannel } from "./player-channel.ts";
 import type { BattleRecord, Player } from "./runner.ts";
 import { sheetRegimeOf, type TeamSheets } from "./team-sheet-binding.ts";
 import { type DataClass, higherClass, type StampedTeam, type SyntheticTeamHashes, teamHash } from "./team-class.ts";
+import { CANDIDATE_RULE, decisionWaiting } from "./waiting-switches.ts";
 
 export class EpisodeError extends Error {
   override name = "EpisodeError";
@@ -101,6 +102,8 @@ export async function decisionObservations(episode: Episode): Promise<Observatio
  * - It is also checked against the runtime, which the schema cannot: a
  *   `league` or `evaluation` battle on A1 has the seed it ran with, and one
  *   on A2 has none (a challenge cannot be seeded).
+ * - A `candidate_rule` is refused when no decision needs it. An Episode that
+ *   lacks it where it would change a list is an older one and keeps its lists.
  *
  * - A team labelled `synthetic` must hash to a member of `known_synthetic`
  *   (required: omitting it would leave the class unchecked). The stored Episode
@@ -156,6 +159,9 @@ async function read(value: unknown, engine: Engine | undefined): Promise<{ episo
   const sim = engine ?? pinnedEngine();
   const channel = episodeChannel(episode, sheetRegimeOf(sim.commit, episode.provenance.manifest.format_id));
   const ended = resultOf(channel.lines);
+  if (episode.provenance.candidate_rule !== undefined && decisionWaiting(episode).size === 0) {
+    throw new EpisodeError("the Episode names a candidate rule that changes none of its lists");
+  }
   if (ended.winner !== episode.result.winner || ended.turns !== episode.result.turns) {
     throw new EpisodeError(`the result ${JSON.stringify(episode.result)} is not the channel's ${JSON.stringify(ended)}`);
   }
@@ -326,11 +332,12 @@ export async function episodeFromRecord(
       };
     });
   // Read back through the reader, on a copy: the record stays the caller's.
+  const candidate_rule = decisionWaiting({ player, channel: record.channels[player], decisions }).size === 0 ? {} : { candidate_rule: CANDIDATE_RULE };
   const built = {
     schema_version: 1,
     data_class,
     rights: rightsFor(data_class),
-    provenance: { runtime: "A1", behaviour_policy_id, manifest: record.manifest, ...(stored && { collection: stored }) },
+    provenance: { runtime: "A1", behaviour_policy_id, manifest: record.manifest, ...(stored && { collection: stored }), ...candidate_rule },
     player,
     team,
     channel: record.channels[player],

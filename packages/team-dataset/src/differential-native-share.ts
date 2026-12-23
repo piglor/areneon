@@ -11,6 +11,7 @@ import {
   driveSync,
   type Engine,
   enumerateCandidates,
+  withRecordedSwitches,
   FeatureBuildError,
   type FeatureSetId,
   mechanicsQueryHash,
@@ -92,7 +93,7 @@ export function measureShare(engine: Engine, configs: HarnessConfigs, ledger: Ba
         if (!line.startsWith("|request|")) return;
         const decoded = decodeRequest(line.slice("|request|".length));
         if (decoded.phase === "wait") return;
-        const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+        const candidates = enumerateCandidates(withRecordedSwitches(decoded, lines, i)).candidates.map(({ choice, pending }) => ({ choice, pending }));
         const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) }, sheets);
         let refused = 0;
         const ask = (query: ParsedMechanicsQuery): unknown => {

@@ -36,6 +36,7 @@ import {
   driveSync,
   type Engine,
   enumerateCandidates,
+  withRecordedSwitches,
   exportPaste,
   FeatureBuildError,
   type GenerationTeamPool,
@@ -193,7 +194,7 @@ export function builderQueries(h: NativeHarness, battles: readonly RandomBattleF
         if (!line.startsWith("|request|")) return;
         const decoded = decodeRequest(line.slice("|request|".length));
         if (decoded.phase === "wait") return;
-        const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+        const candidates = enumerateCandidates(withRecordedSwitches(decoded, lines, i)).candidates.map(({ choice, pending }) => ({ choice, pending }));
         const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) }, sheets);
         try {
           driveSync(buildFeaturesG(h.engine, configsOf(h, featureSet), channel, team, candidates, memo, featureSet), ask);
@@ -273,7 +274,7 @@ export function rowsEquality(h: NativeHarness, corpus: { id: string; dir: string
         if (!line.startsWith("|request|")) return;
         const decoded = decodeRequest(line.slice("|request|".length));
         if (decoded.phase === "wait") return;
-        const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+        const candidates = enumerateCandidates(withRecordedSwitches(decoded, lines, i)).candidates.map(({ choice, pending }) => ({ choice, pending }));
         const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
         const build = (memo: ReturnType<typeof createFeatureMemo>, run: (q: ParsedMechanicsQuery) => MechanicsResult): { digest: string; refused: boolean; ms: number } => {
           const t0 = performance.now();

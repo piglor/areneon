@@ -4,7 +4,7 @@
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACTIVE_FORMAT, loadEngine, showdownBattleBackend, TraceRecordError } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, EnumeratorDefectError, loadEngine, showdownBattleBackend, TraceRecordError } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { CampaignError, campaignSeed, type CampaignSource, reRecordAll, reRecordUnplayable, type UnplayableBattle, unplayableBattles, unplayableVerifier } from "../src/native-campaign.ts";
@@ -95,5 +95,12 @@ describe("the ledger with an actor-forfeit battle", () => {
     expect([...held]).toEqual([1]);
     unplayableVerifier(source, held)(line(1));
     expect(unplayableBattles([line(1)], 5)).toEqual([{ index: 1, engine_error: "pair-actor-forfeit" }]);
+  });
+});
+
+describe("a shard with a battle whose list of choices offers what the engine refuses", () => {
+  it("ends: that is a defect of the list, and no unplayable battle", async () => {
+    const refused = [{ choice: "pass, switch 4", legal: false as const, error: "Can't switch: The Pokémon in slot 4 can only switch in once" }];
+    await expect(runShard(ports(throwsAt(0, new EnumeratorDefectError(refused))), [0, 1], 1, join(tmp(), "s.jsonl"))).rejects.toThrow("enumerated choice");
   });
 });

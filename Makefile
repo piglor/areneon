@@ -37,7 +37,7 @@ sample-engine:
 # rust-toolchain.toml (rustup installs it on first use). Before anything of the fork is built, its supply-chain
 # invariants are checked (packages/showdown-bridge/test/ninjask-tree.test.ts: no build.rs, no .cargo, no [patch], crates.io
 # with checksums only), the assembled package is made from nothing (a file of an older commit cannot linger), and the
-# fork's pools/ (real public player teams, which nothing here reads) is kept out of the working tree (sparse checkout).
+# fork's pools/ (real public player teams, in its older commits only; nothing here reads them) is kept out of the working tree (sparse checkout).
 # The package has no Showdown beside it (it is not a source checkout), so its game data is exported here, from THIS
 # repository's pinned Showdown (`make showdown` first, or NINJASK_REFEREE=<a built checkout at the pin>), into
 # .tmp/ninjask/data/format/, and held to the fork's refsim/PROVENANCE.json (sizes and hashes of the bundled formats).

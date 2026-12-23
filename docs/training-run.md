@@ -238,6 +238,9 @@ and exploiter seats are still refused.
 The run's `metrics/g<NNNNNN>.json` has the resident-set peaks of the driver, the largest game
 process and the largest policy worker (`peak_rss_bytes`, Linux, optional) and the peak reserved
 accelerator memory (`peak_accelerator_reserved_bytes`, optional), so a run reports what it used.
+`device_memory_at_end` (a CUDA learner only) is the memory in use on the learner's device at the end of training, every
+process counted, and the device's total. With `--native-workers` the inference service stays on the device while the
+learner trains: what it holds is about `in_use` less the peak reserved memory, and `in_use` must stay well under `total`.
 The driver's figure is the process's high-water mark so far, not the generation's.
 
 ## 4. Look at a generation: the progress evaluation
@@ -1473,8 +1476,9 @@ only comparing it with an earlier head shows that lines are gone.
 
 `loop provenance` asks the same question before it exports a run with natively played games, and puts the answer into
 the export (`adoption.json`). With `--not-for-adoption` it exports the run all the same, and marks the export. `--mark-refused`
-does that only when the answer is no, and warns: a tool that copies runs of any kind uses it. Neither helps when
-`backend-events.jsonl` is damaged, a cut last line included: the run cannot be exported until the log is repaired.
+does that only when the answer is no, and warns: a tool that copies runs of any kind uses it. Neither helps when a
+whole line of `backend-events.jsonl` is wrong or the chain is broken: the run cannot be exported until the log is repaired. A torn last
+line, which a crash leaves, is only a warning. A log that lacks events the newest generation still holds is a reason against adoption.
 `areneon_ml.checkpoint classify` and `independent` print the answer, and `adoption_evidence: false` for a marked export and for
 one that carries no answer; for a run that never played natively, ask with `--run-dir`.
 
@@ -1746,6 +1750,13 @@ operational (no record or hash changes) and training, resume and `provenance` ne
 
 A run whose config declares `generation.backends` plays its generations through the attempt machine (ADR-032). A generation that does not commit (attempts exhausted, a failed discard, a canary halt) still leaves the events it wrote (ledger revocations, taints, a mode change to Showdown): the play script writes them to its `--native-summary` file (`aborted: true`, atomically: temporary file, fsync, rename) before it exits non-zero, and the driver appends them to the run log under the run lock. A resume appends any that a crash kept out of the log (`recover_aborted`); a summary file it cannot read is refused and left in place, never deleted. If the Node process dies before it writes the summary, the events are lost and a retry replays the same plan. `--journaled-heads FILE` (a JSON list of `{seq, hash}` chain heads the owner journaled outside the run) is required once the run log holds an owner `clear`, and is refused for a run that declares no backend.
 
+**A damage row that differs from Showdown's.** Each native generation computes the damage rows of a sample of its games again on Showdown. If one differs, the attempt is thrown away and the run plays on Showdown, which is much slower, until the owner decides. Every earlier generation that played natively is marked as well.
+
+- The watchdog prints a `WARNING` with the generation, the time, the reason and the marked generations. The run report has the same sentence at the top.
+- A pair that learned from a marked generation can't be adopted: `python -m areneon_ml.loop adoptable --run-dir RUN --generation N` refuses it. `loop provenance` refuses the run as well, unless you ask for an export that is marked as no evidence for adoption (`--not-for-adoption` or `--mark-refused`). Pulling the run from the archive works, warns, and marks its export in the same way.
+- **Known limit:** the mark is an event in `backend-events.jsonl`, and the halted generation keeps a copy once it has committed. If somebody deletes the log after the halt and before that commit, the mark can be lost. Only a log head that was written down outside the run (`event_log_head`, `--journaled-heads`) shows that events are missing.
+- Only the owner may lift the mark, with a `clear` event after the cause is known. **No command writes that event yet**, so today a mark stays: `switch-backend` changes only where the run plays.
+
 ### Running a native run (the owner's M-A command)
 
 A run that declares `generation.backends` plays each generation in one game process: leave `--game-processes` at 1 (the loop refuses any other number).
@@ -1762,7 +1773,7 @@ A second entry may name the native mechanics probe and its ledger: `{ "kind": "p
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-44618a3a-c661b677a5db.jsonl --out .tmp/native-ledger.jsonl
+  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-66948e3d.jsonl --out .tmp/native-ledger.jsonl
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
@@ -1858,7 +1869,7 @@ What differs from the M-A preparation:
 
 - The run config names a candidate feature set (`model.encoder.options.candidate_features`, e.g. `{"feature_set": "probe-outcome/1"}`; copy the config the M-B run trains with). `--arm mb` refuses a config without one, and the policy id and checkpoints must be those of that config (the id carries the features; run `-m areneon_ml.loop run ... --generations 0` with this config for the checkpoints P and B). The Showdown arm of the same run reads the same file and computes the features with the pinned probe, inline.
 - `ARENEON_NINJASK_PROBE` (or `--ninjask-probe`) is the built `ninjask-probe` of the module root `.tmp/ninjask` (`target/release/ninjask-probe`), whose `build.json` must name the clean pinned fork commit; `--ninjask-data` is the data directory (it holds `format/<format_id>.json`). Both are held before anything starts.
-- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-44618a3a.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
+- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-66948e3d.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
 
 The window (same machine conditions as M-A):
 
@@ -1869,7 +1880,7 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mb --out .tmp/m
   --worker-python .venv/bin/python --ids-python .venv/bin/python --backend-ledger .tmp/native-ledger.jsonl \
   --ninjask-python /path/to/python3.12 --ninjask-data $PWD/.tmp/ninjask/data --ninjask-pythonpath $PWD/.tmp/ninjask/python \
   --ninjask-probe $PWD/.tmp/ninjask/target/release/ninjask-probe \
-  --native-probe-ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-44618a3a.jsonl \
+  --native-probe-ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-66948e3d.jsonl \
   --native-threads 1 --policy-workers 1
 node packages/team-dataset/scripts/throughput-bench.ts ratios .tmp/mb/out/mb-sd-r* .tmp/mb/out/mb-nat-r*
 node packages/team-dataset/scripts/throughput-bench.ts summarise .tmp/mb/out .tmp/ma/out
@@ -1969,7 +1980,7 @@ ls .tmp/loop-py/python/areneon_loop_py.abi3.so .tmp/loop-py/build.json   # the s
 
 ```bash
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-44618a3a-c661b677a5db.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
+  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-66948e3d.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
 gh run download <native-seat-admission run id> --name native-seat-admission-<sha8> --dir .tmp/mc/seat      # then: cp .tmp/mc/seat/seat-record.json .tmp/mc/seat-record.json
 ```
 
@@ -2056,7 +2067,7 @@ The seat's configuration carries `form_table`, so a declared Mega Evolution is n
 ```bash
 SEAT=$(jq -r .record.backend.backend_commit .tmp/mc/seat-record.json)
 jq -n --arg root "$PWD" --arg backend "$SEAT" --arg probe "$(jq -r .fork_commit .tmp/ninjask/build.json)" --arg sd "$(git rev-parse HEAD:vendor/pokemon-showdown)" \
-  --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.a2eddd7d-44618a3a.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
+  --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.a2eddd7d-66948e3d.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
   '{root:$root, backend_commit:$backend, probe_commit:$probe, showdown_commit:$sd, probe_bin:($root+"/.tmp/ninjask/target/release/ninjask-probe"),
     probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmc.json"),
     ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmc/form-table.json"),
@@ -2153,6 +2164,8 @@ Each run leaves one file in `.tmp/mc/out/<run id>/`:
 - `generation-run.json`: the run's measurements, one record per generation (games, native games, decisions, CPU and wall time of the process tree, shadow and audit counts), the teardown and the start-up breakdown (`startup`). This is what the verdict reads.
 - `generation-void.json`: the run's id and the reason it has no measurement. The reason names the rule that broke (not idle before the run, a session that died or took too long, an unreadable generation, a shadow difference, a CPU total that does not agree, a process left behind). When the session's output did not close after its processes were ended, the reason also says so and lists the session pids still present: look for them with `ps`.
 - `generation-cost-run.json`: the full-audit cost run's record (reported apart in the verdict).
+
+If `mc-generations.ts` itself is ended (Ctrl-C, a kill, a crash), it does not end the play session it started: on a machine of your own, look for processes that are left (`ps -eo pid,sid,args | grep -E 'play-generation|native_play|wave-worker'`, and `nvidia-smi`) and end them before the next run.
 
 The exit code of `mc-generations.ts` is 0 for a record, 1 for a void run and 2 when a rule refused it before anything started (a usage error, a checkpoint or config rule; nothing is written).
 

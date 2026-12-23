@@ -103,7 +103,7 @@ for (const variant of VARIANTS) describe.skipIf(!available || (variant.regimes &
     const source = join(DATASETS_DIR(FORMAT), "fixtures-v1");
     const tiny = activeFormatSample(json<{ generation: Record<string, unknown>; seeds: Record<string, unknown>; model: { encoder: object } }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"));
     const backends = [{ kind: "battle-native", backend_format: ledger.backend.backend_format, backend_commit: ledger.backend.backend_commit, admission_hash: admissionHash(ledger), routing_format: 2, tier: ledger.tier }];
-    const { admission_hash } = json<{ admission_hash: string }>(ROOT, nativeLedgerPath(FORMAT, "damage-report"));
+    const { admission_hash } = json<{ admission_hash: string }>(ROOT, nativeLedgerPath(FORMAT, "probe-report"));
     const probe = { kind: "probe-native", backend_format: NATIVE_PROBE_FORMAT, backend_commit: PINNED_NINJASK_COMMIT, admission_hash };
     // What this checkout computes for the set, as a run config names it.
     const asked = { ...tiny, model: { ...tiny.model, encoder: { ...tiny.model.encoder, options: { candidate_features: { feature_set: FEATURE_SET, feature_set_hash: "0".repeat(64) } } } } };

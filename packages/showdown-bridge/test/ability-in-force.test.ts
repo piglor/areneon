@@ -1,5 +1,6 @@
 // The ability in force as a damage query declares it (`ability`, beside a set that stays legal), against the engine's own damage in a battle where
 // the Pokemon really has it, and how `probe-damage/4` reads it from the player's own channel.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import type { PublicMon } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
 import { emitted } from "../src/battle-trace.ts";
@@ -172,7 +173,7 @@ describe("the field in the contract and beside the other engines", () => {
 
 const input = (lines: string[]) => ({
   channel: playerChannel({ schema_version: 1, data_class: "synthetic", player: "p1", lines }),
-  candidates: enumerateCandidates(decodeRequest((lines.at(-1) as string).slice("|request|".length))).candidates,
+  candidates: enumerateCandidates(withoutTurnChoice(decodeRequest((lines.at(-1) as string).slice("|request|".length)))).candidates,
 });
 /** Our channel up to the first move request, `happened` put in before it and the request's own ability changed to `ours`. */
 function channelOf(own: PokemonSet, foe: PokemonSet, happened: string[], ours?: string): string[] {

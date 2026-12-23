@@ -10,11 +10,11 @@ import { ACTIVE_FORMAT, activeFormatSample, computedFeatureSetup, nativeLedgerPa
 import { afterAll, describe, expect, it } from "vitest";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { REPO_ROOT } from "../src/fixtures.ts";
-import { checkFeaturesServed, nativeFeaturesConfig, NativeFeaturesConfigError, probeLedgerPath } from "../src/native-features-config.ts";
+import { checkFeaturesServed, nativeFeaturesConfig, NativeFeaturesConfigError } from "../src/native-features-config.ts";
 import { engine } from "./support.ts";
 
 const sample = (name: string) => JSON.parse(readFileSync(join(SAMPLES_DIR, `v1/training-run-config/valid/${name}.json`), "utf8")) as { generation: { backends: Record<string, unknown>[] }; model: { encoder: object } };
-const LEDGER = (JSON.parse(readFileSync(join(REPO_ROOT, nativeLedgerPath(ACTIVE_FORMAT, "damage-report")), "utf8")) as { admission_hash: string }).admission_hash;
+const LEDGER = (JSON.parse(readFileSync(join(REPO_ROOT, nativeLedgerPath(ACTIVE_FORMAT, "probe-report")), "utf8")) as { admission_hash: string }).admission_hash;
 
 function raw(change: { set?: string | null; hash?: string; probe?: Record<string, unknown> | null } = {}) {
   const tiny = activeFormatSample(sample("tiny"));
@@ -36,8 +36,7 @@ afterAll(() => rmSync(dir, { recursive: true, force: true }));
 describe("nativeFeaturesConfig", () => {
   it("names the run's own ledger and the SHA-256 of every file a worker reads", () => {
     const found = nativeFeaturesConfig(engine, run(), "/data", 3);
-    expect(found.ledger).toBe(nativeLedgerPath(ACTIVE_FORMAT, "damage-ledger"));
-    expect(found.ledger).toBe(probeLedgerPath(ACTIVE_FORMAT, LEDGER));
+    expect(found.ledger).toBe(nativeLedgerPath(ACTIVE_FORMAT, "probe-ledger"));
     for (const file of ["ledger", "form_table", "mechanics"] as const) expect(found.sha256[file], file).toBe(createHash("sha256").update(readFileSync(join(REPO_ROOT, found[file]))).digest("hex"));
     expect(found).toMatchObject({ probe_commit: PINNED_NINJASK_COMMIT, showdown_commit: engine.commit, probe_dex: `/data/format/${ACTIVE_FORMAT}.json`, pinned_processes: 3 });
     expect(found.pinned.args.at(-1)).toBe("--whole");
@@ -49,10 +48,6 @@ describe("nativeFeaturesConfig", () => {
     refused({ set: null }).toThrow("does not read candidate_features");
     refused({ hash: "5".repeat(64) }).toThrow("which this checkout computes as");
     refused({ probe: null }).toThrow("names no native probe ledger");
-    refused({ probe: { admission_hash: "6".repeat(64) } }).toThrow("not a committed ledger of the live pins");
-    // The live ledger of every query kind is no ledger of the damage features, though it is committed for the same pins.
-    const shared = (JSON.parse(readFileSync(join(REPO_ROOT, nativeLedgerPath(ACTIVE_FORMAT, "probe-report")), "utf8")) as { admission_hash: string }).admission_hash;
-    refused({ probe: { admission_hash: shared } }).toThrow("not a committed ledger of the live pins");
     refused({ probe: { admission_hash: `${LEDGER.slice(0, 12)}${"0".repeat(52)}` } }).toThrow("its admission_hash differs");
     refused({ probe: { backend_commit: "7".repeat(40) } }).toThrow("another native probe than the live one");
     for (const count of [0, 17, 1.5]) expect(() => nativeFeaturesConfig(engine, run(), "/data", count)).toThrow("from 1 to 16");

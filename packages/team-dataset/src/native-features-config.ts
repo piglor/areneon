@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Engine, featureSetup, NATIVE_LEDGER_SUFFIX, NATIVE_PROBE_FORMAT, PINNED_NINJASK_COMMIT, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, featureSetup, NATIVE_PROBE_FORMAT, nativeLedgerPath, PINNED_NINJASK_COMMIT, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { REPO_ROOT } from "./fixtures.ts";
 import { readProbeLedger } from "./native-probe-route.ts";
 
@@ -38,25 +38,22 @@ export interface NativeFeaturesConfig {
 /** The run's native probe entry (`generation.backends`), when it has one. */
 export const probeBackendOf = (config: TrainingRunConfig) => config.generation.backends?.find((entry) => entry.kind === "probe-native");
 
-/** The committed probe ledger of the live pins with this admission hash: its name carries the hash's first twelve digits. */
-export const probeLedgerPath = (format: string, admissionHash: string): string => `config/backends/${format}.native-probe.admission.${NATIVE_LEDGER_SUFFIX}-${admissionHash.slice(0, 12)}.jsonl`;
-
 /**
  * The features configuration of `config`, whose rows a worker builds. `ninjaskData` is the directory of the fork's format exports. Refused:
  * a run without the `candidate_features` option; one whose set this checkout computes another hash for; one that does not name its probe
- * ledger, or names one that is not committed or not of the live pins.
+ * ledger, or names another one than the committed ledger of the live pins.
  */
 export function nativeFeaturesConfig(engine: Engine, config: TrainingRunConfig, ninjaskData: string, pinnedProcesses = 1): NativeFeaturesConfig {
   const { format_id } = config;
   if (featureSetup(engine, config) === undefined) throw new NativeFeaturesConfigError("the run's encoder does not read candidate_features: its service takes no --features-config");
   const entry = probeBackendOf(config);
   if (entry === undefined) throw new NativeFeaturesConfigError("the run names no native probe ledger (a probe-native entry of generation.backends)");
-  const paths = { ledger: probeLedgerPath(format_id, entry.admission_hash), form_table: `fixtures/showdown/${format_id}/form-table.json`, mechanics: `config/mechanics/${format_id}.json` };
+  const paths = { ledger: nativeLedgerPath(format_id, "probe-ledger"), form_table: `fixtures/showdown/${format_id}/form-table.json`, mechanics: `config/mechanics/${format_id}.json` };
   let bytes: Buffer[];
   try {
     bytes = FILES.map((file) => readFileSync(join(REPO_ROOT, paths[file])));
   } catch {
-    throw new NativeFeaturesConfigError("the probe ledger the run names is not a committed ledger of the live pins");
+    throw new NativeFeaturesConfigError("this checkout has no probe ledger of the live pins");
   }
   try {
     readProbeLedger((bytes[0] as Buffer).toString("utf8"), engine, { backend_format: NATIVE_PROBE_FORMAT, backend_commit: PINNED_NINJASK_COMMIT }, { admission_hash: entry.admission_hash });

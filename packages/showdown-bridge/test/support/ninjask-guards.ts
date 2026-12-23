@@ -158,7 +158,7 @@ export const ALLOWED = new Set([
 export const GUARDS = new Set(["packages/showdown-bridge/test/ninjask-pin.test.ts", "packages/showdown-bridge/test/ninjask-tree.test.ts", "packages/showdown-bridge/test/support/ninjask-guards.ts"]);
 /** The only places outside it that build the engine: the Makefile target `ninjask` and the job `ninjask` of the CI workflow. */
 export const BUILD_FILES = new Set(["Makefile", ".github/workflows/ci.yml", `.github/workflows/${NATIVE_MODULE_WORKFLOW}`, `.github/workflows/${NATIVE_SEAT_ADMISSION_WORKFLOW}`, `.github/workflows/${NATIVE_CAMPAIGN_WORKFLOW}`, NATIVE_MODULE_FETCH, NATIVE_MODULE_HELPER]);
-/** The vendored tree carries real public player teams (pools/, third-party, attributed in its NOTICE): nothing here reads them. */
+/** The fork's older commits carry real public player teams (pools/, third-party): nothing here reads them. */
 export const POOLS = /ninjask\/pools|vgcpastes/i;
 export const TEXT = /\.(ts|js|mjs|cjs|py|sh|json|jsonl|ya?ml|toml|sql|html|css)$|^Makefile$/;
 
