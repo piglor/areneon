@@ -5,21 +5,11 @@ name: learning-rate-pilot-smoke
 # network, checked, copied and matched on the CPU. Then it runs once more, to prove that a rerun trains nothing again.
 # Only for pull requests that touch what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
 on:
-  pull_request:
-    paths:
-      - .github/workflows/learning-rate-pilot-smoke.yml
-      - config/evaluation/rate-pilot-teams.json
-      - config/experiments/learning-rate-pilot.json
-      - config/training/colab-speed-test-inputs.json
-      - notebooks/learning-rate-pilot.ipynb
-      - scripts/learning_rate_pilot.py
-      - scripts/native_profile.py
-      - scripts/speed_test.py
-      - tests/scripts/run_notebook.py
-      - tests/scripts/test_learning_rate_pilot_notebook.py
-  workflow_dispatch:
+  push:
+    branches: [1808-pilot-rehearsal]
 
 permissions:
+  actions: read
   contents: read
 
 concurrency:
@@ -35,6 +25,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: REHEARSAL ONLY, the module from the packed artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          name=native-module-40f6cb9a966d
+          sudo mkdir -p /opt/rehearsal-module && sudo chown "$USER" /opt/rehearsal-module
+          gh run download 51307063745 --repo "$GITHUB_REPOSITORY" --name native-module-release --dir "/opt/rehearsal-module/$name"
+          ls -l "/opt/rehearsal-module/$name"
       # As root, like a rented runtime: the install uses apt-get and the system Python.
       - name: the notebook from its first cell to its last in smoke mode, once for each setting
         run: |
