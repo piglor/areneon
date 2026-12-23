@@ -57,7 +57,7 @@ def use(side):
     print("SIDE", side, hashlib.sha256(worker.read_bytes()).hexdigest()[:12], flush=True)
 
 
-kept, files = {}, {}
+kept, files, envs = {}, {}, []
 remove = shutil.rmtree
 
 
@@ -67,6 +67,8 @@ def keep(path, *a, **k):
         kept[f.name] = json.loads(f.read_text())
     for f in sorted(work.glob("play/g*/**/*")):
         if f.is_file():
+            if f.name == "inference-env.json":
+                envs.append([str(f.relative_to(work.parent)), json.loads(f.read_text())["r_inv"]])
             files[str(f.relative_to(work / "play"))] = hashlib.sha256(f.read_bytes()).hexdigest()
     remove(path, *a, **k)
 
@@ -153,61 +155,43 @@ def play(name, side):
     return out, dict(files)
 
 
-runs = [
-    play("before-a", "before"),
-    play("after-a", "after"),
-    play("after-b", "after"),
-    play("before-b", "before"),
-]
+gates = root / ".tmp/trial-gates"
+gates.mkdir()
+os.environ["TRIAL_GATES"] = str(gates)
+runs, told = [], []
+for n, side in enumerate(("before", "after", "after", "before", "after", "before")):
+    for f in gates.iterdir():
+        f.unlink()
+    runs.append(play(f"{side}-{n}", side))
+    told.append({f.name: json.loads(f.read_text()) for f in sorted(gates.iterdir())})
 assert all(found for _, found in runs), "a run was void"
 reference = runs[0][1]
-print("FILES", len(reference), "in", sorted({name.split("/")[1] for name in reference}))
+
+
+def paths(a, b, at=""):
+    if isinstance(a, dict) and isinstance(b, dict):
+        return [
+            p for k in sorted(a.keys() | b.keys()) for p in paths(a.get(k), b.get(k), f"{at}/{k}")
+        ]
+    return [] if a == b else [f"{at}: {json.dumps(a)[:300]} | {json.dumps(b)[:300]}"]
+
+
 bad = 0
-for out, found in runs[1:]:
+for (out, found), gate in zip(runs, told):
     differ = sorted(n for n in reference.keys() | found.keys() if reference.get(n) != found.get(n))
     bad += len(differ)
     print(
         "COMPARED",
         out["run"],
-        "with before-a:",
+        "with",
+        runs[0][0]["run"],
         len(found),
         "files,",
         len(differ),
         "differ",
         differ[:12],
-        flush=True,
     )
-stats = root / ".tmp/trial-stats"
-stats.mkdir()
-os.environ["TRIAL_STATS"] = str(stats)
-os.environ["NODE_OPTIONS"] = f"--cpu-prof --cpu-prof-dir={stats}"
-_, found = play("stats", "stats")
-print("STATS same files:", found == reference)
-for f in sorted(stats.glob("*.json")):
-    print("SHEET_THREAD", f.name, f.read_text())
-for f in sorted(stats.glob("*.cpuprofile"), key=lambda f: -f.stat().st_size)[:4]:
-    profile = json.loads(f.read_text())
-    nodes = {n["id"]: n for n in profile["nodes"]}
-    own = {}
-    for node, dt in zip(profile["samples"], profile["timeDeltas"]):
-        own[node] = own.get(node, 0) + dt / 1000
-    parent = {c: n["id"] for n in profile["nodes"] for c in n.get("children", [])}
-    name = lambda n: (
-        n["callFrame"]["functionName"]
-        + " "
-        + n["callFrame"]["url"].rsplit("/", 1)[-1]
-        + ":"
-        + str(n["callFrame"]["lineNumber"])
-    )
-    whole = {}
-    for node, ms in own.items():
-        seen, at = set(), node
-        while at is not None:
-            seen.add(name(nodes[at]))
-            at = parent.get(at)
-        for n in seen:
-            whole[n] = whole.get(n, 0) + ms
-    top = sorted(whole.items(), key=lambda kv: -kv[1])[:90]
-    print("INCLUSIVE", f.name, json.dumps({k: round(v) for k, v in top}), flush=True)
+    print("GATES", out["run"], sorted(gate), paths(told[0], gate), flush=True)
+print("ENVIRONMENTS", json.dumps(envs))
 print("ALL", json.dumps([out for out, _ in runs]))
 sys.exit(1 if bad else 0)

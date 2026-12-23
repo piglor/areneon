@@ -573,6 +573,13 @@ class InferenceService:
             )
         report["batching"] = "mixed" if self.mix_workers else "per_worker"
         chained = sha256_hex(jcs({"prev": self._chain, "gate": report}))
+        if os.environ.get("TRIAL_GATES"):  # THROWAWAY: what the hash is made of
+            told = {
+                "prev": self._chain,
+                "gate": report,
+                "plan": {f"{k[0]}-{k[1]}": [rinv.query_key(q) for q in v] for k, v in plan.items()},
+            }
+            Path(os.environ["TRIAL_GATES"], f"g{generation}.json").write_text(json.dumps(told))
         document = dict(started.document)
         document["r_inv"] = fp.r_inv_entry(True, self._rinv_queries, chained)
         _replace_environment(started.directory, document)
