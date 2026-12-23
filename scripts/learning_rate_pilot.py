@@ -57,6 +57,8 @@ CONFIG_REFUSED = 3
 CHECKED = (0, 1)
 #: Games of one pair of teams, one from each seat; a pair's score is 0 to 4 half-games.
 SEATS, HALVES = 2, 4
+#: How a game can end for the network that is evaluated. A forfeit is in no other number.
+ENDS = ("wins", "losses", "ties", "forfeits", "forfeits_of_opponent")
 POLL_SECONDS = 15.0
 #: One evaluation game, as measured on a desktop PC; nobody has measured it on the rented machine.
 MATCH_SECONDS = 1.1
@@ -195,8 +197,8 @@ def health(stage: Stage, run_dir: Path, generation: int) -> dict[str, Any]:
     return report
 
 
-def evaluate(stage: Stage, run_dir: Path, generation: int, games: int) -> list[int]:
-    """The score of each pair of teams, in half-games, of one generation in the declared match."""
+def evaluate(stage: Stage, run_dir: Path, generation: int, games: int) -> dict[str, Any]:
+    """The declared match of one generation: the score of each pair of teams, and how its games ended."""
     declared = stage.declaration["evaluation"]
     out = run_dir.with_name(f"progress-g{generation}")
     shutil.rmtree(out, ignore_errors=True)
@@ -222,23 +224,36 @@ def evaluate(stage: Stage, run_dir: Path, generation: int, games: int) -> list[i
     if done.returncode != 0:
         raise Refused(f"the match of generation {generation} failed: {done.stderr[-400:]}")
     record = st.read_json(out / f"g{generation:06d}" / "progress.json")
-    return pair_scores(record, declared["match"], games)
+    return played_match(record, declared["match"], games)
 
 
-def pair_scores(record: Mapping[str, Any], match: str, games: int) -> list[int]:
-    """Games 2k and 2k + 1 are pair k, once from each seat. A forfeit is a loss, a tie counts half."""
+def played_match(record: Mapping[str, Any], match: str, games: int) -> dict[str, Any]:
+    """The pairs' scores in half-games, and the games' ends.
+
+    Games 2k and 2k + 1 are pair k, once from each seat. A forfeit is a loss, a tie counts half.
+    """
     half = {"candidate": 2, "tie": 1, "opponent": 0}
     rows = [row for row in record["games"] if row["match_id"] == match]
     if [row["game"] for row in rows] != list(range(games)):
         raise Refused(f"the match {match} does not have the {games} games asked for")
+    names = {"candidate": "wins", "tie": "ties", "opponent": "losses"}
     points = []
+    ends = dict.fromkeys(ENDS, 0)
     for row in rows:
         outcome = row["outcome"]
         if outcome["kind"] == "forfeit":
-            points.append(0 if outcome["loser"] == "candidate" else 2)
+            own = outcome["loser"] == "candidate"
+            points.append(0 if own else 2)
+            ends["forfeits" if own else "forfeits_of_opponent"] += 1
         else:
             points.append(half[outcome["winner"]])
-    return [points[i] + points[i + 1] for i in range(0, games, SEATS)]
+            ends[names[outcome["winner"]]] += 1
+    turns = next(m["turns_total"] for m in record["matches"] if m["match_id"] == match)
+    return {
+        "pairs": [points[i] + points[i + 1] for i in range(0, games, SEATS)],
+        "ends": ends,
+        "mean_turns": round(turns / games, 1),
+    }
 
 
 # ---- a run on this machine's disk ----
@@ -397,7 +412,7 @@ class Keeper:
 # ---- playing ----
 
 
-Match = Callable[[Stage, Path, int, int], list[int]]
+Match = Callable[[Stage, Path, int, int], dict[str, Any]]
 
 
 @dataclass
@@ -428,12 +443,12 @@ class Session:
     def rows(self, run: Run) -> list[dict[str, Any]]:
         return list((self.store.load(run.key) or {}).get("generations", []))
 
-    def scores(self, run: Run) -> dict[int, list[int]]:
+    def matches(self, run: Run) -> dict[int, dict[str, Any]]:
         """The matches of the weights this run has now: a generation that was played again is another one."""
         made = {row["generation"]: row["checkpoints"] for row in self.rows(run)}
         found = {g: self.store.load(f"match-{run.key}-g{g}") for g in self.games}
         return {
-            g: value["pairs"]
+            g: value
             for g, value in found.items()
             if value is not None and value["checkpoints"] == made.get(g)
         }
@@ -448,7 +463,7 @@ class Session:
 
     def finished(self, run: Run) -> bool:
         return self.out(run) is not None or (
-            self.trained(run) and self.scores(run).keys() == self.games.keys()
+            self.trained(run) and self.matches(run).keys() == self.games.keys()
         )
 
     # -- one run --
@@ -575,7 +590,7 @@ class Session:
             if (why := self.out(run)) is not None:
                 print(f"{run.key}: OUT, {why}", flush=True)
                 return True
-        due = [g for g in self.games if g <= len(rows) and g not in self.scores(run)]
+        due = [g for g in self.games if g <= len(rows) and g not in self.matches(run)]
         if new and self.copies:
             self.keeper.save(run, run_dir, due)
         for generation in due:
@@ -586,10 +601,13 @@ class Session:
 
     def _match(self, run: Run, run_dir: Path, generation: int) -> None:
         weights = manifest(run_dir, generation)["checkpoints"]
-        pairs = self.match(self.stage, run_dir, generation, self.games[generation])
-        self.store.save(f"match-{run.key}-g{generation}", {"checkpoints": weights, "pairs": pairs})
-        share = 100 * statistics.fmean(pairs) / HALVES
-        print(f"{run.key} generation {generation}: {share:.1f}% of the points", flush=True)
+        found = self.match(self.stage, run_dir, generation, self.games[generation])
+        self.store.save(f"match-{run.key}-g{generation}", {"checkpoints": weights} | found)
+        share = 100 * statistics.fmean(found["pairs"]) / HALVES
+        print(
+            f"{run.key} generation {generation}: {share:.1f}% of the points, {found['ends']}",
+            flush=True,
+        )
 
     def wait(self) -> None:
         """Until every match that was begun is stored, or the time is up. A match that failed is an error here."""
@@ -662,40 +680,72 @@ def verdict(
             "why": "both variants are out: the Preview network needs a rate of its own",
         }
     early, late = sorted(int(g) for g in declaration["evaluation"]["games"])
-    count = len(seeds[0][left[0]][late])
     times = declaration["standard_errors"]
+
+    def near_top(name: str, generation: int) -> bool:
+        share = statistics.fmean(statistics.fmean(s[name][generation]) for s in seeds) / HALVES
+        return bool(share * 1_000_000 > declaration["near_top_ppm"])
+
     found: dict[str, Any] = {"seeds": len(seeds)}
     if len(left) == 1:
         winner, why = left[0], "the other variant is out"
     else:
-        one, two = (pooled([seed[name] for seed in seeds], late, count) for name in left)
-        lead, error = mean_and_error([a - b for a, b in zip(one, two, strict=True)])
-        ahead = left[0] if lead > 0 else left[1]
-        sign = 1 if lead > 0 else -1
-        # With two seeds the leader has to lead in both.
-        every = all(
-            sign * (sum(seed[left[0]][late]) - sum(seed[left[1]][late])) > 0 for seed in seeds
-        )
-        found |= {"lead": abs(lead), "lead_error": error, "ahead": ahead}
-        if lead != 0 and abs(lead) >= times * error and every:
-            winner, why = ahead, f"it leads by at least {times} standard errors"
-        else:
+        judged, said = late, ""
+        if any(near_top(name, late) for name in left):
+            judged = early
+            said = f"generation {late} is too close to the top to separate; "
+        if judged == early and any(near_top(name, early) for name in left):
             winner = declaration["fallback"]
-            why = "no difference beyond the noise, so the declared fallback"
+            why = f"{said}so is generation {early}: the declared fallback, which has no alarm"
+        else:
+            count = len(seeds[0][left[0]][judged])
+            one, two = (pooled([seed[name] for seed in seeds], judged, count) for name in left)
+            lead, error = mean_and_error([a - b for a, b in zip(one, two, strict=True)])
+            ahead = left[0] if lead > 0 else left[1]
+            sign = 1 if lead > 0 else -1
+            # With two seeds the leader has to lead in both.
+            every = all(
+                sign * (sum(seed[left[0]][judged]) - sum(seed[left[1]][judged])) > 0
+                for seed in seeds
+            )
+            found |= {"judged_at": judged, "lead": abs(lead), "lead_error": error, "ahead": ahead}
+            if lead != 0 and abs(lead) >= times * error and every:
+                winner = ahead
+                why = f"{said}it leads at generation {judged} by at least {times} standard errors"
+            else:
+                winner = declaration["fallback"]
+                why = (
+                    f"{said}no difference beyond the noise at generation {judged}: "
+                    "the declared fallback"
+                )
     own = [seed[winner] for seed in seeds]
     common = len(own[0][early])  # the early match plays the first pairs of the late one
     before, after = pooled(own, early, common), pooled(own, late, common)
     gain, error = mean_and_error([b - a for a, b in zip(before, after, strict=True)])
-    better = bool(gain > 0 and gain >= times * error)
-    if not better:
+    # Near the top there is little room for a gain, and a network that began with nothing got there by learning.
+    learns = bool(gain > 0 and gain >= times * error) or near_top(winner, late)
+    if not learns:
         why += "; learns too slowly or has stopped; do not start E1 on this"
     return found | {
         "winner": winner,
-        "start": better,
+        "start": learns,
         "why": why,
         "gain": gain,
         "gain_error": error,
     }
+
+
+def fault(limits: Mapping[str, int], matches: Mapping[str, Mapping[str, Any]]) -> str | None:
+    """Why the matches of a run cannot be used: too many of their games ended in a forfeit or a tie."""
+    for generation, match in sorted(matches.items(), key=lambda item: int(item[0])):
+        ends, games = match["ends"], SEATS * len(match["pairs"])
+        for name, number in (
+            ("forfeits", ends["forfeits"] + ends["forfeits_of_opponent"]),
+            ("ties", ends["ties"]),
+        ):
+            if number * 1_000_000 > limits[f"{name}_ppm"] * games:
+                return f"{number} {name} in {games} games at generation {generation}"
+    return None
 
 
 #: What stands beside every verdict.
@@ -715,11 +765,11 @@ COLUMNS = (
 def block(session: Session, run: Run, pins: Mapping[str, str]) -> dict[str, Any]:
     """The block of one run, to send back: what `compare` needs, and what happened. One run alone decides nothing."""
     stage, rows = session.stage, session.rows(run)
-    scores = session.scores(run)
     shown = {
-        str(g): dict(zip(("score", "error"), mean_and_error(pairs), strict=True))
-        | {"games": SEATS * len(pairs), "pairs": pairs}
-        for g, pairs in sorted(scores.items())
+        str(g): dict(zip(("score", "error"), mean_and_error(match["pairs"]), strict=True))
+        | {"games": SEATS * len(match["pairs"])}
+        | {name: match[name] for name in ("ends", "mean_turns", "pairs")}
+        for g, match in sorted(session.matches(run).items())
     }
     return {
         "format": FORMAT,
@@ -784,11 +834,24 @@ def compare(root: Path, blocks: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
             if {g: len(match["pairs"]) for g, match in own[name].items()} != wanted_pairs:
                 raise Refused(f"{name} {seed}: its matches are not the declared ones")
         played.append({name: {int(g): m["pairs"] for g, m in own[name].items()} for name in left})
+    faults = [
+        f"{one['variant']} {one['seed']}: {why}"
+        for one in blocks
+        if one["variant"] in left and (why := fault(declared["invalid_above"], one["scores"]))
+    ]
+    invalid = {"winner": None, "start": False, "why": "invalid: " + "; ".join(faults)}
     return {
         "format": FORMAT,
         **{name: blocks[0][name] for name in SAME},
         "out": out,
-        "verdict": verdict(declared, out, played),
+        "matches": {
+            f"{one['variant']} {one['seed']}": {
+                g: {k: v for k, v in match.items() if k != "pairs"}
+                for g, match in one["scores"].items()
+            }
+            for one in blocks
+        },
+        "verdict": invalid if faults else verdict(declared, out, played),
         "notes": list(LIMITS),
     }
 
