@@ -458,7 +458,13 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     // The pair's battles are evidence only as files of a campaign that passed.
     const bare = ledger("2").slice(0, -2);
     await expect(runCampaign(bare, ROOT, undefined, seams)).rejects.toThrow("needs the list of the pair's campaign");
-    for (const state of PAIR_CAMPAIGN_ENDS.filter((end) => end !== "passed")) await expect(runCampaign(fromCampaign(bare, state), ROOT, undefined, seams), state).rejects.toThrow("did not pass: its files are no evidence");
+    for (const state of PAIR_CAMPAIGN_ENDS.filter((end) => end !== "passed")) await expect(runCampaign(fromCampaign(bare, { list: state }), ROOT, undefined, seams), state).rejects.toThrow("did not pass: its files are no evidence");
+    // A list that says passed is not enough: the campaign's own state says it too, of this pair, and is the file the list names.
+    for (const fault of [{ own: "difference" }, { own: "stopped" }, { policy_id: `policy:${"0".repeat(64)}` }]) await expect(runCampaign(fromCampaign(bare, fault), ROOT, undefined, seams), JSON.stringify(fault)).rejects.toThrow("not that of a passed campaign of this pair");
+    await expect(runCampaign(fromCampaign(bare, { unlisted: true }), ROOT, undefined, seams)).rejects.toThrow("(state) is not one its campaign's list names");
+    const alone = join(tmp(), "files.json");
+    writeFileSync(alone, readFileSync(ledger("2").at(-1) as string));
+    await expect(runCampaign([...bare, "--pair-campaign", alone], ROOT, undefined, seams)).rejects.toThrow("is not beside its list");
     const edited = join(d, "edited.jsonl");
     writeFileSync(edited, readFileSync(join(d, "s.jsonl"), "utf8").replace('"record":', '"record": '));
     await expect(runCampaign(ledger("2").map((word) => (word === join(d, "s.jsonl") ? edited : word)), ROOT, undefined, seams)).rejects.toThrow("(shards) is not one its campaign's list names");

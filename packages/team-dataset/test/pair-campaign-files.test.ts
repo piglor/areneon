@@ -43,7 +43,7 @@ describe("what a ledger may be built from", () => {
   it("is what the list of a passed campaign names, each file as what it is", () => {
     const named = campaignEvidence(list);
     const digits = Object.fromEntries(Object.entries(named).map(([part, hashes]) => [part, [...hashes].map((h) => h[0]).join("")]));
-    expect(digits).toEqual({ shards: "56", tests: "7", results: "3", health: "2", evaluation: "4", identity: "1" });
+    expect(digits).toEqual({ shards: "56", tests: "7", results: "3", health: "2", evaluation: "4", identity: "1", state: "0" });
   });
 
   it("is nothing of a campaign that ended in another way, or of a list that cannot be read", () => {

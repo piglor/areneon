@@ -33,8 +33,16 @@ export function passed(policy_id: string, over: Partial<PairTests> = {}): string
   return ["--pair-tests", file];
 }
 
-/** The ledger's arguments with the list of the campaign their files are from: every file they name, as `pair_campaign` lists it (`state`: how it ended). */
-export function fromCampaign(args: readonly string[], state = "passed"): string[] {
+/** What to make wrong in a campaign's folder: the list's state, the state file's, its pair, or a state file the list does not name. */
+export interface CampaignFault {
+  list?: string;
+  own?: string;
+  policy_id?: string;
+  unlisted?: boolean;
+}
+
+/** The ledger's arguments with the list of the campaign their files are from: every file they name, as `pair_campaign` lists it, and its state beside it. */
+export function fromCampaign(args: readonly string[], fault: CampaignFault = {}): string[] {
   const where: Record<string, (k: number) => string> = {
     "--shards": (k) => `shards/shard-${k}.jsonl`,
     "--pair-tests-shards": (k) => `tests/shard-${k}.jsonl`,
@@ -46,7 +54,13 @@ export function fromCampaign(args: readonly string[], state = "passed"): string[
   const files = args.flatMap((option, i) =>
     where[option] === undefined ? [] : (args[i + 1] as string).split(",").map((file, k) => ({ path: (where[option] as (k: number) => string)(k), size: readFileSync(file).length, sha256: createHash("sha256").update(readFileSync(file)).digest("hex") })),
   );
-  const list = join(mkdtempSync(join(tmpdir(), "pair-campaign-")), "files.json");
-  writeFileSync(list, JSON.stringify({ schema_version: 1, state, files }));
+  const dir = mkdtempSync(join(tmpdir(), "pair-campaign-"));
+  const results = JSON.parse(readFileSync(args[args.indexOf("--pair-tests") + 1] as string, "utf8")) as PairTests;
+  const settings = { policy_id: fault.policy_id ?? results.policy_id, fork_commit: "f".repeat(40), dataset_hash: "d".repeat(64), rule_sha256: "a".repeat(64), native_sha256: "b".repeat(64), processes: 1 };
+  const state = { format: "pair-campaign/1", settings, used_ms: 1, sampled: true, test_end: 1, state: fault.own ?? "passed", cause: null, battle: fault.own === "difference" ? 7 : null, tests: {} };
+  writeFileSync(join(dir, "campaign.json"), JSON.stringify(state));
+  const own = { path: "campaign.json", size: 1, sha256: fault.unlisted === true ? "0".repeat(64) : sha(JSON.stringify(state)) };
+  const list = join(dir, "files.json");
+  writeFileSync(list, JSON.stringify({ schema_version: 1, state: fault.list ?? "passed", files: [own, ...files] }));
   return [...args, "--pair-campaign", list];
 }
