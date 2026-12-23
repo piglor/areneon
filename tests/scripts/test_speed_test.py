@@ -503,20 +503,20 @@ def test_a_stage_has_its_own_files_and_the_plans_audit_and_slots(tmp_path: Path)
 
 
 def test_the_checkpoint_step_is_sized_to_the_machine(tmp_path: Path) -> None:
-    def value(vcpus: int, flag: str, *, cpu: bool = False) -> str | None:
-        argv = st.checkpoint_step(stage(tmp_path, cpu=cpu), vcpus).argv
+    def value(flag: str, *, cpu: bool = False) -> str | None:
+        argv = st.checkpoint_step(stage(tmp_path, cpu=cpu)).argv
         return argv[argv.index(flag) + 1] if flag in argv else None
 
-    assert value(12, "--load-processes") == "4" and value(1, "--load-processes") == "1"
+    assert value("--load-processes") == value("--load-processes", cpu=True) == "auto"
     # held to the settings file by the loop, except on a machine with no GPU
-    assert str(value(12, "--native-profile")).endswith(st.NATIVE_PROFILE)
-    assert value(12, "--native-workers") is None
-    assert value(4, "--native-profile", cpu=True) is None
-    assert value(4, "--native-workers", cpu=True) == "3"
-    assert value(4, "--native-threads", cpu=True) == "2"
-    assert value(12, "--learner-resident-mb") == "4096"
-    assert value(4, "--learner-resident-mb", cpu=True) is None
-    step = st.checkpoint_step(stage(tmp_path), 12)
+    assert str(value("--native-profile")).endswith(st.NATIVE_PROFILE)
+    assert value("--native-workers") is None
+    assert value("--native-profile", cpu=True) is None
+    assert value("--native-workers", cpu=True) == "3"
+    assert value("--native-threads", cpu=True) == "2"
+    assert value("--learner-resident-mb") == "4096"
+    assert value("--learner-resident-mb", cpu=True) is None
+    step = st.checkpoint_step(stage(tmp_path))
     assert "--native-wave" in step.argv
     assert "ARENEON_WAVE_SERVICE_COMMAND" in step.env, "the loop plays on the runs' own service"
     assert step.argv[step.argv.index("--generations") + 1] == "2"
@@ -527,7 +527,7 @@ def test_the_training_loop_is_never_started_as_an_unaudited_one(
 ) -> None:
     unaudited = base.Step("loop", ("python", "--unaudited-experiment", "--node", "node"), "/r", {})
     monkeypatch.setattr(base, "lineage_step", lambda *_a: unaudited)
-    argv = st.checkpoint_step(stage(tmp_path), 12).argv
+    argv = st.checkpoint_step(stage(tmp_path)).argv
     assert argv[:4] == ("python", "--node", "node", "--native-wave")
     assert "--unaudited-experiment" not in argv
 
@@ -679,7 +679,7 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
     assert 0 <= done["steal_permille"] <= 1000
     assert done["sheets"] == [{"open": 3, "closed": 9}, {"open": 4, "closed": 9}]
     assert [list(g) for g in done["phases"]] == [["wave", "native_generation"]] * 2
-    assert done["phases"][1]["wave"]["seconds"] == 2.0
+    assert done["phases"][1]["wave"]["seconds"] == 2.0 and done["bad_phase_lines"] == 0
 
 
 def test_a_smoke_with_no_gpu_is_not_held_to_the_settings_file(tmp_path: Path) -> None:
@@ -1022,8 +1022,9 @@ def test_the_phase_log_is_read_while_it_grows(
             time.sleep(0.1)
             assert watch.spans == []
             handle.write(line[20:] + "\n")
+            handle.write('{"phase":\n[1]\n{"process": "play"}\n')
         time.sleep(0.2)
-        assert len(watch.spans) == 1
+        assert len(watch.spans) == 1 and watch.bad_lines == 3
     [generation] = watch.generations(st.PLAY_PHASES)
     assert generation == {"native_generation": {"seconds": 0.3, "gpu_percent": 50}}
 
@@ -1034,17 +1035,19 @@ def test_the_training_loop_is_watched_phase_by_phase(tmp_path: Path) -> None:
     def loop(step: base.Step) -> str:
         rows = [("loop", "write"), ("loop", "seal")]  # the untrained pair
         rows += [("play", "wave"), ("play", "native_generation")]
-        rows += [("loop", "play"), ("loop", "train"), ("loop", "seal")]
+        rows += [("loop", "play"), ("load", "validate"), ("load", "encode")]
+        rows += [("loop", "train"), ("loop", "seal")]
         with Path(step.env[st.PHASE_LOG_ENV]).open("a") as log:
             for process, phase in rows:
                 row = {"cpu_ms": 1, "phase": phase, "process": process, "wall_ms": 1000}
                 log.write(json.dumps(row) + "\n")
         return ""
 
-    facts = st.train(made, 12, loop)
+    facts = st.train(made, loop)
     assert facts["generations"] == []
     assert [list(g) for g in facts["phases"]] == [["play", "train", "seal"]]
     assert [list(g) for g in facts["play_phases"]] == [["wave", "native_generation"]]
+    assert facts["load_seconds"] == [{"validate": 1.0, "encode": 1.0}]
 
 
 def test_the_summary_averages_the_phases_of_the_warm_generations() -> None:
@@ -1111,7 +1114,7 @@ def test_the_summary_holds_the_ratio_the_arms_and_the_machines(tmp_path: Path) -
     store.save("learner-h1", {"generations": []})
     result = st.summarise(store, made.plan, "c" * 40)
     assert result["ratio"]["warm"]["ratio"] == 10.0 and result["ratio"]["warm"]["pairs"] == 3
-    assert result["routed_share_ppm"] == 0
+    assert result["routed_share_ppm"] == 0 and result["bad_phase_lines"] == 0
     assert result["machines"] == {"h1": {"vcpus": 12}} and "h1" in result["learner"]
     figures = result["arms"][st.NATIVE]
     assert figures["cpu_ms_per_game"] == 43.4 and figures["games_per_hour"] == 41472

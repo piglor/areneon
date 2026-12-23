@@ -1283,6 +1283,11 @@ system temporary directory, removed at the end; `--profile-dir` is the internal 
 processes it starts and to the workers), and the parent prints them as one extra stdout line
 (`{"profile": ...}`) that the driver reads into the record.
 
+A native run has no such record, because its player reports no profile. Name a file in `ARENEON_PHASE_LOG`
+instead: every process appends one JSON line per phase to it, and after each load phase the loop appends
+three lines of process `load`, `validate`, `reduce` and `encode`, with the milliseconds of every load worker
+added up. It works for a Showdown run as well and changes no file of a generation.
+
 ### The loop share L
 
 ```bash

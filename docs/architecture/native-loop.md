@@ -322,7 +322,8 @@ drops in later. `packages/team-dataset/src`:
 - **`native-wave-host.ts`**: `WaveHost.play(request)` answers one attempt's natively routed plan entries as JSON-line events (`record` with
   its recorded steps when it has them, `forfeit`, `sample`, `done`); `waveBackend` is a `NativeBackend`, so `playNativeGeneration` hands its records to the
   existing L4 writers under the attempt machine (#531), the shadow sample and forced replay are the existing ones, and routed games stay on
-  Showdown. Records are handed on in plan order whatever order the games finished in. Fail closed (`WaveHostError`): a record or forfeit the
+  Showdown. Records are handed on as they come, so the writers work beside the play, and what is made of them is put in plan order: the files do not depend on the
+  order the games end in. A failure, however late, ends the attempt, and the writer discards all it wrote. Fail closed (`WaveHostError`): a record or forfeit the
   plan did not ask for, a game twice, a record of another attempt, ledger, seed or team pair, a stream without its `done` line, with a wrong
   count or short of a game, a line after `done`, a host that dies. A game the host did not finish never becomes a record, so never an Episode.
 - **`native-wave-process.ts`**: the host as a child process; the request is one JSON line on stdin, the answer is lines on stdout, stderr goes
@@ -389,9 +390,10 @@ service's start-up (networks, row-invariance gate, cross-worker check) runs besi
 
 **Worker request mode.** `areneon-wave-worker --requests single` (the default) reads one `wave-request/1` line, plays it, writes its events and exits; the input must end after that
 line. `--requests session` keeps the process: the policy is set up once before the first request (for a ring worker, the mapped and validated ring and its liveness watch), then each
-request line is played in turn, its record events and `done` are written and flushed as soon as it is finished, and the process exits 0 when the input ends. An empty request (no
-entries) gets its `done` with no games; a malformed request ends the session with exit 2, a failed one with exit 1, after the output of the requests before it (a failed request writes
-nothing of its own). The host, the engine threads and the environment file are per request (the environment file is read again before each request, so a changed file is the next
+request line is played in turn, and the process exits 0 when the input ends. An empty request (no
+entries) gets its `done` with no games; a malformed request ends the session with exit 2, a failed one with exit 1, after the output of the requests before it. In
+both modes each `record` event is written as soon as its game has ended (by a thread of its own, so a slow reader does not hold up the play) and `done` only when every game of the
+plan is accounted for: a failed request may have written records, never a `done`, and its records are not used. The run-lifetime host passes them on at once. The host, the engine threads and the environment file are per request (the environment file is read again before each request, so a changed file is the next
 request's environment); the encoder's tables are built once per process; the ring's sequence numbers go on across requests. Each request's output is that of a process of its own
 (its `done` counters count that request alone); the tests play two real requests, one seating the damage-aware seat, in one session and compare them to separate processes. The
 service does not start workers in session mode yet: the consumer that keeps one worker per run and sends it a request per generation is a separate change.
