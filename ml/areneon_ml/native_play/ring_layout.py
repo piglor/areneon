@@ -3,8 +3,8 @@
 One ring per Rust game worker carries encoder rows to the inference service and float32
 probabilities back. The spec is ``docs/architecture/native-inference-ring.md``; this module is its
 executable twin: ``RingParams.image()`` builds the bytes, ``parse_ring`` reads them back and fails
-closed. The Rust worker codes against the document and the golden image
-``fixtures/native-loop/ring-v1-tiny.hex`` (checked by both languages).
+closed. The Rust worker codes against the document and the golden images
+``fixtures/native-loop/ring-v1-tiny.hex`` and ``ring-v2-tiny.hex`` (checked by both languages).
 
 The row buffers are those of ``RowArena::tensors`` (``arena.TENSORS``: names, dtypes, order and
 strides); nothing else is in the ring but the per-row index, the control words and the
@@ -21,7 +21,7 @@ import hashlib
 import json
 import struct
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from areneon_ml.model.candidates import SLOTS
 from areneon_ml.model.encoder import Layout
@@ -351,18 +351,26 @@ GOLDEN_PARAMS = RingParams(
 )
 
 
-def golden_image() -> bytearray:
-    """The golden ring: ``GOLDEN_PARAMS`` with one answered request in half 0, (battle, bucket 0).
+#: The golden ring of an encoder with a feature set: a ``ring/2``.
+GOLDEN_FEATURE_PARAMS = replace(GOLDEN_PARAMS, strides=(*GOLDEN_PARAMS.strides, 10))
+
+
+def golden_image(params: RingParams = GOLDEN_PARAMS) -> bytearray:
+    """The golden ring of ``params``, with one answered request in half 0, (battle, bucket 0).
 
     Row 0 has 2 candidates, 2 token rows, 1 own; tensor ``t`` holds ``(t + 1) * 100 + p`` at value
     ``p`` of the row's used extent; the probabilities are 0.25 and 0.75; the service is ready.
     """
-    buf = GOLDEN_PARAMS.image()
-    params = GOLDEN_PARAMS
+    buf = params.image()
     section = params.sections()[params.section_index(0, 0, 0)]
     struct.pack_into("<IIII", buf, section.meta_offset, 2, 2, 1, 0)
     for t, ((offset, _), (_, dtype, per), stride) in enumerate(
-        zip(section.tensor_blocks(params.strides), TENSORS, params.strides, strict=True)
+        zip(
+            section.tensor_blocks(params.strides),
+            ALL_TENSORS[: len(params.strides)],
+            params.strides,
+            strict=True,
+        )
     ):
         used = stride * (2 if per == "candidate" else 1)
         code = "<q" if dtype == "int64" else "<f"
@@ -375,18 +383,17 @@ def golden_image() -> bytearray:
     return buf
 
 
-def golden_hex() -> str:
+def golden_hex(params: RingParams = GOLDEN_PARAMS) -> str:
     """The golden image as lowercase hex, 64 bytes per line (binary files are not committed)."""
-    raw = bytes(golden_image())
+    raw = bytes(golden_image(params))
     return "".join(raw[i : i + 64].hex() + "\n" for i in range(0, len(raw), 64))
 
 
-def golden_description() -> dict[str, object]:
+def golden_description(params: RingParams = GOLDEN_PARAMS) -> dict[str, object]:
     """The numbers a reader of ``golden_image`` must find (the Rust test asserts the same)."""
-    params = GOLDEN_PARAMS
-    image = golden_image()
+    image = golden_image(params)
     return {
-        "ring_format": RING_FORMAT,
+        "ring_format": params.format,
         "file_size": len(image),
         "sha256": hashlib.sha256(image).hexdigest(),
         "layout_hash": bytes(image[H_LAYOUT_HASH : H_LAYOUT_HASH + 32]).hex(),
@@ -431,13 +438,15 @@ def golden_description() -> dict[str, object]:
 
 
 def main(argv: list[str]) -> int:
-    """``python -m areneon_ml.native_play.ring_layout <stem>`` writes the ``.hex`` and ``.json``."""
+    """``ring_layout [--features] <stem>`` writes the golden ring as ``.hex`` and ``.json``."""
+    params = GOLDEN_FEATURE_PARAMS if argv[:1] == ["--features"] else GOLDEN_PARAMS
+    argv = argv[1:] if params is GOLDEN_FEATURE_PARAMS else argv
     if len(argv) != 1:
-        raise SystemExit("usage: ring_layout <path stem>")
+        raise SystemExit("usage: ring_layout [--features] <path stem>")
     with open(argv[0] + ".hex", "w", encoding="utf-8") as out:
-        out.write(golden_hex())
+        out.write(golden_hex(params))
     with open(argv[0] + ".json", "w", encoding="utf-8") as out:
-        out.write(json.dumps(golden_description(), indent=1, sort_keys=True) + "\n")
+        out.write(json.dumps(golden_description(params), indent=1, sort_keys=True) + "\n")
     return 0
 
 
