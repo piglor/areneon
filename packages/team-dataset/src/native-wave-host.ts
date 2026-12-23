@@ -15,7 +15,7 @@ import type { BattleBackend, BattleStepOutput, BattleTrace } from "@areneon/diff
 import { compareBattles } from "@areneon/differential/battle";
 import type { ForcedOutcome } from "@areneon/native-engine-bridge";
 import { playBackendGame, REFERENCE_LIMIT } from "@areneon/native-engine-bridge";
-import { type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_READER_CAPACITY, skipCap } from "@areneon/showdown-bridge";
+import { type Engine, type GamePlan, type NativeForfeit, type NativeGameRecord, type NativeSkip, type PokemonSet, recordBattleTrace, replayActor, SKIP_CAUSES, type SkipCause, skipCap } from "@areneon/showdown-bridge";
 import type { NativeBackend } from "./native-host.ts";
 import type { WaveCounters, WaveSample } from "./native-wave-counters.ts";
 import { buildWaveRequest, SEAT_DAMAGE_AWARE, type WaveRequest, type WaveSampling } from "./native-wave-request.ts";
@@ -33,7 +33,7 @@ export type { WaveRequest } from "./native-wave-request.ts";
 export type WaveEvent =
   | { kind: "record"; record: NativeGameRecord; steps?: BattleStepOutput[] }
   | { kind: "forfeit"; forfeit: NativeForfeit }
-  | { kind: "skipped"; skipped: { plan_index: number; cause: typeof SKIP_READER_CAPACITY } }
+  | { kind: "skipped"; skipped: { plan_index: number; cause: SkipCause } }
   | ({ kind: "sample" } & WaveSample)
   /** `games` counts every game of the plan the host accounted for: its records, forfeits and skips. */
   | { kind: "done"; games: number; stats?: WaveHostStats; stages?: WaveStages; seat_reports?: WaveSeatReport[] };
@@ -92,7 +92,7 @@ export function parseWaveEvent(value: unknown): WaveEvent {
       if (!forfeitShapeOk(value.forfeit)) throw new WaveHostError("a wave host forfeit is malformed");
       return value as unknown as WaveEvent;
     case "skipped":
-      if (!isObject(value.skipped) || Object.keys(value.skipped).sort().join() !== "cause,plan_index" || !isCount(value.skipped.plan_index) || value.skipped.cause !== SKIP_READER_CAPACITY) throw new WaveHostError("a wave host skipped line needs a plan index and the cause reader_capacity, and nothing else");
+      if (!isObject(value.skipped) || Object.keys(value.skipped).sort().join() !== "cause,plan_index" || !isCount(value.skipped.plan_index) || !(SKIP_CAUSES as readonly unknown[]).includes(value.skipped.cause)) throw new WaveHostError("a wave host skipped line needs a plan index and a known cause, and nothing else");
       return value as unknown as WaveEvent;
     case "sample":
       if (!isCount(value.dt_ms) || !isCount(value.live) || !isCount(value.slots) || typeof value.busy !== "boolean") throw new WaveHostError("a wave host sample line is malformed");
@@ -276,7 +276,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
           // A skipped game's damage-aware seat has no report to wait for.
           const seats = (request.entries.find((e) => e.game === event.skipped.plan_index) as WaveRequest["entries"][number]).seats;
           options.counters?.skipSeats((seats.p1 === SEAT_DAMAGE_AWARE ? 1 : 0) + (seats.p2 === SEAT_DAMAGE_AWARE ? 1 : 0));
-          ready.set(event.skipped.plan_index, { skip: { plan_index: event.skipped.plan_index, skipped: SKIP_READER_CAPACITY } });
+          ready.set(event.skipped.plan_index, { skip: { plan_index: event.skipped.plan_index, skipped: event.skipped.cause } });
         } else {
           const { record } = event;
           const entry = take(record.plan_index, "record");

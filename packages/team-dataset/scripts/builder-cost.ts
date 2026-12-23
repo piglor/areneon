@@ -14,7 +14,7 @@
 import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { loadavg } from "node:os";
 import { performance } from "node:perf_hooks";
-import { buildFeaturesG, createFeatureMemo, decodeRequest, driveSync, enumerateCandidates, loadEngine, playerChannel, probeBackend, type PokemonSet } from "@areneon/showdown-bridge";
+import { buildFeaturesG, createFeatureMemo, decodeRequest, driveSync, enumerateCandidates, withRecordedSwitches, loadEngine, playerChannel, probeBackend, type PokemonSet } from "@areneon/showdown-bridge";
 import { COMMITTED_CORPORA, corpusBattles, remembering } from "../src/differential-mechanics.ts";
 import { NATIVE_FEATURE_SET, nativeHarness } from "../src/differential-native.ts";
 
@@ -53,7 +53,7 @@ for (const battle of battles) {
       if (!line.startsWith("|request|")) return;
       const decoded = decodeRequest(line.slice("|request|".length));
       if (decoded.phase === "wait") return;
-      const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+      const candidates = enumerateCandidates(withRecordedSwitches(decoded, lines, i)).candidates.map(({ choice, pending }) => ({ choice, pending }));
       const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
       const ask = (query: Parameters<typeof backend.run>[0][number]): unknown => {
         const start = performance.now();

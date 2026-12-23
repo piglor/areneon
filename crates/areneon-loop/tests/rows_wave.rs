@@ -29,7 +29,9 @@ use areneon_loop::policy::{DEFAULT_BUCKETS, NullObserver, NullPolicy};
 use areneon_loop::record::NativeGameRecord;
 use areneon_loop::routing::{BATTLE_LEDGER_SUFFIX, RoutingLedger, ledger_path};
 use areneon_loop::sampler::Player;
-use areneon_loop::wave::{AttemptError, Config, RecordMode, SamplingMode, skip_cap};
+use areneon_loop::wave::{
+    AttemptError, Config, RecordMode, SamplingMode, Skip, SkipCause, skip_cap,
+};
 use areneon_observe::corpus::{self, Kind};
 use areneon_observe::encoder_driver::{
     EncoderData, Mode, OwnedQuery, decision_kind, queries_records,
@@ -185,7 +187,7 @@ impl Engine for Script {
         for (slot, seat, _) in picks {
             self.answered[*slot][seat.index()] += 1;
         }
-        Ok(picks.iter().map(|_| Picked { refused: None }).collect())
+        Ok(picks.iter().map(|_| Picked::default()).collect())
     }
 
     fn outcome(&self, slot: Slot) -> Option<Outcome> {
@@ -1000,7 +1002,14 @@ fn a_capacity_refusal_skips_its_game_and_the_others_commit_as_without_it() {
             true,
         );
         let records = run_with_policy(&mut h, &mut NullPolicy).unwrap();
-        assert_eq!(h.skipped(), vec![1], "slots {slots}");
+        assert_eq!(
+            h.skipped(),
+            vec![Skip {
+                plan_index: 1,
+                cause: SkipCause::ReaderCapacity
+            }],
+            "slots {slots}"
+        );
         assert_eq!(
             records.iter().map(|r| r.plan_index).collect::<Vec<_>>(),
             vec![0, 2],
@@ -1089,12 +1098,7 @@ fn more_skips_than_the_cap_void_the_attempt() {
         error,
         HostError::Attempt(AttemptError::SkipCap { skipped: 2, cap: 1 })
     );
-    assert!(
-        error
-            .to_string()
-            .contains("skipped for a reader capacity refusal"),
-        "{error}"
-    );
+    assert!(error.to_string().contains("over the cap of 1"), "{error}");
 }
 
 #[test]

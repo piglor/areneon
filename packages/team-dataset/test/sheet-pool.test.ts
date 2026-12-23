@@ -27,8 +27,8 @@ const task: SheetTask = { player: "p1", lines: lines.slice(0, ends.at(-1)), ends
 /** A stand-in service whose one method runs `body` with the request. */
 const standIn = (body: string): string => `data:text/javascript,${encodeURIComponent(`export const createSheetService = () => ({ answer: (request) => { ${body} } });`)}`;
 const pools: SheetPool[] = [];
-const poolOf = (size: number, module?: string): SheetPool => {
-  const pool = module === undefined ? new SheetPool(size, { config }) : new SheetPool(size, { config }, module);
+const poolOf = (size: number, module?: string, limits?: ConstructorParameters<typeof SheetPool>[3]): SheetPool => {
+  const pool = new SheetPool(size, { config }, module, limits);
   pools.push(pool);
   return pool;
 };
@@ -75,6 +75,50 @@ describe("the sheet pool", () => {
       await expect(pool.build(1, task)).rejects.toThrow(said);
       expect(pool.failed).toBe(true);
     }
+  });
+
+  const LIMITS = { sheet_start_ms: 60_000, sheet_task_ms: 60_000, sheet_heap_mib: 512 };
+  const HANGS = "if (request.task.ends[0] === 0) for (;;); return { id: request.id, built: { blocks: [], counts: 5, ms: 1 } };";
+
+  it("ends every thread when one hangs, and says which limit it passed", async () => {
+    const pool = poolOf(2, standIn(HANGS), { ...LIMITS, sheet_task_ms: 400 });
+    const waiting = [0, 1, 0].map((n) => pool.build(1, { ...task, ends: [n] }));
+    const [hung, healthy, queued] = await Promise.allSettled(waiting);
+    expect(healthy).toMatchObject({ status: "fulfilled", value: { counts: 5 } });
+    for (const one of [hung, queued]) expect(String((one as PromiseRejectedResult).reason)).toBe("SheetPoolError: an opponent sheet worker hangs: it passed the limit sheet_task_ms = 400 of config/native/helper-limits.v1.json");
+    await expect(pool.build(1, task)).rejects.toThrow("sheet_task_ms");
+    expect(pool.failed).toBe(true);
+  });
+
+  it("fails when a thread takes too long to load", async () => {
+    await expect(poolOf(1, "data:text/javascript,for (;;);", { ...LIMITS, sheet_start_ms: 400 }).build(1, task)).rejects.toThrow("it passed the limit sheet_start_ms = 400");
+  });
+
+  it("holds against a task neither the time it waited for its turn nor the thread's own start", async () => {
+    // Eight tasks of 150 ms for one thread that needs 500 ms to load: far longer than 700 ms in all, no single one near it.
+    const slow = standIn("const until = performance.now() + 150; while (performance.now() < until); return { id: request.id, built: { blocks: [], counts: 5, ms: 1 } };").replace("data:text/javascript,", `data:text/javascript,${encodeURIComponent("const loaded = performance.now() + 500; while (performance.now() < loaded);")}`);
+    const pool = poolOf(1, slow, { ...LIMITS, sheet_task_ms: 700 });
+    expect(await Promise.all(Array.from({ length: 8 }, () => pool.build(1, task)))).toHaveLength(8);
+    await new Promise((resolve) => setTimeout(resolve, 900)); // and an idle thread has no clock
+    expect(pool.failed).toBe(false);
+  });
+
+  it("ends a thread whose heap grows without end", async () => {
+    const pool = poolOf(1, standIn("const kept = []; for (let i = 0; ; i++) kept.push({ i, text: 'x' + i });"), { ...LIMITS, sheet_heap_mib: 64 });
+    await expect(pool.build(1, task)).rejects.toThrow("an opponent sheet worker passed the limit sheet_heap_mib = 64 of config/native/helper-limits.v1.json");
+  });
+
+  it("leaves nothing behind that holds its process after a hung thread", () => {
+    const script = `
+      import { readdirSync } from "node:fs";
+      import { SheetPool } from ${JSON.stringify(new URL("../src/sheet-pool.ts", import.meta.url).href)};
+      const pool = new SheetPool(2, {}, ${JSON.stringify(standIn(HANGS))}, ${JSON.stringify({ ...LIMITS, sheet_task_ms: 400 })});
+      const threads = () => readdirSync("/proc/self/task").length;
+      const busy = threads();
+      const said = await pool.build(1, { ends: [0] }).catch((error) => error.name);
+      await pool.close();
+      console.log(said, threads() <= busy - 2);`;
+    expect(spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 })).toMatchObject({ status: 0, signal: null, stdout: "SheetPoolError true\n" });
   });
 
   it("fails when a thread cannot start", async () => {

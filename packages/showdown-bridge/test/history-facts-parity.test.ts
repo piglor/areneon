@@ -2,11 +2,12 @@
 import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { HistoryFactsReader, type HistoryFacts, type HistoryFactsData, type PokemonHistory } from "@areneon/public-state";
+import { HistoryFactsError, HistoryFactsReader, type HistoryFacts, type HistoryFactsData, type PokemonHistory } from "@areneon/public-state";
 import { GOLDEN_DIR, goldenBattle } from "../src/golden.ts";
 import { goldenHistoryFactsData } from "../src/history-facts-data.ts";
 import { type Engine, loadEngine } from "../src/index.ts";
 import { loadRandomCorpus, pendingFirstActor, playRandomBattle, type RandomBattleFile } from "../src/random-corpus.ts";
+import { sweepSpecs } from "../src/random-sweep.ts";
 import { randomLegalActor } from "../src/random-legal.ts";
 import type { Actor } from "../src/runner.ts";
 
@@ -36,8 +37,16 @@ const hit = (what: string, when = true): void => {
 const refusals = new Map<string, number>();
 let requestsChecked = 0;
 let unknownSkipped = 0;
+/** Set in the sweep over fresh battles: a volatile the facts hold and the engine does not is a difference. */
+let strictVolatiles = false;
 
 type Diff = string;
+
+/** The engine's volatile for an id the lines print under another name (reviewed pairs, each with its reason: `config/sweep/volatile-aliases.json`). */
+const VOLATILE_ALIASES = new Map<string, string[]>();
+for (const alias of (JSON.parse(readFileSync(new URL("../../../config/sweep/volatile-aliases.json", import.meta.url), "utf8")) as { aliases: unknown }).aliases as { printed: string; engine: string }[]) {
+  VOLATILE_ALIASES.set(alias.printed, [...(VOLATILE_ALIASES.get(alias.printed) ?? []), alias.engine]);
+}
 
 /** What the engine's `attackedBy` says about this turn's attackers, as positions seen from the viewer: counted hits only (a numeric damage value). */
 function engineAttackers(p: any, viewerSide: string): string[] {
@@ -78,7 +87,12 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
       check(`${at} move_actions`, f.move_actions, p.activeMoveActions);
       check(`${at} stall_counter`, f.stall_counter, p.volatiles.stall?.counter ?? null);
       check(`${at} times_attacked`, f.times_attacked, p.timesAttacked);
+      // A hit at 1 HP under Endure has damage 0: the engine's damage step sets `hurtThisTurn` only for a damage other than 0, and the
+      // damage line still comes (see `config/sweep/explained-classes.json`). The difference is kept, tagged, for the sweep to count.
+      const endureAtOne = p.hp === 1 && p.lastMove?.id === "endure" && !p.hurtThisTurn;
+      const before = diffs.length;
       check(`${at} hurt_this_turn`, f.hurt_this_turn, p.hurtThisTurn !== null && p.hurtThisTurn !== undefined);
+      if (endureAtOne && diffs.length > before) diffs[diffs.length - 1] += " [explained: endure-at-one-hp]";
       check(`${at} attackers_this_turn`, f.attackers_this_turn, engineAttackers(p, viewer));
       check(`${at} last_move_failed`, f.last_move_failed, p.moveLastTurnResult === false);
       check(`${at} stats_raised_this_turn`, f.stats_raised_this_turn, !!p.statsRaisedThisTurn);
@@ -87,7 +101,14 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
       else expect(f.moves_used, "an opponent's moves_used is not known").toBeNull();
       for (const id of Object.keys(f.volatile_started)) {
         const v = p.volatiles[id];
-        if (v === undefined) continue; // an id the engine names differently (a derived name): not compared
+        if (v === undefined) {
+          // A volatile the facts hold and the engine does not (an ended one the lines named differently): compared in the sweep only, where
+          // the id is looked up as the engine names it (the id itself, without a number, without a stat suffix) and an ability's own state is left out.
+          const candidates = [id, id.replace(/\d+$/, ""), id.replace(/(atk|def|spa|spd|spe)$/, ""), ...(VOLATILE_ALIASES.get(id.replace(/\d+$/, "")) ?? [])];
+          const ownAbility = [p.ability, p.baseAbility].some((a: unknown) => String(a) === id);
+          if (strictVolatiles && !ownAbility && !candidates.some((c) => p.volatiles[c] !== undefined)) diffs.push(`${where}: ${at} volatile_started ${id}: in the facts, not in the engine`);
+          continue;
+        }
         hit("volatile_started present");
       }
     }
@@ -108,6 +129,73 @@ export function compare(facts: HistoryFacts, live: any, viewer: "p1" | "p2", whe
     }
   }
   return diffs;
+}
+
+/**
+ * The tag of a known class (`config/sweep/explained-classes.json`) for a difference whose cause the channel shows. A tag is only given when the lines
+ * that cause it are there: a difference of the same shape without them stays untagged and fails the sweep.
+ */
+const idOf = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** The lines since the Pokemon last came in (a `switch`, `drag` or `replace`): a count of its own actions lives as long as it stays. */
+const sinceEntry = (lines: readonly string[], name: string): readonly string[] => {
+  const slots = new Map<string, string>();
+  let entry = 0;
+  lines.forEach((l, i) => {
+    const m = /^\|(?:switch|drag|replace)\|(p\d[a-c]): ([^|]+)\|/.exec(l);
+    if (m === null) return;
+    // a switch line that names the Pokemon already in the slot is a reprint (a status change), not an entry
+    if (slots.get(m[1] as string) !== m[2] && m[2] === name) entry = i;
+    slots.set(m[1] as string, m[2] as string);
+  });
+  return lines.slice(entry);
+};
+/** A `|move|MON|MOVE||[still]` directly followed by that Pokemon's `-fail`: the mover of each such pair. */
+const stillFails = (lines: readonly string[]): { mover: string; at: number }[] =>
+  lines.flatMap((l, i) => {
+    const mover = /^\|move\|([^|]+)\|[^|]+\|\|\[still\]$/.exec(l)?.[1];
+    return mover !== undefined && ((lines[i + 1] ?? "") === `|-fail|${mover}` || (lines[i + 1] ?? "").startsWith(`|-fail|${mover}|`)) ? [{ mover, at: i }] : [];
+  });
+
+export function explainedBy(diff: string, lines: readonly string[]): string {
+  const named = /: (?:own|opponent)(?::[a-z])? ([^ ]+) /.exec(diff)?.[1];
+  if (/ (?:move_actions|moves_used): fact /.test(diff)) {
+    // the named Pokemon's own `[still]` move, failed, while it has been in
+    const stay = named === undefined ? [] : sinceEntry(lines, named);
+    const pair = named !== undefined && stillFails(stay).some((f) => f.mover.endsWith(`: ${named}`));
+    if (pair) return " [explained: unknown-still-then-fail]";
+    return "";
+  }
+  if (diff.includes(": field_last_move: fact ")) {
+    // the field's last move is a failed `[still]` move (the Pokemon whose move it is, is that one)
+    const last = lines.findLastIndex((l) => l.startsWith("|move|"));
+    return last >= 0 && stillFails(lines).some((f) => f.at === last) ? " [explained: unknown-still-then-fail]" : "";
+  }
+  const flung = /: (?:own|opponent)(?::[a-z])? ([^ ]+) last_item: fact "([a-z0-9]+)" engine null$/.exec(diff);
+  if (flung !== null && !lines.some((l) => l.includes("ability: Cud Chew"))) {
+    // the Pokemon's own item thrown by Fling, and the item is a Mega stone
+    const [, who, item] = flung as unknown as [string, string, string];
+    const stone = (engine.sim as any).Dex.items.get(item).megaStone !== undefined;
+    const thrown = lines.some((l) => l.startsWith("|-enditem|") && l.includes(`: ${who}|`) && idOf(l.split("|")[3] ?? "") === item && l.includes("[from] move: Fling"));
+    return stone && thrown ? " [explained: unknown-fling-of-a-mega-stone]" : "";
+  }
+  const name = /: (?:own|opponent)(?::[a-z])? ([^ ]+) (?:last_item|ate_berry)\b/.exec(diff)?.[1];
+  if (name === undefined) return "";
+  const at = (l: string): boolean => l.includes(`: ${name}|`);
+  if (diff.includes("last_item: fact") && diff.endsWith("engine null")) {
+    // a second eat by Cud Chew: the `-activate` of the ability comes right before the eat
+    const cud = lines.some((l, i) => at(l) && l.startsWith("|-enditem|") && l.includes("[eat]") && (lines[i - 1] ?? "").includes("ability: Cud Chew") && at(lines[i - 1] as string));
+    return cud ? " [explained: cud-chew-last-item]" : "";
+  }
+  if (diff.includes("ate_berry: fact true engine false")) {
+    // a thrown berry whose action has an ability's `-activate` on the Pokemon before the item's end
+    const blocked = lines.some((l, i) => {
+      if (!at(l) || !l.startsWith("|-activate|") || !l.includes("|ability: ")) return false;
+      const action = lines.slice(0, i).findLastIndex((m) => m.startsWith("|move|"));
+      return action >= 0 && (lines[action] as string).includes("|Fling|") && lines.slice(i, i + 3).some((m) => m.includes("[from] move: Fling"));
+    });
+    return blocked ? " [explained: thrown-berry-blocked-by-ability]" : "";
+  }
+  return "";
 }
 
 function note(facts: HistoryFacts): void {
@@ -170,10 +258,13 @@ async function replay(spec: Spec, mutate?: (facts: HistoryFacts) => void): Promi
           const facts = readers[player].facts();
           mutate?.(facts);
           note(facts);
-          diffs.push(...compare(facts, captured.battle, player, `${spec.id}/${player}/turn ${facts.turn}`));
+          const found = compare(facts, captured.battle, player, `${spec.id}/${player}/turn ${facts.turn}`);
+          diffs.push(...found.map((d) => d + explainedBy(d, lines)));
         } catch (error) {
           const code = (error as { code?: string }).code ?? "error";
           refusals.set(code, (refusals.get(code) ?? 0) + 1);
+          // in the sweep over fresh battles a refusal of the facts reader is a difference, unless the game holds an Illusion (its `|replace|`)
+          if (strictVolatiles && error instanceof HistoryFactsError && !lines.some((l) => l.startsWith("|replace|"))) diffs.push(`${spec.id}/${player}: facts reader refused ${code}`);
         }
       }
       return inner(request, ctx);
@@ -237,6 +328,20 @@ describe("history facts equal the live engine's fields at every request of both 
       expect(exercised.get(what) ?? 0, what).toBeGreaterThan(0);
     }
   });
+
+  // The sweep over fresh random battles (CI: `.github/workflows/sweep-random.yml`): `ARENEON_SWEEP_FROM` and `ARENEON_SWEEP_COUNT` name its range.
+  // The differences are written to `ARENEON_SWEEP_OUT` (one line each) and the test fails on any.
+  it.skipIf(process.env.ARENEON_SWEEP_COUNT === undefined)("fresh random battles: the facts equal the engine's fields at every request", async () => {
+    strictVolatiles = true;
+    const from = Number(process.env.ARENEON_SWEEP_FROM ?? "0");
+    const all: Diff[] = [];
+    for (const spec of sweepSpecs(engine, from, Number(process.env.ARENEON_SWEEP_COUNT))) all.push(...(await replay(spec as Spec)));
+    strictVolatiles = false;
+    if (process.env.ARENEON_SWEEP_OUT !== undefined) appendFileSync(process.env.ARENEON_SWEEP_OUT, all.map((d) => `facts ${d}\n`).join(""));
+    console.log(`sweep ${from}+${process.env.ARENEON_SWEEP_COUNT}: ${all.length} differences, first:\n${all.slice(0, 20).join("\n")}`);
+    // with an output file the merge job reads the differences and decides (`scripts/sweep_explained.py`)
+    if (process.env.ARENEON_SWEEP_OUT === undefined) expect(all).toEqual([]);
+  }, 7_200_000);
 
   it("has teeth: one fact computed off by one is seen", async () => {
     if (SKIP.size > 0) return;

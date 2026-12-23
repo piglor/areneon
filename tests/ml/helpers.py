@@ -13,7 +13,7 @@ from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, load_ch
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.network import ModelConfig, init_network
 from areneon_ml.model.scorer import NetworkScorer
-from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 from areneon_ml.worker.checkpoints import CheckpointStore
 from areneon_ml.worker.serve import Worker
 
@@ -21,7 +21,7 @@ from tests.ml.model.support import TINY_MODEL
 
 REPO = Path(__file__).resolve().parents[2]
 SAMPLES = REPO / "fixtures/contracts/v1"
-ENGINE_DATA = REPO / f"fixtures/showdown/{ACTIVE_FORMAT}/engine-data.json"
+ENGINE_DATA = engine_data_path(ACTIVE_FORMAT)
 ENGINE_DATA_HASH = json.loads(ENGINE_DATA.with_name("engine-data.summary.json").read_text())[
     "engine_data_hash"
 ]

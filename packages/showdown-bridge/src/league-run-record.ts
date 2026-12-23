@@ -18,6 +18,7 @@ import { LEAGUE_SEED_DERIVATION } from "./league-seed.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import type { ForfeitCause } from "./runner.ts";
 import type { TrainingRunConfig } from "./training-run-config.ts";
+import { SKIP_REFUSED_CHOICE } from "./native-episode.ts";
 import { runConfigHash } from "./training-run-config.ts";
 
 export type { LeagueRunRecord, LeagueRunRecordV2 };
@@ -72,12 +73,16 @@ function checkRegimes(record: LeagueRunRecord): void {
   if (new Set(manifests.map((m) => `${m.showdown_commit}/${m.regulation}`)).size > 1) throw new LeagueRunRecordError("game_manifests must share one engine commit and regulation");
 }
 
+/** The native games neither played nor forfeited, whatever the cause. */
+const skipsOf = (record: LeagueRunRecord): number => (record.reader_capacity_skips ?? 0) + (record.refused_choice_skips ?? 0);
+
 /** The native counts (ADR-032, E31.1): the games split exactly, and each sub-count is bounded by the one it is drawn from. */
 function checkNative(record: LeagueRunRecord): void {
   const n = record.native;
   if (n === undefined) return;
   if (n.native_games + n.routed_games !== record.games) throw new LeagueRunRecordError("native_games + routed_games must equal games");
   if ((record.reader_capacity_skips ?? 0) > n.native_games) throw new LeagueRunRecordError("reader_capacity_skips cannot exceed native_games");
+  if (skipsOf(record) > n.native_games) throw new LeagueRunRecordError("the skipped games cannot exceed native_games");
   if (n.shadow_games > n.native_games) throw new LeagueRunRecordError("shadow_games cannot exceed native_games");
   if (n.divergences > n.shadow_games) throw new LeagueRunRecordError("divergences cannot exceed shadow_games");
   if (n.unadmitted_pair_games > n.native_games) throw new LeagueRunRecordError("unadmitted_pair_games cannot exceed native_games");
@@ -95,7 +100,10 @@ function checkNative(record: LeagueRunRecord): void {
 export function readLeagueRunRecord(value: unknown): LeagueRunRecord {
   if (!validRecord(value)) throw new LeagueRunRecordError(`invalid LeagueRunRecord: ${JSON.stringify(validRecord.errors)}`);
   const record = structuredClone(value) as unknown as LeagueRunRecord;
-  if (record.played + record.forfeits + (record.reader_capacity_skips ?? 0) !== record.games) throw new LeagueRunRecordError(record.reader_capacity_skips === undefined ? "played + forfeits must equal games" : "played + forfeits + reader_capacity_skips must equal games");
+  if (record.played + record.forfeits + skipsOf(record) !== record.games) {
+    const terms = ["played", "forfeits", ...(["reader_capacity_skips", "refused_choice_skips"] as const).filter((key) => record[key] !== undefined)];
+    throw new LeagueRunRecordError(`${terms.join(" + ")} must equal games`);
+  }
   if (record.episodes !== 2 * record.played) throw new LeagueRunRecordError("episodes must be two per played game");
   const ids = record.opponents.map((opponent) => opponent.opponent_policy_id);
   if (ids.some((id, index) => index > 0 && id <= (ids[index - 1] as string))) {
@@ -164,7 +172,7 @@ export interface LeagueRunFacts {
   /** The match plan, as `plan.json` holds it. */
   plan: readonly unknown[];
   /** One entry per game: who the pair played, and whether it was played to an end. */
-  games: readonly { opponent: string; outcome: "played" | "forfeit" | "skipped"; forfeit?: { cause: ForfeitCause } }[];
+  games: readonly { opponent: string; outcome: "played" | "forfeit" | "skipped"; skip_cause?: typeof SKIP_REFUSED_CHOICE; forfeit?: { cause: ForfeitCause } }[];
   /** One report per game played against a damage-aware baseline (none for other runs: the record then has no `baselines`). */
   baseline_reports?: readonly BaselineGameReport[];
   /** Only a run with `sheet_regimes` (ADR-027 5a): games per regime and the manifests of the run's formats, sorted by JCS bytes. */
@@ -205,7 +213,8 @@ export async function buildLeagueRunRecord(facts: LeagueRunFacts): Promise<Leagu
   for (const game of games) counts.set(game.opponent, (counts.get(game.opponent) ?? 0) + 1);
   const played = games.filter((game) => game.outcome === "played").length;
   const forfeits = games.filter((game) => game.outcome === "forfeit").length;
-  const skipped = games.length - played - forfeits;
+  const refused = games.filter((game) => game.skip_cause === SKIP_REFUSED_CHOICE).length;
+  const skipped = games.length - played - forfeits - refused;
   // Per-cause totals, sorted by cause; absent when no game forfeited, so a run without forfeits writes the bytes it always did.
   const byCause = new Map<string, number>();
   for (const game of games) if (game.forfeit !== undefined) byCause.set(game.forfeit.cause, (byCause.get(game.forfeit.cause) ?? 0) + 1);
@@ -222,8 +231,9 @@ export async function buildLeagueRunRecord(facts: LeagueRunFacts): Promise<Leagu
     played,
     forfeits,
     ...(forfeits > 0 ? { forfeit_causes } : {}),
-    // Present only when a native game was skipped for a reader capacity refusal, so every other run writes the bytes it always did.
+    // Present only when a native game was skipped for that cause, so every other run writes the bytes it always did.
     ...(skipped > 0 ? { reader_capacity_skips: skipped } : {}),
+    ...(refused > 0 ? { refused_choice_skips: refused } : {}),
     episodes: 2 * played,
     opponents: [...counts.entries()]
       .sort(([a], [b]) => (a < b ? -1 : 1))

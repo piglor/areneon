@@ -13,7 +13,6 @@ import {
 import {
   type Engine,
   classOfSets,
-  enumerateCandidates,
   type PlayerChannel,
   playerChannel,
   type PokemonSet,
@@ -957,8 +956,9 @@ export async function recordHarnessBattle(options: RecordOptions): Promise<Harne
     const seat = options.drop.who === "sparring" ? sparringSeat : challengerSeat;
     const evidence = reconnectEvidence(fixture.frames[seat]);
     const sentchoice = options.drop.when === "after_choice";
-    // The held choice must be one the request offers (the bot's own: the first candidate of the actor rule).
-    const offered = evidence !== undefined && enumerateCandidates(evidence.resent).candidates.some((c) => c.choice === evidence.choice);
+    // The held choice must be one the bot was offered at that request: by its session's own list, which knows its waiting switches.
+    const asked = pair[options.drop.who].decisions.filter((d) => d.request_hash === evidence?.resent.request_hash);
+    const offered = asked.some(({ legal }) => [...legal.choices, ...legal.pending].includes(evidence?.choice as string));
     if (
       evidence === undefined ||
       evidence.phase === "wait" ||
