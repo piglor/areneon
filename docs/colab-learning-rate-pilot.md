@@ -90,6 +90,12 @@ With `KEEP_PROGRESS_IN_DRIVE = True`:
 - The runtime also ends when Drive has not confirmed the last files. The copies are written in turn over two files, so an
   earlier whole copy is still there.
 
+## What stays on the machine
+
+The networks that are trained, the games and the logs stay on the rented machine and are deleted with the runtime. What leaves
+it is the result block, which holds figures, the pins, facts about the machine and, after a stop, the end of the log. Copies of
+the network go to your own Drive only with `KEEP_PROGRESS_IN_DRIVE = True`, which is off by default.
+
 ## Which machines it accepts
 
 It refuses to start, before installing anything, on another GPU than an L4, fewer than 8 vCPUs, less than 28 GiB of memory,

@@ -150,6 +150,8 @@ def test_the_notebook_and_its_page_are_usage_only_and_state_the_limits() -> None
             "Synthetic data only",
             "ENDS BY ITSELF 60 MINUTES AFTER THE BLOCK",
             "File > Save a copy in Drive",
+            "off by default",
+            "are deleted with the runtime",
             f"{DECLARATION['generations']} generations of {DECLARATION['games']} games",
         ):
             assert needed in words, needed
