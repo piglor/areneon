@@ -75,6 +75,10 @@ export interface TrappingCheckInput {
 const SEATS = ["p1", "p2"] as const;
 const SHOWN_GENDER = /, ([MF])(?:,|$)/;
 
+// THROWAWAY (trial branch only): what the sheet threads do, counted.
+const trialSeen: Record<string, Map<string, string>> = {};
+export const trial = (): Record<string, number> => ((globalThis as unknown as { trialSheet?: Record<string, number> }).trialSheet ??= {});
+
 export function createTrappingCheck(context: TrappingCheckContext, input: TrappingCheckInput): TrappingCheckPort | null {
   const { engine, vocabulary, scenario_id, scenarios } = context;
   const { request, team, state } = input;
@@ -125,6 +129,28 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
   const played = (candidate: TrapCandidate, key: string): readonly TrapLevel[] | null => {
     if (scenarios === undefined) return scenario(candidate);
     const whole = `${key}|${ownSide}`;
+    const t = trial(); // THROWAWAY
+    t.asked = (t.asked ?? 0) + 1;
+    if (!scenarios.has(whole)) {
+      const began = performance.now();
+      const made = scenario(candidate);
+      const took = performance.now() - began;
+      scenarios.set(whole, made);
+      t.scenarios = (t.scenarios ?? 0) + 1;
+      t.scenario_ms = (t.scenario_ms ?? 0) + took;
+      const seat_free = `${key}|${ownSide.replace(/^\[\d+,/, "[")}`;
+      for (const [name, id] of [["generation", whole], ["either_seat", seat_free], ["candidate_foes", `${key.split("|").slice(0, 2).join("|")}|${ownSide}`]] as const) {
+        const seen = ((trialSeen[name] ??= new Map<string, string>()));
+        const said = JSON.stringify(made);
+        const had = seen.get(id);
+        if (had === undefined) seen.set(id, said);
+        else {
+          t[`repeat_${name}`] = (t[`repeat_${name}`] ?? 0) + 1;
+          t[`repeat_${name}_ms`] = (t[`repeat_${name}_ms`] ?? 0) + took;
+          if (had !== said) t[`repeat_${name}_differs`] = (t[`repeat_${name}_differs`] ?? 0) + 1;
+        }
+      }
+    }
     let levels = scenarios.get(whole);
     if (levels === undefined) scenarios.set(whole, (levels = scenario(candidate)));
     return levels;

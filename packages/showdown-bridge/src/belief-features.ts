@@ -20,7 +20,7 @@ import type { VersionManifest } from "./formats.ts";
 import { engineSheetOf, sheetWithBrought } from "./sheet-builders.ts";
 import { type SheetCounts, sortedByCode } from "./sheet-counts.ts";
 import type { SheetRegime } from "./sheet-regimes.ts";
-import { type ScenarioMemo, createTrappingCheck, type TrappingCheckPort } from "./trapping-check.ts";
+import { type ScenarioMemo, createTrappingCheck, trial, type TrappingCheckPort } from "./trapping-check.ts";
 import type { TeamVocabulary } from "./team-vocabulary.ts";
 
 /** The reviewed `k` values the block was cut with (E4 point 1). */
@@ -140,7 +140,9 @@ export function createSheetBuilder(context: BeliefFeaturesContext, regime: Sheet
       if (regime === "closed" && state.opponent.sheet !== undefined) throw new BeliefFeaturesError("a closed-format game has no engine-sent sheet");
       // The open regime's block needs the sheet (and an unflagged channel) before the belief is worth computing.
       const sheet = regime === "open" ? engineSheetOf(state.opponent, flags) : undefined;
+      const began = performance.now();
       const trapping = createTrappingCheck({ engine, vocabulary, scenario_id, scenarios }, { request, team, state });
+      trial().trapping_setup_ms = (trial().trapping_setup_ms ?? 0) + performance.now() - began;
       // A refusal caused by the engine-sent sheet (`refusal_detail`, not part of the closed block) is counted under its own key.
       const { refusal_detail: detail, ...block } = port.sheet({ opponent: state.opponent, flags, trapping });
       requests += 1;
@@ -201,10 +203,22 @@ export class SheetInputError extends Error {
  * lines with the shared reader, takes the request it ends in and the reader's opponent half and flags, and builds.
  */
 export function sheetForChannel(builder: SheetBuilder, input: { readonly player: string; readonly lines: readonly string[]; readonly team: readonly Readonly<PokemonSet>[] }): OpponentSheet {
+  const add = (name: string, from: number): number => {
+    const now = performance.now();
+    trial()[name] = (trial()[name] ?? 0) + now - from;
+    return now;
+  };
+  let at = performance.now();
   const read = readTo(builder, input.player, input.lines);
+  at = add("read_ms", at);
   if (read.kind !== "request") throw new SheetInputError("the channel does not end in a request");
   const request = read.reader.requests()[read.reader.requestCount() - 1] as EngineRequest;
-  return builder.build({ request, team: input.team, state: read.reader.snapshot(), flags: read.flags });
+  const state = read.reader.snapshot();
+  at = add("snapshot_ms", at);
+  const block = builder.build({ request, team: input.team, state, flags: read.flags });
+  add("build_ms", at);
+  trial().blocks = (trial().blocks ?? 0) + 1;
+  return block;
 }
 
 /** A channel read so far: the lines taken, the flags they raised and the kind of the last one. */

@@ -12,6 +12,7 @@
 // same and gives every answer the block was built from. Memoised and recomputed blocks are equal (a test).
 
 import { type MemoCounts, createBeliefSolver, EVIDENCE_NONE, moveInclusions, opponentSheet, refusedSheet, SHEET_K, sheetFeatureSetHash, sheetRefusalDetail, sheetRefusalOf, slotEvidence, trapEvidence, uninformativeIdentityHash, uninformativeOpponent } from "@areneon/opponent-model";
+import { trial } from "@areneon/showdown-bridge";
 import type { BeliefFeaturesPort, BeliefThreatsPort, SheetKValues } from "@areneon/showdown-bridge";
 import { type SearchWorldsContext, type SearchWorldsFiles, SHEET_BELIEF_CONFIG_FILE, armParts, searchWorldsFiles } from "./search-worlds.ts";
 
@@ -123,7 +124,13 @@ export function createBeliefFeatures(context: BeliefFeaturesContext, files: Sear
       const key = `${evidenceKey(opponent, flags)}|${check === null ? "" : JSON.stringify([check.observed, opponent.roster.map((mon) => trapEvidence(mon, roster, true))])}`;
       const kept = memo.get(key) ?? remember(memo, key, []);
       const hit = kept.find(({ asked }) => asked.every(([candidate, shown]) => check !== null && check.shows(candidate).join() === shown));
+      const t = trial(); // THROWAWAY
+      t.port_calls = (t.port_calls ?? 0) + 1;
+      if (hit !== undefined) t.port_hits = (t.port_hits ?? 0) + 1;
       if (hit !== undefined) return structuredClone(hit.block);
+      t.port_miss_with_same_evidence = (t.port_miss_with_same_evidence ?? 0) + (kept.length > 0 ? 1 : 0);
+      const solving = performance.now();
+      const before = t.scenario_ms ?? 0;
       const asked: Kept["asked"] = [];
       const noted = check === null ? null : {
         observed: check.observed,
@@ -137,6 +144,7 @@ export function createBeliefFeatures(context: BeliefFeaturesContext, files: Sear
         () => opponentSheet(solver.values({ opponent, flags, trapping: noted }), opponent, features_hash, k),
         (code, detail) => (detail === null ? refusedSheet(opponent, code, features_hash) : { ...refusedSheet(opponent, code, features_hash), refusal_detail: detail }),
       );
+      t.solve_ms = (t.solve_ms ?? 0) + performance.now() - solving - ((t.scenario_ms ?? 0) - before);
       kept.push({ asked, block: structuredClone(block) });
       if (kept.length > KEPT_LIMIT) kept.shift();
       return block;

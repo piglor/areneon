@@ -928,4 +928,5 @@ export { loadSampleEngine } from "./sample-engine.ts";
 export { sampleFormat } from "./sample-format.ts";
 export { loadUnsupportedSet, readUnsupportedSet, restrictVocabulary, UNSUPPORTED_SET_FILE, UnsupportedSetError, type UnsupportedSet } from "./unsupported-set.ts";
 // Start-up phase marks of a process, read back by the M-C window's launcher (`team-dataset/src/throughput/startup.ts`).
+export { trial } from "./trapping-check.ts";
 export { PHASE_LOG_ENV, phased, phasedAsync, recordPhase, recordStarted, startPhase } from "./phase-log.ts";

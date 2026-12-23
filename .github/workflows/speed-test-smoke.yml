@@ -6,6 +6,9 @@ name: speed-test-smoke
 # tests run first with the whole history, so the check that its pin is in the history of this commit is never skipped here.
 # Only for pull requests that touch what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
 on:
+  # THROWAWAY (trial branch only)
+  push:
+    branches: [1726-speed-test-trial-stream]
   pull_request:
     paths:
       - .github/workflows/speed-test-smoke.yml
@@ -28,9 +31,16 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  smoke:
+  compare:
+    permissions:
+      contents: read
+      actions: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 75
+    timeout-minutes: 150
+    env:
+      AFTER: 30bd43698ee44286607c0a376eccdf0d3052540a  # the module of the change
+      BEFORE: da610e90ab21762218411fabb43254517eb48d36  # its parent
+      BEFORE_MODULE: 97342b252f36ddb716ed8ed6e4350bf6c9366ba0  # the same crates as BEFORE
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,33 +49,31 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: false
-      - run: uv sync --locked
-      - name: the notebook's own tests, with the whole history
-        run: uv run --no-sync pytest tests/scripts/test_speed_test_notebook.py tests/scripts/test_speed_test.py --no-cov -p no:cacheprovider -rs
-      # As root, like a rented runtime: the install uses apt-get and the system Python.
-      - name: the notebook from its first cell to its last, in smoke mode
+      - name: the two modules' CI artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          test "$RUNNER_TEMP" = /home/runner/work/_temp
+          test -z "$(git diff --name-only "$BEFORE" "$BEFORE_MODULE" -- crates vendor/ninjask)"
+          for sha in "$AFTER" "$BEFORE_MODULE"; do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow native-module.yml --event workflow_dispatch --limit 100 --json databaseId,conclusion,headSha \
+              --jq "[.[] | select(.headSha == \"$sha\" and .conclusion == \"success\")] | (.[0].databaseId // empty)")
+            echo "module run $run of $sha"
+            gh run download "$run" --repo "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/dl-$sha"
+          done
+          pinned=$(sed -n 's/.*PINNED_NINJASK_COMMIT = "\([0-9a-f]\{40\}\)".*/\1/p' packages/showdown-bridge/src/ninjask-pin.ts)
+          python3 -I scripts/native_module_release.py pack --download "$RUNNER_TEMP/dl-$AFTER" --pinned "$pinned" --sha "$AFTER" --out "$RUNNER_TEMP/releases/native-module-${AFTER:0:12}"
+          find "$RUNNER_TEMP/dl-$BEFORE_MODULE" -name areneon-wave-worker | tee worker.path
+          test "$(wc -l < worker.path)" = 1
+      - name: before, after, after, before
+        run: |
+          set -euo pipefail
+          worker=$(cat worker.path)
           mkdir -p "$RUNNER_TEMP/runtime"
           cd "$RUNNER_TEMP/runtime"
-          df -h . && nproc && free -g
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee first.log
-          grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
-          jq -e '.smoke_only and .ratio.warm.pairs == 1 and .routed_share_ppm == 0 and (.void | length) == 0' first.json
-          # both arms played open and closed games, and the same number of each
-          jq -e '[.runs[].sheets] | length == 2 and .[0] == .[1] and all(.[0][]; .open > 0 and .closed > 0)' first.json
-          # the training loop ran two generations on the service, and both extra runs were played
-          jq -e '([.learner[].generations[]] | length) == 2 and (.native_threads | length) == 2 and ([.clock.native, .clock.showdown] | map(length) == [2, 2])' first.json
-      - name: a rerun plays nothing again and gives the same runs
-        run: |
-          set -euo pipefail
-          cd "$RUNNER_TEMP/runtime"
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 timeout 300 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee second.log
-          grep -F 'pair 1: already finished' second.log
-          grep -A1 -F '=== RESULT JSON BEGIN ===' second.log | tail -1 > second.json
-          diff <(jq -S .runs first.json) <(jq -S .runs second.json)
+          lscpu | grep -E 'Model name|^CPU\(s\)|Thread'
+          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/.github/trial_stream.py" "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" "$GITHUB_SHA" "$AFTER" "$BEFORE" "$worker" 2>&1 | tee stream.log
       - name: what the launcher said, when a step failed
         if: failure()
         run: sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-*' \( -name '*.log' -o -name 'generation-void.json' \) -exec tail -n 60 {} +

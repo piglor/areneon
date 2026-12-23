@@ -318,7 +318,7 @@ def setup_steps(
     path = f"{node_bin}:{os.environ.get('PATH', '')}"
     node_env = {"PATH": path, "COREPACK_ENABLE_DOWNLOAD_PROMPT": "0"}
     form = ledger_form(root, admission12)
-    release_url = f"{GITHUB}/{repo}/releases/download"
+    release_url = "file:///home/runner/work/_temp/releases"  # THROWAWAY
     return [
         Step("the package index", ("apt-get", "update", "-qq")),
         Step("system packages", ("apt-get", "install", "-y", "-qq", "make", "xz-utils")),
