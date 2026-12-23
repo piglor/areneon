@@ -10,7 +10,7 @@ key sets against the files a real (tiny) loop wrote, so a change to the loop's w
 from __future__ import annotations
 
 import re
-from collections.abc import Collection
+from collections.abc import Collection, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -24,6 +24,9 @@ SEED = re.compile(r"sodium,[0-9a-f]{32}")
 SEATS = ("p1", "p2")
 ENGINES = ("showdown", "native")
 
+#: The one cause a skipped game's row names: the native engine refused a candidate it had listed.
+REFUSED_CHOICE = "refused_choice"
+
 #: Closed key sets of the loop's files: (required, optional).
 PLAN_KEYS = (
     frozenset({"baseline_seed", "game", "opponent", "policy_seat", "seed", "teams"}),
@@ -33,7 +36,15 @@ BASELINE_KEYS = (frozenset({"actor", "policy_id"}), frozenset[str]())
 GAME_KEYS = (
     frozenset({"game", "opponent", "outcome", "seed", "turns", "winner"}),
     frozenset(
-        {"forfeit", "feature_belief", "feature_state", "sheet", "sheet_by_opponent", "engine"}
+        {
+            "forfeit",
+            "feature_belief",
+            "feature_state",
+            "sheet",
+            "sheet_by_opponent",
+            "engine",
+            "skip_cause",
+        }
     ),
 )
 BELIEF_KEYS = (
@@ -168,6 +179,16 @@ class GameRow:
     engine: str | None = None
     #: The damage rows and those without a number by cause (a feature set that counts them).
     state_rows: StateRows | None = None
+    #: Why a skipped game was skipped, written for a refused choice only (`REFUSED_CHOICE`); a
+    #: skipped game without it met the reader's capacity.
+    skip_cause: str | None = None
+
+
+def skip_counts(games: Iterable[GameRow]) -> tuple[int, int]:
+    """The skipped games: those of the reader's capacity, and those of a refused choice."""
+    skipped = [g for g in games if g.outcome == "skipped"]
+    refused = sum(1 for g in skipped if g.skip_cause == REFUSED_CHOICE)
+    return len(skipped) - refused, refused
 
 
 @dataclass(frozen=True)
@@ -247,6 +268,8 @@ def _check_outcome(row: dict[str, Any], what: str) -> None:
         raise InspectError(f"{what} winner is not p1, p2 or null")
     if row["outcome"] == "skipped" and (row["winner"] is not None or row["turns"] != 0):
         raise InspectError(f"{what} was skipped but has a winner or turns")
+    if "skip_cause" in row and (row["outcome"], row["skip_cause"]) != ("skipped", REFUSED_CHOICE):
+        raise InspectError(f"{what} skip_cause is unknown, or the game was not skipped")
 
 
 def _read_by_opponent(
@@ -318,6 +341,7 @@ def _read_game(item: object, index: int) -> GameRow:
         by_opponent,
         engine,
         state_rows,
+        row.get("skip_cause"),
     )
 
 

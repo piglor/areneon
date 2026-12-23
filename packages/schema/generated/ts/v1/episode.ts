@@ -48,6 +48,10 @@ export interface Provenance {
    * How the battle was collected (ADR-009 §4). Optional: an Episode without it is a plain fixture or a pre-collection record; the training loader (slice c) will refuse it. A reader older than this property rejects an Episode that carries it, so every consumer ships with the change. The reader checks what the profile cannot (readEpisode): a seed only on A1, none on A2.
    */
   collection?: LeagueCollection | EvaluationCollection | SparringCollection;
+  /**
+   * The rule that made the candidate lists of this Episode's decisions, named only when it changed one of them: own-waiting-switches/1 leaves out of a forced switch the Pokémon that the player's own waiting switch brings in. It is a function of this player's own channel and choices and says nothing about the opponent. Absent: the lists are functions of each request alone, which an Episode written before the rule keeps also where the rule would change one. The reader (readEpisode) refuses it on an Episode it changes nothing in.
+   */
+  candidate_rule?: "own-waiting-switches/1";
 }
 /**
  * Replay identity of a battle (ADR-003, ADR-007): the pinned engine commit, the format, and the hashes of the engine ruleset and of Areneon's own format rules.

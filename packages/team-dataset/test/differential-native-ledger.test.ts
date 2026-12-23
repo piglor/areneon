@@ -53,7 +53,7 @@ const spec = freshCorpusSpec({ backend_format: 1, backend_commit: COMMIT }, "f".
 const files = [0, 1].map((shard) => {
   const lines = [0, 1, 2, 3, 4, 5, 6].filter((battle) => battle % 2 === shard).flatMap((battle) => {
     const own = [...queries.slice(battle * 50, battle * 50 + 50), ...(battle === 1 ? kicks : []), ...(battle === 2 ? queries.slice(0, 1) : [])];
-    return [...own.map((query) => ({ battle, query, oracle: recordOracle(pinned.run([query])[0] as Settled) })), { battle, done: true, ...shardTag(spec), queries: own.length + 1, lines: own.length, covered: own.length, ability: 0 }];
+    return [...own.map((query) => ({ battle, query, oracle: recordOracle(pinned.run([query])[0] as Settled) })), { battle, done: true, ...shardTag(spec), queries: own.length + 1, lines: own.length, covered: own.length }];
   });
   const path = join(directory, `shard-${shard}.jsonl`);
   writeFileSync(path, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n${shard === 1 ? '{"battle":7,"que' : ""}`);
@@ -77,7 +77,7 @@ describe("the ledger step over small shards", () => {
     expect(step(harness(isKick), { files: [...files].reverse() }).lines).toBe(lines);
     // A change of these bytes changes every ledger built from now on: it is meant, or it is a defect.
     expect(createHash("sha256").update(lines).digest("hex")).toBe("de2603bb543d53fe653969562e0044bba08d062b7c570ecbabfaaf7a36a085ad");
-    expect(createHash("sha256").update(jcs({ by_sheets: report.by_sheets, classes: report.classes, entities: report.entities, pairs: report.pairs } as never)).digest("hex")).toBe("aa2b26f7169716918ac58cd6b737f8f40978732dd5e04493b673846c57eef955");
+    expect(createHash("sha256").update(jcs({ by_sheets: report.by_sheets, classes: report.classes, entities: report.entities, pairs: report.pairs } as never)).digest("hex")).toBe("66552e5cb549fb5b12cae00ec570adee9c122444cb915cf3f74441780afc9ca4");
   }, 120_000);
 
   it("reports a query that differs with the query itself, in the batch it was compared in, and revokes its entities", () => {

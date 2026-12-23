@@ -7,6 +7,7 @@
 // filters, and requires that to be within the cap written into the schema. A pin
 // bump that raises the bound fails here before training.
 
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import trainingExampleSchema from "@areneon/schema/contracts/v1/training-example.schema.json" with { type: "json" };
@@ -105,9 +106,9 @@ describe("candidate count bound N_max", () => {
   });
 
   it.each(bounds)("the enumerator returns exactly the formula's count for $format", (bound) => {
-    const preview = enumerateCandidates(decodeRequest(JSON.stringify(previewRequest(bound.preview)))).candidates;
+    const preview = enumerateCandidates(withoutTurnChoice(decodeRequest(JSON.stringify(previewRequest(bound.preview))))).candidates;
     expect(preview).toHaveLength(bound.preview.count);
-    const battle = enumerateCandidates(decodeRequest(JSON.stringify(battleRequest(bound.battle)))).candidates;
+    const battle = enumerateCandidates(withoutTurnChoice(decodeRequest(JSON.stringify(battleRequest(bound.battle))))).candidates;
     expect(new Set(battle.map((c) => c.choice)).size).toBe(battle.length);
     expect(battle).toHaveLength(bound.battle.exact);
     expect(battle.length).toBeLessThanOrEqual(bound.battle.upper);

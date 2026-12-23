@@ -1,3 +1,4 @@
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -98,7 +99,7 @@ describe("loadTrainingSet", () => {
       for (const example of examples) {
         expect(example.outcome).toBe(outcome);
         const line = example.observation.log.at(-1) as string;
-        expect(example.candidates).toEqual(enumerateCandidates(decodeRequest(line.slice("|request|".length))).candidates);
+        expect(example.candidates).toEqual(enumerateCandidates(withoutTurnChoice(decodeRequest(line.slice("|request|".length)))).candidates);
         expect(example.candidates?.map((c) => c.choice)).toContain(example.choice);
         // The CloneJudge's record of the same request agrees on which candidates are pending, but is not the source.
         const legal = (record.requests[player].find((r) => r.request_seq === example.observation.identity.request_seq) as { legal: { choices: string[]; pending: string[] } }).legal;

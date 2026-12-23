@@ -8,7 +8,7 @@
 // (`poolHash`: the team hashes in pool order).
 import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { freshCorpusId, freshSeed, type CorpusSpec, sha256Jcs } from "@areneon/differential";
-import { type Engine, type GenerationTeamPool, type TeamSheets, type MechanicsResult, noteObservation, observationOf, type ProbeBackend, type RandomBattleFile, type ParsedMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationTeamPool, type TeamSheets, type MechanicsResult, noteObservation, observationOf, type ProbeBackend, type ParsedMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
 import { datasetHash, readDataset } from "./dataset-reader.ts";
 import { isOpenPairBattle } from "./differential-battle.ts";
 import { builderQueries, CAMPAIGN_FEATURE_SETS, type CampaignFeatureSet, SHEET_FEATURE_SET, nativeRegression, type NativeCorpusRun, type NativeHarness } from "./differential-native.ts";
@@ -81,7 +81,7 @@ export function freshSheets(seed: string, featureSets: readonly FeatureSetId[], 
  * The queries the builders of `featureSets` issue at every request of both seats of `battles`, the oracle answering each as asked (one memo
  * per game, seat and set). Open-sheet battles are asked by `probe-damage-sheet/1` alone and closed ones by the other sets.
  */
-export function freshQueries(h: Pick<NativeHarness, "engine" | "configs">, battles: readonly RandomBattleFile[], oracle: ProbeBackend, featureSets: readonly FeatureSetId[], sheets: TeamSheets = "closed"): ParsedMechanicsQuery[] {
+export function freshQueries(h: Pick<NativeHarness, "engine" | "configs">, battles: Parameters<typeof builderQueries>[1], oracle: ProbeBackend, featureSets: readonly FeatureSetId[], sheets: TeamSheets = "closed"): ParsedMechanicsQuery[] {
   return featureSets.filter((set) => (set === SHEET_FEATURE_SET) === (sheets === "open")).flatMap((set) => builderQueries(h as NativeHarness, battles, oracle, set, sheets));
 }
 

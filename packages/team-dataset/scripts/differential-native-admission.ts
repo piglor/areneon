@@ -29,7 +29,7 @@
 import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
-import { jcs, type NativeAbstain, type Json, loadEngine, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, type Settled } from "@areneon/showdown-bridge";
+import { jcs, type Json, loadEngine, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, type Settled } from "@areneon/showdown-bridge";
 import { freshBattle, moveSweep, nativeHarness, type NativeCorpusRun, nativeQueries, builderQueries, poolHash, speedSweep, COMMITTED_CORPORA } from "../src/differential-native.ts";
 import { freshCorpusSpec, freshPool, freshQueries, freshSheets, parseFeatureSets, parseScope, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { addToShard, classSweep, maxHpOf, newClassShard, readClassShards } from "../src/native-probe-classes.ts";
@@ -107,10 +107,10 @@ if (mode === "regression") {
   for (let index = (scope.first ?? 0) + k; covered < target; index += s) {
     const sheets = freshSheets(spec.seed, featureSets, index);
     const battle = await freshBattle(h, pool, index, undefined, sheets);
+    if (battle.failure !== undefined) console.error(`shard ${k}/${s} battle ${index}: NOT FINISHED (${battle.failure}), no queries`);
     let issued = 0;
     let written = 0;
     let mine = 0;
-    let ability = 0;
     const oracle = remembering(probeBackend(engine, { config: h.configs.oracle, snapshot: h.configs.snapshot }));
     for (const query of freshQueries(h, [battle], oracle, featureSets, sheets)) {
       const key = mechanicsQueryHash(query);
@@ -118,18 +118,14 @@ if (mode === "regression") {
       seen.add(key);
       issued++;
       const native = h.native.run([query])[0] as Settled;
-      if (nativeAbstained(native)) {
-        // A declared ability is the pinned probe's alone: counted, so the report states its share.
-        if (((native as { error: unknown }).error as NativeAbstain).entity === "query:ability") ability++;
-        continue;
-      }
+      if (nativeAbstained(native)) continue;
       writeSync(fd, `${JSON.stringify({ battle: index, query, oracle: recordOracle(oracle.run([query])[0] as Settled) })}\n`);
       written++;
       if (known.names(query).length > 0) continue;
       covered++;
       mine++;
     }
-    writeSync(fd, `${JSON.stringify({ battle: index, done: true, ...shardTag(spec), queries: issued, lines: written, covered: mine, ability })}\n`);
+    writeSync(fd, `${JSON.stringify({ battle: index, done: true, ...shardTag(spec), queries: issued, lines: written, covered: mine })}\n`);
     console.error(`shard ${k}/${s} battle ${index}: ${covered} covered`);
   }
   closeSync(fd);

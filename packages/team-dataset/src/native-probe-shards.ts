@@ -16,14 +16,13 @@ export interface ShardLine {
   /** The query lines the shard holds for the battle. */
   lines?: number;
   covered?: number;
-  ability?: number;
 }
 
 /** The counts of a battle's end line. A line without one of them (a campaign of before they were written) is refused, never guessed at. */
-export function endCounts(end: ShardLine): { queries: number; lines: number; ability: number } {
-  const { queries, lines, ability } = end;
-  for (const count of [queries, lines, ability]) if (!Number.isSafeInteger(count) || (count as number) < 0) throw new ProbeShardError(`the end of battle ${end.battle} does not name its counts`);
-  return { queries, lines, ability } as { queries: number; lines: number; ability: number };
+export function endCounts(end: ShardLine): { queries: number; lines: number } {
+  const { queries, lines } = end;
+  for (const count of [queries, lines]) if (!Number.isSafeInteger(count) || (count as number) < 0) throw new ProbeShardError(`the end of battle ${end.battle} does not name its counts`);
+  return { queries, lines } as { queries: number; lines: number };
 }
 
 export class ProbeShardError extends Error {

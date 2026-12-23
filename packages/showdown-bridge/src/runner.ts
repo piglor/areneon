@@ -10,9 +10,10 @@ import type { Engine, PokemonSet, SimBattle, SimStream } from "./engine.ts";
 import { resolveFormat, type VersionManifest } from "./formats.ts";
 import type { FormatRulesRecord, RulesSnapshot } from "./rules.ts";
 import { addSince, startTimer, timed } from "./profile.ts";
-import { type DecodedRequest, decodeRequest } from "./request.ts";
+import { decodeRequest, type ListedRequest } from "./request.ts";
 import { teamHash } from "./team-class.ts";
 import { validateTeam } from "./teams.ts";
+import { withWaitingSwitches } from "./waiting-switches.ts";
 
 export type Player = "p1" | "p2";
 const PLAYERS: readonly Player[] = ["p1", "p2"];
@@ -148,7 +149,7 @@ export function validatePlayers(players: Record<Player, PlayerIdentity>): void {
   if (idOf(players.p1.name) === idOf(players.p2.name)) throw new PlayersOptionError("the two names must differ");
 }
 
-export interface RequestRecord extends DecodedRequest {
+export interface RequestRecord extends ListedRequest {
   /** 1-based per-player position among that player's requests. */
   request_seq: number;
   /**
@@ -379,8 +380,9 @@ export async function runBattle(options: BattleOptions): Promise<BattleRecord> {
         } else if (line.startsWith("|request|")) {
           pendingSubmission = null;
           unjudgedSubmission = null;
+          const own = record.choices.filter((c) => c.player === player);
           const request: RequestRecord = {
-            ...timed("o_obs", () => decodeRequest(line.slice("|request|".length))),
+            ...timed("o_obs", () => withWaitingSwitches(decodeRequest(line.slice("|request|".length)), record.channels[player], own)),
             request_seq: 0,
           };
           request.request_seq = record.requests[player].push(request);

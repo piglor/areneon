@@ -1,6 +1,7 @@
 // The forced-draw trace recorder (ADR-028 section 5 F0, #1462) and the Showdown battle backend: the random sources against the
 // engine's own generator, the channel split, gate 3 (a trace equals the runner's own record of the battle: omniscient log,
 // channels, requests, legal sets, hidden verdicts, winner and turns), determinism, and the backend's self-replay and refusals.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { beforeAll, describe, expect, it } from "vitest";
 import { committedBattles } from "../src/battle-trace-corpus.ts";
 import { addEmitted, agreesWithRecord, emitted, forcingSource, interceptedSource, maskOf, recordBattleTrace, recordingSource, stateHash, TRACE_FORMAT, type Draw, TraceRecordError } from "../src/battle-trace.ts";
@@ -184,9 +185,9 @@ describe("gate 3: a trace is the runner's own record of the battle", () => {
 
   it("a pending candidate with no hidden verdict cannot be masked", () => {
     const body = random[0]?.record.channels.p1.find((l) => l.startsWith("|request|") && l.includes('"active"'))?.slice("|request|".length) as string;
-    expect(maskOf(decodeRequest(body), []).every((m) => m.verdict === "legal")).toBe(true);
+    expect(maskOf(withoutTurnChoice(decodeRequest(body)), []).every((m) => m.verdict === "legal")).toBe(true);
     const trapped = unavailable.flatMap(({ record: r }) => r.hidden_verdicts.map((h) => r.channels[h.player].filter((l) => l.startsWith("|request|"))[h.request_seq - 1] as string))[0] as string;
-    expect(() => maskOf(decodeRequest(trapped.slice("|request|".length)), [])).toThrow("no hidden verdict");
+    expect(() => maskOf(withoutTurnChoice(decodeRequest(trapped.slice("|request|".length))), [])).toThrow("no hidden verdict");
   });
 });
 

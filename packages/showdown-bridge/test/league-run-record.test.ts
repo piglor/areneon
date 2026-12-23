@@ -276,6 +276,7 @@ describe("the native counts (ADR-032, ADR-031 erratum E31.1)", () => {
 
   it.each([
     ["native-games-do-not-sum", /native_games \+ routed_games must equal games/],
+    ["refused-skips-do-not-sum", /played \+ forfeits \+ refused_choice_skips must equal games/],
     ["skips-do-not-sum", /played \+ forfeits \+ reader_capacity_skips must equal games/],
     ["skips-exceed-native", /reader_capacity_skips cannot exceed native_games/],
     ["native-shadow-exceeds-native", /shadow_games cannot exceed native_games/],
@@ -359,7 +360,7 @@ describe("games the native host skipped for a reader capacity refusal", () => {
   const pair = `policy:${"a".repeat(64)}`;
   const nativeConfig = () => readTrainingRunConfig(sample("training-run-config", "native-backend-arm"));
   const counts = { native_games: 3, routed_games: 0, shadow_games: 1, divergences: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0 };
-  const facts = (games: { opponent: string; outcome: "played" | "forfeit" | "skipped"; forfeit?: { cause: "crash" } }[]) => ({ config: nativeConfig(), generation: 1, pair_policy_id: pair, plan: [], games, native: counts });
+  const facts = (games: { opponent: string; outcome: "played" | "forfeit" | "skipped"; skip_cause?: "refused_choice"; forfeit?: { cause: "crash" } }[]) => ({ config: nativeConfig(), generation: 1, pair_policy_id: pair, plan: [], games, native: counts });
 
   it("are counted apart: played + forfeits + reader_capacity_skips = games, two Episodes per played game, and no forfeit cause for them", async () => {
     const record = await buildLeagueRunRecord(facts([{ opponent: pair, outcome: "played" }, { opponent: pair, outcome: "skipped" }, { opponent: pair, outcome: "played" }]));
@@ -367,6 +368,17 @@ describe("games the native host skipped for a reader capacity refusal", () => {
     expect(record).not.toHaveProperty("forfeit_causes");
     const mixed = await buildLeagueRunRecord(facts([{ opponent: pair, outcome: "forfeit", forfeit: { cause: "crash" } }, { opponent: pair, outcome: "skipped" }, { opponent: pair, outcome: "played" }]));
     expect(mixed).toMatchObject({ games: 3, played: 1, forfeits: 1, episodes: 2, reader_capacity_skips: 1, forfeit_causes: [{ cause: "crash", count: 1 }] });
+  });
+
+  it("have a count of their own when the engine refused a listed choice", async () => {
+    const refused = { opponent: pair, outcome: "skipped" as const, skip_cause: "refused_choice" as const };
+    const one = await buildLeagueRunRecord(facts([{ opponent: pair, outcome: "played" }, refused, { opponent: pair, outcome: "played" }]));
+    expect(one).toMatchObject({ games: 3, played: 2, forfeits: 0, episodes: 4, refused_choice_skips: 1 });
+    expect(one).not.toHaveProperty("reader_capacity_skips");
+    const both = await buildLeagueRunRecord(facts([{ opponent: pair, outcome: "played" }, refused, { opponent: pair, outcome: "skipped" }]));
+    expect(both).toMatchObject({ played: 1, episodes: 2, reader_capacity_skips: 1, refused_choice_skips: 1 });
+    expect(() => readLeagueRunRecord({ ...both, refused_choice_skips: 2 })).toThrow(/played \+ forfeits \+ reader_capacity_skips \+ refused_choice_skips must equal games/);
+    expect(() => readLeagueRunRecord({ ...both, native: { ...counts, native_games: 1, routed_games: 2 } })).toThrow(/the skipped games cannot exceed native_games/);
   });
 
   it("are written only when there is one, so every other record keeps its bytes", async () => {
