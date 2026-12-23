@@ -6,8 +6,8 @@
 // (`r_inv.report_sha256`, a chain over the service's life), `served-weights.json` holds the digest a long-lived service gave, and `manifest.json` hashes both: those
 // three are compared with exactly these entries set aside.
 //
-// Needs what `native-wave-e2e.test.ts` needs, with the built worker (`ARENEON_WAVE_WORKER`). The `ninjask` CI job sets them and requires them
-// (ARENEON_REQUIRE_NINJASK=1); elsewhere the suite is skipped.
+// Needs what `native-wave-e2e.test.ts` needs, with the built worker (`ARENEON_WAVE_WORKER`). The workflow
+// `native-service-loop.yml` sets them and requires them (ARENEON_REQUIRE_NINJASK=1); elsewhere the suite is skipped.
 import { type ChildProcess, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
