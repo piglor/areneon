@@ -68,9 +68,16 @@ if (!control) {
     }
     if (at("late-traceback-die") === generation) {
       // The service is gone before its traceback is written: a process it started, which outlives it, holds stderr open and writes it.
-      const late = spawn("sh", ["-c", "sleep 0.15; echo 'Traceback (most recent call last):' >&2; echo 'RuntimeError: CUDA out of memory' >&2"], { stdio: ["ignore", "ignore", "inherit"], detached: true });
+      const late = spawn("sh", ["-c", `sleep ${process.env.LATE_S ?? "0.15"}; echo 'Traceback (most recent call last):' >&2; echo 'RuntimeError: CUDA out of memory' >&2`], { stdio: ["ignore", "ignore", "inherit"], detached: true });
       late.unref();
       process.exit(1);
+    }
+    if (at("held-stderr-die") === generation) {
+      // The service is gone, and a process it left behind never closes stderr: the test ends that process (its pid is a line of stderr).
+      const holder = spawn("sleep", ["600"], { stdio: ["ignore", "ignore", "inherit"], detached: true });
+      holder.unref();
+      process.stderr.write(`pid ${holder.pid}\n`, () => process.exit(1));
+      continue;
     }
     if (at("refuse") === generation) {
       reply({ kind: "refused", rule: "an id is refused" });
