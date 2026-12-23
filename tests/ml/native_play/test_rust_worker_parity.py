@@ -202,7 +202,10 @@ def test_the_rust_worker_equals_the_python_host_on_the_fake_policy(
         tmp_path, request(tmp_path / "rs" / "inference-env.json", games, seats), encoder_text, rows
     )
     assert code == 0, err
-    assert [e for e in rs if e["kind"] == "record"] == [e for e in py if e["kind"] == "record"]
+    # the worker writes a record when its game ends, the Python host all of them by plan index
+    records = [e for e in rs[:-1] if e["kind"] == "record"]
+    records.sort(key=lambda e: e["record"]["plan_index"])
+    assert records == [e for e in py if e["kind"] == "record"]
     assert len(rs) == games + 1
     assert rs[-1]["games"] == py[-1]["games"] == games
     assert rs[-1]["stats"] == py[-1]["stats"]
