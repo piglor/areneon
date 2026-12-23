@@ -101,7 +101,9 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       python as string,
       [
         "-I", "-m", "areneon_ml.loop", "run", "--config", from, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", String(generations), "--node", process.execPath,
-        "--worker-python", python as string, "--backend-ledger", ledgerPath as string, "--native-wave", "--native-workers", String(WORKERS), "--native-threads", "2", ...extra,
+        "--worker-python", python as string, "--backend-ledger", ledgerPath as string, "--native-wave", "--native-workers", String(WORKERS), "--native-threads", "2",
+        // The guard counts with a real network on a GPU, 4 GiB for its service alone. This one is tiny and on the CPU, and a runner's free memory is just at that sum.
+        "--no-memory-guard", ...extra,
       ],
       // A cache of the run's own: its events say which gate each generation took.
       { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: command, ARENEON_RINV_CACHE: `${runDir}-cache` }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
@@ -173,7 +175,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     const engine = loadEngine();
     const ledger = readAdmissionLines(readFileSync(ledgerPath as string, "utf8"), { showdown_commit: engine.commit });
     const source = join(DATASETS_DIR(FORMAT), "fixtures-v1");
-    const tiny = activeFormatSample(json<{ generation: Record<string, unknown>; seeds: Record<string, unknown> }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"));
+    const tiny = activeFormatSample(json<{ generation: Record<string, unknown>; seeds: Record<string, unknown>; model: { encoder: object } }>(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"));
     const backends = [{ kind: "battle-native", backend_format: ledger.backend.backend_format, backend_commit: ledger.backend.backend_commit, admission_hash: admissionHash(ledger), routing_format: 2, tier: ledger.tier }];
     config = join(dir, "config.json");
     writeFileSync(
@@ -181,6 +183,8 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       JSON.stringify({
         ...tiny,
         seeds: { ...tiny.seeds, run_key: "native-service-loop" },
+        // As many moves as a real run's network reads: a Pokemon can show more than its own four (Transform, Mimic), and the sample's network takes only those.
+        model: { ...tiny.model, encoder: { ...tiny.model.encoder, max_moves: 8 } },
         ...(ledger.tier === "provisional" ? { experiment_arm: true } : {}),
         team_dataset: { path: source, dataset_hash: verifiedDatasetHash(engine, source, FORMAT) },
         generation: { ...tiny.generation, games: GAMES, max_turns: 100, backends },
