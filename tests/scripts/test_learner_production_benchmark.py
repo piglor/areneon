@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import gc
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -27,9 +29,40 @@ from tests.ml.model.support import RANDOM
 CPU = torch.device("cpu")
 
 
+#: Encoding the committed corpus takes most of a minute on a CI runner, so the module does it once
+#: per network and recipe. The first of each is the real builder's work.
+TEACHER_EXAMPLES = 400
+EXAMPLES = ("--teacher-examples", str(TEACHER_EXAMPLES))
+BUILD = lp.build_inputs
+
+
 @pytest.fixture(scope="module")
-def inputs(tmp_path_factory: pytest.TempPathFactory) -> lp.Inputs:
-    return lp.build_inputs("tiny", 1, tmp_path_factory.mktemp("teacher"), teacher_examples=400)
+def built(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., lp.Inputs]:
+    @functools.cache
+    def build(*arguments: Any) -> lp.Inputs:
+        model, decisions, *rest = arguments
+        return BUILD(model, decisions, tmp_path_factory.mktemp("teacher"), *rest)
+
+    return build
+
+
+@pytest.fixture(scope="module")
+def inputs(built: Callable[..., lp.Inputs]) -> lp.Inputs:
+    return built("tiny", 1, TEACHER_EXAMPLES, "lineage")
+
+
+@pytest.fixture
+def shared_inputs(monkeypatch: pytest.MonkeyPatch, built: Callable[..., lp.Inputs]) -> None:
+    """The commands get the module's inputs for what they ask, not a build of their own. The
+    stream file still appears in the directory they name, so that they must clear it away."""
+
+    def build_inputs(
+        model: str, decisions: int, directory: Path, examples: int, recipe: str = "lineage"
+    ) -> lp.Inputs:
+        (directory / "teacher.jsonl").write_text("")
+        return built(model, decisions, examples, recipe)
+
+    monkeypatch.setattr(lp, "build_inputs", build_inputs)
 
 
 def config(found: lp.Inputs) -> Any:
@@ -65,7 +98,8 @@ def test_private_paths_are_refused_with_a_rule_not_a_value(tmp_path: Path) -> No
         assert "secret-name" not in str(e.value)
 
 
-def test_only_a_synthetic_teacher_manifest_is_accepted(inputs: lp.Inputs) -> None:
+def test_only_a_synthetic_teacher_manifest_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lp, "RANDOM", RANDOM[:1])  # the manifest says the same of one battle
     _, manifest, files = lp.teacher_stream(1)
     lp.refuse_unless_synthetic(manifest)
     assert manifest["data_class"] == "synthetic"
@@ -399,11 +433,12 @@ def test_the_sweep_runs_every_configuration_and_the_budget_skips(tmp_path: Path)
     json.dumps(record)
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_cli_writes_one_json_file(tmp_path: Path) -> None:
     out = tmp_path / "r.json"
     code = lp.main(
         ["--out", str(out), "--device", "cpu", "--model", "tiny", "--placements", "host",
-         "--load-processes", "1", "--decisions", "1", "--teacher-examples", "300",
+         "--load-processes", "1", "--decisions", "1", *EXAMPLES,
          "--epochs", "1", "--iterations", "1", "--warmup", "0", "--profile-runs", "1"]
     )  # fmt: skip
     assert code == 0
@@ -479,11 +514,12 @@ def test_another_micro_batch_is_close_and_far_closer_than_the_update_moved(
     assert found["policy_between_variants"]["top1_agreement"] >= 0.9
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_equivalence_cli_writes_one_json_file(tmp_path: Path) -> None:
     out = tmp_path / "eq.json"
     code = lp.main(
         ["--out", str(out), "--device", "cpu", "--model", "tiny", "--decisions", "1",
-         "--teacher-examples", "300", "--epochs", "1", "--equivalence", "64,128", "--probe", "20"]
+         *EXAMPLES, "--epochs", "1", "--equivalence", "64,128", "--probe", "20"]
     )  # fmt: skip
     assert code == 0
     assert json.loads(out.read_text())["variants"][1]["micro_batch"] == 128
@@ -611,8 +647,8 @@ def test_bf16_against_fp32_is_measured_and_not_assumed(inputs: lp.Inputs) -> Non
 
 MATRIX_ARGS: dict[str, Any] = {
     "commit": "c" * 40, "device_name": "cpu", "model": "tiny", "decisions": 1,
-    "teacher_examples": 300, "epochs": 1, "iterations": 1, "warmup": 0, "profile_runs": 0,
-    "placement": "host", "probe": 20,
+    "teacher_examples": TEACHER_EXAMPLES, "epochs": 1, "iterations": 1, "warmup": 0,
+    "profile_runs": 0, "placement": "host", "probe": 20,
 }  # fmt: skip
 
 
@@ -642,6 +678,7 @@ def test_the_matrix_runs_every_case_and_every_equivalence_on_one_set_of_inputs(
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_matrix_budget_skips_the_tail_and_unsupported_or_full_equivalences_are_results(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -663,6 +700,7 @@ def test_the_matrix_budget_skips_the_tail_and_unsupported_or_full_equivalences_a
     assert full["equivalence"] == [{"pair": "64,256", "status": "out_of_memory"}]
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -744,6 +782,7 @@ def test_the_md_recipe_is_the_committed_run_config_s_training_settings(inputs: l
         lp.production_config("tiny", 256, 2, "cpu", "0" * 64, recipe="other")
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_production_profile_runs_without_a_teacher_and_goes_on_from_what_is_done(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -916,11 +955,12 @@ def test_the_matrix_refuses_a_private_directory(tmp_path: Path) -> None:
         )  # fmt: skip
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_matrix_command_writes_one_summary_json(tmp_path: Path) -> None:
     out = tmp_path / "m.json"
     code = lp.main(
         ["--out", str(out), "--device", "cpu", "--model", "tiny", "--decisions", "1",
-         "--teacher-examples", "300", "--epochs", "1", "--iterations", "1", "--warmup", "0",
+         *EXAMPLES, "--epochs", "1", "--iterations", "1", "--warmup", "0",
          "--profile-runs", "0", "--probe", "20", "--matrix", "quick", "--matrix-loaders", "1",
          "--matrix-placement", "host"]
     )  # fmt: skip
@@ -941,6 +981,7 @@ def test_the_parameter_bound_is_not_vacuous_a_perturbed_set_exceeds_it() -> None
     assert lp.parameter_distance(start, start, start)["relative_max"] == 0.0
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_a_failing_case_or_pair_is_a_result_and_the_run_goes_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1047,11 +1088,12 @@ def test_the_overlap_options_are_recorded_and_the_prefetch_changes_no_bit(
     assert fused["variants"][1]["fused_adam"] is True
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_cli_takes_the_overlap_flags(tmp_path: Path) -> None:
     out = tmp_path / "r.json"
     code = lp.main(
         ["--out", str(out), "--device", "cpu", "--model", "tiny", "--placements", "host",
-         "--load-processes", "1", "--decisions", "1", "--teacher-examples", "300",
+         "--load-processes", "1", "--decisions", "1", *EXAMPLES,
          "--epochs", "1", "--iterations", "1", "--warmup", "0", "--profile-runs", "0",
          "--prefetch", "--fused-adam"]
     )  # fmt: skip

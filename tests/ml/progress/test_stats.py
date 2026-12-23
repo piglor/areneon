@@ -188,3 +188,11 @@ def test_both_seats_of_a_pair_count_once_and_a_tie_is_half() -> None:
 def test_the_label_says_descriptive_and_conditional() -> None:
     assert "descriptive" in PAIR_INTERVAL_LABEL
     assert CONDITIONAL_LABEL in PAIR_INTERVAL_LABEL
+
+
+def test_a_wider_tail_gives_the_one_sided_bound() -> None:
+    values = [4] * 45 + [2] * 5
+    two_sided = pair_interval(values, KEY)
+    one_sided = pair_interval(values, KEY, tail_permille=50)
+    assert two_sided.low_ppm < one_sided.low_ppm < one_sided.mean_ppm
+    assert one_sided.mean_ppm == two_sided.mean_ppm

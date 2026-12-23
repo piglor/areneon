@@ -1,8 +1,7 @@
 // The campaign's learned-pair mix (#1607, ADR-031 section 2: "a frozen pair's sampled play"): a fourth mix whose seats are a pair's
 // sampled play behind a worker, the actor mix recorded in the shards' source, the pair read by the progress evaluation's rules (Python,
 // read only), its policy id the loop's, and the worker path of the command.
-import { execFileSync } from "node:child_process";
-import { readAdmissionLines } from "@areneon/differential";
+import { readAdmissionLines, sha256Jcs } from "@areneon/differential";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -13,8 +12,12 @@ import { FRESH_MIXES, freshSpec, loadInteractionClasses, poolHash, traceOf } fro
 import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
 import { CampaignUsageError, pairWorker, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { PAIR_MIXES, PairError, type PairIdentity, pairActorFactory, readPairIdentity, readPairIdentityFile } from "../src/native-campaign-pair.ts";
+import { loadNativeCheckRule } from "../src/native-check-rule.ts";
+import { PAIR_CAMPAIGN_ENDS } from "../src/pair-campaign-files.ts";
 import { armPool } from "../src/native-engine-arm-cli.ts";
+import { fromCampaign, passed, passingTests, sourceFiles } from "./support/pair-tests.ts";
 import { approveForTest } from "../src/feature-set-rebind-verify.ts";
+import { commitFork } from "./support/fork-repo.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -50,11 +53,7 @@ function fakeFork(): { dir: string; commit: string } {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), `artifact ${file}`);
   }
-  const git = (...args: string[]): string => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("add", ".");
-  git("commit", "-q", "-m", "x");
-  return { dir, commit: git("rev-parse", "HEAD") };
+  return { dir, commit: commitFork(dir) };
 }
 
 const walk = (dir: string): string[] => readdirSync(dir, { recursive: true }).map((p) => `${String(p)}:${statSync(join(dir, String(p))).mtimeMs}:${statSync(join(dir, String(p))).size}`).sort();
@@ -191,28 +190,66 @@ describe("the pair's identity from a file (a scripted shard needs the corpus's s
   it("records the actor mix without a worker: shards of the three scripted mixes, and a ledger over them, name the pair as the file does", async () => {
     const fork = fakeFork();
     const d = tmp();
-    const head = ["--fork-commit", fork.commit, "--max-turns", "30", "--pair-identity", file(identity)];
+    const head = ["--fork-commit", fork.commit, "--max-turns", "30", "--pair-identity", file(identity), ...passed(identity.policy_id)];
     for (const k of [0, 1, 2]) {
       const out = (await runCampaign(["shard", ...head, "--shard", `${k}/4`, "--battles", "3", "--out", join(d, `s${k}.jsonl`)], ROOT, undefined, seams)) as { written: number };
       expect(out.written).toBe(1);
     }
     const lines = [0, 1, 2].flatMap((k) => readShard(join(d, `s${k}.jsonl`)) as CampaignBattle[]);
     expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first"]);
-    expect(lines.every((b) => JSON.stringify(b.source.actor_mix) === JSON.stringify({ mixes: [...PAIR_MIXES], pair: identity }))).toBe(true);
+    expect(lines.every((b) => JSON.stringify(b.source.actor_mix) === JSON.stringify({ mixes: [...PAIR_MIXES], pair: identity, pair_tests_sha256: sha256Jcs(passingTests(identity.policy_id) as never) }))).toBe(true);
     const ledger = (...extra: string[]): string[] => ["ledger", ...head, ...extra, "--shards", [0, 1, 2].map((k) => join(d, `s${k}.jsonl`)).join(","), "--battles", "3", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir];
     const report = (await runCampaign(ledger(), ROOT, undefined, seams)) as { fresh: { battles: number; differences: number } };
     expect(report.fresh.battles).toBe(3);
     expect(report.fresh.differences).toBe(0);
+    // A results file nobody can hold to its sources says so in the report; one given another file than it names makes no ledger.
+    const files = (r: unknown): unknown => (r as { check_1: { floors: { id: string; found: number; met: boolean }[] } }).check_1.floors.filter((f) => f.id.endsWith("_files_checked")).map((f) => [f.id, f.found, f.met]);
+    expect(report).toMatchObject({ pair_tests_sources: { t1: "not_given", t2: "not_given", t3: "not_given" } });
+    expect(files(report)).toEqual([["t1_files_checked", 0, false], ["t2_files_checked", 0, false], ["t3_files_checked", 0, false]]);
+    const held = await runCampaign(ledger(...sourceFiles()), ROOT, undefined, seams);
+    expect(held).toMatchObject({ pair_tests_sources: { t1: "checked", t2: "checked", t3: "checked" } });
+    expect(files(held)).toEqual([["t1_files_checked", 1, true], ["t2_files_checked", 1, true], ["t3_files_checked", 1, true]]);
+    for (const [option, part] of [["health", "t1"], ["evaluation", "t2"], ["shards", "t3"]]) await expect(runCampaign(ledger(`--pair-tests-${option}`, join(d, "s0.jsonl")), ROOT, undefined, seams)).rejects.toThrow(`${part} of the pair's test results was not computed from`);
+    await expect(runCampaign(["shard", ...head, "--shard", "0/4", "--battles", "3", "--out", join(d, "s0.jsonl"), "--pair-tests-health", join(d, "s0.jsonl")], ROOT, undefined, seams)).rejects.toThrow("go with the ledger step's --pair-tests");
     const written = readAdmissionLines(readFileSync(join(d, "l.jsonl"), "utf8"), { showdown_commit: engine.commit });
     expect(written.corpora.find((c) => c.kind === "fresh")?.actor_mix).toEqual(["pending-first", identity.policy_id, "random-legal", "uniform-all"].sort());
     // Another pair is another corpus, for the ledger.
     const other = join(tmp(), "other.json");
     writeFileSync(other, `${JSON.stringify({ ...identity, policy_id: `policy:${"f".repeat(64)}` })}\n`);
-    await expect(runCampaign(["ledger", "--fork-commit", fork.commit, "--max-turns", "30", "--pair-identity", other, "--shards", [0, 1, 2].map((k) => join(d, `s${k}.jsonl`)).join(","), "--battles", "3", "--out", join(d, "l2.jsonl"), "--report", join(d, "r2.json"), "--fork-dir", fork.dir], ROOT, undefined, seams)).rejects.toThrow("another corpus");
+    await expect(runCampaign(["ledger", "--fork-commit", fork.commit, "--max-turns", "30", "--pair-identity", other, ...passed(`policy:${"f".repeat(64)}`), "--shards", [0, 1, 2].map((k) => join(d, `s${k}.jsonl`)).join(","), "--battles", "3", "--out", join(d, "l2.jsonl"), "--report", join(d, "r2.json"), "--fork-dir", fork.dir], ROOT, undefined, seams)).rejects.toThrow("another corpus");
+  }, 300_000);
+
+  it("starts only on a recorded pass of exactly this pair, and writes nothing without one", async () => {
+    const out = join(tmp(), "s.jsonl");
+    const start = (...more: string[]): Promise<unknown> => runCampaign(["shard", "--fork-commit", COMMIT, "--max-turns", "30", "--pair-identity", file(identity), "--shard", "0/4", "--out", out, ...more], ROOT, undefined, seams);
+    await expect(start("--battles", "4")).rejects.toThrow("starts on the pair's passed tests: give --pair-tests");
+    await expect(start("--battles", "4", ...passed(`policy:${"0".repeat(64)}`))).rejects.toThrow("of another pair");
+    await expect(start("--battles", "4", ...passed(identity.policy_id, { t2: { games: 400, score_lower_bound_ppm: 600_000, record_sha256: "2".repeat(64) } }))).rejects.toThrow("did not pass its tests (t2_score_lower_bound_ppm): the campaign does not start");
+    // one that was not measured is not passed either
+    await expect(start("--battles", "4", ...passed(identity.policy_id, { t1: undefined as never }))).rejects.toThrow("(t1_health_alarms)");
+    expect(existsSync(out)).toBe(false);
+    await expect(runCampaign(["shard", "--fork-commit", COMMIT, "--shard", "0/4", "--battles", "4", "--out", out, ...passed(identity.policy_id)], ROOT, undefined, seams)).rejects.toThrow("--pair-tests goes with a learned pair");
+    await expect(start("--battles", "4", ...passed(identity.policy_id))).resolves.toEqual({ written: 1 });
+  }, 300_000);
+
+  it("plays the battles the pair is tested on from a range of their own, without a pass, and never across a range's edge", async () => {
+    const { battle_ranges: ranges } = loadNativeCheckRule();
+    const out = join(tmp(), "t3.jsonl");
+    const start = (from: number, end: number, ...more: string[]): Promise<unknown> => runCampaign(["shard", "--fork-commit", COMMIT, "--max-turns", "30", "--pair-identity", file(identity), "--shard", "0/4", "--out", out, "--from", String(from), "--battles", String(end), ...more], ROOT, undefined, seams);
+    const { first, last } = ranges.pair_tests;
+    for (const [from, end] of [[first - 1, first + 3], [last, last + 2], [ranges.check_1.last, ranges.check_1.last + 2], [ranges.check_2.first, ranges.check_2.first + 4]] as const) await expect(start(from, end), `${from}`).rejects.toThrow("a learned pair's battles are 0 to 399999, or 900000 to 999999 for its tests");
+    await expect(start(first, first + 4, ...passed(identity.policy_id))).rejects.toThrow("take no --pair-tests");
+    expect(existsSync(out)).toBe(false);
+    await expect(start(first, first + 4)).resolves.toEqual({ written: 1 });
+    const [line] = readShard(out) as CampaignBattle[];
+    expect(line?.index).toBe(first);
+    expect(line?.source.actor_mix?.pair_tests_sha256).toBeUndefined();
+    // another seed and other teams than any battle of the campaign with the same place in its mix
+    expect(line?.seed).not.toBe(freshSpec(campaignSeed({ backend_commit: COMMIT }), pool, 0, FORMAT, 30, PAIR_MIXES).seed);
   }, 300_000);
 
   it("refuses a shard that holds a pair battle (it has no worker), and refuses the file together with the run directory", async () => {
-    const base = (shard: string): string[] => ["shard", "--fork-commit", COMMIT, "--pair-identity", file(identity), "--shard", shard, "--battles", "8", "--out", join(tmp(), "s.jsonl")];
+    const base = (shard: string): string[] => ["shard", "--fork-commit", COMMIT, "--pair-identity", file(identity), ...passed(identity.policy_id), "--shard", shard, "--battles", "8", "--out", join(tmp(), "s.jsonl")];
     // S a multiple of the mix count keeps one mix in a shard; only K mod 4 = 3 is the pair's.
     for (const shard of ["3/4", "7/8", "0/3", "0/1", "1/6"]) await expect(runCampaign(base(shard), ROOT, undefined, seams), shard).rejects.toThrow(new CampaignUsageError("--pair-identity (no worker) takes only shards of scripted battles: --shard K/S with S a multiple of 4 and K mod 4 not 3"));
     await expect(runCampaign([...base("0/4"), "--pair-run-dir", FIXTURE_RUN, "--pair-generation", "2", "--pair-member", "m0", "--pair-python", PYTHON], ROOT, undefined, seams)).rejects.toThrow(new CampaignUsageError("--pair-identity or --pair-run-dir, not both"));
@@ -380,13 +417,13 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     const good = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version });
     const broken = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version, engine_hash: "0".repeat(64) });
     const head = ["--fork-commit", fork.commit, "--max-turns", "30"];
-    const pairArgs = (py: string) => ["--pair-run-dir", FIXTURE_RUN, "--pair-generation", "2", "--pair-member", "m0", "--pair-python", py, "--encoder-rebind-dir", ENCODER_DIR];
+    const pairArgs = (py: string) => ["--pair-run-dir", FIXTURE_RUN, "--pair-generation", "2", "--pair-member", "m0", "--pair-python", py, "--encoder-rebind-dir", ENCODER_DIR, ...passed(found.policy_id)];
     const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
     const seams = { native: stand as never, regression_limit: 1 };
     const d = tmp();
     await runCampaign(["shard", ...head, ...pairArgs(good), "--shard", "0/1", "--battles", "4", "--out", join(d, "s.jsonl")], ROOT, undefined, seams);
     const lines = readShard(join(d, "s.jsonl")) as CampaignBattle[];
-    const ledger = (py: string, shards: string): string[] => ["ledger", ...head, ...pairArgs(py), "--shards", shards, "--battles", "4", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir];
+    const ledger = (py: string, shards: string): string[] => fromCampaign(["ledger", ...head, ...pairArgs(py), "--shards", shards, "--battles", "4", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir]);
     // No unplayable line: no worker is started, so a worker that would refuse its handshake is never reached.
     await expect(runCampaign(ledger(broken, join(d, "s.jsonl")), ROOT, undefined, seams)).resolves.toBeTruthy();
     // Battle 3 is the pair mix. Claimed unplayable, it needs the worker: a broken one stops the ledger (and is closed), a good one plays the
@@ -408,7 +445,7 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     const py = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version });
     const d = tmp();
     const head = ["--fork-commit", fork.commit, "--max-turns", "30"];
-    const pair = (generation: string) => ["--pair-run-dir", FIXTURE_RUN, "--pair-generation", generation, "--pair-member", "m0", "--pair-python", py, "--encoder-rebind-dir", ENCODER_DIR];
+    const pair = (generation: string) => ["--pair-run-dir", FIXTURE_RUN, "--pair-generation", generation, "--pair-member", "m0", "--pair-python", py, "--encoder-rebind-dir", ENCODER_DIR, ...passed(readPairIdentity(FIXTURE_RUN, Number(generation), "m0", wrapper({}), DATA_FILE, ENCODER_DIR).policy_id)];
     const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
     const seams = { native: stand as never, regression_limit: 2 };
     const out = (await runCampaign(["shard", ...head, ...pair("2"), "--shard", "0/1", "--battles", "5", "--out", join(d, "s.jsonl")], ROOT, undefined, seams)) as { written: number };
@@ -417,7 +454,22 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
     expect(lines.map((b) => b.battle_id.split("/")[1])).toEqual(["uniform-all", "random-legal", "pending-first", "pair", "uniform-all"]);
     expect(lines.every((b) => JSON.stringify(b.source.actor_mix?.pair?.checkpoints) === JSON.stringify(found.checkpoints) && b.source.actor_mix?.pair?.policy_id === found.policy_id)).toBe(true);
     // The ledger recomputes seed and teams from the recorded mixes and reads the same identity ...
-    const ledger = (generation: string): string[] => ["ledger", ...head, ...pair(generation), "--shards", join(d, "s.jsonl"), "--battles", "5", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir];
+    const ledger = (generation: string): string[] => fromCampaign(["ledger", ...head, ...pair(generation), "--shards", join(d, "s.jsonl"), "--battles", "5", "--out", join(d, "l.jsonl"), "--report", join(d, "r.json"), "--fork-dir", fork.dir]);
+    // The pair's battles are evidence only as files of a campaign that passed.
+    const bare = ledger("2").slice(0, -2);
+    await expect(runCampaign(bare, ROOT, undefined, seams)).rejects.toThrow("needs the list of the pair's campaign");
+    for (const state of PAIR_CAMPAIGN_ENDS.filter((end) => end !== "passed")) await expect(runCampaign(fromCampaign(bare, { list: state }), ROOT, undefined, seams), state).rejects.toThrow("did not pass: its files are no evidence");
+    // A list that says passed is not enough: the campaign's own state says it too, of this pair, and is the file the list names.
+    for (const fault of [{ own: "difference" }, { own: "stopped" }, { policy_id: `policy:${"0".repeat(64)}` }]) await expect(runCampaign(fromCampaign(bare, fault), ROOT, undefined, seams), JSON.stringify(fault)).rejects.toThrow("not that of a passed campaign of this pair");
+    await expect(runCampaign(fromCampaign(bare, { unlisted: true }), ROOT, undefined, seams)).rejects.toThrow("(state) is not one its campaign's list names");
+    const alone = join(tmp(), "files.json");
+    writeFileSync(alone, readFileSync(ledger("2").at(-1) as string));
+    await expect(runCampaign([...bare, "--pair-campaign", alone], ROOT, undefined, seams)).rejects.toThrow("is not beside its list");
+    const edited = join(d, "edited.jsonl");
+    writeFileSync(edited, readFileSync(join(d, "s.jsonl"), "utf8").replace('"record":', '"record": '));
+    await expect(runCampaign(ledger("2").map((word) => (word === join(d, "s.jsonl") ? edited : word)), ROOT, undefined, seams)).rejects.toThrow("(shards) is not one its campaign's list names");
+    await expect(runCampaign([...ledger("2"), ...sourceFiles()], ROOT, undefined, seams)).rejects.toThrow(/\((tests|health|evaluation)\) is not one/);
+    expect(existsSync(join(d, "l.jsonl"))).toBe(false);
     const report = (await runCampaign(ledger("2"), ROOT, undefined, seams)) as { fresh: { battles: number; differences: number } };
     expect(report.fresh.battles).toBe(5);
     expect(report.fresh.differences).toBe(0);

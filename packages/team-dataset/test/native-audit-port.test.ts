@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { enumerateCandidates, decodeRequest, type Observation } from "@areneon/showdown-bridge";
-import { AuditPortError, auditModeOf, auditQuery, defaultAuditPort, processDigestPort } from "../src/native-audit-port.ts";
+import { AuditPortError, auditModeOf, auditQuery, defaultAuditPort, type DigestPort, digestPorts, processDigestPort } from "../src/native-audit-port.ts";
 
 const script = fileURLToPath(new URL("./support/fake-digest-process.ts", import.meta.url));
 const dirs: string[] = [];
@@ -125,6 +125,69 @@ describe("the digest port over a process", () => {
     expect(await p.digest(observations[0] as Observation)).toHaveLength(64);
     await p.close();
     await p.close();
+  });
+});
+
+describe("one digest port over several processes", () => {
+  /** A decision of a channel: the first `lines` lines of it. */
+  const decision = (channel: string, lines: number): Observation => ({ player: "p1", log: Array.from({ length: lines }, (_, at) => `${channel} ${at}`) }) as unknown as Observation;
+  /** Ports that record what they are asked and answer when told to. */
+  const recording = (size: number) => {
+    const asked: string[][] = [];
+    const answers: (() => void)[][] = [];
+    let closed = 0;
+    const port = digestPorts(size, (): DigestPort => {
+      const [log, open] = [[] as string[], [] as (() => void)[]];
+      asked.push(log);
+      answers.push(open);
+      return {
+        digest: ({ log: lines }) => new Promise((resolve) => void (log.push(lines.at(-1) as string), open.push(() => resolve(lines.at(-1) as string)))),
+        close: () => Promise.resolve(void closed++),
+      };
+    });
+    return { port, asked, answerAll: () => answers.forEach((open) => open.splice(0).forEach((answer) => answer())), closed: () => closed };
+  };
+
+  it("serves as many writers at once, and keeps an Episode's decisions on the process that has its channel", async () => {
+    const { port: p, asked, answerAll, closed } = recording(2);
+    const [a, b] = [p.digest(decision("a", 2)), p.digest(decision("b", 3))];
+    expect(asked).toEqual([["a 1"], ["b 2"]]); // the second did not wait for the first
+    answerAll();
+    expect(await Promise.all([a, b])).toEqual(["a 1", "b 2"]);
+    const later = [p.digest(decision("b", 4)), p.digest(decision("a", 5)), p.digest(decision("a", 6))];
+    expect(asked).toEqual([["a 1", "a 4", "a 5"], ["b 2", "b 3"]]);
+    answerAll();
+    await Promise.all(later);
+    // A new Episode goes to a process nobody waits for.
+    const busy = p.digest(decision("a", 7));
+    const next = p.digest(decision("c", 1));
+    expect(asked[1]).toEqual(["b 2", "b 3", "c 0"]);
+    answerAll();
+    await Promise.all([busy, next]);
+    await p.close();
+    expect(closed()).toBe(2);
+  });
+
+  it("does not take the other seat's or a shorter channel for the same one", async () => {
+    const { port: p, asked, answerAll } = recording(2);
+    const held = p.digest(decision("a", 3));
+    const others = [p.digest({ ...decision("a", 4), player: "p2" }), p.digest(decision("a", 3))];
+    expect(asked).toEqual([["a 2", "a 2"], ["a 3"]]);
+    answerAll();
+    await Promise.all([held, ...others]);
+  });
+
+  it("gives the digests of one process, and passes on the failure of any", async () => {
+    const p = digestPorts(3, () => port());
+    expect(await Promise.all(observations.map((o) => p.digest(o)))).toEqual(observations.map(expected));
+    await p.close();
+    const dead = digestPorts(2, () => port("die"));
+    await expect(dead.digest(observations[0] as Observation)).rejects.toThrow(/exited with code 3/);
+    await dead.close();
+  });
+
+  it("has at least one process", () => {
+    for (const size of [0, 1.5]) expect(() => digestPorts(size, () => port())).toThrow("a whole number of at least 1");
   });
 });
 

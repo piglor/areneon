@@ -151,8 +151,36 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
   };
 }
 
-/** The digest port of the composition root: ARENEON_AUDIT_COMMAND is a JSON list, the program and its arguments. */
-export function defaultAuditPort(): DigestPort {
+/**
+ * One digest port over `size` of them, so as many writers are served at once. The decisions of an Episode arrive one after the other over one growing channel, and a
+ * process keeps the channels it has reduced: a decision goes to the port that had the one before it, and a new Episode to a port nobody waits for. Which port answers
+ * changes the time only: each gives the digest of the query alone.
+ */
+export function digestPorts(size: number, make: () => DigestPort): DigestPort {
+  if (!Number.isInteger(size) || size < 1) throw new AuditPortError("the number of audit digest processes is a whole number of at least 1");
+  const ports = Array.from({ length: size }, () => ({ port: make(), waiting: 0, last: undefined as Observation | undefined }));
+  type Held = (typeof ports)[number];
+  const follows = ({ last }: Held, { player, log }: Observation): boolean => last !== undefined && last.player === player && last.log.length < log.length && last.log.at(-1) === log[last.log.length - 1];
+  return {
+    async digest(observation, opponent_sheet) {
+      const free = [...ports].sort((a, b) => a.waiting - b.waiting)[0] as Held;
+      const chosen = ports.find((held) => follows(held, observation)) ?? free;
+      chosen.last = observation;
+      chosen.waiting++;
+      try {
+        return await chosen.port.digest(observation, opponent_sheet);
+      } finally {
+        chosen.waiting--;
+      }
+    },
+    async close() {
+      await Promise.all(ports.map(({ port }) => port.close()));
+    },
+  };
+}
+
+/** The digest port of the composition root, over `processes` of them: ARENEON_AUDIT_COMMAND is a JSON list, the program and its arguments. */
+export function defaultAuditPort(processes = 1): DigestPort {
   const text = process.env.ARENEON_AUDIT_COMMAND;
   if (text === undefined || text === "") throw new AuditPortError("ARENEON_AUDIT_COMMAND names the audit digest program and is not set");
   let list: unknown;
@@ -162,5 +190,6 @@ export function defaultAuditPort(): DigestPort {
     list = null;
   }
   if (!Array.isArray(list) || list.length === 0 || !list.every((item) => typeof item === "string")) throw new AuditPortError("ARENEON_AUDIT_COMMAND is a JSON list of strings: the program, then its arguments");
-  return processDigestPort({ command: list[0] as string, args: list.slice(1) as string[] });
+  const [command, ...args] = list as [string, ...string[]];
+  return digestPorts(processes, () => processDigestPort({ command, args }));
 }

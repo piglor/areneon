@@ -132,6 +132,12 @@ class SearchDistillSettings:
     aggregate_generations: int  # label streams of the current and the previous N - 1 generations
 
 
+def oldest_labels(generation: int, aggregate_generations: int) -> int:
+    """The oldest generation whose labels ``generation`` trains on, before the start of labelling
+    is applied. The loop verifies every generation from there whole, so none may be pruned."""
+    return generation - aggregate_generations + 1
+
+
 @dataclass(frozen=True)
 class ImitationSettings:
     """``ppo.imitation`` (ADR-010 erratum A11.3, #1367): the teacher imitation mix.
@@ -513,9 +519,23 @@ def _check_search_distillation(raw: dict[str, Any]) -> None:
 
 
 def _check_backends(raw: dict[str, Any]) -> None:
-    """``generation.backends`` (ADR-031 erratum E31.1; TS ``checkBackends``): routing_format 2 on
-    the provisional tier needs ``experiment_arm``."""
-    for backend in raw["generation"].get("backends", []):
+    """``generation.backends`` (TS ``checkBackends``): the battle backend first, then at most the
+    probe, which needs a candidate feature set; and (ADR-031 erratum E31.1) routing_format 2 on the
+    provisional tier needs ``experiment_arm``."""
+    backends = raw["generation"].get("backends", [])
+    kinds = [backend["kind"] for backend in backends]
+    if kinds not in ([], ["battle-native"], ["battle-native", "probe-native"]):
+        raise RunConfigError(
+            "training-run-config: generation.backends: the battle-native entry comes first, and "
+            "one probe-native entry may follow it"
+        )
+    options = raw["model"].get("encoder", {}).get("options", {})
+    if "probe-native" in kinds and "candidate_features" not in options:
+        raise RunConfigError(
+            "training-run-config: generation.backends: a probe-native entry needs the "
+            "candidate_features encoder option (nothing else asks the probe)"
+        )
+    for backend in backends:
         if (
             backend.get("routing_format") == ENTITY_ROUTING
             and backend["tier"] == "provisional"
