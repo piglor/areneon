@@ -1,7 +1,7 @@
 // The known errors of a native probe version: what the record may say, which queries it concerns, and which differences it explains.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { ACTIVE_FORMAT, loadEngine, type ParsedMechanicsQuery, PINNED_NINJASK_COMMIT, probeBackend, type Settled } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, type ParsedMechanicsQuery, probeBackend, type Settled } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { harnessConfigs } from "../src/differential-mechanics.ts";
 import { REPO_ROOT } from "../src/fixtures.ts";
@@ -12,7 +12,7 @@ const engine = loadEngine();
 const configs = harnessConfigs(engine);
 const probe = probeBackend(engine, { config: configs.oracle, snapshot: configs.snapshot });
 const record = JSON.parse(readFileSync(join(REPO_ROOT, "config/native/probe-known-errors.v1.json"), "utf8")) as { backend_commit: string; errors: Record<string, string>[] };
-const known = readKnownErrors(engine, record, PINNED_NINJASK_COMMIT);
+const known = readKnownErrors(engine, record, record.backend_commit);
 const ask = (query: ParsedMechanicsQuery): Settled => probe.run([query])[0] as Settled;
 const find = (family: ClassFamily, effect: string, move: string, terrain: string | null = null) => {
   for (const q of classSweep(engine, ACTIVE_FORMAT, maxHpOf(probe, ACTIVE_FORMAT), [family])) {
@@ -28,7 +28,7 @@ describe("the known errors of the native probe", () => {
   it("are read for their own version only, sorted, each complete; without a record there are none", () => {
     expect(known.errors.map((e) => e.entity)).toEqual(["item:focusband", "species:kangaskhanmega"]);
     expect(readKnownErrors(engine, null, "a".repeat(40)).errors).toEqual([]);
-    const bad = (value: unknown) => expect(() => readKnownErrors(engine, value, PINNED_NINJASK_COMMIT));
+    const bad = (value: unknown) => expect(() => readKnownErrors(engine, value, record.backend_commit));
     bad({ ...record, format: "x" }).toThrow(KnownErrorsError);
     bad({ ...record, backend_commit: "a".repeat(40) }).toThrow("another probe version");
     bad({ ...record, errors: [{ ...record.errors[0], more: "x" }] }).toThrow("exactly");
@@ -55,7 +55,7 @@ describe("the known errors of the native probe", () => {
 });
 
 describe("the shards of the class sweep", () => {
-  const of = { backend_commit: PINNED_NINJASK_COMMIT, record_hash: known.hash };
+  const of = { backend_commit: record.backend_commit, record_hash: known.hash };
   const whole = (n: number) =>
     Array.from({ length: n }, (_, shard) => {
       const made = newClassShard({ ...of, shard, shards: n });
@@ -80,7 +80,7 @@ describe("the shards of the class sweep", () => {
   }, 120_000);
 
   it("make one whole sweep, or none: a missing, repeated or foreign shard, an empty family and a new difference are refused", () => {
-    const read = (shards: unknown[]) => readClassShards(shards, PINNED_NINJASK_COMMIT, known.hash);
+    const read = (shards: unknown[]) => readClassShards(shards, record.backend_commit, known.hash);
     expect(read(whole(3))).toMatchObject({ compared: { "ability-pair": 12 }, abstained: { "ability-pair": 3 }, asked: { "ability-pair": 15 } });
     const [one, two] = whole(2);
     expect(() => read([])).toThrow("not whole");
