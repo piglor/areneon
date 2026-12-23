@@ -1,7 +1,9 @@
 // Closed readers of the two records of an ended pair campaign that no contract describes (`areneon_ml.loop.pair_campaign`): its state
 // file and the health report its first test was judged by. They let through known keys with values of their kind and no free text, so a
 // folder that holds them can be stored without anybody reading it. And the gate of the ledger step: what may be evidence is what the list
-// of a campaign that PASSED names. Messages name the rule, never a value.
+// of a campaign that PASSED names (`readRunCampaignFiles`, the reader the archive uses too). Messages name the rule, never a value.
+
+import { assertCampaignEvidence, readRunCampaignFiles } from "@areneon/showdown-bridge";
 
 export class PairCampaignFileError extends Error {
   override name = "PairCampaignFileError";
@@ -105,10 +107,7 @@ const PART: readonly [PairCampaignPart, RegExp][] = [
  * that ended in any other way is refused, so nothing of a stopped or failed one becomes evidence.
  */
 export function campaignEvidence(raw: unknown): Record<PairCampaignPart, ReadonlySet<string>> {
-  const list = raw as { schema_version?: unknown; state?: unknown; files?: unknown } | null;
-  const entry = closed({ path: (v) => typeof v === "string", size: count, sha256: hex(64) });
-  if (typeof list !== "object" || list === null || list.schema_version !== 1 || !listOf(entry)(list.files)) throw new PairCampaignFileError("the pair campaign's list of files cannot be read");
-  if (list.state !== "passed") throw new PairCampaignFileError("the pair's campaign did not pass: its files are no evidence for a ledger");
-  const files = list.files as { path: string; sha256: string }[];
+  const { files, ...list } = readRunCampaignFiles(raw);
+  assertCampaignEvidence(list);
   return Object.fromEntries(PART.map(([part, where]) => [part, new Set(files.filter((f) => where.test(f.path)).map((f) => f.sha256))])) as unknown as Record<PairCampaignPart, ReadonlySet<string>>;
 }

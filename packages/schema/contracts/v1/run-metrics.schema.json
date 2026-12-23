@@ -91,6 +91,9 @@
     },
     "sheet_blocks": {
       "$ref": "#/$defs/SheetBlocks"
+    },
+    "device_memory_at_end": {
+      "$ref": "#/$defs/DeviceMemory"
     }
   },
   "$defs": {
@@ -474,6 +477,23 @@
           "$ref": "#/$defs/Count"
         },
         "ms": {
+          "$ref": "#/$defs/Count"
+        }
+      }
+    },
+    "DeviceMemory": {
+      "description": "Written only for a CUDA learner by a driver that records it: the memory of the learner's device at the end of the training phase, before the learner gives its cache back. in_use counts every process on the device (the learner, and an inference service that stays resident between generations), so with peak_accelerator_reserved_bytes it says how much the other processes held; total is what the device has. A diagnostic outside every hash.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "in_use",
+        "total"
+      ],
+      "properties": {
+        "in_use": {
+          "$ref": "#/$defs/Count"
+        },
+        "total": {
           "$ref": "#/$defs/Count"
         }
       }

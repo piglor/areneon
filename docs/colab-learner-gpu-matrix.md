@@ -6,7 +6,28 @@ repo's own `Learner.train`. The data are synthetic: the committed random-play co
 repeated, and freshly initialised, seeded networks. No trained weight, real team, key or private file is used,
 and nothing is downloaded but the repo commit and the pinned Python packages.
 
-## What it measures
+## The default: the run we mean to train
+
+`PROFILE = "production"` measures the network of the M-D plan under the training settings of the committed run config
+`config/training/colab-speed-test-inputs.json`: two fresh networks, learning rate 30 micro, no anchor and no teacher examples.
+
+| Case | What it answers |
+| --- | --- |
+| micro-batch 256, CUDA graphs off | the baseline of this profile |
+| micro-batch 256, graphs on | the setting for a card with 24 GB or more |
+| micro-batch 128 and 64, graphs on | what a card with less memory would give |
+
+Three equivalence pairs follow: the update against itself, against its graph replay, and against micro-batch 64.
+
+**The rule, fixed before the run.** A GPU is enough for the rental when micro-batch 256 with graphs fits in its memory
+(`status` `ok`) and its pair says `bit_identical`, or, when the GPU does not repeat even the plain update to the bit, when
+the two updated policies agree as closely as the plain update agrees with itself. Between GPUs that pass, compare
+decisions per second with the price per hour.
+
+The other profiles below use the settings of the older M-C lineage: a shared network, an anchor and teacher examples.
+Never compare their figures, or those of earlier runs, with `production`.
+
+## What the other profiles measure
 
 | Setting | Values | Notes |
 | --- | --- | --- |
@@ -58,18 +79,44 @@ stays 256.
 
 ## Running it
 
-1. Open the notebook in Colab (File > Open notebook > GitHub > `piglor/areneon`, or upload the file).
-2. Runtime > Change runtime type, and pick the GPU to measure (T4, L4, A100 or H100, whichever Colab offers).
-   Repeat the whole run once per GPU type. Do not mix two GPUs in one run.
-3. In the first cell set `COMMIT` to the full hash to test (the default is pinned to `650c942e223bb3610cb3cf07d20bc58aba0f0896`), and optionally `PROFILE`,
-   `BUDGET_MINUTES` and `LOADERS`.
-4. Runtime > Run all. The cells fetch the commit, install `uv` and the learner's packages (torch stays Colab's CUDA
-   build), record the GPU and driver, run the cases, then print the result and download it.
+1. Open the notebook in Colab (File > Open notebook > GitHub > `piglor/areneon`, `notebooks/learner-gpu-matrix.ipynb`).
+2. Runtime > Change runtime type: **L4 with high RAM**. For a comparison, repeat the whole run on another GPU type afterwards,
+   with `ALLOW_OTHER_GPU = True` in the first cell.
+3. Runtime > View resources: note your compute unit balance.
+4. Runtime > Run all. Allow Google Drive when asked. Keep the browser tab open.
+5. When it ends, copy the block between `=== RESULT JSON BEGIN ===` and `=== RESULT JSON END ===` and send it back with the
+   unit balance before and after.
 
-The sweep stops starting new cases after `BUDGET_MINUTES` (default 60). The most informative cases run first, so
-a slow GPU finishes fewer cases rather than none; the skipped ones are listed under `not_run`. The setup takes a few
-minutes and the equivalence pairs (about eight training steps) run after the sweep, so the total is the budget
-plus those. A slower GPU takes longer per case; use `PROFILE = "quick"` for a first look.
+The first cell pins the commit under test (`87ae6a90ef1e4b5827c004079434b6d6c50b983c`) and holds the settings. `SMOKE_ONLY = True` stops
+after the check with a tiny network. `BUDGET_MINUTES` (default 60) stops new cases from starting; skipped ones are listed
+under `not_run`.
+
+Before anything is installed it refuses another GPU than an L4 (unless `ALLOW_OTHER_GPU` is set), fewer than 8 vCPUs, less than
+28 GiB of memory, less than 22 GiB of it free, and less than 40 GiB of free disk. A tiny network then goes through every case.
+If one of them fails there, the notebook stops before it measures.
+
+**When it stops,** for whatever reason, the last lines say why in one sentence. The block is printed too, with `stopped_by`, the
+technical details and what was finished. The runtime ends by itself about a minute later, once Drive has confirmed that it has
+the results. After a complete run it ends after three minutes.
+
+| What stops it | Setting |
+| --- | --- |
+| a refused machine, a failed install, a failed smoke or a failed case | |
+| the time for new cases is over | `BUDGET_MINUTES` (60) |
+| nothing finished for a long time, so a case hangs | `CASE_MINUTES` (30) |
+| the whole test takes too long | `MAX_MINUTES` (150) |
+
+**The runtime stays on** when a result lies only on it (Drive was refused), when Drive does not confirm, or when it cannot be
+ended. Then you read "the runtime is still running": copy the block and end it by hand (Runtime > Disconnect and delete
+runtime), or it keeps costing units. A run with `SMOKE_ONLY` that passes stays on as well, ready for the real one.
+
+**Time and cost, estimated:** about an hour on an L4 with the setup, 2 to 5 units. An A100 costs several times more an hour.
+The first real run replaces these figures.
+
+**If the session ends early,** open the notebook again on the same GPU type and choose Run all. Finished cases are read back
+from `MyDrive/areneon-learner-matrix`, in a folder of their own for each commit, GPU type and set of settings. When all of them
+are there, the notebook does the setup and the tiny network again and prints the block without measuring. The last block is
+also in that folder, as `result.json`.
 
 ## Reading the JSON
 
@@ -77,6 +124,8 @@ The notebook prints one block between `=== RESULT JSON BEGIN ===` and `=== RESUL
 same text as `learner-gpu-matrix.json`. Paste either back.
 
 - `environment`: GPU name and memory, driver, torch and CUDA versions, CPU count, commit.
+- `environment.engine_table`: the table the encoder's input was made from (file, version, SHA-256). Compare only figures
+  made with the same one.
 - `baseline`, `best`: the baseline case and the case with the highest decisions per second.
 - `cases`: one row per case, named `mb<micro-batch>-lp<workers>-<cache|nocache>-<precision>`, then
   `-minibatch<N>` for a minibatch override, `-<model>` for a model other than the run's, and `-graphs` with CUDA

@@ -1252,6 +1252,7 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
             else f'<p class="note">Policy family: {esc(model.family)}. Its decision latency includes the probe; '
             "a comparison with damage-aware@v1 is between two users of the same probe.</p>"
         )
+        + showdown_banner(model)
     )
     body = "".join(
         [
@@ -1278,6 +1279,14 @@ def build_report(model: ReportModel, links: Links | None = None) -> str:
         tips.items,
         f"{esc(BANNER)} Built by <code>python -m areneon_ml.loop report</code> from the files listed above; it reads no Episode content beyond counts.",
     )
+
+
+def showdown_banner(model: ReportModel) -> str:
+    """The warnings of a run that has a native engine and plays on Showdown, and of an event log
+    that is not whole; empty without either."""
+    halted = None if model.on_showdown is None else model.on_showdown.text()
+    said = [text for text in (halted, model.event_log_warning) if text is not None]
+    return "".join(f'<p class="banner"><b>Warning:</b> {esc(text)}.</p>' for text in said)
 
 
 def signed_pct(ppm: int, *, up: bool = False, down: bool = False) -> str:
