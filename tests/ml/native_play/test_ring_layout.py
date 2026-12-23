@@ -17,18 +17,27 @@ from tests.ml.model.support import TINY_ENCODER, game
 
 REPO = Path(__file__).resolve().parents[3]
 GOLDEN = REPO / "fixtures" / "native-loop" / "ring-v1-tiny"
+GOLDEN_FEATURES = GOLDEN.with_name("ring-v2-tiny")
+GOLDENS = [(GOLDEN, rl.GOLDEN_PARAMS), (GOLDEN_FEATURES, rl.GOLDEN_FEATURE_PARAMS)]
 
 
-def test_golden_image_is_the_checked_in_fixture() -> None:
-    text = GOLDEN.with_suffix(".hex").read_text()
-    assert text == rl.golden_hex()
-    assert bytes.fromhex(text) == bytes(rl.golden_image())
-    expected = json.loads(GOLDEN.with_suffix(".json").read_text())
-    assert expected == json.loads(json.dumps(rl.golden_description()))
+@pytest.mark.parametrize(("stem", "params"), GOLDENS)
+def test_golden_image_is_the_checked_in_fixture(stem: Path, params: rl.RingParams) -> None:
+    text = stem.with_suffix(".hex").read_text()
+    assert text == rl.golden_hex(params)
+    assert bytes.fromhex(text) == bytes(rl.golden_image(params))
+    expected = json.loads(stem.with_suffix(".json").read_text())
+    assert expected == json.loads(json.dumps(rl.golden_description(params)))
 
 
-def test_golden_parses_and_matches_expectation() -> None:
-    assert rl.parse_ring(rl.golden_image(), rl.GOLDEN_PARAMS) == rl.GOLDEN_PARAMS
+@pytest.mark.parametrize(("stem", "params"), GOLDENS)
+def test_golden_parses_and_matches_expectation(stem: Path, params: rl.RingParams) -> None:
+    image = bytes.fromhex(stem.with_suffix(".hex").read_text())
+    assert rl.parse_ring(image, params) == params
+    others = [other for _, other in GOLDENS if other != params]
+    for other in others:
+        with pytest.raises(rl.RingFormatError):
+            rl.parse_ring(image, other)
 
 
 def test_sections_are_aligned_and_disjoint() -> None:
@@ -145,6 +154,10 @@ def test_params_refuse_nonsense(bad: dict[str, object]) -> None:
 def test_main_writes_the_files(tmp_path: Path) -> None:
     assert rl.main([str(tmp_path / "ring")]) == 0
     assert bytes.fromhex((tmp_path / "ring.hex").read_text()) == bytes(rl.golden_image())
+    assert rl.main(["--features", str(tmp_path / "two")]) == 0
+    for kind in (".hex", ".json"):
+        committed = GOLDEN_FEATURES.with_suffix(kind).read_text()
+        assert (tmp_path / "two").with_suffix(kind).read_text() == committed
     with pytest.raises(SystemExit):
         rl.main([])
 
