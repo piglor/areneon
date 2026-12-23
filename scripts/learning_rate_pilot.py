@@ -662,6 +662,31 @@ def pooled(runs: Sequence[Mapping[int, Sequence[int]]], generation: int, pairs: 
     return [statistics.fmean(run[generation][k] for run in runs) for k in range(pairs)]
 
 
+def lead_at(
+    names: Sequence[str],
+    seeds: Sequence[Mapping[str, Mapping[int, Sequence[int]]]],
+    generation: int,
+    times: float,
+) -> dict[str, Any]:
+    """Which of two variants is ahead at a generation, by how much, and whether that is beyond the noise in every seed."""
+    count = len(seeds[0][names[0]][generation])
+    one, two = (pooled([seed[name] for seed in seeds], generation, count) for name in names)
+    lead, error = mean_and_error([a - b for a, b in zip(one, two, strict=True)])
+    sign = 1 if lead > 0 else -1
+    # With two seeds the leader has to lead in both.
+    every = all(
+        sign * (sum(seed[names[0]][generation]) - sum(seed[names[1]][generation])) > 0
+        for seed in seeds
+    )
+    return {
+        "judged_at": generation,
+        "lead": abs(lead),
+        "lead_error": error,
+        "ahead": names[0] if lead > 0 else names[1],
+        "clear": bool(abs(lead) >= times * error and every),
+    }
+
+
 def verdict(
     declaration: Mapping[str, Any],
     out: Mapping[str, str | None],
@@ -690,34 +715,26 @@ def verdict(
     if len(left) == 1:
         winner, why = left[0], "the other variant is out"
     else:
-        judged, said = late, ""
-        if any(near_top(name, late) for name in left):
-            judged = early
-            said = f"generation {late} is too close to the top to separate; "
-        if judged == early and any(near_top(name, early) for name in left):
+        judged: dict[str, Any] | None = lead_at(left, seeds, late, times)
+        said = ""
+        if judged and not judged["clear"] and any(near_top(name, late) for name in left):
+            said = (
+                f"no clear lead at generation {late}, which is too close to the top to separate; "
+            )
+            near = any(near_top(name, early) for name in left)
+            judged = None if near else lead_at(left, seeds, early, times)
+        if judged is None:
             winner = declaration["fallback"]
             why = f"{said}so is generation {early}: the declared fallback, which has no alarm"
         else:
-            count = len(seeds[0][left[0]][judged])
-            one, two = (pooled([seed[name] for seed in seeds], judged, count) for name in left)
-            lead, error = mean_and_error([a - b for a, b in zip(one, two, strict=True)])
-            ahead = left[0] if lead > 0 else left[1]
-            sign = 1 if lead > 0 else -1
-            # With two seeds the leader has to lead in both.
-            every = all(
-                sign * (sum(seed[left[0]][judged]) - sum(seed[left[1]][judged])) > 0
-                for seed in seeds
-            )
-            found |= {"judged_at": judged, "lead": abs(lead), "lead_error": error, "ahead": ahead}
-            if lead != 0 and abs(lead) >= times * error and every:
-                winner = ahead
-                why = f"{said}it leads at generation {judged} by at least {times} standard errors"
+            found |= {name: judged[name] for name in ("judged_at", "lead", "lead_error", "ahead")}
+            at = judged["judged_at"]
+            if judged["clear"]:
+                winner = judged["ahead"]
+                why = f"{said}it leads at generation {at} by at least {times} standard errors"
             else:
                 winner = declaration["fallback"]
-                why = (
-                    f"{said}no difference beyond the noise at generation {judged}: "
-                    "the declared fallback"
-                )
+                why = f"{said}no difference beyond the noise at generation {at}: the declared fallback"
     own = [seed[winner] for seed in seeds]
     common = len(own[0][early])  # the early match plays the first pairs of the late one
     before, after = pooled(own, early, common), pooled(own, late, common)

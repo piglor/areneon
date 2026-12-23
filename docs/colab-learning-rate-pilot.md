@@ -10,16 +10,17 @@ game:
 
 - **`steady`**: the learning rate stays at 30 micro, with 4 passes over each generation's games.
 - **`rising`**: the learning rate climbs from 30 to 150 micro over 10 generations, with 2 passes.
-- After every generation a check looks for a network that has collapsed. A setting that collapses is out.
+- After every generation a check looks for a network that has collapsed. A setting that collapses is out. If both are out,
+  there is no winner.
 - After generations 10 and 20 the network plays 1,000 games against a scripted player. Both settings play the same teams from
   the same seats.
-- The settings are compared at generation 20. The better one wins if it leads by at least 2 standard errors. Otherwise
-  `steady` is used.
-- Above 85% of the points a match is too close to the top to separate two networks. If either setting is there at generation
-  20, generation 10 decides by the same rule. If either is there at generation 10 too, `steady` is used.
-- The winner must also have gained from generation 10 to 20, or be above 85% at generation 20. Otherwise the experiment does
-  not start on it.
-- With more than 1% forfeits or more than 10% ties in a match, the comparison is invalid.
+- With more than 1% forfeits or more than 10% ties in a match of a setting that is still in, there is no verdict.
+- A lead of at least 2 standard errors at generation 20 wins, whatever the scores are.
+- Without such a lead, and with a setting above 85% of the points there, generation 10 decides in the same way: so close to
+  the top a match can hardly separate two networks.
+- If a setting is above 85% at generation 10 too, or no lead is found, `steady` is used.
+- The experiment starts with the winner only if it gained at least 2 standard errors from generation 10 to 20, or is above
+  85% at generation 20.
 
 The two sessions may get different machines: only points are compared, never time. The pilot answers which setting to use. It
 does not say how strong the experiment's networks will be.
