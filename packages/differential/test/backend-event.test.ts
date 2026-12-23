@@ -1,5 +1,6 @@
 // The BackendEvent log reader (ADR-031 section 4; #1544 item 7): the same refusals as the Python reader, and the same bytes.
 import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { type BackendEvent, BackendEventError, backendEventLogText, checkClearHeads, GENESIS, lineHash, logHead, readBackendEventLog, readBackendEvents, unclearedTaints } from "../src/backend-event.ts";
 
@@ -89,6 +90,14 @@ describe("the backend event log", () => {
   });
   it("allows a mode switch by the owner to native", () => {
     expect(readBackendEvents(withChange(2, { cause: "owner_decision", backend_mode: "native" }))).toHaveLength(4);
+  });
+  it("holds the check with the run's own model to its causes and ways back, as the Python reader does", () => {
+    const { cases } = JSON.parse(readFileSync(new URL("../../../fixtures/native-loop/backend-check-log-cases.json", import.meta.url), "utf8")) as { cases: { case: string; refused: string; events: Spec[] }[] };
+    for (const { case: name, refused, events } of cases) {
+      const log = chain(...events);
+      if (refused === "") expect(readBackendEvents(log), name).toEqual(log);
+      else expect(() => readBackendEvents(log), name).toThrow(refused);
+    }
   });
   it("refuses a second clear of one generation", () => {
     const events = chain(

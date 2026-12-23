@@ -97,6 +97,15 @@ and for `release`. It is read and must be synthetic. Anything else, or anything 
 
 The game records show both sides' hidden information. They are for the owner's eyes only.
 
+**The battle campaign of the run's pair** (`<run-dir>.campaign/`) is stored by the same command, and `release` asks for it as
+well. It is stored however it ended, passed or not: its `files.json` says how, and names every file to keep. One that ended at
+its limit or was stopped is stored as far as it is, and again when it went on. The logs are not stored. Every battle must be of
+this run's pair, and both its teams of the run's own dataset, which is read for this. Only a campaign that passed can ever be
+evidence for a battle ledger.
+
+`release` refuses while a campaign is playing. One that could still go on is given up only with `--give-up-campaign`; `--anyway`
+is not enough for that. A pull brings the campaign back, a slim one too: 50,000 battles take about 300 MB at home.
+
 ## Giving up the machine
 
 When the run has ended, in this order:
@@ -129,7 +138,9 @@ node packages/team-dataset/scripts/run-archive.ts pull --run-key <run_key> --out
 It rebuilds every generation in a fresh directory and checks everything: the chain of indexes, every part, every file,
 the run config against the hash the indexes name, the sheet configuration (made again from the config), and at the end
 the loop's own `provenance` export (`--python` names the Python that has `areneon_ml`, default `.venv/bin/python`). Run
-it from a checkout at the run's commit. The directory appears only when all of it passed. It
+it from a checkout at the run's commit. A run whose newest pair may not be adopted (`loop adoptable` says why) comes back
+all the same: the command warns, and the export in `<out>.pull/` is marked as no evidence for adoption. A run whose
+`backend-events.jsonl` is damaged does not come back (`provenance_failed`) until the log is repaired. The directory appears only when all of it passed. It
 may not exist before, and neither may `<out>.pull`, `<out>.push` or `<out>.watch` from an earlier pull: `output_exists`
 names the one that is in the way. Beside it, `<out>.pull/` holds
 the provenance export and `receipt.json`, which names every object that was checked.
