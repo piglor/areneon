@@ -52,11 +52,13 @@ def fetch(dest: Path, _repo: str) -> Path:
 
 
 def prepared(root: Path, *, rows: bool = True) -> dict[str, dict[str, Any]]:
-    paths = tr.prepare(root, 2304, 1, learning_rate="rising", rows=rows, fetch=fetch, run=fill)
+    paths = tr.prepare(
+        root, (2304, 768), 2, learning_rate="rising", rows=rows, fetch=fetch, run=fill
+    )
     return {path.stem: json.loads(path.read_text()) for path in paths}
 
 
-def test_both_runs_learn_at_the_rate_that_won_the_pilot(root: Path) -> None:
+def test_all_runs_learn_at_the_rate_that_won_the_pilot(root: Path) -> None:
     for config in prepared(root).values():
         assert config["ppo"]["learning_rate_schedule"]["final_micro"] == 150
 
@@ -64,14 +66,20 @@ def test_both_runs_learn_at_the_rate_that_won_the_pilot(root: Path) -> None:
 def test_both_runs_are_whole_configs_that_differ_only_in_the_sheets(root: Path) -> None:
     configs = prepared(root)
     sheet, control = configs[tr.SHEET], configs[tr.CONTROL]
+    small = ("trial-sheet-small", "trial-control-small")
+    assert tuple(configs) == (tr.SHEET, tr.CONTROL, *small) == tr.RUNS
     for config in configs.values():
         read_run_config(config)
         generation = config["generation"]
-        assert generation["games"] == 1536
         assert config["model"]["encoder"]["max_moves"] == 9
-        assert [b["games"] for b in generation["baseline_games"]] == [384, 384]
+        parts = [generation["games"], *(b["games"] for b in generation["baseline_games"])]
+        assert parts == (
+            [512, 128, 128] if config["seeds"]["run_key"] in small else [1536, 384, 384]
+        )
         assert config["team_dataset"]["path"] == ".tmp/trial/train-md-v1"
         assert tr.PLACEHOLDER not in json.dumps(config)
+    for large, key in zip((sheet, control), small, strict=True):
+        assert configs[key] | {part: large[part] for part in ("generation", "seeds")} == large
     # Closed games are played from the start, as in the later part of a real run.
     assert sheet.pop("sheet_regimes")["open_only_generations"] == 0
     options = sheet["model"]["encoder"]["options"]
@@ -101,7 +109,8 @@ def test_without_damage_rows_no_probe_is_named(root: Path) -> None:
 def test_the_limits_need_no_bucket_and_count_the_hours(root: Path) -> None:
     prepared(root)
     limits = read_limits(root / tr.FILES / f"limits-{tr.SHEET}.json")
-    assert (limits.run_key, limits.max_hours, limits.max_generations) == (tr.SHEET, 1, 2)
+    assert (limits.run_key, limits.max_hours, limits.max_generations) == (tr.SHEET, 2, 2)
+    assert read_limits(root / tr.FILES / "limits-trial-sheet-small.json").max_hours == 1
     assert limits.max_unpushed_generations > limits.max_generations
     assert limits.plateau_every > limits.max_generations
 
@@ -121,7 +130,9 @@ def test_a_machine_without_the_native_engine_is_refused(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (root / run_host.STATE / run_host.INSTALLED).write_text('{"native": null}')
-    assert tr.main(["prepare", "--games", "2304", "--learning-rate", "steady"], root=root) == 1
+    assert (
+        tr.main(["prepare", "--games", "2304", "768", "--learning-rate", "steady"], root=root) == 1
+    )
     assert "set up without the native engine" in capsys.readouterr().err
 
 
@@ -132,16 +143,27 @@ def test_prepare_prints_the_configs(
         return lambda *args, **options: prepare(*args, **options, **more)
 
     monkeypatch.setattr(tr, "prepare", stand_in(fetch=fetch, run=fill))
-    assert tr.main(["prepare", "--games", "2304", "--learning-rate", "steady"], root=root) == 0
+    assert (
+        tr.main(["prepare", "--games", "2304", "768", "--learning-rate", "steady"], root=root) == 0
+    )
     assert capsys.readouterr().out.split() == [
         ".tmp/trial/trial-sheet.json",
         ".tmp/trial/trial-control.json",
+        ".tmp/trial/trial-sheet-small.json",
+        ".tmp/trial/trial-control-small.json",
     ]
 
 
 def timed(root: Path, key: str, seconds: int, rate: dict[str, Any] = STEADY) -> None:
+    """The large run of this kind and the small one: 100 s are fixed, the rest goes by the games."""
+    one(root, key, seconds, 2304, rate)
+    one(root, f"{key}-small", 100 + (seconds - 100) // 3, 768, rate)
+
+
+def one(root: Path, key: str, seconds: int, games: int, rate: dict[str, Any]) -> None:
     phases = {"play": seconds * 600, "train": seconds * 400}
-    plan = {"games": 1536, "baseline_games": [{"games": 384}, {"games": 384}]}
+    sixth = {"games": games // 6}
+    plan = {"games": games * 2 // 3, "baseline_games": [sixth, sixth]}
     for name, value in (
         ("metrics/g000002.json", {"phase_ms": phases, "counts": {"games": 2000}}),
         ("native/g000002.json", {"routed_games": 3}),
@@ -166,15 +188,15 @@ def test_the_result_is_the_cost_of_every_size(
     assert "trial-control has no record" in capsys.readouterr().err
     timed(root, tr.CONTROL, 800)
     code, found = answer(root, capsys)
-    # 40 of each kind: 40 x 1,800 s is 20 hours, and 10 on top; a second seed is 20 more.
+    # 2,304 x 40: 40 x 1,800 s is 20 hours, and 10 on top; a second seed is 20 more.
     names = ("size", "estimated", "hours_of_the_runs", "cost", "second_seed_adds")
     assert (code, "money" in found) == (0, False)
     assert found["sizes"] == [
         dict(zip(names, row, strict=True))
         for row in (
-            ("768x40", True, 6.7, 8.33, 3.33),
+            ("768x40", False, 8.1, 9.07, 4.07),
             ("2304x40", False, 20.0, 15.0, 10.0),
-            ("768x120", True, 20.0, 15.0, 10.0),
+            ("768x120", False, 24.4, 17.22, 12.22),
         )
     ]
     assert found["learning_rate"] == "steady"
@@ -185,7 +207,7 @@ def test_the_result_is_the_cost_of_every_size(
 @pytest.mark.parametrize(
     ("money", "code", "verdicts", "with_two"),
     [
-        ("25", 0, ["go", "go", "go"], ["go", "go", "go"]),
+        ("25", 0, ["go", "go", "go"], ["go", "go", "stop"]),
         ("24.99", 0, ["go", "go", "go"], ["go", "stop", "stop"]),
         ("14.99", 0, ["go", "stop", "stop"], ["go", "stop", "stop"]),
         ("8", 1, ["stop"] * 3, ["stop"] * 3),
@@ -209,7 +231,34 @@ def test_a_trial_that_mixed_its_learning_rates_or_ran_at_no_known_one_has_no_res
     timed(root, tr.SHEET, 1000)
     timed(root, tr.CONTROL, 800, rate=other)
     assert tr.main(["result"], root=root) == 1
-    assert "did not learn at one of the pilot's" in capsys.readouterr().err
+    assert "did not all learn at one of the pilot's" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("small", "large", "games", "seconds"),
+    [
+        (400, 1000, 768, 400),
+        (400, 1000, 2304, 1000),
+        (400, 1000, 1536, 700),  # between them
+        (400, 1000, 384, 250),  # the 100 s that do not depend on the games stay
+        (400, 1000, 4608, 1900),
+        (200, 1000, 384, 100),  # a line that falls too fast: never less than the share
+        (400, 390, 1536, 400),  # noise: more games never take less
+    ],
+)
+def test_a_size_has_the_time_that_was_measured_or_lies_on_the_line_between(
+    small: int, large: int, games: int, seconds: int
+) -> None:
+    runs = {
+        "trial-sheet": {"games": 2304, "seconds": large},
+        "trial-sheet-small": {"games": 768, "seconds": small},
+    }
+    assert tr.generation_seconds(runs, tr.SHEET, games) == seconds
+
+
+def test_the_large_size_comes_first(root: Path) -> None:
+    with pytest.raises(tr.Refused, match="the larger size, then the smaller"):
+        tr.prepare(root, (768, 768), 2, learning_rate="steady", fetch=fetch, run=fill)
 
 
 def test_another_size_can_be_asked_for(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -246,7 +295,7 @@ def test_a_trial_has_games_and_hours(words: list[str]) -> None:
     assert caught.value.code == 2
 
 
-@pytest.mark.parametrize("key", [tr.SHEET, tr.CONTROL])
+@pytest.mark.parametrize("key", tr.RUNS)
 def test_start_gives_the_prepared_files_and_the_fixed_settings(
     root: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str
 ) -> None:

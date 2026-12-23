@@ -30,8 +30,10 @@ WORDS = ["--games", "768", "--generations", "40", "--seeds", "1", "11", "--learn
 TIMED: dict[str, Any] = {
     "learning_rate": "rising",
     "runs": {
-        trial.SHEET: {"seconds": 900, "games": 2304},
-        trial.CONTROL: {"seconds": 600, "games": 2304},
+        "trial-sheet": {"seconds": 780, "games": 2304},
+        "trial-control": {"seconds": 520, "games": 2304},
+        "trial-sheet-small": {"seconds": 300, "games": 768},
+        "trial-control-small": {"seconds": 200, "games": 768},
     },
 }
 HEAD = "c" * 40
@@ -147,7 +149,7 @@ def test_no_run_starts_while_the_collapse_rule_is_provisional(
     for config in configs.values():
         with pytest.raises(start_run.Refused, match="collapse rule is provisional"):
             start_run.check_experiment(root, config)
-    for free in ("trial-sheet", "trial-control", "rehearsal"):
+    for free in (*trial.RUNS, "rehearsal"):
         start_run.check_experiment(root, {"seeds": {"run_key": free}})
     with pytest.raises(start_run.Refused, match="without this run"):
         start_run.check_experiment(root, {"seeds": {"run_key": "again-control-a"}})
@@ -234,7 +236,7 @@ def test_the_limits_come_from_the_trials_times_and_treat_the_runs_alike(root: Pa
         key: json.loads((root / se.FILES / f"limits-{key}.json").read_text())
         for key in said["run_config_hashes"]
     }
-    # A third of the trial's games: 300 s and 200 s, times 40, times 1.25.
+    # The trial's small size: 300 s and 200 s, times 40, times 1.25.
     timed = {
         key[17:]: (one.pop("calibration_seconds"), one.pop("max_hours"))
         for key, one in found.items()
@@ -258,7 +260,7 @@ def test_the_limits_come_from_the_trials_times_and_treat_the_runs_alike(root: Pa
     [
         {},
         {"runs": {}},
-        {"runs": {k: {"seconds": 0, "games": 9} for k in trial.ROWS}},
+        {"runs": {k: {"seconds": 0, "games": 9} for k in trial.RUNS}},
     ],
 )
 def test_a_trial_result_without_times_is_refused(root: Path, timed: dict[str, Any]) -> None:

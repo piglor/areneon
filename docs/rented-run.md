@@ -39,22 +39,24 @@ engine. Do not rent before that is done.
 
 ## The trial
 
-Two short runs, two generations each, on the machine you mean to rent for the real ones. It needs no bucket and no credential:
+Four short runs, two generations each, on the machine you mean to rent for the real ones. It needs no bucket and no credential:
 the training teams are public and synthetic, and only small records go home. **The weights stay on the machine and are deleted
 with it.** If you want to keep them, copy them home with `scp` before you destroy the machine; never put them into a Release.
 
 The trial does not test the whole of a rising learning rate: it ends after two generations, and the rate rises until generation 11.
 The first of the real runs does that (step 5).
 
-Nothing below has to be filled in, except the learning rate and the address of your machine in the last command. The runs have 2,304 games per generation and need
+Nothing below has to be filled in, except the learning rate and the address of your machine in the last command. The runs have up to 2,304 games per generation and need
 a GPU with 24 GB or more.
 
 - [ ] **[owner]** Rent the machine and set the provider's own limit on runtime or spending to the most the trial may take. Log in by
   ssh key.
 - [ ] Set it up, about half an hour: paste the block that `--ready` printed (above). If it refuses the machine, give the machine back
   now.
-- [ ] Make the two runs' files. `trial-sheet` reads the opponent's sheet, and plays open and closed games from the start: a real
-  run plays its closed games only later, and they are the slower ones. `trial-control` plays closed games only. `<NAME>` is the
+- [ ] Make the runs' files. `trial-sheet` reads the opponent's sheet, and plays open and closed games from the start: a real
+  run plays its closed games only later, and they are the slower ones. `trial-control` plays closed games only. Both
+  have 2,304 games per generation; `trial-sheet-small` and `trial-control-small` are the same with 768. A part of a generation's time
+  does not depend on the number of games, so one size cannot tell what the other costs. `<NAME>` is the
   learning rate that won the pilot, `steady` or `rising` (`config/experiments/learning-rate-pilot.json`):
 
   ```bash
@@ -63,7 +65,8 @@ a GPU with 24 GB or more.
   { lscpu; uptime; nvidia-smi; } > .tmp/trial/machine.txt
   ```
 
-- [ ] Start the first run, and look at the first lines. `refused` means that nothing runs. A run ends by itself after an hour:
+- [ ] Start the first run, and look at the first lines. `refused` means that nothing runs. A run ends by itself after two hours, a
+  small one after one:
 
   ```bash
   nohup setsid .venv/bin/python -m scripts.trial start trial-sheet >> .tmp/trial/trial-sheet.log 2>&1 &
@@ -87,11 +90,21 @@ a GPU with 24 GB or more.
   .venv/bin/python -m scripts.run_status
   ```
 
-  Then play the other, and look at it in the same way:
+  Then play the other three, **one after the other**: look at each in the same way, and start the next when it has finished:
 
   ```bash
   nohup setsid .venv/bin/python -m scripts.trial start trial-control >> .tmp/trial/trial-control.log 2>&1 &
   sleep 60; tail -n 5 .tmp/trial/trial-control.log
+  ```
+
+  ```bash
+  nohup setsid .venv/bin/python -m scripts.trial start trial-sheet-small >> .tmp/trial/trial-sheet-small.log 2>&1 &
+  sleep 60; tail -n 5 .tmp/trial/trial-sheet-small.log
+  ```
+
+  ```bash
+  nohup setsid .venv/bin/python -m scripts.trial start trial-control-small >> .tmp/trial/trial-control-small.log 2>&1 &
+  sleep 60; tail -n 5 .tmp/trial/trial-control-small.log
   ```
 
 - [ ] Ask what the real runs would cost here, in each size that is open (768 or 2,304 games, 40 or 120 generations). 12 hours
@@ -101,7 +114,7 @@ a GPU with 24 GB or more.
   .venv/bin/python -m scripts.trial result | tee .tmp/trial/result.json
   ```
 
-  `"estimated": true` marks a size with another number of games than the trial played: its time is taken in proportion. The
+  `"estimated": true` marks a size with another number of games than the trial played: its time is calculated from the two it played. The
   costs are for one seed, which is a run of either kind; `second_seed_adds` is what a second seed costs on top. The
   price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69`. For another size add it, as in `--size 1536x40`.
 - [ ] **[owner]** Choose the size, or none, from these costs. With a limit, as in `--money 40`, it says `go` or `stop` for each size:

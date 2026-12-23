@@ -157,13 +157,11 @@ def schedule(generations: int, judged: int | None, open_only: int | None) -> tup
 def seconds(timed: Mapping[str, Any], arm: str, games: int) -> int:
     """A generation of this arm, at the speed the trial had."""
     try:
-        run = timed["runs"][ARMS[arm]]
-        found = math.ceil(int(run["seconds"]) * games / int(run["games"]))
-    except (KeyError, TypeError, ZeroDivisionError):
+        return math.ceil(trial.generation_seconds(timed["runs"], ARMS[arm], games))
+    except (KeyError, TypeError):
         raise Refused("--trial-result is not what `scripts.trial result` prints") from None
-    if found < 1:
-        raise Refused("--trial-result has a run that took no time")
-    return found
+    except trial.Refused as exc:
+        raise Refused(f"--trial-result: {exc}") from None
 
 
 def limits(key: str, each: int, generations: int) -> dict[str, Any]:
