@@ -3,9 +3,21 @@ import { describe, expect, it } from "vitest";
 import { groupOf, pickChoices } from "../src/preview-practice/choices.ts";
 import { decisionStream, type PracticeDesign, playingOrder, practiceSeed, readDesign, scoringSeed, viewSeed } from "../src/preview-practice/design.ts";
 import { plannedGames } from "../src/preview-practice/run.ts";
+import { engineDataFile } from "../src/preview-practice/setup.ts";
+import { engineDataPath, engineDataVersions } from "../../showdown-bridge/src/engine-data.ts";
 import { smallDesign } from "./preview-practice-support.ts";
 
 const committed = readDesign(JSON.parse(readFileSync(new URL("../../../config/experiments/preview-practice.json", import.meta.url), "utf8")));
+
+describe("the engine-data table of a design's format", () => {
+  it("is the one the record names, and version 1 in an older checkout that has no record", () => {
+    for (const format of Object.keys(engineDataVersions())) {
+      expect(engineDataFile(format)).toBe(engineDataPath(format));
+      expect(engineDataFile(format, {})).toMatch(new RegExp(`fixtures/showdown/${format}/engine-data\\.json$`));
+    }
+    expect(() => engineDataFile("gen9unlisted")).toThrow(/names no engine-data version/);
+  });
+});
 
 describe("the committed design", () => {
   it("is 200 matchups of 400 teams, half and half, and 41,600 games", () => {

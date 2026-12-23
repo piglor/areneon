@@ -6,8 +6,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { engineDataHash, loadEngine, loadRulesSnapshot, type PokemonSet, policyId, readEngineDataAny, readTrainingRunConfig, resolveFormat } from "@areneon/showdown-bridge";
 import { readerSha256 } from "../../../public-state/src/index.ts";
-// Named by module: the older checkout this driver also runs in does not export these three from the package's index.
+// Named by module: the older checkout this driver also runs in does not export the names of these modules from the package's index.
 import { goldenTeamVocabulary } from "../../../showdown-bridge/src/golden.ts";
+import * as engineDataTables from "../../../showdown-bridge/src/engine-data.ts";
 import { frozenPairClient, pairFeatureSetup } from "../../../showdown-bridge/src/progress-cli.ts";
 import { createOpponentTeams } from "../opponent-teams.ts";
 import { datasetValidationPool } from "../progress-pool.ts";
@@ -43,6 +44,14 @@ export interface Setup<D extends PlayedDesign = PlayedDesign> {
 const ROOT = join(import.meta.dirname, "../../../..");
 const json = (file: string): unknown => JSON.parse(readFileSync(file, "utf8")) as unknown;
 
+/**
+ * The engine-data table of a format, in the version the format plays with. The older checkout this driver also runs in has no such record
+ * and no function that reads one: its tables are version 1.
+ */
+export function engineDataFile(format_id: string, tables: { readonly engineDataPath?: (format_id: string) => string } = engineDataTables): string {
+  return tables.engineDataPath?.(format_id) ?? join(ROOT, "fixtures/showdown", format_id, "engine-data.json");
+}
+
 export function openSetup<D extends PlayedDesign>(design: D, files: SetupFiles): Setup<D> {
   const { pair, format_id, opponent_pair } = design;
   const engine = loadEngine();
@@ -51,8 +60,8 @@ export function openSetup<D extends PlayedDesign>(design: D, files: SetupFiles):
   if (config.format_id !== format_id) throw new PracticeError("the run config is of another format than the design");
   const features = pairFeatureSetup(engine, config);
   if (features === undefined) throw new PracticeError("the pair reads no candidate features: this driver is for one that does");
-  const engineDataFile = join(ROOT, "fixtures/showdown", format_id, "engine-data.json");
-  const engine_data_hash = engineDataHash(readEngineDataAny(json(engineDataFile)));
+  const engineData = engineDataFile(format_id);
+  const engine_data_hash = engineDataHash(readEngineDataAny(json(engineData)));
   const open = (ids: PairIds, run_dir: string) => {
     const policy_id = policyId({ preview: ids.preview, battle: ids.battle }, "sample", {}, features.statement.feature_set_hash);
     if (policy_id !== ids.sample_policy_id) throw new PracticeError("the policy id is not the design's");
@@ -61,7 +70,7 @@ export function openSetup<D extends PlayedDesign>(design: D, files: SetupFiles):
       runDir: run_dir,
       pair: { preview: ids.preview, battle: ids.battle },
       encoderVersion: ids.encoder_version,
-      engineDataFile,
+      engineDataFile: engineData,
       engineDataHash: engine_data_hash,
       max_line_bytes: config.generation.max_line_bytes,
       handshake_timeout_ms: 300_000,

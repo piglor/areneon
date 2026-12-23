@@ -15,7 +15,7 @@ from areneon_ml.inspector.readers import InspectError
 from areneon_ml.inspector.replay_command import Selection
 from areneon_ml.loop import __main__ as loop_main
 from areneon_ml.loop import layout
-from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from tests.ml.inspector.support import ROOT, copy_run, fixture_pool
 from tests.ml.inspector.test_command import loader
@@ -133,7 +133,7 @@ def test_a_game_list_is_numbers_and_ranges() -> None:
 
 def test_the_engine_data_may_be_named(tmp_path: Path) -> None:
     run = copy_run(tmp_path)
-    export = ROOT / "fixtures" / "showdown" / ACTIVE_FORMAT / "engine-data.json"
+    export = engine_data_path(ACTIVE_FORMAT)
     done = replay_command.replay_games(
         run, tmp_path / "pages", Selection(1, [0]), repo=tmp_path, engine_data=export
     )
