@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:areneon:schema:contracts:v1:run-campaign-files",
+  "title": "RunCampaignFiles",
+  "description": "The files a battle campaign of a run's frozen pair left in `<run>.campaign/` when it ended, however it ended: `files.json` there, written last by the campaign command and removed by it before a campaign goes on. The command that stores the campaign in the results bucket reads it. A folder without it is being played or was cut off. Written as JCS bytes. The reader also checks what the contract profile cannot say: safe relative paths, sorted and unique (also ignoring case), no path both a file and a directory, sorted and unique dataset hashes, and that neither the list itself, the lock nor a log is listed. Only a campaign that passed is evidence for a ledger (`assertCampaignEvidence`).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "data_class",
+    "run_key",
+    "run_config_hash",
+    "generation",
+    "state",
+    "dataset_hashes",
+    "files"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "data_class": {
+      "description": "Always synthetic: a campaign on private teams is never stored. What the files hold is checked as well before they are.",
+      "const": "synthetic"
+    },
+    "run_key": {
+      "description": "The run whose frozen pair played (TrainingRunConfig.seeds.run_key).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "run_config_hash": {
+      "description": "SHA-256 of the JCS bytes of the run config (runConfigHash).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "generation": {
+      "description": "The generation the pair was frozen at.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999999
+    },
+    "state": {
+      "description": "How the campaign ended. `passed`: complete, every test and every battle. `difference`: the two engines differ in a battle. `unplayable`: a battle could not be played. `tests_failed`: the pair did not pass one of its tests. `rule_not_met`: every battle was played without a difference, but the rule's counts of battles, steps or refused sheet blocks are not met. These five are final. `hours_used` (the limit) and `stopped` (ended from outside, or by a failed process) can go on.",
+      "enum": [
+        "passed",
+        "difference",
+        "unplayable",
+        "tests_failed",
+        "rule_not_met",
+        "hours_used",
+        "stopped"
+      ]
+    },
+    "dataset_hashes": {
+      "description": "Every team dataset the battles drew teams from, sorted, each once.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{64}$"
+      }
+    },
+    "files": {
+      "description": "Every file to keep, sorted by path (code units), each once. files.json, .lock and what is under logs/ are not listed; nothing else may be in the folder.",
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 4096,
+      "items": {
+        "$ref": "#/$defs/CampaignFile"
+      }
+    }
+  },
+  "$defs": {
+    "CampaignFile": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "size",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "description": "Path relative to the campaign folder, with / separators (reader-checked: safe segments only).",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 512
+        },
+        "size": {
+          "description": "Size in bytes.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1099511627776
+        },
+        "sha256": {
+          "description": "SHA-256 of the file's bytes.",
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        }
+      }
+    }
+  }
+}
