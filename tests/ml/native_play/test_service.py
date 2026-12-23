@@ -1512,6 +1512,32 @@ def test_the_rows_kept_for_the_next_gate_do_not_depend_on_the_arrival_order() ->
     assert len(kept[0]) == 4
 
 
+def test_the_rows_kept_are_the_served_ones_when_a_worker_reuses_its_section_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker owns a section again once its answer is published, so it may write over the rows
+    before the service goes on. Here that happens inside ``complete``."""
+    index, queries = bucket_queries("battle", 4)
+    service = make_service(1)
+    real = service.rings[0].complete
+
+    def complete(section: int, probabilities: torch.Tensor) -> None:
+        views = service.sources[0].queries(section, service.rings[0].rows(section))
+        real(section, probabilities)
+        for view in views:
+            for tensor in view.tensors().values():
+                tensor.zero_()
+
+    monkeypatch.setattr(service.rings[0], "complete", complete)
+    try:
+        service.set_ready()
+        serve_rows(service, [queries[:2], queries[2:]], index)
+        kept = service._reservoirs[("battle", index)].rows()
+        assert {rinv.query_key(q) for q in kept} == {rinv.query_key(q) for q in queries}
+    finally:
+        service.stop()
+
+
 def test_the_gate_probes_the_rows_served_in_the_previous_generation(gated: Gated) -> None:
     index, queries = bucket_queries("battle", 3)
     gated.service.set_ready()
