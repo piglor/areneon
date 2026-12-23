@@ -655,7 +655,7 @@ fn play_group(
         policy.replays().saturating_sub(replays_before),
         played.policy_ns,
     )?;
-    let stats = with_skips(stats, played.skipped.len())?;
+    let stats = with_skips(stats, &played.skipped)?;
     let per_seat = host
         .seat_reports()
         .iter()

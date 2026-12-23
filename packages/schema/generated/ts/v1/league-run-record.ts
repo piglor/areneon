@@ -52,6 +52,10 @@ export interface LeagueRunRecord {
    */
   reader_capacity_skips?: number;
   /**
+   * Games the native host skipped because the native engine refused a candidate its own list offered as legal, so the game could not go on: no Episode, no result and no training row, neither played nor forfeited. played + forfeits + reader_capacity_skips + refused_choice_skips = games. Absent when no game was skipped for it, so every other record keeps its bytes. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+   */
+  refused_choice_skips?: number;
+  /**
    * Episodes written: two per played game.
    */
   episodes: number;

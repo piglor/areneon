@@ -11,6 +11,7 @@
 // both, F2 plays top-k own candidates against a fixed sample of the opponent's legal replies, and the player-view
 // lines of the turn, the next own request and the random state after the turn are compared.
 
+import { withoutTurnChoice } from "../../src/waiting-switches.ts";
 import { enumerateCandidates } from "../../src/choices.ts";
 import { type Engine, type PokemonSet } from "../../src/engine.ts";
 import { randomLegalActor } from "../../src/random-legal.ts";
@@ -166,7 +167,7 @@ export function compare(engine: Engine, d: Decision, worldState: object, own: st
 
 /** Candidates of a request as the engine offers them (non-pending only: no pre-submission verdict is claimed for a pending one). */
 export function candidatesOf(request: unknown): string[] {
-  return enumerateCandidates(decodeRequest(JSON.stringify(request))).candidates.filter((c) => !c.pending).map((c) => c.choice);
+  return enumerateCandidates(withoutTurnChoice(decodeRequest(JSON.stringify(request)))).candidates.filter((c) => !c.pending).map((c) => c.choice);
 }
 
 /** `count` entries spread evenly over the list in order (all of it when shorter): the fixed sample of F2. */

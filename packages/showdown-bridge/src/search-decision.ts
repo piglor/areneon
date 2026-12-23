@@ -27,6 +27,7 @@ import { hpKoDifferential, outcomeScore } from "./search-leaf.ts";
 import { cloneWorld, foeSwitchChoice, playChoices, type TurnResult } from "./search-turn.ts";
 import type { DataClass } from "./team-class.ts";
 import type { DecisionWorlds, WorldRequest, WorldSampler } from "./world-sampler.ts";
+import { withTurnChoice } from "./waiting-switches.ts";
 
 /**
  * What one search decision reads, and nothing else: the world request (own request, own team, the reader's state and flags, the
@@ -149,9 +150,14 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
 
   const memo = new Map<string, number>();
 
-  /** The value head on the hypothetical channel `input.channel + lines`, which ends at the seat's request (the engine sends it last). */
-  async function valueOf(lines: readonly string[], request: string): Promise<number> {
-    const key = lines.join("\n");
+  /**
+   * The value head on the hypothetical channel `input.channel + lines`, which ends at the seat's request (the engine sends it last).
+   * `ownChoice` is the seat's simulated choice of the turn: a forced switch does not offer what its waiting switch takes.
+   */
+  async function valueOf(lines: readonly string[], request: string, ownChoice: string): Promise<number> {
+    const decoded = withTurnChoice(decodeRequest(request), lines, ownChoice);
+    // Two own choices can show the same lines while one of them still waits: their lists differ.
+    const key = [...lines, ...(decoded.waiting_switches ?? [])].join("\n");
     const known = memo.get(key);
     if (known !== undefined) {
       counts.leaf_memo_hits += 1;
@@ -173,7 +179,7 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
         } as ValueQueryInput))
       ).value_ppm;
     } else {
-      const candidates = enumerateCandidates(decodeRequest(request)).candidates;
+      const candidates = enumerateCandidates(decoded).candidates;
       value_ppm = (
         await timeAsync("worker_round_trip", () =>
           client.evaluate(battle, {
@@ -204,7 +210,7 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
       if (turn.refused !== null) return { drop: "choice_refused" };
       if (turn.ended !== null || (JSON.parse(turn.request as string) as { wait?: boolean }).wait !== true) break;
       counts.wait_continuations += 1;
-      turn = timeSync("turn_simulation", () => playChoices(clone, player, { own: null, foe: foeSwitchChoice(clone, player) }));
+      turn = timeSync("turn_simulation", () => playChoices(clone, player, { own: null, foe: foeSwitchChoice(clone, player, { lines, foe: foeChoice }) }));
     }
     if (turn.ended !== null) {
       counts.leaf_game_end += 1;
@@ -214,7 +220,7 @@ export async function searchDecision(input: SearchInput, deps: SearchDecisionDep
       counts.leaf_hp_ko += 1;
       return { value: hpKoDifferential(clone, player) };
     }
-    return { value: await valueOf(lines, turn.request as string) };
+    return { value: await valueOf(lines, turn.request as string, ownChoice) };
   }
 
   const sums = input.top.map(() => 0);

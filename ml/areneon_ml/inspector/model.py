@@ -35,6 +35,7 @@ from areneon_ml.inspector.readers import (
     read_plan,
     read_team_set,
     refuse_population,
+    skip_counts,
 )
 from areneon_ml.learner.config import RunConfig, RunConfigError, read_run_config
 from areneon_ml.loop import layout
@@ -352,9 +353,10 @@ def _check_counts(
 ) -> None:
     """generation.json, league-run.json and the plan's rows must tell one story."""
     played = sum(1 for g in games if g.row.outcome == "played")
-    skipped = sum(1 for g in games if g.row.outcome == "skipped")
-    forfeits = len(games) - played - skipped
-    if (gen_file.forfeits, record.played, record.forfeits, record.reader_capacity_skips) != (
+    skipped = skip_counts(g.row for g in games)
+    forfeits = len(games) - played - sum(skipped)
+    counted = (record.reader_capacity_skips, record.refused_choice_skips)
+    if (gen_file.forfeits, record.played, record.forfeits, counted) != (
         forfeits,
         played,
         forfeits,

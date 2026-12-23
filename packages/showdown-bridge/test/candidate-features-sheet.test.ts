@@ -1,5 +1,6 @@
 // `probe-damage-sheet/1`: the opponent's sheet in an open-sheet game, `probe-damage/4`'s rows in a closed one, and what happens where the sheet
 // gives no set. The channels are the committed games', some with one line of the engine's put in before the request that is asked.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { createInterpreter, type PublicMon, type PublicSheetMon, type PublicState } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
 import { battleDocument, openSheetFiles } from "../scripts/native-rows-ref.ts";
@@ -38,7 +39,7 @@ const game = (id: string): Document => (open.find(({ file }) => file.endsWith(`$
 function ask(document: Document, seat: Seat, index: number, regime: "open" | "closed", inserted: string[] = [], change: Partial<FeatureConfigs> = {}) {
   const lines = [...linesOf(document, seat).slice(0, index), ...inserted, linesOf(document, seat)[index] as string];
   const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines }, regime);
-  const { candidates } = enumerateCandidates(decodeRequest((lines.at(-1) as string).slice("|request|".length)));
+  const { candidates } = enumerateCandidates(withoutTurnChoice(decodeRequest((lines.at(-1) as string).slice("|request|".length))));
   const team = document.teams[seat] as PokemonSet[];
   const memo = createFeatureMemo();
   const sheet = candidateFeaturesSheet(engine, configs(change), channel, team, candidates, memo);
@@ -184,7 +185,7 @@ describe("probe-damage-sheet/1 in an open-sheet game", () => {
     const { sheet, memo } = ask(document, "p1", index, "open", [], {});
     const refused = createFeatureMemo();
     const lines = linesOf(document, "p1").slice(0, index + 1);
-    const { candidates } = enumerateCandidates(decodeRequest((lines.at(-1) as string).slice("|request|".length)));
+    const { candidates } = enumerateCandidates(withoutTurnChoice(decodeRequest((lines.at(-1) as string).slice("|request|".length))));
     const rows = candidateFeaturesSheet(engine, configs({ assume: refuse }), playerChannel({ schema_version: 1, data_class: "synthetic", player: "p1", lines }, "open"), document.teams.p1 as PokemonSet[], candidates, refused).rows;
     expect(rows).toHaveLength(sheet.rows.length);
     expect(rows.every((row) => row.kind === "unsupported" && row.reason === "query_kind")).toBe(true);
@@ -267,7 +268,7 @@ describe("the feature set's identity", () => {
     const document = game("o07");
     const index = moveRequests(document, "p2")[0] as number;
     const lines = linesOf(document, "p2").slice(0, index + 1);
-    const { candidates } = enumerateCandidates(decodeRequest((lines.at(-1) as string).slice("|request|".length)));
+    const { candidates } = enumerateCandidates(withoutTurnChoice(decodeRequest((lines.at(-1) as string).slice("|request|".length))));
     const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: "p2", lines }, "open");
     const made = buildFeatures(engine, configs({ feature_set: FEATURE_SET_SHEET }), channel, document.teams.p2 as PokemonSet[], candidates, createFeatureMemo());
     expect(made).toEqual(ask(document, "p2", index, "open").sheet);
