@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Any
 
 from areneon_contracts.contracts import jcs, sha256_hex
 
@@ -24,6 +25,11 @@ from areneon_ml.checkpoint.record import read_record
 
 BINDING_NAME = "provenance.json"
 BINDING_VERSION = 1
+#: Beside the binding in the export of a run with natively played games only: whether its newest
+#: pair may be adopted, why not, and whether the export was marked as no evidence for adoption
+#: (``areneon_ml.loop.adoption``). The binding names its hash, so it cannot be left out or edited.
+ADOPTION_NAME = "adoption.json"
+ADOPTION_FORMAT = "adoption/1"
 
 
 class BindingError(ValueError):
@@ -45,19 +51,44 @@ def record_files(directory: Path) -> dict[str, bytes]:
     return found
 
 
-def binding_bytes(records: Mapping[str, bytes], registry: bytes) -> bytes:
-    """The binding file: the registry's hash and each record file's hash by checkpoint id."""
+def binding_bytes(
+    records: Mapping[str, bytes], registry: bytes, adoption: bytes | None = None
+) -> bytes:
+    """The binding file: the registry's hash, each record file's hash by checkpoint id and, when
+    the export has one, the adoption answer's."""
     body = {
         "schema_version": BINDING_VERSION,
         "sources_hash": sha256_hex(registry),
         "records": {key: sha256_hex(data) for key, data in sorted(records.items())},
+        **({} if adoption is None else {"adoption_hash": sha256_hex(adoption)}),
     }
     encoded: bytes = jcs(body)
     return encoded
 
 
-def verify_binding(binding: Path, registry: bytes, records: Mapping[str, bytes]) -> None:
-    """Refuse a registry or record set that differs from the binding at ``binding``."""
+def read_adoption(directory: Path) -> tuple[bytes | None, dict[str, Any] | None]:
+    """An export's adoption answer: its bytes for ``verify_binding``, and the answer."""
+    path = directory / ADOPTION_NAME
+    if not path.exists():
+        return None, None
+    raw = path.read_bytes()
+    try:
+        value = json.loads(raw)
+    except ValueError as exc:
+        raise BindingError(f"{ADOPTION_NAME} is not JSON") from exc
+    if (
+        not isinstance(value, dict)
+        or value.get("format") != ADOPTION_FORMAT
+        or not all(isinstance(value.get(key), bool) for key in ("adoptable", "not_for_adoption"))
+    ):
+        raise BindingError(f"{ADOPTION_NAME} is not an {ADOPTION_FORMAT} answer")
+    return raw, value
+
+
+def verify_binding(
+    binding: Path, registry: bytes, records: Mapping[str, bytes], adoption: bytes | None = None
+) -> None:
+    """Refuse a registry, a record set or an adoption answer that differs from the binding."""
     if not binding.is_file():
         raise BindingError(
             f"the sources registry is not bound to any run: {binding.name} is missing "
@@ -71,13 +102,15 @@ def verify_binding(binding: Path, registry: bytes, records: Mapping[str, bytes])
     if not isinstance(value, dict) or raw != jcs(value):
         raise BindingError(f"{binding.name} is not a canonical (RFC 8785) JSON object")
     if (
-        set(value) != {"schema_version", "sources_hash", "records"}
+        set(value) - {"adoption_hash"} != {"schema_version", "sources_hash", "records"}
         or value["schema_version"] != BINDING_VERSION
         or not isinstance(value["records"], dict)
     ):
         raise BindingError(f"{binding.name} is not a version {BINDING_VERSION} binding")
     if value["sources_hash"] != sha256_hex(registry):
         raise BindingError("the sources registry differs from the one the run exported")
+    if value.get("adoption_hash") != (None if adoption is None else sha256_hex(adoption)):
+        raise BindingError(f"{ADOPTION_NAME} is missing or differs from the exported one")
     bound: dict[str, object] = value["records"]
     if set(bound) != set(records):
         raise BindingError("the records directory differs from the exported record set")

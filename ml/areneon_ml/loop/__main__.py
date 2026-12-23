@@ -47,7 +47,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+from areneon_contracts.backend_event import BackendEventError
 from areneon_contracts.contracts import ContractError, jcs
+from areneon_contracts.native_check_result import NativeCheckResultError
 
 from areneon_ml.checkpoint.files import CheckpointFileError
 from areneon_ml.checkpoint.provenance import ProvenanceError
@@ -64,10 +66,12 @@ from areneon_ml.learner.data import LearnerDataError
 from areneon_ml.learner.state import LearnerStateError
 from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import layout
+from areneon_ml.loop.adoption import adoptable, export_run
 from areneon_ml.loop.audit_schedule import ProgramFiles, worker_program
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
-from areneon_ml.loop.driver import Loop, LoopError, export_provenance, population_learner_steps
+from areneon_ml.loop.driver import Loop, LoopError, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
+from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_eligible import native_wave_refusals
 from areneon_ml.loop.native_profile import (
     NativeProfile,
@@ -80,7 +84,7 @@ from areneon_ml.loop.native_profile import (
     service_record,
     speed_environment,
 )
-from areneon_ml.loop.native_run import NativeRun
+from areneon_ml.loop.native_run import NativeRun, NativeStandingError
 from areneon_ml.loop.native_service import (
     MAX_THREADS,
     MAX_WORKERS,
@@ -90,9 +94,17 @@ from areneon_ml.loop.native_service import (
     profiled_flags,
     service_command,
 )
+from areneon_ml.loop.own_model_check import (
+    DROPPED,
+    OwnModelCheckError,
+    declare_check,
+    drop_check,
+    record_check,
+)
 from areneon_ml.loop.play import NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
+from areneon_ml.loop.switch_backend import SwitchError, switch_backend
 from areneon_ml.loop.teacher import import_teacher
 from areneon_ml.loop.warm_start import WarmStartError, import_clone
 from areneon_ml.model.encoder import encoder_version
@@ -530,6 +542,19 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
     provenance = commands.add_parser("provenance", help="export the records and sources registry")
     provenance.add_argument("--run-dir", type=Path, required=True)
     provenance.add_argument("--out", type=Path, required=True)
+    marking = provenance.add_mutually_exclusive_group()
+    marking.add_argument(
+        "--mark-refused",
+        action="store_true",
+        help="for a copy of any run: export it also when its newest pair may not be adopted, "
+        "marked as with --not-for-adoption and with a warning; other exports are unchanged",
+    )
+    marking.add_argument(
+        "--not-for-adoption",
+        action="store_true",
+        help="export a run with natively played games although its newest pair may not be adopted: "
+        "the export says so, and is no evidence for adoption",
+    )
     imported = commands.add_parser(
         "import-clone", help="copy a cloning run's checkpoints and records into a run directory"
     )
@@ -588,6 +613,54 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         type=Path,
         help="a situational move-use summary (python -m areneon_ml.report.situational --out)",
     )
+    switch = commands.add_parser(
+        "switch-backend", help="play a run's next generations on Showdown, or natively again"
+    )
+    switch.add_argument("--run-dir", type=Path, required=True)
+    switch.add_argument("--to", choices=("showdown", "native"), required=True)
+    switch.add_argument(
+        "--journal",
+        type=_positive,
+        default=None,
+        help="the number of the journal note that holds the owner's decision (required with --to "
+        "native). It is stored in the run's event log and does not prove who gave the command",
+    )
+    adopt = commands.add_parser(
+        "adoptable", help="may a pair be adopted, as far as the engine that played it goes?"
+    )
+    adopt.add_argument("--run-dir", type=Path, required=True)
+    adopt.add_argument("--generation", type=int, default=None, help="default: the newest")
+    declare = commands.add_parser(
+        "declare-check", help="say which model plays the check of the run's native engine, and when"
+    )
+    declare.add_argument("--run-dir", type=Path, required=True)
+    declare.add_argument("--generation", type=_positive, required=True)
+    declare.add_argument("--first-index", type=_positive, required=True)
+    declare.add_argument("--last-index", type=_positive, required=True)
+    declare.add_argument(
+        "--campaign-commit", required=True, help="the checkout the campaign runs on"
+    )
+    declare.add_argument("--team-dataset-hash", required=True)
+    drop = commands.add_parser(
+        "drop-check", help="say why battles that were declared have no result"
+    )
+    drop.add_argument("--run-dir", type=Path, required=True)
+    drop.add_argument("--first-index", type=_positive, required=True)
+    drop.add_argument("--why", choices=DROPPED, required=True)
+    drop.add_argument(
+        "--last-index",
+        type=_positive,
+        default=None,
+        help="the last battle that was played, added ones included (not with never-started)",
+    )
+    drop.add_argument(
+        "--journal", type=_positive, required=True, help="the journal note that says what happened"
+    )
+    checked = commands.add_parser(
+        "record-check", help="record the result of the check that was declared"
+    )
+    checked.add_argument("--run-dir", type=Path, required=True)
+    checked.add_argument("--result", type=Path, required=True)
     progress = commands.add_parser("progress", help="progress evaluation of a committed generation")
     progress.add_argument("--run-dir", type=Path, required=True)
     progress.add_argument(
@@ -1289,7 +1362,14 @@ def _records(args: argparse.Namespace) -> dict[str, object]:
                 args.clone_dir, args.run_dir, ("battle",) if args.roles == "battle" else ROLES
             )
         }
-    out: dict[str, object] = {"sources_hash": export_provenance(args.run_dir, args.out)}
+    out: dict[str, object] = {
+        "sources_hash": export_run(
+            args.run_dir,
+            args.out,
+            not_for_adoption=args.not_for_adoption,
+            mark_refused=args.mark_refused,
+        )
+    }
     steps = population_learner_steps(args.run_dir)
     if steps:  # a population run only: a single lineage's output keeps its bytes
         out["learner_steps"] = steps
@@ -1343,6 +1423,19 @@ def _loop_share(args: argparse.Namespace) -> dict[str, object]:
 
 
 _SIMPLE = {
+    "adoptable": lambda args: adoptable(args.run_dir, args.generation),
+    "declare-check": lambda args: declare_check(
+        args.run_dir,
+        args.generation,
+        (args.first_index, args.last_index),
+        campaign_commit=args.campaign_commit,
+        team_dataset_hash=args.team_dataset_hash,
+    ),
+    "drop-check": lambda args: drop_check(
+        args.run_dir, args.first_index, args.why, args.journal, args.last_index
+    ),
+    "record-check": lambda args: record_check(args.run_dir, args.result),
+    "switch-backend": lambda args: switch_backend(args.run_dir, args.to, args.journal),
     "loop-share": _loop_share,
     "progress": _progress,
     "scripted-h2h": _scripted,
@@ -1435,6 +1528,12 @@ def main(argv: list[str] | None = None) -> int:
     except (
         RunConfigError,
         LoopError,
+        SwitchError,
+        OwnModelCheckError,
+        NativeCheckResultError,
+        NativeCheckRuleError,
+        BackendEventError,
+        NativeStandingError,
         WarmStartError,
         layout.RunDirError,
         LearnerError,

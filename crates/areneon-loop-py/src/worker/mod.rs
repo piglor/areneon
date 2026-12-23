@@ -442,7 +442,7 @@ fn ring_policy(
         max_picks,
         max_rows: to_u32(areneon_observe_core::encoder::MAX_ROWS)?,
         slots: to_u32(areneon_observe_core::encoder::SLOTS)?,
-        strides: [0; ring_layout::N_TENSORS],
+        strides: vec![0; ring_layout::N_TENSORS],
     };
     Ok(Box::new(ring::RingPolicy::new(
         object,
