@@ -72,12 +72,15 @@ def test_the_notebook_is_a_clean_notebook_for_an_l4_with_high_ram() -> None:
     assert all(c["outputs"] == [] for c in doc["cells"] if c["cell_type"] == "code")
 
 
-def test_the_defaults_are_the_pilot_with_one_seed() -> None:
-    assert _parameter("SMOKE_ONLY") is _parameter("SECOND_SEED") is False
-    assert _parameter("USE_DRIVE") is _parameter("DISCONNECT_AT_END") is True
+def test_the_defaults_train_one_setting_and_send_nothing_to_drive() -> None:
+    assert _parameter("SETTING") in DECLARATION["variants"]
+    for name in ("SECOND_SEED", "SMOKE_ONLY", "KEEP_PROGRESS_IN_DRIVE", "KEEP_RUNTIME"):
+        assert _parameter(name) is False, name
     assert _parameter("REPO") == "piglor/areneon"
     assert (_parameter("MAX_HOURS") + 1) * 60 == LAST_RESORT
-    assert f"areneon/{lp.FILES}" in _code()[1], "the folder that is deleted at the end"
+    assert f"areneon/{lp.FILES}" in _code()[1], "where the logs are"
+    for marker in (lp.BEGIN, lp.END):
+        assert f'print("{marker}")' in _code()[1], "what the comparison looks for"
 
 
 def _definitions(text: str) -> dict[str, set[str]]:
@@ -138,12 +141,15 @@ def test_the_notebook_and_its_page_are_usage_only_and_state_the_limits() -> None
             f"{limits.ram_gib} GiB of memory",
             f"{limits.ram_available_gib} GiB of it free",
             f"{limits.disk_gib} GiB of free disk",
-            "5 GiB free",
             "Synthetic data only",
-            "MyDrive/areneon-learning-rate-pilot",
+            "ENDS BY ITSELF 60 MINUTES AFTER THE BLOCK",
+            "File > Save a copy in Drive",
             f"{DECLARATION['generations']} generations of {DECLARATION['games']} games",
         ):
             assert needed in words, needed
+    for text in (_code()[0], DOC.read_text()):
+        for told in ("MyDrive/areneon-learning-rate-pilot", "in its bin", "from the", "private"):
+            assert told in text, f"what the switch does: {told}"
     for text in (NOTEBOOK.read_text(), DOC.read_text()):
         assert not re.search(r"ADR-?\d|#\d{3,}|redmine|private-data/|ticket", text, re.IGNORECASE)
         assert not re.search(r"(token|secret|password|api[_-]?key)", text, re.IGNORECASE)
@@ -158,16 +164,17 @@ class Colab:
     def __init__(self, tmp: Path) -> None:
         self.tmp = tmp
         self.did: list[str] = []
+        self.copies: bool | None = None
         self.timers: dict[int, tuple[float, Any]] = {}
         self.gpu = "NVIDIA L4, 23034"
         self.ram = 50.0
         self.drive_free = 12.0
         self.drive_confirms = self.drive_mounts = True
         self.fetch_fails = self.install_fails = self.end_fails = False
+        #: Raised in place of the end of the smoke, or of the training after `trained` generations.
         self.stop_in_smoke: BaseException | None = None
-        #: How many runs a session finishes before `stop` is raised.
         self.stop: BaseException | None = None
-        self.plays = 9
+        self.trained = 3
 
     def timer(self, seconds: float, call: Any) -> Any:
         colab, key = self, len(self.timers) + 1000 * len(self.did)
@@ -218,40 +225,39 @@ class Colab:
         self.did.append("install")
         return types.SimpleNamespace(node_bin=Path("/node"), ledger=Path("/ledger"))
 
-    def play_all(self, session: lp.Session, *, second_seed: bool) -> None:
-        """Finishes the runs one after the other as the driver would, until `stop`."""
-        smoke = session.stage.smoke
-        self.did.append("smoke" if smoke else f"play {'both seeds' if second_seed else 'one seed'}")
-        first = session.stage.declaration["seeds"][0]
-        stop, plays = (self.stop_in_smoke, 0) if smoke else (self.stop, self.plays)
-        for run in session.runs():
-            if session.finished(run) or not (second_seed or run.seed == first):
-                continue
-            if stop is not None and plays == 0:
-                raise stop
-            plays -= 1
-            self.finish(session, run)
+    def play(self, session: lp.Session, run: lp.Run) -> None:
+        """Trains the run as the driver would, until `stop`."""
+        smoke, generations = session.stage.smoke, session.stage.declaration["generations"]
+        self.did.append("smoke" if smoke else f"play {run.key}")
+        self.copies = session.copies
+        if (stop := self.stop_in_smoke if smoke else self.stop) is not None:
+            log = session.stage.folder(run) / "loop.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text("\n".join(f"line {n}" for n in range(100)))
+            self.save(session, run, self.trained)
+            raise stop
+        self.save(session, run, generations)
 
     @staticmethod
-    def finish(session: lp.Session, run: lp.Run) -> None:
+    def save(session: lp.Session, run: lp.Run, generations: int) -> None:
         zeros = dict.fromkeys(lp.COLUMNS, 0)
         weights = {"battle": run.key}
         rows = [
             {**zeros, "generation": g, "alarms": [], "checkpoints": weights}
-            for g in range(1, session.stage.declaration["generations"] + 1)
+            for g in range(1, generations + 1)
         ]
         session.store.save(run.key, {"generations": rows})
         for generation, games in session.games.items():
-            pairs = [(k + generation) % 5 for k in range(games // 2)]
-            match = {"checkpoints": weights, "pairs": pairs}
-            session.store.save(f"match-{run.key}-g{generation}", match)
+            if generation <= generations:
+                match = {"checkpoints": weights, "pairs": [k % 5 for k in range(games // 2)]}
+                session.store.save(f"match-{run.key}-g{generation}", match)
 
 
 def _method(call: Any) -> Any:
     """A plain function, so that the class binds it as a method."""
 
-    def method(self: Any, **options: Any) -> Any:
-        return call(self, **options)
+    def method(self: Any, *given: Any) -> Any:
+        return call(self, *given)
 
     return method
 
@@ -273,10 +279,10 @@ def colab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Colab:
     monkeypatch.setattr(st, "gpu_index", lambda *_a, **_k: "cu130" if stand_in.gpu else "cpu")
     monkeypatch.setattr(np, "shell", lambda _argv: stand_in.gpu + "\n")
     monkeypatch.setattr(st, "fetch_commit", lambda *_a: None)
-    monkeypatch.setattr(st, "check_pins", lambda *_a: {"module": _parameter("MODULE")})
+    monkeypatch.setattr(st, "check_pins", lambda *_a: {"module": "m", "ledger": "l"})
     monkeypatch.setattr(st, "install", stand_in.install)
     monkeypatch.setattr(lp, "make_teams", lambda _stage: None)
-    monkeypatch.setattr(lp.Session, "play_all", _method(stand_in.play_all))
+    monkeypatch.setattr(lp.Session, "play", _method(stand_in.play))
     space = types.SimpleNamespace
     monkeypatch.setattr(shutil, "disk_usage", lambda _p: space(free=stand_in.drive_free * 2**30))
     monkeypatch.chdir(tmp_path)
@@ -287,7 +293,7 @@ def _run_all(colab: Colab, space: dict[str, Any] | None = None, **changed: Any) 
     """Every code cell in order, as Run all does; no cell may raise. The same `space` is the same
     runtime once more. Drive's folder is `tmp/drive`."""
     space = {"HERE": colab.tmp} if space is None else space
-    for path in (st.NATIVE_PROFILE, lp.DECLARATION):
+    for path in (st.NATIVE_PROFILE, lp.DECLARATION, DECLARATION["evaluation"]["teams"]):
         copy = colab.tmp / "areneon" / path
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_text((ROOT / path).read_text())
@@ -308,157 +314,155 @@ def _said(capsys: pytest.CaptureFixture[str]) -> tuple[str, dict[str, Any]]:
     return text, json.loads(block)
 
 
-def _saved(tmp: Path) -> list[str]:
-    return sorted(p.stem for p in tmp.rglob("rate-pilot-*.json"))
+RUN = "rate-pilot-steady-6101"
+IN_AN_HOUR = "THIS RUNTIME ENDS BY ITSELF IN 60 MINUTES, AT "
+COPY_IT = "COPY THE BLOCK ABOVE BEFORE YOU CLOSE THIS TAB."
 
 
-FIRST, SECOND = (f"rate-pilot-{name}-{DECLARATION['seeds'][0]}" for name in DECLARATION["variants"])
+def _ends_in_an_hour(colab: Colab, text: str) -> None:
+    after = text[text.index("=== RESULT JSON END ===") :]
+    assert re.search(IN_AN_HOUR + r"\d\d:\d\d UTC\.", after) and COPY_IT in after
+    assert colab.waiting() == [60]
 
 
-def test_the_whole_pilot_is_kept_in_drive_and_ends_the_runtime(
+def test_one_session_trains_one_setting_without_drive_and_ends_an_hour_later(
     colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    networks = tmp_path / "areneon" / lp.FILES / "weights"
-    networks.mkdir(parents=True)
     _run_all(colab)
-    assert colab.did == ["install", "smoke", "play one seed", "flush 10", "download"]
+    assert colab.did == ["install", "smoke", f"play {RUN}", "download"], "Drive is not touched"
+    assert not (tmp_path / "drive").exists() and colab.copies is False
     text, block = _said(capsys)
-    assert "THE PILOT IS FINISHED." in text and "stopped_by" not in block
-    assert block["verdict"]["winner"] and block["machines"][0]["vcpus"] == 12
-    assert block["commit"] == _parameter("COMMIT") and block["pins"]
-    assert _saved(tmp_path / "drive") == sorted([FIRST, SECOND])
-    assert not networks.exists(), "no network is left on the runtime"
-    [saved] = (tmp_path / "drive").rglob("result.json")
-    assert json.loads(saved.read_text()) == block
-    assert colab.waiting() == [3] and STILL_RUNNING not in text
+    assert "THE SETTING 'steady' IS FINISHED." in text and "stopped_by" not in block
+    assert block["setting"] == "steady" and block["finished"] is True
+    assert block["machine"]["vcpus"] == 12
+    assert block["pins"] == {"commit": _parameter("COMMIT"), "module": "m", "ledger": "l"}
+    assert "verdict" not in block, "one setting decides nothing"
+    _ends_in_an_hour(colab, text)
     colab.fire()
     assert colab.did[-1] == "end"
 
 
-def test_a_pilot_that_reached_its_time_limit_goes_on_in_a_new_session(
+def test_the_blocks_of_two_sessions_can_be_compared(
     colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    colab.stop, colab.plays = lp.Refused("the time limit was reached"), 1
-    _run_all(colab)
-    text, block = _said(capsys)
-    assert "THE PILOT IS NOT FINISHED. Open the notebook again" in text
-    assert block["stopped_by"] == "the time limit was reached" and block["stop_details"] == []
-    assert [run["finished"] for run in block["runs"]] == [True]
-    assert colab.waiting() == [3], "its Drive has everything, so the runtime ends"
-    colab.stop = None
-    shutil.rmtree(tmp_path / "areneon")
-    colab.timers.clear()
-    _run_all(colab)
-    assert colab.did[:2] == ["install", "play one seed"], "no second smoke: the pilot has begun"
-    text, block = _said(capsys)
-    assert "THE PILOT IS FINISHED." in text and len(block["runs"]) == 2
+    paths = []
+    for name in DECLARATION["variants"]:
+        _run_all(colab, SETTING=name)
+        text, block = _said(capsys)
+        assert block["setting"] == name
+        paths.append(tmp_path / f"{name}.txt")
+        paths[-1].write_text(text)
+    assert lp.main(["compare", *map(str, paths)]) == 0
+    assert "steady" in capsys.readouterr().out
 
 
-def test_a_finished_pilot_prints_its_block_again_and_installs_nothing(
+def test_the_second_seed_is_another_run(colab: Colab, capsys: pytest.CaptureFixture[str]) -> None:
+    _run_all(colab, SECOND_SEED=True)
+    assert f"play rate-pilot-steady-{DECLARATION['seeds'][1]}" in colab.did
+    assert _said(capsys)[1]["seed"] == DECLARATION["seeds"][1]
+
+
+def test_run_all_goes_on_while_the_runtime_lasts_and_moves_its_end(
     colab: Colab, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    colab.stop = lp.Refused("the time limit was reached")
     space = _run_all(colab)
-    _, first = _said(capsys)
+    text, block = _said(capsys)
+    assert "THIS SETTING IS NOT FINISHED." in text and "while this runtime lasts" in text
+    assert block["stopped_by"] == "the time limit was reached" and block["finished"] is False
+    assert block["log"] == [f"line {n}" for n in range(60, 100)] and block["stop_details"] == []
+    _ends_in_an_hour(colab, text)
+    colab.stop = None
     _run_all(colab, space)
-    assert colab.did == ["flush 10", "download"]
-    assert _said(capsys)[1] == first
-    _run_all(colab, space, SECOND_SEED=True)
-    assert "play both seeds" in colab.did
-    assert len(_said(capsys)[1]["runs"]) == 4
+    assert colab.did == ["install", f"play {RUN}", "download"], "no second smoke: it has begun"
+    text, block = _said(capsys)
+    assert block["finished"] is True
+    _ends_in_an_hour(colab, text)
+    _run_all(colab, space)
+    assert colab.did == ["download"], "a finished setting is only printed again"
+    assert _said(capsys)[1] == block
 
 
-def test_a_second_seed_is_not_installed_for_when_a_setting_is_out(
-    colab: Colab, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+def test_with_the_switch_a_new_session_goes_on_from_drive(
+    colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    space = _run_all(colab)
-    capsys.readouterr()
-    monkeypatch.setattr(lp, "ruled_out", lambda *_a: "collapse at generation 3")
-    _run_all(colab, space, SECOND_SEED=True)
-    assert "install" not in colab.did
-    assert _said(capsys)[1]["verdict"]["winner"] is None
+    colab.stop = lp.Refused("the time limit was reached")
+    _run_all(colab, KEEP_PROGRESS_IN_DRIVE=True)
+    assert "Open the notebook again and choose Run all" in _said(capsys)[0]
+    assert colab.copies is True and list((tmp_path / "drive").rglob(f"{RUN}.json"))
+    colab.fire()
+    assert colab.did[-2:] == ["flush 10", "end"], "Drive gets the last files first"
+    colab.stop = None
+    shutil.rmtree(tmp_path / "areneon")
+    _run_all(colab, KEEP_PROGRESS_IN_DRIVE=True)
+    assert colab.did[:2] == ["install", f"play {RUN}"]
+    assert _said(capsys)[1]["finished"] is True
 
 
 @pytest.mark.parametrize(
-    ("changed", "says"),
+    ("changed", "parameters", "says"),
     [
-        ({"fetch_fails": True}, "the pinned commit could not be fetched: CalledProcessError"),
-        ({"gpu": "Tesla T4, 15360"}, "made for an L4"),
-        ({"ram": 12.7}, "main memory (GiB): this runtime has 12.7"),
-        ({"drive_mounts": False}, "Drive could not be connected (ValueError)"),
-        ({"drive_free": 1.0}, "Drive has 1.0 GiB free, and the pilot needs 5"),
-        ({"install_fails": True}, "the install failed: CalledProcessError"),
-        ({"stop_in_smoke": lp.Refused("the loop refused its config")}, "refused its config"),
+        ({"fetch_fails": True}, {}, "the pinned commit could not be fetched: CalledProcessError"),
+        ({"gpu": "Tesla T4, 15360"}, {}, "made for an L4"),
+        ({"ram": 12.7}, {}, "main memory (GiB): this runtime has 12.7"),
+        ({}, {"SETTING": "fast"}, "SETTING is one of steady, rising"),
+        (
+            {"drive_mounts": False},
+            {"KEEP_PROGRESS_IN_DRIVE": True},
+            "Drive could not be connected (ValueError)",
+        ),
+        (
+            {"drive_free": 1.0},
+            {"KEEP_PROGRESS_IN_DRIVE": True},
+            "Drive has 1.0 GiB free, and the copies need 5",
+        ),
+        ({"install_fails": True}, {}, "the install failed: CalledProcessError"),
+        ({"stop_in_smoke": lp.Refused("the loop refused its config")}, {}, "refused its config"),
     ],
 )
-def test_a_stop_before_the_pilot_says_why_and_ends_the_runtime(
+def test_a_stop_before_the_training_says_why_in_the_block(
     colab: Colab,
-    tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
     changed: dict[str, Any],
+    parameters: dict[str, Any],
     says: str,
 ) -> None:
     vars(colab).update(changed)
-    _run_all(colab)
+    _run_all(colab, **parameters)
     text, block = _said(capsys)
-    assert says in block["stopped_by"] and f"THE PILOT STOPS: {block['stopped_by']}" in text
-    assert "NOT FINISHED" in text and _saved(tmp_path / "drive") == []
+    assert says in block["stopped_by"] and "THIS SETTING IS NOT FINISHED." in text
     assert not any(step.startswith("play") for step in colab.did)
-    assert colab.waiting() == [3] and STILL_RUNNING not in text
+    assert bool(block["log"]) is ("stop_in_smoke" in changed)
+    _ends_in_an_hour(colab, text)
 
 
 def test_an_error_that_is_no_sentence_comes_with_its_traceback(
     colab: Colab, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    colab.stop, colab.plays = ValueError("odd\nand long"), 0
+    colab.stop = ValueError("odd\nand long")
     _run_all(colab)
     _, block = _said(capsys)
-    assert block["stopped_by"] == "the pilot failed: ValueError: odd"
+    assert block["stopped_by"] == "the training failed: ValueError: odd"
     assert "Traceback" in block["stop_details"][0]
 
 
-def test_a_pilot_that_lies_on_the_runtime_only_is_never_lost(
-    colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    colab.stop, colab.plays = lp.Refused("the time limit was reached"), 1
-    networks = tmp_path / "areneon" / lp.FILES / "weights"
-    networks.mkdir(parents=True)
-    space = _run_all(colab, USE_DRIVE=False)
-    assert colab.waiting() == [] and STILL_RUNNING in _said(capsys)[0]
-    assert networks.exists(), "an unfinished pilot goes on from them"
-    colab.stop = None
-    _run_all(colab, space, USE_DRIVE=False)
-    assert colab.waiting() == [] and STILL_RUNNING in _said(capsys)[0]
-    assert not networks.exists()
-
-
-def test_a_drive_that_does_not_confirm_keeps_the_runtime(
-    colab: Colab, capsys: pytest.CaptureFixture[str]
-) -> None:
-    colab.drive_confirms = False
-    _run_all(colab)
-    assert colab.waiting() == [] and STILL_RUNNING in _said(capsys)[0]
-
-
-def test_a_result_that_cannot_be_saved_keeps_the_runtime(
+def test_results_that_cannot_be_read_still_give_a_block_and_an_end(
     colab: Colab, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    save = st.Store.save
+    def broken(*_: Any) -> None:
+        raise KeyError("x")
 
-    def full(self: st.Store, name: str, value: Any) -> None:
-        if name == "result":
-            raise OSError("no space")
-        save(self, name, value)
-
-    monkeypatch.setattr(st.Store, "save", full)
+    monkeypatch.setattr(lp, "block", broken)
     _run_all(colab)
-    assert colab.waiting() == [] and STILL_RUNNING in _said(capsys)[0]
+    text, block = _said(capsys)
+    assert block["stopped_by"].startswith("the results could not be read: KeyError")
+    _ends_in_an_hour(colab, text)
 
 
-@pytest.mark.parametrize("confirms", [True, False])
-def test_a_hanging_pilot_is_ended_from_outside_with_what_was_finished(
-    colab: Colab, capsys: pytest.CaptureFixture[str], confirms: bool
+def test_a_hanging_training_is_ended_from_outside_with_its_block(
+    colab: Colab, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    colab.stop, colab.plays, colab.drive_confirms = KeyboardInterrupt(), 1, confirms
+    colab.stop = KeyboardInterrupt()
     with pytest.raises(KeyboardInterrupt):  # the stand-in of a cell that never comes back
         _run_all(colab)
     assert colab.waiting() == [LAST_RESORT]
@@ -466,32 +470,32 @@ def test_a_hanging_pilot_is_ended_from_outside_with_what_was_finished(
     colab.fire()
     text, block = _said(capsys)
     assert block["stopped_by"] == "11 hours have passed since the start"
-    assert [run["finished"] for run in block["runs"]] == [True]
-    assert ("end" in colab.did) is confirms and STILL_RUNNING in text, "the stand-in never ends"
+    assert block["finished"] is False and block["log"]
+    _ends_in_an_hour(colab, text)
 
 
-def test_the_smoke_uses_no_drive_and_keeps_its_runtime(
+def test_the_smoke_uses_no_drive_and_no_gpu(
     colab: Colab, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     colab.gpu = ""
-    _run_all(colab, SMOKE_ONLY=True)
-    assert colab.did == ["install", "smoke", "download"]
+    _run_all(colab, SMOKE_ONLY=True, KEEP_PROGRESS_IN_DRIVE=True, SECOND_SEED=True)
+    assert colab.did == ["install", "smoke", "download"] and colab.copies is True
     text, block = _said(capsys)
-    assert "THE SMOKE IS FINISHED." in text and block["smoke_only"] is True
-    assert len(block["runs"]) == 2 and colab.waiting() == [] and STILL_RUNNING in text
+    assert "THE SMOKE IS FINISHED." in text and block["smoke"] is True
     assert not (tmp_path / "drive").exists()
 
 
-def test_the_runtime_stays_on_when_that_is_asked_or_it_cannot_be_ended(
+def test_the_runtime_stays_on_only_when_that_is_asked(
     colab: Colab, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    space = _run_all(colab, DISCONNECT_AT_END=False)
-    assert colab.waiting() == [] and STILL_RUNNING in _said(capsys)[0]
+    space = _run_all(colab, KEEP_RUNTIME=True)
+    text = _said(capsys)[0]
+    assert colab.waiting() == [] and STILL_RUNNING in text and IN_AN_HOUR not in text
     colab.end_fails = True
     _run_all(colab, space)
-    capsys.readouterr()
+    assert STILL_RUNNING not in capsys.readouterr().out
     colab.fire()
-    assert STILL_RUNNING in capsys.readouterr().out
+    assert STILL_RUNNING in capsys.readouterr().out, "Colab did not end it"
 
 
 def test_outside_colab_a_stop_is_a_failure_of_the_program(

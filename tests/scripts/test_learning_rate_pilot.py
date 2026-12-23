@@ -3,7 +3,9 @@
 # ruff: noqa: E501
 from __future__ import annotations
 
+import itertools
 import json
+import os
 import re
 import shutil
 import signal
@@ -195,6 +197,7 @@ def test_a_match_is_read_pair_by_pair(stage: lp.Stage, monkeypatch: pytest.Monke
     assert lp.evaluate(stage, run_dir, 2, 6) == [3, 0, 4]
     assert calls[0][:3] == ["nice", "-n", "19"]
     assert calls[0][calls[0].index("--evaluation-key") + 1] == "learning-rate-pilot"
+    assert calls[0][calls[0].index("--only-match") + 1] == "actor-rule-argmax"
     with pytest.raises(lp.Refused, match="does not have the 8 games"):
         lp.pair_scores(record(outcomes), "actor-rule-argmax", 8)
 
@@ -228,6 +231,8 @@ def commit(run_dir: Path, generation: int, weights: str = "w") -> None:
         json.dumps({"phase_ms": {"play": 90_000, "train": 30_500}})
     )
     (run_dir / ".lock").touch()
+    # Generation 1 holds the start; after it a generation takes 100 seconds.
+    os.utime(where / "manifest.json", (0, 1000 + 100 * generation))
 
 
 def report(spread: float = 0.1, alarm: str | None = None) -> dict[str, Any]:
@@ -372,62 +377,81 @@ def session(
     return lp.Session(stage, store, **given)
 
 
-def test_a_whole_pilot_gives_a_verdict_and_leaves_no_weights(stage: lp.Stage, loop: Loop) -> None:
+PINS = {"commit": "c" * 40, "module": "m" * 40, "ledger": "l" * 64}
+
+
+def played(play: lp.Session, run: lp.Run) -> dict[str, Any]:
+    """One session of the notebook, and its block as it is copied."""
+    play.play(run)
+    play.wait()
+    block: dict[str, Any] = json.loads(json.dumps(lp.block(play, run, PINS)))
+    play.clear()
+    return block
+
+
+def test_a_session_plays_one_run_and_gives_its_block(stage: lp.Stage, loop: Loop) -> None:
     play = session(stage, loop)
-    play.play_all(second_seed=False)
-    assert loop.starts == [STEADY.key, RISING.key]
-    assert lp.complete(play)
-    result = lp.summarise(play, "c" * 40)
-    assert result["verdict"]["winner"] == "rising"
-    assert result["verdict"]["start"] is True
-    assert result["verdict"]["seeds"] == 1
-    assert [run["finished"] for run in result["runs"]] == [True, True]
-    assert len(result["runs"][0]["generations"]) == 3
-    assert result["runs"][0]["hours"] == pytest.approx(0.1)
-    assert not list((stage.root / "drive").glob("copy-*"))
+    found = played(play, STEADY)
+    assert loop.starts == [STEADY.key]
+    assert lp.complete(play, STEADY)
+    assert not lp.complete(play, RISING)
+    assert (found["variant"], found["seed"], found["finished"]) == ("steady", 6101, True)
+    assert (found["out"], found["smoke"], found["alarms"]) == (None, False, {})
+    assert {g: match["pairs"] for g, match in found["scores"].items()} == {
+        "1": [1, 1],
+        "3": [2, 2, 2, 1],
+    }
+    assert found["hours"] == pytest.approx(0.1)
+    assert len(found["generations"]) == 3
+    assert "verdict" not in found
     assert not stage.folder(STEADY).exists()
-    json.dumps(result)
-    # Run all again plays nothing.
-    again = session(stage, loop)
-    again.play_all(second_seed=False)
-    assert len(loop.starts) == 2
-    assert lp.summarise(again, "c" * 40) == result
+    # Run all again plays nothing and says the same.
+    assert played(session(stage, loop), STEADY) == found
+    assert len(loop.starts) == 1
+
+
+def test_no_network_is_stored_unless_it_is_asked_for(stage: lp.Stage, loop: Loop) -> None:
+    drive = stage.root / "drive"
+    session(stage, loop).play(STEADY)
+    assert not list(drive.glob("copy-*"))
+    play = session(stage, loop, copies=True)
+    play.play(RISING)
+    assert len(list(drive.glob("copy-*.tar.gz"))) == 2
+    play.wait()
+    play.clear()
+    assert not list(drive.glob("copy-*"))
 
 
 def test_a_collapsed_network_ends_its_run_at_once(stage: lp.Stage, loop: Loop) -> None:
     play = session(stage, loop, alarm=("steady", 2))
-    play.play_all(second_seed=True)
-    result = lp.summarise(play, "c" * 40)
-    steady, rising = result["runs"]
-    assert steady["out"] == "collapse at generation 2 (preview: state_spread)"
-    assert len(steady["generations"]) == 2
-    assert rising["out"] is None
-    assert result["verdict"]["winner"] == "rising"
-    assert result["verdict"]["why"].startswith("the other variant is out")
-    assert len(loop.starts) == 2, "no second seed for a comparison that is over"
+    found = played(play, STEADY)
+    assert found["out"] == "collapse at generation 2 (preview: state_spread)"
+    assert found["alarms"] == {"2": ["preview: state_spread"]}
+    assert len(found["generations"]) == 2
+    assert lp.complete(play, STEADY)
 
 
-def test_a_lost_machine_costs_one_generation(stage: lp.Stage, loop: Loop) -> None:
-    now = iter([0.0, 0.0, 99.0])
-    first = session(stage, loop, deadline=10.0, clock=lambda: next(now))
+def test_with_copies_a_lost_machine_costs_one_generation(stage: lp.Stage, loop: Loop) -> None:
+    late = itertools.chain([0.0, 0.0], itertools.repeat(99.0))
+    first = session(stage, loop, deadline=10.0, clock=lambda: next(late), copies=True)
     with pytest.raises(lp.Refused, match="time limit was reached in rate-pilot-steady-6101"):
-        first.play_all(second_seed=False)
+        first.play(STEADY)
     first.pool.shutdown()
     assert len(first.rows(STEADY)) == 2
-    assert not lp.complete(first)
-    unfinished = lp.summarise(first, "c" * 40)
-    assert unfinished["verdict"]["winner"] is None
+    unfinished = lp.block(first, STEADY, PINS)
+    assert (unfinished["finished"], len(unfinished["generations"])) == (False, 2)
     shutil.rmtree(stage.root / lp.FILES)  # another machine
-    second = session(stage, loop)
-    second.play_all(second_seed=False)
+    second = session(stage, loop, copies=True)
+    second.play(STEADY)
+    second.wait()
     assert len(second.rows(STEADY)) == 3
-    assert lp.complete(second)
+    assert lp.complete(second, STEADY)
 
 
 def test_what_is_known_of_other_weights_is_forgotten(stage: lp.Stage, loop: Loop) -> None:
-    """The records of a generation reached Drive and its copy did not: it is played again, with other weights."""
-    now = iter([0.0, 0.0, 99.0])
-    first = session(stage, loop, deadline=10.0, clock=lambda: next(now))
+    """The records of a generation reached the store and no copy did: it is played again, with other weights."""
+    late = itertools.chain([0.0, 0.0], itertools.repeat(99.0))
+    first = session(stage, loop, deadline=10.0, clock=lambda: next(late), copies=True)
     with pytest.raises(lp.Refused):
         first.play(STEADY)
     first.pool.shutdown()
@@ -440,6 +464,54 @@ def test_what_is_known_of_other_weights_is_forgotten(stage: lp.Stage, loop: Loop
     second.wait()
     assert [row["checkpoints"]["battle"] for row in second.rows(STEADY)] == ["b-v1", "b-v2", "b-v3"]
     assert second.scores(STEADY).keys() == {1, 3}
+
+
+# One generation of 100 s is left after generation 2, then a match of 8 games at 1.1 s, with a quarter on top.
+NEEDS = 1.25 * (100 + 8 * 1.1)
+
+
+def test_a_run_that_does_not_fit_stops_after_two_generations(
+    stage: lp.Stage, loop: Loop, capsys: pytest.CaptureFixture[str]
+) -> None:
+    short = session(stage, loop, deadline=NEEDS - 1)
+    with pytest.raises(lp.Refused, match=r"does not fit into this session\. 100 s a generation"):
+        short.play(STEADY)
+    short.pool.shutdown()
+    assert len(short.rows(STEADY)) == 2
+    assert "1 generations left" in capsys.readouterr().out
+    # On the same machine the next Run all goes on from there.
+    longer = session(stage, loop)
+    longer.play(STEADY)
+    longer.wait()
+    assert lp.complete(longer, STEADY)
+    assert len(loop.starts) == 2
+
+
+def test_a_run_that_fits_or_can_go_on_elsewhere_is_only_told_the_time(
+    stage: lp.Stage, loop: Loop, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for run, deadline in ((STEADY, NEEDS + 1), (RISING, 1.0)):
+        play = session(stage, loop, copies=run is RISING, deadline=deadline)
+        play.play(run)
+        play.wait()
+        assert lp.complete(play, run)
+        assert capsys.readouterr().out.count("more hours") == 1
+
+
+def test_a_generation_waits_for_its_times_while_the_loop_runs(tmp_path: Path) -> None:
+    run_dir = tmp_path / "r/run"
+    stage = lp.Stage(tmp_path, SMALL, None, 4)  # type: ignore[arg-type]
+    play = session(stage, None, match=lambda *_: [1, 1])  # type: ignore[arg-type]
+    play.check = lambda *_: report()
+    for g in range(3):
+        commit(run_dir, g)
+    lp.metrics_file(run_dir, 2).unlink()
+    play._look(STEADY, run_dir, alive=True)
+    assert [row["seconds"] for row in play.rows(STEADY)] == [120]
+    # The loop was ended between the two files: nobody will write the second one.
+    play._look(STEADY, run_dir)
+    assert [row["seconds"] for row in play.rows(STEADY)] == [120, None]
+    play.pool.shutdown()
 
 
 def test_a_loop_that_ends_is_started_again_until_it_brings_nothing(
@@ -464,8 +536,8 @@ def test_a_match_that_fails_stops_the_pilot(stage: lp.Stage, loop: Loop) -> None
 
     play = session(stage, loop, match=fails)
     with pytest.raises(lp.Refused, match="the match failed"):
-        play.play_all(second_seed=False)
-    assert not lp.complete(play)
+        played(play, STEADY)
+    assert not lp.complete(play, STEADY)
 
 
 def test_a_match_that_outlasts_the_session_is_played_by_the_next(
@@ -478,28 +550,13 @@ def test_a_match_that_outlasts_the_session_is_played_by_the_next(
         play.wait()
 
 
-def test_the_second_seed_is_played_when_it_is_wanted_and_fits(stage: lp.Stage, loop: Loop) -> None:
-    session(stage, loop).play_all(second_seed=True)
-    assert loop.starts == [
-        STEADY.key,
-        RISING.key,
-        "rate-pilot-steady-6201",
-        "rate-pilot-rising-6201",
-    ]
-    assert lp.summarise(session(stage, loop), "c" * 40)["verdict"]["seeds"] == 2
-
-
-def test_the_second_seed_is_left_out_when_it_would_not_fit(stage: lp.Stage, loop: Loop) -> None:
-    # Each run took 360 s: two more with a quarter on top are 900 s.
-    session(stage, loop, deadline=899.0).play_all(second_seed=True)
-    assert len(loop.starts) == 2
-    session(stage, loop, deadline=900.0).play_all(second_seed=True)
-    assert len(loop.starts) == 4
-
-
-def test_a_smoke_plays_every_step_and_judges_no_network(stage: lp.Stage, loop: Loop) -> None:
+def test_a_smoke_plays_every_step_beside_the_pilot_and_judges_no_network(
+    stage: lp.Stage, loop: Loop
+) -> None:
     declared = lp.smoke(SMALL)
-    loop.stage = small = lp.Stage(stage.root, declared, stage.installed, 4, cpu=True, smoke=True)
+    small = lp.Stage(stage.root, declared, stage.installed, 4, cpu=True, smoke=True)
+    assert small.folder(STEADY) != stage.folder(STEADY)
+    loop.stage = small
     seen: list[int] = []
 
     def match(_: lp.Stage, run_dir: Path, generation: int, games: int) -> list[int]:
@@ -509,10 +566,10 @@ def test_a_smoke_plays_every_step_and_judges_no_network(stage: lp.Stage, loop: L
         return [2, 3, 2, 3][: games // 2]
 
     play = session(small, loop, alarm=("steady", 1), match=match)
-    play.play_all(second_seed=True)
-    assert lp.complete(play)
-    assert loop.starts == [STEADY.key, RISING.key]
-    assert seen == [64] * 4
+    found = played(play, STEADY)
+    assert lp.complete(play, STEADY)
+    assert (found["smoke"], found["finished"], found["out"]) == (True, True, None)
+    assert seen == [64] * 2
 
 
 def test_a_start_is_asked_to_end_and_then_killed() -> None:
@@ -600,11 +657,94 @@ def test_a_winner_that_stopped_learning_does_not_start_the_experiment() -> None:
     assert (alone["winner"], alone["start"]) == ("rising", False)
 
 
-def test_both_out_or_nothing_finished_is_no_winner() -> None:
+def test_both_out_is_no_winner() -> None:
     both = lp.verdict(DECLARED, {"steady": "a", "rising": "b"}, [])
     assert (both["winner"], both["start"]) == (None, False)
     assert "rate of its own" in both["why"]
-    assert "not finished" in lp.verdict(DECLARED, IN, [])["why"]
+
+
+# ---- the blocks, compared ----
+
+
+def block(variant: str, late: int = 20, seed: int = 6101, **change: Any) -> dict[str, Any]:
+    pairs = {str(g): {"pairs": p} for g, p in scores(15, late, pairs=500).items()}
+    return {
+        "format": lp.FORMAT,
+        "pins": PINS,
+        "declaration": lp.digest(ROOT / lp.DECLARATION),
+        "teams": "t" * 64,
+        "smoke": False,
+        "variant": variant,
+        "seed": seed,
+        "out": None,
+        "finished": True,
+        "scores": pairs,
+    } | change
+
+
+def test_two_blocks_give_the_verdict_in_any_order() -> None:
+    pair = [block("steady"), block("rising", 30)]
+    found = lp.compare(ROOT, pair)
+    assert (found["verdict"]["winner"], found["verdict"]["seeds"]) == ("rising", 1)
+    assert found["pins"] == PINS
+    assert lp.compare(ROOT, pair[::-1]) == found
+
+
+def test_four_blocks_pool_both_seeds() -> None:
+    four = [
+        block(name, late, seed)
+        for name, late in (("steady", 20), ("rising", 30))
+        for seed in (6101, 6201)
+    ]
+    assert lp.compare(ROOT, four)["verdict"]["seeds"] == 2
+
+
+def test_a_run_that_is_out_needs_no_matches() -> None:
+    gone = block("steady", out="collapse at generation 2", scores={})
+    found = lp.compare(ROOT, [gone, block("rising", 30)])
+    assert found["verdict"]["winner"] == "rising"
+    assert found["out"] == {"steady": "collapse at generation 2", "rising": None}
+
+
+@pytest.mark.parametrize(
+    ("other", "why"),
+    [
+        ({"pins": PINS | {"commit": "d" * 40}}, "same pins"),
+        ({"pins": PINS | {"module": "d" * 40}}, "same pins"),
+        ({"pins": PINS | {"ledger": "d" * 64}}, "same pins"),
+        ({"pins": {"commit": "c" * 40, "ledger": "l"}}, "does not name its module"),
+        ({"teams": "u" * 64}, "same teams"),
+        ({"declaration": "u" * 64}, "same declaration"),
+        ({"smoke": True}, "this is a smoke"),
+        ({"finished": False}, "not finished"),
+        ({"format": "another"}, "no block of the pilot"),
+        ({"variant": "steady"}, "exactly once"),
+        ({"seed": 6201}, "exactly once"),
+        ({"scores": {"20": {"pairs": [1, 2]}}}, "not the declared ones"),
+    ],
+)
+def test_blocks_that_do_not_belong_together_are_refused(other: dict[str, Any], why: str) -> None:
+    with pytest.raises(lp.Refused, match=why):
+        lp.compare(ROOT, [block("steady"), block("rising", 30) | other])
+
+
+def test_blocks_of_an_older_declaration_are_refused() -> None:
+    old = [block(name, declaration="0" * 64) for name in ("steady", "rising")]
+    with pytest.raises(lp.Refused, match="another declaration than this checkout's"):
+        lp.compare(ROOT, old)
+
+
+def test_the_command_reads_saved_and_copied_blocks(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    saved, copied = tmp_path / "a.json", tmp_path / "b.txt"
+    saved.write_text(json.dumps(block("steady")))
+    copied.write_text(f"x\n{lp.BEGIN}\n{json.dumps(block('rising', 30))}\n{lp.END}\ny\n")
+    assert lp.main(["compare", str(saved), str(copied)]) == 0
+    assert json.loads(capsys.readouterr().out)["verdict"]["winner"] == "rising"
+    assert lp.main(["compare", str(saved)]) == 1
+    assert "refused: every variant" in capsys.readouterr().err
+    assert lp.main(["compare"]) == 2
 
 
 def test_the_result_says_what_the_experiment_has_more() -> None:
