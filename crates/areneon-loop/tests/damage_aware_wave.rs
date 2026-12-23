@@ -861,8 +861,8 @@ fn with_the_real_native_probe_the_wave_seat_still_equals_the_typescript_actor() 
         eprintln!(
             "wave seat, committed ledger: {native} native, {unadmitted} not admitted, {abstained} abstained of {runs} probe runs"
         );
-        // every probe run is routed somewhere and counted; a ledger that admits only part of the content leaves some to the pin
+        // every probe run is routed somewhere and counted; how many the ledger leaves to the pin depends on its size
         assert_eq!(native + unadmitted + abstained, runs);
-        assert!(unadmitted > 0, "the committed ledger admitted everything");
+        assert!(native > 0, "the committed ledger admitted nothing");
     });
 }
