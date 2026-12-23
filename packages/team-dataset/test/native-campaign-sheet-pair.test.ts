@@ -7,11 +7,12 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, actorRule, type BeliefFeaturesPort, goldenTeamVocabulary, jcs, type Json, loadEngine, type PokemonSet, type PolicyClient, type PolicyQueryInput, resolveFormat, type SheetSetup, sheetStatement, showdownBattleBackend, teamHash } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, actorRule, type BeliefFeaturesPort, computedFeatureSetup, goldenTeamVocabulary, jcs, type Json, loadEngine, pairFeatureSetup, pairSheetSetup, readTrainingRunConfig, type TrainingRunConfig, type PokemonSet, type PolicyClient, type PolicyQueryInput, resolveFormat, type SheetSetup, sheetStatement, showdownBattleBackend, teamHash } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { loadMechanicsConfig } from "../../showdown-bridge/src/mechanics-config.ts";
 import { checkScenario } from "../../showdown-bridge/src/mechanics-scenario.ts";
+import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
 import { createBeliefFeatures } from "../src/belief-features.ts";
 import { freshSpec, isOpenPairBattle, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { assertSheets, battleVerifier, type CampaignBattle, type CampaignSource, campaignSeed, pairBlocks } from "../src/native-campaign.ts";
@@ -189,6 +190,40 @@ describe("the open-sheet half of a sheet pair's battles", () => {
     // a corpus without open battles takes none
     expect(() => assertSheets(sourceOf(identity()), open)).toThrow("a closed battle shows a team sheet");
   }, 300_000);
+});
+
+describe("a pair that reads the damage rows of the state on the field, set up from its run config (pairFeatureSetup)", () => {
+  const config = (set: string, hash: string): TrainingRunConfig => {
+    const raw = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as { model: { encoder: { options?: unknown } } };
+    raw.model.encoder.options = { candidate_features: { feature_set: set, feature_set_hash: hash }, ...(set === "probe-damage-sheet/1" ? { opponent_sheet: { feature_set: "opponent-sheet/1", feature_set_hash: sheet.port.features_hash } } : {}) };
+    return readTrainingRunConfig(raw);
+  };
+  /** The start of one pair battle in `format`, by the seats the campaign makes from the run config: every query the worker was asked. */
+  const play = async (set: string, format: string): Promise<PolicyQueryInput[]> => {
+    const named = config(set, computedFeatureSetup(engine, config(set, "0".repeat(64)))?.found as string);
+    const features = pairFeatureSetup(engine, named) as NonNullable<ReturnType<typeof pairFeatureSetup>>;
+    const reads = pairSheetSetup(engine, named, createBeliefFeatures);
+    const worker = { ...client(reads?.setup), featureSet: features.statement };
+    const base = freshSpec(seed, pool, 3, format, 5, PAIR_MIXES);
+    const actors = pairActorFactory({ engine, client: worker, policy_id: identity().policy_id, features: features.configs, known_synthetic: pool.known_synthetic, ...(reads === undefined ? {} : { sheet: reads.setup }) });
+    await traceOf(engine, { ...base, actors: actors(3, base.seed, base.teams, format) });
+    for (const { query } of worker.asked) expect(query.candidate_features).toMatchObject(features.statement);
+    return worker.asked.map((a) => a.query);
+  };
+  const rows = (queries: PolicyQueryInput[]) => queries.map((q) => q.candidate_features?.rows);
+
+  it("plays closed and open games with either set, and only the sheet's set reads the sheet of an open game", async () => {
+    const closed = { damage: await play("probe-damage/4", FORMAT), sheet: await play("probe-damage-sheet/1", FORMAT) };
+    const open = { damage: await play("probe-damage/4", ACTIVE_OPEN_FORMAT), sheet: await play("probe-damage-sheet/1", ACTIVE_OPEN_FORMAT) };
+    for (const queries of [closed.damage, closed.sheet, open.damage, open.sheet]) expect(rows(queries).flat().filter((row) => row !== undefined).length).toBeGreaterThan(20);
+    // The stand-in's choices do not read the rows, so both sets are asked at the same requests of the same battle.
+    expect(rows(closed.sheet)).toEqual(rows(closed.damage));
+    expect(rows(open.damage)).toEqual(rows(closed.damage));
+    expect(rows(open.sheet)).not.toEqual(rows(open.damage));
+    expect(open.sheet.every((q) => q.opponent_sheet?.source.kind === "engine-sheet")).toBe(true);
+    expect(closed.sheet.every((q) => q.opponent_sheet?.source.kind === "belief")).toBe(true);
+    expect([...closed.damage, ...open.damage].every((q) => q.opponent_sheet === undefined)).toBe(true);
+  }, 600_000);
 });
 
 describe("blocks the belief refused", () => {
