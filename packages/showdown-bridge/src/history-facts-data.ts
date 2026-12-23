@@ -327,7 +327,7 @@ export function fieldStartRemovals(dir: string, table: FactsTable): { id: string
     if (ids.has(id)) out.push({ id: condition, volatiles: [...removed].sort() });
   }
   if (!any) throw new HistoryFactsDataError("no field condition that removes volatiles found in the engine source");
-  return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+  return out.sort((a, b) => compareCode(a.id, b.id));
 }
 
 /** The history facts' data for an engine checkout, an engine-data table and a format. */
