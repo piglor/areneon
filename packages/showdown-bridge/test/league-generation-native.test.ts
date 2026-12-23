@@ -8,8 +8,8 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { actorRule } from "../src/actor-rule.ts";
 import { GOLDEN_FORMAT, firstLegal } from "../src/golden.ts";
-import { type Engine, loadEngine, type NativeGameRecord, type NativeSkip, type PolicyClient } from "../src/index.ts";
-import { type GamePlan, type GenerationOptions, planGeneration, playEntries, poolShape, trainingTeamPool, type TrainingPool } from "../src/league-generation.ts";
+import { type Engine, loadEngine, type NativeGameRecord, type NativeSkip, type PolicyClient, skipCap } from "../src/index.ts";
+import { type GamePlan, type GenerationOptions, planGeneration, playEntries, playGeneration, poolShape, trainingTeamPool, type TrainingPool } from "../src/league-generation.ts";
 import { buildLeagueRunRecord } from "../src/league-run-record.ts";
 import { EncoderCapacityError, PolicyProtocolError } from "../src/policy-protocol.ts";
 import { runBattle } from "../src/runner.ts";
@@ -339,6 +339,15 @@ describe("a game on Showdown the encoder has no place for", () => {
     await expect(playEntries(opts("both-engines", { routed_policy_id: ROUTED, client: refusing(1, full), native }))).rejects.toThrow("2 games were skipped, over the generation's cap of 1");
     expect(existsSync(join(dir, "both-engines", "episodes"))).toBe(false);
     await expect(playEntries(opts("two-on-showdown", { client: refusing(4, full) }))).rejects.toThrow("2 games were skipped, over the generation's cap of 1");
+  }, 300_000);
+
+  it("is counted over the whole generation where the shares are joined, however many processes played them", async () => {
+    expect([skipCap(768), skipCap(2304)]).toEqual([8, 24]);
+    const share = (index: number): GenerationOptions => ({ ...opts(`share-${index}`, { client: refusing(1, full) }), shard: { index, of: 2 } });
+    const other = await playEntries(share(1), { index: 1, of: 2 });
+    const mine = await playEntries(share(0), { index: 0, of: 2 });
+    for (const entries of [mine, other]) expect(entries.filter((e) => e.row.outcome === "skipped")).toHaveLength(1); // each is within its own cap
+    await expect(playGeneration({ ...share(0), others: Promise.resolve(other) })).rejects.toThrow("2 games were skipped, over the generation's cap of 1");
   }, 300_000);
 
   it("is the only refusal that is: any other harness fault still ends the generation", async () => {

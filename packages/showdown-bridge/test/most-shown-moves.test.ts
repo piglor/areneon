@@ -61,10 +61,11 @@ describe.each([ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT])("the moves one Pokemon can ha
   });
 });
 
+// A config a command writes is tested with that command; when the number above changes, theirs changes with it.
 describe("the training configs", () => {
   it("have a place for every move a Pokemon can have shown, but for the ones runs have used", () => {
     const most = Math.max(mostShown(ACTIVE_FORMAT), mostShown(ACTIVE_OPEN_FORMAT));
-    const places = (name: string): number => (JSON.parse(readFileSync(join(TRAINING, name), "utf8")) as { model?: { encoder?: { max_moves?: number } } }).model?.encoder?.max_moves ?? most;
+    const places = (name: string): number => (JSON.parse(readFileSync(join(TRAINING, name), "utf8")) as { model?: { encoder?: { max_moves?: number } } }).model?.encoder?.max_moves ?? 0;
     expect(readdirSync(TRAINING).filter((name) => name.endsWith(".json") && places(name) < most)).toEqual(USED);
   });
 });
