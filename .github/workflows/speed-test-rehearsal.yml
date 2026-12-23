@@ -12,6 +12,10 @@ jobs:
   rehearse:
     runs-on: ubuntu-24.04
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        smoke: ["", "--skip-smoke"]  # without the smoke, a gap in the full stage shows in minutes
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -23,7 +27,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/runtime"
           cd "$RUNNER_TEMP/runtime"
           lscpu | grep -E 'Model name|^CPU\(s\)|Thread'
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/.github/rehearsal.py" "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" 2>&1 | tee rehearsal.log
+          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/.github/rehearsal.py" "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" ${{ matrix.smoke }} 2>&1 | tee rehearsal.log
       - name: what the launcher said, when a step failed
         if: failure()
         run: sudo find "$RUNNER_TEMP/runtime" -path '*speed-test-*' \( -name '*.log' -o -name 'generation-void.json' \) -exec tail -n 60 {} +

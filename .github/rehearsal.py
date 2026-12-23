@@ -83,6 +83,15 @@ def after_checks():
         "fewer start checks, as in the smoke",
     )
     service.write_text(text)
+    loop = root / "ml/areneon_ml/loop/__main__.py"
+    loop.write_text(
+        patch(
+            loop.read_text(),
+            "            if on_gpu:\n                check_service_python(command)\n",
+            "",
+            "the loop does not ask the service's torch for a GPU; the service takes the CPU by itself",
+        )
+    )
     config = st.smoke_config(ns["config"], cpu=True)
     config["seeds"]["run_key"] = "speed-test-rehearsal"
     config["generation"]["games"] = 128
@@ -113,6 +122,9 @@ for i, text in enumerate(cells):
     print(
         f"---- cell {i + 1} of {len(cells)}, minute {(time.monotonic() - T0) / 60:.1f}", flush=True
     )
+    if i == 3 and "--skip-smoke" in sys.argv:
+        print("PATCH the smoke cell is left out", flush=True)
+        continue
     if i == 1:
         text = patch(
             text,
