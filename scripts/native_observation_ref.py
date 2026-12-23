@@ -33,7 +33,7 @@ from areneon_ml.model.encoder import (
 )
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.reducer import ReducerError, Vocabulary
-from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts.native_reducer_subset import reducer_records
 
@@ -115,9 +115,7 @@ def encoder_records(
 
 
 def _load_game(root: Path) -> GameData:
-    return GameData.from_table(
-        _read_json(root / "fixtures" / "showdown" / FORMAT / "engine-data.json")
-    )
+    return GameData.from_table(_read_json(engine_data_path(FORMAT, root)))
 
 
 def answer(job: dict[str, Any]) -> Iterator[dict[str, Any]]:

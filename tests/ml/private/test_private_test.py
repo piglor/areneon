@@ -35,13 +35,13 @@ from areneon_ml.private.private_test import (
 )
 from areneon_ml.private.private_test_record import read_private_test_record
 from areneon_ml.progress.looks import read_looks, verify_looks
-from areneon_ml.regulation import ACTIVE_FORMAT
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from tests.ml.loop.support import reseal
 from tests.ml.progress.support import committed_manifest, make_run, sample
 
 REPO = Path(__file__).resolve().parents[3]
-ENGINE_DATA = REPO / f"fixtures/showdown/{ACTIVE_FORMAT}/engine-data.json"
+ENGINE_DATA = engine_data_path(ACTIVE_FORMAT)
 MARKERS = ("CanaryNickAlpha", "CanaryNickBeta")
 TERMINAL = OwnerSession(env={}, is_terminal=lambda: (True, True, True), open_terminal=lambda: None)
 

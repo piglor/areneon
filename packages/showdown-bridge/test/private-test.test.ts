@@ -25,6 +25,7 @@ import type { BeliefWorldsFactory } from "../src/damage-aware-worlds.ts";
 import { fakePort } from "./damage-aware-world-support.ts";
 import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import { activeFormatSample } from "../src/active-sample.ts";
+import { engineDataPath } from "../src/engine-data.ts";
 
 const engine = loadEngine();
 const ROOT = new URL("../../..", import.meta.url).pathname;
@@ -60,7 +61,7 @@ const configFile = (): string => {
   return path;
 };
 const readPrivateConfig = (): TrainingRunConfig => readTrainingRunConfig(JSON.parse(readFileSync(configFile(), "utf8")));
-const ENGINE_DATA = join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json");
+const ENGINE_DATA = engineDataPath(FORMAT);
 
 type Client = PolicyClient & { beginGame: () => Promise<void>; start: () => Promise<void>; close: () => Promise<void>; asked: number };
 /** An in-process worker: the shared actor rule over the query's own candidates; `fail` makes the nth query an error. */
