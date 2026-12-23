@@ -17,12 +17,12 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from scripts import learner_benchmark as lb
 from scripts import learner_benchmark_matrix as matrix
 from scripts import learner_production_benchmark as lp
 from scripts import speed_test as st
-from tests.ml.model.support import FORMAT_DIR
 
 ROOT = matrix.ROOT
 NOTEBOOK = ROOT / "notebooks" / "learner-gpu-matrix.ipynb"
@@ -626,10 +626,16 @@ def test_the_result_names_the_engine_table_the_benchmark_really_opens() -> None:
     [cell] = [source for _, source in _all_code() if "engine_table = {" in source]
     pattern = re.search(r"re\.findall\(r'(.+?)', ", cell)
     assert pattern is not None
-    opened = re.findall(pattern[1], inspect.getsource(lp.build_inputs))
-    assert len(opened) == 1, "the notebook would stop: it cannot tell which table is read"
-    assert lp.__dict__["FORMAT_DIR"] == FORMAT_DIR, "the notebook reads it under this name"
-    assert "schema_version" in json.loads((FORMAT_DIR / opened[0]).read_text())
+    source = inspect.getsource(lp.build_inputs)
+    # The pinned commit names its table as a file of the format directory; the working tree asks
+    # for the table of its active format. The notebook reads both and refuses a source that says
+    # neither.
+    assert len(re.findall(pattern[1], 'x = FORMAT_DIR / "engine-data.json"')) == 1
+    assert "engine_data_path(ACTIVE_FORMAT)" in cell
+    named = "engine_data_path(ACTIVE_FORMAT)" in source
+    assert named, "the notebook would stop: it cannot tell which table is read"
+    table = engine_data_path(ACTIVE_FORMAT)
+    assert "schema_version" in json.loads(table.read_text())
 
 
 def test_ci_runs_the_whole_notebook_in_smoke_mode() -> None:
