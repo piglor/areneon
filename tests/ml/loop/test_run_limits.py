@@ -174,10 +174,7 @@ def test_each_broken_start_has_its_own_code(
         ({"team_dataset": None}, ("dataset_missing",)),
         ({"team_dataset": {"path": "other"}}, ("dataset_missing",)),
         ({"generation": {"backends": [{"admission_hash": "2" * 64}]}}, ("ledger_other",)),
-        (
-            {"generation": {"backends": [{"admission_hash": LEDGER}, PROBE]}},
-            ("probe_ledger_missing",),
-        ),
+        ({"generation": {"backends": [{"admission_hash": LEDGER}, PROBE]}}, ("probe_not_served",)),
     ],
 )
 def test_a_config_that_is_not_the_declared_public_run_is_refused(
@@ -185,12 +182,6 @@ def test_a_config_that_is_not_the_declared_public_run_is_refused(
 ) -> None:
     write(start.config, CONFIG | change)
     assert codes(start) == wanted
-
-
-def test_a_probe_ledger_that_is_committed_passes(start: rl.Start) -> None:
-    write(start.config, CONFIG | {"generation": {"backends": [{"admission_hash": LEDGER}, PROBE]}})
-    write(start.repo / f"config/backends/f.native-probe.admission.x-{'3' * 12}.jsonl", {})
-    rl.preflight(start)
 
 
 @pytest.mark.parametrize("manifest", [{"data_class": "private"}, {}, []])
@@ -244,12 +235,25 @@ def test_a_native_run_is_not_started_on_the_slow_path_unnoticed(
 def test_the_slow_path_is_open_on_request_and_to_a_run_without_a_native_engine(
     start: rl.Start,
 ) -> None:
-    rl.preflight(replace(start, argv=[], slow_native=True))
+    experiment = ["--unaudited-experiment"]
+    rl.preflight(replace(start, argv=experiment, slow_native=True))
+    # The run command refuses the slow path without that word: said here, not by a run that ends.
+    assert codes(replace(start, argv=[], slow_native=True)) == ("native_unaudited",)
+    assert codes(replace(start, argv=experiment)) == ("native_play_slow",)
     # The request is for the slow path only: fast play still needs its measured settings.
     asked = replace(start, argv=["--native-wave"], slow_native=True)
     assert codes(asked) == ("native_profile_missing",)
     write(start.config, CONFIG | {"generation": {}})
     rl.preflight(replace(start, argv=[]))
+
+
+# The run command takes a shortened option as well.
+@pytest.mark.parametrize("word", ["--no-memory-guard", "--no-memory", "--no-m"])
+def test_the_memory_guard_is_off_only_on_request(start: rl.Start, word: str) -> None:
+    given = replace(start, argv=[word, *PROFILE])
+    assert codes(given) == ("memory_guard_off",)
+    rl.preflight(replace(given, unguarded_memory=True))
+    rl.preflight(replace(start, argv=["--node-heap-mb", "4096", *PROFILE]))
 
 
 def test_every_broken_rule_is_named_and_no_value_is_shown(start: rl.Start) -> None:

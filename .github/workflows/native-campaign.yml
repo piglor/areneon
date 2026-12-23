@@ -386,11 +386,6 @@ jobs:
               --native-python "$(command -v python3)" --native-data "$PWD/.tmp/ninjask/data" --native-module "$PWD/.tmp/ninjask/python" --native-threads 1 \
               --out "$3" 2>> "logs/shard-$1.log"
           }
-          # The class sweep (every move with every effect): no probe ledger is built without all its shards.
-          class_shard() {
-            node packages/team-dataset/scripts/differential-native-admission.ts classes --fork-commit "$fork" --shard "$1/$S" --known-errors "$KNOWN_ERRORS" \
-              --json "shards/classes-$1.json" > "logs/classes-$1.log" 2>&1
-          }
           run_one() {
             local k=$1
             case "$CAMPAIGN" in

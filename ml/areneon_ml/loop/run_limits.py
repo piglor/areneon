@@ -48,7 +48,7 @@ REFUSALS = {
     "tree_dirty": "the checkout has changed tracked files",
     "native_changed": "an installed native file or the ledger is not the one the setup recorded",
     "ledger_other": "the run config declares another ledger than the installed one",
-    "probe_ledger_missing": "the run config names a native probe ledger that is not committed",
+    "probe_not_served": "the run config names a native probe, which native play does not serve yet",
     "native_play_slow": "the run config names a native engine, but the start has neither"
     " --native-profile nor --native-wave, so the run would play on the slow path; give"
     " --native-profile config/native-play/<name>.json, or to want it so --allow-slow-native"
@@ -56,6 +56,10 @@ REFUSALS = {
     "native_profile_missing": "--native-wave without --native-profile plays with settings no speed"
     " test describes; give --native-profile config/native-play/<name>.json, or"
     " --unmeasured-native-settings to type them by hand",
+    "native_unaudited": "--allow-slow-native needs --unaudited-experiment among the run's own"
+    " options: the run command refuses the slow path without it",
+    "memory_guard_off": "--no-memory-guard switches off the check that the run fits the memory;"
+    " leave it out, or add --allow-no-memory-guard to want it so",
     "watch_state_invalid": "the watchdog's own state of this run cannot be read",
     "watch_state_missing": "the run has generations but no state of a watchdog; if no watchdog ever"
     " watched it, say so with --never-watched",
@@ -171,6 +175,8 @@ class Start:
     stopped: bool
     #: The owner wants a native run on the slow path (``--allow-slow-native``).
     slow_native: bool = False
+    #: The owner wants a run whose memory is not checked (``--allow-no-memory-guard``).
+    unguarded_memory: bool = False
 
 
 #: Where the run-host setup records what it installed: the commit and, for the native engine, the
@@ -215,11 +221,8 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     probes = [b for b in backends if b.get("kind") == "probe-native"]
     if {b.get("admission_hash") for b in backends if b not in probes} - {ledger}:
         codes.append("ledger_other")
-    for probe in probes:
-        # The ledger's own content is checked when the run starts; here its file must be there.
-        named = f"*.native-probe.admission.*-{str(probe.get('admission_hash'))[:12]}.jsonl"
-        if not list((start.repo / "config/backends").glob(named)):
-            codes.append("probe_ledger_missing")
+    if probes:
+        codes.append("probe_not_served")
     for path, digest in files.items():
         file = start.repo / path
         if not file.is_file() or layout.sha256_file(file) != digest:
@@ -234,8 +237,15 @@ def _native_play_codes(start: Start, raw: Mapping[str, Any], names: Sequence[str
     if all(b.get("kind") == "probe-native" for b in backends) or "--native-profile" in names:
         return []
     if "--native-wave" not in names:
-        return [] if start.slow_native else ["native_play_slow"]
+        if not start.slow_native:
+            return ["native_play_slow"]
+        return [] if "--unaudited-experiment" in names else ["native_unaudited"]
     return [] if "--unmeasured-native-settings" in names else ["native_profile_missing"]
+
+
+def _memory_guard_off(names: Sequence[str]) -> bool:
+    """Whether the run's options switch its memory guard off, shortened as its parser allows."""
+    return any(n.startswith("--no-m") and "--no-memory-guard".startswith(n) for n in names)
 
 
 def is_secret(name: str) -> bool:
@@ -262,5 +272,7 @@ def preflight(start: Start) -> None:
         raise PreflightError([*codes, "config_unreadable"]) from None
     codes += _config_codes(start, raw) + _host_codes(start, raw)
     codes += _native_play_codes(start, raw, names)
+    if _memory_guard_off(names) and not start.unguarded_memory:
+        codes.append("memory_guard_off")
     if codes:
         raise PreflightError(codes)
