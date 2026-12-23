@@ -1,6 +1,8 @@
 // The NativeCheckResult share of the sample corpus (ADR-008 section 2, ADR-031 erratum E31.2). Reader-invalid ones pass the schema and
 // break one rule between fields; both readers refuse them with the same words (packages/differential/test/native-check-result.test.ts,
 // tests/contracts/test_native_check_result.py).
+import { SAMPLE_FORMAT } from "./sample-inputs.ts";
+
 type Cases = Record<string, unknown>;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- a sample is edited freely below
 type Draft = Record<string, any>;
@@ -23,8 +25,8 @@ const result = (): Draft => ({
     last_index: 400_016,
     extra_steps: 0,
     max_turns: 100,
-    closed_format_id: "gen9championsvgc2026regmd",
-    open_format_id: "gen9championsvgc2026regmdbo3",
+    closed_format_id: SAMPLE_FORMAT,
+    open_format_id: `${SAMPLE_FORMAT}bo3`,
     team_dataset_hash: hash("c"),
     pool_hash: hash("d"),
     rule_hash: hash("e"),

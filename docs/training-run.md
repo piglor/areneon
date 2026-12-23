@@ -1748,6 +1748,8 @@ The native backend plays training generations only (ADR-031); evaluation, progre
   "admission_hash": "<admissionHash(ledger)>", "routing_format": 2, "tier": "full" } ] }
 ```
 
+A second entry may name the native mechanics probe and its ledger: `{ "kind": "probe-native", "backend_format": …, "backend_commit": …, "admission_hash": … }`, after the battle entry and only for a config with the `candidate_features` encoder option. The probe answers the queries its ledger admits; every other query goes to Showdown. Native play does not serve it yet, so a run that names one is refused at the start.
+
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
@@ -1902,7 +1904,7 @@ node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/profile/out
 
 `--profile` works with every `run` arm (`showdown`, `native-loop`, `ma`, `mb`, `mc`, `command`); `profile` reads any directory of records. Both label a non-idle result NON-IDLE: relative figures only.
 
-To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`.
+To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`. To measure the native arm against the Showdown arm there, see `docs/colab-speed-test.md`.
 
 #### The M-C measurement window (runbook, #1539, #1538)
 

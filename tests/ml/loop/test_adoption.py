@@ -23,6 +23,7 @@ from areneon_ml.loop.backend_events import append_aborted, read_run_log
 from areneon_ml.loop.driver import LoopError, export_provenance
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.own_model_check import drop_check, record_check
+from areneon_ml.loop.prune import prune_generation
 from areneon_ml.loop.warm_start import WarmStartError, check_clone_record
 from areneon_ml.regulation import ACTIVE_FORMAT
 
@@ -392,3 +393,17 @@ def test_the_checkpoint_commands_refuse_a_broken_run_without_a_traceback(
     else:
         assert code != 0
         assert said.err.startswith("areneon_ml.checkpoint: ")
+
+
+def test_a_pruned_run_and_a_slim_copy_get_no_answer(tmp_path: Path) -> None:
+    run = declared(tmp_path, 2)
+    record_check(run, result(run))
+    adoptable(run)
+    # Pruning leaves the newest generation whole, a slim copy does not: neither proves its records.
+    for generation, named in ((0, "g000000"), (2, "g000002")):
+        assert prune_generation(layout.generation_dir(run, generation)) > 0
+        with pytest.raises(layout.RunDirError, match=f"{named}: its files differ"):
+            adoptable(run, 1)
+        with pytest.raises(layout.RunDirError, match=f"{named}: its files differ"):
+            export_run(run, tmp_path / "out", mark_refused=True)
+        assert not (tmp_path / "out").exists()

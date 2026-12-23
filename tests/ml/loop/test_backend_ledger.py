@@ -10,7 +10,11 @@ from typing import Any
 import pytest
 from areneon_contracts.backend_admission import admission_hash, backend_admission_lines
 from areneon_ml.learner.config import read_run_config
-from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
+from areneon_ml.loop.backend_ledger import (
+    declared_admission_hash,
+    load_backend_ledger,
+    routing_of,
+)
 from areneon_ml.loop.driver import LoopError
 from areneon_ml.regulation import active_format_sample
 
@@ -59,6 +63,33 @@ def config(
     else:
         raw.pop("experiment_arm", None)
     return read_run_config(raw)
+
+
+def test_a_run_that_names_a_probe_is_refused_until_native_play_serves_it(tmp_path: Path) -> None:
+    """The battle ledger is the right one, so the probe entry is what refuses the run."""
+    led = ledger()
+    raw = json.loads(json.dumps(config(led).raw))
+    raw["model"]["encoder"]["options"] = {
+        "candidate_features": {"feature_set": "probe-damage/1", "feature_set_hash": "c" * 64}
+    }
+    path = write(tmp_path, led)
+    assert load_backend_ledger(read_run_config(raw), path, PIN)
+    raw["generation"]["backends"].append(
+        {
+            "kind": "probe-native",
+            "backend_format": 1,
+            "backend_commit": led["backend"]["backend_commit"],
+            "admission_hash": "b" * 64,
+        }
+    )
+    named = read_run_config(raw)
+    # What the run says of its battle backend is the battle entry's, with a probe beside it too.
+    assert declared_admission_hash(named) == admission_hash(led)
+    routing = routing_of(named)
+    assert routing is not None
+    assert routing["tier"] == led["tier"]
+    with pytest.raises(LoopError, match="does not serve yet"):
+        load_backend_ledger(named, path, PIN)
 
 
 def write(tmp_path: Path, led: dict[str, Any]) -> Path:
