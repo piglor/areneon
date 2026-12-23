@@ -333,6 +333,10 @@ describe("a recording that keeps no choices", () => {
     expect(withRecordedSwitches(decoded, lines, at).waiting_switches).toEqual(waited.waiting_switches);
     expect(withRecordedSwitches(decoded, lines.slice(0, at + 1), at)).not.toHaveProperty("waiting_switches");
     const next = lines.findIndex((line, i) => i > at && line.startsWith("|request|") && !line.includes('"wait":true'));
+    for (const moved of ["|drag|p1a: Other|Other, L50|100/100", "|swap|p1a: Other|1|"]) {
+      expect(() => withRecordedSwitches(decoded, lines.toSpliced(next, 0, moved), at)).toThrow("does not say which own switch waited");
+    }
+    expect(withRecordedSwitches(decoded, lines.toSpliced(next, 0, "|drag|p2a: Other|Other, L50|100/100"), at).waiting_switches).toEqual(waited.waiting_switches);
     const renamed = lines.map((line, i) => (i === next ? line.replaceAll('"ident":"p1: ', '"ident":"p1: Other ') : line));
     expect(() => withRecordedSwitches(decoded, renamed, at)).toThrow("not of a benched");
     const entered = lines.findIndex((line, i) => i > at && line.startsWith("|switch|p1a: "));

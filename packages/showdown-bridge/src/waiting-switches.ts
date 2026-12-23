@@ -107,7 +107,9 @@ export function withTurnChoice<T extends DecodedRequest>(request: T, lines: read
 /**
  * `withWaitingSwitches` for a finished battle of which only the player's own channel is kept, not the choices: the switch
  * that waited at the request on line `at` is the one the channel shows later in the same turn, before a move or another own
- * request. For tools that read recordings only: a player in a battle has no later lines.
+ * request. It reads lines that come after the decision, so it is for tools that compare or measure finished recordings: never
+ * for the input of a policy, an observation, a training row or a label. It throws where the recording does not say for certain
+ * which Pokémon waited (one dragged out or swapped in the same turn, or changed on its way in).
  */
 export function withRecordedSwitches<T extends DecodedRequest>(request: T, lines: readonly string[], at: number): T & ListedRequest {
   if (request.phase !== "forceSwitch") return withTakenSlots(request, undefined);
@@ -122,6 +124,8 @@ export function withRecordedSwitches<T extends DecodedRequest>(request: T, lines
     if (must || !phase.some((line) => line.startsWith(`|switch|${request.player}${"ab"[slot] as string}: `))) return [];
     // The next request names the Pokémon itself (a `|switch|` line may show an Illusion); without one the battle ended there.
     if (next < 0) return [];
+    const place = `${request.player}${"ab"[slot] as string}: `;
+    if (after.some((line) => line.startsWith(`|drag|${place}`) || line.startsWith(`|swap|${request.player}`))) throw new RequestDecodeError("the recording does not say which own switch waited: a later drag or swap moved the Pokémon");
     const found = bench.indexOf(idents(JSON.parse((rest[next] as string).slice(REQUEST.length)) as DecodedRequest["request"])[slot] as string) + 1;
     if (found <= ACTIVE_SLOTS) throw new RequestDecodeError("the recording shows an own switch that waited, but not of a benched Pokémon");
     return [found];

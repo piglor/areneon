@@ -106,6 +106,8 @@ export async function captureFrames(engine: Engine): Promise<FrameFixtures> {
 
   const choose = (player: Player, raw: string, seq: number): string => {
     const decoded = decodeRequest(raw);
+    // One fixed battle, whose frames are committed: no own switch waits at a forced switch in it. A choice the engine refused
+    // would change the committed frames.
     const legal = legalChoiceSet({
       request: withoutTurnChoice({ ...decoded, request_seq: seq }),
       showdown_commit: engine.commit,

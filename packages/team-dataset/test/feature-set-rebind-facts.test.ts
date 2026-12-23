@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { ACTIVE_FORMAT, loadEngine } from "@areneon/showdown-bridge";
 import { collectFacts, corpusDigestOf, corpusSources } from "../src/feature-set-rebind-facts.ts";
 import { activeFormatSample } from "@areneon/showdown-bridge";
@@ -29,4 +29,18 @@ describe("collectFacts", () => {
   it("refuses a run config that names no candidate feature set", () => {
     expect(() => collectFacts(engine, config(undefined), ACTIVE_FORMAT, ROOT, 1)).toThrow(/names no candidate feature set/);
   });
+  it("says the same in a checkout of an older pin, whose bridge cannot look up a waiting switch", async () => {
+    const named = config({ candidate_features: { feature_set: "probe-outcome/1", feature_set_hash: OLD } });
+    vi.resetModules();
+    vi.doMock("@areneon/showdown-bridge", async (actual) => ({ ...(await actual<object>()), withRecordedSwitches: undefined }));
+    try {
+      const older = await import("../src/feature-set-rebind-facts.ts");
+      const bridge = await import("@areneon/showdown-bridge");
+      expect(bridge.withRecordedSwitches).toBeUndefined();
+      expect(older.collectFacts(bridge.loadEngine(), named, ACTIVE_FORMAT, ROOT, 1)).toEqual(collectFacts(engine, named, ACTIVE_FORMAT, ROOT, 1));
+    } finally {
+      vi.doUnmock("@areneon/showdown-bridge");
+      vi.resetModules();
+    }
+  }, 300_000);
 });

@@ -306,6 +306,8 @@ function search(s: Search, battles = 200, maxTurns = 60): ChoiceCaseSpec {
         if (player === s.player && CASE_KINDS[s.kind](request)) return spec;
         let choice = request.phase === "preview" ? s.preview?.[player] : undefined;
         if (choice === undefined) {
+          // The search asks for one request at a time and looks at no turn before it. Should it pick a Pokémon that an own waiting
+          // switch takes, the engine refuses the choice and the capture stops below.
           const { choices } = legalChoiceSet({
             request: withoutTurnChoice({ ...request, request_seq: 0 }),
             showdown_commit: engine.commit,
