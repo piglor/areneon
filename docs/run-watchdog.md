@@ -33,6 +33,8 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | --- | --- |
 | `max_hours` | All starts of the run on this machine together have used the hours |
 | `disk` | The disk is fuller than `disk_used_permille` |
+| `no_progress` | Three starts in a row brought no new committed generation. The fault of each is in `watchdog.log` |
+| `run_refused` | The run refused its own config or files, or does not fit the memory (exit code 3). Set it right before you accept the stop |
 | `backlog` | More than `max_unpushed_generations` committed generations are not confirmed in the results bucket, by the state file `<run-dir>.push/state.json`. A run whose results are not pushed needs a number above its generations |
 | `calibration` | `calibration_generation` took longer than the prediction times `calibration_permille`. If its metrics were lost, the next generation is held to it |
 | `calibration_unchecked` | Two generations have no metrics to tell the time by |
@@ -134,20 +136,43 @@ than five minutes, the watchdog is gone or stuck:
 find .tmp/runs/my-run.watch/watch.json -mmin +5     # prints the file when the heartbeat is stale
 ```
 
+### A run that fails
+
+When the run command fails (a helper that hangs, a dead inference service, a kill), nothing of the generation in flight is
+committed. The watchdog says so in its log with the fault, the generation and the try, and starts the run again after 30
+seconds. It does so in every way of starting it.
+
+- **Three starts without a new committed generation stop the run** (`no_progress`), whoever made the starts: the watchdog, a
+  supervisor or a reboot. Every new generation gives three new tries, and so does an accepted stop.
+- A run that refuses its own config or files, or does not fit the memory, is not tried again (`run_refused`, exit code 3).
+- `max_hours` and the other limits count over all starts, the pauses included: another try never extends them.
+
+### What the runs are doing
+
+From home, without changing anything:
+
+```bash
+ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'
+```
+
+It says for each run whether it plays, is finished or was stopped and why, its last generation, its hours and the last fault.
+Below them are the hours since the machine was set up and what they cost at 0.53 USD an hour (`--price` for another price).
+Exit code 1 means that nothing plays, so the machine costs money for nothing.
+
 ### Run it under a supervisor
 
 A CI job plays a tiny run under each of the two, without a GPU: it kills the watchdog, then the training loop, and for the
 service restarts the account's service manager as a reboot would. **Neither has run on a rented machine yet.** Before a
 production run, try the one you use on a short run: kill the watchdog, and see that it is started again and the run goes on.
 
-So that a dead watchdog is started again without you, let systemd start it. As
+The watchdog starts a failed run again itself (above). So that a dead watchdog is started again without you, let systemd start
+it. As
 `~/.config/systemd/user/areneon-run.service`:
 
 ```ini
 [Unit]
 Description=Areneon training run
-StartLimitIntervalSec=3600
-StartLimitBurst=5
+StartLimitIntervalSec=0
 
 [Service]
 WorkingDirectory=%h/areneon
@@ -167,13 +192,13 @@ systemctl --user enable --now areneon-run
 systemctl --user status areneon-run
 ```
 
-Exit codes 20 (stopped on a limit), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config or
-files) are never tried again; five failures within an hour end the attempts. A service has a clean environment, so no credential of your shell reaches the run.
+Exit codes 20 (stopped), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config or files) are
+never tried again. Everything else is a watchdog that died, and the watchdog itself counts those starts too. A service has a clean environment, so no credential of your shell reaches the run.
 
 A container without systemd can use a loop in its place. After a restart of the container, start it again yourself:
 
 ```bash
-nohup setsid bash -c 'for try in 1 2 3 4 5; do
+nohup setsid bash -c 'while true; do
   <the start command>; code=$?
   case $code in 0|2|3|20|21) exit $code ;; esac
   sleep 30

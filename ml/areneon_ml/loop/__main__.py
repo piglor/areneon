@@ -107,7 +107,7 @@ from areneon_ml.loop.own_model_check import (
     drop_check,
     record_check,
 )
-from areneon_ml.loop.play import SHEET_CONFIG, NodePlayer, PlayError
+from areneon_ml.loop.play import SHEET_CONFIG, NodePlayer, PlayError, PlayRefusedError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
 from areneon_ml.loop.switch_backend import SwitchError, switch_backend
@@ -1571,7 +1571,7 @@ def main(argv: list[str] | None = None) -> int:
             out = _records(args)
     except PlayError as exc:
         print(f"areneon_ml.loop: {exc}", file=sys.stderr)
-        return EXIT_PLAY
+        return EXIT_REFUSED if isinstance(exc, PlayRefusedError) else EXIT_PLAY
     except (
         RunConfigError,
         LoopError,

@@ -23,7 +23,7 @@ from areneon_ml.loop.driver import Loop, LoopError
 from areneon_ml.loop.native_install import NativeInstallError
 from areneon_ml.loop.native_profile import Machine, read_profile
 from areneon_ml.loop.native_run import NativeRun
-from areneon_ml.loop.play import PlayError
+from areneon_ml.loop.play import PlayError, PlayRefusedError
 
 from tests.ml.learner.support import edited_config, tiny_config
 from tests.ml.loop.support import FakePlayer
@@ -287,16 +287,19 @@ def test_a_refused_config_or_directory_exits_3(
     assert "another TrainingRunConfig" in capsys.readouterr().err
 
 
-def test_a_simulator_failure_exits_4(
+@pytest.mark.parametrize(
+    ("error", "code"), [(PlayError, EXIT_PLAY), (PlayRefusedError, EXIT_REFUSED)]
+)
+def test_a_simulator_failure_exits_4_and_a_play_that_does_not_fit_3(  # noqa: PLR0913, PLR0917
     tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
+    capsys: pytest.CaptureFixture[str], error: type[PlayError], code: int,
 ) -> None:  # fmt: skip
     class Broken(FakePlayer):
         def play(self, request: Any) -> None:
-            raise PlayError("play-generation.ts failed (exit 1): boom")
+            raise error("play-generation.ts failed (exit 1): boom")
 
     fake_node(monkeypatch, Broken())
-    assert main(run(config_file, tmp_path / "r", 1)) == EXIT_PLAY
+    assert main(run(config_file, tmp_path / "r", 1)) == code
     assert "boom" in capsys.readouterr().err
 
 

@@ -67,21 +67,23 @@ a GPU with 24 GB or more.
   ```
 
 - [ ] While its **first** generation plays, kill the training loop once and see that nothing keeps the GPU: the list must be empty
-  and the memory almost 0. Then start the run again. The second generation is the one that is timed, so do not touch that one:
+  and the memory almost 0. The watchdog starts the run again by itself after half a minute. The second generation is the one that is
+  timed, so do not touch that one:
 
   ```bash
-  pkill -9 -f '^[^ ]*python[^ ]* -m areneon_ml.loop run '; sleep 30
-  ps -eo pid,args | grep -E '[a]reneon_ml|[p]lay-generation|[w]ave-worker'; nvidia-smi --query-gpu=memory.used --format=csv
-  nohup setsid .venv/bin/python -m scripts.trial start trial-sheet >> .tmp/trial/trial-sheet.log 2>&1 &
+  pkill -9 -f '^[^ ]*python[^ ]* -m areneon_ml.loop run '; sleep 20
+  ps -eo pid,args | grep -E '[a]reneon_ml|[p]lay-generation|[w]ave-worker' | grep -v loop.watchdog
+  nvidia-smi --query-gpu=memory.used --format=csv
+  sleep 30; .venv/bin/python -m scripts.run_status
   ```
 
-- [ ] Look from time to time. When `g000002.json` is there and the last line lists no process, the run has ended:
+- [ ] Look from time to time, until it says `FINISHED` or `STOPPED`:
 
   ```bash
-  ls .tmp/runs/trial-sheet/metrics; tail -n 3 .tmp/trial/trial-sheet.log; pgrep -af 'areneon_ml.loop'
+  .venv/bin/python -m scripts.run_status
   ```
 
-  Then play the other, and look at it in the same way with `trial-control` in place of `trial-sheet`:
+  Then play the other, and look at it in the same way:
 
   ```bash
   nohup setsid .venv/bin/python -m scripts.trial start trial-control >> .tmp/trial/trial-control.log 2>&1 &
