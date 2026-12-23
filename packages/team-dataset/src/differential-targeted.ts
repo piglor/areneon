@@ -1,5 +1,5 @@
 // The targeted battles of the native campaign: each is built to reach one combination of a move that hits more than once and something a
-// hit can change (`config/differential/targeted-interactions.v3.json`). Battle `i` takes combination `i mod N`, and a combination is played until
+// hit can change (`config/differential/targeted-interactions.v4.json`). Battle `i` takes combination `i mod N`, and a combination is played until
 // `MIN_REACHED` of its battles have reached it: one that is reached rarely gets more battles, and the others no more than they need. Both teams are put together
 // from whole sets of the campaign's own pool, so no set is edited and the engine's validator judges every team; only the battles for a changed
 // source, and for two handlers that Speed alone would order, lead with sets built for them (`differential-changed-source.ts`,

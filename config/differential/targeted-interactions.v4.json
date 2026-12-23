@@ -921,12 +921,11 @@
   ],
   "equal_handlers": {
     "apart": {
-      "equal BasePower > steelyspirit:Ally > steelyspirit:Ally": "one species holds it and both would have to be on one side",
       "equal BeforeMove > chillyreception:own > glaiverush:own": "The volatile chillyreception comes only from priorityChargeCallback of a chosen Chilly Reception (data/moves.ts:2408): Slowking, Slowking-Galar. Glaive Rush: Baxcalibur alone, or Copycat; neither Slowking learns Copycat, Transform or a second caller but Sleep Talk (own moves). No ability change helps.",
       "equal DamagingHit > counter:own > mirrorcoat:own": "one Pokemon cannot have both at once",
       "equal DamagingHit > illusion:own > mirrorcoat:own": "Illusion moves by no ability change (data/abilities.ts:2091: failroleplay, noreceiver, noentrain, notrace, failskillswap) and both species with it (Zoroark, Zoroark-Hisui) cannot learn Mirror Coat. The volatile comes only from beforeTurnCallback of a chosen Mirror Coat (data/moves.ts:12006). Transform gives ability and moves of one Pokémon together, and only once (sim/pokemon.ts:1293-1301).",
       "equal DragOut > commanded:own > commanding:own": "One Pokémon would need both: commanding goes to the holder whose base species is Tatsugiri, commanded to its ally whose base species is Dondozo (data/abilities.ts:619-631; baseSpecies does not change with Transform). The event collects the target's own handlers only. Not by an ability change either (the species is tested, and Commander cannot be moved: :640).",
-      "equal Faint > receiver:Ally > receiver:Ally": "one species holds it and both would have to be on one side",
+      "equal Faint > receiver:Ally > receiver:Ally": "The event asks the Pokemon on the side of the fainted one that still have HP (sim/side.ts:383-389), and in a double battle that is one at most, whatever ability Skill Swap has given to whom.",
       "equal Hit > banefulbunker:own > beakblast:own": "one Pokemon cannot have both at once",
       "equal Hit > banefulbunker:own > focuspunch:own": "one Pokemon cannot have both at once",
       "equal Hit > banefulbunker:own > kingsshield:own": "one Pokemon cannot have both at once",
@@ -3011,6 +3010,113 @@
         },
         "from_b": {
           "ability": "fairyaura"
+        }
+      },
+      {
+        "a": "steelyspirit:Ally",
+        "b": "steelyspirit:Ally",
+        "event": "BasePower",
+        "from_a": {
+          "ability": "steelyspirit"
+        },
+        "from_b": {
+          "ability": "steelyspirit"
+        },
+        "recipe": {
+          "p1": [
+            {
+              "ability": "Steely Spirit",
+              "evs": {
+                "atk": 0,
+                "def": 0,
+                "hp": 32,
+                "spa": 0,
+                "spd": 0,
+                "spe": 15
+              },
+              "moves": [
+                "ironhead",
+                "protect"
+              ],
+              "nature": "Hardy",
+              "species": "Perrserker"
+            },
+            {
+              "ability": "Frisk",
+              "evs": {
+                "atk": 0,
+                "def": 0,
+                "hp": 32,
+                "spa": 0,
+                "spd": 0,
+                "spe": 0
+              },
+              "moves": [
+                "roleplay",
+                "shadowclaw",
+                "protect"
+              ],
+              "nature": "Hardy",
+              "species": "Banette"
+            },
+            {
+              "ability": "Sturdy",
+              "item": "Leftovers",
+              "moves": [
+                "protect"
+              ],
+              "species": "Skarmory"
+            },
+            {
+              "ability": "Drought",
+              "moves": [
+                "protect"
+              ],
+              "species": "Torkoal"
+            }
+          ],
+          "p2": [
+            {
+              "ability": "Thick Fat",
+              "moves": [
+                "bodyslam",
+                "protect"
+              ],
+              "species": "Snorlax"
+            },
+            {
+              "ability": "Oblivious",
+              "moves": [
+                "protect",
+                "surf"
+              ],
+              "species": "Slowbro"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Forretress"
+            },
+            {
+              "ability": "Sand Stream",
+              "moves": [
+                "protect"
+              ],
+              "species": "Hippowdon"
+            }
+          ],
+          "turns": [
+            [
+              "move ironhead 1, move roleplay -1",
+              "move protect, move protect"
+            ],
+            [
+              "move ironhead 1, move shadowclaw 2",
+              "move bodyslam 1, move surf"
+            ]
+          ]
         }
       },
       {
@@ -8189,6 +8295,103 @@
         },
         "from_b": {
           "ability": "shadowtag"
+        },
+        "recipe": {
+          "p1": [
+            {
+              "ability": "Cursed Body",
+              "evs": {
+                "atk": 0,
+                "def": 0,
+                "hp": 32,
+                "spa": 0,
+                "spd": 0,
+                "spe": 0
+              },
+              "item": "Gengarite",
+              "moves": [
+                "shadowball",
+                "protect"
+              ],
+              "nature": "Hardy",
+              "species": "Gengar"
+            },
+            {
+              "ability": "Torrent",
+              "evs": {
+                "atk": 0,
+                "def": 0,
+                "hp": 32,
+                "spa": 0,
+                "spd": 0,
+                "spe": 8
+              },
+              "moves": [
+                "roleplay",
+                "surf",
+                "protect"
+              ],
+              "nature": "Hardy",
+              "species": "Greninja"
+            },
+            {
+              "ability": "Sturdy",
+              "item": "Leftovers",
+              "moves": [
+                "protect"
+              ],
+              "species": "Skarmory"
+            },
+            {
+              "ability": "Drought",
+              "moves": [
+                "protect"
+              ],
+              "species": "Torkoal"
+            }
+          ],
+          "p2": [
+            {
+              "ability": "Thick Fat",
+              "moves": [
+                "bodyslam",
+                "protect"
+              ],
+              "species": "Snorlax"
+            },
+            {
+              "ability": "Oblivious",
+              "moves": [
+                "protect",
+                "surf"
+              ],
+              "species": "Slowbro"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Forretress"
+            },
+            {
+              "ability": "Sand Stream",
+              "moves": [
+                "protect"
+              ],
+              "species": "Hippowdon"
+            }
+          ],
+          "turns": [
+            [
+              "move protect mega, move roleplay -1",
+              "move protect, move protect"
+            ],
+            [
+              "move shadowball 1, move protect",
+              "move bodyslam 1, move protect"
+            ]
+          ]
         }
       },
       {
@@ -12657,6 +12860,103 @@
         },
         "from_b": {
           "ability": "shadowtag"
+        },
+        "recipe": {
+          "p1": [
+            {
+              "ability": "Cursed Body",
+              "evs": {
+                "atk": 0,
+                "def": 0,
+                "hp": 32,
+                "spa": 0,
+                "spd": 0,
+                "spe": 0
+              },
+              "item": "Gengarite",
+              "moves": [
+                "shadowball",
+                "protect"
+              ],
+              "nature": "Hardy",
+              "species": "Gengar"
+            },
+            {
+              "ability": "Torrent",
+              "evs": {
+                "atk": 0,
+                "def": 0,
+                "hp": 32,
+                "spa": 0,
+                "spd": 0,
+                "spe": 8
+              },
+              "moves": [
+                "roleplay",
+                "surf",
+                "protect"
+              ],
+              "nature": "Hardy",
+              "species": "Greninja"
+            },
+            {
+              "ability": "Sturdy",
+              "item": "Leftovers",
+              "moves": [
+                "protect"
+              ],
+              "species": "Skarmory"
+            },
+            {
+              "ability": "Drought",
+              "moves": [
+                "protect"
+              ],
+              "species": "Torkoal"
+            }
+          ],
+          "p2": [
+            {
+              "ability": "Thick Fat",
+              "moves": [
+                "bodyslam",
+                "protect"
+              ],
+              "species": "Snorlax"
+            },
+            {
+              "ability": "Oblivious",
+              "moves": [
+                "protect",
+                "surf"
+              ],
+              "species": "Slowbro"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Forretress"
+            },
+            {
+              "ability": "Sand Stream",
+              "moves": [
+                "protect"
+              ],
+              "species": "Hippowdon"
+            }
+          ],
+          "turns": [
+            [
+              "move protect mega, move roleplay -1",
+              "move protect, move protect"
+            ],
+            [
+              "move shadowball 1, move protect",
+              "move bodyslam 1, move protect"
+            ]
+          ]
         }
       },
       {
@@ -13387,6 +13687,102 @@
         },
         "from_b": {
           "ability": "armortail"
+        },
+        "recipe": {
+          "p1": [
+            {
+              "ability": "Armor Tail",
+              "evs": {
+                "atk": 0,
+                "def": 0,
+                "hp": 32,
+                "spa": 0,
+                "spd": 0,
+                "spe": 5
+              },
+              "moves": [
+                "psychic",
+                "protect"
+              ],
+              "nature": "Hardy",
+              "species": "Farigiraf"
+            },
+            {
+              "ability": "Frisk",
+              "evs": {
+                "atk": 0,
+                "def": 0,
+                "hp": 32,
+                "spa": 0,
+                "spd": 0,
+                "spe": 0
+              },
+              "moves": [
+                "roleplay",
+                "shadowclaw",
+                "protect"
+              ],
+              "nature": "Hardy",
+              "species": "Banette"
+            },
+            {
+              "ability": "Sturdy",
+              "item": "Leftovers",
+              "moves": [
+                "protect"
+              ],
+              "species": "Skarmory"
+            },
+            {
+              "ability": "Drought",
+              "moves": [
+                "protect"
+              ],
+              "species": "Torkoal"
+            }
+          ],
+          "p2": [
+            {
+              "ability": "Thick Fat",
+              "moves": [
+                "bodyslam",
+                "protect"
+              ],
+              "species": "Snorlax"
+            },
+            {
+              "ability": "Oblivious",
+              "moves": [
+                "protect",
+                "surf"
+              ],
+              "species": "Slowbro"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Forretress"
+            },
+            {
+              "ability": "Sand Stream",
+              "moves": [
+                "protect"
+              ],
+              "species": "Hippowdon"
+            }
+          ],
+          "turns": [
+            [
+              "move protect, move roleplay -1",
+              "move protect, move protect"
+            ],
+            [
+              "move psychic 1, move shadowclaw 2",
+              "move bodyslam 1, move surf"
+            ]
+          ]
         }
       },
       {
@@ -13442,6 +13838,102 @@
         },
         "from_b": {
           "ability": "queenlymajesty"
+        },
+        "recipe": {
+          "p1": [
+            {
+              "ability": "Queenly Majesty",
+              "evs": {
+                "atk": 0,
+                "def": 0,
+                "hp": 32,
+                "spa": 0,
+                "spd": 0,
+                "spe": 0
+              },
+              "moves": [
+                "tropkick",
+                "protect"
+              ],
+              "nature": "Hardy",
+              "species": "Tsareena"
+            },
+            {
+              "ability": "Frisk",
+              "evs": {
+                "atk": 0,
+                "def": 0,
+                "hp": 32,
+                "spa": 0,
+                "spd": 0,
+                "spe": 7
+              },
+              "moves": [
+                "roleplay",
+                "shadowclaw",
+                "protect"
+              ],
+              "nature": "Hardy",
+              "species": "Banette"
+            },
+            {
+              "ability": "Sturdy",
+              "item": "Leftovers",
+              "moves": [
+                "protect"
+              ],
+              "species": "Skarmory"
+            },
+            {
+              "ability": "Drought",
+              "moves": [
+                "protect"
+              ],
+              "species": "Torkoal"
+            }
+          ],
+          "p2": [
+            {
+              "ability": "Thick Fat",
+              "moves": [
+                "bodyslam",
+                "protect"
+              ],
+              "species": "Snorlax"
+            },
+            {
+              "ability": "Oblivious",
+              "moves": [
+                "protect",
+                "surf"
+              ],
+              "species": "Slowbro"
+            },
+            {
+              "ability": "Sturdy",
+              "moves": [
+                "protect"
+              ],
+              "species": "Forretress"
+            },
+            {
+              "ability": "Sand Stream",
+              "moves": [
+                "protect"
+              ],
+              "species": "Hippowdon"
+            }
+          ],
+          "turns": [
+            [
+              "move protect, move roleplay -1",
+              "move protect, move protect"
+            ],
+            [
+              "move tropkick 1, move shadowclaw 2",
+              "move bodyslam 1, move surf"
+            ]
+          ]
         }
       },
       {

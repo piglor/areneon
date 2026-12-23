@@ -983,6 +983,76 @@
         {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]},
         {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
      ],
-     "turns": [["move fling 2, move protect", "move syrupbomb 1, move protect"]]}
+     "turns": [["move fling 2, move protect", "move syrupbomb 1, move protect"]]},
+    {"event": "BasePower", "a": "steelyspirit:Ally", "b": "steelyspirit:Ally",
+     "p1": [
+        {"species": "Perrserker", "ability": "Steely Spirit", "moves": ["ironhead", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 15}},
+        {"species": "Banette", "ability": "Frisk", "moves": ["roleplay", "shadowclaw", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move ironhead 1, move roleplay -1", "move protect, move protect"], ["move ironhead 1, move shadowclaw 2", "move bodyslam 1, move surf"]]},
+    {"event": "TryMove", "a": "armortail:Foe", "b": "armortail:Foe",
+     "p1": [
+        {"species": "Farigiraf", "ability": "Armor Tail", "moves": ["psychic", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 5}},
+        {"species": "Banette", "ability": "Frisk", "moves": ["roleplay", "shadowclaw", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move roleplay -1", "move protect, move protect"], ["move psychic 1, move shadowclaw 2", "move bodyslam 1, move surf"]]},
+    {"event": "TryMove", "a": "queenlymajesty:Foe", "b": "queenlymajesty:Foe",
+     "p1": [
+        {"species": "Tsareena", "ability": "Queenly Majesty", "moves": ["tropkick", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Banette", "ability": "Frisk", "moves": ["roleplay", "shadowclaw", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 7}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect, move roleplay -1", "move protect, move protect"], ["move tropkick 1, move shadowclaw 2", "move bodyslam 1, move surf"]]},
+    {"event": "MaybeTrapPokemon", "a": "shadowtag:Foe", "b": "shadowtag:Foe",
+     "p1": [
+        {"species": "Gengar", "ability": "Cursed Body", "item": "Gengarite", "moves": ["shadowball", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Greninja", "ability": "Torrent", "moves": ["roleplay", "surf", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 8}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect mega, move roleplay -1", "move protect, move protect"], ["move shadowball 1, move protect", "move bodyslam 1, move protect"]]},
+    {"event": "TrapPokemon", "a": "shadowtag:Foe", "b": "shadowtag:Foe",
+     "p1": [
+        {"species": "Gengar", "ability": "Cursed Body", "item": "Gengarite", "moves": ["shadowball", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 0}},
+        {"species": "Greninja", "ability": "Torrent", "moves": ["roleplay", "surf", "protect"], "nature": "Hardy", "evs": {"hp": 32, "atk": 0, "def": 0, "spa": 0, "spd": 0, "spe": 8}},
+        {"species": "Skarmory", "ability": "Sturdy", "item": "Leftovers", "moves": ["protect"]},
+        {"species": "Torkoal", "ability": "Drought", "moves": ["protect"]}
+     ],
+     "p2": [
+        {"species": "Snorlax", "ability": "Thick Fat", "moves": ["bodyslam", "protect"]},
+        {"species": "Slowbro", "ability": "Oblivious", "moves": ["protect", "surf"]},
+        {"species": "Forretress", "ability": "Sturdy", "moves": ["protect"]},
+        {"species": "Hippowdon", "ability": "Sand Stream", "moves": ["protect"]}
+     ],
+     "turns": [["move protect mega, move roleplay -1", "move protect, move protect"], ["move shadowball 1, move protect", "move bodyslam 1, move protect"]]}
   ]
 }

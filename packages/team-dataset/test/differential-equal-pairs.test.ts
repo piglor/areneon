@@ -42,6 +42,15 @@ describe("the list of equal pairs", () => {
     for (const { from_a, from_b } of pairs) for (const from of [from_a, from_b]) expect(Object.keys(from)).toHaveLength(1);
   });
 
+  it("gives an ability that only one species has, and that meets itself on one side, a battle in which an ally takes it over", () => {
+    const dex = dexOf();
+    const species = (ability: string): number => new Set(loadRoster(engine).filter((r) => r.abilities.includes(ability)).map((r) => (dex.species.get(r.id) as unknown as { num: number }).num)).size;
+    // Handlers of a target's own side, or of the side against it: two of them stand beside each other.
+    const beside = loadEqualPairs().pairs.filter((p) => p.a === p.b && /:(Ally|Foe)$/.test(p.a) && p.from_a.ability !== undefined && species(p.from_a.ability) === 1);
+    expect(beside.map((p) => p.a)).toEqual(expect.arrayContaining(["steelyspirit:Ally", "shadowtag:Foe", "armortail:Foe", "queenlymajesty:Foe"]));
+    expect(beside.filter((p) => p.recipe === undefined).map(equalPairName)).toEqual([]);
+  });
+
   it("refuses a pair with neither", () => {
     expect(() => loadEqualPairs(written({ pairs: [{ event: "Damage", a: "x:own", b: "y:own" }] }))).toThrow("nor a reason");
     expect(loadEqualPairs(written({ pairs: [{ event: "Damage", a: "x:own", b: "y:own", no: "one ability each" }] }), written({ recipes: [] }))).toEqual({ pairs: [], apart: { "equal Damage > x:own > y:own": "one ability each" } });
@@ -125,9 +134,9 @@ describe("the battles for an equal pair", () => {
     expect(index, name).toBeGreaterThanOrEqual(0);
     return index;
   };
-  const reachedIn = async (name: string, battles: number): Promise<number> => {
+  const reachedIn = async (name: string, battles: number, enough = battles): Promise<number> => {
     let reached = 0;
-    for (let k = 0; k < battles; k++) {
+    for (let k = 0; k < battles && reached < enough; k++) {
       const { spec, combination, seat } = targetedSpec(engine, "equal", pool, at(name) + k * pool.possible.length, MAXIMUM_TURNS);
       const said = reachedOf(engine, pool, spec, await traceOf(engine, spec), combination, seat);
       expect(said.fired).toBe(false);
@@ -153,10 +162,12 @@ describe("the battles for an equal pair", () => {
   });
 
   it("reach a pair that needs a recipe, and a user that its own move or a foe knocks out", { timeout: 300_000 }, async () => {
+    expect(await reachedIn("equal BasePower > steelyspirit:Ally > steelyspirit:Ally", 3)).toBe(3);
     expect(await reachedIn("equal DamagingHit > cursedbody:own > mirrorcoat:own", 3)).toBeGreaterThanOrEqual(2);
     expect(await reachedIn("equal LockMove > lockedmove:own > twoturnmove:own", 3)).toBeGreaterThanOrEqual(2);
     expect(await reachedIn("fallen user > shellbell:own > explosion", 3)).toBeGreaterThanOrEqual(2);
-    expect(await reachedIn("fallen user > magician:own > destinybond", 20)).toBeGreaterThanOrEqual(1);
+    // A foe's answer knocks the user out in one battle of eight; which one changes with every combination added to the pool.
+    expect(await reachedIn("fallen user > shellbell:own > roughskin", 80, 1)).toBe(1);
   });
 
   it("reach each event that some way of play brings in a sample of its pairs", { timeout: 600_000 }, async () => {
