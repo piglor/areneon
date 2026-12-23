@@ -36,7 +36,7 @@ describe("what a ledger lacks to serve a query", () => {
 describe("the share on the committed random corpus", () => {
   it("counts every query once per game and seat, and each refusal under one cause", () => {
     const battles = corpusBattles((COMMITTED_CORPORA[0] as { dir: string }).dir, 2);
-    const report = measureShare(engine, harnessConfigs(engine, ACTIVE_FORMAT), ledger, battles, "probe-damage/1", 3);
+    const report = measureShare(engine, harnessConfigs(engine, ACTIVE_FORMAT), ledger, battles, "probe-damage/1", 1);
     const kinds = Object.values(report.by_kind);
     expect(Object.keys(report.by_kind).sort()).toEqual(["damage", "stats"]);
     expect(report.decisions).toBeGreaterThan(0);
@@ -46,7 +46,9 @@ describe("the share on the committed random corpus", () => {
     expect(report.admitted).toBeGreaterThan(0);
     expect(report.admitted).toBeLessThan(report.asked);
     expect(report.decisions_all_admitted).toBeLessThan(report.decisions);
-    expect(Object.keys(report.top_reasons).length).toBe(3);
+    // Only as many reasons as asked for, though there are more.
+    expect(Object.keys(report.top_reasons).length).toBe(1);
+    expect(report.asked - report.admitted).toBeGreaterThan(Object.values(report.top_reasons)[0] as number);
     // The same battle twice asks everything again.
     const twice = measureShare(engine, harnessConfigs(engine, ACTIVE_FORMAT), ledger, [battles[0], battles[0]] as typeof battles, "probe-damage/1");
     expect(twice.repeated_across_battles * 2).toBe(twice.asked);

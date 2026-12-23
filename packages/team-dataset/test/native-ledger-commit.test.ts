@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { AdmissionError, admissionHash, readAdmissionLines } from "@areneon/differential";
+import { AdmissionError, admissionHash, MIN_FRESH_ITEMS, readAdmissionLines } from "@areneon/differential";
 import { ACTIVE_FORMAT, nativeLedgerPath, PINNED_SHOWDOWN_COMMIT } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { PINNED_NINJASK_COMMIT } from "../../showdown-bridge/src/ninjask-pin.ts";
@@ -48,8 +48,10 @@ describe("the committed native-probe ledger", () => {
     const report = JSON.parse(readFileSync(REPORT, "utf8")) as { admission_hash: string; revoked: number; fresh: { differences: number; count_mismatches: number; answered: number } };
     const lines = text.split("\n").filter(Boolean).map((l) => JSON.parse(l) as Record<string, unknown>);
     expect(report.fresh.count_mismatches).toBe(0);
-    expect(report.fresh.answered).toBe(200_000);
-    expect(report.admission_hash).toBe(admissionHash(readAdmissionLines(text, { showdown_commit: PINNED_SHOWDOWN_COMMIT })));
+    const ledger = readAdmissionLines(text, { showdown_commit: PINNED_SHOWDOWN_COMMIT });
+    expect(report.fresh.answered).toBe(ledger.corpora.find((c) => c.kind === "fresh")?.distinct_items);
+    expect(report.fresh.answered).toBeGreaterThanOrEqual(MIN_FRESH_ITEMS["mechanics-query"]);
+    expect(report.admission_hash).toBe(admissionHash(ledger));
     // A difference keeps the ledger valid but revokes every entity present at it (docs/architecture/differential.md). The ledger of the fork
     // before had 14 differences, all move_outcome (#1656), and 59 revoked entities; this one, at the live fork, has none,
     // so nothing is revoked and `kind:move_outcome` is admitted.
