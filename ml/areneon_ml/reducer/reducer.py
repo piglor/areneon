@@ -661,6 +661,7 @@ class _Reducer:
         self._expire_activations(0)
         self._actions, self._actor = 0, None
         self._guards.clear()
+        self._end_guards()
         for side in (self.state.own, self.state.opponent):
             for mon in side.roster:
                 recent = mon.recent
@@ -703,6 +704,13 @@ class _Reducer:
             return
         raise MalformedLineError("a stalling move with no -singleturn or -fail", line.raw)
 
+    def _end_guards(self) -> None:
+        """The turn's residual ends the side-wide guards (the engine prints no line for it)."""
+        for side in (self.state.own, self.state.opponent):
+            for guard in self.vocab.ally_side_moves & (self.vocab.stall_moves or frozenset()):
+                side.conditions.pop(guard, None)
+                side.condition_started.pop(guard, None)
+
     def _stall_succeeded(self, mon: PokemonState) -> None:
         recent = mon.recent
         kept = recent.stall_turn is not None and recent.stall_turn >= self.state.turn - 1
@@ -722,11 +730,17 @@ class _Reducer:
         elif line.kind == "upkeep":
             self._actor = None
             self._expire_activations(1)
+            self._end_guards()
         elif line.kind == "-singleturn":
             side, _, _ = self._ref(line.args[0], line)
             shown = to_id(line.args[1].removeprefix("move: "))
             if shown in self.vocab.ally_side_moves:
                 self._guards.add((side.player, shown))
+                # The engine's side holds the condition until the turn's residual: a request in
+                # the middle of the turn (a forced switch) sees it.
+                if shown in (self.vocab.stall_moves or ()):
+                    side.conditions[shown] = 1
+                    side.condition_started.setdefault(shown, self.state.turn)
             if self._stalling is not None and self._mon(line.args[0], line) is self._stalling:
                 self._stall_succeeded(self._stalling)
                 self._stalling = None

@@ -48,6 +48,7 @@ const data: HistoryFactsData = {
   multiaccuracy_moves: [{ move: "populationbomb", hits: 10 }],
   protocol_starts: ["fallen", "typeadd", "typechange"],
   volatile_overwrites: [{ move: "psychup", volatiles: ["dragoncheer", "focusenergy"] }],
+  field_removals: [{ id: "gravity", volatiles: ["magnetrise", "telekinesis"] }],
 };
 
 const HEAD = [
@@ -83,7 +84,7 @@ const code = (fn: () => unknown): string => {
 
 describe("identity and input", () => {
   it("has a format id and a file hash of its own, and leaves the reader's and the world facts' bytes alone", () => {
-    expect(HISTORY_FACTS_FORMAT).toBe("history-facts/5");
+    expect(HISTORY_FACTS_FORMAT).toBe("history-facts/6");
     expect(historyFactsSha256()).toBe(createHash("sha256").update(readFileSync(HISTORY_FACTS_PATH)).digest("hex"));
     expect(historyFactsSha256()).not.toBe(readerSha256());
     expect(historyFactsSha256()).not.toBe(worldFactsSha256());
@@ -100,7 +101,7 @@ describe("identity and input", () => {
     // facts come from `HistoryFactsData`. `stall` is the engine's condition id of the Baton Pass / Shed Tail copy table,
     // `recoil` and `confusion` are the `[from]` wire tokens of the engine's own damage sources, `slot` a wire word, `}` a fragment of the error-message template.
     const accepted = new Set([
-      "history-facts/5", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
+      "history-facts/6", "p1", "p2", "bad_player", "secret_marker", "malformed_line", "unattributable_line", "stall_unresolved",
       "historyfactserror", "|", "|split", "|split|", "unsettled", "ok", "failed",
       "unknown", "none", "", "request", "move", "cant", "switch", "drag", "faint", "turn", "upkeep", "replace", "swap", "win", "tie",
       "-damage", "-heal", "-boost", "-unboost", "-status", "-start", "-sidestart", "-fieldstart", "-weather", "-singleturn",
@@ -177,6 +178,16 @@ describe("move actions", () => {
     ]);
     expect(mon(facts, "own", "b").move_actions).toBe(1);
     expect(mon(facts, "opponent", "b").move_actions).toBe(1);
+  });
+
+  it("counts a sleeping Pokemon's move once when lines of effect come between its cant and the move (a forme change, a confusion that ends)", () => {
+    for (const between of [["|-formechange|p2b: Delta|Delta-Blade|"], ["|-end|p2b: Delta|confusion"], []]) {
+      const facts = run([...HEAD, ...TURN(1), "|move|p1a: Alpha|Tackle|p2a: Gamma", "|cant|p2b: Delta|slp", ...between, "|move|p2b: Delta|Snore|p1a: Alpha", ...END]);
+      expect(mon(facts, "opponent", "b").move_actions).toBe(1);
+    }
+    // another action in between is another action: the cant and a later move of the same Pokemon are two
+    const two = run([...HEAD, ...TURN(1), "|cant|p2b: Delta|slp", "|move|p2a: Gamma|Tackle|p1a: Alpha", "|move|p2b: Delta|Snore|p1a: Alpha", ...END]);
+    expect(mon(two, "opponent", "b").move_actions).toBe(2);
   });
 
   it("resets at a switch-in", () => {
@@ -591,6 +602,16 @@ describe("faints, the field's last move, pending slots and volatiles", () => {
     expect(run([...HEAD, ...TURN(1), "|move|p1a: Alpha|Tackle|p2a: Gamma", "|move|p2a: Gamma|Growl|p1a: Alpha|[from] move: Metronome"]).field_last_move).toBe("growl");
   });
 
+  it("a slot move that another move called (Wish through Sleep Talk) opens its slot unless a fail follows", () => {
+    const called = [...HEAD, ...TURN(1), "|cant|p1a: Alpha|slp", "|move|p1a: Alpha|Sleep Talk|p1a: Alpha", "|move|p1a: Alpha|Wish|p1a: Alpha|[from] move: Sleep Talk"];
+    expect(run([...called, ...END, ...TURN(2)]).own.pending_slot).toEqual({ a: { wish: { started_turn: 1, after_residual: false, remaining: 1 } } });
+    expect(run([...called, "|-fail|p1a: Alpha", ...END, ...TURN(2)]).own.pending_slot).toEqual({});
+    // a called move that creates no slot opens none, and a Future Sight called by Metronome lands on its target's slot
+    expect(run([...HEAD, ...TURN(1), "|move|p1a: Alpha|Metronome|p1a: Alpha", "|move|p1a: Alpha|Tackle|p2a: Gamma|[from] move: Metronome", ...END, ...TURN(2)]).own.pending_slot).toEqual({});
+    const future = [...HEAD, ...TURN(1), "|move|p1a: Alpha|Metronome|p1a: Alpha", "|move|p1a: Alpha|Future Sight|p2a: Gamma|[from] move: Metronome", "|-start|p1a: Alpha|move: Future Sight", ...END, ...TURN(2), ...END, ...TURN(3)];
+    expect(run(future).opponent.pending_slot.a?.futuremove?.remaining).toBe(1);
+  });
+
   it("a Wish lasts two turn residuals from its start and a Future Sight three; a failure cancels it; a landing is a hit of its user", () => {
     const wish = [...HEAD, ...TURN(1), "|move|p1a: Alpha|Wish|p1a: Alpha", ...END];
     expect(run([...wish, ...TURN(2)]).own.pending_slot).toEqual({ a: { wish: { started_turn: 1, after_residual: false, remaining: 1 } } });
@@ -618,6 +639,19 @@ describe("faints, the field's last move, pending slots and volatiles", () => {
     expect(again.own.pending_slot.a?.wish?.started_turn).toBe(3);
     const early = run([...HEAD, "|move|p1a: Alpha|Wish|p1a: Alpha", ...TURN(1)]);
     expect(early.own.pending_slot.a?.wish).toEqual({ started_turn: 0, after_residual: true, remaining: 2 });
+  });
+
+  it("forgets the volatiles a field condition's start takes off every Pokemon on the field (Gravity ends Magnet Rise), and no others", () => {
+    const lines = [...HEAD, ...TURN(1), "|-start|p1a: Alpha|Magnet Rise", "|-start|p2a: Gamma|Telekinesis", "|-start|p2b: Delta|move: Taunt", "|-start|p1b: Beta|Magnet Rise"];
+    const before = run(lines);
+    expect(Object.keys(mon(before, "own", "a").volatile_started)).toEqual(["magnetrise"]);
+    const after = run([...lines, "|-fieldstart|move: Gravity", "|-activate|p1a: Alpha|move: Gravity"]);
+    expect(mon(after, "own", "a").volatile_started).toEqual({});
+    expect(mon(after, "own", "b").volatile_started).toEqual({});
+    expect(mon(after, "opponent", "a").volatile_started).toEqual({});
+    expect(Object.keys(mon(after, "opponent", "b").volatile_started)).toEqual(["taunt"]);
+    // another field condition removes nothing
+    expect(Object.keys(mon(run([...lines, "|-fieldstart|move: Trick Room"]), "own", "a").volatile_started)).toEqual(["magnetrise"]);
   });
 
   it("dates volatiles from their start line and forgets them at the end", () => {

@@ -118,6 +118,19 @@
     ]
    }
   ],
+  "field_removals": [
+   {
+    "id": "gravity",
+    "volatiles": [
+     "bounce",
+     "fly",
+     "magnetrise",
+     "skydrop",
+     "telekinesis",
+     "twoturnmove"
+    ]
+   }
+  ],
   "field_activations": [
    {
     "id": "fairylock",

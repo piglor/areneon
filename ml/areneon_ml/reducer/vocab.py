@@ -175,6 +175,7 @@ _HISTORY_OPTIONAL_KEYS = frozenset(
         "field_activations",
         "protocol_starts",
         "volatile_overwrites",
+        "field_removals",
     }
 )
 

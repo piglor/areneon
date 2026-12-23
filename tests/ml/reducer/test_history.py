@@ -47,6 +47,7 @@ DATA: dict[str, Any] = {
     "multiaccuracy_moves": [{"move": "populationbomb", "hits": 10}],
     "protocol_starts": ["fallen", "typeadd", "typechange"],
     "volatile_overwrites": [{"move": "psychup", "volatiles": ["dragoncheer", "focusenergy"]}],
+    "field_removals": [{"id": "gravity", "volatiles": ["magnetrise", "telekinesis"]}],
 }
 HEAD = [
     "|player|p1|Ann|1|",
@@ -97,7 +98,7 @@ def protect(n: int, user: str = "p1a: Alpha") -> list[str]:
 
 def test_the_state_carries_the_facts_and_the_format() -> None:
     state = facts(HEAD)
-    assert state["history_facts_format"] == HISTORY_FACTS_FORMAT == "history-facts/5"
+    assert state["history_facts_format"] == HISTORY_FACTS_FORMAT == "history-facts/6"
     assert STATE_SCHEMA_VERSION == 3
     assert state["turn"] == 0
     assert state["field_last_move"] is None
@@ -1151,3 +1152,89 @@ def test_an_instructed_stall_move_counts_as_one_more_use_like_the_ts_module() ->
         *END,
     ]
     assert facts(silent) == {"refused": "stall_unresolved"}
+
+
+def test_a_sleeping_pokemons_move_counts_once_with_effect_lines_between_cant_and_move() -> None:
+    for between in (["|-formechange|p2b: Delta|Delta-Blade|"], ["|-end|p2b: Delta|confusion"], []):
+        state = facts(
+            [
+                *HEAD,
+                *turn(1),
+                "|move|p1a: Alpha|Tackle|p2a: Gamma",
+                "|cant|p2b: Delta|slp",
+                *between,
+                "|move|p2b: Delta|Snore|p1a: Alpha",
+                *END,
+            ]
+        )
+        assert mon(state, "opponent", "b")["move_actions"] == 1
+    # another action in between is another action
+    two = facts(
+        [
+            *HEAD,
+            *turn(1),
+            "|cant|p2b: Delta|slp",
+            "|move|p2a: Gamma|Tackle|p1a: Alpha",
+            "|move|p2b: Delta|Snore|p1a: Alpha",
+            *END,
+        ]
+    )
+    assert mon(two, "opponent", "b")["move_actions"] == 2
+
+
+def test_a_field_start_takes_its_volatiles_off_every_pokemon_on_the_field() -> None:
+    lines = [
+        *HEAD,
+        *turn(1),
+        "|-start|p1a: Alpha|Magnet Rise",
+        "|-start|p2a: Gamma|Telekinesis",
+        "|-start|p2b: Delta|move: Taunt",
+        "|-start|p1b: Beta|Magnet Rise",
+    ]
+    before = facts(lines)
+    assert list(mon(before, "own", "a")["volatile_started"]) == ["magnetrise"]
+    after = facts([*lines, "|-fieldstart|move: Gravity", "|-activate|p1a: Alpha|move: Gravity"])
+    assert mon(after, "own", "a")["volatile_started"] == {}
+    assert mon(after, "own", "b")["volatile_started"] == {}
+    assert mon(after, "opponent", "a")["volatile_started"] == {}
+    assert list(mon(after, "opponent", "b")["volatile_started"]) == ["taunt"]
+    # another field condition removes nothing
+    other = facts([*lines, "|-fieldstart|move: Trick Room"])
+    assert list(mon(other, "own", "a")["volatile_started"]) == ["magnetrise"]
+
+
+def test_a_slot_move_that_another_move_called_opens_its_slot_unless_a_fail_follows() -> None:
+    called = [
+        *HEAD,
+        *turn(1),
+        "|cant|p1a: Alpha|slp",
+        "|move|p1a: Alpha|Sleep Talk|p1a: Alpha",
+        "|move|p1a: Alpha|Wish|p1a: Alpha|[from] move: Sleep Talk",
+    ]
+    assert facts([*called, *END, *turn(2)])["own"]["pending_slot"] == {
+        "a": {"wish": {"started_turn": 1, "after_residual": False, "remaining": 1}}
+    }
+    assert facts([*called, "|-fail|p1a: Alpha", *END, *turn(2)])["own"]["pending_slot"] == {}
+    # a called move that creates no slot opens none
+    plain = [
+        *HEAD,
+        *turn(1),
+        "|move|p1a: Alpha|Metronome|p1a: Alpha",
+        "|move|p1a: Alpha|Tackle|p2a: Gamma|[from] move: Metronome",
+        *END,
+        *turn(2),
+    ]
+    assert facts(plain)["own"]["pending_slot"] == {}
+    # a Future Sight that Metronome called lands on its target's slot
+    future = [
+        *HEAD,
+        *turn(1),
+        "|move|p1a: Alpha|Metronome|p1a: Alpha",
+        "|move|p1a: Alpha|Future Sight|p2a: Gamma|[from] move: Metronome",
+        "|-start|p1a: Alpha|move: Future Sight",
+        *END,
+        *turn(2),
+        *END,
+        *turn(3),
+    ]
+    assert facts(future)["opponent"]["pending_slot"]["a"]["futuremove"]["remaining"] == 1

@@ -42,6 +42,7 @@ export function committedHistoryData(): HistoryFactsData {
     field_activations: file.field_activations,
     protocol_starts: file.protocol_starts,
     volatile_overwrites: file.volatile_overwrites,
+    field_removals: file.field_removals,
     volatile_not_copied: copy.not_copied,
     shed_tail_copies: copy.shed_tail_copies,
   };

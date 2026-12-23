@@ -37,7 +37,7 @@ use crate::refusal::Refusal;
 use crate::view::View;
 
 /// The format of the derivation, as the reference states it.
-pub const FORMAT: &str = "history-facts/5";
+pub const FORMAT: &str = "history-facts/6";
 /// The longest Pokemon name (nickname) kept; 18 UTF-16 units are at most 54 bytes.
 pub const NAME_BYTES: usize = 64;
 /// The longest id (move, item, volatile) kept.
@@ -110,6 +110,8 @@ pub struct HistoryData<'a> {
     pub protocol_starts: &'a [&'a str],
     /// The moves that take some volatiles off their user and copy the target's (Psych Up): the removal prints no line.
     pub volatile_overwrites: &'a [(&'a str, &'a [&'a str])],
+    /// The field conditions whose start takes these volatiles off every Pokemon on the field (Gravity), by condition id.
+    pub field_removals: &'a [(&'a str, &'a [&'a str])],
 }
 
 /// The reference's refusal codes.
@@ -880,7 +882,12 @@ impl<'a> HistoryReader<'a> {
     // ---- the line ----
 
     fn line(&mut self, line: &Parsed<'_>) -> Res {
-        let just_cant = self.last_cant.take();
+        // The Pokemon whose `cant` came just before: a sleeping one's move (Snore, Sleep Talk) follows it as one action, with lines of effect between;
+        // an action of anyone, or the move itself, ends the pair.
+        let just_cant = self.last_cant;
+        if ACTION_END.contains(&line.kind) {
+            self.last_cant = None;
+        }
         self.resolve_stall(line)?;
         // A blocking ability's `cant` (it has an `[of]`) is part of the move it stops: that action is still open when it comes.
         if ACTION_END.contains(&line.kind)
@@ -932,6 +939,7 @@ impl<'a> HistoryReader<'a> {
             "-item" => self.item(line)?,
             "-transform" => self.transform(line.arg(0), line.arg(1))?,
             "-start" => self.volatile_start(line.arg(0), line.arg(1))?,
+            "-fieldstart" => self.field_start(line.arg(0))?,
             "-end" => {
                 self.volatile_end(line.arg(0), line.arg(1))?;
                 self.slot_lands(line.arg(0), line.arg(1))?;
@@ -1386,9 +1394,7 @@ impl<'a> HistoryReader<'a> {
             .slot_conditions
             .iter()
             .position(|c| listed(c.moves, mv.as_str()));
-        if let (Some(condition), false, Some(t), Some(letter)) =
-            (creating, called, target, slot_letter)
-        {
+        if let (Some(condition), Some(t), Some(letter)) = (creating, target, slot_letter) {
             slot = Some(SlotMake {
                 side: t.side,
                 letter,
@@ -1399,6 +1405,11 @@ impl<'a> HistoryReader<'a> {
         if called && !source_listed {
             if let Some(open) = self.action.as_mut().map(|a| {
                 a.nested = true;
+                // A slot move another move called (Wish through Sleep Talk) opens its slot with the action it runs in, unless a failure
+                // follows.
+                if a.slot.is_none() {
+                    a.slot = slot;
+                }
                 a.occupant != uid
             }) {
                 if open {
@@ -1924,6 +1935,30 @@ impl<'a> HistoryReader<'a> {
                     o.volatiles.push(Field::Volatiles, started)?;
                 }
                 let _ = self.fresh.push(Field::Volatiles, (uid, key));
+            }
+        }
+        Ok(())
+    }
+
+    /// `-fieldstart|move: NAME` of a field condition whose start takes volatiles off the Pokemon on the field: they are gone, with no line of their own
+    /// (Gravity).
+    fn field_start(&mut self, name: Option<&str>) -> Res {
+        let name = effect_id(name.unwrap_or(""))?;
+        let data = self.data;
+        let Some(&(_, removed)) = data
+            .field_removals
+            .iter()
+            .find(|(f, _)| *f == name.as_str())
+        else {
+            return Ok(());
+        };
+        for side in &mut self.sides {
+            for active in &mut side.active {
+                if let Active::Held(o) = active {
+                    if !o.unknown {
+                        o.volatiles.remove_where(|v| listed(removed, v.id.as_str()));
+                    }
+                }
             }
         }
         Ok(())
@@ -2508,6 +2543,7 @@ mod tests {
             field_activations: &[("fairylock", 2)],
             protocol_starts: &["fallen", "typeadd", "typechange"],
             volatile_overwrites: &[("psychup", &["dragoncheer", "focusenergy"])],
+            field_removals: &[("gravity", &["magnetrise", "telekinesis"])],
         }
     }
 
@@ -2941,6 +2977,100 @@ mod tests {
             run_after(&["|-copyboost|p1c: Z|p2a: B|[from] move: Psych Up"]).len(),
             2
         );
+    }
+
+    #[test]
+    fn a_field_start_takes_its_volatiles_off_every_pokemon_on_the_field() {
+        let lines = [
+            "|-start|p1a: A|Magnet Rise",
+            "|-start|p2a: B|Telekinesis",
+            "|-start|p2b: D|move: Taunt",
+            "|-start|p1b: C|Magnet Rise",
+        ];
+        let keys = |extra: &[&'static str], side: &str, letter: &str| {
+            let mut all = std::vec::Vec::from(lines);
+            all.extend_from_slice(extra);
+            let facts = facts_json(&with_head(&all));
+            let mut keys: std::vec::Vec<std::string::String> =
+                facts[side]["active"][letter]["volatile_started"]
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .cloned()
+                    .collect();
+            keys.sort();
+            keys
+        };
+        assert_eq!(keys(&[], "own", "a"), ["magnetrise"]);
+        let gravity = [
+            "|-fieldstart|move: Gravity",
+            "|-activate|p1a: A|move: Gravity",
+        ];
+        assert!(keys(&gravity, "own", "a").is_empty());
+        assert!(keys(&gravity, "own", "b").is_empty());
+        assert!(keys(&gravity, "opponent", "a").is_empty());
+        assert_eq!(keys(&gravity, "opponent", "b"), ["taunt"]);
+        // another field condition removes nothing
+        assert_eq!(
+            keys(&["|-fieldstart|move: Trick Room"], "own", "a"),
+            ["magnetrise"]
+        );
+    }
+
+    #[test]
+    fn a_sleeping_pokemons_move_counts_once_with_effect_lines_between_cant_and_move() {
+        let actions = |extra: &[&'static str]| {
+            let facts = facts_json(&with_head(extra));
+            facts["opponent"]["active"]["b"]["move_actions"]
+                .as_i64()
+                .unwrap()
+        };
+        for between in [
+            std::vec!["|-formechange|p2b: D|D-Blade|"],
+            std::vec!["|-end|p2b: D|confusion"],
+            std::vec![],
+        ] {
+            let mut lines = std::vec!["|move|p1a: A|Tackle|p2a: B", "|cant|p2b: D|slp"];
+            lines.extend(between);
+            lines.push("|move|p2b: D|Snore|p1a: A");
+            assert_eq!(actions(&lines), 1);
+        }
+        // another action in between is another action
+        assert_eq!(
+            actions(&[
+                "|cant|p2b: D|slp",
+                "|move|p2a: B|Tackle|p1a: A",
+                "|move|p2b: D|Snore|p1a: A"
+            ]),
+            2
+        );
+    }
+
+    #[test]
+    fn a_slot_move_that_another_move_called_opens_its_slot_unless_a_fail_follows() {
+        let pending = |extra: &[&'static str]| {
+            let mut all = std::vec::Vec::from([
+                "|cant|p1a: A|slp",
+                "|move|p1a: A|Sleep Talk|p1a: A",
+                "|move|p1a: A|Wish|p1a: A|[from] move: Sleep Talk",
+            ]);
+            all.extend_from_slice(extra);
+            all.extend_from_slice(&["|upkeep", "|turn|2"]);
+            facts_json(&with_head(&all))["own"]["pending_slot"].clone()
+        };
+        assert_eq!(
+            pending(&[])["a"]["wish"],
+            serde_json::json!({"started_turn": 1, "after_residual": false, "remaining": 1})
+        );
+        assert_eq!(pending(&["|-fail|p1a: A"]), serde_json::json!({}));
+        // a called move that creates no slot opens none
+        let plain = facts_json(&with_head(&[
+            "|move|p1a: A|Metronome|p1a: A",
+            "|move|p1a: A|Tackle|p2a: B|[from] move: Metronome",
+            "|upkeep",
+            "|turn|2",
+        ]));
+        assert_eq!(plain["own"]["pending_slot"], serde_json::json!({}));
     }
 
     #[test]

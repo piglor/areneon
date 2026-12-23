@@ -60,9 +60,9 @@ def _encoder_version_at(
     if written is not None and written < encoder.ENCODER_FORMAT:
         raise PairIdentityError(
             f"the pair's encoder version was written under encoder format {written}, this "
-            f"checkout's is {encoder.ENCODER_FORMAT}: a pair of the Regulation M-C lineage can "
-            "be read only by the code of the last commit with encoder format 1 (see "
-            "docs/architecture/reducer-encoder.md, 'A historical cut')"
+            f"checkout's is {encoder.ENCODER_FORMAT}: a pair written under an older format can "
+            "be read only by the code of the last commit that has that format (see "
+            "docs/architecture/reducer-encoder.md, 'An older encoder format')"
         )
     try:
         rebinds = None if rebind_dir is None else load_rebinds(rebind_dir)

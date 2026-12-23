@@ -973,6 +973,7 @@ impl<'a> Reducer<'a> {
         self.actions = 0;
         self.actor = None;
         self.guards.clear();
+        self.end_guards()?;
         let turn = self.state.turn;
         for side in &mut self.sides {
             for mon in side.roster.as_mut_slice() {
@@ -1091,12 +1092,14 @@ impl<'a> Reducer<'a> {
             "upkeep" => {
                 self.actor = None;
                 self.expire_activations(1);
+                self.end_guards()?;
                 Ok(())
             }
             "-singleturn" => {
                 let (s, _, _) = self.ref_of(p.arg(0))?;
                 let shown = to_id(p.arg(1).strip_prefix("move: ").unwrap_or(p.arg(1)))?;
                 if has(self.vocab.ally_side_moves, shown.as_str()) {
+                    self.start_guard(s, shown)?;
                     let entry = (u8::try_from(s).unwrap_or(0), shown);
                     if !self
                         .guards
@@ -2550,6 +2553,43 @@ impl<'a> Reducer<'a> {
         Ok((self.side_index(side)?, found))
     }
 
+    /// The side-wide guard (a stalling move of the user's side) a `-singleturn` starts: the engine's side holds it until the
+    /// turn's residual, so a request in the middle of the turn sees it.
+    fn start_guard(&mut self, s: usize, shown: Id) -> Res {
+        if !self
+            .vocab
+            .stall_moves
+            .is_some_and(|moves| has(moves, shown.as_str()))
+        {
+            return Ok(());
+        }
+        let turn = self.state.turn;
+        let side = self.side_mut(s)?;
+        if counter_get(side.condition_started.as_slice(), shown.as_str()).is_none() {
+            push(
+                &mut side.condition_started,
+                Field::SideConditions,
+                (shown, turn),
+            )?;
+        }
+        put_counter(&mut side.conditions, Field::SideConditions, shown, 1)
+    }
+
+    /// The turn's residual ends the side-wide guards (the engine prints no line for it).
+    fn end_guards(&mut self) -> Res {
+        let (Some(stall), ally) = (self.vocab.stall_moves, self.vocab.ally_side_moves) else {
+            return Ok(());
+        };
+        for s in 0..2 {
+            let side = self.side_mut(s)?;
+            for guard in ally.iter().filter(|g| has(stall, g)) {
+                remove_counter::<SIDE_CONDITIONS>(&mut side.conditions, guard);
+                remove_counter::<SIDE_CONDITIONS>(&mut side.condition_started, guard);
+            }
+        }
+        Ok(())
+    }
+
     fn sidestart(&mut self, p: &Parsed<'_>) -> Res {
         let (s, found) = self.side_condition(p)?;
         let turn = self.state.turn;
@@ -2903,6 +2943,7 @@ mod tests {
         field_activations: &[("fairylock", 2)],
         protocol_starts: &[],
         volatile_overwrites: &[],
+        field_removals: &[],
     };
 
     /// A vocabulary of small lists; `conditions` is `None` for a version 1 table.
@@ -3011,6 +3052,40 @@ mod tests {
         bare.feed("|-fieldactivate|move: Fairy Lock").unwrap();
         bare.feed("|turn|2").unwrap();
         assert_eq!(up(&bare), (false, None));
+    }
+
+    #[test]
+    fn a_side_wide_guard_is_a_condition_of_its_side_until_the_turns_residual() {
+        let held = |reducer: &Reducer<'static>, side: usize| {
+            let side = reducer.sides.get(side).unwrap();
+            (
+                counter_get(side.conditions.as_slice(), "qg01"),
+                counter_get(side.condition_started.as_slice(), "qg01"),
+            )
+        };
+        let mut reducer = start(&vocab(true, true));
+        assert_eq!(held(&reducer, 0), (None, None));
+        reducer.feed("|move|p1a: P0|qg01|p1a: P0").unwrap();
+        reducer.feed("|-singleturn|p1a: P0|move: qg01").unwrap();
+        assert_eq!(held(&reducer, 0), (Some(1), Some(1)));
+        assert_eq!(held(&reducer, 1), (None, None));
+        // a second use in the turn keeps the one entry and the turn it started
+        reducer.feed("|-singleturn|p1a: P0|move: qg01").unwrap();
+        assert_eq!(held(&reducer, 0), (Some(1), Some(1)));
+        reducer.feed("|upkeep").unwrap();
+        assert_eq!(held(&reducer, 0), (None, None));
+        // the turn line takes it off as well, and a guard of the other side is that side's
+        reducer.feed("|-singleturn|p2a: O|move: qg01").unwrap();
+        assert_eq!(held(&reducer, 1), (Some(1), Some(1)));
+        reducer.feed("|turn|2").unwrap();
+        assert_eq!(held(&reducer, 1), (None, None));
+        // a vocabulary without the stall table has no guard to start
+        let mut v = vocab(true, false);
+        v.stall_moves = None;
+        let mut bare = start(&v);
+        bare.feed("|-singleturn|p1a: P0|move: qg01").unwrap();
+        bare.feed("|upkeep").unwrap();
+        assert_eq!(held(&bare, 0), (None, None));
     }
 
     /// Feed lines until one fails; the failure and its position.

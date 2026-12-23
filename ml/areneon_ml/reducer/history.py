@@ -1,6 +1,6 @@
 """The history facts of the reduced state (ADR-022 erratum E-22.5.2, slice H1).
 
-The Python mirror of `packages/public-state/src/history-facts.ts` (`history-facts/5`): the battle
+The Python mirror of `packages/public-state/src/history-facts.ts` (`history-facts/6`): the battle
 history the pinned engine reads from fields of its own (`activeMoveActions`, `stall`'s counter,
 `timesAttacked`, `hurtThisTurn`, `attackedBy`, `moveLastTurnResult`, `statsRaisedThisTurn`,
 `ateBerry`, `lastItem`, `moveSlots[].used`, `side.totalFainted`, `battle.lastMove`, the pending
@@ -24,7 +24,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-HISTORY_FACTS_FORMAT = "history-facts/5"
+HISTORY_FACTS_FORMAT = "history-facts/6"
 _SMART_TARGETS = 2  # the targets a `smartTarget` move hits, one hit on each
 UNSETTLED = "unsettled"
 
@@ -201,6 +201,9 @@ class HistoryTracker:
         self._smart_target = frozenset(data.get("smart_target_moves", ()))
         self._multi_accuracy = {m["move"]: m["hits"] for m in data.get("multiaccuracy_moves", ())}
         self._protocol_starts = frozenset(data.get("protocol_starts", ()))
+        self._field_removals = {
+            r["id"]: frozenset(r["volatiles"]) for r in data.get("field_removals", ())
+        }
         self._overwrites = {
             o["move"]: frozenset(o["volatiles"]) for o in data.get("volatile_overwrites", ())
         }
@@ -441,8 +444,13 @@ class HistoryTracker:
         )
 
     def _line(self, line: _Line) -> None:
+        # The Pokemon whose `cant` came just before: a sleeping one's move (Snore, Sleep Talk)
+        # follows
+        # it as one action, with lines of effect between; an action of anyone, or the move itself,
+        # ends the pair.
         just_cant = self._last_cant
-        self._last_cant = None
+        if line.kind in _ACTION_END:
+            self._last_cant = None
         self._resolve_stall(line)
         # a blocking ability's `cant` (it has an `[of]`) is part of the move it stops: that action
         # is still open when it comes
@@ -490,6 +498,7 @@ class HistoryTracker:
             "-item": self._item,
             "-transform": lambda line: self._transform(_arg(line, 0), _arg(line, 1)),
             "-start": lambda line: self._volatile_start(_arg(line, 0), _arg(line, 1)),
+            "-fieldstart": lambda line: self._field_start(_arg(line, 0)),
             "-end": self._end_line,
             "-activate": self._activate,
         }
@@ -677,11 +686,15 @@ class HistoryTracker:
         )
         slot: tuple[str, str, str] | None = None
         creating = next((c for c in self._slot_conditions if move in c["moves"]), None)
-        if creating is not None and not called and target is not None and slot_letter is not None:
+        if creating is not None and target is not None and slot_letter is not None:
             slot = (target.group(1), slot_letter, creating["id"])
         nested = called and origin is not None and _to_id(origin) not in self._action_sources
         if self._action is not None and nested:
             self._action.nested = True
+            # A slot move another move called (Wish through Sleep Talk) opens its slot with the
+            # action it runs in, unless a failure follows.
+            if slot is not None and self._action.slot is None:
+                self._action.slot = slot
             if self._action.occupant is not occupant:
                 occupant.result = "unknown"
             if move in self._stall:
@@ -963,6 +976,18 @@ class HistoryTracker:
                 "started_turn": self._turn,
                 "after_residual": self._residual_ran(),
             }
+
+    def _field_start(self, name: str | None) -> None:
+        """`-fieldstart|move: NAME` of a field condition whose start takes volatiles off the Pokemon
+        on the field: they are gone, with no line of their own (Gravity)."""
+        removed = self._field_removals.get(_effect_id(name or ""))
+        if removed is None:
+            return
+        for side in self._sides.values():
+            for occupant in side.active.values():
+                if occupant is not None and not occupant.unknown:
+                    for key in removed:
+                        occupant.volatiles.pop(key, None)
 
     def _copy_boost(self, line: _Line) -> None:
         """`-copyboost|USER|TARGET|[from] move: NAME` of a move that removes some of its user's

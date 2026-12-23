@@ -16,17 +16,18 @@ UNEXPLAINED = "facts s000001/p1/turn 2: own:a Kecleon times_attacked: fact 1 eng
 
 def test_the_committed_classes_each_have_a_reason_and_match_their_own_tag() -> None:
     classes = sx.load_classes(sx.DEFAULT_CLASSES)
-    assert {name for name, _ in classes} >= {"endure-at-one-hp", "guard-up-mid-turn"}
+    assert {name for name, _ in classes} >= {"endure-at-one-hp", "cud-chew-last-item"}
     assert len(classes) == len({name for name, _ in classes})
     counts, unexplained = sx.classify([EXPLAINED, UNEXPLAINED], classes)
     assert counts == {"endure-at-one-hp": 1}
     assert unexplained == [UNEXPLAINED]
+    # a class the readers have fixed is gone: its old tag explains nothing, a return fails
+    fixed = ("guard-up-mid-turn", "sleep-usable-move-after-cant", "gravity-ends-magnet-rise")
+    assert not {name for name, _ in classes} & set(fixed)
     reducer = (
         'reducer sweep/s1/2/p1: {"base":{"column":"own_side_3"}} [explained: guard-up-mid-turn]'
     )
-    assert sx.classify([reducer], classes)[0] == {"guard-up-mid-turn": 1}
-    # an untagged difference of the same shape is not explained
-    assert sx.classify([reducer.replace(" [explained: guard-up-mid-turn]", "")], classes)[1]
+    assert sx.classify([reducer], classes)[1] == [reducer]
 
 
 def test_a_class_without_a_reason_is_refused(tmp_path: Path) -> None:

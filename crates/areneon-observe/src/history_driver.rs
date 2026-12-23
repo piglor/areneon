@@ -57,26 +57,40 @@ impl OwnedData {
 
     /// The moves that take volatiles off their user (`{move, volatiles}` entries); the document may leave the list out.
     fn overwrites(&self) -> Result<Vec<(String, Vec<String>)>, String> {
-        let Some(list) = self.value.get("volatile_overwrites") else {
+        self.volatile_lists("volatile_overwrites", "move")
+    }
+
+    /// The field conditions whose start takes volatiles off the field (`{id, volatiles}` entries); the document may leave the list out.
+    fn field_removals(&self) -> Result<Vec<(String, Vec<String>)>, String> {
+        self.volatile_lists("field_removals", "id")
+    }
+
+    /// A list of `{name_key, volatiles}` entries that the document may leave out.
+    fn volatile_lists(
+        &self,
+        key: &str,
+        name_key: &str,
+    ) -> Result<Vec<(String, Vec<String>)>, String> {
+        let Some(list) = self.value.get(key) else {
             return Ok(Vec::new());
         };
         list.as_array()
-            .ok_or("data: volatile_overwrites is not a list")?
+            .ok_or_else(|| format!("data: {key} is not a list"))?
             .iter()
             .map(|entry| {
                 let name = entry
-                    .get("move")
+                    .get(name_key)
                     .and_then(Value::as_str)
-                    .ok_or("data: an entry of volatile_overwrites has no move")?;
+                    .ok_or_else(|| format!("data: an entry of {key} has no {name_key}"))?;
                 let ids = entry
                     .get("volatiles")
                     .and_then(Value::as_array)
-                    .ok_or("data: an entry of volatile_overwrites has no volatiles")?
+                    .ok_or_else(|| format!("data: an entry of {key} has no volatiles"))?
                     .iter()
                     .map(|v| {
                         v.as_str()
                             .map(str::to_owned)
-                            .ok_or("data: a volatile of volatile_overwrites is not a string")
+                            .ok_or_else(|| format!("data: a volatile of {key} is not a string"))
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok((name.to_owned(), ids))
@@ -172,6 +186,13 @@ impl OwnedData {
             .zip(&overwrite_lists)
             .map(|((m, _), ids)| (m.as_str(), ids.as_slice()))
             .collect();
+        let removals = self.field_removals()?;
+        let removal_lists: Vec<Vec<&str>> = removals.iter().map(|(_, ids)| refs(ids)).collect();
+        let removal_refs: Vec<(&str, &[&str])> = removals
+            .iter()
+            .zip(&removal_lists)
+            .map(|((m, _), ids)| (m.as_str(), ids.as_slice()))
+            .collect();
         let fields = self.counted("field_activations", "id", "duration")?;
         let field_refs: Vec<(&str, i64)> = fields.iter().map(|(m, n)| (m.as_str(), *n)).collect();
         let conditions = self
@@ -242,6 +263,7 @@ impl OwnedData {
             field_activations: &field_refs,
             protocol_starts: &refs(&protocol),
             volatile_overwrites: &overwrite_refs,
+            field_removals: &removal_refs,
         };
         Ok(f(&data))
     }
@@ -635,6 +657,7 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("volatile_overwrites");
+        left_out.as_object_mut().unwrap().remove("field_removals");
         assert!(OwnedData::new(left_out).is_ok());
         for (key, edit) in [
             ("smart_target_moves", serde_json::json!([1])),
@@ -651,6 +674,13 @@ mod tests {
             (
                 "volatile_overwrites",
                 serde_json::json!([{"move": "x", "volatiles": [1]}]),
+            ),
+            ("field_removals", serde_json::json!({})),
+            ("field_removals", serde_json::json!([{"volatiles": []}])),
+            ("field_removals", serde_json::json!([{"id": "x"}])),
+            (
+                "field_removals",
+                serde_json::json!([{"id": "x", "volatiles": [1]}]),
             ),
             ("field_activations", serde_json::json!({})),
             ("field_activations", serde_json::json!([{"id": "x"}])),

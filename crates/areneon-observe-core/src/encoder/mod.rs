@@ -2691,6 +2691,7 @@ mod tests {
             field_activations: &[],
             protocol_starts: &[],
             volatile_overwrites: &[],
+            field_removals: &[],
         }
     }
 

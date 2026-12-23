@@ -163,20 +163,12 @@ export function explainedBy(diff: string, lines: readonly string[]): string {
     const stay = named === undefined ? [] : sinceEntry(lines, named);
     const pair = named !== undefined && stillFails(stay).some((f) => f.mover.endsWith(`: ${named}`));
     if (pair) return " [explained: unknown-still-then-fail]";
-    // a sleeping Pokemon's move the engine lets run (Snore, Sleep Talk) prints `|cant|MON|slp` and then (a forme change may come between) its `|move|`: two lines, one action
-    const asleep = stay.some((l, i) => /^\|cant\|[^|]+\|slp$/.test(l) && stay.slice(i + 1, i + 3).some((m) => m.startsWith(`|move|${l.split("|")[2]}|`)) && l.split("|")[2]?.endsWith(`: ${named}`) === true);
-    return asleep ? " [explained: sleep-usable-move-after-cant]" : "";
+    return "";
   }
   if (diff.includes(": field_last_move: fact ")) {
     // the field's last move is a failed `[still]` move (the Pokemon whose move it is, is that one)
     const last = lines.findLastIndex((l) => l.startsWith("|move|"));
     return last >= 0 && stillFails(lines).some((f) => f.at === last) ? " [explained: unknown-still-then-fail]" : "";
-  }
-  const slot = /: \S+ pending ([a-z]+): fact false engine true$/.exec(diff)?.[1];
-  if (slot !== undefined) {
-    // a slot move called by another move: its `|move|` line carries `[from]move:`
-    const called = lines.some((l) => l.startsWith("|move|") && idOf(l.split("|")[3] ?? "") === slot && /\[from\] ?move: /.test(l));
-    return called ? " [explained: slot-move-called-by-another-move]" : "";
   }
   const flung = /: (?:own|opponent)(?::[a-z])? ([^ ]+) last_item: fact "([a-z0-9]+)" engine null$/.exec(diff);
   if (flung !== null && !lines.some((l) => l.includes("ability: Cud Chew"))) {

@@ -296,6 +296,35 @@ export function volatileOverwrites(dir: string, table: FactsTable): { move: stri
   return out.sort((a, b) => (a.move < b.move ? -1 : 1));
 }
 
+/**
+ * The field conditions whose start takes volatiles off the Pokemon on the field, with no line for the removal of most of them (Gravity grounds a Pokemon that
+ * Magnet Rise or Telekinesis lifted): a `pseudoWeather` move whose condition's `onFieldStart` deletes `pokemon.volatiles[...]` or calls
+ * `pokemon.removeVolatile(...)`, restricted to the format's moves. Read from the pinned moves; a source with no such condition is refused.
+ */
+export function fieldStartRemovals(dir: string, table: FactsTable): { id: string; volatiles: string[] }[] {
+  const source = readFileSync(join(dir, "data", "moves.ts"), "utf8");
+  const ids = new Set(table.moves.map((m) => m.id));
+  const out: { id: string; volatiles: string[] }[] = [];
+  let any = false;
+  for (const block of source.split(/\n\t(?=[a-z0-9]+: \{)/)) {
+    const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
+    const condition = /\n\t\tpseudoWeather: '([a-z0-9]+)',/.exec(block)?.[1];
+    if (id === undefined || condition === undefined) continue;
+    const body = block.slice(block.indexOf("\n\t\tcondition: {"));
+    const start = body.indexOf("\n\t\t\tonFieldStart(");
+    if (start < 0) continue;
+    const end = body.indexOf("\n\t\t\t},", start);
+    const handler = body.slice(start, end < 0 ? undefined : end);
+    const removed = new Set<string>();
+    for (const m of handler.matchAll(/(?:delete pokemon\.volatiles\['([a-z0-9]+)'\]|pokemon\.removeVolatile\('([a-z0-9]+)'\))/g)) removed.add((m[1] ?? m[2]) as string);
+    if (removed.size === 0) continue;
+    any = true;
+    if (ids.has(id)) out.push({ id: condition, volatiles: [...removed].sort() });
+  }
+  if (!any) throw new HistoryFactsDataError("no field condition that removes volatiles found in the engine source");
+  return out.sort((a, b) => (a.id < b.id ? -1 : 1));
+}
+
 /** The history facts' data for an engine checkout, an engine-data table and a format. */
 export function readHistoryFactsData(table: FactsTable, formatId: string = GOLDEN_FORMAT, engineDir: string = process.env.SHOWDOWN_DIR || DEFAULT_SHOWDOWN_DIR): HistoryFactsData {
   const stall = stallMoves(engineDir, table);
@@ -325,6 +354,7 @@ export function readHistoryFactsData(table: FactsTable, formatId: string = GOLDE
     field_activations: fieldActivations(engineDir, table),
     protocol_starts: protocolStarts(engineDir),
     volatile_overwrites: volatileOverwrites(engineDir, table),
+    field_removals: fieldStartRemovals(engineDir, table),
   };
 }
 
@@ -363,6 +393,7 @@ export interface HistoryFactsDataFile {
   field_activations?: { id: string; duration: number }[];
   protocol_starts?: string[];
   volatile_overwrites?: { move: string; volatiles: string[] }[];
+  field_removals?: { id: string; volatiles: string[] }[];
   /** SHA-256 of the JCS bytes of the other fields. */
   history_facts_data_hash: string;
 }
@@ -394,6 +425,7 @@ export function exportHistoryFactsData(commit: string, formatId: string, data: H
     ...((data.multiaccuracy_moves ?? []).length > 0 ? { multiaccuracy_moves: (data.multiaccuracy_moves ?? []).map((m) => ({ move: m.move, hits: m.hits })) } : {}),
     ...((data.protocol_starts ?? []).length > 0 ? { protocol_starts: [...(data.protocol_starts ?? [])] } : {}),
     ...((data.volatile_overwrites ?? []).length > 0 ? { volatile_overwrites: (data.volatile_overwrites ?? []).map((o) => ({ move: o.move, volatiles: [...o.volatiles] })) } : {}),
+    ...((data.field_removals ?? []).length > 0 ? { field_removals: (data.field_removals ?? []).map((r) => ({ id: r.id, volatiles: [...r.volatiles] })) } : {}),
   ...((data.field_activations ?? []).length > 0 ? { field_activations: (data.field_activations ?? []).map((a) => ({ id: a.id, duration: a.duration })) } : {}),
   };
   return { ...body, history_facts_data_hash: historyFactsDataHash(body) };

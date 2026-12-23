@@ -8,12 +8,6 @@
       "max_battles_per_1000": 2
     },
     {
-      "id": "guard-up-mid-turn",
-      "pattern": "^reducer \\S+: \\{.*\\[explained: guard-up-mid-turn\\]$",
-      "reason": "A request in the middle of a turn (a forced switch after Eject Button, U-turn and the like) while a side-wide guard (Quick Guard, Wide Guard) is up: the engine's state has the side condition, the channel carries only the `-singleturn` line of the Pokemon, which the reducer keeps for its stall logic and does not put among the side's conditions. Cause known; open until the reducer reads the guard as a side condition for the rest of the turn. Measured 4 battles in 4,020 over two sweeps (1.0 per 1,000); the ceiling of 2 per 1,000 is twice that rate.",
-      "max_battles_per_1000": 2
-    },
-    {
       "id": "cud-chew-last-item",
       "pattern": "^facts \\S+ \\d+: \\S+ \\S+ last_item: fact \"[a-z0-9]+\" engine null \\[explained: cud-chew-last-item\\]$",
       "reason": "A berry eaten a second time by Cud Chew prints `-activate|MON|ability: Cud Chew` and then `-enditem|MON|BERRY|[eat]`; the engine's Cud Chew runs the berry's eat step directly and does not set `lastItem` (data/abilities.ts), while the line reads like any other eat. Cause known; telling it apart needs the ability's name in the reader, which is left out on purpose. Tagged by the test only when that `-activate` line comes just before the eat.",
@@ -23,24 +17,6 @@
       "id": "thrown-berry-blocked-by-ability",
       "pattern": "^facts \\S+ \\d+: \\S+ \\S+ ate_berry: fact true engine false \\[explained: thrown-berry-blocked-by-ability\\]$",
       "reason": "A Fling at an ally whose ability stops the move (`-activate|TARGET|ability: Telepathy`) still prints the thrown item's `-enditem`; the engine does not feed the berry to the target. An `-activate` of an ability on the target does not always mean a blocked move (Sturdy leaves the hit in place), so the reader cannot read it without the ability's name. Cause known. Tagged by the test only for a thrown berry whose action has such an `-activate` before the item's end.",
-      "max_battles_per_1000": 2
-    },
-    {
-      "id": "gravity-ends-magnet-rise",
-      "pattern": "^facts \\S+ \\d+: \\S+ \\S+ volatile_started magnetrise: in the facts, not in the engine$",
-      "reason": "Gravity deletes the Magnet Rise volatile of every Pokemon silently and prints only `-activate|MON|move: Gravity` (data/moves.ts, the `gravity` condition's `onFieldStart`): no `-end` line comes, so the reader keeps the volatile. Cause known (seen with Forretress, s011711); the reader is left as it is.",
-      "max_battles_per_1000": 2
-    },
-    {
-      "id": "slot-move-called-by-another-move",
-      "pattern": "^facts \\S+ \\d+: \\S+ pending [a-z]+: fact false engine true \\[explained: slot-move-called-by-another-move\\]$",
-      "reason": "A move that puts a condition on a slot (Wish, Future Sight) and is called by another move (Sleep Talk, Metronome) creates it in the engine; the reader opens a slot condition only for a move the Pokemon chose itself (`called` moves are left out, history-facts reader `#move`). Cause known (s011203: Wish by Sleep Talk); open for a follow-up to decide which called moves count.",
-      "max_battles_per_1000": 2
-    },
-    {
-      "id": "sleep-usable-move-after-cant",
-      "pattern": "^facts \\S+ \\d+: \\S+ \\S+ move_actions: fact \\d+ engine \\d+ \\[explained: sleep-usable-move-after-cant\\]$",
-      "reason": "A sleeping Pokemon that uses a move the engine lets it use asleep (Snore) prints `|cant|MON|slp` and directly after it the `|move|` line of that move: one action of the engine, two lines the reader counts as two actions, so `move_actions` is one higher for as long as the Pokemon stays in. Cause known (s011641: Aegislash, Snore); the reader is left as it is until the lines can tell the pair from a real second action.",
       "max_battles_per_1000": 2
     },
     {

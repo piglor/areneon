@@ -58,7 +58,7 @@
 // A line the module cannot place is a typed `HistoryFactsError`; the facts before it stand.
 
 /** The format of the derivation: bump when how a fact is computed from the lines changes. */
-export const HISTORY_FACTS_FORMAT = "history-facts/5";
+export const HISTORY_FACTS_FORMAT = "history-facts/6";
 
 export type HistoryPlayer = "p1" | "p2";
 
@@ -109,6 +109,8 @@ export interface HistoryFactsData {
   readonly protocol_starts?: readonly string[];
   /** The moves that remove some volatiles of their user and copy the target's (Psych Up's crit-stage volatiles): the removal prints no line. Absent: none. */
   readonly volatile_overwrites?: readonly { readonly move: string; readonly volatiles: readonly string[] }[];
+  /** The field conditions whose start takes these volatiles off every Pokemon on the field (Gravity ends Magnet Rise and Telekinesis), derived from the engine. Absent: none. */
+  readonly field_removals?: readonly { readonly id: string; readonly volatiles: readonly string[] }[];
 }
 
 declare const OWN: unique symbol;
@@ -344,6 +346,7 @@ export class HistoryFactsReader {
   readonly #protocolStarts: Set<string>;
   readonly #futureMoves: Set<string>;
   readonly #overwrites: Map<string, readonly string[]>;
+  readonly #fieldRemovals: Map<string, readonly string[]>;
   /** The volatiles a `-start` line gave in the open run of lines (an action), as `occupant → keys`: a move that removes volatiles keeps the ones it has just copied. */
   #fresh = new Map<Occupant, Set<string>>();
 
@@ -372,6 +375,7 @@ export class HistoryFactsReader {
     // A move that starts a slot condition (Future Sight, Doom Desire) prints `-start|USER|move: NAME` for the condition on the target's slot: it is no volatile of the user.
     this.#futureMoves = new Set(data.slot_conditions.flatMap((c) => c.moves));
     this.#overwrites = new Map((data.volatile_overwrites ?? []).map((o) => [o.move, o.volatiles] as const));
+    this.#fieldRemovals = new Map((data.field_removals ?? []).map((r) => [r.id, r.volatiles] as const));
   }
 
   /** Reads one line. Never throws: a refusal is kept for `facts()`. */
@@ -535,8 +539,10 @@ export class HistoryFactsReader {
   }
 
   #line(line: Line): void {
+    // The Pokemon whose `cant` came just before: a sleeping one's move (Snore, Sleep Talk) follows it as one action, with lines of effect between
+    // (a forme change, a confusion that ends); an action of anyone, or the move itself, ends the pair.
     const justCant = this.#lastCant;
-    this.#lastCant = null;
+    if (ACTION_END.has(line.kind)) this.#lastCant = null;
     this.#resolveStall(line);
     // A blocking ability's `cant` (it has an `[of]`) is part of the move it stops: that action is still open when it comes.
     if (ACTION_END.has(line.kind) && !this.#nestedMove(line) && !(line.kind === "cant" && line.tags.has("of"))) {
@@ -577,6 +583,7 @@ export class HistoryFactsReader {
       case "-item": this.#item(line); break;
       case "-transform": this.#transform(a[0], a[1]); break;
       case "-start": this.#volatileStart(a[0], a[1]); break;
+      case "-fieldstart": this.#fieldStart(a[0]); break;
       case "-end":
         this.#volatileEnd(a[0], a[1]);
         this.#slotLands(a[0], a[1]);
@@ -755,9 +762,11 @@ export class HistoryFactsReader {
     const slotLetter = target === null ? undefined : (target[2] ?? this.#lastLetter.get(`${target[1]}:${target[3]}`));
     let slot: Action["slot"] = null;
     const creating = this.#data.slot_conditions.find((c) => c.moves.includes(move));
-    if (creating !== undefined && !called && target !== null && slotLetter !== undefined) slot = { side: target[1] as HistoryPlayer, letter: slotLetter, id: creating.id, move };
+    if (creating !== undefined && target !== null && slotLetter !== undefined) slot = { side: target[1] as HistoryPlayer, letter: slotLetter, id: creating.id, move };
     if (this.#action !== null && called && !this.#actionSources.has(toId(from))) {
       this.#action.nested = true;
+      // A slot move another move called (Wish through Sleep Talk) opens its slot with the action it runs in, unless a failure follows.
+      if (slot !== null && this.#action.slot === null) this.#action.slot = slot;
       // A move another effect made this Pokemon run (a reflected move, a called one) overwrites its own last result.
       if (this.#action.occupant !== occupant) occupant.result = "unknown";
       if (this.#stall.has(move)) this.#pending = { side, letter, move };
@@ -995,6 +1004,17 @@ export class HistoryFactsReader {
     if (fresh === undefined) this.#fresh.set(found.occupant, (fresh = new Set()));
     fresh.add(key);
     if (!found.occupant.volatiles.has(key)) found.occupant.volatiles.set(key, { started_turn: this.#turn, after_residual: this.#residualRan() });
+  }
+
+  /** `-fieldstart|move: NAME` of a field condition whose start takes volatiles off the Pokemon on the field: they are gone, with no line of their own (Gravity). */
+  #fieldStart(name: string | undefined): void {
+    const removed = this.#fieldRemovals.get(effectId(name ?? ""));
+    if (removed === undefined) return;
+    for (const side of Object.values(this.#sides)) {
+      for (const occupant of side.active.values()) {
+        if (occupant !== null && !occupant.unknown) for (const id of removed) occupant.volatiles.delete(id);
+      }
+    }
   }
 
   /** `-copyboost|USER|TARGET|[from] move: NAME` of a move that removes some of its user's volatiles and copies the target's: the ones it did not just copy are gone, with no line. */

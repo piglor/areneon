@@ -13,6 +13,7 @@ import {
   externalActionSources,
   gemTags,
   fieldActivations,
+  fieldStartRemovals,
   goldenHistoryFactsData,
   hitLoopMoves,
   HISTORY_FACTS_DIR,
@@ -134,6 +135,21 @@ describe("the hit-loop and field-activation data", () => {
   it("reads the smartTarget, multiaccuracy and -fieldactivate moves of the format from the engine's source", () => {
     expect(hitLoopMoves(DEFAULT_SHOWDOWN_DIR, table)).toEqual({ smart: ["dragondarts"], multiaccuracy: [{ move: "populationbomb", hits: 10 }, { move: "tripleaxel", hits: 3 }] });
     expect(fieldActivations(DEFAULT_SHOWDOWN_DIR, table)).toEqual([{ id: "fairylock", duration: 2 }]);
+  });
+
+  it("reads the volatiles a field condition's start removes (Gravity) from the engine's source, and refuses a source without one", () => {
+    expect(fieldStartRemovals(DEFAULT_SHOWDOWN_DIR, table)).toEqual([{ id: "gravity", volatiles: ["bounce", "fly", "magnetrise", "skydrop", "telekinesis", "twoturnmove"] }]);
+    // a format without Gravity has none of its own, and the source still has one
+    expect(fieldStartRemovals(DEFAULT_SHOWDOWN_DIR, { ...table, moves: table.moves.filter((m) => m.id !== "gravity") })).toEqual([]);
+    const dir = mkdtempSync(join(tmpdir(), "field-removals-"));
+    try {
+      mkdirSync(join(dir, "data"), { recursive: true });
+      const moves = readFileSync(join(DEFAULT_SHOWDOWN_DIR, "data", "moves.ts"), "utf8").replaceAll("pokemon.removeVolatile(", "pokemon.dropVolatile(").replaceAll("delete pokemon.volatiles[", "delete pokemon.vols[");
+      writeFileSync(join(dir, "data", "moves.ts"), moves);
+      expect(() => fieldStartRemovals(dir, table)).toThrow(/no field condition that removes volatiles/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("refuses a format that has an item shortening a multiaccuracy move (Loaded Dice)", () => {

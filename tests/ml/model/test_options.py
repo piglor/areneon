@@ -25,7 +25,7 @@ from tests.ml.model.support import TINY_ENCODER, TINY_MODEL, game
 
 # Pinned for the active regulation: the bytes the encoder and a seeded network give with no option.
 TODAY_CHECKPOINT_ID = "1a92ea6c2714232949f7e0249d59dd6f2c9a2e3a5813fccef9fbe122c9269cfa"
-TODAY_ENCODER_VERSION = "enc2:52bdb77b8c33fbfee11257622b8d109ef0f07cc00ec911b043ce14dedd0f4eb2"
+TODAY_ENCODER_VERSION = "enc3:937deb38beddebf0560aba5c4ce2d170a811ecafe7149b8baee35c5230c3cf91"
 
 
 @pytest.fixture
