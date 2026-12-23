@@ -112,13 +112,16 @@ describe("the sheet pool", () => {
     const script = `
       import { readdirSync } from "node:fs";
       import { SheetPool } from ${JSON.stringify(new URL("../src/sheet-pool.ts", import.meta.url).href)};
+      const threads = () => readdirSync("/proc/self/task");
+      const others = threads();
       const pool = new SheetPool(2, {}, ${JSON.stringify(standIn(HANGS))}, ${JSON.stringify({ ...LIMITS, sheet_task_ms: 400 })});
-      const threads = () => readdirSync("/proc/self/task").length;
-      const busy = threads();
+      const own = threads().filter((id) => !others.includes(id));
       const said = await pool.build(1, { ends: [0] }).catch((error) => error.name);
       await pool.close();
-      console.log(said, threads() <= busy - 2);`;
-    expect(spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 })).toMatchObject({ status: 0, signal: null, stdout: "SheetPoolError true\n" });
+      // The pool's own threads, not a count: Node starts and ends others when it likes. One that stays keeps this loop, and the limit below ends it.
+      while (threads().some((id) => own.includes(id))) await new Promise((next) => setTimeout(next, 5));
+      console.log(said, own.length);`;
+    expect(spawnSync(process.execPath, ["--input-type=module", "-e", script], { encoding: "utf8", timeout: 60_000 })).toMatchObject({ status: 0, signal: null, stdout: "SheetPoolError 2\n" });
   });
 
   it("fails when a thread cannot start", async () => {

@@ -165,7 +165,7 @@ def test_it_keeps_its_process_number() -> None:
     done = subprocess.run(
         [sys.executable, "-c", code],
         cwd=ROOT,
-        env={**os.environ, "PYTHONPATH": str(ROOT)},
+        env={**os.environ, "PYTHONPATH": f"{ROOT}:{ROOT / 'ml'}:{ROOT / 'packages/schema/python'}"},
         capture_output=True,
         text=True,
         check=True,
