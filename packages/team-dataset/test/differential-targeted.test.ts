@@ -109,7 +109,7 @@ describe("the targeted battles", () => {
     const names = combinations(list).map(combinationName);
     expect(new Set(names).size).toBe(names.length);
     expect(pool.possible.length).toBeGreaterThan(0);
-    expect([...pool.possible.map((p) => combinationName(p.combination)), ...pool.impossible].sort()).toEqual([...names].sort());
+    expect([...pool.possible.map((p) => combinationName(p.combination)), ...pool.impossible].sort()).toEqual([...names, ...Object.keys(list.equal_handlers.apart)].sort());
     expect(names).toEqual(expect.arrayContaining(["terrainpulse+parentalbond > ability:seedsower", "weatherball+parentalbond+skillswap > ability:sandspit", "dualwingbeat+infiltrator > ability:mummy > reflect", "earthquake > item:rockyhelmet", "dualwingbeat > ability:seedsower > held item:grassyseed", "parentalbond > ability:seedsower > beside ability:mimicry", "tripleaxel+drizzle > ability:wanderingspirit"]));
   });
 
@@ -151,7 +151,7 @@ describe("the targeted battles", () => {
     const battles = [];
     for (const index of indices) {
       const { spec, combination, seat } = targetedSpec(engine, "reach", pool, index, 20);
-      battles.push({ index, targeted: reachedOf(pool, spec, await traceOf(engine, spec), combination, seat) });
+      battles.push({ index, targeted: reachedOf(engine, pool, spec, await traceOf(engine, spec), combination, seat) });
     }
     expect(battles.filter((b) => b.targeted.reached).length).toBeGreaterThan(indices.length / 2);
   });
@@ -270,8 +270,8 @@ describe("whether a battle reached its combination", () => {
 
 // The players of these battles know both teams and what the battle is for. They exist to compare two engines, so no code that trains,
 // evaluates or serves a policy may reach them.
-const NAMES = /\b(targetedSpec|targetedPool|targetedActor|sourceActor|sourceSet)\b|["'][^"']*\/differential-(targeted|changed-source)(\.ts)?["']/;
-const ALLOWED = new Set(["packages/team-dataset/src/differential-changed-source.ts", "packages/team-dataset/src/differential-targeted.ts", "packages/team-dataset/src/native-campaign-cli.ts", "packages/team-dataset/src/native-campaign.ts"]);
+const NAMES = /\b(targetedSpec|targetedPool|targetedActor|sourceActor|sourceSet|equalActor|equalLeads)\b|["'][^"']*\/differential-(targeted|changed-source|equal-pairs)(\.ts)?["']/;
+const ALLOWED = new Set(["packages/team-dataset/src/differential-changed-source.ts", "packages/team-dataset/src/differential-equal-pairs.ts", "packages/team-dataset/src/differential-targeted-list.ts", "packages/team-dataset/src/differential-targeted.ts", "packages/team-dataset/src/native-campaign-cli.ts", "packages/team-dataset/src/native-campaign.ts"]);
 const SKIP = new Set(["node_modules", "dist", "vendor", "fixtures", "test", "tests", "coverage", "private-data", "docs", "__pycache__", "target"]);
 
 const scan = (file: string, text: string): string[] => (NAMES.test(text) && !ALLOWED.has(file) ? [file] : []);

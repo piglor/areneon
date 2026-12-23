@@ -322,7 +322,7 @@ function targetedOf(engine: Engine, fresh: CampaignSource, pool: GenerationTeamP
     const t0 = performance.now();
     const { spec, combination, seat } = targetedSpec(engine, seed, drawn, index, maxTurns);
     const trace = await traceOf(engine, spec, { onProgress: (p) => void (last = p) });
-    return { trace, ms: performance.now() - t0, targeted: reachedOf(drawn, spec, trace, combination, seat) };
+    return { trace, ms: performance.now() - t0, targeted: reachedOf(engine, drawn, spec, trace, combination, seat) };
   };
   const expected = (index: number): ExpectedBattle => {
     const { spec } = targetedSpec(engine, seed, drawn, index, maxTurns);
