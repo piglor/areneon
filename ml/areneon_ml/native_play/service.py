@@ -819,15 +819,16 @@ class InferenceService:
         queries = [q for item in batch for q in item.queries]
         _, _, probabilities = self.inference.forward_rows(role, bucket, queries)
         self.replays_served += 1
+        # before the answers are out: the queries are views of the sections' memory, which a worker
+        # may overwrite as soon as it has its answer. Only a row that is kept is copied.
+        reservoir = self._reservoirs.setdefault((role, bucket), cache.Reservoir())
+        for query in queries:
+            reservoir.offer(query)
         at = 0
         for item in batch:
             n = len(item.queries)
             self.rings[item.ring].complete(item.section, probabilities[at : at + n])
             at += n
-        # after the answers are out: sampling the rows never delays a worker
-        reservoir = self._reservoirs.setdefault((role, bucket), cache.Reservoir())
-        for query in queries:
-            reservoir.offer(query)
 
     # -- workers ------------------------------------------------------------------------------
 
