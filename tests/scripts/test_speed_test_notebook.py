@@ -34,10 +34,6 @@ MODULES = {"np": "scripts/native_profile.py", "st": "scripts/speed_test.py"}
 #: Files the notebook runs from its pinned commit.
 PINNED_FILES = (
     *MODULES.values(),
-    st.CONFIG,
-    st.PLAN,
-    st.NATIVE_PROFILE,
-    st.MORE_THREADS_PROFILE,
     "packages/team-dataset/scripts/opponent-sheet-source.ts",
     "packages/team-dataset/scripts/native-sheet-config.ts",
     "scripts/native_module_release.py",
@@ -182,7 +178,11 @@ def test_the_working_tree_defines_every_function_and_keyword_the_notebook_uses()
 
 def test_the_pinned_commit_has_every_file_function_and_keyword_the_notebook_uses() -> None:
     pin = _pinned()
-    for path in PINNED_FILES:
+    helper = _git("show", f"{pin}:{MODULES['st']}").stdout
+    names = ("CONFIG", "PLAN", "NATIVE_PROFILE", "MORE_THREADS_PROFILE")  # the pin's own files
+    own = [re.search(rf'^{name} = "(.+)"$', helper, re.MULTILINE) for name in names]
+    assert all(own)
+    for path in (*PINNED_FILES, *(found[1] for found in own if found is not None)):
         assert _git("cat-file", "-e", f"{pin}:{path}").returncode == 0, f"{path} is not in the pin"
     _check_calls(lambda path: _git("show", f"{pin}:{path}").stdout)
 

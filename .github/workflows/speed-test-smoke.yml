@@ -9,7 +9,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/speed-test-smoke.yml
-      - config/throughput/colab-speed-test-inputs.json
+      - config/throughput/colab-speed-test-inputs-2.json
       - config/training/colab-speed-test-inputs.json
       - notebooks/speed-test.ipynb
       - packages/team-dataset/src/opponent-sheet-source.ts
