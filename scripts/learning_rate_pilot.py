@@ -7,9 +7,12 @@ directory). What is played and how it is judged stands in `config/experiments/le
 * two variants of the experiment's control arm, which differ only in the learning rate and the epochs;
 * after every generation the check for a collapsed network, and what the experiment's own limits would stop a run for;
 * matches against a scripted player at two generations, on the same teams and seats for every run, beside the training;
-* after every generation one packed copy of what the run needs to go on, so a lost session costs one generation.
+* one session plays one run and gives one block; `compare` takes the blocks and applies the rule;
+* if the owner switches it on, after every generation a packed copy of what the run needs to go on in another session.
 
-Synthetic data only. The packed copies are deleted when a run is finished.
+Synthetic data only.
+
+    python3 -m scripts.learning_rate_pilot compare STEADY.json RISING.json
 """
 
 # ruff: noqa: E501  (prose comments and rule messages read better unwrapped)
@@ -24,6 +27,7 @@ import shutil
 import signal
 import statistics
 import subprocess
+import sys
 import tarfile
 import time
 from collections.abc import Callable, Iterable, Mapping, Sequence
@@ -54,6 +58,10 @@ CHECKED = (0, 1)
 #: Games of one pair of teams, one from each seat; a pair's score is 0 to 4 half-games.
 SEATS, HALVES = 2, 4
 POLL_SECONDS = 15.0
+#: One evaluation game, as measured on a desktop PC; nobody has measured it on the rented machine.
+MATCH_SECONDS = 1.1
+#: On top of an expected time: another start, and the matches that take cores from the training.
+SPARE = 1.25
 #: What a generation holds that only the newest one, or one still to be evaluated, needs to go on.
 BULKY = re.compile(r"stream\.jsonl|learner-[0-9]+\.safetensors|episodes/.*")
 GENERATION = re.compile(r"g([0-9]{6})")
@@ -118,7 +126,7 @@ class Stage:
     smoke: bool = False
 
     def folder(self, run: Run) -> Path:
-        return self.root / FILES / run.key
+        return self.root / FILES / ("smoke" if self.smoke else "pilot") / run.key
 
     @property
     def teams(self) -> Path:
@@ -188,10 +196,7 @@ def health(stage: Stage, run_dir: Path, generation: int) -> dict[str, Any]:
 
 
 def evaluate(stage: Stage, run_dir: Path, generation: int, games: int) -> list[int]:
-    """The score of each pair of teams, in half-games, of one generation against the declared player.
-
-    The command plays its other matches too. They are not read.
-    """
+    """The score of each pair of teams, in half-games, of one generation in the declared match."""
     declared = stage.declaration["evaluation"]
     out = run_dir.with_name(f"progress-g{generation}")
     shutil.rmtree(out, ignore_errors=True)
@@ -201,6 +206,7 @@ def evaluate(stage: Stage, run_dir: Path, generation: int, games: int) -> list[i
         "--games": str(games),
         "--record-games": "2",
         "--progress-dir": str(out),
+        "--only-match": declared["match"],
         "--evaluation-key": declared["key"],
         "--eval-dataset-dir": str(stage.teams),
         "--eval-dataset-hash": stage.team_file["sets"][0]["dataset_hash"],
@@ -247,16 +253,27 @@ def manifest(run_dir: Path, generation: int) -> dict[str, Any]:
     return st.read_json(run_dir / "generations" / f"g{generation:06d}" / "manifest.json")
 
 
+def metrics_file(run_dir: Path, generation: int) -> Path:
+    return run_dir / "metrics" / f"g{generation:06d}.json"
+
+
+def ended(run_dir: Path, generation: int) -> float:
+    """When the generation was finished: the time of its last file."""
+    return (run_dir / "generations" / f"g{generation:06d}" / "manifest.json").stat().st_mtime
+
+
 def facts_of(run_dir: Path, generation: int, report: Mapping[str, Any]) -> dict[str, Any]:
     """What the result says of one generation, from its own records and the health check's report."""
     where = run_dir / "generations" / f"g{generation:06d}"
     trained = st.read_json(where / "train-report.json")
-    metrics = st.read_json(run_dir / "metrics" / f"g{generation:06d}.json")
+    timed = metrics_file(run_dir, generation)
+    # The loop writes it after the generation: a start that was ended between the two leaves none.
+    phases = st.read_json(timed)["phase_ms"].values() if timed.is_file() else None
     roles = report["roles"]
     return {
         "generation": generation,
         "checkpoints": manifest(run_dir, generation)["checkpoints"],
-        "seconds": sum(metrics["phase_ms"].values()) // 1000,
+        "seconds": None if phases is None else sum(phases) // 1000,
         "alarms": [
             f"{role}: {a['check']}" for role in sorted(roles) for a in roles[role]["alarms"]
         ],
@@ -321,8 +338,8 @@ def digest(path: Path) -> str:
 
 
 class Keeper:
-    """Two packed copies of each run, written in turn over the same two files: one is always whole, and a file that is
-    written over does not fill Drive's bin as a deleted one does."""
+    """Two packed copies of each run, written in turn over the same two files: one is always whole. Drive may keep
+    earlier versions and deleted files for a while; only the owner can empty its bin."""
 
     def __init__(self, store: st.Store) -> None:
         self.store = store
@@ -349,6 +366,8 @@ class Keeper:
         shutil.copyfile(packed, self._packed(run, slot))
         note = {"slot": slot, "generation": newest, "sha256": digest(packed)}
         self.store.save(f"copy-{run.key}-{slot}", note)
+        size = packed.stat().st_size / 1e6
+        print(f"{run.key}: stored generation {newest}, {size:.0f} MB", flush=True)
         packed.unlink()
         return newest
 
@@ -371,7 +390,6 @@ class Keeper:
         for slot in (0, 1):
             packed = self._packed(run, slot)
             if packed.is_file():
-                packed.write_bytes(b"")  # so that the bin gets an empty file
                 packed.unlink()
             (self.store.directory / f"copy-{run.key}-{slot}.json").unlink(missing_ok=True)
 
@@ -384,7 +402,7 @@ Match = Callable[[Stage, Path, int, int], list[int]]
 
 @dataclass
 class Session:
-    """What one Run all does: it goes on where the results directory says an earlier one stopped."""
+    """What one Run all does: it plays one run, and goes on where the files it finds say an earlier one stopped."""
 
     stage: Stage
     store: st.Store
@@ -394,6 +412,10 @@ class Session:
     popen: Callable[..., Any] = subprocess.Popen
     check: Callable[[Stage, Path, int], dict[str, Any]] = health
     match: Match = evaluate
+    #: Whether packed copies of the networks go to the store, so that a session on another machine can go on.
+    copies: bool = False
+    #: Whether this session has said when the run will end.
+    told: bool = False
     pool: ThreadPoolExecutor = field(default_factory=lambda: ThreadPoolExecutor(2))
     asked: dict[tuple[str, int], Future[None]] = field(default_factory=dict)
 
@@ -483,6 +505,7 @@ class Session:
     def _train(self, run: Run, run_dir: Path) -> int:
         """One start of the loop, watched; its exit code, or 0 when it was ended because the run is out."""
         step = loop_step(self.stage, run)
+        before = len(self.rows(run))
         with run_dir.with_name("loop.log").open("a") as log:
             child = self.popen(
                 list(step.argv),
@@ -494,8 +517,9 @@ class Session:
             )
             try:
                 while child.poll() is None:
-                    if self._look(run, run_dir) and self.out(run) is not None:
+                    if self._look(run, run_dir, alive=True) and self.out(run) is not None:
                         return 0
+                    self._expect(run, run_dir, before)
                     if self.clock() > self.deadline:
                         raise Refused(
                             f"the time limit was reached in {run.key}. Run all again goes on from here"
@@ -505,16 +529,46 @@ class Session:
             finally:
                 end(child)
 
-    def _look(self, run: Run, run_dir: Path) -> bool:
+    def _expect(self, run: Run, run_dir: Path, before: int) -> None:
+        """Says once a session when the run will end, and stops it when that is past the time limit.
+
+        Known as soon as this start has brought two generations: the first one holds the start itself. With copies a later
+        session can go on, so then it is only said.
+        """
+        made = len(self.rows(run))
+        if self.told or self.stage.smoke or made < before + 2:
+            return
+        self.told = True
+        pace = (ended(run_dir, made) - ended(run_dir, before + 1)) / (made - before - 1)
+        left = int(self.stage.declaration["generations"]) - made
+        # The other matches are played beside the training; the last one comes after it.
+        needs = SPARE * (left * pace + max(self.games.values()) * MATCH_SECONDS) / 3600
+        limit = (self.deadline - self.clock()) / 3600
+        said = (
+            f"{pace:.0f} s a generation and {left} generations left: {run.key} needs about {needs:.1f} more hours, and the "
+            f"time limit is in {limit:.1f} hours (the first five generations are slower than later ones, so the need can "
+            "be less)"
+        )
+        print(said, flush=True)
+        if needs > limit and not self.copies:
+            raise Refused(
+                f"stopped, because the run does not fit into this session. {said}. Raise the time limit if the "
+                "machine may run that long; on this machine Run all then goes on from here"
+            )
+
+    def _look(self, run: Run, run_dir: Path, *, alive: bool = False) -> bool:
         """Takes in every new generation: its check, its copy, its match. True when nothing is left to train."""
         rows = self.rows(run)
-        new = [g for g in committed(run_dir) if g > len(rows)]
+        here = committed(run_dir)
+        new = [g for g in here if g > len(rows)]
+        if alive and new and not metrics_file(run_dir, here[-1]).is_file():
+            new.pop()  # the loop is about to write it
         for generation in new:
             rows.append(facts_of(run_dir, generation, self.check(self.stage, run_dir, generation)))
             self.store.save(run.key, {"generations": rows})
             row = rows[-1]
             print(
-                f"{run.key} generation {generation}: {row['seconds']} s, preview spread {row['preview_spread']}, "
+                f"{run.key} generation {generation}: {row['seconds'] or '?'} s, preview spread {row['preview_spread']}, "
                 f"value_sd {row['preview_value_sd']}",
                 flush=True,
             )
@@ -522,7 +576,7 @@ class Session:
                 print(f"{run.key}: OUT, {why}", flush=True)
                 return True
         due = [g for g in self.games if g <= len(rows) and g not in self.scores(run)]
-        if new:
+        if new and self.copies:
             self.keeper.save(run, run_dir, due)
         for generation in due:
             if (run.key, generation) not in self.asked:
@@ -555,41 +609,9 @@ class Session:
                 self.keeper.forget(run)
                 shutil.rmtree(self.stage.folder(run), ignore_errors=True)
 
-    # -- all of them --
-
     def runs(self) -> list[Run]:
         declared = self.stage.declaration
         return [Run(name, seed) for seed in declared["seeds"] for name in declared["variants"]]
-
-    def play_all(self, *, second_seed: bool) -> None:
-        """The first seed of every variant, then the second seed if it is wanted, still tells something and fits."""
-        first = self.stage.declaration["seeds"][0]
-        for run in self.runs():
-            if run.seed == first:
-                self.play(run)
-        self.wait()
-        self.clear()
-        later = [run for run in self.runs() if run.seed != first]
-        if not second_seed or not later:
-            return
-        if any(self.out(run) is not None for run in self.runs()):
-            print("The second seed is left out: a variant is out already.")
-            return
-        if not any(self.rows(run) for run in later) and not self._fits(len(later)):
-            print("The second seed is left out: it would pass the time limit.")
-            return
-        for run in later:
-            self.play(run)
-        self.wait()
-        self.clear()
-
-    def _fits(self, runs: int) -> bool:
-        """Whether that many runs would finish by the time limit, at the speed of those before them."""
-        took = [
-            sum(row["seconds"] for row in self.rows(run)) for run in self.runs() if self.rows(run)
-        ]
-        # A quarter more: the time between the generations and the last matches are not in it.
-        return bool(self.clock() + 1.25 * runs * max(took) <= self.deadline)
 
 
 def end(child: Any, kill: Callable[[int, int], None] = os.killpg, patience: float = 60) -> None:
@@ -639,8 +661,6 @@ def verdict(
             "start": False,
             "why": "both variants are out: the Preview network needs a rate of its own",
         }
-    if not seeds:
-        return {"winner": None, "start": False, "why": "not finished: Run all again goes on"}
     early, late = sorted(int(g) for g in declaration["evaluation"]["games"])
     count = len(seeds[0][left[0]][late])
     times = declaration["standard_errors"]
@@ -692,54 +712,120 @@ COLUMNS = (
 )
 
 
-def summarise(session: Session, commit: str) -> dict[str, Any]:
-    """The block to send back. A run that is not finished is in it, and decides nothing."""
-    declared = session.stage.declaration
-    runs: list[dict[str, Any]] = []
-    for run in session.runs():
-        rows = session.rows(run)
-        if not rows:
-            continue
-        shown = {
-            str(g): dict(zip(("score", "error"), mean_and_error(pairs), strict=True))
-            | {"games": SEATS * len(pairs)}
-            for g, pairs in sorted(session.scores(run).items())
-        }
-        runs.append(
-            {
-                "variant": run.variant,
-                "seed": run.seed,
-                "out": session.out(run),
-                "finished": session.finished(run),
-                "hours": sum(row["seconds"] for row in rows) / 3600,
-                "scores": shown,
-                "generations": [[row[name] for name in COLUMNS] for row in rows],
-            }
-        )
-    out = {
-        name: next(
-            (why for r in session.runs() if r.variant == name and (why := session.out(r))), None
-        )
-        for name in declared["variants"]
+def block(session: Session, run: Run, pins: Mapping[str, str]) -> dict[str, Any]:
+    """The block of one run, to send back: what `compare` needs, and what happened. One run alone decides nothing."""
+    stage, rows = session.stage, session.rows(run)
+    scores = session.scores(run)
+    shown = {
+        str(g): dict(zip(("score", "error"), mean_and_error(pairs), strict=True))
+        | {"games": SEATS * len(pairs), "pairs": pairs}
+        for g, pairs in sorted(scores.items())
     }
-    left = [name for name in declared["variants"] if out[name] is None]
-    seeds = [
-        {name: session.scores(Run(name, seed)) for name in left}
-        for seed in declared["seeds"]
-        if left and all(session.finished(Run(name, seed)) for name in left)
-    ]
     return {
         "format": FORMAT,
-        "commit": commit,
-        "variants": declared["variants"],
+        "pins": dict(pins),
+        "declaration": digest(stage.root / DECLARATION),
+        "teams": stage.team_file["sets"][0]["dataset_hash"],
+        "smoke": stage.smoke,
+        "variant": run.variant,
+        "seed": run.seed,
+        "out": session.out(run),
+        "finished": session.finished(run),
+        "hours": sum(row["seconds"] or 0 for row in rows) / 3600,
+        "scores": shown,
         "columns": COLUMNS,
-        "runs": runs,
-        "verdict": verdict(declared, out, seeds),
+        "generations": [[row[name] for name in COLUMNS] for row in rows],
+        "alarms": {str(row["generation"]): row["alarms"] for row in rows if row["alarms"]},
         "notes": list(LIMITS),
     }
 
 
-def complete(session: Session) -> bool:
-    """Whether the first seed of every variant is finished: then there is a verdict."""
-    first = session.stage.declaration["seeds"][0]
-    return all(session.finished(run) for run in session.runs() if run.seed == first)
+#: What has to be the same in all blocks: otherwise they are not one experiment.
+SAME = ("pins", "declaration", "teams")
+
+
+def compare(root: Path, blocks: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """The verdict over the blocks of one seed, or of both: every variant once for each seed."""
+    declared = st.read_json(root / DECLARATION)
+    for one in blocks:
+        name = f"{one.get('variant')} {one.get('seed')}"
+        if one.get("format") != FORMAT:
+            raise Refused(f"{name}: this is no block of the pilot")
+        if one["smoke"]:
+            raise Refused(f"{name}: this is a smoke, which says nothing about the settings")
+        if not one["finished"]:
+            raise Refused(f"{name}: this run is not finished")
+        if missing := {"commit", "module", "ledger"} - one["pins"].keys():
+            raise Refused(f"{name}: the block does not name its {', '.join(sorted(missing))}")
+    for field_name in SAME:
+        if any(one[field_name] != blocks[0][field_name] for one in blocks):
+            raise Refused(f"the blocks were not made with the same {field_name}")
+    given = sorted((one["seed"], one["variant"]) for one in blocks)
+    seeds = declared["seeds"]
+    if given not in [
+        sorted((seed, name) for seed in seeds[:count] for name in declared["variants"])
+        for count in range(1, len(seeds) + 1)
+    ]:
+        raise Refused(
+            "every variant is needed exactly once for the first seed, or once for each seed"
+        )
+    if blocks[0]["declaration"] != digest(root / DECLARATION):
+        raise Refused("the blocks were made with another declaration than this checkout's")
+    out = {
+        name: next((one["out"] for one in blocks if one["variant"] == name and one["out"]), None)
+        for name in declared["variants"]
+    }
+    left = [name for name in declared["variants"] if out[name] is None]
+    wanted_pairs = {g: n // SEATS for g, n in declared["evaluation"]["games"].items()}
+    played: list[dict[str, dict[int, list[int]]]] = []
+    for seed in sorted({one["seed"] for one in blocks}):
+        own = {one["variant"]: one["scores"] for one in blocks if one["seed"] == seed}
+        for name in left:
+            if {g: len(match["pairs"]) for g, match in own[name].items()} != wanted_pairs:
+                raise Refused(f"{name} {seed}: its matches are not the declared ones")
+        played.append({name: {int(g): m["pairs"] for g, m in own[name].items()} for name in left})
+    return {
+        "format": FORMAT,
+        **{name: blocks[0][name] for name in SAME},
+        "out": out,
+        "verdict": verdict(declared, out, played),
+        "notes": list(LIMITS),
+    }
+
+
+def complete(session: Session, run: Run) -> bool:
+    """Whether the run is trained and has both matches, or is out."""
+    return session.finished(run)
+
+
+BEGIN, END = "=== RESULT JSON BEGIN ===", "=== RESULT JSON END ==="
+
+
+def read_block(path: Path) -> dict[str, Any]:
+    """A block as the notebook saves it, or as it was copied with its marker lines."""
+    text = path.read_text()
+    if BEGIN in text:
+        text = text.split(BEGIN, 1)[1].split(END, 1)[0]
+    found: dict[str, Any] = json.loads(text)
+    return found
+
+
+def main(argv: Sequence[str]) -> int:
+    if argv[:1] != ["compare"] or not argv[1:]:
+        print(
+            "usage: python3 -m scripts.learning_rate_pilot compare BLOCK.json ...", file=sys.stderr
+        )
+        return 2
+    try:
+        found = compare(
+            Path(__file__).resolve().parents[1], [read_block(Path(a)) for a in argv[1:]]
+        )
+    except (Refused, OSError, json.JSONDecodeError) as exc:
+        print(f"refused: {exc}", file=sys.stderr)
+        return 1
+    print(json.dumps(found, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
