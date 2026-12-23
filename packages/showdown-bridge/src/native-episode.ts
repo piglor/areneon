@@ -106,10 +106,10 @@ const MESSAGES: Record<NativeRecordCode, string> = {
 };
 
 /**
- * The candidate rule the pinned native engine's own lists apply, or none. A game in which the rule matters, played by an engine
+ * The candidate rule the pinned native engine's own lists apply, or `null` for none. A game in which the rule matters, played by an engine
  * without it, was chosen from a longer list than its Episode would name, so it is refused. It changes with the pin (the pin's test says so).
  */
-export const NATIVE_CANDIDATE_RULE: typeof CANDIDATE_RULE | undefined = undefined;
+export const NATIVE_CANDIDATE_RULE: typeof CANDIDATE_RULE | null = null;
 
 export class NativeRecordError extends Error {
   override name = "NativeRecordError";
@@ -204,7 +204,7 @@ export async function nativeSeatEpisodes(
   run_id: string,
   sides: Record<Player, string>,
   manifest: VersionManifest,
-  { verify = true, candidate_rule = NATIVE_CANDIDATE_RULE }: { verify?: boolean; candidate_rule?: typeof CANDIDATE_RULE | undefined } = {},
+  { verify = true, candidate_rule = NATIVE_CANDIDATE_RULE }: { verify?: boolean; candidate_rule?: typeof CANDIDATE_RULE | null } = {},
 ): Promise<Episode[]> {
   const source = nativeEpisodeSource(record, { teams: pool.teams, manifest });
   const episodes: Episode[] = [];

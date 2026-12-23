@@ -54,7 +54,7 @@ describe("the vendored Ninjask pin", () => {
   });
 
   it("names the candidate rule its own lists apply: none at the first pin, and every later one has it", () => {
-    expect(NATIVE_CANDIDATE_RULE).toBe(PINNED_NINJASK_COMMIT.startsWith("44618a3a") ? undefined : CANDIDATE_RULE);
+    expect(NATIVE_CANDIDATE_RULE).toBe(PINNED_NINJASK_COMMIT.startsWith("44618a3a") ? null : CANDIDATE_RULE);
   });
 
   it("is initialised in a run that requires it (ARENEON_REQUIRE_NINJASK=1)", () => {
