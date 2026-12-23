@@ -23,10 +23,9 @@ from areneon_contracts.backend_admission import (
 from areneon_ml.loop.driver import LoopError
 
 
-def _entry(config: Any) -> dict[str, Any] | None:
-    found = config.raw["generation"].get("backends")
-    entry: dict[str, Any] | None = None if not found else found[0]
-    return entry
+def _entry(config: Any, kind: str = "battle-native") -> dict[str, Any] | None:
+    found: list[dict[str, Any]] = config.raw["generation"].get("backends", [])
+    return next((entry for entry in found if entry["kind"] == kind), None)
 
 
 def routing_of(config: Any) -> dict[str, Any] | None:
@@ -59,6 +58,11 @@ def load_backend_ledger(
     routing = routing_of(config)
     if entry is None or routing is None:
         raise LoopError("the run config declares no native battle backend")
+    if _entry(config, "probe-native") is not None:
+        raise LoopError(
+            "the run config names a native probe, which native play does not serve yet: no run may "
+            "say its probe answered when every query went to Showdown"
+        )
     try:
         ledger, ledger_hash = read_backend_admission_lines_hashed(
             path.read_text(encoding="utf-8") if text is None else text, showdown_commit

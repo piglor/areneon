@@ -1,0 +1,182 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:areneon:schema:contracts:v1:run-watch-record",
+  "title": "RunWatchRecord",
+  "description": "What the watchdog of a public training run knew at one moment, as the run's machine stored it in the results bucket beside the generations: the hours the run has used, what was judged, and the stop, if there was one. A stop and the hours can come after the last generation was archived, so they are records of their own, numbered from 0. A machine that goes on with the run starts from the newest one, so a declared limit holds across machines and a stopped run stays stopped. Which one is the newest is decided on the whole set, never on one record, and the set is refused unless: every record can be read, the older ones too; the numbers run from 0 without a gap and each record names the hash of the one before it; the run, its config and its limits are the same throughout; the seconds used, the judged generation and the accepted stops never go down; a stop leaves, or gives way to another one, only by being accepted, which adds one to stops_accepted, and the number goes up in no other way; and the set reaches at least the number the newest archived generation names (newest_watch_sequence of its RunArchiveIndex). A record stored after that generation and lost since cannot be told from one that never was. Nothing of the old machine (its processes, its clock) is in it. Written as JCS bytes; its hash is the SHA-256 of those bytes. All of this is enforced by the reader (the contract profile cannot say it).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "data_class",
+    "run_key",
+    "run_config_hash",
+    "sequence",
+    "limits_hash",
+    "used_seconds",
+    "judged_generation",
+    "calibrated",
+    "metrics_missed",
+    "plateau",
+    "stops_accepted"
+  ],
+  "properties": {
+    "schema_version": {
+      "const": 1
+    },
+    "data_class": {
+      "description": "Always synthetic: only a public run is archived this way.",
+      "const": "synthetic"
+    },
+    "run_key": {
+      "description": "The run (TrainingRunConfig.seeds.run_key).",
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+    },
+    "run_config_hash": {
+      "description": "SHA-256 of the JCS bytes of the run config (runConfigHash).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "sequence": {
+      "description": "The record's number, from 0.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999999
+    },
+    "previous_record_hash": {
+      "description": "The hash of the record before; absent for number 0 and only there (reader-checked).",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "limits_hash": {
+      "description": "The hash of the limits file the run was started with: the run goes on under no other.",
+      "type": "string",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "used_seconds": {
+      "description": "Seconds the run command has run, over all its starts on every machine.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 1000000000
+    },
+    "judged_generation": {
+      "description": "The last generation that was judged.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999999
+    },
+    "calibrated": {
+      "description": "Whether the calibration generation's time was checked.",
+      "type": "boolean"
+    },
+    "metrics_missed": {
+      "description": "The generations without metrics until then.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999999
+    },
+    "plateau": {
+      "$ref": "#/$defs/Plateau"
+    },
+    "stops_accepted": {
+      "description": "How many stops have been accepted so far, each to let the run go on. It is what the run's machine claims (somebody renamed the stop's file there), not a proof that the owner did. It goes up by one only together with the stop it accepts leaving the record, or another stop taking its place.",
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 999
+    },
+    "stop": {
+      "$ref": "#/$defs/Stop"
+    }
+  },
+  "$defs": {
+    "Plateau": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "done",
+        "missed",
+        "results"
+      ],
+      "properties": {
+        "done": {
+          "description": "The last generation whose match has ended.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999
+        },
+        "missed": {
+          "description": "The matches in a row that gave no score.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999
+        },
+        "results": {
+          "description": "Every match with a score, by ascending generation.",
+          "type": "array",
+          "maxItems": 100000,
+          "items": {
+            "$ref": "#/$defs/PlateauResult"
+          }
+        }
+      }
+    },
+    "PlateauResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "generation",
+        "score_ppm"
+      ],
+      "properties": {
+        "generation": {
+          "description": "The generation whose pair played its own earlier pair.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 999999
+        },
+        "score_ppm": {
+          "description": "Its score, in millionths of the points.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000
+        }
+      }
+    },
+    "Stop": {
+      "description": "The stop in force; absent for a run that may go on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "cause",
+        "generation",
+        "committed_generations",
+        "used_seconds"
+      ],
+      "properties": {
+        "cause": {
+          "description": "The limit that stopped the run, by the watchdog's name for it.",
+          "type": "string",
+          "pattern": "^[a-z][a-z_]{0,63}$"
+        },
+        "generation": {
+          "description": "The generation it was found at.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999
+        },
+        "committed_generations": {
+          "description": "The newest committed generation then.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 999999
+        },
+        "used_seconds": {
+          "description": "The seconds used then.",
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000
+        }
+      }
+    }
+  }
+}

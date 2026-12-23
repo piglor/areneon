@@ -1005,7 +1005,9 @@ class _NoSource:
 
 
 def parse_args(argv: Sequence[str]) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="areneon_ml.native_play.service", description=__doc__)
+    parser = argparse.ArgumentParser(
+        prog="areneon_ml.native_play.service", description=__doc__, allow_abbrev=False
+    )
     parser.add_argument("--run-id", required=True, help="lowercase hex, at most 32 characters")
     parser.add_argument("--workers", type=int, required=True)
     parser.add_argument("--worker-bin", required=True, help="areneon-wave-worker")
