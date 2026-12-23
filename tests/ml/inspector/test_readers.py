@@ -224,6 +224,28 @@ def test_a_belief_pair_game_row_is_read_and_checked() -> None:
             readers.read_generation(broken, 1)
 
 
+def test_a_game_rows_damage_rows_without_a_number_are_checked() -> None:
+    generation = load("generation.json")
+    state: dict[str, Any] = {"rows": 40, "unpriced": {"changed_types": 3, "transformed": 1}}
+    generation["games"][0]["feature_state"] = state
+    found = readers.read_generation(generation, 1).games[0].state_rows
+    assert found is not None
+    assert (found.rows, found.without_number) == (40, 4)
+    broken_states: list[tuple[dict[str, Any], str]] = [
+        ({"rows": 40}, "exactly"),
+        (state | {"extra": 1}, "exactly"),
+        (state | {"rows": -1}, "rows"),
+        (state | {"unpriced": []}, "known causes"),
+        (state | {"unpriced": {"other": 1}}, "known causes"),
+        (state | {"unpriced": {"transformed": 41}}, "more rows without a number"),
+    ]
+    for value, message in broken_states:
+        broken = load("generation.json")
+        broken["games"][0]["feature_state"] = value
+        with pytest.raises(InspectError, match=message):
+            readers.read_generation(broken, 1)
+
+
 def test_a_sheet_pair_game_row_is_read_and_checked() -> None:
     generation = load("generation.json")
     sheet: dict[str, Any] = {

@@ -17,6 +17,7 @@ from typing import Any
 from areneon_ml.loop.label_counts import LabelCountsError, read_label_counts
 from areneon_ml.loop.private_refusals import PrivateRefusalsError, read_by_opponent
 from areneon_ml.loop.sheet_counts import SheetCounts, SheetCountsError, read_sheet_counts, total
+from areneon_ml.loop.state_rows import StateRows, StateRowsError, read_state_rows
 
 HEX64 = re.compile(r"[0-9a-f]{64}")
 SEED = re.compile(r"sodium,[0-9a-f]{32}")
@@ -34,7 +35,17 @@ PLAN_KEYS = (
 BASELINE_KEYS = (frozenset({"actor", "policy_id"}), frozenset[str]())
 GAME_KEYS = (
     frozenset({"game", "opponent", "outcome", "seed", "turns", "winner"}),
-    frozenset({"forfeit", "feature_belief", "sheet", "sheet_by_opponent", "engine", "skip_cause"}),
+    frozenset(
+        {
+            "forfeit",
+            "feature_belief",
+            "feature_state",
+            "sheet",
+            "sheet_by_opponent",
+            "engine",
+            "skip_cause",
+        }
+    ),
 )
 BELIEF_KEYS = (
     frozenset({"decisions", "worlds_sampled", "redraws", "contradicted_worlds", "fallbacks"}),
@@ -166,6 +177,8 @@ class GameRow:
     sheet_by_opponent: dict[str, SheetCounts] | None = None
     #: The engine that played the game (ADR-031 section 4); only a native generation says.
     engine: str | None = None
+    #: The damage rows and those without a number by cause (a feature set that counts them).
+    state_rows: StateRows | None = None
     #: Why a skipped game was skipped, written for a refused choice only (`REFUSED_CHOICE`); a
     #: skipped game without it met the reader's capacity.
     skip_cause: str | None = None
@@ -228,6 +241,16 @@ def read_plan(raw: object) -> tuple[PlanEntry, ...]:
     if len({e.seed for e in entries}) != len(entries):
         raise InspectError("plan.json repeats a seed")
     return tuple(entries)
+
+
+def _read_state_rows(row: dict[str, Any], what: str) -> StateRows | None:
+    """The damage rows of a game's seats and those without a number, when it counts them."""
+    if "feature_state" not in row:
+        return None
+    try:
+        return read_state_rows(row["feature_state"], f"{what} feature_state")
+    except StateRowsError as exc:
+        raise InspectError(str(exc)) from exc
 
 
 def _read_engine(row: dict[str, Any], what: str) -> str | None:
@@ -305,6 +328,7 @@ def _read_game(item: object, index: int) -> GameRow:
             raise InspectError(str(exc)) from exc
     by_opponent = _read_by_opponent(row, sheet, what)
     engine = _read_engine(row, what)
+    state_rows = _read_state_rows(row, what)
     return GameRow(
         index,
         text(row["seed"], f"{what} seed"),
@@ -316,6 +340,7 @@ def _read_game(item: object, index: int) -> GameRow:
         sheet,
         by_opponent,
         engine,
+        state_rows,
         row.get("skip_cause"),
     )
 

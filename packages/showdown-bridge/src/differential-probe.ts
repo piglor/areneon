@@ -10,7 +10,7 @@ import type { MechanicsConfig } from "./mechanics-config.ts";
 import type { DamagePath } from "./mechanics-damage.ts";
 import { probeMechanics } from "./mechanics-probe.ts";
 import { mechanicsQueryHash, type ParsedMechanicsQuery } from "./mechanics-query.ts";
-import { hasHistory } from "./query-history.ts";
+import { declaresAbility, hasHistory } from "./query-history.ts";
 import { MECHANICS_ADAPTER_FORMAT, type MechanicsResult } from "./mechanics-result.ts";
 import { batchOf, type Settled } from "./probe-batch.ts";
 import type { RulesSnapshot } from "./rules.ts";
@@ -121,7 +121,8 @@ export function queryFacts(engine: Engine): { describe(query: ParsedMechanicsQue
       const q = query.query;
       const f = query.format_id;
       if (q.kind === "stats") return { kind: q.kind, mons: [mon(f, q.set)], used_moves: [], weather: null, terrain: null, trick_room: false, side_conditions: [], slot_conditions: [], history: false };
-      const history = hasHistory(q);
+      // An ability in force the set does not give is refused by every ledger as a declared history is: the facts below name the set's own.
+      const history = hasHistory(q) || declaresAbility(q);
       if (q.kind === "damage") return { kind: q.kind, mons: [mon(f, q.attacker.set, q.attacker), mon(f, q.defender.set, q.defender)], used_moves: [q.move], history, ...field(q.state, q.history) };
       const mons = q.sides.flat().map((c) => mon(f, c.set, c));
       const actions = q.kind === "move_outcome" ? [q.actions[q.asked] as (typeof q.actions)[number]] : q.actions;

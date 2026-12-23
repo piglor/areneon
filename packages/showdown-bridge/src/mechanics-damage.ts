@@ -55,6 +55,7 @@ interface DmgPokemon {
   set: { item: string };
   itemState: unknown;
   ability: string;
+  abilityState: unknown;
   setStatus(status: string, source: null, sourceEffect: null, ignoreImmunities: boolean): unknown;
   getMoveHitData(move: DmgMove): HitData;
 }
@@ -91,12 +92,14 @@ interface DmgBattle {
   actions: DmgActions;
   prng: unknown;
   initEffectState(state: { id: string; target: DmgPokemon }): unknown;
-  dex: { items: { get(name: string): { id: string } }; conditions: { get(id: string): { exists: boolean; effectType: string } }; moves: { get(id: string): { exists: boolean; category: string; multihit?: unknown; id: string; damage?: unknown; damageCallback?: unknown; ohko?: unknown } } };
+  dex: { abilities: { get(id: string): { id: string; exists: boolean } }; items: { get(name: string): { id: string } }; conditions: { get(id: string): { exists: boolean; effectType: string } }; moves: { get(id: string): { exists: boolean; category: string; multihit?: unknown; id: string; damage?: unknown; damageCallback?: unknown; ohko?: unknown } } };
   toJSON(): object;
 }
 
 const asDmg = (battle: SimBattle): DmgBattle => battle as unknown as DmgBattle;
 
+/** The engine's id of "No Ability", which a query declares for a suppressed one. */
+export const NO_ABILITY = "noability";
 const STAT_KEYS = ["atk", "def", "spa", "spd", "spe"] as const;
 const SIDE_CONDITIONS = [
   ["aurora_veil", "auroraveil"],
@@ -127,6 +130,14 @@ function declare(battle: DmgBattle, side: number, combatant: Combatant): DmgPoke
     const before = pokemon.species.name;
     battle.actions.runMegaEvo(pokemon);
     if (pokemon.species.name === before) throw new DamageStateError("the Pokemon cannot Mega Evolve");
+  }
+  if (combatant.ability !== undefined) {
+    // Written, not set through `setAbility`: that would run what the ability does on entering (Intimidate, a weather), which the declared stages and
+    // field already hold where the battle had it. Before the status, which the ability in force can refuse.
+    const ability = battle.dex.abilities.get(combatant.ability);
+    if (!ability.exists && ability.id !== NO_ABILITY) throw new DamageStateError("the engine has no ability of that id");
+    pokemon.ability = ability.id;
+    pokemon.abilityState = battle.initEffectState({ id: ability.id, target: pokemon });
   }
   if (combatant.hp !== null) {
     if (combatant.hp > pokemon.maxhp) throw new DamageStateError("hp is above the Pokemon's maximum HP");
