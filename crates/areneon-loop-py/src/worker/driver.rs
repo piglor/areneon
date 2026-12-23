@@ -3,7 +3,8 @@
 //! One thread drives the two half-waves of the host: `advance` both, then turn by turn `wait` on a half, take the
 //! finished games, and either `advance` (nothing parked) or ask the policy for the parked rows' probabilities, written
 //! in place into the half-wave's answer buffer, then `apply`. While one half-wave is answered the other one's last
-//! submitted job runs on the host's pool, which is the overlap.
+//! submitted job runs on the host's pool, which is the overlap. An attempt with games of two sheet regimes has a host for
+//! each: a turn waits for the half-wave of every host and asks the policy once for all of them.
 //!
 //! Fail closed (ADR-010 erratum A10): any host or policy error, or an answer that is not a probability row, fails the
 //! attempt as a whole and nothing is committed. The one exception is a game whose reader refuses a line for capacity
@@ -58,19 +59,26 @@ fn rule(phase: &'static str, message: &str) -> AttemptFailed {
     }
 }
 
-/// What takes each record as soon as its game has ended, in the order the games end; an error fails the attempt.
-pub type TakeRecord<'a> = dyn FnMut(NativeGameRecord) -> Result<(), String> + 'a;
+/// What takes each record, with the place of its host, as soon as its game has ended, in the order the games end; an error
+/// fails the attempt.
+pub type TakeRecord<'a> = dyn FnMut(usize, NativeGameRecord) -> Result<(), String> + 'a;
 
-/// A finished attempt: what the host dropped, and the work done. Its records went to the caller as their games ended.
+/// A finished attempt. Its records went to the caller as their games ended.
 pub struct Played {
+    /// What each host did, in the order of the hosts.
+    pub hosts: Vec<HostPlayed>,
+    /// Nanoseconds spent in the policy port (the policy stage), for all hosts: they are answered together.
+    pub policy_ns: u64,
+}
+
+/// What one host dropped, and the rows it had answered.
+pub struct HostPlayed {
     /// The games the host skipped, by plan index (none unless the host skips them).
     pub skipped: Vec<Skip>,
     /// The games a seat forfeited to a refusal of the feature builder, in plan order.
     pub forfeits: Vec<Forfeit>,
     /// Policy rows answered.
     pub rows: u64,
-    /// Nanoseconds spent in the policy port (the policy stage).
-    pub policy_ns: u64,
 }
 
 /// The parked rows as the loop checks them: contiguous offsets, one row per slot and seat, and as many
@@ -124,33 +132,40 @@ fn check_answers(rows: &[RowInfo], answers: &[f32]) -> Result<(), AttemptFailed>
     Ok(())
 }
 
+/// Ask the policy for the probabilities of every parked half-wave of `parked` at once, then check them.
 fn answer<E: Engine>(
-    host: &mut Host<E>,
+    parked: &mut [(&mut Host<E>, Waited)],
     policy: &mut dyn PolicyPort,
     half: usize,
     temperature_ppm: u32,
-    waited: &Waited,
     policy_ns: &mut u64,
-) -> Result<u64, AttemptFailed> {
-    let rows = host.rows(half).map_err(failed("rows"))?;
-    check_rows(&rows, waited)?;
-    // a host that encodes no rows (a test double's) has no buffers; the policy then sees counts and ids only
-    let tensors = match host.row_tensors(half) {
-        Ok(tensors) => tensors,
-        Err(HostError::NoRows) => Vec::new(),
-        Err(e) => return Err(failed("rows")(e)),
-    };
-
-    let answers = host.answers(half).map_err(failed("answers"))?;
-    answers.fill(0.0);
-    // the batch holds the host's mutable borrow of the answer buffer: it cannot outlive the arena it points into
-    let mut batch = Batch::new(half, temperature_ppm, &rows, &tensors, answers);
+) -> Result<(), AttemptFailed> {
+    let mut asked = Vec::with_capacity(parked.len());
+    for (host, waited) in parked.iter() {
+        let rows = host.rows(half).map_err(failed("rows"))?;
+        check_rows(&rows, waited)?;
+        // a host that encodes no rows (a test double's) has no buffers; the policy then sees counts and ids only
+        let tensors = match host.row_tensors(half) {
+            Ok(tensors) => tensors,
+            Err(HostError::NoRows) => Vec::new(),
+            Err(e) => return Err(failed("rows")(e)),
+        };
+        asked.push((rows, tensors));
+    }
+    let mut batches = Vec::with_capacity(parked.len());
+    for ((host, _), (rows, tensors)) in parked.iter_mut().zip(&asked) {
+        let answers = host.answers(half).map_err(failed("answers"))?;
+        answers.fill(0.0);
+        // the batch holds the host's mutable borrow of the answer buffer: it cannot outlive the arena it points into
+        batches.push(Batch::new(half, temperature_ppm, rows, tensors, answers));
+    }
     let start = Instant::now();
-    let result: Result<(), PortError> = policy.infer(&mut batch);
+    let result: Result<(), PortError> = policy.infer_together(&mut batches);
     *policy_ns += u64::try_from(start.elapsed().as_nanos()).unwrap_or(u64::MAX);
     result.map_err(failed("answers"))?;
-    check_answers(&rows, batch.answers)?;
-    Ok(rows.len() as u64)
+    batches
+        .iter()
+        .try_for_each(|batch| check_answers(batch.rows, batch.answers))
 }
 
 /// Whether an `advance` that failed is the first call on a half-wave that has no games from the start (a wave of one
@@ -166,62 +181,86 @@ fn retired_from_the_start(error: &HostError) -> bool {
     )
 }
 
-/// Play the host's whole plan, answering every parked row through `policy` (which tempers with `temperature_ppm`), and
-/// hand each record to `take` when its game has ended. An attempt that fails later has handed over records too: they
-/// count only once this returns.
+/// Advance a half-wave of a host that has been set up; whether it is retired.
+fn start<E: Engine>(host: &mut Host<E>, half: usize) -> Result<bool, AttemptFailed> {
+    match host.advance(half) {
+        Ok(more) => Ok(!more),
+        Err(e) if retired_from_the_start(&e) => Ok(true),
+        Err(e) => Err(failed("advance")(e)),
+    }
+}
+
+/// Play the whole plan of every host at the same time, answering every parked row through `policy` (which tempers with
+/// `temperature_ppm`), and hand each record to `take`, with the place of its host, when its game has ended. The half-waves
+/// of one turn, one of each host, are answered in one call. What a host plays does not depend on the hosts beside it. An
+/// attempt that fails later has handed over records too: they count only once this returns.
 ///
 /// # Errors
 /// [`AttemptFailed`]: the attempt is over and nothing is committed.
 pub fn play<E: Engine>(
-    host: &mut Host<E>,
+    hosts: &mut [Host<E>],
     policy: &mut dyn PolicyPort,
     temperature_ppm: u32,
     take: &mut TakeRecord<'_>,
 ) -> Result<Played, AttemptFailed> {
-    // a host that encodes no rows (a test double's) has no buffers
-    let first = match host.row_tensors(0) {
-        Ok(tensors) => tensors,
-        Err(HostError::NoRows) => Vec::new(),
-        Err(e) => return Err(failed("ready")(e)),
-    };
-    policy.ready(&first).map_err(failed("ready"))?;
-    let mut retired = [false; HALVES];
-    let mut hand_over = |records: Vec<NativeGameRecord>| {
+    for host in hosts.iter() {
+        // a host that encodes no rows (a test double's) has no buffers
+        let first = match host.row_tensors(0) {
+            Ok(tensors) => tensors,
+            Err(HostError::NoRows) => Vec::new(),
+            Err(e) => return Err(failed("ready")(e)),
+        };
+        policy.ready(&first).map_err(failed("ready"))?;
+    }
+    let mut hand_over = |place: usize, records: Vec<NativeGameRecord>| {
         records
             .into_iter()
-            .try_for_each(&mut *take)
+            .try_for_each(|record| take(place, record))
             .map_err(failed("records"))
     };
-    let mut rows = 0;
+    let mut rows = vec![0; hosts.len()];
     let mut policy_ns = 0;
-    for (half, done) in retired.iter_mut().enumerate() {
-        match host.advance(half) {
-            Ok(more) => *done = !more,
-            Err(e) if retired_from_the_start(&e) => *done = true,
-            Err(e) => return Err(failed("advance")(e)),
-        }
+    let mut retired = Vec::with_capacity(hosts.len());
+    for host in hosts.iter_mut() {
+        retired.push([start(host, 0)?, start(host, 1)?]);
     }
     let mut turn = 0;
-    while !retired.iter().all(|r| *r) {
+    while !retired.iter().flatten().all(|r| *r) {
         let half = turn % HALVES;
         turn += 1;
-        if retired[half] {
+        let mut parked = Vec::with_capacity(hosts.len());
+        for (place, host) in hosts.iter_mut().enumerate() {
+            if retired[place][half] {
+                continue;
+            }
+            let waited = host.wait(half).map_err(failed("wait"))?;
+            hand_over(place, host.take_records())?;
+            if waited.rows == 0 {
+                retired[place][half] = !host.advance(half).map_err(failed("advance"))?;
+                continue;
+            }
+            rows[place] += waited.rows as u64;
+            parked.push((host, waited));
+        }
+        if parked.is_empty() {
             continue;
         }
-        let waited = host.wait(half).map_err(failed("wait"))?;
-        hand_over(host.take_records())?;
-        if waited.rows == 0 {
-            retired[half] = !host.advance(half).map_err(failed("advance"))?;
-            continue;
+        answer(&mut parked, policy, half, temperature_ppm, &mut policy_ns)?;
+        for (host, _) in parked {
+            host.apply(half).map_err(failed("apply"))?;
         }
-        rows += answer(host, policy, half, temperature_ppm, &waited, &mut policy_ns)?;
-        host.apply(half).map_err(failed("apply"))?;
     }
-    hand_over(host.take_records())?;
+    let mut each = Vec::with_capacity(hosts.len());
+    for ((place, host), rows) in hosts.iter_mut().enumerate().zip(rows) {
+        hand_over(place, host.take_records())?;
+        each.push(HostPlayed {
+            skipped: host.skipped(),
+            forfeits: host.forfeits(),
+            rows,
+        });
+    }
     Ok(Played {
-        skipped: host.skipped(),
-        forfeits: host.forfeits(),
-        rows,
+        hosts: each,
         policy_ns,
     })
 }
@@ -276,7 +315,8 @@ mod tests {
     /// The play's counters and the lines of its records in the order they came.
     fn played(host: &mut Host<FakeEngine>, policy: &mut FakePolicy) -> (Played, Vec<String>) {
         let mut lines = Vec::new();
-        let done = play(host, policy, 1_000_000, &mut |record| {
+        let hosts = std::slice::from_mut(host);
+        let done = play(hosts, policy, 1_000_000, &mut |_, record| {
             lines.push(record.to_json().jcs());
             Ok(())
         });
@@ -290,7 +330,7 @@ mod tests {
             let mut policy = FakePolicy::new(&DEFAULT_BUCKETS);
             let (done, lines) = played(&mut host(6, 4), &mut policy);
             assert_eq!(lines.len(), 6);
-            assert!(done.rows > 0);
+            assert!(done.hosts[0].rows > 0);
             assert!(policy.replays() > 0);
             runs.push(lines);
         }
@@ -311,8 +351,11 @@ mod tests {
             self.0.environment()
         }
         fn infer(&mut self, batch: &mut Batch<'_>) -> Result<(), PortError> {
-            self.1.set(self.1.get() + 1);
             self.0.infer(batch)
+        }
+        fn infer_together(&mut self, batches: &mut [Batch<'_>]) -> Result<(), PortError> {
+            self.1.set(self.1.get() + 1);
+            batches.iter_mut().try_for_each(|batch| self.infer(batch))
         }
         fn replays(&self) -> u64 {
             self.0.replays()
@@ -325,7 +368,7 @@ mod tests {
         let mut policy = Counting(FakePolicy::new(&DEFAULT_BUCKETS), calls.clone());
         // one slot: the second game starts when the first one has ended
         let mut at = Vec::new();
-        let done = play(&mut host(2, 1), &mut policy, 1_000_000, &mut |_| {
+        let done = play(&mut [host(2, 1)], &mut policy, 1_000_000, &mut |_, _| {
             at.push(calls.get());
             Ok(())
         });
@@ -334,9 +377,35 @@ mod tests {
     }
 
     #[test]
+    fn hosts_played_together_play_what_each_plays_alone_with_fewer_calls() {
+        let mut calls = Vec::new();
+        let mut counted = |hosts: &mut [Host<FakeEngine>]| {
+            let count = std::rc::Rc::new(std::cell::Cell::new(0));
+            let mut policy = Counting(FakePolicy::new(&DEFAULT_BUCKETS), count.clone());
+            let mut lines = vec![Vec::new(); hosts.len()];
+            let done = play(hosts, &mut policy, 1_000_000, &mut |place, record| {
+                lines[place].push(record.to_json().jcs());
+                Ok(())
+            })
+            .unwrap();
+            calls.push(count.get());
+            let rows: Vec<u64> = done.hosts.iter().map(|h| h.rows).collect();
+            (lines, rows, policy.replays())
+        };
+        // the shorter plan ends first; the longer one goes on alone
+        let (short, short_rows, short_replays) = counted(&mut [host(3, 1)]);
+        let (long, long_rows, long_replays) = counted(&mut [host(8, 4)]);
+        let (both, rows, replays) = counted(&mut [host(3, 1), host(8, 4)]);
+        assert_eq!(both, [short, long].concat());
+        assert_eq!(rows, [short_rows, long_rows].concat());
+        assert_eq!(replays, short_replays + long_replays);
+        assert!(calls[2] < calls[0] + calls[1], "{calls:?}");
+    }
+
+    #[test]
     fn a_record_that_is_not_taken_fails_the_attempt() {
         let mut policy = FakePolicy::new(&DEFAULT_BUCKETS);
-        let refused = play(&mut host(2, 2), &mut policy, 1_000_000, &mut |_| {
+        let refused = play(&mut [host(2, 2)], &mut policy, 1_000_000, &mut |_, _| {
             Err("a rule".to_owned())
         });
         let error = refused.err().unwrap();
@@ -359,10 +428,10 @@ mod tests {
 
     fn refusal(play_with: fn(usize, &mut [f32]) -> Result<(), PortError>) -> AttemptFailed {
         match play(
-            &mut host(2, 2),
+            &mut [host(2, 2)],
             &mut Scripted(play_with),
             500_000,
-            &mut |_| Ok(()),
+            &mut |_, _| Ok(()),
         ) {
             Err(e) => e,
             Ok(_) => panic!("the attempt should fail"),

@@ -75,7 +75,7 @@ from areneon_ml.loop import (
     slot_copy,
     teacher_prefetch,
 )
-from areneon_ml.loop.driver import LoopError, StageHook, Timing
+from areneon_ml.loop.driver import ConfigRefusedError, LoopError, StageHook, Timing
 from areneon_ml.loop.ladder import LadderRecordError, read_ladder_record
 from areneon_ml.loop.league import (
     LeagueRecordError,
@@ -283,11 +283,13 @@ class PopulationLoop:
         on_stage: StageHook | None = None,
     ) -> None:
         if not config.population:
-            raise LoopError("this driver runs a population config; use Loop for a single lineage")
+            raise ConfigRefusedError(
+                "this driver runs a population config; use Loop for a single lineage"
+            )
         if config.raw["population"]["exploiters"] != 0:
-            raise LoopError("population: exploiter seats are refused until they are built")
+            raise ConfigRefusedError("population: exploiter seats are refused until they are built")
         if sheet_set(config.model.encoder.options) is not None:
-            raise LoopError("population: a run that names an opponent sheet is refused")
+            raise ConfigRefusedError("population: a run that names an opponent sheet is refused")
         try:
             self.anchor_ids = ladder_write.anchor_ids(config)
         except ladder_write.LadderBuildError as exc:
@@ -338,7 +340,7 @@ class PopulationLoop:
         if path.exists():
             stored = layout.read_json(path)
             if sha256_hex(jcs(stored)) != self.config.hash:
-                raise LoopError("this run directory belongs to another TrainingRunConfig")
+                raise ConfigRefusedError("this run directory belongs to another TrainingRunConfig")
         else:
             layout.write_atomic(path, jcs(self.config.raw) + b"\n")
 
@@ -421,9 +423,11 @@ class PopulationLoop:
     def run(self, generations: int) -> PopulationRunResult:
         """Continue the run until ``generations`` are committed; returns what this call did."""
         if generations < 0:
-            raise LoopError("the number of generations cannot be negative")
+            raise ConfigRefusedError("the number of generations cannot be negative")
         if self._past and (ladder_write.LANE_SNAPSHOT + 16 * generations + 15 >= rating.LANE_COPY):
-            raise LoopError("population: too many generations for the snapshots' bootstrap lanes")
+            raise ConfigRefusedError(
+                "population: too many generations for the snapshots' bootstrap lanes"
+            )
         with layout.run_lock(self.run_dir):
             return self._run_locked(generations)
 

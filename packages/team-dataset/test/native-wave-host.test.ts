@@ -104,6 +104,21 @@ describe("waveBackend", () => {
     expect(backend.has("game-10")).toBe(false);
   });
 
+  it("keeps nothing of an attempt that failed after it handed records on: the shadow is asked only for the latest attempt's games", async () => {
+    const plan = entries(2);
+    const [first, second] = plan as [GamePlan, GamePlan];
+    const answers: WaveEvent[][] = [[record(first)], [skipped(first), record(second), done(2)]];
+    const backend = backendOf({ play: async function* () { yield* answers.shift() as WaveEvent[]; }, close: () => Promise.resolve() } as WaveHost);
+    const play = async (): Promise<number[]> => {
+      const games: number[] = [];
+      for await (const item of backend.play(plan, null as never, CTX)) games.push(item.plan_index);
+      return games;
+    };
+    await expect(play()).rejects.toThrow(/without its done line/);
+    expect(await play()).toEqual([10, 11]);
+    expect([backend.has("game-10"), backend.has("game-11")]).toEqual([false, true]);
+  });
+
   it("yields a forfeit as a forfeit, keeps no steps for it, and counts the samples and the writers' time", async () => {
     const plan = entries(3);
     const counters = new WaveCounters();
