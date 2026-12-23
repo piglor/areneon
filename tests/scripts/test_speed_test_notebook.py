@@ -8,6 +8,7 @@ import contextlib
 import json
 import re
 import subprocess
+import sys
 import traceback
 import types
 import urllib.error
@@ -705,6 +706,31 @@ def test_the_runner_runs_the_cells_in_order_with_the_given_parameters(tmp_path: 
         run_notebook(notebook, {"Z": 1})
     with pytest.raises(ZeroDivisionError):
         run_notebook(write_notebook(tmp_path / "bad.ipynb", "A = 1", "A / 0"), {})
+
+
+def test_the_runner_can_replace_a_setting_of_a_module_the_notebook_imports(tmp_path: Path) -> None:
+    (tmp_path / "a_module.py").write_text("SETTING = 1\n")
+    load = f"import sys\nsys.path.insert(0, {str(tmp_path)!r})\nimport a_module as m"
+    notebook = write_notebook(tmp_path / "n.ipynb", "A = 1", load, "B = m.SETTING + A")
+    try:
+        assert run_notebook(notebook, {"m.SETTING": 5, "A": 2})["B"] == 7
+        with pytest.raises(SystemExit, match="m has no OTHER"):
+            run_notebook(notebook, {"m.OTHER": 5})
+        with pytest.raises(SystemExit, match=r"no cell makes x\.SETTING"):
+            run_notebook(notebook, {"x.SETTING": 5})
+    finally:
+        sys.path.remove(str(tmp_path))
+        sys.modules.pop("a_module", None)
+
+
+def test_the_smokes_smaller_profile_changes_only_the_workers_of_the_training_loop() -> None:
+    text = WORKFLOW.read_text()
+    assert (
+        "jq '.native_workers = 2' \"$GITHUB_WORKSPACE/config/native-play/colab-l4-v3.json\"" in text
+    )
+    assert text.count('st.NATIVE_PROFILE="\\"$RUNNER_TEMP/runner-profile.json\\""') == 2
+    assert st.NATIVE_PROFILE == "config/native-play/colab-l4-v3.json"
+    assert "no-memory-guard" not in text + NOTEBOOK.read_text()
 
 
 def test_the_workflow_runs_the_notebook_twice_and_starts_for_every_file_it_reads() -> None:

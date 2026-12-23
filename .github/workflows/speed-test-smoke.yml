@@ -48,9 +48,13 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/runtime"
           cd "$RUNNER_TEMP/runtime"
-          df -h . && nproc && free -g
+          df -h . && nproc && free -m
+          # The loop's memory guard counts a GPU machine's inference service, 1 GB for each of its workers, and what writes and
+          # audits the games: more than this runner has with the 3 workers of the L4's settings. So the training loop gets 2 here.
+          jq '.native_workers = 2' "$GITHUB_WORKSPACE/config/native-play/colab-l4-v3.json" > "$RUNNER_TEMP/runner-profile.json"
           sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee first.log
+            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false \
+            st.NATIVE_PROFILE="\"$RUNNER_TEMP/runner-profile.json\"" 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
           jq -e '.smoke_only and .ratio.warm.pairs == 1 and .routed_share_ppm == 0 and (.void | length) == 0' first.json
           # every run played open and closed games, and the same number of each
@@ -69,7 +73,8 @@ jobs:
           set -euo pipefail
           cd "$RUNNER_TEMP/runtime"
           sudo env PIP_BREAK_SYSTEM_PACKAGES=1 timeout 300 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee second.log
+            "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false \
+            st.NATIVE_PROFILE="\"$RUNNER_TEMP/runner-profile.json\"" 2>&1 | tee second.log
           grep -F 'pair 1: already finished' second.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' second.log | tail -1 > second.json
           diff <(jq -S .runs first.json) <(jq -S .runs second.json)
