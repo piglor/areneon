@@ -630,6 +630,11 @@ def test_a_start_waits_for_what_an_earlier_one_left(
     env = {**os.environ, tether.MARK: module.mark_of(machine.out)}
     left = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], env=env)
     try:
+        # Popen returns before the kernel has set up the environment: wait until the mark shows
+        deadline = time.monotonic() + 10
+        while left.pid not in tether.marked(env[tether.MARK]):
+            assert time.monotonic() < deadline
+            time.sleep(0.01)
         monkeypatch.setattr(module, "LEFT_SECONDS", 0.5)
         monkeypatch.setattr(module.wait_for_left, "__kwdefaults__", {"end": False, "seconds": 0.5})
         assert machine() == module.WRONG
