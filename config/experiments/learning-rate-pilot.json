@@ -25,7 +25,7 @@
     {
       "date": "2026-12-23",
       "what": "One alarm of the collapse check no longer puts a setting out: the same network needs one in two generations in a row, or one at the last generation. Numbers that are not finite still end a run at once.",
-      "why": "The value's standard deviation of a full-size network in its first generations from scratch was never measured, so one alarm there could be noise. In the one collapse that is known, the Preview network did not recover in the next generation, so waiting for a second alarm loses one generation."
+      "why": "No figure is known for the value's standard deviation of a full-size network in its first generations from scratch at the rates of this pilot, so one alarm there could be noise. In the collapse seen at ten times the starting rate, the Preview network did not recover in the next generation, so waiting for a second alarm loses one generation."
     }
   ],
   "seeds": [6101, 6201],
