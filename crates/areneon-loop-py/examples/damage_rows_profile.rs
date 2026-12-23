@@ -243,7 +243,7 @@ fn play(seat: &Seat, serving: &FeatureServing) -> Vec<Duration> {
         );
         times.push(started.elapsed());
         match (got, want) {
-            (Ok(Some(rows)), Some(want)) => assert_eq!(&rows, want, "a row differs"),
+            (Ok(rows), Some(want)) => assert_eq!(&rows, want, "a row differs"),
             (Err(_), None) => break,
             (got, _) => panic!("another outcome than the reference's: {got:?}"),
         }
