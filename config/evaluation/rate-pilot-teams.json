@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "format_id": "gen9championsvgc2026regmd",
+  "generator_config": "config/teams/gen9championsvgc2026regmd/generator.mixture-r.a2eddd7d.json",
+  "generator_config_hash": "8e6362f4bcfa9c675cefced9b4cbf6d98dce82b63a9275e787c204e87c81a66f",
+  "generator_commit": "72542da98c32a637b05d7a3a5d79a4ff19f8bb85",
+  "training": {
+    "dataset_id": "train-md-v1",
+    "dataset_hash": "4424e6a854a5421cef297408cb3cb405250ec186506169787b9415a1e06297d9"
+  },
+  "excluded_abilities": [
+    "Illusion"
+  ],
+  "usable_teams_min": 1070,
+  "sizes": {
+    "dev": 1,
+    "validation": 1200,
+    "training": 1
+  },
+  "sets": [
+    {
+      "dataset_id": "eval-rate-pilot",
+      "generation_seed": "areneon/team-eval-rate-pilot/generation",
+      "assignment_seed": "areneon/team-eval-rate-pilot/assignment",
+      "dataset_hash": "fdcc5138515b747a06bc79c51ab9fcf6cfa69da577dccabeea4f3008b0f8c24c"
+    }
+  ]
+}
