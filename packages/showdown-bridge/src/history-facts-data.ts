@@ -87,7 +87,7 @@ export function slotConditions(dir: string, table: FactsTable): HistoryFactsData
     out.push({ id: "futuremove", moves: future.sort(), residual_turns: Number(span) + 1 });
   }
   if (wish.length > 0) out.push({ id: "wish", moves: wish.sort(), residual_turns: 2 });
-  return out.sort((a, b) => a.id.localeCompare(b.id));
+  return out.sort((a, b) => compareCode(a.id, b.id));
 }
 
 /**
@@ -130,6 +130,11 @@ export function gemTags(dir: string): string[] {
   const source = readFileSync(join(dir, "sim", "pokemon.ts"), "utf8");
   const out = new Set([...source.matchAll(/'-enditem', this, item, '\[from\] (\w+)', `\[move\]/g)].map((m) => m[1] as string));
   return found([...out].sort(), "gem tag");
+}
+
+/** Code-unit order of two ids: the order of the hashed output never depends on the machine's locale or its ICU version. */
+export function compareCode(a: string, b: string): number {
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** The items whose `-enditem` line is printed where the engine clears the item itself, without `useItem` or `eatItem` (so no `lastItem`). */
@@ -229,7 +234,7 @@ export function hitLoopMoves(dir: string, table: FactsTable): { smart: string[];
     const id = /^([a-z0-9]+): \{/.exec(block)?.[1];
     if (id !== undefined && items.has(id) && /delete move\.multiaccuracy/.test(block)) throw new HistoryFactsDataError(`the format has the item ${id}, which shortens a multiaccuracy move with no failed check: the history facts cannot read it`);
   }
-  return { smart: smart.sort(), multiaccuracy: multiaccuracy.sort((a, b) => a.move.localeCompare(b.move)) };
+  return { smart: smart.sort(), multiaccuracy: multiaccuracy.sort((a, b) => compareCode(a.move, b.move)) };
 }
 
 /**
@@ -254,7 +259,7 @@ export function fieldActivations(dir: string, table: FactsTable): { id: string; 
     if (ids.has(id)) out.push({ id: condition, duration: Number(duration) });
   }
   if (!any) throw new HistoryFactsDataError("no -fieldactivate field condition found in the engine source");
-  return out.sort((a, b) => a.id.localeCompare(b.id));
+  return out.sort((a, b) => compareCode(a.id, b.id));
 }
 
 /**
@@ -293,7 +298,7 @@ export function volatileOverwrites(dir: string, table: FactsTable): { move: stri
     if (ids.has(id)) out.push({ move: id, volatiles: [...list.matchAll(/'([a-z0-9]+)'/g)].map((m) => m[1] as string).sort() });
   }
   if (!any) throw new HistoryFactsDataError("no move that removes and copies volatiles found in the engine source");
-  return out.sort((a, b) => a.move.localeCompare(b.move));
+  return out.sort((a, b) => compareCode(a.move, b.move));
 }
 
 /** The history facts' data for an engine checkout, an engine-data table and a format. */

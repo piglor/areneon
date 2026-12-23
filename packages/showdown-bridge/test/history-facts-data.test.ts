@@ -6,6 +6,7 @@ import { loadEngine } from "../src/engine.ts";
 import { GOLDEN_DIR, GOLDEN_FORMAT } from "../src/golden.ts";
 import { DEFAULT_SHOWDOWN_DIR } from "../src/engine.ts";
 import {
+  compareCode,
   directEndItems,
   eatenBerries,
   eatTags,
@@ -182,6 +183,12 @@ describe("the data readers refuse a source that has lost what they read, and the
     expect(protocolStarts(DEFAULT_SHOWDOWN_DIR)).toEqual(["fallen", "typeadd", "typechange"]);
     expect(() => protocolStarts(without("moves.ts", (t) => t.replaceAll("'typechange'", "'typechg'")))).toThrow(/no '-start' of typechange/);
     expect(() => protocolStarts(without("abilities.ts", (t) => t.replaceAll("`fallen${fallen}`", "`fell${fallen}`")))).toThrow(/fallenN/);
+  });
+
+  it("the order of the hashed lists is the code-unit order, whatever the locale", () => {
+    expect([compareCode("a", "b"), compareCode("b", "a"), compareCode("a", "a")]).toEqual([-1, 1, 0]);
+    expect(compareCode("Z", "a")).toBe(-1);
+    expect(compareCode("10", "9")).toBe(-1);
   });
 
   it("the move table is sorted by the ids, and a source without a copying move is refused", () => {
