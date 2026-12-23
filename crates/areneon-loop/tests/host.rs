@@ -436,3 +436,14 @@ fn refused_choices_over_the_cap_void_the_attempt_and_so_does_one_without_the_opt
     );
     assert!(h.skipped().is_empty());
 }
+
+#[test]
+fn each_skip_cause_has_its_own_word_and_counter() {
+    assert_eq!(
+        SkipCause::ALL.map(|cause| (cause.word(), cause.counter())),
+        [
+            ("reader_capacity", "reader_capacity_skips"),
+            ("refused_choice", "refused_choice_skips"),
+        ]
+    );
+}
