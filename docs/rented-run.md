@@ -218,6 +218,14 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
 played is lost.
 
+- [ ] In the short trial only, with one run on the machine: kill the training loop once while it plays, and see that nothing
+  keeps the GPU. The list must be empty and the memory almost 0. Then start the same command again:
+
+  ```bash
+  pkill -9 -f '^[^ ]*python[^ ]* -m areneon_ml.loop run '; sleep 30
+  ps -eo pid,args | grep -E '[a]reneon_ml|[p]lay-generation|[w]ave-worker'; nvidia-smi --query-gpu=memory.used --format=csv
+  ```
+
 ## 7. End a run
 
 - [ ] After a stop by the watchdog or the last generation the push ends by itself. After you stopped the run yourself it
