@@ -4,24 +4,12 @@ From "what to rent" to "machine given back", in order. The example is an experim
 (two arms, two seeds each). Tick every line; when a command refuses, stop there and read its message.
 Steps marked **[owner]** need money or a credential, and nobody else does them.
 
-This has not been done on a real rented machine yet. Do the whole list once with one short run (2 or 3 generations)
-before the real ones.
+This has not been done on a real rented machine yet. Do **the trial** (below) first: two short runs without any bucket, about
+two hours, that show whether the list works and what the real runs cost. A CI job rehearses the parts that need no GPU: a bare
+Ubuntu machine, a tiny run under the watchdog that is killed and goes on, and its results through a stand-in for the bucket.
 
 **Only synthetic teams may ever be on a rented machine**: in the runs, in the evaluations, in rehearsals. Your own or any
 other real teams never go there. The tools refuse what is not proven synthetic, but they see only what they are given.
-
-**The short run is also the trial that tells what the real ones cost.** Start it with the real ones' own options and `GAMES`,
-and add `--profile`, which times each generation. Look at generation 2: the first one also carries the start. The tensor audit
-checks every decision until five clean generations are done, so later ones are a little cheaper.
-
-| Keep of each generation, from `.tmp/runs/$RUN/` | What it says |
-| --- | --- |
-| `metrics/g<N>.json` | `phase_ms`: the time of each phase; `tensor_audit`: what the audit checked and cost; `profile`: where the time went |
-| `native/g<N>.json` | `native_games`, `routed_games` (played on Showdown) and `shadow_games` |
-| `native/profile.json` | The settings, the machine and the service's command |
-
-- [ ] Write down by hand, because no file has it: the CPU model (`lscpu`), the load of the machine just before the start
-  (`uptime`, `nvidia-smi`), and the exact start command.
 
 **[owner] The size of a run is your choice, and it is still open**: `GAMES`, the games of a generation, and `GENERATIONS`, how
 many generations. Look at them together with the prices. Every run has the same size. The figures on this page are worked out
@@ -29,17 +17,110 @@ for 40 generations of 2,304 games (1,536 self-play and 2 x 384 baseline games); 
 games in all give the networks, which start from nothing, more to learn from, and cost more hours. With another number of
 generations, first check that the experiment's recorded decision rule names the same last generation.
 
-**Not decided yet**, marked `<...>` below: the encoder inputs and the exact start options. Every arm shares every input except
-the one the experiment is about.
+**Not decided yet**, marked `<...>` below: the encoder inputs and the size. Every arm shares every input except the one the
+experiment is about.
 
 **Not built yet**, and needed before these runs can start: the damage numbers among the encoder inputs on the native
 engine. Do not rent before that is done.
+
+## Before anything is rented
+
+- [ ] `COMMIT` is ready. In a checkout at that commit, on any computer:
+
+  ```bash
+  python3 -m scripts.run_host --ready --ledger <first 12 digits of the ledger's hash>
+  ```
+
+  `"ready": true` is the only good answer. `module_release_missing` means that the two workflows of
+  `docs/colab-native-profile.md` ("One-time per commit") have not run for this commit: about 45 minutes. **Rent nothing before
+  it says ready.**
+- [ ] **[owner]** The provider offers an image with **NVIDIA driver 580 or newer** (CUDA 13.0) and Ubuntu 22.04 or later. Many
+  images still have an older driver. With one of those the setup says so in its first seconds, and the machine goes back.
+
+## The trial
+
+Two short runs, two generations each, on the machine you mean to rent for the real ones. It needs no bucket and no credential:
+the training teams are public and synthetic, and only small records go home. **The weights stay on the machine and are deleted
+with it.** If you want to keep them, copy them home with `scp` before you destroy the machine; never put them into a Release.
+
+- [ ] **[owner]** Rent the machine (step 1 says which) and set the provider's own limit on runtime or spending to the most the
+  trial may take. Log in by ssh key.
+- [ ] Set it up, about half an hour. If the first command refuses the machine, give it back now:
+
+  ```bash
+  sudo apt-get update && sudo apt-get install -y ca-certificates git curl make xz-utils
+  COMMIT=<full commit hash>
+  curl -fsSLO "https://raw.githubusercontent.com/piglor/areneon/$COMMIT/scripts/setup-run-host.sh"
+  SETUP=(bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon --generations 4 --games <GAMES> --ledger <first 12 digits>)
+  "${SETUP[@]}" --check-only && "${SETUP[@]}"
+  ```
+
+- [ ] Make the two runs' files. `trial-sheet` reads the opponent's sheet, and plays open and closed games from the start: a real
+  run plays its closed games only later, and they are the slower ones. `trial-control` plays closed games only:
+
+  ```bash
+  cd ~/areneon
+  .venv/bin/python -m scripts.trial prepare --games <GAMES>
+  { lscpu; uptime; nvidia-smi; } > .tmp/trial/machine.txt
+  ```
+
+- [ ] Start the first run, and look at the first lines. `refused` means that nothing runs. A run ends by itself after an hour:
+
+  ```bash
+  trial() { nohup setsid .venv/bin/python -m scripts.start_run --config ".tmp/trial/$1.json" --native-play <name> \
+    --limits ".tmp/trial/limits-$1.json" --run-dir ".tmp/runs/$1" --generations 2 --learner-micro-batch <256 or 64> \
+    --profile >> ".tmp/trial/$1.log" 2>&1 & }
+  trial trial-sheet
+  sleep 60; tail -n 5 .tmp/trial/trial-sheet.log
+  ```
+
+- [ ] While its **first** generation plays, kill the training loop once and see that nothing keeps the GPU: the list must be empty
+  and the memory almost 0. Then start the run again. The second generation is the one that is timed, so do not touch that one:
+
+  ```bash
+  pkill -9 -f '^[^ ]*python[^ ]* -m areneon_ml.loop run '; sleep 30
+  ps -eo pid,args | grep -E '[a]reneon_ml|[p]lay-generation|[w]ave-worker'; nvidia-smi --query-gpu=memory.used --format=csv
+  trial trial-sheet
+  ```
+
+- [ ] When `.tmp/runs/trial-sheet/metrics/g000002.json` is there and the run has ended, play the other: `trial trial-control`.
+- [ ] Ask what the real runs would cost here. `--money` is the most you want to spend on everything, `--extra-hours` the time for
+  setup, final matches and the campaign, 12 when you leave it out, which is a guess:
+
+  ```bash
+  .venv/bin/python -m scripts.trial result --price <per hour> --money <most> --generations <GENERATIONS> | tee .tmp/trial/result.json
+  ```
+
+  **`"verdict": "stop"` means: do not start the real runs on this machine.** So does a run that ended without a second generation,
+  and a kill step that left something behind.
+- [ ] If there is time left, measure what is still a guess: the evaluation teams and the matches of step 8 between the two runs, with
+  `--generation 2 --versus-generation 2 --games 20 --run-games 20`, and the estimate of step 9 (`--estimate-only`). Note how long
+  each took. `--training` is `.tmp/trial/train-md-v1` there, and the log for `TABLE` is `.tmp/trial/trial-sheet.log`.
+- [ ] Take the small records home. At home:
+
+  ```bash
+  ssh <machine> 'cd areneon && tar -cz .tmp/trial/*.json .tmp/trial/*.txt .tmp/trial/*.log .tmp/runs/*/metrics .tmp/runs/*/native \
+    .tmp/runs/*.watch' > trial.tar.gz
+  tar -tzf trial.tar.gz | head
+  ```
+
+- [ ] **[owner]** Destroy the machine and its disks (step 11), or go on with step 2 on the same one.
+
+| In the records | What it says |
+| --- | --- |
+| `metrics/g000002.json` | `phase_ms`: the time of each phase; `tensor_audit`: what the audit checked and cost; `profile`: where the time went |
+| `native/g000002.json` | `native_games`, `routed_games` (played on Showdown) and `shadow_games` |
+| `native/profile.json` | The settings, the machine and the service's command |
+| `trial/*.log`, `trial/machine.txt` | The exact start command; the processor and the load before the start |
+
+The tensor audit checks every decision until five clean generations are done, so the later generations of a real run are a
+little cheaper than the timed one.
 
 ## 1. Decide, before renting
 
 | Value | How to choose it |
 | --- | --- |
-| `COMMIT` | One full commit hash for all runs. It needs a native module Release (`docs/colab-native-profile.md`) |
+| `COMMIT` | One full commit hash for all runs, and `--ready` said yes to it (above) |
 | `GAMES` | **[owner]** All games of one generation in the run configs, baselines included. Open |
 | `GENERATIONS` | **[owner]** The generations of every run. Open |
 | `K` | Runs side by side. 1 means one after the other |
@@ -47,7 +128,7 @@ engine. Do not rent before that is done.
 | Money | The most the whole rental may cost: hours times the hourly price, storage and traffic included |
 | Provider | Open. It must offer the machine below, a hard limit on runtime or spending, and disks that are really deleted |
 
-**What to rent:** Linux x86-64, glibc 2.35 or newer (Ubuntu 22.04 or later), an NVIDIA GPU with its driver installed.
+**What to rent:** Linux x86-64, glibc 2.35 or newer (Ubuntu 22.04 or later), an NVIDIA GPU with driver 580 or newer installed.
 
 | | One run | Four side by side |
 | --- | --- | --- |
@@ -75,6 +156,9 @@ bucket until you decide.
   `results/` for as long as you want to be safe from a mistake.
 - [ ] One run config per run, each with its own `seeds.run_key`, and `team_dataset.path` set to
   `.tmp/inputs/<run_key>/dataset`. Everything the arms are meant to share is the same in all of them.
+- [ ] In a checkout at `COMMIT`, fill in the hashes that move with the code (the opponent sheet's source and the damage rows'
+  set, 64 zeros in a config that is written by hand):
+  `node packages/team-dataset/scripts/run-config-sources.ts --config <config> > <run_key>.json`
 - [ ] One limits file per run (`docs/run-watchdog.md`), with `max_hours` and with `max_generations` set to `GENERATIONS`.
 - [ ] The start options of the runs are written down (`docs/training-run.md`), and are the same for every run of an arm.
 - [ ] The config hashes, the decision rule and the evaluation teams are recorded before the first game.
@@ -99,6 +183,7 @@ bucket until you decide.
 - [ ] Check the machine, then install:
 
   ```bash
+  sudo apt-get update && sudo apt-get install -y ca-certificates git curl make xz-utils
   COMMIT=<full commit hash>
   curl -fsSLO "https://raw.githubusercontent.com/piglor/areneon/$COMMIT/scripts/setup-run-host.sh"
   bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon --generations <GENERATIONS> --games <GAMES> --runs <K> \
@@ -157,21 +242,15 @@ bucket until you decide.
 - [ ] Check the start, then start it. It goes on when the ssh link drops:
 
   ```bash
-  export ARENEON_NINJASK_PYTHON=$PWD/.venv/bin/python ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data \
-    ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python
-  START=(ml/gpu-env/.venv/bin/python -m areneon_ml.loop.watchdog --limits "limits-$RUN.json"
-    --config ".tmp/inputs/$RUN/run-config.json" --run-dir ".tmp/runs/$RUN" --generations <GENERATIONS>
-    --backend-ledger .tmp/native-ledger.jsonl --worker-python .venv/bin/python
-    --native-wave --native-profile config/native-play/<name>.json <the other start options>)
+  START=(.venv/bin/python -m scripts.start_run --config ".tmp/inputs/$RUN/run-config.json" --native-play <name>
+    --limits "limits-$RUN.json" --run-dir ".tmp/runs/$RUN" --generations <GENERATIONS> --learner-micro-batch <256 or 64>)
   "${START[@]}" --check-only
   nohup setsid "${START[@]}" > ".tmp/start-$RUN.log" 2>&1 &
   ```
 
-  `--native-wave` and `--native-profile` make the native games fast; `--native-profile` alone is enough, it switches the
-  other on. A start without it is refused (`native_play_slow`, `native_profile_missing`): the run would take much more
-  time, and cost as much more. It needs `ARENEON_WAVE_SERVICE_COMMAND`: export that first ("Native games on one inference service" in
-  `docs/training-run.md`). A profile made for another machine can be used; the run then warns that its speed was not
-  measured here.
+  `--native-play` names a settings file of `config/native-play/`, which makes the native games fast. One made for another
+  machine can be used; the run then warns that its speed was not measured here. `--learner-micro-batch` is 256 on a card with
+  24 GB or more and 64 on one with 16 GB, and stays the same for the whole run. Everything else, `start_run` finds by itself.
 - [ ] See that it started. This waits two minutes at most and shows what the start said; `refused` there means that nothing
   runs, so stop here and read why:
 
@@ -189,6 +268,9 @@ bucket until you decide.
 
 - [ ] With K above 1, do the same for the next run. With K = 1, start the next run when this one has ended and step 7
   allows it. All runs stay on this machine: the final matches need them.
+
+A watchdog that dies is not started again by this. To have that done for you, start the same line as a systemd service or, in a
+container, in a loop: "Run it under a supervisor" in `docs/run-watchdog.md`.
 
 To free the disk while the run plays, add `--prune-keep 2` to the start. It deletes only what the results bucket has
 (`docs/run-watchdog.md`).
@@ -217,14 +299,6 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 
 To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.json`). At most the generation being
 played is lost.
-
-- [ ] In the short trial only, with one run on the machine: kill the training loop once while it plays, and see that nothing
-  keeps the GPU. The list must be empty and the memory almost 0. Then start the same command again:
-
-  ```bash
-  pkill -9 -f '^[^ ]*python[^ ]* -m areneon_ml.loop run '; sleep 30
-  ps -eo pid,args | grep -E '[a]reneon_ml|[p]lay-generation|[w]ave-worker'; nvidia-smi --query-gpu=memory.used --format=csv
-  ```
 
 ## 7. End a run
 
@@ -258,7 +332,13 @@ They are too heavy for the PC at home, so they are played here, before the machi
   | --- | --- | --- | --- |
   | 1 | the pair of runs with seed A | `.tmp/evaluation-teams/eval-sheet-policy-1` | `172a0cd67e04cc1112f03f9b1827da59c69705d84f44586ffecfc51e92cc3007` |
   | 2 | the pair of runs with seed B | `.tmp/evaluation-teams/eval-sheet-policy-2` | `23db4770dd90be6ef08b5290e0412d08e1355b86af50a7fca448b2d8bad56cb5` |
-- [ ] For each pair of runs. **This line is a draft and has not been tried**; the final one comes with the run plan. The
+- [ ] The engine-data table of the runs, for the commands of this step and of step 9:
+
+  ```bash
+  TABLE=$(sed -n 's/.* --engine-data \([^ ]*\) .*/\1/p' ".tmp/start-$RUN.log" | head -n 1); ls "$TABLE"
+  ```
+
+- [ ] For each pair of runs. **This line is a draft and has not been tried** on a rented machine. The
   results go to `<first run>.progress/`. Leave them there: the next step finds only directories beside the run named
   `<run>.progress`, `<run>.progress-<word>` (small letters and digits) and `<run>.plateau`.
 
@@ -266,7 +346,7 @@ They are too heavy for the PC at home, so they are played here, before the machi
   ml/gpu-env/.venv/bin/python -m areneon_ml.loop progress --run-dir ".tmp/runs/<first run>" --generation <GENERATIONS> \
     --versus-run-dir ".tmp/runs/<second run>" --versus-generation <GENERATIONS> --run-games <games> --allow-pruned \
     --eval-dataset-dir <directory of its set> --eval-dataset-hash <hash of its set> \
-    --engine-data <engine data> --worker-python .venv/bin/python
+    --engine-data "$TABLE" --worker-python .venv/bin/python
   ```
 
   It also plays sampled matches and matches against scripted players, so it takes longer than the games asked for.
@@ -306,7 +386,7 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
 
   ```bash
   RUN=<the chosen run>
-  CAMPAIGN=(.venv/bin/python -m areneon_ml.loop.pair_campaign --run-dir ".tmp/runs/$RUN" --generation <GENERATIONS> --engine-data <engine data>)
+  CAMPAIGN=(.venv/bin/python -m areneon_ml.loop.pair_campaign --run-dir ".tmp/runs/$RUN" --generation <GENERATIONS> --engine-data "$TABLE")
   "${CAMPAIGN[@]}" --estimate-only
   ```
 

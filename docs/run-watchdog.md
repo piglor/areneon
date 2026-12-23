@@ -51,11 +51,19 @@ that gives no score is noted in `watch.json` and `watchdog.log`; a second one in
 
 ## Start a run
 
+On a machine `scripts/setup-run-host.sh` has set up, in its checkout:
+
 ```bash
-ml/gpu-env/.venv/bin/python -m areneon_ml.loop.watchdog --limits limits.json \
-  --config my-run.json --run-dir .tmp/runs/my-run --generations 200 \
-  <the other options of `loop run`, see docs/training-run.md>
+.venv/bin/python -m scripts.start_run --config my-run.json --native-play <name> \
+  --limits limits.json --run-dir .tmp/runs/my-run --generations 200 \
+  <the other options of the watchdog and of `loop run`, see docs/training-run.md>
 ```
+
+`start_run` fills in what the machine and the run config already say, prints the whole command and becomes the watchdog:
+the interpreters and Node, the engine-data table of the run's format, and for a run with a native engine the ledger, the
+native module, the inference service's command and `--native-profile config/native-play/<name>.json`. It needs no
+variable from your shell. Leave `--native-play` out for a run without a native engine. A run with a damage-aware opponent
+is refused: its seat record is not part of the setup.
 
 Add `--check-only` to check the start without starting. A start is refused, with every broken rule listed, when:
 
@@ -66,13 +74,14 @@ Add `--check-only` to check the start without starting. A start is refused, with
   `CREDENTIAL`, `ACCESS_KEY`, `API_KEY` or `PRIVATE_KEY` as a part of its name. A run reads local files only and needs
   none. `AWS_REGION` and the like are fine;
 - the checkout has changed files, is not at the commit `scripts/setup-run-host.sh` installed, or an installed native
-  file or the ledger is not the recorded one;
+  file or a ledger is not the recorded one;
+- the run config names a native probe of another engine commit than the installed one (`probe_ledger_missing`);
 - the run config names a native engine and the start would not play it fast (below);
 - the run's options have `--no-memory-guard` (`memory_guard_off`): on a machine too small the run would then be killed
   after hours, not refused at the start. `--allow-no-memory-guard` allows it;
 - the watchdog stopped this run before, another watchdog is watching it, or a process no watchdog started is running it.
 
-**A native run needs `--native-profile`.** Without it and without `--native-wave` the native games take an older, much
+**A native run needs `--native-profile`**, which `start_run` gives it. Without it and without `--native-wave` the native games take an older, much
 slower path that no tensor audit checks. `loop run` itself accepts that only with `--unaudited-experiment`. The watchdog
 refuses it before the run starts:
 
@@ -127,8 +136,9 @@ find .tmp/runs/my-run.watch/watch.json -mmin +5     # prints the file when the h
 
 ### Run it under a supervisor
 
-**Not tested yet:** neither the service nor the loop below has been run on a real machine. Before a production run, try
-the one you use on a short run: kill the watchdog, and see that it is started again and the run goes on.
+A CI job plays a tiny run under each of the two, without a GPU: it kills the watchdog, then the training loop, and for the
+service restarts the account's service manager as a reboot would. **Neither has run on a rented machine yet.** Before a
+production run, try the one you use on a short run: kill the watchdog, and see that it is started again and the run goes on.
 
 So that a dead watchdog is started again without you, let systemd start it. As
 `~/.config/systemd/user/areneon-run.service`:
@@ -141,7 +151,7 @@ StartLimitBurst=5
 
 [Service]
 WorkingDirectory=%h/areneon
-ExecStart=%h/areneon/ml/gpu-env/.venv/bin/python -m areneon_ml.loop.watchdog --limits limits.json <the options above>
+ExecStart=%h/areneon/.venv/bin/python -m scripts.start_run <the options above>
 Restart=on-failure
 RestartSec=30
 RestartPreventExitStatus=2 3 20 21
@@ -160,11 +170,11 @@ systemctl --user status areneon-run
 Exit codes 20 (stopped on a limit), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config or
 files) are never tried again; five failures within an hour end the attempts. A service has a clean environment, so no credential of your shell reaches the run.
 
-A container without systemd can use a loop in its place:
+A container without systemd can use a loop in its place. After a restart of the container, start it again yourself:
 
 ```bash
 nohup setsid bash -c 'for try in 1 2 3 4 5; do
-  <the watchdog command>; code=$?
+  <the start command>; code=$?
   case $code in 0|2|3|20|21) exit $code ;; esac
   sleep 30
 done' > /dev/null 2>&1 &

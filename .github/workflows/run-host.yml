@@ -3,11 +3,14 @@ name: run-host
 # The run-host setup (scripts/setup-run-host.sh, docs/run-host.md) for real on a fresh machine: a runner has no GPU, so it installs the
 # host without a GPU or the native engine from the pull request's own commit, plays one small generation there under the watchdog, and shows that the
 # rules for a GPU host refuse this runner before anything is installed. The GPU and native parts are tested on stand-ins (pytest).
+# Two jobs rehearse a rented run (docs/rented-run.md) from nothing to its results, each under one supervisor of docs/run-watchdog.md
+# (tests/run_host/rehearsal.py): a bare Ubuntu 22.04 container with the restart loop, and this runner with the systemd service.
 on:
   pull_request:
     paths:
       - .github/workflows/run-host.yml
       - config/run-host/**
+      - docs/run-watchdog.md
       - ml/areneon_ml/loop/left_behind.py
       - ml/areneon_ml/loop/plateau.py
       - ml/areneon_ml/loop/prune.py
@@ -21,7 +24,11 @@ on:
       - scripts/native_profile.py
       - scripts/run_host.py
       - scripts/setup-run-host.sh
+      - scripts/start_run.py
+      - packages/team-dataset/scripts/run-archive.ts
+      - packages/team-dataset/test/stand-in-bucket.ts
       - tests/ml/loop/plateau_smoke.py
+      - tests/run_host/**
   workflow_dispatch:
 
 permissions:
@@ -47,6 +54,14 @@ jobs:
         run: |
           set +e -uo pipefail
           scripts/setup-run-host.sh --commit "$COMMIT" --dir "$HOST" --generations 200 --games 2304 --without-native 2> refused.txt
+          code=$?
+          cat refused.txt
+          # No driver: refused in the first second, before anything is downloaded.
+          test "$code" = 1 && grep -q '^setup-run-host: gpu_missing: ' refused.txt && test ! -e "$HOST" || exit 1
+          # With a driver that says it is new enough, the other rules are all listed.
+          mkdir "$RUNNER_TEMP/driver" && printf '#!/bin/sh\n[ $# = 0 ] && echo "CUDA Version: 99.0"\n' > "$RUNNER_TEMP/driver/nvidia-smi"
+          chmod +x "$RUNNER_TEMP/driver/nvidia-smi"
+          PATH="$RUNNER_TEMP/driver:$PATH" scripts/setup-run-host.sh --commit "$COMMIT" --dir "$HOST" --generations 200 --games 2304 --without-native 2> refused.txt
           code=$?
           cat refused.txt
           test "$code" = 1 && grep -q '^run-host: gpu_missing: ' refused.txt && grep -q '^run-host: vcpus_low: ' refused.txt &&
@@ -92,3 +107,49 @@ jobs:
             --engine-data "fixtures/showdown/$format/engine-data.json" --worker-python .venv/bin/python --node node ||
             { cat .tmp/smoke-run.watch/watchdog.log; exit 1; }
           jq -e '.plateau.missed == 0 and .plateau.results[0][0] == 1' .tmp/smoke-run.watch/watch.json
+
+  # What the owner's machine is before the first command: an Ubuntu image with nothing on it. The script comes from the address the checklist gives.
+  bare:
+    runs-on: ubuntu-24.04
+    container: ubuntu:22.04
+    timeout-minutes: 45
+    env:
+      COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: the packages docs/run-host.md names, and no others
+        run: apt-get update -q && apt-get install -qy ca-certificates git curl make xz-utils
+      - name: the machine is set up with the checklist's commands
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/rented" && cd "$HOME/rented"
+          curl -fsSLO "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$COMMIT/scripts/setup-run-host.sh"
+          bash setup-run-host.sh --commit "$COMMIT" --dir "$PWD/areneon" --generations 1 --games 64 --without-gpu --without-native --check-only
+          bash setup-run-host.sh --commit "$COMMIT" --dir "$PWD/areneon" --generations 1 --games 64 --without-gpu --without-native
+      - name: a tiny run under the restart loop, killed twice, and its results
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The kill step's own tools: a rented image has them.
+          apt-get install -qy procps
+          cd "$HOME/rented/areneon"
+          .venv/bin/python tests/run_host/rehearsal.py --supervisor loop || { cat .tmp/rehearsal/supervisor.log .tmp/runs/rehearsal.watch/*.log; exit 1; }
+
+  service:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: the machine is set up with the checklist's commands
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$COMMIT/scripts/setup-run-host.sh"
+          bash setup-run-host.sh --commit "$COMMIT" --dir "$HOME/areneon" --generations 1 --games 64 --without-gpu --without-native
+      - name: a tiny run as a systemd service, killed twice and brought back by a restart of the service manager, and its results
+        run: |
+          set -euo pipefail
+          cd "$HOME/areneon"
+          .venv/bin/python tests/run_host/rehearsal.py --supervisor systemd ||
+            { journalctl --user -u areneon-run --no-pager | tail -n 100; cat .tmp/runs/rehearsal.watch/*.log; exit 1; }
