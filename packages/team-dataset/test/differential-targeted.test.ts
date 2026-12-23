@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { BattleTrace } from "@areneon/differential/battle";
 import type { PokemonSet } from "@areneon/showdown-bridge";
 import { traceOf } from "../src/differential-battle.ts";
-import { assertTargetedEnough, type Combination, combinationName, combinations, loadTargetedReasons, type MegaNeeds, megaNeeds, MIN_REACHED, nextTry, readReached, type Tried, targetedCoverage, type TargetedPool, targetedPool, targetedSpec } from "../src/differential-targeted.ts";
+import { assertTargetedEnough, type Combination, combinationName, combinations, loadTargetedReasons, type MegaNeeds, megaNeeds, MIN_REACHED, nextTry, readReached, type Tried, targetedCoverage, type TargetedPool, targetedPool, targetedSpec, triesOf } from "../src/differential-targeted.ts";
 import { deriveTargetedList, loadTargetedList, sameAtEveryHit, TARGETED_LIST_FILE, targetedListHash, targetedListText } from "../src/differential-targeted-list.ts";
 import { armPoolDetail } from "../src/native-engine-arm-cli.ts";
 import { engine } from "./support.ts";
@@ -87,6 +87,22 @@ describe("the targeted battles", () => {
     expect(pool.possible.length).toBeGreaterThan(0);
     expect([...pool.possible.map((p) => combinationName(p.combination)), ...pool.impossible].sort()).toEqual([...names].sort());
     expect(names).toEqual(expect.arrayContaining(["terrainpulse+parentalbond > ability:seedsower", "weatherball+parentalbond+skillswap > ability:sandspit", "dualwingbeat+infiltrator > ability:mummy > reflect", "earthquake > item:rockyhelmet", "dualwingbeat > ability:seedsower > held item:grassyseed", "parentalbond > ability:seedsower > beside ability:mimicry", "tripleaxel+drizzle > ability:wanderingspirit"]));
+  });
+
+  it("know from the engine where every target is immune, and which abilities pass that", () => {
+    expect(list.type_abilities).toEqual(expect.arrayContaining(["aerilate", "pixilate", "scrappy"]));
+    expect(list.type_abilities).not.toContain("infiltrator");
+    const immune = pool.possible.filter((p) => p.immune !== undefined);
+    expect(immune.length).toBeGreaterThan(0);
+    for (const { combination, parts } of immune) {
+      const type = (engine.sim as unknown as { Dex: { moves: { get(id: string): { type: string } } } }).Dex.moves.get(combination.mover.move as string).type;
+      expect(parts.mover.some((m) => list.type_abilities.includes(m.ability)), combinationName(combination)).toBe(false);
+      expect(parts.reactor.some((m) => pool.dex.getImmunity(type, { types: m.types })), combinationName(combination)).toBe(false);
+    }
+    // The same combination with a user that passes the immunity is not called immune.
+    const passing = pool.possible.filter((p) => p.immune === undefined && p.parts.mover.some((m) => list.type_abilities.includes(m.ability)));
+    expect(passing.length).toBeGreaterThan(0);
+    expect(triesOf(pool).filter((n) => n === MIN_REACHED)).toHaveLength(immune.length);
   });
 
   it("are a function of the seed and the index, on valid teams of whole pool sets, with the sides changing places", () => {

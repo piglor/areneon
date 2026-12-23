@@ -200,7 +200,7 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
     parts.reactor = prefer(parts.reactor, (m) => m.waits);
     if (parts.ally !== undefined) parts.ally = prefer(parts.ally, (m) => m.guards);
     if (Object.values(parts).some((list) => (list as Member[]).length === 0)) impossible.push(combinationName(combination));
-    else possible.push({ combination, parts, ...(parts.reactor.some(struck) ? {} : { immune: `every set that can be hit is immune to ${(move as { type: string }).type}` }) });
+    else possible.push({ combination, parts, ...(parts.reactor.some(struck) || [...parts.mover, ...(parts.ally ?? [])].some((m) => list.type_abilities.includes(m.ability)) ? {} : { immune: `every set of the pool that can be hit is immune to ${(move as { type: string }).type}, unless a move played before it changes that` }) });
   }
   return { possible, impossible, members, partners: having("partner", (m) => m.guards && m.waits), dex };
 }
@@ -436,7 +436,7 @@ export interface Tried {
   targeted?: Reached;
 }
 
-/** The most battles each combination gets: no limit but the corpus's own, and no more than the wanted ones where every target is immune, which no draw can change. */
+/** The most battles each combination gets: no limit but the corpus's own, and no more than the wanted ones where every target is immune, which no draw of teams can change. */
 export const triesOf = (pool: TargetedPool): number[] => pool.possible.map((p) => (p.immune === undefined ? Infinity : MIN_REACHED));
 
 /** The next battle of combination `at` of the ones `tries` lists, after the ones played (in their order), in a corpus that ends at `battles`: none when it is reached often enough or has no battle left. */

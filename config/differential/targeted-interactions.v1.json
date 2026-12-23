@@ -1687,6 +1687,14 @@
     "surf",
     "waterspout"
   ],
+  "type_abilities": [
+    "aerilate",
+    "dragonize",
+    "liquidvoice",
+    "pixilate",
+    "refrigerate",
+    "scrappy"
+  ],
   "user_abilities": [
     "adaptability",
     "aerilate",

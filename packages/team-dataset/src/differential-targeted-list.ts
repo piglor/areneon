@@ -29,6 +29,8 @@ export interface TargetedList {
   user_abilities: string[];
   /** Of those, the ones that act once per move, before its hits. */
   once_per_move_abilities: string[];
+  /** Abilities by which a move hits what its own type cannot: they change its type or its immunities. */
+  type_abilities: string[];
   /** Abilities and items that change the state when their holder is hit or touched. */
   reactors: { abilities: string[]; items: string[] };
   /** Of the reactors, the abilities that change the attacker's ability, and those that change the weather or the terrain. */
@@ -167,6 +169,7 @@ export function deriveTargetedList(engine: Engine): TargetedList {
     ability_swaps: moves.filter((m) => move(m).category === "Status" && calls(move(m), /^onHit$/, /skillSwap\(/)),
     user_abilities: abilities.filter((a) => functions(ability(a), USER_EVENT).length > 0),
     once_per_move_abilities: abilities.filter((a) => functions(ability(a), /^on(ModifyMove|ModifyType|PrepareHit)$/).length > 0),
+    type_abilities: abilities.filter((a) => functions(ability(a), /^onModifyType$/).length > 0 || calls(ability(a), /^onModifyMove$/, /\.ignoreImmunity\b/)),
     reactors,
     ability_changers: reactors.abilities.filter((a) => calls(ability(a), HIT_EVENT, /setAbility\(|skillSwap\(/)),
     field_changers: reactors.abilities.filter((a) => calls(ability(a), HIT_EVENT, /setWeather\(|setTerrain\(/)),
