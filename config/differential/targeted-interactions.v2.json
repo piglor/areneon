@@ -1,0 +1,2663 @@
+{
+  "ability_changers": [
+    "mummy",
+    "trace",
+    "wanderingspirit"
+  ],
+  "ability_swaps": [
+    "skillswap"
+  ],
+  "barriers": [
+    "auroraveil",
+    "lightscreen",
+    "reflect",
+    "safeguard",
+    "substitute"
+  ],
+  "begin_end_abilities": [
+    "anticipation",
+    "cloudnine",
+    "commander",
+    "costar",
+    "curiousmedicine",
+    "download",
+    "drizzle",
+    "drought",
+    "electricsurge",
+    "fairyaura",
+    "forecast",
+    "forewarn",
+    "frisk",
+    "gluttony",
+    "grassysurge",
+    "hospitality",
+    "illusion",
+    "imposter",
+    "intimidate",
+    "klutz",
+    "mimicry",
+    "moldbreaker",
+    "opportunist",
+    "pressure",
+    "psychicsurge",
+    "sandstream",
+    "screencleaner",
+    "slowstart",
+    "snowwarning",
+    "specialorder",
+    "supersweetsyrup",
+    "supremeoverlord",
+    "trace",
+    "unburden",
+    "unnerve",
+    "zerotohero"
+  ],
+  "berries": [
+    "aspearberry",
+    "babiriberry",
+    "chartiberry",
+    "cheriberry",
+    "chestoberry",
+    "chilanberry",
+    "chopleberry",
+    "cobaberry",
+    "colburberry",
+    "habanberry",
+    "kasibberry",
+    "kebiaberry",
+    "leppaberry",
+    "lumberry",
+    "occaberry",
+    "oranberry",
+    "passhoberry",
+    "payapaberry",
+    "pechaberry",
+    "persimberry",
+    "rawstberry",
+    "rindoberry",
+    "roseliberry",
+    "shucaberry",
+    "sitrusberry",
+    "tangaberry",
+    "wacanberry",
+    "yacheberry"
+  ],
+  "changed_sources": {
+    "ally_moves": [
+      "boomburst",
+      "brutalswing",
+      "bulldoze",
+      "discharge",
+      "earthquake",
+      "lavaplume",
+      "paraboliccharge",
+      "petalblizzard",
+      "sludgewave",
+      "sparklingaria",
+      "surf"
+    ],
+    "asks_the_item": [
+      "covet",
+      "switcheroo",
+      "symbiosis",
+      "thief",
+      "trick"
+    ],
+    "bounced_moves": [
+      "corrosivegas",
+      "cottonspore",
+      "stringshot",
+      "sweetscent"
+    ],
+    "bouncing_abilities": [
+      "magicbounce"
+    ],
+    "carried_abilities": [
+      "galewings",
+      "illuminate",
+      "infiltrator",
+      "keeneye",
+      "libero",
+      "liquidvoice",
+      "longreach",
+      "moldbreaker",
+      "pixilate",
+      "prankster",
+      "protean",
+      "refrigerate",
+      "scrappy",
+      "sheerforce",
+      "skilllink",
+      "stalwart",
+      "stench"
+    ],
+    "choice_items": [
+      "choiceband",
+      "choicescarf",
+      "choicespecs"
+    ],
+    "contact_moves": [
+      "accelerock",
+      "acrobatics",
+      "aerialace",
+      "aquajet",
+      "aquastep",
+      "aquatail",
+      "assurance",
+      "avalanche",
+      "axekick",
+      "bind",
+      "bite",
+      "bitterblade",
+      "blazekick",
+      "bodypress",
+      "bodyslam",
+      "bravebird",
+      "brickbreak",
+      "bugbite",
+      "bulletpunch",
+      "ceaselessedge",
+      "circlethrow",
+      "closecombat",
+      "covet",
+      "crabhammer",
+      "crosschop",
+      "crosspoison",
+      "crunch",
+      "crushclaw",
+      "crushgrip",
+      "darkestlariat",
+      "direclaw",
+      "doubleedge",
+      "doubleshock",
+      "dragonclaw",
+      "dragonrush",
+      "dragontail",
+      "drainingkiss",
+      "drainpunch",
+      "drillpeck",
+      "drillrun",
+      "dynamicpunch",
+      "endeavor",
+      "extremespeed",
+      "facade",
+      "fakeout",
+      "fellstinger",
+      "firefang",
+      "firelash",
+      "firepunch",
+      "firstimpression",
+      "flail",
+      "flamecharge",
+      "flareblitz",
+      "flyingpress",
+      "focuspunch",
+      "foulplay",
+      "glaiverush",
+      "grassknot",
+      "grassyglide",
+      "guillotine",
+      "gyroball",
+      "hammerarm",
+      "hardpress",
+      "headlongrush",
+      "headsmash",
+      "heatcrash",
+      "heavyslam",
+      "highhorsepower",
+      "highjumpkick",
+      "horndrill",
+      "hornleech",
+      "icefang",
+      "icehammer",
+      "icepunch",
+      "icespinner",
+      "infestation",
+      "ironhead",
+      "irontail",
+      "jawlock",
+      "jetpunch",
+      "knockoff",
+      "kowtowcleave",
+      "lashout",
+      "lastresort",
+      "leafblade",
+      "leechlife",
+      "liquidation",
+      "lowkick",
+      "lowsweep",
+      "lunge",
+      "machpunch",
+      "megahorn",
+      "megakick",
+      "meteormash",
+      "nightslash",
+      "nuzzle",
+      "payback",
+      "playrough",
+      "pluck",
+      "poisonfang",
+      "poisonjab",
+      "pounce",
+      "powertrip",
+      "powerwhip",
+      "psychicfangs",
+      "psyshieldbash",
+      "quickattack",
+      "ragefist",
+      "ragingbull",
+      "rapidspin",
+      "razorshell",
+      "reversal",
+      "sacredsword",
+      "seismictoss",
+      "shadowclaw",
+      "shadowpunch",
+      "shadowsneak",
+      "skittersmack",
+      "slash",
+      "smartstrike",
+      "snaptrap",
+      "spiritbreak",
+      "steelroller",
+      "steelwing",
+      "stompingtantrum",
+      "stoneaxe",
+      "stormthrow",
+      "suckerpunch",
+      "supercellslam",
+      "superfang",
+      "superpower",
+      "temperflare",
+      "thief",
+      "throatchop",
+      "thunderfang",
+      "thunderpunch",
+      "trailblaze",
+      "tropkick",
+      "upperhand",
+      "volttackle",
+      "waterfall",
+      "wavecrash",
+      "wildcharge",
+      "woodhammer",
+      "wrap",
+      "xscissor",
+      "zenheadbutt",
+      "zingzap"
+    ],
+    "effect_moves": [
+      "attract",
+      "babydolleyes",
+      "banefulbunker",
+      "charm",
+      "confuseray",
+      "cottonspore",
+      "decorate",
+      "disable",
+      "eerieimpulse",
+      "electrify",
+      "encore",
+      "faketears",
+      "featherdance",
+      "flatter",
+      "gastroacid",
+      "glare",
+      "hypnosis",
+      "kingsshield",
+      "leechseed",
+      "memento",
+      "metalsound",
+      "nobleroar",
+      "octolock",
+      "poisonpowder",
+      "scaryface",
+      "screech",
+      "sing",
+      "sleeppowder",
+      "spicyextract",
+      "spikyshield",
+      "stringshot",
+      "stunspore",
+      "swagger",
+      "sweetkiss",
+      "sweetscent",
+      "taunt",
+      "tearfullook",
+      "thunderwave",
+      "tickle",
+      "torment",
+      "toxic",
+      "toxicthread",
+      "willowisp",
+      "yawn"
+    ],
+    "effect_shields": [
+      "safeguard",
+      "substitute"
+    ],
+    "exchange_moves": [
+      "skillswap"
+    ],
+    "gain_abilities": {
+      "ally": [
+        "symbiosis"
+      ],
+      "striking": [
+        "magician"
+      ],
+      "struck": [
+        "pickpocket"
+      ]
+    },
+    "gain_moves": [
+      "covet",
+      "switcheroo",
+      "thief",
+      "trick"
+    ],
+    "gained_items": [
+      "abomasite",
+      "absolite",
+      "absolitez",
+      "aerodactylite",
+      "aggronite",
+      "alakazite",
+      "altarianite",
+      "ampharosite",
+      "aspearberry",
+      "assaultvest",
+      "audinite",
+      "babiriberry",
+      "banettite",
+      "barbaracite",
+      "baxcalibrite",
+      "beedrillite",
+      "blastoisinite",
+      "blazikenite",
+      "cameruptite",
+      "chandelurite",
+      "charizarditex",
+      "charizarditey",
+      "chartiberry",
+      "cheriberry",
+      "chesnaughtite",
+      "chestoberry",
+      "chilanberry",
+      "chimechite",
+      "choiceband",
+      "choicescarf",
+      "choicespecs",
+      "chopleberry",
+      "clefablite",
+      "cobaberry",
+      "colburberry",
+      "crabominite",
+      "delphoxite",
+      "dragalgite",
+      "dragoninite",
+      "drampanite",
+      "eelektrossite",
+      "emboarite",
+      "excadrite",
+      "falinksite",
+      "feraligite",
+      "floettite",
+      "froslassite",
+      "galladite",
+      "garchompite",
+      "garchompitez",
+      "gardevoirite",
+      "gengarite",
+      "glalitite",
+      "glimmoranite",
+      "golisopite",
+      "golurkite",
+      "greninjite",
+      "gyaradosite",
+      "habanberry",
+      "hawluchanite",
+      "heatranite",
+      "heracronite",
+      "houndoominite",
+      "kangaskhanite",
+      "kasibberry",
+      "kebiaberry",
+      "latiasite",
+      "latiosite",
+      "leppaberry",
+      "lopunnite",
+      "lucarionite",
+      "lucarionitez",
+      "lumberry",
+      "malamarite",
+      "manectite",
+      "mawilite",
+      "medichamite",
+      "meganiumite",
+      "meowsticite",
+      "metagrossite",
+      "occaberry",
+      "oranberry",
+      "passhoberry",
+      "payapaberry",
+      "pechaberry",
+      "persimberry",
+      "pidgeotite",
+      "pinsirite",
+      "pyroarite",
+      "raichunitex",
+      "raichunitey",
+      "rawstberry",
+      "rindoberry",
+      "roseliberry",
+      "sablenite",
+      "salamencite",
+      "sceptilite",
+      "scizorite",
+      "scolipite",
+      "scovillainite",
+      "scraftinite",
+      "sharpedonite",
+      "shedshell",
+      "shucaberry",
+      "sitrusberry",
+      "skarmorite",
+      "slowbronite",
+      "staraptite",
+      "starminite",
+      "steelixite",
+      "swampertite",
+      "tangaberry",
+      "tatsugirinite",
+      "tyranitarite",
+      "venusaurite",
+      "victreebelite",
+      "wacanberry",
+      "yacheberry"
+    ],
+    "guards": [
+      "banefulbunker",
+      "kingsshield",
+      "protect",
+      "quickguard",
+      "spikyshield",
+      "wideguard"
+    ],
+    "guards_of_damage": [
+      "kingsshield"
+    ],
+    "guards_of_priority": [
+      "quickguard"
+    ],
+    "guards_of_spread": [
+      "wideguard"
+    ],
+    "inherited_abilities": [
+      "adaptability",
+      "analytic",
+      "blaze",
+      "compoundeyes",
+      "dragonsmaw",
+      "guts",
+      "hugepower",
+      "hustle",
+      "illuminate",
+      "infiltrator",
+      "ironfist",
+      "keeneye",
+      "libero",
+      "liquidvoice",
+      "longreach",
+      "magician",
+      "megalauncher",
+      "merciless",
+      "minus",
+      "moldbreaker",
+      "overgrow",
+      "pixilate",
+      "plus",
+      "poisontouch",
+      "protean",
+      "punkrock",
+      "purepower",
+      "reckless",
+      "refrigerate",
+      "rivalry",
+      "sandforce",
+      "scrappy",
+      "sharpness",
+      "sheerforce",
+      "skilllink",
+      "slowstart",
+      "sniper",
+      "solarpower",
+      "stakeout",
+      "stalwart",
+      "stench",
+      "strongjaw",
+      "superluck",
+      "supremeoverlord",
+      "swarm",
+      "technician",
+      "torrent",
+      "toughclaws",
+      "toxicboost",
+      "transistor",
+      "waterbubble"
+    ],
+    "inheriting_abilities": [
+      "receiver"
+    ],
+    "priority_abilities": [
+      "galewings",
+      "prankster"
+    ],
+    "rampages": [
+      "outrage",
+      "petaldance",
+      "ragingfury",
+      "thrash"
+    ],
+    "repeated_moves": [
+      "blastburn",
+      "bounce",
+      "dig",
+      "dive",
+      "electroshot",
+      "fly",
+      "frenzyplant",
+      "gigaimpact",
+      "gigatonhammer",
+      "glaiverush",
+      "hydrocannon",
+      "hyperbeam",
+      "meteorassault",
+      "meteorbeam",
+      "outrage",
+      "petaldance",
+      "phantomforce",
+      "ragingfury",
+      "rockwrecker",
+      "roost",
+      "skyattack",
+      "solarbeam",
+      "solarblade",
+      "thrash",
+      "uproar"
+    ],
+    "repeating_moves": [
+      "instruct"
+    ],
+    "retyping_abilities": [
+      "libero",
+      "protean"
+    ],
+    "spent_items": {
+      "normalgem": "Normal"
+    },
+    "start_fields": {
+      "expandingforce": "psychicterrain",
+      "grassyglide": "grassyterrain"
+    },
+    "start_moves": [
+      "accelerock",
+      "aquajet",
+      "bulletpunch",
+      "expandingforce",
+      "extremespeed",
+      "fakeout",
+      "feint",
+      "firstimpression",
+      "grassyglide",
+      "iceshard",
+      "jetpunch",
+      "machpunch",
+      "quickattack",
+      "shadowsneak",
+      "suckerpunch",
+      "upperhand",
+      "vacuumwave",
+      "watershuriken"
+    ],
+    "start_shields": [
+      "psychicterrain",
+      "quickguard",
+      "wideguard"
+    ],
+    "status_items": [
+      "flameorb",
+      "toxicorb"
+    ],
+    "striking_moves": [
+      "accelerock",
+      "acidspray",
+      "acrobatics",
+      "aerialace",
+      "airslash",
+      "alluringvoice",
+      "ancientpower",
+      "appleacid",
+      "aquacutter",
+      "aquajet",
+      "aquastep",
+      "aquatail",
+      "armorcannon",
+      "assurance",
+      "aurasphere",
+      "aurawheel",
+      "avalanche",
+      "axekick",
+      "barbbarrage",
+      "beakblast",
+      "beatup",
+      "belch",
+      "bind",
+      "bite",
+      "bitterblade",
+      "bittermalice",
+      "blazekick",
+      "bodypress",
+      "bodyslam",
+      "bravebird",
+      "brickbreak",
+      "bugbite",
+      "bugbuzz",
+      "bulletpunch",
+      "burnup",
+      "ceaselessedge",
+      "chargebeam",
+      "chillingwater",
+      "circlethrow",
+      "clearsmog",
+      "closecombat",
+      "covet",
+      "crabhammer",
+      "crosschop",
+      "crosspoison",
+      "crunch",
+      "crushclaw",
+      "crushgrip",
+      "darkestlariat",
+      "darkpulse",
+      "direclaw",
+      "doubleedge",
+      "doubleshock",
+      "dracometeor",
+      "dragonclaw",
+      "dragonpulse",
+      "dragonrush",
+      "dragontail",
+      "drainingkiss",
+      "drainpunch",
+      "drillpeck",
+      "drillrun",
+      "drumbeating",
+      "dynamicpunch",
+      "earthpower",
+      "eeriespell",
+      "electroball",
+      "endeavor",
+      "energyball",
+      "expandingforce",
+      "extrasensory",
+      "extremespeed",
+      "facade",
+      "fakeout",
+      "feint",
+      "fellstinger",
+      "ficklebeam",
+      "fierydance",
+      "fireblast",
+      "firefang",
+      "firelash",
+      "firepunch",
+      "firespin",
+      "firstimpression",
+      "fissure",
+      "flail",
+      "flamecharge",
+      "flamethrower",
+      "flareblitz",
+      "flashcannon",
+      "fling",
+      "flowertrick",
+      "flyingpress",
+      "focusblast",
+      "focuspunch",
+      "foulplay",
+      "freezedry",
+      "frostbreath",
+      "gigadrain",
+      "gigatonhammer",
+      "glaiverush",
+      "grassknot",
+      "grassyglide",
+      "gravapple",
+      "guillotine",
+      "gunkshot",
+      "gyroball",
+      "hammerarm",
+      "hardpress",
+      "headlongrush",
+      "headsmash",
+      "heatcrash",
+      "heavyslam",
+      "hex",
+      "highhorsepower",
+      "highjumpkick",
+      "horndrill",
+      "hornleech",
+      "hurricane",
+      "hydropump",
+      "icebeam",
+      "icefang",
+      "icehammer",
+      "icepunch",
+      "iceshard",
+      "icespinner",
+      "iciclecrash",
+      "infernalparade",
+      "inferno",
+      "infestation",
+      "ironhead",
+      "irontail",
+      "jawlock",
+      "jetpunch",
+      "knockoff",
+      "kowtowcleave",
+      "lashout",
+      "lastresort",
+      "lastrespects",
+      "leafblade",
+      "leafstorm",
+      "leechlife",
+      "lightofruin",
+      "liquidation",
+      "lowkick",
+      "lowsweep",
+      "luminacrash",
+      "lunge",
+      "lusterpurge",
+      "machpunch",
+      "magmastorm",
+      "megahorn",
+      "megakick",
+      "meteormash",
+      "mistball",
+      "moonblast",
+      "mountaingale",
+      "mudshot",
+      "mudslap",
+      "mysticalfire",
+      "nightdaze",
+      "nightshade",
+      "nightslash",
+      "nuzzle",
+      "orderup",
+      "overheat",
+      "payback",
+      "playrough",
+      "pluck",
+      "poisonfang",
+      "poisonjab",
+      "pollenpuff",
+      "poltergeist",
+      "pounce",
+      "powergem",
+      "powertrip",
+      "powerwhip",
+      "psychic",
+      "psychicfangs",
+      "psychicnoise",
+      "psychocut",
+      "psyshieldbash",
+      "psyshock",
+      "pyroball",
+      "quickattack",
+      "ragefist",
+      "ragingbull",
+      "rapidspin",
+      "razorshell",
+      "reversal",
+      "risingvoltage",
+      "rocktomb",
+      "round",
+      "sacredsword",
+      "saltcure",
+      "sandtomb",
+      "scald",
+      "scorchingsands",
+      "seedbomb",
+      "seismictoss",
+      "shadowball",
+      "shadowclaw",
+      "shadowpunch",
+      "shadowsneak",
+      "sheercold",
+      "shellsidearm",
+      "skittersmack",
+      "slash",
+      "sludgebomb",
+      "smackdown",
+      "smartstrike",
+      "snaptrap",
+      "snipeshot",
+      "snore",
+      "spiritbreak",
+      "spiritshackle",
+      "spitup",
+      "steelbeam",
+      "steelroller",
+      "steelwing",
+      "stompingtantrum",
+      "stoneaxe",
+      "stoneedge",
+      "storedpower",
+      "stormthrow",
+      "suckerpunch",
+      "supercellslam",
+      "superfang",
+      "superpower",
+      "syrupbomb",
+      "temperflare",
+      "terrainpulse",
+      "thief",
+      "throatchop",
+      "thunder",
+      "thunderbolt",
+      "thundercage",
+      "thunderfang",
+      "thunderpunch",
+      "torchsong",
+      "trailblaze",
+      "triattack",
+      "triplearrows",
+      "tropkick",
+      "upperhand",
+      "vacuumwave",
+      "venoshock",
+      "volttackle",
+      "waterfall",
+      "waterpulse",
+      "wavecrash",
+      "weatherball",
+      "whirlpool",
+      "wildcharge",
+      "woodhammer",
+      "wrap",
+      "xscissor",
+      "zapcannon",
+      "zenheadbutt",
+      "zingzap"
+    ],
+    "types": [
+      "Bug",
+      "Dark",
+      "Dragon",
+      "Electric",
+      "Fairy",
+      "Fighting",
+      "Fire",
+      "Flying",
+      "Ghost",
+      "Grass",
+      "Ground",
+      "Ice",
+      "Normal",
+      "Poison",
+      "Psychic",
+      "Rock",
+      "Steel",
+      "Water"
+    ]
+  },
+  "eat_abilities": [
+    "berserk",
+    "cheekpouch",
+    "cudchew",
+    "ripen"
+  ],
+  "field_changers": [
+    "sandspit",
+    "seedsower"
+  ],
+  "field_moves": [
+    "chillyreception",
+    "electricterrain",
+    "grassyterrain",
+    "mistyterrain",
+    "psychicterrain",
+    "raindance",
+    "sandstorm",
+    "snowscape",
+    "sunnyday"
+  ],
+  "field_reactors": {
+    "abilities": [
+      "forecast",
+      "grasspelt",
+      "leafguard",
+      "mimicry",
+      "sandveil",
+      "snowcloak"
+    ],
+    "items": [
+      "electricseed",
+      "grassyseed",
+      "mistyseed",
+      "psychicseed"
+    ]
+  },
+  "format_id": "gen9championsvgc2026regmd",
+  "left_out": [
+    {
+      "id": "adaptability",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifySTAB)"
+    },
+    {
+      "id": "aerilate",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onModifyType)"
+    },
+    {
+      "id": "analytic",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "anticipation",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "armortail",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onFoeTryMove)"
+    },
+    {
+      "id": "auraguard",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onSourceModifyDamage)"
+    },
+    {
+      "id": "battlearmor",
+      "kind": "ability",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "battlebond",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove, onSourceAfterFaint)"
+    },
+    {
+      "id": "blaze",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
+    },
+    {
+      "id": "chlorophyll",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifySpe)"
+    },
+    {
+      "id": "cloudnine",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onEnd, onStart, onSwitchIn)"
+    },
+    {
+      "id": "compoundeyes",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onSourceModifyAccuracy)"
+    },
+    {
+      "id": "corrosion",
+      "kind": "ability",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "costar",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "curiousmedicine",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "damp",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onAnyDamage)"
+    },
+    {
+      "id": "download",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "dragonize",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onModifyType)"
+    },
+    {
+      "id": "dragonsmaw",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
+    },
+    {
+      "id": "drizzle",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "drought",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "earlybird",
+      "kind": "ability",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "eelevate",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onSourceAfterFaint)"
+    },
+    {
+      "id": "electricsurge",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "firemane",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
+    },
+    {
+      "id": "fluffy",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onSourceModifyDamage)"
+    },
+    {
+      "id": "forewarn",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "frisk",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "furcoat",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onModifyDef)"
+    },
+    {
+      "id": "galewings",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyPriority)"
+    },
+    {
+      "id": "grassysurge",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "guts",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk)"
+    },
+    {
+      "id": "harvest",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "healer",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "heatproof",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onDamage, onSourceModifyAtk, onSourceModifySpA)"
+    },
+    {
+      "id": "heavymetal",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onModifyWeight)"
+    },
+    {
+      "id": "hospitality",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "hugepower",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk)"
+    },
+    {
+      "id": "hungerswitch",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "hustle",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onSourceModifyAccuracy)"
+    },
+    {
+      "id": "hydration",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "icebody",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onImmunity)"
+    },
+    {
+      "id": "imposter",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onSwitchIn)"
+    },
+    {
+      "id": "infiltrator",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
+    },
+    {
+      "id": "intimidate",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "ironfist",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "klutz",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "levitate",
+      "kind": "ability",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "libero",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onPrepareHit)"
+    },
+    {
+      "id": "lightmetal",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onModifyWeight)"
+    },
+    {
+      "id": "liquidvoice",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyType)"
+    },
+    {
+      "id": "longreach",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
+    },
+    {
+      "id": "magician",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onAfterMoveSecondarySelf)"
+    },
+    {
+      "id": "megalauncher",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "merciless",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyCritRatio)"
+    },
+    {
+      "id": "minus",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifySpA)"
+    },
+    {
+      "id": "moldbreaker",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove, onStart)"
+    },
+    {
+      "id": "moody",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "moxie",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onSourceAfterFaint)"
+    },
+    {
+      "id": "naturalcure",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onSwitchOut)"
+    },
+    {
+      "id": "overgrow",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
+    },
+    {
+      "id": "parentalbond",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onPrepareHit, onSourceModifySecondaries)"
+    },
+    {
+      "id": "pickup",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "piercingdrill",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onHitProtect)"
+    },
+    {
+      "id": "pixilate",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onModifyType)"
+    },
+    {
+      "id": "plus",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifySpA)"
+    },
+    {
+      "id": "poisontouch",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onSourceDamagingHit)"
+    },
+    {
+      "id": "prankster",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyPriority)"
+    },
+    {
+      "id": "pressure",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onDeductPP, onStart)"
+    },
+    {
+      "id": "protean",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onPrepareHit)"
+    },
+    {
+      "id": "psychicsurge",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "punkrock",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onSourceModifyDamage)"
+    },
+    {
+      "id": "purepower",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk)"
+    },
+    {
+      "id": "queenlymajesty",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onFoeTryMove)"
+    },
+    {
+      "id": "quickdraw",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onFractionalPriority)"
+    },
+    {
+      "id": "quickfeet",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifySpe)"
+    },
+    {
+      "id": "raindish",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onWeather)"
+    },
+    {
+      "id": "receiver",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onAllyFaint)"
+    },
+    {
+      "id": "reckless",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "refrigerate",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onModifyType)"
+    },
+    {
+      "id": "regenerator",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onSwitchOut)"
+    },
+    {
+      "id": "rivalry",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "runaway",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onMaybeTrapPokemon, onTrapPokemon)"
+    },
+    {
+      "id": "sandforce",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onImmunity)"
+    },
+    {
+      "id": "sandrush",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onImmunity)"
+    },
+    {
+      "id": "sandstream",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "screencleaner",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "shadowtag",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onFoeMaybeTrapPokemon, onFoeTrapPokemon)"
+    },
+    {
+      "id": "sharpness",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "shedskin",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "sheerforce",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onModifyMove)"
+    },
+    {
+      "id": "shellarmor",
+      "kind": "ability",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "skilllink",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
+    },
+    {
+      "id": "slowstart",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onEnd, onModifyAtk, onModifySpe, onResidual, onStart)"
+    },
+    {
+      "id": "slushrush",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifySpe)"
+    },
+    {
+      "id": "sniper",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyDamage)"
+    },
+    {
+      "id": "snowwarning",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "solarpower",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifySpA, onWeather)"
+    },
+    {
+      "id": "specialorder",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "speedboost",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "stakeout",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
+    },
+    {
+      "id": "stall",
+      "kind": "ability",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "stalwart",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
+    },
+    {
+      "id": "stancechange",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
+    },
+    {
+      "id": "steadfast",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onFlinch)"
+    },
+    {
+      "id": "steelyspirit",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onAllyBasePower)"
+    },
+    {
+      "id": "stench",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
+    },
+    {
+      "id": "strongjaw",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "suctioncups",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onDragOut)"
+    },
+    {
+      "id": "superluck",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyCritRatio)"
+    },
+    {
+      "id": "supersweetsyrup",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
+    },
+    {
+      "id": "supremeoverlord",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onEnd, onStart)"
+    },
+    {
+      "id": "surgesurfer",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifySpe)"
+    },
+    {
+      "id": "swarm",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
+    },
+    {
+      "id": "swiftswim",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifySpe)"
+    },
+    {
+      "id": "technician",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "thickfat",
+      "kind": "ability",
+      "reason": "gives the same answer at every hit (onSourceModifyAtk, onSourceModifySpA)"
+    },
+    {
+      "id": "torrent",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
+    },
+    {
+      "id": "toughclaws",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "toxicboost",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "transistor",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
+    },
+    {
+      "id": "unseenfist",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onHitProtect)"
+    },
+    {
+      "id": "zerotohero",
+      "kind": "ability",
+      "reason": "no handler that a hit on its holder brings (it has onSwitchIn, onSwitchOut)"
+    },
+    {
+      "id": "abomasite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "absolite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "absolitez",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "aerodactylite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "aggronite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "alakazite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "altarianite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "ampharosite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "assaultvest",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onModifySpD)"
+    },
+    {
+      "id": "audinite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "banettite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "barbaracite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "baxcalibrite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "beedrillite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "bigroot",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTryHeal)"
+    },
+    {
+      "id": "bindingband",
+      "kind": "item",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "blackbelt",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "blackglasses",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "blastoisinite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "blazikenite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "brightpowder",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onModifyAccuracy)"
+    },
+    {
+      "id": "cameruptite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "chandelurite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "charcoal",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "charizarditex",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "charizarditey",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "chesnaughtite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "chimechite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "choiceband",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifyMove, onStart)"
+    },
+    {
+      "id": "choicescarf",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove, onModifySpe, onStart)"
+    },
+    {
+      "id": "choicespecs",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove, onModifySpA, onStart)"
+    },
+    {
+      "id": "clefablite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "crabominite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "damprock",
+      "kind": "item",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "delphoxite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "dragalgite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "dragonfang",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "dragoninite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "drampanite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "eelektrossite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "emboarite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "excadrite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "expertbelt",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onModifyDamage)"
+    },
+    {
+      "id": "fairyfeather",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "falinksite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "feraligite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "flameorb",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "froslassite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "galladite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "garchompite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "garchompitez",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "gardevoirite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "gengarite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "glalitite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "glimmoranite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "golisopite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "golurkite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "greninjite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "gyaradosite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "hardstone",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "hawluchanite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "heatranite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "heatrock",
+      "kind": "item",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "heracronite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "houndoominite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "icyrock",
+      "kind": "item",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "kangaskhanite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "kingsrock",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
+    },
+    {
+      "id": "latiasite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "latiosite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "leek",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onModifyCritRatio)"
+    },
+    {
+      "id": "leftovers",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "lifeorb",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onAfterMoveSecondarySelf, onModifyDamage)"
+    },
+    {
+      "id": "lightball",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
+    },
+    {
+      "id": "lightclay",
+      "kind": "item",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "lopunnite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "lucarionite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "lucarionitez",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "magnet",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "malamarite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "manectite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "mawilite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "medichamite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "meganiumite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "metagrossite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "metalcoat",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "metronome",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onStart, onModifyDamage, onTryMove)"
+    },
+    {
+      "id": "miracleseed",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "muscleband",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "mysticwater",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "nevermeltice",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "normalgem",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onSourceTryPrimaryHit)"
+    },
+    {
+      "id": "pidgeotite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "pinsirite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "poisonbarb",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "pyroarite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "quickclaw",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onFractionalPriority)"
+    },
+    {
+      "id": "raichunitex",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "raichunitey",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "sablenite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "salamencite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "sceptilite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "scizorite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "scolipite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "scopelens",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onModifyCritRatio)"
+    },
+    {
+      "id": "scovillainite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "scraftinite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "sharpbeak",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "sharpedonite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "shedshell",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onMaybeTrapPokemon, onTrapPokemon)"
+    },
+    {
+      "id": "shellbell",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onAfterMoveSecondarySelf)"
+    },
+    {
+      "id": "silkscarf",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "silverpowder",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "skarmorite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "slowbronite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "smoothrock",
+      "kind": "item",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "softsand",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "spelltag",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "staraptite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "starminite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "steelixite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "swampertite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "terrainextender",
+      "kind": "item",
+      "reason": "no handler at all"
+    },
+    {
+      "id": "toxicorb",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
+    },
+    {
+      "id": "twistedspoon",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "tyranitarite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "venusaurite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "victreebelite",
+      "kind": "item",
+      "reason": "gives the same answer at every hit (onTakeItem)"
+    },
+    {
+      "id": "whiteherb",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onAnyAfterMega, onAnyAfterMove, onAnySwitchIn, onResidual, onStart, onUse)"
+    },
+    {
+      "id": "widelens",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onSourceModifyAccuracy)"
+    },
+    {
+      "id": "wiseglasses",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
+    },
+    {
+      "id": "zoomlens",
+      "kind": "item",
+      "reason": "no handler that a hit on its holder brings (it has onSourceModifyAccuracy)"
+    },
+    {
+      "id": "blizzard",
+      "kind": "move",
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (spreadHit)"
+    },
+    {
+      "id": "dragonenergy",
+      "kind": "move",
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (spreadHit)"
+    },
+    {
+      "id": "eruption",
+      "kind": "move",
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (spreadHit)"
+    },
+    {
+      "id": "mistyexplosion",
+      "kind": "move",
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (spreadHit)"
+    },
+    {
+      "id": "solarbeam",
+      "kind": "move",
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (flags.charge)"
+    },
+    {
+      "id": "solarblade",
+      "kind": "move",
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (flags.charge)"
+    },
+    {
+      "id": "waterspout",
+      "kind": "move",
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (spreadHit)"
+    },
+    {
+      "id": "shedtail",
+      "kind": "move",
+      "reason": "puts something up and takes its user off the field, so the one to be hit never stands behind it"
+    }
+  ],
+  "multi_hit": [
+    "bonerush",
+    "bulletseed",
+    "doublehit",
+    "dragondarts",
+    "dualwingbeat",
+    "iciclespear",
+    "pinmissile",
+    "populationbomb",
+    "rockblast",
+    "scaleshot",
+    "tailslap",
+    "tripleaxel",
+    "twinbeam",
+    "watershuriken"
+  ],
+  "once_per_move_abilities": [
+    "aerilate",
+    "battlebond",
+    "dragonize",
+    "illuminate",
+    "infiltrator",
+    "keeneye",
+    "libero",
+    "liquidvoice",
+    "longreach",
+    "moldbreaker",
+    "parentalbond",
+    "pixilate",
+    "protean",
+    "refrigerate",
+    "scrappy",
+    "sheerforce",
+    "skilllink",
+    "stalwart",
+    "stancechange",
+    "stench"
+  ],
+  "own_code": [
+    "acrobatics",
+    "assurance",
+    "aurawheel",
+    "avalanche",
+    "barbbarrage",
+    "beatup",
+    "blizzard",
+    "crushgrip",
+    "dragonenergy",
+    "electroball",
+    "eruption",
+    "expandingforce",
+    "facade",
+    "ficklebeam",
+    "flail",
+    "grassknot",
+    "gravapple",
+    "gyroball",
+    "hardpress",
+    "heatcrash",
+    "heavyslam",
+    "hex",
+    "hurricane",
+    "infernalparade",
+    "knockoff",
+    "lashout",
+    "lastrespects",
+    "lowkick",
+    "mistyexplosion",
+    "payback",
+    "powertrip",
+    "ragefist",
+    "ragingbull",
+    "reversal",
+    "risingvoltage",
+    "round",
+    "shellsidearm",
+    "solarbeam",
+    "solarblade",
+    "spitup",
+    "stompingtantrum",
+    "storedpower",
+    "temperflare",
+    "terrainpulse",
+    "thunder",
+    "tripleaxel",
+    "venoshock",
+    "watershuriken",
+    "waterspout",
+    "weatherball"
+  ],
+  "own_code_twice": [
+    "acrobatics",
+    "assurance",
+    "aurawheel",
+    "avalanche",
+    "barbbarrage",
+    "beatup",
+    "crushgrip",
+    "electroball",
+    "expandingforce",
+    "facade",
+    "ficklebeam",
+    "flail",
+    "grassknot",
+    "gravapple",
+    "gyroball",
+    "hardpress",
+    "heatcrash",
+    "heavyslam",
+    "hex",
+    "hurricane",
+    "infernalparade",
+    "knockoff",
+    "lashout",
+    "lastrespects",
+    "lowkick",
+    "payback",
+    "powertrip",
+    "ragefist",
+    "ragingbull",
+    "reversal",
+    "risingvoltage",
+    "round",
+    "shellsidearm",
+    "spitup",
+    "stompingtantrum",
+    "storedpower",
+    "temperflare",
+    "terrainpulse",
+    "thunder",
+    "tripleaxel",
+    "venoshock",
+    "watershuriken",
+    "weatherball"
+  ],
+  "reactors": {
+    "abilities": [
+      "aftermath",
+      "angerpoint",
+      "aromaveil",
+      "berserk",
+      "bigpecks",
+      "bulletproof",
+      "cheekpouch",
+      "clearbody",
+      "colorchange",
+      "commander",
+      "competitive",
+      "contrary",
+      "cudchew",
+      "cursedbody",
+      "cutecharm",
+      "defiant",
+      "disguise",
+      "dryskin",
+      "eartheater",
+      "effectspore",
+      "electromorphosis",
+      "emergencyexit",
+      "fairyaura",
+      "filter",
+      "flamebody",
+      "flashfire",
+      "flowerveil",
+      "forecast",
+      "friendguard",
+      "gluttony",
+      "goodasgold",
+      "gooey",
+      "grasspelt",
+      "guarddog",
+      "hypercutter",
+      "illuminate",
+      "illusion",
+      "immunity",
+      "innardsout",
+      "innerfocus",
+      "insomnia",
+      "justified",
+      "keeneye",
+      "leafguard",
+      "lightningrod",
+      "limber",
+      "liquidooze",
+      "magicbounce",
+      "magicguard",
+      "magmaarmor",
+      "marvelscale",
+      "megasol",
+      "mimicry",
+      "mirrorarmor",
+      "motordrive",
+      "multiscale",
+      "mummy",
+      "noguard",
+      "oblivious",
+      "opportunist",
+      "overcoat",
+      "owntempo",
+      "pickpocket",
+      "poisonheal",
+      "poisonpoint",
+      "purifyingsalt",
+      "rattled",
+      "ripen",
+      "rockhead",
+      "roughskin",
+      "sandspit",
+      "sandveil",
+      "sapsipper",
+      "scrappy",
+      "seedsower",
+      "shielddust",
+      "snowcloak",
+      "solidrock",
+      "soundproof",
+      "spicyspray",
+      "stamina",
+      "static",
+      "stickyhold",
+      "stormdrain",
+      "sturdy",
+      "sweetveil",
+      "symbiosis",
+      "synchronize",
+      "tangledfeet",
+      "telepathy",
+      "thermalexchange",
+      "toxicdebris",
+      "trace",
+      "unaware",
+      "unburden",
+      "unnerve",
+      "vitalspirit",
+      "voltabsorb",
+      "wanderingspirit",
+      "waterabsorb",
+      "waterbubble",
+      "watercompaction",
+      "waterveil",
+      "weakarmor",
+      "whitesmoke"
+    ],
+    "items": [
+      "adrenalineorb",
+      "airballoon",
+      "aspearberry",
+      "babiriberry",
+      "chartiberry",
+      "cheriberry",
+      "chestoberry",
+      "chilanberry",
+      "chopleberry",
+      "cobaberry",
+      "colburberry",
+      "ejectbutton",
+      "electricseed",
+      "floettite",
+      "focusband",
+      "focussash",
+      "grassyseed",
+      "habanberry",
+      "ironball",
+      "kasibberry",
+      "kebiaberry",
+      "leppaberry",
+      "lumberry",
+      "mentalherb",
+      "meowsticite",
+      "mirrorherb",
+      "mistyseed",
+      "occaberry",
+      "oranberry",
+      "passhoberry",
+      "payapaberry",
+      "pechaberry",
+      "persimberry",
+      "psychicseed",
+      "rawstberry",
+      "redcard",
+      "rindoberry",
+      "rockyhelmet",
+      "roseliberry",
+      "shucaberry",
+      "sitrusberry",
+      "tangaberry",
+      "tatsugirinite",
+      "wacanberry",
+      "weaknesspolicy",
+      "yacheberry"
+    ]
+  },
+  "schema_version": 2,
+  "second_hit_abilities": [
+    "parentalbond"
+  ],
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "spread": [
+    "aircutter",
+    "blizzard",
+    "boomburst",
+    "breakingswipe",
+    "brutalswing",
+    "bulldoze",
+    "burningjealousy",
+    "clangingscales",
+    "dazzlinggleam",
+    "discharge",
+    "dragonenergy",
+    "earthquake",
+    "electroweb",
+    "eruption",
+    "explosion",
+    "heatwave",
+    "hypervoice",
+    "icywind",
+    "lavaplume",
+    "makeitrain",
+    "matchagotcha",
+    "mistyexplosion",
+    "mortalspin",
+    "muddywater",
+    "overdrive",
+    "paraboliccharge",
+    "petalblizzard",
+    "rockslide",
+    "selfdestruct",
+    "sludgewave",
+    "snarl",
+    "sparklingaria",
+    "strugglebug",
+    "surf",
+    "waterspout"
+  ],
+  "user_abilities": [
+    "adaptability",
+    "aerilate",
+    "analytic",
+    "battlebond",
+    "blaze",
+    "compoundeyes",
+    "dragonize",
+    "dragonsmaw",
+    "firemane",
+    "guts",
+    "hugepower",
+    "hustle",
+    "illuminate",
+    "infiltrator",
+    "ironfist",
+    "keeneye",
+    "libero",
+    "liquidvoice",
+    "longreach",
+    "magician",
+    "megalauncher",
+    "merciless",
+    "minus",
+    "moldbreaker",
+    "overgrow",
+    "parentalbond",
+    "pixilate",
+    "plus",
+    "poisontouch",
+    "protean",
+    "punkrock",
+    "purepower",
+    "reckless",
+    "refrigerate",
+    "rivalry",
+    "sandforce",
+    "scrappy",
+    "sharpness",
+    "sheerforce",
+    "skilllink",
+    "slowstart",
+    "sniper",
+    "solarpower",
+    "stakeout",
+    "stalwart",
+    "stancechange",
+    "stench",
+    "strongjaw",
+    "superluck",
+    "supremeoverlord",
+    "swarm",
+    "technician",
+    "torrent",
+    "toughclaws",
+    "toxicboost",
+    "transistor",
+    "waterbubble"
+  ]
+}
