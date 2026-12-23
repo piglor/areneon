@@ -84,6 +84,18 @@ WORKER_STDIO_BASE = 3  # the driver's pipes for worker i are the service's fds 3
 IDLE_SECONDS = 1.0
 STOP_GRACE_SECONDS = 5.0  # terminate, wait this long, then kill
 MIN_MIXED_ROWS = 2
+
+
+def gpu_rows(width: int) -> int:
+    """THROWAWAY: the rows a GPU's service has per bucket; the network here answers row by row."""
+    return 128 if width >= 1024 else 512  # noqa: PLR2004
+
+
+def trial_line(text: str) -> None:
+    with open("/tmp/trial-calls.log", "a", encoding="ascii") as handle:
+        handle.write(text + "\n")
+
+
 ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
 RELOAD_FULL_EVERY = 25  # the reload gate runs the full R-inv at the first reload and every 25th
@@ -223,7 +235,7 @@ class InferenceService:
             self.layout,
             self.encoder_version,
             halves,
-            tuple((b.max_candidates, b.rows) for b in self.inference.buckets),
+            tuple((b.max_candidates, gpu_rows(b.max_candidates)) for b in self.inference.buckets),
             rl.MAX_ROWS,  # the arena's rows (the worker's), not the networks' token rows
             encoder.max_picks,
         )
@@ -449,6 +461,7 @@ class InferenceService:
             self._restore(staged, snapshot, previous)
             raise
         served_now = {role: cache.weights_digest(served) for role, served, _ in staged}
+        trial_line("reload")
         self.reloads += 1  # after the digest check: a refused reload is not a reload
         self._reloaded = _Reloaded(self.reloads, dict(names or served_now), dict(served_now))
         return served_now
@@ -809,7 +822,7 @@ class InferenceService:
     def _replays(self, role: str, bucket: int, items: list[_Pending]) -> None:
         """Pack sections into replays of at most the bucket's rows, in ring then section order;
         a section is never split across replays."""
-        rows = self.inference.buckets[bucket].rows
+        rows = gpu_rows(self.inference.buckets[bucket].max_candidates)
         batch: list[_Pending] = []
         count = 0
         for item in items:
@@ -824,7 +837,9 @@ class InferenceService:
 
     def _replay(self, role: str, bucket: int, batch: list[_Pending]) -> None:
         queries = [q for item in batch for q in item.queries]
-        _, _, probabilities = self.inference.forward_rows(role, bucket, queries)
+        each = [self.inference.forward_rows(role, bucket, [query])[2] for query in queries]
+        probabilities = torch.cat(each)
+        trial_line(f"call {role} {bucket} {len(batch)} {len(queries)}")
         self.replays_served += 1
         at = 0
         for item in batch:
@@ -1084,8 +1099,6 @@ def worker_arguments(args: argparse.Namespace, encoder_config: Path, root: str) 
         out += ["--dex", args.dex]
     if args.open_dex is not None:
         out += ["--open-dex", args.open_dex]
-    if args.rows is not None:
-        out += ["--rows", str(args.rows)]
     if args.slots is not None:
         out += ["--slots", str(args.slots)]
     if args.regime is not None:

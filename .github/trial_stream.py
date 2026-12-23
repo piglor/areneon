@@ -142,6 +142,7 @@ class Memory:
 def play(name, side):
     use(side)
     kept.clear(), files.clear()
+    pathlib.Path("/tmp/trial-calls.log").unlink(missing_ok=True)
     memory = Memory()
     st.shutil.rmtree = keep
     try:
@@ -181,6 +182,24 @@ def play(name, side):
     print("RUN", json.dumps(out), flush=True)
     for n, summary in kept.items():
         print("HOST", name, n, json.dumps(find(summary)), flush=True)
+    calls = [[]]
+    for line in pathlib.Path("/tmp/trial-calls.log").read_text().splitlines():
+        if line == "reload":
+            calls.append([])
+        else:
+            calls[-1].append(line.split()[1:])
+    for n, found in enumerate(calls):
+        facts = {
+            "calls": len(found),
+            "sections": sum(int(c[2]) for c in found),
+            "rows": sum(int(c[3]) for c in found),
+            "by_bucket": {},
+        }
+        for role, bucket, _, rows in found:
+            entry = facts["by_bucket"].setdefault(f"{role}-{bucket}", [0, 0])
+            entry[0] += 1
+            entry[1] += int(rows)
+        print("CALLS", name, n, json.dumps(facts), flush=True)
     return out, dict(files)
 
 
