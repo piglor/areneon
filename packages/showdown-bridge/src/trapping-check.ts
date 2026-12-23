@@ -77,6 +77,7 @@ const SHOWN_GENDER = /, ([MF])(?:,|$)/;
 
 // THROWAWAY (trial branch only): what the sheet threads do, counted.
 const trialSeen: Record<string, Map<string, string>> = {};
+const trialGames = new Map<ScenarioMemo, number>();
 export const trial = (): Record<string, number> => ((globalThis as unknown as { trialSheet?: Record<string, number> }).trialSheet ??= {});
 
 export function createTrappingCheck(context: TrappingCheckContext, input: TrappingCheckInput): TrappingCheckPort | null {
@@ -131,6 +132,11 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
     const whole = `${key}|${ownSide}`;
     const t = trial(); // THROWAWAY
     t.asked = (t.asked ?? 0) + 1;
+    if (process.env.TRIAL_COUNT === undefined) {
+      let plain = scenarios.get(whole);
+      if (plain === undefined) scenarios.set(whole, (plain = scenario(candidate)));
+      return plain;
+    }
     if (!scenarios.has(whole)) {
       const began = performance.now();
       const made = scenario(candidate);
@@ -138,8 +144,17 @@ export function createTrappingCheck(context: TrappingCheckContext, input: Trappi
       scenarios.set(whole, made);
       t.scenarios = (t.scenarios ?? 0) + 1;
       t.scenario_ms = (t.scenario_ms ?? 0) + took;
+      if (!trialGames.has(scenarios)) trialGames.set(scenarios, trialGames.size);
+      const game = trialGames.get(scenarios);
+      // the same question when only the bench differs: its order, or everything of it but how many stand
+      const benchFree = (without: boolean): string => {
+        const each = ownSets.map((set, i) => JSON.stringify([set, request.side.pokemon[i]?.condition === "0 fnt", request.side.pokemon[i]?.details.split(",")[0]]));
+        const bench = each.slice(request.active?.length ?? 0).sort();
+        const standing = request.side.pokemon.slice(request.active?.length ?? 0).filter((e) => e.condition !== "0 fnt").length;
+        return JSON.stringify([game, key, seat, indices, each.slice(0, request.active?.length ?? 0), without ? standing : bench]);
+      };
       const seat_free = `${key}|${ownSide.replace(/^\[\d+,/, "[")}`;
-      for (const [name, id] of [["generation", whole], ["either_seat", seat_free], ["candidate_foes", `${key.split("|").slice(0, 2).join("|")}|${ownSide}`]] as const) {
+      for (const [name, id] of [["start_teams", JSON.stringify([game, key, seat, ownSets])], ["control_candidate_only", JSON.stringify([game, key, seat])], ["bench_order", benchFree(false)], ["actives_only", benchFree(true)], ["generation", whole], ["either_seat", seat_free], ["candidate_foes", `${key.split("|").slice(0, 2).join("|")}|${ownSide}`]] as const) {
         const seen = ((trialSeen[name] ??= new Map<string, string>()));
         const said = JSON.stringify(made);
         const had = seen.get(id);

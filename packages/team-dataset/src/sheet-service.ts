@@ -3,9 +3,8 @@
 // a hash the play recorded: the writer compares the blocks with it. The setup is the run's own (`sheetSetup` of its config), so the blocks are the bytes the writer
 // would build itself.
 import { type BeliefFeaturesFactory, buildSheets, type Engine, type EpisodeSheets, loadEngine, sheetSetup, type SheetTask, type TrainingRunConfig } from "@areneon/showdown-bridge";
-import { writeFileSync } from "node:fs";
+import { appendFileSync } from "node:fs";
 import { threadId } from "node:worker_threads";
-import { trial } from "@areneon/showdown-bridge";
 import { createBeliefFeatures } from "./belief-features.ts";
 
 export interface SheetServiceSpec {
@@ -27,6 +26,8 @@ export interface SheetService {
 
 const factory: BeliefFeaturesFactory = (context) => createBeliefFeatures(context);
 
+let dumped = 0;
+
 export function createSheetService({ config }: SheetServiceSpec, engine: Engine = loadEngine()): SheetService {
   let kept: { generation: number; setup: NonNullable<ReturnType<typeof sheetSetup>>["setup"] } | undefined;
   const setupOf = (generation: number): NonNullable<typeof kept>["setup"] => {
@@ -41,13 +42,11 @@ export function createSheetService({ config }: SheetServiceSpec, engine: Engine 
     answer({ id, generation, task }) {
       try {
         const setup = setupOf(generation);
-        const began = performance.now();
-        const made = { id, built: { ...buildSheets(setup, task), ms: performance.now() - began } };
-        const t = trial(); // THROWAWAY
-        t.episodes = (t.episodes ?? 0) + 1;
-        t.total_ms = (t.total_ms ?? 0) + performance.now() - began;
-        t.memo_generations = generation;
-        if (process.env.TRIAL_STATS) writeFileSync(`${process.env.TRIAL_STATS}/${process.pid}-${threadId}.json`, JSON.stringify(t));
+        const cpu = (): number => { const t = process.threadCpuUsage(); return (t.user + t.system) / 1000; }; // THROWAWAY: thread CPU time
+        const file = process.env.TRIAL_TASKS === undefined ? undefined : `${process.env.TRIAL_TASKS}/${process.pid}-${threadId}.jsonl`;
+        if (file !== undefined && dumped++ < 500) appendFileSync(file, `${dumped === 1 ? `${JSON.stringify(config)}\n` : ""}${JSON.stringify({ id, generation, task })}\n`);
+        const began = cpu();
+        const made = { id, built: { ...buildSheets(setup, task), ms: cpu() - began } };
         return made;
       } catch (error) {
         // The class of what went wrong only: a message can quote the channel.

@@ -108,7 +108,7 @@ export const div = (a: Ratio, b: Ratio): Ratio => {
 export const isZero = (a: Ratio): boolean => a.num === 0n;
 
 /** Strictly greater, by cross-multiplication (denominators are positive). */
-export const greater = (a: Ratio, b: Ratio): boolean => a.num * b.den > b.num * a.den;
+export const greater = (a: Ratio, b: Ratio): boolean => ((globalThis as { trialVariant?: Record<string, boolean> }).trialVariant?.compare === true && a.den === b.den ? a.num > b.num : a.num * b.den > b.num * a.den); // THROWAWAY variant
 
 /** The sum of a list of ratios. */
 export const sum = (values: readonly Ratio[]): Ratio => values.reduce(add, ZERO);

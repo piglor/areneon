@@ -115,6 +115,11 @@ function withKeptFormats<T>(engine: Engine, fn: () => T): T {
       return kept;
     }
     const format = original.call(this, name, true);
+    // THROWAWAY variant: a format with a removed rule never keeps its rule table (the engine stores it only when nothing is repealed)
+    if ((globalThis as { trialVariant?: Record<string, boolean> }).trialVariant?.table === true) {
+      const f = format as SimFormat & { ruleTable: unknown };
+      f.ruleTable ??= (formats as unknown as { getRuleTable(f: SimFormat): unknown }).getRuleTable(format);
+    }
     scenarioCacheStats.format_resolved++;
     if (table.size >= FORMAT_LIMIT) table.clear();
     table.set(name, format);
