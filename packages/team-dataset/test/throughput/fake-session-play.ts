@@ -4,7 +4,7 @@
 // it was given in FAKE_SESSION_LOG (one JSON line for the command line and the environment, one per request).
 // FAKE_DIE_AT=n ends the process with code 9 on generation n's request, FAKE_HANG_AT=n never answers it, FAKE_WRONG_END=n names the wrong generation in its
 // generation_end, FAKE_FAIL_AT=n ends generation n with code 1, FAKE_STRAY=1 prints lines that are not records,
-// FAKE_NO_EXIT=1 ignores the `end` request, FAKE_END_CODE=n exits with n on it, FAKE_CLOSE_AT=n closes stdout (and goes on running) on generation n.
+// FAKE_NO_EXIT=1 ignores the `end` request, FAKE_END_CODE=n exits with n on it, FAKE_CLOSE=1 closes stdout before the first request (and goes on running).
 // With ARENEON_PHASE_LOG it writes phase lines there as a real session does: a `start` line and a malformed one when it starts, a `play` line per generation
 // (its CPU the generation's number).
 import { spawn, spawnSync } from "node:child_process";
@@ -33,6 +33,7 @@ if (process.env.FAKE_CHILDREN !== undefined) {
   appendFileSync(`${dir}/plain`, String(spawn("sleep", ["60"], { stdio: "ignore" }).pid));
   spawn("sh", ["-c", `set -m; sleep 60 & echo $! > ${dir}/grouped; wait`], { stdio: "ignore" });
 }
+if (process.env.FAKE_CLOSE !== undefined) process.stdout.end();
 const burn = (ms: number): void => {
   for (let usage = process.cpuUsage(); usage.user + usage.system < ms * 1000; usage = process.cpuUsage()) {
     // spin
@@ -48,10 +49,7 @@ for await (const line of createInterface({ input: process.stdin })) {
   const generation = request.generation as number;
   if (at("FAKE_DIE_AT") === generation) process.exit(9);
   if (at("FAKE_HANG_AT") === generation) await new Promise(() => undefined);
-  if (at("FAKE_CLOSE_AT") === generation) {
-    process.stdout.end();
-    await new Promise(() => undefined);
-  }
+  if (process.env.FAKE_CLOSE !== undefined) await new Promise(() => undefined);
   if (process.env.FAKE_STRAY !== undefined) console.log("a stray line\n5");
   burn(20);
   phase(`${JSON.stringify({ cpu_ms: generation, phase: "play", process: "fake", wall_ms: 2 })}\n`);
