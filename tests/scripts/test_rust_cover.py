@@ -148,7 +148,15 @@ def test_a_shard_starts_from_no_profiles_and_stops_if_any_survive(
     assert rust_cover.run_shard(3, target) == 0
     # The clean comes first, then the run without a report, then the report.
     assert calls[-3][:4] == ["cargo", "llvm-cov", "clean", "--workspace"]
-    assert calls[-2][:5] == ["cargo", "llvm-cov", "--locked", "--workspace", "--no-report"]
+    # A failing test binary must not hide the ones after it.
+    assert calls[-2][:6] == [
+        "cargo",
+        "llvm-cov",
+        "--locked",
+        "--workspace",
+        "--no-report",
+        "--no-fail-fast",
+    ]
     assert calls[-1][:4] == ["cargo", "llvm-cov", "report", "--lcov"]
     # A profile that survives the clean ends the shard before anything runs.
     (target / "llvm-cov-target").mkdir()
