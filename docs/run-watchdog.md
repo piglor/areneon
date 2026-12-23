@@ -16,8 +16,8 @@ One JSON file per run, whole numbers only. Every key is required and there are n
   "calibration_generation": 2,
   "calibration_seconds": <predicted seconds of one generation>,
   "calibration_permille": 1300,
-  "clip_ppm": 300000,
-  "kl_ppm": 30000,
+  "clip_ppm": 600000,
+  "kl_ppm": 200000,
   "forfeit_ppm": 20000,
   "collapse_generations": [1],
   "disk_used_permille": 900,
@@ -50,6 +50,10 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
 that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
+
+`clip_ppm` and `kl_ppm` are in parts per million: 600000 is a clip fraction of 60%, 200000 an approximate KL of 0.2. They are there
+to stop a run whose updates have got out of hand, not to judge a learning rate. A run that learned well for hundreds of
+generations had a KL of 0.03 to 0.07 and a clip fraction of up to 43%, so tighter limits than these would have stopped it.
 
 ## Start a run
 

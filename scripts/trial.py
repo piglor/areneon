@@ -1,18 +1,21 @@
 """The files and the answer of the trial before a paid experiment (docs/rented-run.md, "The trial").
 
-  .venv/bin/python -m scripts.trial prepare
+  .venv/bin/python -m scripts.trial prepare --learning-rate steady
   .venv/bin/python -m scripts.trial start trial-sheet
   .venv/bin/python -m scripts.trial result
 
 `prepare` runs on a machine `scripts/setup-run-host.sh` has set up. It downloads the public synthetic training teams and
-writes, under `.tmp/trial/`, a run config and a limits file for each of two short runs: `trial-sheet` reads the
-opponent's sheet and plays open and closed games from its first generation on, `trial-control` plays closed games only.
+writes, under `.tmp/trial/`, a run config and a limits file for each of four short runs: `trial-sheet` reads the
+opponent's sheet and plays open and closed games from its first generation on, `trial-control` plays closed games only,
+and `trial-sheet-small` and `trial-control-small` are the same two with fewer games. A part of a generation's time does
+not depend on the number of games, so one size alone would make a smaller one look too cheap.
 Nothing but `.tmp/` is written, and no credential is read.
 
-`start` becomes the watchdog of one of the two runs, through `scripts/start_run.py`, with the trial's fixed settings.
+`start` becomes the watchdog of one of the runs, through `scripts/start_run.py`, with the trial's fixed settings.
 
-`result` reads what the two runs recorded of their second generation and says what the experiment would cost in each size.
-With `--money`, the most it may cost, it also says for each size whether it fits. Exit code 0: the costs are there, and
+`result` reads what the runs recorded of their second generation and says what the experiment would cost in each size,
+with one seed (a run of either kind) and what a second seed adds.
+With `--money`, the most it may cost, it also says for each size whether one seed fits, and whether two do. Exit code 0: the costs are there, and
 with `--money` at least one size fits; 1: none fits, or a run has no second generation; 2: a wrong command.
 """
 
@@ -30,7 +33,7 @@ from typing import Any
 
 from areneon_contracts.backend_admission import read_backend_admission_lines_hashed
 
-from scripts import native_profile, run_host, start_run
+from scripts import learning_rate_pilot, native_profile, run_host, start_run
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = "config/training/colab-speed-test-inputs.json"
@@ -38,10 +41,13 @@ FILES = ".tmp/trial"
 SHEET, CONTROL = "trial-sheet", "trial-control"
 #: The damage rows each run reads. The sheet's set is the control's, but for open games.
 ROWS = {SHEET: "probe-damage-sheet/1", CONTROL: "probe-damage/4"}
+#: The runs of either kind, the large one first, and the games of a generation in each.
+KINDS = {kind: (kind, f"{kind}-small") for kind in ROWS}
+RUNS = tuple(kind_runs[size] for size in (0, 1) for kind_runs in KINDS.values())
+GAMES = (run_host.TRIAL_GAMES, 768)
 PLACEHOLDER = "0" * 64
 #: The first generation also carries the start, so the second is the one that is timed.
 TIMED = 2
-RUNS_PER_ARM = 2
 #: The most moves one Pokemon can show: four of a disguised one, four of the one it looks like, and Struggle.
 MAX_MOVES = 9
 #: The settings file of the native engine, and the learner's micro-batch on a card with 24 GB or more.
@@ -76,7 +82,12 @@ def backends(root: Path, rows: bool) -> list[dict[str, Any]]:
     native = installed["native"]
     if native is None:
         raise Refused("this machine was set up without the native engine")
-    form = native_profile.ledger_form(root, native["ledger_hash"][:12])
+    return engines(root, native["ledger_hash"][:12], rows=rows)
+
+
+def engines(root: Path, admission12: str, *, rows: bool = True) -> list[dict[str, Any]]:
+    """The `generation.backends` of a run on a committed battle ledger, and on its probe ledger for the damage rows."""
+    form = native_profile.ledger_form(root, admission12)
     with form.open(encoding="utf-8") as lines:
         header = json.loads(lines.readline())["header"]
     engine = {name: header["backend"][name] for name in ("backend_format", "backend_commit")}
@@ -107,7 +118,8 @@ def run_config(
     *,
     rows: bool,
 ) -> dict[str, Any]:
-    """One of the two runs; the source hashes are placeholders still."""
+    """One of the runs; the source hashes are placeholders still."""
+    kind = next(kind for kind, keys in KINDS.items() if run_key in keys)
     config: dict[str, Any] = json.loads(json.dumps(template))
     config["seeds"]["run_key"] = run_key
     config["generation"] = scaled(template, games) | {"backends": engines}
@@ -115,14 +127,14 @@ def run_config(
     config["team_dataset"] = {"path": dataset, "dataset_hash": native_profile.DATASET_HASH}
     config["model"]["encoder"]["max_moves"] = MAX_MOVES
     options = config["model"]["encoder"]["options"]
-    if run_key == CONTROL:
+    if kind == CONTROL:
         del options["opponent_sheet"], config["sheet_regimes"]
     else:
         # Closed games from the first generation on: the real runs play them later, and they cost more.
         config["sheet_regimes"]["open_only_generations"] = 0
     if rows:
         options["candidate_features"] = {
-            "feature_set": ROWS[run_key],
+            "feature_set": ROWS[kind],
             "feature_set_hash": PLACEHOLDER,
         }
     return config
@@ -154,35 +166,49 @@ def limits(run_key: str, hours: int) -> dict[str, Any]:
 def with_sources(root: Path, path: Path, run: Callable[..., str]) -> None:
     """Fill in the hashes that move with the checkout's code."""
     installed = json.loads((root / run_host.STATE / run_host.INSTALLED).read_text(encoding="utf-8"))
+    fill_sources(root, path, f"{installed['node_bin']}/node", run)
+
+
+def fill_sources(root: Path, path: Path, node: str, run: Callable[..., str]) -> None:
     script = "packages/team-dataset/scripts/run-config-sources.ts"
-    node = f"{installed['node_bin']}/node"
     path.write_text(run([node, script, "--config", str(path)], cwd=str(root)), encoding="utf-8")
 
 
 def prepare(
     root: Path,
-    games: int,
+    games: Sequence[int],
     hours: int,
     *,
+    learning_rate: str,
     rows: bool = True,
     fetch: Callable[[Path, str], Path] = native_profile.fetch_dataset,
     run: Callable[..., str] = native_profile.shell,
 ) -> list[Path]:
     template = json.loads((root / TEMPLATE).read_text(encoding="utf-8"))
-    engines = backends(root, rows)
-    configs = {key: run_config(template, key, games, engines, rows=rows) for key in ROWS}
+    template["ppo"] |= learning_rate_pilot.rate(root, learning_rate)
+    found = backends(root, rows)
+    if not games[0] > games[1]:
+        raise Refused("--games is the larger size, then the smaller")
+    sized = {keys[i]: count for i, count in enumerate(games) for keys in KINDS.values()}
+    # The small runs get half the hours: they have at most the time of the large ones.
+    longest = {keys[i]: math.ceil(hours / (i + 1)) for i in (0, 1) for keys in KINDS.values()}
+    configs = {
+        key: run_config(template, key, count, found, rows=rows) for key, count in sized.items()
+    }
     out = root / FILES
     fetch(out, "piglor/areneon")
     for key, config in configs.items():
         path = out / f"{key}.json"
         path.write_text(json.dumps(config), encoding="utf-8")
         with_sources(root, path, run)
-        (out / f"limits-{key}.json").write_text(json.dumps(limits(key, hours), indent=1) + "\n")
+        (out / f"limits-{key}.json").write_text(
+            json.dumps(limits(key, longest[key]), indent=1) + "\n"
+        )
     return [out / f"{key}.json" for key in configs]
 
 
 def start_words(key: str, micro_batch: int = MICRO_BATCH) -> list[str]:
-    """`scripts.start_run`'s options for one of the two runs, from the checkout."""
+    """`scripts.start_run`'s options for one of the runs, from the checkout."""
     options = {
         "--config": f"{FILES}/{key}.json",
         "--native-play": NATIVE_PLAY,
@@ -211,6 +237,34 @@ def second_generation(run_dir: Path) -> dict[str, Any]:
     }
 
 
+def learned_at(root: Path, runs: Path) -> str:
+    """The name of the learning rate all runs learned at."""
+    variants = json.loads((root / learning_rate_pilot.DECLARATION).read_text(encoding="utf-8"))[
+        "variants"
+    ]
+    settings = {setting for variant in variants.values() for setting in variant}
+    found = set()
+    for key in RUNS:
+        ppo = json.loads((runs / key / "run-config.json").read_text(encoding="utf-8"))["ppo"]
+        used = {setting: ppo[setting] for setting in settings if setting in ppo}
+        found |= {name for name, variant in variants.items() if variant == used} or {None}
+    if len(found) != 1 or None in found:
+        raise Refused("the runs did not all learn at one of the pilot's learning rates")
+    return str(found.pop())
+
+
+def generation_seconds(runs: Mapping[str, Any], kind: str, games: int) -> float:
+    """A generation of this kind and size: measured, or on the line through the two measured sizes."""
+    (few, short), (many, long) = sorted(
+        (int(runs[key]["games"]), int(runs[key]["seconds"])) for key in KINDS[kind]
+    )
+    if few == many or few < 1 or min(short, long) < 1:
+        raise Refused("the two sizes of the trial have no times to compare")
+    found = short + max(0, long - short) * (games - few) / (many - few)
+    # Below the smaller size never less than its share: a line may fall too fast there.
+    return max(found, short * games / few) if games < few else found
+
+
 def size(text: str) -> tuple[int, int]:
     """`768x120`: games of a generation, and generations of each run."""
     try:
@@ -223,6 +277,7 @@ def size(text: str) -> tuple[int, int]:
 
 
 def result(
+    root: Path,
     runs: Path,
     *,
     price: float,
@@ -231,24 +286,40 @@ def result(
     money: float | None = None,
 ) -> dict[str, Any]:
     """What the experiment would cost in each size, at the speed the trial had on this machine."""
-    timed = {key: second_generation(runs / key) for key in ROWS}
+    timed = {key: second_generation(runs / key) for key in RUNS}
+    rate = learned_at(root, runs)
     found: list[dict[str, Any]] = []
     for games, generations in sizes:
-        seconds = sum(run["seconds"] * games / run["games"] for run in timed.values())
-        hours = RUNS_PER_ARM * generations * seconds / 3600
+        seconds = sum(generation_seconds(timed, kind, games) for kind in KINDS)
+        hours = generations * seconds / 3600  # one seed: a run of either kind
         cost = (hours + extra_hours) * price
         found.append(
             {
                 "size": f"{games}x{generations}",
-                # The trial played another number of games: its time in proportion, a guess.
-                "estimated": any(run["games"] != games for run in timed.values()),
+                # The trial did not play this number of games: calculated from the two it played.
+                "estimated": all(run["games"] != games for run in timed.values()),
                 "hours_of_the_runs": round(hours, 1),
                 "cost": round(cost, 2),
+                "second_seed_adds": round(hours * price, 2),
             }
-            | ({} if money is None else {"verdict": "go" if cost <= money else "stop"})
+            | (
+                {}
+                if money is None
+                else {
+                    "verdict": "go" if cost <= money else "stop",
+                    "verdict_with_two_seeds": "go" if cost + hours * price <= money else "stop",
+                }
+            )
         )
     limit = {} if money is None else {"money": money}
-    return {"runs": timed, "price": price, "hours_on_top": extra_hours, **limit, "sizes": found}
+    return {
+        "learning_rate": rate,
+        "runs": timed,
+        "price": price,
+        "hours_on_top": extra_hours,
+        **limit,
+        "sizes": found,
+    }
 
 
 def _count(text: str) -> int:
@@ -268,12 +339,27 @@ def _positive(text: str) -> float:
 def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.trial", allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
-    first = commands.add_parser("prepare", help="write the two runs' files")
-    first.add_argument("--games", type=_count, default=run_host.TRIAL_GAMES, help="of a generation")
-    first.add_argument("--hours", type=_count, default=1, help="the most one run may take")
+    first = commands.add_parser("prepare", help="write the runs' files")
+    first.add_argument(
+        "--games",
+        type=_count,
+        nargs=2,
+        default=GAMES,
+        metavar=("LARGE", "SMALL"),
+        help="of a generation, in the large runs and in the small ones",
+    )
+    first.add_argument(
+        "--hours",
+        type=_count,
+        default=2,
+        help="the most a large run may take; a small one gets half",
+    )
+    first.add_argument(
+        "--learning-rate", required=True, help="the winner of the learning-rate pilot, by its name"
+    )
     first.add_argument("--without-damage-rows", action="store_true")
-    begin = commands.add_parser("start", help="become the watchdog of one of the two runs")
-    begin.add_argument("run", choices=tuple(ROWS))
+    begin = commands.add_parser("start", help="become the watchdog of one of the runs")
+    begin.add_argument("run", choices=RUNS)
     begin.add_argument("--learner-micro-batch", type=_count, default=MICRO_BATCH)
     last = commands.add_parser("result", help="what the experiment would cost")
     last.add_argument("--price", type=_positive, default=PRICE, help="of the machine, an hour")
@@ -289,10 +375,18 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
         return start_run.main(start_words(args.run, args.learner_micro_batch), root=root)
     try:
         if args.command == "prepare":
-            for path in prepare(root, args.games, args.hours, rows=not args.without_damage_rows):
+            paths = prepare(
+                root,
+                args.games,
+                args.hours,
+                learning_rate=args.learning_rate,
+                rows=not args.without_damage_rows,
+            )
+            for path in paths:
                 print(path.relative_to(root))
             return 0
         found = result(
+            root,
             root / args.runs,
             price=args.price,
             money=args.money,
