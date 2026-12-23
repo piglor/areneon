@@ -7,8 +7,11 @@ of the loop crate (``tests/rows_gate.rs``) runs it in CI into ``$RUNNER_TEMP``, 
 channels through the loop's row path (its ``src/encode.rs``) and holds every digest
 equal. Nothing is committed: the reference is generated where it is compared.
 
-The file is ``{"data_class": "synthetic", "configs": {name: {job key: [[index, digest]]}}}``, a
-digest being ``null`` for a refusal. The jobs are those of ``scripts/native_encoder_gate.py`` except
+The file is ``{"data_class": "synthetic", "configs": {name: {job key: [[index, digest]]}},
+"features": {job key: [[candidate_features, digest]]}}``, a digest being ``null`` for a refusal.
+``features`` holds the decision jobs under ``probe-damage/1``, each query with the rows the
+encoder's feature gate gives it (``scripts/native_encoder_features.py``) or ``null`` for none.
+The jobs of ``configs`` are those of ``scripts/native_encoder_gate.py`` except
 the hand-written case files, whose queries may carry ``candidate_features`` or ``opponent_sheet``,
 which the loop's rows do not take; the encoder gate holds those.
 """
@@ -25,6 +28,7 @@ from areneon_ml.model.encoder import Encoder
 from areneon_ml.model.gamedata import GameData
 from areneon_ml.model.options import read_options
 
+from scripts import native_encoder_features as features
 from scripts import native_encoder_gate as gate
 from scripts import native_reducer_gate as reducer_gate
 from scripts.native_encoder_options import PORTED_SETS, config_with
@@ -33,6 +37,8 @@ from scripts.native_encoder_subset import HARNESS_CONFIG, Mode
 # The option sets the rows are held to: none, and the main lineage's combination.
 LINEAGE = "matchup-recent-history"
 CONFIGS: tuple[str, ...] = ("harness", LINEAGE)
+# The one feature set the loop's arena holds the tensors of.
+FEATURES = "damage-1"
 
 
 def _encoder(name: str, game: GameData) -> Encoder:
@@ -64,13 +70,35 @@ def reference(names: tuple[str, ...] = CONFIGS) -> dict[str, dict[str, list[list
     return out
 
 
+def feature_reference() -> dict[str, list[list[Any]]]:
+    """The rows and the digest of every query of the decision jobs under ``probe-damage/1``."""
+    game = GameData.from_table(json.loads(reducer_gate.ENGINE_FILE.read_text(encoding="utf-8")))
+    rows = json.loads((features.FEATURES_DIR / "rows.json").read_text(encoding="utf-8"))["rows"]
+    source = dict(features.FEATURE_SETS)[FEATURES]
+    encoder = Encoder(game, config_with(HARNESS_CONFIG, read_options("encoder", source)))
+    out: dict[str, list[list[Any]]] = {}
+    for key, rows_key, queries in features.decision_queries():
+        found = [features.for_set(item, features.DAMAGE_1) for item in rows[rows_key]]
+        run = gate._queries_run(features.with_rows(queries, found))
+        records = run(encoder, Mode(digests=True))
+        out[key] = [
+            [item, r["value"]["query_sha256"] if "value" in r else None]
+            for item, r in zip(found, records, strict=True)
+        ]
+    return out
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--config", action="append", choices=CONFIGS, help="default: all")
     args = parser.parse_args(argv)
     names = tuple(args.config) if args.config else CONFIGS
-    body = {"data_class": "synthetic", "configs": reference(names)}
+    body = {
+        "data_class": "synthetic",
+        "configs": reference(names),
+        "features": feature_reference(),
+    }
     args.out.write_text(json.dumps(body, separators=(",", ":")) + "\n", encoding="utf-8")
     return 0
 
