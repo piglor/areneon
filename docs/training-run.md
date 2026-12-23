@@ -1430,7 +1430,7 @@ deadline, that both engines still agree when its own model plays. Experiment arm
    ```
 
 The earliest generation, the deadline, the number of steps and the battles that may be used are in
-`config/differential/native-check-rule.v1.json`.
+`config/differential/native-check-rule.v2.json`.
 
 - **A pass** is written into the records of the native generations that follow. A result counts only for this run's own
   engine, Showdown commit, starting ledger and model. A broken, short or missing result counts as none.
