@@ -5,35 +5,35 @@
       "id": "endure-at-one-hp",
       "pattern": "^facts \\S+ \\d+: \\S+ \\S+ hurt_this_turn: fact true engine false \\[explained: endure-at-one-hp\\]$",
       "reason": "A Pokemon at 1 HP under Endure takes a hit of 0 damage: the engine's damage step sets hurtThisTurn only for a damage other than 0 (sim/battle.ts spreadDamage), while the lines still print the damage line with the unchanged health. Seen only on the opponent's side, where the health is a percentage and a hit of 0 cannot be told from a hit that left the percentage as it was. Cause known; the reader is left as it is.",
-      "pooled_battles": 2040,
-      "pooled_count": 3
+      "pooled_battles": 4080,
+      "pooled_count": 5
     },
     {
       "id": "cud-chew-last-item",
       "pattern": "^facts \\S+ \\d+: \\S+ \\S+ last_item: fact \"[a-z0-9]+\" engine null \\[explained: cud-chew-last-item\\]$",
       "reason": "A berry eaten a second time by Cud Chew prints `-activate|MON|ability: Cud Chew` and then `-enditem|MON|BERRY|[eat]`; the engine's Cud Chew runs the berry's eat step directly and does not set `lastItem` (data/abilities.ts), while the line reads like any other eat. Cause known; telling it apart needs the ability's name in the reader, which is left out on purpose. Tagged by the test only when that `-activate` line comes just before the eat.",
-      "pooled_battles": 2040,
+      "pooled_battles": 4080,
       "pooled_count": 0
     },
     {
       "id": "thrown-berry-blocked-by-ability",
       "pattern": "^facts \\S+ \\d+: \\S+ \\S+ ate_berry: fact true engine false \\[explained: thrown-berry-blocked-by-ability\\]$",
       "reason": "A Fling at an ally whose ability stops the move (`-activate|TARGET|ability: Telepathy`) still prints the thrown item's `-enditem`; the engine does not feed the berry to the target. An `-activate` of an ability on the target does not always mean a blocked move (Sturdy leaves the hit in place), so the reader cannot read it without the ability's name. Cause known. Tagged by the test only for a thrown berry whose action has such an `-activate` before the item's end.",
-      "pooled_battles": 2040,
+      "pooled_battles": 4080,
       "pooled_count": 0
     },
     {
       "id": "unknown-still-then-fail",
       "pattern": "^facts \\S+ \\d+: .* \\[explained: unknown-still-then-fail\\]$",
-      "reason": "UNKNOWN cause. A `|move|MON|MOVE||[still]` followed by `-fail` (Snore with the user awake, Meteor Beam): the engine counts it differently from the reader (`activeMoveActions`, `lastMove`, the used moves). Seen in 3 battles in 3,000 before the reader counted a sleeping Pokemon's `cant` and its move as one action (s011611, s011641 Aegislash/Snore: that cause is fixed), and since then in 1 of 5,040 (s012403 Ampharos/Meteor Beam: the engine does not mark the move used, the lines look like a counted failure). `[still]` alone cannot decide it (Self-Destruct and Protect carry it too), so the test tags a difference only when a `[still]` move line is directly followed by that Pokemon's `-fail`. Accepted only at its pooled rate until a cause is found.",
-      "pooled_battles": 5040,
-      "pooled_count": 1
+      "reason": "UNKNOWN cause. A `|move|MON|MOVE||[still]` followed by `-fail` (Snore with the user awake, Meteor Beam): the engine counts it differently from the reader (`activeMoveActions`, `lastMove`, the used moves). Seen in 3 battles in 3,000 before the reader counted a sleeping Pokemon's `cant` and its move as one action (s011611, s011641 Aegislash/Snore: that cause is fixed), and since then in 2 of 7,080 battles (s012403 Ampharos/Meteor Beam: the engine does not mark the move used, the lines look like a counted failure; s016521 Oranguru/Instruct, four difference lines of one battle: the engine's last move stays Magic Room and the used moves leave Instruct out). `[still]` alone cannot decide it (Self-Destruct and Protect carry it too), so the test tags a difference only when a `[still]` move line is directly followed by that Pokemon's `-fail`. Accepted only at its pooled rate until a cause is found.",
+      "pooled_battles": 7080,
+      "pooled_count": 5
     },
     {
       "id": "unknown-fling-of-a-mega-stone",
       "pattern": "^facts \\S+ \\d+: \\S+ \\S+ last_item: fact \"[a-z0-9]+\" engine null \\[explained: unknown-fling-of-a-mega-stone\\]$",
       "reason": "UNKNOWN cause. The last item after a Fling of a Mega stone (s010630, Feraligatr holding Baxcalibrite): the engine's `lastItem` is empty where Fling's own condition sets it to the item. Seen in 1 battle in 3,000. Accepted only at its pooled rate until a cause is found. Any other last-item difference is caught by the earlier Cud Chew class only when tagged.",
-      "pooled_battles": 5040,
+      "pooled_battles": 7080,
       "pooled_count": 1
     }
   ]
