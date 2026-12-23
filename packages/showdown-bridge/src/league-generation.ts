@@ -35,6 +35,7 @@ import { leagueGameStreams, privateTeamSource } from "./league-seed.ts";
 import { checkPlanRegimes, planFormats, regimeCounts, resolveRegimes, type SheetRegime } from "./sheet-regimes.ts";
 import { episodeFromRecord } from "./episode-io.ts";
 import { episodeHash } from "./episode.ts";
+import { phasedAsync } from "./phase-log.ts";
 import { addSince, countDecisions, profiling, startTimer, timedAsync } from "./profile.ts";
 import { guardActor, type LatencyBudget, type PlayedGame } from "./evaluation-harness.ts";
 import { firstLegal, GOLDEN_FORMAT, goldenTeamVocabulary, syntheticTeam, TEAMS_DIR, teamFixtureManifest } from "./golden.ts";
@@ -1521,10 +1522,11 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
   if (options.episodes_dir !== undefined) {
     if (options.stream_path === undefined) throw new GenerationError("episodes_dir needs stream_path");
     const dir = options.episodes_dir;
+    const streamPath = options.stream_path;
     const ownRefs = refs.filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
     if (ownRefs.length === 0) throw new GenerationError("no Episode of the frozen pair: every game was forfeited");
     const stored: StoredEpisode[] = ownRefs.map(({ hash }) => ({ hash, path: join(dir, `${hash}.json`) }));
-    set = await writeStoredTrainingStream({ episodes: stored, ...(options.native?.spool === undefined ? {} : { spool: options.native.spool, spooled: spooledInMemory.get(options.native) ?? new Map() }), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...trainSetupParts(options, config, engine) }, { ...limits, path: options.stream_path });
+    set = await phasedAsync("play", "stream", () => writeStoredTrainingStream({ episodes: stored, ...(options.native?.spool === undefined ? {} : { spool: options.native.spool, spooled: spooledInMemory.get(options.native) ?? new Map() }), evaluation_manifests: [], known_synthetic: pool.known_synthetic, behaviour_policy_id: policy_id, ...(options.routed_policy_id === undefined ? {} : { routed_behaviour_policy_id: options.routed_policy_id }), ...trainSetupParts(options, config, engine) }, { ...limits, path: streamPath }));
     episodeHashes = refs.map((ref) => ref.hash);
     if (labelsActive(options)) {
       if (options.labels_path === undefined) throw new GenerationError("labels need labels_path");
