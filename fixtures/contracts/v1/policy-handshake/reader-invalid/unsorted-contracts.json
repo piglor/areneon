@@ -16,7 +16,7 @@
       {
         "name": "PolicyReply",
         "schema_version": 1,
-        "schema_sha256": "479e0f5c0d09086b351582f5a186dcfbf0a8b26a5efac267c2c2009ddd29f670"
+        "schema_sha256": "b1c7d8bfc658ab4749a697bff727b341a3a2945839da363a41214588ddc25100"
       },
       {
         "name": "PolicyQuery",

@@ -183,6 +183,14 @@ pub const CRASH: &str = "encoder: a query the reference cannot take";
 /// The message of a tensor value that is not finite.
 pub const NOT_FINITE: &str = "a feature value is not finite";
 
+/// The moves the player knows of a Pokemon: all of its own, those an opponent's has shown.
+fn shown_moves(mon: &Mon) -> &[Id] {
+    match &mon.moves_own {
+        Some(list) if mon.own => list.as_slice(),
+        _ => mon.moves_revealed.as_slice(),
+    }
+}
+
 fn refuse<T>(class: Class, args: fmt::Arguments<'_>) -> Res<T> {
     let mut message = Msg::new();
     if fmt::write(&mut message, args).is_err() {
@@ -688,6 +696,19 @@ impl<'a> Encoder<'a> {
     #[must_use]
     pub const fn config(&self) -> &Config {
         &self.config
+    }
+
+    /// Whether the configuration has a place for every Pokemon and every shown move of `sides` (`max_team`, `max_moves`).
+    /// A state it has none for is an unusual game, not a broken query, though the encoder refuses both in one class.
+    #[must_use]
+    pub fn holds(&self, sides: &[Side; 2]) -> bool {
+        sides.iter().all(|side| {
+            let team = side.roster.as_slice();
+            team.iter().filter(|m| !m.phantom).count() <= self.config.max_team
+                && team
+                    .iter()
+                    .all(|m| shown_moves(m).len() <= self.config.max_moves)
+        })
     }
 
     /// The widths of the column tables.
@@ -1464,10 +1485,7 @@ impl<'a> Encoder<'a> {
             None if mon.own => NONE,
             None => UNKNOWN,
         };
-        let shown: &[Id] = match &mon.moves_own {
-            Some(list) if mon.own => list.as_slice(),
-            _ => mon.moves_revealed.as_slice(),
-        };
+        let shown = shown_moves(mon);
         if shown.len() > self.config.max_moves {
             return refuse(
                 Class::Encoding,
@@ -1603,10 +1621,7 @@ impl<'a> Encoder<'a> {
             categories.put(value)?;
         }
         if let Some(held) = occupant {
-            let shown: &[Id] = match &mon.moves_own {
-                Some(list) if mon.own => list.as_slice(),
-                _ => mon.moves_revealed.as_slice(),
-            };
+            let shown = shown_moves(mon);
             let data = self.vocab.history.ok_or(Fail::Crash)?;
             let scale = config.turn_scale;
             let count =

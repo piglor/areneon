@@ -44,11 +44,13 @@ node packages/team-dataset/scripts/dataset-hash.ts --dir .tmp/datasets/train-v1 
 
 `config/training/public-gpu16.json` is sized for a 16 GB GPU (6 layers of width
 256, 256 self-play games and 64 games against each scripted baseline per
-generation, 8 games in parallel). The encoder holds up to 8 moves per Pokémon
-(`max_moves`), because Mimic, Sketch and Transform can show a Pokémon more moves
-than its set holds; it refuses a Pokémon that shows more than `max_moves`, so a
-run fails closed rather than dropping a move. Copy it, then change:
+generation, 8 games in parallel). Copy it, then change:
 
+- `model.encoder.max_moves`: 9. That is the most moves an opponent can have seen
+  of one Pokémon: its own four, four of a Zoroark shown in its place, and
+  Struggle. (The file keeps the 8 that earlier runs used.) The encoder never drops
+  a move: a game with a Pokémon that shows more is left out of its generation, and
+  more than one such game in a hundred ends the run;
 - `seeds.run_key`: a fresh name for every run (it names the battle seeds, the
   team draws and each Episode's collection record);
 - `team_dataset.dataset_hash`: the hash printed above (`path` is relative to
@@ -1928,7 +1930,7 @@ node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/profile/out
 
 `--profile` works with every `run` arm (`showdown`, `native-loop`, `ma`, `mb`, `mc`, `command`); `profile` reads any directory of records. Both label a non-idle result NON-IDLE: relative figures only.
 
-To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`. To measure the native arm against the Showdown arm there, see `docs/colab-speed-test.md`.
+To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`. To measure the native arm against the Showdown arm there, see `docs/colab-speed-test.md`. To compare two learning-rate settings there, see `docs/colab-learning-rate-pilot.md`.
 
 #### The M-C measurement window (runbook, #1539, #1538)
 

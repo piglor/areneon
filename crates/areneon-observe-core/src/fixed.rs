@@ -127,10 +127,17 @@ impl<T: Copy + Default, const N: usize> FixedVec<T, N> {
 }
 
 /// A string of at most `N` bytes, written through [`fmt::Write`]. A write that does not fit fails whole.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct FixedStr<const N: usize> {
     bytes: [u8; N],
     len: usize,
+}
+
+/// The text, quoted as a `str` prints it: a refusal printed for a person holds these.
+impl<const N: usize> fmt::Debug for FixedStr<N> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
 }
 
 impl<const N: usize> Default for FixedStr<N> {
@@ -278,5 +285,14 @@ mod tests {
         s.clear();
         assert!(s.is_empty());
         assert_ne!(s, other);
+    }
+
+    #[test]
+    fn a_string_prints_as_text_for_a_person() {
+        extern crate std;
+        let mut s: FixedStr<16> = FixedStr::new();
+        s.write_str("a \"Pokémon\"").unwrap();
+        assert_eq!(std::format!("{s:?}"), "\"a \\\"Pokémon\\\"\"");
+        assert_eq!(std::format!("{:?}", FixedStr::<4>::new()), "\"\"");
     }
 }

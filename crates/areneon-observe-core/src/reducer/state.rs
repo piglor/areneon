@@ -5,7 +5,7 @@
 use core::cmp::Ordering;
 use core::fmt::Write;
 
-use crate::capacity::{DERIVED, MOVES, ROSTER, VOLATILES};
+use crate::capacity::{DERIVED, MOVES, MOVES_REVEALED, ROSTER, VOLATILES};
 use crate::fixed::{FixedStr, FixedVec};
 use crate::json::{JsonWriter, WriteError};
 
@@ -78,8 +78,8 @@ pub struct Mon {
     pub volatiles: FixedVec<Id, VOLATILES>,
     pub derived: FixedVec<(Id, Id), DERIVED>,
     pub types: Option<FixedVec<Id, TYPES>>,
-    pub moves_revealed: FixedVec<Id, MOVES>,
-    pub moves_base: Option<FixedVec<Id, MOVES>>,
+    pub moves_revealed: FixedVec<Id, MOVES_REVEALED>,
+    pub moves_base: Option<FixedVec<Id, MOVES_REVEALED>>,
     pub item: Option<Id>,
     pub item_known: bool,
     pub item_lost: bool,
