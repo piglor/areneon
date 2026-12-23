@@ -107,7 +107,7 @@ A native generation answers its probe queries through the router when it is give
 
 ```
 node packages/team-dataset/scripts/play-generation.ts ... --native-state STATE --native-summary FILE --routed-policy-id ID \
-  --native-probe-ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-44618a3a.jsonl \
+  --native-probe-ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-bfe43958.jsonl \
   [--native-probe-admission-hash HEX64]
 ```
 
@@ -153,13 +153,6 @@ A ledger admits only the entities its fresh corpus reaches, so the corpus must h
 - Regression corpora: each committed corpus is run once per feature set (ids `random`, `random-probe-outcome-1`, ...), `regression` and `ledger` alike.
 
 **Measuring the share a ledger admits.** `packages/team-dataset/scripts/differential-native-share.ts --ledger FILE [--set probe-damage/1] [--battles N] [--pool dataset:DIR --seed WORD]` runs a feature set's own builder over battles and counts which of its queries the ledger admits, with each refusal under what the ledger lacks: an entity, an entity seen too rarely with the query's kind, a pair exercised together fewer than five times, or a pair never exercised together. It asks the native probe nothing. Use a seed of your own: the battles a ledger was built from say nothing about others.
-
-**The probe ledger of the damage features for Regulation M-D.** `config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-44618a3a-71491115a060.jsonl`, with its report beside it: 600,000 distinct answered queries of `probe-damage/2` from 1,654 battles on `train-md-v1`, 0 differences, 0 count mismatches, nothing revoked, every regression corpus equal; 1,280 of 1,339 listed entities and 81,490 of 81,714 listed pairs admitted. `nativeLedgerPath(format, "damage-ledger")` names it. It stands beside the probe ledger of every query kind, which stays in force for the `damage-aware` seat. Measured on 300 scripted battles of each of two seeds the ledger was not built from:
-
-| Seed | Queries of `probe-damage/1` | Admitted by the shared ledger | Admitted by this one | Decisions with every query admitted |
-|---|---|---|---|---|
-| `share-measure-2` | 65,909 | 82.5% | 99.1% | 51.5% to 96.9% |
-| `share-held-out-1` | 67,119 | 81.2% | 99.2% | 51.8% to 97.1% |
 
 **A corpus for one feature set.** `native-campaign.yml` takes `feature_sets` (default `probe-damage/2,probe-outcome/1`). `probe-damage/2` alone holds every query of `probe-damage/1` and no `move_outcome`, so each of its queries is evidence for the damage features. A ledger built that way admits no `move_outcome` and is a file beside the shared ledger, never its replacement.
 
