@@ -118,6 +118,30 @@ describe("a generation played with the native backend", () => {
     expect(run.summary.sheet_blocks).toBeNull();
   }, 300_000);
 
+  it("writes the same files whatever order the games end in, forfeits and skips among them", async () => {
+    const outs = [join(dir, "in-order"), join(dir, "reversed")] as const;
+    for (const [index, out] of outs.entries()) {
+      mkdirSync(out, { recursive: true });
+      const backend = standIn(() => false);
+      const ending: NativeBackend = {
+        ...backend,
+        async *play(entries, tools, ctx) {
+          const games = [];
+          for await (const game of backend.play(entries, tools, ctx)) games.push(game);
+          const [lost, left] = games as unknown as [{ plan_index: number }, { plan_index: number }];
+          const ends = [{ plan_index: lost.plan_index, loser: "p1", winner: "p2", cause: "crash", request_seq: 1, turns: 1, detail: "a rule" }, { plan_index: left.plan_index, skipped: "reader_capacity" }, ...games.slice(2)] as typeof games;
+          yield* index === 0 ? ends : ends.reverse();
+        },
+      };
+      await playNativeGeneration(input(out, newStanding(ledger), ending));
+    }
+    const [first, second] = outs;
+    const all = (out: string): string[] => (readdirSync(out, { recursive: true }) as string[]).filter((name) => name.includes(".")).sort();
+    expect(all(first).length).toBeGreaterThan(5);
+    expect(all(second)).toEqual(all(first));
+    for (const name of all(first)) expect(readFileSync(join(second, name), "utf8"), name).toBe(readFileSync(join(first, name), "utf8"));
+  }, 300_000);
+
   it("times its phases when a phase log is named, and writes the same files", async () => {
     const [plain, timed] = [join(dir, "untimed"), join(dir, "timed")];
     const log = join(dir, "phases.jsonl");
