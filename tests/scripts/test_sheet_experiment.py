@@ -19,6 +19,12 @@ from tests.scripts.test_trial import ledger_form
 ROOT = Path(__file__).resolve().parents[2]
 CHOICE: dict[str, Any] = {"games": 768, "generations": 40, "seeds": (1, 11)}
 WORDS = ["--games", "768", "--generations", "40", "--seeds", "1", "11"]
+TIMED = {
+    "runs": {
+        trial.SHEET: {"seconds": 900, "games": 2304},
+        trial.CONTROL: {"seconds": 600, "games": 2304},
+    }
+}
 HEAD = "c" * 40
 
 
@@ -31,6 +37,7 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """A checkout with this one's records, at the declared versions."""
     (tmp_path / "config").symlink_to(ROOT / "config")
     monkeypatch.setattr(se, "versions", lambda *_: dict(se.VERSIONS))
+    (tmp_path / "result.json").write_text(json.dumps(TIMED))
     return tmp_path
 
 
@@ -41,7 +48,8 @@ def fill(argv: Sequence[str], **_: object) -> str:
 
 def written(root: Path, **change: Any) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     out = root / se.FILES
-    said = se.write(root, out, ledger=ledger()[:12], run=fill, **(CHOICE | change))
+    given = {"trial_result": root / "result.json"} | CHOICE | change
+    said = se.write(root, out, ledger=ledger()[:12], run=fill, **given)
     assert json.loads((out / se.DECLARATION).read_text()) == said
     configs = {
         key: json.loads((out / f"{key}.json").read_text()) for key in said["run_config_hashes"]
@@ -118,8 +126,7 @@ def test_the_start_check_accepts_every_run(root: Path) -> None:
         dataset.mkdir(parents=True)
         (dataset / "manifest.json").write_text('{"data_class": "synthetic"}')
         path = root / se.FILES / f"{key}.json"
-        limits = root / f"limits-{key}.json"
-        limits.write_text(json.dumps(trial.limits(key, 1) | {"max_generations": 40}))
+        limits = root / se.FILES / f"limits-{key}.json"
         started = start_run.command(root, path, trial.NATIVE_PLAY, [])
         run_limits.preflight(
             run_limits.Start(
@@ -139,7 +146,12 @@ def test_the_start_check_accepts_every_run(root: Path) -> None:
 @pytest.mark.parametrize(
     ("change", "rule"),
     [
-        ({"generations": 10}, "above the 10"),
+        ({"generations": 120}, "need --judged-generation and --open-only"),
+        ({"generations": 120, "judged": 40}, "need --judged-generation and --open-only"),
+        ({"generations": 120, "judged": 121, "open_only": 30}, "no later than"),
+        ({"generations": 120, "judged": 30, "open_only": 30}, "is below"),
+        ({"judged": 30}, "are declared"),
+        ({"open_only": 0}, "are declared"),
         ({"seeds": (1, 3)}, "3 apart"),
         ({"seeds": (4, 4)}, "3 apart"),
     ],
@@ -150,6 +162,99 @@ def test_a_choice_that_breaks_the_design_is_refused(
     with pytest.raises(se.Refused, match=rule):
         written(root, **change)
     assert not (root / se.FILES).exists()
+
+
+def test_another_length_is_judged_and_opened_as_it_was_given(root: Path) -> None:
+    configs, said = written(root, generations=120, judged=120, open_only=30)
+    assert (said["judged_generation"], said["open_only_generations"]) == (120, 30)
+    assert {m["generation"] for m in said["matches"]} == {120}
+    assert configs["sheet-experiment-sheet-b"]["sheet_regimes"]["open_only_generations"] == 30
+
+
+def test_the_limits_come_from_the_trials_times_and_treat_the_runs_alike(root: Path) -> None:
+    _, said = written(root)
+    found = {
+        key: json.loads((root / se.FILES / f"limits-{key}.json").read_text())
+        for key in said["run_config_hashes"]
+    }
+    # A third of the trial's games: 300 s and 200 s, times 40, times 1.25.
+    timed = {
+        key[17:]: (one.pop("calibration_seconds"), one.pop("max_hours"))
+        for key, one in found.items()
+    }
+    assert timed == {
+        "sheet-a": (300, 5),
+        "sheet-b": (300, 5),
+        "control-a": (200, 3),
+        "control-b": (200, 3),
+    }
+    assert [one.pop("run_key") for one in found.values()] == list(found)
+    first, *others = found.values()
+    assert all(one == first for one in others)
+    assert first["plateau_every"] > first["max_generations"] == 40
+    assert said["predicted_seconds_per_generation"] == {"sheet": 300, "control": 200}
+    assert "not a tested choice" in said["untested"]["note"]
+
+
+@pytest.mark.parametrize(
+    "timed", [{}, {"runs": {}}, {"runs": {k: {"seconds": 0, "games": 9} for k in trial.ROWS}}]
+)
+def test_a_trial_result_without_times_is_refused(root: Path, timed: dict[str, Any]) -> None:
+    (root / "result.json").write_text(json.dumps(timed))
+    with pytest.raises(se.Refused, match="--trial-result"):
+        written(root)
+
+
+def played(root: Path, key: str, generation: int, *causes: str, accepted: bool = False) -> None:
+    (root / f".tmp/runs/{key}/generations/g{generation:06d}").mkdir(parents=True)
+    folder = root / f".tmp/runs/{key}.watch"
+    folder.mkdir()
+    for number, cause in enumerate(causes, 1):
+        name = f"accepted-stop-{number}.json" if accepted else "stop.json"
+        (folder / name).write_text(json.dumps({"cause": cause}))
+
+
+@pytest.mark.parametrize(
+    ("generation", "causes", "accepted", "code", "wanted"),
+    [
+        (40, (), False, 0, "every match may be played"),
+        (39, (), False, 1, "holds so far"),
+        (40, ("disk", "no_progress"), True, 0, "every match may be played"),
+        (
+            3,
+            ("collapse",),
+            False,
+            1,
+            "THE COMPARISON IS OVER: sheet-experiment-control-b (collapse)",
+        ),
+        (40, ("disk", "forfeits"), True, 1, "OVER: sheet-experiment-control-b (forfeits)"),
+    ],
+)
+def test_the_report_says_whether_the_comparison_holds(  # noqa: PLR0913, PLR0917
+    root: Path, capsys: pytest.CaptureFixture[str],
+    generation: int, causes: tuple[str, ...], accepted: bool, code: int, wanted: str,
+) -> None:  # fmt: skip
+    keys = list(written(root)[1]["run_config_hashes"])
+    for key in keys[:3]:
+        played(root, key, 40)
+    played(root, keys[3], generation, *causes, accepted=accepted)
+    assert se.main(["report"], root=root) == code
+    said = capsys.readouterr().out
+    assert wanted in said.splitlines()[-1]
+    assert all(cause in said for cause in causes)
+
+
+def test_every_cause_that_ends_the_comparison_is_one_the_watchdog_knows() -> None:
+    loop = ROOT / "ml/areneon_ml/loop"
+    known = "".join((loop / name).read_text() for name in ("watchdog.py", "health.py"))
+    assert all(f'"{cause}"' in known for cause in se.UNSOUND)
+
+
+def test_a_repeated_experiment_has_other_names_and_so_other_games(root: Path) -> None:
+    configs, said = written(root, name="sheets-again")
+    assert next(iter(configs)) == configs["sheets-again-sheet-a"]["seeds"]["run_key"]
+    assert all(key.startswith("sheets-again-") for key in said["run_config_hashes"])
+    assert said["matches"][1]["control"] == "sheets-again-control-b"
 
 
 def test_nothing_is_written_over(root: Path) -> None:
@@ -180,16 +285,19 @@ def test_the_command_prints_the_declaration_or_why_not(
     monkeypatch.setattr(
         trial, "fill_sources", lambda _root, path, _node, _run: path.write_text(fill([str(path)]))
     )
-    assert se.main(["--ledger", ledger()[:12], *WORDS], root=root) == 0
+    words = ["write", "--ledger", ledger()[:12], "--trial-result", str(root / "result.json")]
+    assert se.main([*words, *WORDS], root=root) == 0
     assert len(json.loads(capsys.readouterr().out)["run_config_hashes"]) == 4
     monkeypatch.setattr(se, "versions", lambda *_: {"encoder_format": 1, "engine_data": 1})
-    assert se.main(["--ledger", ledger()[:12], *WORDS, "--out", "other"], root=root) == 1
+    assert se.main([*words, *WORDS, "--out", "other"], root=root) == 1
     assert "refused: the experiment is declared with" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("left_out", ["--games", "--generations", "--seeds", "--ledger"])
+@pytest.mark.parametrize(
+    "left_out", ["--games", "--generations", "--seeds", "--ledger", "--trial-result"]
+)
 def test_what_is_open_has_no_default(left_out: str) -> None:
-    words = ["--ledger", "0" * 12, *WORDS]
+    words = ["write", "--ledger", "0" * 12, "--trial-result", "x", *WORDS]
     at = words.index(left_out)
     del words[at : at + (3 if left_out == "--seeds" else 2)]
     with pytest.raises(SystemExit) as caught:

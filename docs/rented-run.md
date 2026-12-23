@@ -176,19 +176,23 @@ bucket until you decide.
 
 - [ ] **[owner]** Two private buckets without a public address: one for inputs, one for results. A bucket lock on
   `results/` for as long as you want to be safe from a mistake.
-- [ ] The four run configs, made at home in a checkout at `COMMIT` that has been set up (`make setup`):
+- [ ] The four run configs and their limits, made at home after the trial, in a checkout at `COMMIT` that has been set up
+  (`make setup`). `result.json` is what the trial's last command printed:
 
   ```bash
-  .venv/bin/python -m scripts.sheet_experiment --ledger <first 12 digits of the ledger's hash> \
-    --games <GAMES> --generations <GENERATIONS> --seeds <A> <B>
+  .venv/bin/python -m scripts.sheet_experiment write --ledger <first 12 digits of the ledger's hash> \
+    --games <GAMES> --generations <GENERATIONS> --seeds <A> <B> --trial-result result.json
   ```
 
-  They are `.tmp/sheet-experiment/<run_key>.json`: two arms, `sheet` and `control`, with the two seeds each, alike in everything the
-  arms are meant to share. The hashes that move with the code are filled in, and `declaration.json` beside them lists the config
-  hashes and the evaluation teams of each match. For another experiment write the configs yourself, each with its own
-  `seeds.run_key` and with `team_dataset.path` set to `.tmp/inputs/<run_key>/dataset`, and fill in those hashes (64 zeros in a
-  config written by hand) with `node packages/team-dataset/scripts/run-config-sources.ts --config <config> > <run_key>.json`.
-- [ ] One limits file per run (`docs/run-watchdog.md`), with `max_hours` and with `max_generations` set to `GENERATIONS`.
+  Under `.tmp/sheet-experiment/` there are then, for each run, `<run_key>.json` and `limits-<run_key>.json`: two arms, `sheet` and
+  `control`, with the two seeds each, alike in everything the arms are meant to share. `declaration.json` beside them lists the
+  config hashes, the evaluation teams of each match, and which values nobody has tested. With other than 40 generations it asks for
+  `--judged-generation` and `--open-only` too: they are chosen before the start, never after a look at results. A run may use
+  1.25 times the hours that the trial's speed predicts, and no run is stopped for a plateau.
+- [ ] For another experiment, write the files yourself: each config with its own `seeds.run_key`, `team_dataset.path` set to
+  `.tmp/inputs/<run_key>/dataset`, and the hashes that move with the code (64 zeros by hand) filled in with
+  `node packages/team-dataset/scripts/run-config-sources.ts --config <config> > <run_key>.json`; and one limits file per run
+  (`docs/run-watchdog.md`).
 - [ ] The start options of the runs are written down (`docs/training-run.md`), and are the same for every run of an arm.
 - [ ] The config hashes, the decision rule and the evaluation teams are recorded before the first game.
 - [ ] The two sets of evaluation teams, one for each pair of runs, need nothing from you: the machine makes them itself in
@@ -225,6 +229,7 @@ bucket until you decide.
 ## 4. Bring the inputs and the credentials
 
 - [ ] Copy the limits files to `~/areneon` as `limits-<run_key>.json` (`scp`).
+- [ ] For the sheet experiment also `declaration.json`, to `~/areneon/.tmp/sheet-experiment/`.
 - [ ] **[owner]** Make three temporary credentials per run, with the shortest life that will do. The first two are for the
   machine, the third stays at home:
   - inputs: read only, `runs/<run_key>/inputs/` of the inputs bucket;
@@ -346,6 +351,8 @@ played is lost.
 
 They are too heavy for the PC at home, so they are played here, before the machine goes.
 
+- [ ] For the sheet experiment: `.venv/bin/python -m scripts.sheet_experiment report` says that every match may be played. A run that was
+  stopped because its training or its games went wrong ends the comparison of all four, also when somebody accepted that stop.
 - [ ] Every run reached generation `GENERATIONS`, and step 7 allowed each of them. If a run was lost with another machine, pull it
   onto this one first (the command of step 10 without `--slim`, `--out .tmp/runs/<run_key>`).
 - [ ] Make the evaluation teams, in a few minutes. The command refuses a set whose hash is not the one in the reviewed file,
