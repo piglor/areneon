@@ -66,13 +66,13 @@ def test_a_class_over_its_ceiling_fails_even_when_every_line_is_explained(
         + (EXPLAINED + "\n") * 5
     )
     classes = str(_with_ceiling(tmp_path))
-    assert sx.main(["--battles", "3000", str(many), classes]) == 1
+    assert sx.main(["--battles", "3000", "--first", "50000", str(many), classes]) == 1
     assert "over its ceiling: endure-at-one-hp" in capsys.readouterr().out
-    assert sx.main(["--battles", "4000", str(many), classes]) == 0
+    assert sx.main(["--battles", "4000", "--first", "50000", str(many), classes]) == 0
     # the same battle many times is one battle
     once = tmp_path / "once.txt"
     once.write_text((EXPLAINED + "\n") * 20)
-    assert sx.main(["--battles", "3000", str(once), classes]) == 0
+    assert sx.main(["--battles", "3000", "--first", "50000", str(once), classes]) == 0
 
 
 def test_main_fails_on_an_unexplained_line_and_passes_on_an_explained_one(
@@ -80,11 +80,28 @@ def test_main_fails_on_an_unexplained_line_and_passes_on_an_explained_one(
 ) -> None:
     good = tmp_path / "good.txt"
     good.write_text(EXPLAINED + "\n\n")
-    assert sx.main(["--battles", "3000", str(good)]) == 0
+    assert sx.main(["--battles", "3000", "--first", "50000", str(good)]) == 0
     assert "explained endure-at-one-hp: 1" in capsys.readouterr().out
     bad = tmp_path / "bad.txt"
     bad.write_text(EXPLAINED + "\n" + UNEXPLAINED + "\n")
-    assert sx.main(["--battles", "3000", str(bad)]) == 1
+    assert sx.main(["--battles", "3000", "--first", "50000", str(bad)]) == 1
     out = capsys.readouterr().out
     assert "unexplained: 1" in out
     assert UNEXPLAINED in out
+
+
+def test_the_lines_of_one_battle_count_as_one_battle() -> None:
+    classes = sx.load_classes(sx.DEFAULT_CLASSES)
+    line = (
+        "facts s016521/p1/turn {n}: own:a Oranguru last_move: fact null engine magicroom"
+        " [explained: unknown-still-then-fail]"
+    )
+    cluster = [line.format(n=n) for n in range(1, 5)]
+    other = (
+        "facts s000042/p2/turn 3: own:a Maushold hurt_this_turn: fact true engine false"
+        " [explained: endure-at-one-hp]"
+    )
+    counts, unexplained = sx.classify([*cluster, other, other], classes)
+    assert unexplained == []
+    assert counts["unknown-still-then-fail"] == 1  # four lines, one battle
+    assert counts["endure-at-one-hp"] == 1

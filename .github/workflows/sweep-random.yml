@@ -172,18 +172,21 @@ jobs:
             echo "by kind (the id of each difference left out):"
             sed -E 's#^(facts|reducer) [^ ]+ ?##; s#[0-9]+#N#g' out/differences.txt | cut -c1-160 | sort | uniq -c | sort -rn | head -60
           } | tee out/summary.txt
-      # The history of the drift test: the `sweep-record` line of the summary of each of the last 15 successful runs of this workflow whose
-      # artifact is still kept (30 days), oldest first. A run that finds none tests the sweep alone.
+      # The history of the drift test: the `sweep-record` line of the summary of each of the last 30 successful runs of this workflow whose
+      # artifact is still kept (30 days), oldest first. The script reads each range of battles once (the newest run of it) and leaves out the
+      # ranges of the pooled evidence, so a pull request run that plays the default range again adds nothing. A run that finds none tests the sweep alone.
       - name: the explained classes, and the sweeps before this one
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           BATTLES: ${{ inputs.battles || '34' }}
+          FIRST: ${{ inputs.first || '13000' }}
+          COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
         run: |
           set -uo pipefail
           : > out/history.jsonl
-          for id in $(gh run list --workflow sweep-random.yml --status success --limit 16 --json databaseId --jq '.[].databaseId' | grep -vx "$GITHUB_RUN_ID" | head -15 | sort -n); do
+          for id in $(gh run list --workflow sweep-random.yml --status success --limit 31 --json databaseId --jq '.[].databaseId' | grep -vx "$GITHUB_RUN_ID" | head -30 | sort -n); do
             gh run download "$id" --name sweep-random --dir "$RUNNER_TEMP/history/$id" > /dev/null 2>&1 || continue
             grep '^sweep-record ' "$RUNNER_TEMP/history/$id/summary.txt" | tail -1 >> out/history.jsonl || true
           done
@@ -191,7 +194,7 @@ jobs:
           # every difference must be one of the explained classes, each with its reason in the file, and no class may be above its pooled rate
           # (or its ceiling): the summary gets the verdict and this sweep's own record line before it is uploaded; the run fails on it after.
           set +e
-          python3 scripts/sweep_explained.py --battles "$((30 * ${BATTLES}))" --history out/history.jsonl out/differences.txt | tee -a out/summary.txt
+          python3 scripts/sweep_explained.py --battles "$((30 * ${BATTLES}))" --first "$FIRST" --commit "$COMMIT" --history out/history.jsonl out/differences.txt | tee -a out/summary.txt
           echo "${PIPESTATUS[0]}" > out/explained-status.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

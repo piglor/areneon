@@ -12,24 +12,31 @@ hide behind its class:
   occurs more often fails the run. A class without pooled numbers has one;
 * the evidence its rate was set from (``pooled_battles`` and ``pooled_count``: reviewed numbers
   that change only by a commit, never by a sweep; the largest count any run of a battle range
-  showed, each range counted once). Two tests of a Poisson count read them, replace the ceiling,
-  and fail at p < 0.001 against the pooled rate ((count + 1) over battles, so that a class never
-  seen is not taken for impossible):
+  showed, each range counted once, the ranges listed in ``pooled_ranges``; counts are battles).
+  Two tests of a Poisson count read them, replace the ceiling, and fail at p < 0.001 against the
+  pooled rate ((count + 1) over battles, so that a class never seen is not taken for impossible):
 
   * every sweep: the class count of the sweep against the rate over the sweep's battles;
   * drift: the counts of the last ``DRIFT_SWEEPS`` sweeps (the ones of ``--history``, a file with
     one ``sweep-record`` line each, and this one) pooled against the rate over their battles,
-    which sees a rate that rose a little in every sweep and never enough in one.
+    which sees a rate that rose a little in every sweep and never enough in one. A battle is read
+    once: of the sweeps that played the same battles only the newest counts, and a sweep that
+    overlaps the battle ranges of the pooled evidence (``pooled_ranges``) is left out.
 
-A sweep prints its own ``sweep-record`` line. In CI the merge job of ``sweep-random.yml`` builds
-the history file from the ``sweep-random`` artifacts of the last successful runs of that workflow
-(artifacts are kept for 30 days); run by hand, put the ``sweep-record`` lines of earlier sweeps
-into a file, oldest first. A run with no history tests the sweep alone.
+Both tests count battles, not lines: the lines of one battle come together, so a class counts a
+battle once however many lines it leaves.
+
+A sweep prints its own ``sweep-record`` line (the first battle, the battles, the reader commit and
+the counts per class; ``--first`` and ``--commit`` give the first and the commit). In CI the merge
+job of ``sweep-random.yml`` builds the history file from the ``sweep-random`` artifacts of the last
+successful runs of that workflow (artifacts are kept for 30 days); run by hand, put the
+``sweep-record`` lines of earlier sweeps into a file, oldest first. A run with no history tests
+the sweep alone.
 ``tests/scripts/test_sweep_statistics.py`` shows with simulated counts what the tests let through
 and catch.
 
     uv run python scripts/sweep_explained.py --battles N DIFFERENCES.txt [CLASSES.json] \\
-        [--history H.jsonl]
+        --first N [--commit SHA] [--history H.jsonl]
 """
 
 from __future__ import annotations
@@ -133,20 +140,55 @@ def read_history(path: Path | None) -> list[dict[str, Any]]:
     return records
 
 
+def load_pooled_ranges(path: Path) -> list[tuple[int, int]]:
+    """The battle ranges (first, end) the pooled numbers were read from, end excluded."""
+    document: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    ranges = document.get("pooled_ranges", [])
+    out = [(int(first), int(end)) for first, end in ranges]
+    if any(first < 0 or end <= first for first, end in out):
+        raise ValueError("pooled_ranges: each range needs 0 <= first < end")
+    return out
+
+
+def _overlaps(first: int, end: int, ranges: list[tuple[int, int]]) -> bool:
+    return any(first < other_end and other < end for other, other_end in ranges)
+
+
+def distinct_sweeps(
+    records: list[dict[str, Any]], pooled_ranges: list[tuple[int, int]]
+) -> list[dict[str, Any]]:
+    """The records (oldest first, newest last) that read battles nobody else read: from the newest
+    back, a record is kept only if its range overlaps neither the pooled ranges nor a record kept
+    before it, so a range played again counts once (its newest run). A record without ``first`` is
+    left out: nothing says which battles it read."""
+    taken = list(pooled_ranges)
+    kept: list[dict[str, Any]] = []
+    for record in reversed(records):
+        if "first" not in record:
+            continue
+        first, end = int(record["first"]), int(record["first"]) + int(record["battles"])
+        if _overlaps(first, end, taken):
+            continue
+        taken.append((first, end))
+        kept.append(record)
+    return kept[::-1]
+
+
 def drift(
     history: list[dict[str, Any]],
-    counts: Counter[str],
-    battles: int,
+    current: dict[str, Any],
     rates: dict[str, float],
+    pooled_ranges: list[tuple[int, int]] | None = None,
 ) -> list[str]:
-    """The classes whose counts over the last DRIFT_SWEEPS sweeps (this one included) are above
-    the pooled rate at ALPHA; with fewer past sweeps than that the test pools the ones there are."""
-    window = [*history[-(DRIFT_SWEEPS - 1) :], {"battles": battles, "counts": dict(counts)}]
+    """The classes whose counts over the last DRIFT_SWEEPS distinct sweeps (this one included, if it
+    read battles of its own) are above the pooled rate at ALPHA; with fewer past sweeps than that
+    the test pools the ones there are. Records are ``{first, battles, counts}``."""
+    window = distinct_sweeps([*history, current], pooled_ranges or [])[-DRIFT_SWEEPS:]
     total = sum(int(r["battles"]) for r in window)
     pooled: Counter[str] = Counter()
     for record in window:
         pooled.update({k: int(v) for k, v in record["counts"].items()})
-    return [f"drift {line}" for line in rate_above_pooled(pooled, total, rates)]
+    return [f"drift {line}" for line in rate_above_pooled(pooled, total, rates)] if window else []
 
 
 def over_ceiling(
@@ -186,6 +228,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("differences", type=Path)
     parser.add_argument("classes", type=Path, nargs="?", default=DEFAULT_CLASSES)
     parser.add_argument("--battles", type=int, required=True, help="battles the sweep played")
+    parser.add_argument("--first", type=int, required=True, help="the first battle of the sweep")
+    parser.add_argument("--commit", default="", help="the reader commit the sweep ran on")
     parser.add_argument(
         "--history", type=Path, default=None, help="the sweep records before this one"
     )
@@ -207,13 +251,16 @@ def main(argv: list[str] | None = None) -> int:
         print(f"over its ceiling: {line}")
     rates = load_pooled(args.classes)
     above = rate_above_pooled(counts, args.battles, rates)
-    above += drift(read_history(args.history), counts, args.battles, rates)
+    record = {
+        "first": args.first,
+        "battles": args.battles,
+        "commit": args.commit,
+        "counts": dict(sorted(counts.items())),
+    }
+    above += drift(read_history(args.history), record, rates, load_pooled_ranges(args.classes))
     for line in above:
         print(f"above the pooled rate: {line}")
-    print(
-        "sweep-record "
-        + json.dumps({"battles": args.battles, "counts": dict(sorted(counts.items()))})
-    )
+    print("sweep-record " + json.dumps(record))
     return 1 if unexplained or exceeded or above else 0
 
 
