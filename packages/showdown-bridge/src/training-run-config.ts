@@ -80,6 +80,7 @@ export function readTrainingRunConfig(value: unknown): TrainingRunConfig {
     throw new TrainingRunConfigError("ppo.shaping cannot be combined with ppo.search_distill: the search labels read the value head as a score");
   }
   checkSheetRegimes(config);
+  checkSheetRows(config.model.encoder.options, (message) => new TrainingRunConfigError(message));
   checkBackends(config);
   if (config.population !== undefined && config.warm_start?.preview !== undefined) {
     throw new TrainingRunConfigError("population: a warm_start that names the preview role would give every member the same pair (use a Battle-only warm start; each member's Preview is seeded from its own member-init draw)");
@@ -107,6 +108,16 @@ function checkSheetRegimes(config: TrainingRunConfig): void {
   if (config.population !== undefined) fail("cannot be combined with a population (its records are version 2)");
   if (config.generation.search_labels !== undefined) fail("cannot be combined with generation.search_labels (the search plays the closed format)");
   if (named !== undefined && sheet.closed_sheet_source !== "belief") fail("cannot be combined with the opponent_sheet encoder option unless closed_sheet_source is belief (the revealed-only/1 block of a mixed run is built by no run yet)");
+}
+
+/**
+ * `probe-damage-sheet/1` reads the opponent's sheet into the damage rows, so a run names it only beside the encoder option that lets the
+ * network read that sheet: a run without the option is to learn nothing from it (it names `probe-damage/4`, in open-sheet games too).
+ */
+export function checkSheetRows(options: { candidate_features?: { feature_set: string }; opponent_sheet?: unknown } | undefined, refusal: (message: string) => Error): void {
+  if (options?.candidate_features?.feature_set === "probe-damage-sheet/1" && options.opponent_sheet === undefined) {
+    throw refusal("candidate_features probe-damage-sheet/1 needs the opponent_sheet encoder option");
+  }
 }
 
 /**
@@ -158,8 +169,9 @@ function checkThreatenedAnchor(config: TrainingRunConfig): void {
   }
 }
 
-/** Feature sets whose value head reads no candidate row (ADR-026 E2 decision 7): `/2` and `/3` pool the rows into the tokens. */
-const VALUE_FREE_FEATURE_SETS: readonly string[] = ["probe-damage/1", "probe-damage-belief/1"];
+/** Feature sets whose value head reads no candidate row (ADR-026 E2 decision 7): `/2` and `/3` pool the rows into the tokens. The sheet set's value
+ * reads none either, but it needs the `opponent_sheet` option, which search distillation refuses. */
+const VALUE_FREE_FEATURE_SETS: readonly string[] = ["probe-damage/1", "probe-damage/4", "probe-damage-belief/1"];
 
 /**
  * The rules of `generation.search_labels` and `ppo.search_distill` the profile cannot say (ADR-026 E2 decision 5, #1291):

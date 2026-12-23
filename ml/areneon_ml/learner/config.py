@@ -367,8 +367,10 @@ def _check_threatened_anchor(raw: dict[str, Any]) -> None:
 
 
 #: Feature sets whose value head reads no candidate row (ADR-026 E2 decision 7): ``/2`` and ``/3``
-#: pool the rows into the tokens. Held equal to the TS reader's list by a test.
-VALUE_FREE_FEATURE_SETS = ("probe-damage/1", "probe-damage-belief/1")
+#: pool the rows into the tokens. The sheet set's value reads none either, but it needs the
+#: ``opponent_sheet`` option, which search distillation refuses.
+#: Held equal to the TS reader's list by a test.
+VALUE_FREE_FEATURE_SETS = ("probe-damage/1", "probe-damage/4", "probe-damage-belief/1")
 
 
 def _search_distill(ppo: dict[str, Any]) -> SearchDistillSettings | None:
