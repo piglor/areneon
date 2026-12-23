@@ -20,7 +20,7 @@ from areneon_contracts.contracts import jcs
 
 from areneon_ml.checkpoint.binding import ADOPTION_FORMAT
 from areneon_ml.loop import layout
-from areneon_ml.loop.backend_events import read_run_log
+from areneon_ml.loop.backend_events import known_events
 from areneon_ml.loop.driver import (
     LoopError,
     export_provenance,
@@ -69,9 +69,11 @@ def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, A
     unaudited = [str(number) for number in played if not _audited(run_dir, number)]
     # A warm start's own records may name an engine as well.
     native = bool(played or graph.simulated_ancestry(pair))
-    events = read_run_log(run_dir)
+    known = known_events(run_dir)
+    if known.warning is not None:
+        sys.stderr.write(f"areneon loop: WARNING: {known.warning}\n")
     # The log holds a difference also when the state that led to it is gone.
-    differs = any(event["cause"] == "check_difference" for event in events)
+    differs = any(event["cause"] == "check_difference" for event in known.events)
     passed, difference, open_ranges, distrust = None, None, [], []
     try:
         passed, difference = recorded_pass(run_dir), recorded_difference(run_dir)
@@ -87,6 +89,11 @@ def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, A
                 [difference or "in the event log"]
                 if native and (differs or difference is not None)
                 else [],
+            ),
+            (
+                "the backend event log lacks events that the newest generation holds: lines of it "
+                "are lost, and later ones may be as well",
+                [str(known.lost)] if known.lost else [],
             ),
             ("what is recorded of that check cannot be trusted", distrust if native else []),
             (
@@ -118,7 +125,8 @@ def adoption_answer(run_dir: Path, generation: int | None = None) -> dict[str, A
         "adoptable": reasons == [],
         "reasons": reasons,
         "own_model_check": passed,
-        "event_log_head": log_head(events),
+        # Of the log itself: what it lost is not put back into the head.
+        "event_log_head": log_head(known.events[: len(known.events) - known.lost]),
     }
 
 
