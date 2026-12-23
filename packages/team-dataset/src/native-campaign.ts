@@ -181,7 +181,7 @@ export async function reRecordUnplayable(line: UnplayableBattle, record: (index:
 }
 
 /** The fresh seed of the native battle backend version (ADR-030 rule 7): no fresh corpus can exist before its commit is frozen. */
-export const campaignSeed = (backend: Pick<BackendIdentity, "backend_commit">): string => freshSeed({ backend_commit: backend.backend_commit, backend_format: NATIVE_BATTLE_FORMAT });
+export const campaignSeed = (backend: Pick<BackendIdentity, "backend_commit">): string => sha256Jcs({ seed: freshSeed({ backend_commit: backend.backend_commit, backend_format: NATIVE_BATTLE_FORMAT }), purpose: "targeted-search-2" });
 
 const REASON: Record<BattleDifference["kind"], "value" | "settled" | "count"> = { channel: "value", request: "value", mask: "value", draws: "value", state: "value", outcome: "value", refusal: "settled", count: "count", projection: "value" };
 
