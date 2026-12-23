@@ -15,9 +15,10 @@ import pytest
 from areneon_contracts.backend_admission import admission_hash, backend_admission_lines
 from areneon_contracts.contracts import jcs
 from areneon_ml.learner.__main__ import main as learner_main
+from areneon_ml.learner.trainer import LearnerError
 from areneon_ml.loop import __main__ as module
 from areneon_ml.loop import layout
-from areneon_ml.loop.__main__ import EXIT_PLAY, EXIT_REFUSED, main
+from areneon_ml.loop.__main__ import EXIT_FAULT, EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import Loop, LoopError
 from areneon_ml.loop.native_install import NativeInstallError
@@ -276,7 +277,6 @@ def test_a_refused_config_or_directory_exits_3(
     bad.write_text(json.dumps({**tiny_config().raw, "notes": "x"}))
     assert main(run(bad, tmp_path / "r", 1)) == EXIT_REFUSED
     assert "training-run-config" in capsys.readouterr().err
-    assert main(run(tmp_path / "missing.json", tmp_path / "r", 1)) == EXIT_REFUSED
     assert main(run(config_file, tmp_path / "r", 1)) == 0
     other = tmp_path / "other.json"
     raw = tiny_config().raw
@@ -285,6 +285,21 @@ def test_a_refused_config_or_directory_exits_3(
     capsys.readouterr()
     assert main(run(other, tmp_path / "r", 1)) == EXIT_REFUSED
     assert "another TrainingRunConfig" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("error", [OSError, LearnerError, LoopError])
+def test_a_fault_of_the_run_that_may_pass_exits_5(
+    tmp_path: Path, config_file: Path, monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str], error: type[Exception],
+) -> None:  # fmt: skip
+    class Broken(FakePlayer):
+        def play(self, request: Any) -> None:
+            raise error("the disk does not answer")
+
+    fake_node(monkeypatch, Broken())
+    assert main(run(config_file, tmp_path / "r", 1)) == EXIT_FAULT
+    assert "the disk does not answer" in capsys.readouterr().err
+    assert main(run(tmp_path / "missing.json", tmp_path / "r", 1)) == EXIT_FAULT
 
 
 def test_a_simulator_failure_exits_4(
