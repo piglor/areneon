@@ -508,13 +508,13 @@ mod tests {
             r#"{"kind":"skipped","skipped":{"cause":"refused_choice","plan_index":3}}"#
         );
         assert_eq!(
-            lines[2],
+            lines[3],
             r#"{"forfeit":{"cause":"crash","detail":"no candidate features: assumed_set","loser":"p2","plan_index":2,"request_seq":4,"turns":3,"winner":"p1"},"kind":"forfeit"}"#
         );
         assert!(
-            lines[3].starts_with(r#"{"games":3,"kind":"done""#),
+            lines[4].starts_with(r#"{"games":4,"kind":"done""#),
             "{}",
-            lines[3]
+            lines[4]
         );
     }
 
