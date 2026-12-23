@@ -1,5 +1,5 @@
 // The shards of a native-probe campaign as one stream: the order of one process, the common end, and what is refused.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -38,6 +38,15 @@ describe("the shards of a campaign as one stream", () => {
       throw new Error("another corpus");
     };
     expect(() => words(mergedShards([shard([[0, 1]])], refuse))).toThrow("another corpus");
+  });
+
+  it("are read no further than their part: a line torn behind it is no matter, one within it is refused", () => {
+    const [one, two] = [shard([[0, 1], [2, 1]]), shard([[1, 1], [3, 1]])];
+    for (const path of [one, two]) appendFileSync(path, '{"battle":9,"que');
+    expect(words(mergedShards([one, two], () => undefined))).toEqual(["0.0", "0 end", "1.0", "1 end", "2.0", "2 end"]);
+    const torn = shard([[0, 1]]);
+    writeFileSync(torn, `{"battle":0,"que\n${readFileSync(torn, "utf8")}`);
+    expect(() => words(mergedShards([torn], () => undefined))).toThrow(SyntaxError);
   });
 
   it("refuse a battle that two shards hold, and battles out of order", () => {
