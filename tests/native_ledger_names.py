@@ -8,10 +8,10 @@ ledgers are rebuilt at the new pins; the files of the pins before stay beside th
 
 from __future__ import annotations
 
-NATIVE_LEDGER_SUFFIX = "a2eddd7d-5932e43a"
+NATIVE_LEDGER_SUFFIX = "a2eddd7d-d80b0d9a"
 # The live battle routing form and report: a ledger rebuilt at the live pins
 # adds its admission hash's first twelve digits.
-NATIVE_BATTLE_LEDGER_SUFFIX = "a2eddd7d-5932e43a"
+NATIVE_BATTLE_LEDGER_SUFFIX = "a2eddd7d-d80b0d9a"
 
 _FILES = {
     "probe-ledger": ("native-probe.admission", "jsonl"),
