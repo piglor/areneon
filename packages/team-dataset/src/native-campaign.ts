@@ -28,6 +28,7 @@ import {
 import { NATIVE_BATTLE_FORMAT, newStanding, routeGame } from "@areneon/native-engine-bridge";
 import { type GenerationTeamPool, teamHash, TraceRecordError } from "@areneon/showdown-bridge";
 import { type FreshMix, freshSpec } from "./differential-battle.ts";
+import type { Reached } from "./differential-targeted.ts";
 import type { PairIdentity } from "./native-campaign-pair.ts";
 import { type BlockCounts, type BlockVerdict, judgeBlocks, type NativeCheckRule, sumBlocks } from "./native-check-rule.ts";
 
@@ -64,6 +65,11 @@ export interface CampaignSource {
    * species as shown, and the line is today's bytes. A ledger takes only lines of its own source, so the two readings never mix.
    */
   shown_species?: string;
+  /**
+   * The targeted battles (`differential-targeted.ts`): the version of their draw and actor, and the hash of the lists they are drawn from.
+   * They are a corpus of their own, beside the fresh one and never part of it. Absent: a fresh battle, and the line is today's bytes.
+   */
+  targeted?: { format: string; list_sha256: string };
 }
 
 /** The identity of a shown-species table, as a campaign source names it: the JCS SHA-256 of its `shown_as`. */
@@ -101,6 +107,8 @@ export interface CampaignBattle {
   difference: CampaignDifference | null;
   /** The opponent sheet blocks both seats read in a battle of a pair that reads them; absent in every other battle, and the line is today's bytes. */
   blocks?: BlockCounts;
+  /** Whether a targeted battle reached its combination, and saw the reactor act between two hits; only in the targeted corpus. */
+  targeted?: Reached;
   /** Milliseconds spent recording on Showdown and replaying natural-seed and forced (informational: wall clock). */
   ms: { record: number; natural: number; forced: number };
 }
@@ -192,7 +200,7 @@ export function assertSheets(source: CampaignSource, trace: BattleTrace): void {
 }
 
 /** Compare one recorded trace on both native backends and keep the compact facts. */
-export function campaignBattle(source: CampaignSource, index: number, trace: BattleTrace, classes: InteractionClasses, natural: BattleBackend, forced: BattleBackend, record_ms: number, shown?: ShownTable, blocks?: BlockCounts): CampaignBattle {
+export function campaignBattle(source: CampaignSource, index: number, trace: BattleTrace, classes: InteractionClasses, natural: BattleBackend, forced: BattleBackend, record_ms: number, shown?: ShownTable, blocks?: BlockCounts, targeted?: Reached): CampaignBattle {
   if ((shown === undefined ? undefined : shownSpeciesHash(shown)) !== source.shown_species) throw new CampaignError("the shown-species table is not the one the corpus names");
   assertSheets(source, trace);
   const time = (backend: BattleBackend): { difference: BattleDifference | null; ms: number } => {
@@ -220,21 +228,29 @@ export function campaignBattle(source: CampaignSource, index: number, trace: Bat
     classes: trace.steps.map((s) => classifyStep(classes, s)),
     difference,
     ...(blocks === undefined ? {} : { blocks: { requests: blocks.requests, refused: blocks.refused } }),
+    ...(targeted === undefined ? {} : { targeted: { reached: targeted.reached, fired: targeted.fired } }),
     ms: { record: Math.round(record_ms), natural: a.ms, forced: b.ms },
   };
 }
 
+/** What the draw gives a battle of an index. */
+export interface ExpectedBattle {
+  seed: string;
+  format_id: string;
+  team_hashes: Record<Seat, string>;
+}
+
 /** The seed and the teams battle `index` of a corpus must have, recomputed from the corpus's identity (`freshSpec` is the one draw). */
-export function expectedBattle(source: CampaignSource, pool: GenerationTeamPool, index: number): { seed: string; format_id: string; team_hashes: Record<Seat, string> } {
+export function expectedBattle(source: CampaignSource, pool: GenerationTeamPool, index: number): ExpectedBattle {
   const spec = freshSpec(campaignSeed({ backend_commit: source.fork_commit }), pool, index, source.format_id, source.max_turns, source.actor_mix === undefined ? undefined : (source.actor_mix.mixes as FreshMix[]), undefined, source.actor_mix?.open_format, source.actor_mix?.draws);
   return { seed: spec.seed, format_id: spec.format_id, team_hashes: { p1: teamHash(spec.teams.p1), p2: teamHash(spec.teams.p2) } };
 }
 
 /** The check of the ledger: a line is battle `index` of THIS corpus, with the seed and the teams the draw gives (a stale, foreign or edited shard is refused). */
-export function battleVerifier(source: CampaignSource, pool: GenerationTeamPool): (b: CampaignBattle) => void {
+export function battleVerifier(source: CampaignSource, pool: GenerationTeamPool, draw: (index: number) => ExpectedBattle = (index) => expectedBattle(source, pool, index)): (b: CampaignBattle) => void {
   return (b) => {
     if (jcs(b.source as unknown as Json) !== jcs(source as unknown as Json)) throw new CampaignError(`battle ${b.index} was drawn from another corpus (fork commit, pool, format, turn cap or shown-species table differ)`);
-    const want = expectedBattle(source, pool, b.index);
+    const want = draw(b.index);
     if (b.format_id !== (source.actor_mix?.open_format === undefined ? undefined : want.format_id)) throw new CampaignError(`battle ${b.index} is not of the format its index draws`);
     if (b.seed !== want.seed || b.team_hashes.p1 !== want.team_hashes.p1 || b.team_hashes.p2 !== want.team_hashes.p2) throw new CampaignError(`battle ${b.index} does not have the seed and teams its index draws`);
   };
@@ -409,6 +425,29 @@ export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
   const standing = newStanding(ledger);
   const native = compared.filter((b) => routeGame(standing, b.base).route === "native").length;
   return { ledger, corpus, native_share_ppm: Math.floor((native * 1_000_000) / compared.length) };
+}
+
+/**
+ * The targeted battles as a regression corpus of the ledger: a difference revokes its entities, and no equal step of them ever admits one.
+ * The lines must be battles 0 to `battles - 1` of the corpus `verify` holds them to. An unplayable battle is checked like a fresh one and left out.
+ */
+export function targetedCorpus(input: { fork_commit: string; pool_hash: string; list_sha256: string; lines: readonly CampaignLine[]; battles: number; classes: InteractionClasses; verify: (b: CampaignBattle) => void; verifyUnplayable: (b: UnplayableBattle) => void }): { corpus: BattleCorpus; compared: CampaignBattle[] } {
+  const sorted = [...input.lines].sort((a, b) => a.index - b.index);
+  if (sorted.length !== input.battles || sorted.some((b, i) => b.index !== i)) throw new CampaignError(`the targeted shards do not hold battles 0 to ${input.battles - 1} without a gap`);
+  const compared: CampaignBattle[] = [];
+  for (const b of sorted) {
+    if (isUnplayable(b)) {
+      input.verifyUnplayable(b);
+      continue;
+    }
+    input.verify(b);
+    if (typeof b.targeted?.reached !== "boolean" || typeof b.targeted.fired !== "boolean") throw new CampaignError(`targeted battle ${b.index} does not say whether it reached its combination`);
+    compared.push(b);
+  }
+  if (compared.length === 0) throw new CampaignError("the targeted shards hold no compared battle");
+  const corpus = newBattleCorpus({ id: "regression-targeted-battles", kind: "regression", seed: campaignSeed({ backend_commit: input.fork_commit }), pool: sha256Jcs({ list_sha256: input.list_sha256, pool_hash: input.pool_hash }), battles: compared.length }, input.classes);
+  for (const b of compared) addCampaignBattle(corpus, b);
+  return { corpus, compared };
 }
 
 export { classCounts, newBattleCorpus };

@@ -1,0 +1,1751 @@
+{
+  "ability_changers": [
+    "mummy",
+    "trace",
+    "wanderingspirit"
+  ],
+  "ability_swaps": [
+    "skillswap"
+  ],
+  "barriers": [
+    "auroraveil",
+    "lightscreen",
+    "reflect",
+    "safeguard",
+    "shedtail",
+    "substitute"
+  ],
+  "field_changers": [
+    "sandspit",
+    "seedsower"
+  ],
+  "field_moves": [
+    "chillyreception",
+    "electricterrain",
+    "grassyterrain",
+    "mistyterrain",
+    "psychicterrain",
+    "raindance",
+    "sandstorm",
+    "snowscape",
+    "sunnyday"
+  ],
+  "format_id": "gen9championsvgc2026regmd",
+  "left_out": [
+    {
+      "id": "adaptability",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "aerilate",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "analytic",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "anticipation",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "armortail",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "aromaveil",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "auraguard",
+      "kind": "ability",
+      "reason": "computes the same number at every hit (onSourceModifyDamage)"
+    },
+    {
+      "id": "battlearmor",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "battlebond",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "blaze",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "cheekpouch",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "chlorophyll",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "cloudnine",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "compoundeyes",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "corrosion",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "costar",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "cudchew",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "curiousmedicine",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "damp",
+      "kind": "ability",
+      "reason": "computes the same number at every hit (onAnyDamage)"
+    },
+    {
+      "id": "download",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "dragonize",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "dragonsmaw",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "drizzle",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "drought",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "earlybird",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "eelevate",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "electricsurge",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "fairyaura",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "filter",
+      "kind": "ability",
+      "reason": "computes the same number at every hit (onSourceModifyDamage)"
+    },
+    {
+      "id": "firemane",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "fluffy",
+      "kind": "ability",
+      "reason": "computes the same number at every hit (onSourceModifyDamage)"
+    },
+    {
+      "id": "forecast",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "forewarn",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "friendguard",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "frisk",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "furcoat",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "galewings",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "grasspelt",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "grassysurge",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "guts",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "harvest",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "healer",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "heatproof",
+      "kind": "ability",
+      "reason": "computes the same number at every hit (onDamage)"
+    },
+    {
+      "id": "heavymetal",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "hospitality",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "hugepower",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "hungerswitch",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "hustle",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "hydration",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "icebody",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "imposter",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "infiltrator",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "intimidate",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "ironfist",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "klutz",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "levitate",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "libero",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "lightmetal",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "liquidooze",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "liquidvoice",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "longreach",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "magician",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "marvelscale",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "megalauncher",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "megasol",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "merciless",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "mimicry",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "minus",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "moldbreaker",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "moody",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "moxie",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "naturalcure",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "noguard",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "overgrow",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "parentalbond",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "pickup",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "piercingdrill",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "pixilate",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "plus",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "poisontouch",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "prankster",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "pressure",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "protean",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "psychicsurge",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "punkrock",
+      "kind": "ability",
+      "reason": "computes the same number at every hit (onSourceModifyDamage)"
+    },
+    {
+      "id": "purepower",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "queenlymajesty",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "quickdraw",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "quickfeet",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "raindish",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "receiver",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "reckless",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "refrigerate",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "regenerator",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "rivalry",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "runaway",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "sandforce",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "sandrush",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "sandstream",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "sandveil",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "screencleaner",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "shadowtag",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "sharpness",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "shedskin",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "sheerforce",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "shellarmor",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "shielddust",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "skilllink",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "slowstart",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "slushrush",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "sniper",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "snowcloak",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "snowwarning",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "solarpower",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "solidrock",
+      "kind": "ability",
+      "reason": "computes the same number at every hit (onSourceModifyDamage)"
+    },
+    {
+      "id": "specialorder",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "speedboost",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "stakeout",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "stall",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "stalwart",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "stancechange",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "steadfast",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "steelyspirit",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "stench",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "strongjaw",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "suctioncups",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "superluck",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "supersweetsyrup",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "supremeoverlord",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "surgesurfer",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "swarm",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "swiftswim",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "tangledfeet",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "technician",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "thickfat",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "torrent",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "toughclaws",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "toxicboost",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "transistor",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "unaware",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "unseenfist",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "zerotohero",
+      "kind": "ability",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "abomasite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "absolite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "absolitez",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "aerodactylite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "aggronite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "alakazite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "altarianite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "ampharosite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "assaultvest",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "audinite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "banettite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "barbaracite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "baxcalibrite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "beedrillite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "bigroot",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "bindingband",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "blackbelt",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "blackglasses",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "blastoisinite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "blazikenite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "brightpowder",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "cameruptite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "chandelurite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "charcoal",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "charizarditex",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "charizarditey",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "chesnaughtite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "chimechite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "choiceband",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "choicescarf",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "choicespecs",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "clefablite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "crabominite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "damprock",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "delphoxite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "dragalgite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "dragonfang",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "dragoninite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "drampanite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "eelektrossite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "electricseed",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "emboarite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "excadrite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "expertbelt",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "fairyfeather",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "falinksite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "feraligite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "flameorb",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "froslassite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "galladite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "garchompite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "garchompitez",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "gardevoirite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "gengarite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "glalitite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "glimmoranite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "golisopite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "golurkite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "grassyseed",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "greninjite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "gyaradosite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "hardstone",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "hawluchanite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "heatranite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "heatrock",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "heracronite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "houndoominite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "icyrock",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "kangaskhanite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "kingsrock",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "latiasite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "latiosite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "leek",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "leftovers",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "lifeorb",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "lightball",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "lightclay",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "lopunnite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "lucarionite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "lucarionitez",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "magnet",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "malamarite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "manectite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "mawilite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "medichamite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "meganiumite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "metagrossite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "metalcoat",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "metronome",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "miracleseed",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "mistyseed",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "muscleband",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "mysticwater",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "nevermeltice",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "normalgem",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "pidgeotite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "pinsirite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "poisonbarb",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "psychicseed",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "pyroarite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "quickclaw",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "raichunitex",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "raichunitey",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "sablenite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "salamencite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "sceptilite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "scizorite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "scolipite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "scopelens",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "scovillainite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "scraftinite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "sharpbeak",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "sharpedonite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "shedshell",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "shellbell",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "silkscarf",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "silverpowder",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "skarmorite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "slowbronite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "smoothrock",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "softsand",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "spelltag",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "staraptite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "starminite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "steelixite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "swampertite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "terrainextender",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "toxicorb",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "twistedspoon",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "tyranitarite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "venusaurite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "victreebelite",
+      "kind": "item",
+      "reason": "computes the same number at every hit (onTakeItem)"
+    },
+    {
+      "id": "whiteherb",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "widelens",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "wiseglasses",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    },
+    {
+      "id": "zoomlens",
+      "kind": "item",
+      "reason": "no handler around a hit"
+    }
+  ],
+  "multi_hit": [
+    "bonerush",
+    "bulletseed",
+    "doublehit",
+    "dragondarts",
+    "dualwingbeat",
+    "iciclespear",
+    "pinmissile",
+    "populationbomb",
+    "rockblast",
+    "scaleshot",
+    "tailslap",
+    "tripleaxel",
+    "twinbeam",
+    "watershuriken"
+  ],
+  "once_per_move_abilities": [
+    "aerilate",
+    "battlebond",
+    "dragonize",
+    "illuminate",
+    "infiltrator",
+    "keeneye",
+    "libero",
+    "liquidvoice",
+    "longreach",
+    "moldbreaker",
+    "parentalbond",
+    "pixilate",
+    "protean",
+    "refrigerate",
+    "scrappy",
+    "sheerforce",
+    "skilllink",
+    "stalwart",
+    "stancechange",
+    "stench"
+  ],
+  "own_code": [
+    "acrobatics",
+    "assurance",
+    "aurawheel",
+    "avalanche",
+    "barbbarrage",
+    "beatup",
+    "blizzard",
+    "crushgrip",
+    "dragonenergy",
+    "electroball",
+    "eruption",
+    "expandingforce",
+    "facade",
+    "ficklebeam",
+    "flail",
+    "grassknot",
+    "gravapple",
+    "gyroball",
+    "hardpress",
+    "heatcrash",
+    "heavyslam",
+    "hex",
+    "hurricane",
+    "infernalparade",
+    "knockoff",
+    "lashout",
+    "lastrespects",
+    "lowkick",
+    "mistyexplosion",
+    "payback",
+    "powertrip",
+    "ragefist",
+    "ragingbull",
+    "reversal",
+    "risingvoltage",
+    "round",
+    "shellsidearm",
+    "solarbeam",
+    "solarblade",
+    "spitup",
+    "stompingtantrum",
+    "storedpower",
+    "temperflare",
+    "terrainpulse",
+    "thunder",
+    "tripleaxel",
+    "venoshock",
+    "watershuriken",
+    "waterspout",
+    "weatherball"
+  ],
+  "reactors": {
+    "abilities": [
+      "aftermath",
+      "angerpoint",
+      "berserk",
+      "bigpecks",
+      "bulletproof",
+      "clearbody",
+      "colorchange",
+      "commander",
+      "competitive",
+      "contrary",
+      "cursedbody",
+      "cutecharm",
+      "defiant",
+      "disguise",
+      "dryskin",
+      "eartheater",
+      "effectspore",
+      "electromorphosis",
+      "emergencyexit",
+      "flamebody",
+      "flashfire",
+      "flowerveil",
+      "gluttony",
+      "goodasgold",
+      "gooey",
+      "guarddog",
+      "hypercutter",
+      "illuminate",
+      "illusion",
+      "immunity",
+      "innardsout",
+      "innerfocus",
+      "insomnia",
+      "justified",
+      "keeneye",
+      "leafguard",
+      "lightningrod",
+      "limber",
+      "magicbounce",
+      "magicguard",
+      "magmaarmor",
+      "mirrorarmor",
+      "motordrive",
+      "multiscale",
+      "mummy",
+      "oblivious",
+      "opportunist",
+      "overcoat",
+      "owntempo",
+      "pickpocket",
+      "poisonheal",
+      "poisonpoint",
+      "purifyingsalt",
+      "rattled",
+      "ripen",
+      "rockhead",
+      "roughskin",
+      "sandspit",
+      "sapsipper",
+      "scrappy",
+      "seedsower",
+      "soundproof",
+      "spicyspray",
+      "stamina",
+      "static",
+      "stickyhold",
+      "stormdrain",
+      "sturdy",
+      "sweetveil",
+      "symbiosis",
+      "synchronize",
+      "telepathy",
+      "thermalexchange",
+      "toxicdebris",
+      "trace",
+      "unburden",
+      "unnerve",
+      "vitalspirit",
+      "voltabsorb",
+      "wanderingspirit",
+      "waterabsorb",
+      "waterbubble",
+      "watercompaction",
+      "waterveil",
+      "weakarmor",
+      "whitesmoke"
+    ],
+    "items": [
+      "adrenalineorb",
+      "airballoon",
+      "aspearberry",
+      "babiriberry",
+      "chartiberry",
+      "cheriberry",
+      "chestoberry",
+      "chilanberry",
+      "chopleberry",
+      "cobaberry",
+      "colburberry",
+      "ejectbutton",
+      "floettite",
+      "focusband",
+      "focussash",
+      "habanberry",
+      "ironball",
+      "kasibberry",
+      "kebiaberry",
+      "leppaberry",
+      "lumberry",
+      "mentalherb",
+      "meowsticite",
+      "mirrorherb",
+      "occaberry",
+      "oranberry",
+      "passhoberry",
+      "payapaberry",
+      "pechaberry",
+      "persimberry",
+      "rawstberry",
+      "redcard",
+      "rindoberry",
+      "rockyhelmet",
+      "roseliberry",
+      "shucaberry",
+      "sitrusberry",
+      "tangaberry",
+      "tatsugirinite",
+      "wacanberry",
+      "weaknesspolicy",
+      "yacheberry"
+    ]
+  },
+  "schema_version": 1,
+  "second_hit_abilities": [
+    "parentalbond"
+  ],
+  "showdown_commit": "a2eddd7d8df75e8b163cebbabb8d187a1c790d16",
+  "spread": [
+    "aircutter",
+    "blizzard",
+    "boomburst",
+    "breakingswipe",
+    "brutalswing",
+    "bulldoze",
+    "burningjealousy",
+    "clangingscales",
+    "dazzlinggleam",
+    "discharge",
+    "dragonenergy",
+    "earthquake",
+    "electroweb",
+    "eruption",
+    "explosion",
+    "heatwave",
+    "hypervoice",
+    "icywind",
+    "lavaplume",
+    "makeitrain",
+    "matchagotcha",
+    "mistyexplosion",
+    "mortalspin",
+    "muddywater",
+    "overdrive",
+    "paraboliccharge",
+    "petalblizzard",
+    "rockslide",
+    "selfdestruct",
+    "sludgewave",
+    "snarl",
+    "sparklingaria",
+    "strugglebug",
+    "surf",
+    "waterspout"
+  ],
+  "user_abilities": [
+    "adaptability",
+    "aerilate",
+    "analytic",
+    "battlebond",
+    "blaze",
+    "compoundeyes",
+    "dragonize",
+    "dragonsmaw",
+    "firemane",
+    "guts",
+    "hugepower",
+    "hustle",
+    "illuminate",
+    "infiltrator",
+    "ironfist",
+    "keeneye",
+    "libero",
+    "liquidvoice",
+    "longreach",
+    "magician",
+    "megalauncher",
+    "merciless",
+    "minus",
+    "moldbreaker",
+    "overgrow",
+    "parentalbond",
+    "pixilate",
+    "plus",
+    "poisontouch",
+    "protean",
+    "punkrock",
+    "purepower",
+    "reckless",
+    "refrigerate",
+    "rivalry",
+    "sandforce",
+    "scrappy",
+    "sharpness",
+    "sheerforce",
+    "skilllink",
+    "slowstart",
+    "sniper",
+    "solarpower",
+    "stakeout",
+    "stalwart",
+    "stancechange",
+    "stench",
+    "strongjaw",
+    "superluck",
+    "supremeoverlord",
+    "swarm",
+    "technician",
+    "torrent",
+    "toughclaws",
+    "toxicboost",
+    "transistor",
+    "waterbubble"
+  ]
+}

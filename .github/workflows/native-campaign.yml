@@ -1,7 +1,7 @@
 name: Native campaign
 
 # The shards of a native-ledger campaign, on Actions (Redmine #1636, parent #1539; docs/architecture/native-battle.md "Ledgers at the
-# #1636 pin"). Manual only. One of three campaigns per dispatch, on the commit it is dispatched on (the vendored pins are that commit's):
+# #1636 pin"). Manual only. One of four campaigns per dispatch, on the commit it is dispatched on (the vendored pins are that commit's):
 #
 #   battle  the native-battle campaign: shards K/S of the fresh corpus (`native-campaign.ts shard`) on the verified dataset train-md-v1
 #           (a Release asset, synthetic, CC0). The corpus has the learned-pair mix, battle i taking the mix i mod 4, so a shard K/S
@@ -10,6 +10,9 @@ name: Native campaign
 #           scripted shards). The pair's shards are run locally and the ledger is built from all of them.
 #           With an empty `pair_identity` the run is scripted: the corpus has the 3 scripted mixes (battle i takes the mix i mod 3),
 #           every shard K/S runs here, S need not be a multiple of 4, and no pair is named (a smoke or a scripted-only run).
+#           Its targeted battles (`targeted_count`; each made for one combination of a move that hits more than once and something a hit
+#           can change) run in the same jobs after the shards, and the ledger takes both. A run with a pair has none.
+#   targeted  the targeted battles alone: their differences and what they reached (`coverage`). No ledger.
 #   probe   the native-probe campaign: shards of the fresh corpus (`differential-native-admission.ts fresh`) on train-md-v1, then the
 #           ledger (`ledger`) from them, here.
 #   kernel  the damage kernel's campaign (`differential-kernel-admission.ts fresh`, then `ledger`), no native code.
@@ -31,7 +34,7 @@ on:
         description: Which campaign
         required: true
         type: choice
-        options: [battle, probe, kernel]
+        options: [battle, targeted, probe, kernel]
       shards:
         description: The shard count S (battle - a multiple of 4 with a pair, any count without one, the real run is 24; probe and kernel - the real run is 8)
         required: true
@@ -42,8 +45,13 @@ on:
         default: "6"
         type: string
       count:
-        description: Battle - the corpus's battle count (the real run is 200000); probe and kernel - the fresh run's --size (the real run is 240000)
+        description: Battle and targeted - the corpus's battle count (the real run is 200000); probe and kernel - the fresh run's --size (the real run is 240000)
         required: true
+        type: string
+      targeted_count:
+        description: Battle without a pair - the targeted battles played beside the corpus; 0 plays none, and a corpus of 20000 battles or more then gets no ledger
+        required: false
+        default: "0"
         type: string
       ledger_size:
         description: Probe and kernel - the ledger's --size, the distinct queries it takes (the real run is 200000)
@@ -98,6 +106,7 @@ jobs:
           SHARDS: ${{ inputs.shards }}
           GROUPS_IN: ${{ inputs.groups }}
           COUNT: ${{ inputs.count }}
+          TARGETED: ${{ inputs.targeted_count }}
           LEDGER_SIZE: ${{ inputs.ledger_size }}
           FEATURE_SETS: ${{ inputs.feature_sets }}
           COMMIT: ${{ inputs.commit }}
@@ -110,6 +119,8 @@ jobs:
           [[ "$SHARDS" =~ ^[1-9][0-9]?$ ]] || { echo "shards must be a positive integer below 100" >&2; exit 1; }
           [[ "$GROUPS_IN" =~ ^[1-9][0-9]?$ ]] && (( GROUPS_IN <= 10 )) || { echo "groups must be an integer from 1 to 10 (CI is shared)" >&2; exit 1; }
           [[ "$COUNT" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "count must be a positive integer" >&2; exit 1; }
+          [[ "$TARGETED" =~ ^(0|[1-9][0-9]{0,8})$ ]] || { echo "targeted_count must be zero or a positive integer" >&2; exit 1; }
+          [[ "$TARGETED" == 0 ]] || [[ "$CAMPAIGN" == battle && -z "$PAIR" ]] || { echo "targeted_count goes with a battle campaign without a pair" >&2; exit 1; }
           [[ "$LEDGER_SIZE" =~ ^[1-9][0-9]{0,8}$ ]] || { echo "ledger_size must be a positive integer" >&2; exit 1; }
           [[ "$FEATURE_SETS" =~ ^[a-z0-9/-]+(,[a-z0-9/-]+)*$ ]] || { echo "feature_sets must be a comma list of feature set ids" >&2; exit 1; }
           if [[ -z "$COMMIT" ]]; then COMMIT="$SHA"; fi
@@ -129,7 +140,7 @@ jobs:
                 # The pair's mix is battle i mod 4 = 3: those shards are the owner's, run locally.
                 for ((k = 0; k < SHARDS; k++)); do (( k % 4 == 3 )) || ids+=("$k"); done
               fi ;;
-            probe | kernel)
+            targeted | probe | kernel)
               for ((k = 0; k < SHARDS; k++)); do ids+=("$k"); done ;;
             *) echo "unknown campaign" >&2; exit 1 ;;
           esac
@@ -325,6 +336,7 @@ jobs:
           SHARDS: ${{ matrix.shards }}
           S: ${{ inputs.shards }}
           COUNT: ${{ inputs.count }}
+          TARGETED: ${{ inputs.targeted_count }}
           FEATURE_SETS: ${{ inputs.feature_sets }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           PAIR: ${{ inputs.pair_identity }}
@@ -333,7 +345,7 @@ jobs:
         shell: bash
         run: |
           set -uo pipefail
-          mkdir -p shards logs
+          mkdir -p shards targeted logs
           fork=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
           export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
           export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
@@ -344,6 +356,14 @@ jobs:
             pair_args=(--pair-identity "$RUNNER_TEMP/pair-identity.json" --pair-tests "$RUNNER_TEMP/pair-tests.json")
           fi
           free -g | head -2
+          # Battles k, k+S, ... of the targeted corpus of $2 battles, into $3.
+          targeted_shard() {
+            /usr/bin/time -f "targeted shard $1 maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$1.txt" \
+              node packages/team-dataset/scripts/native-campaign.ts shard --targeted --fork-commit "$fork" --shard "$1/$S" --battles "$2" \
+              --pool "dataset:$DATASET_DIR" \
+              --native-python "$(command -v python3)" --native-data "$PWD/.tmp/ninjask/data" --native-module "$PWD/.tmp/ninjask/python" --native-threads 1 \
+              --out "$3" 2>> "logs/shard-$1.log"
+          }
           run_one() {
             local k=$1
             case "$CAMPAIGN" in
@@ -352,7 +372,10 @@ jobs:
                   node packages/team-dataset/scripts/native-campaign.ts shard --fork-commit "$fork" --shard "$k/$S" --battles "$COUNT" \
                   --pool "dataset:$DATASET_DIR" "${pair_args[@]}" \
                   --native-python "$(command -v python3)" --native-data "$PWD/.tmp/ninjask/data" --native-module "$PWD/.tmp/ninjask/python" --native-threads 1 \
-                  --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" ;;
+                  --out "shards/shard-$k.jsonl" 2> "logs/shard-$k.log" || return 1
+                [[ "$TARGETED" == 0 ]] || targeted_shard "$k" "$TARGETED" "targeted/targeted-$k.jsonl" ;;
+              targeted)
+                targeted_shard "$k" "$COUNT" "shards/shard-$k.jsonl" ;;
               probe)
                 /usr/bin/time -f "shard $k maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$k.txt" \
                   node packages/team-dataset/scripts/differential-native-admission.ts fresh --fork-commit "$fork" --shard "$k/$S" --size "$COUNT" \
@@ -379,14 +402,14 @@ jobs:
       # An unplayable battle stops it too (the coordinator decides what to do with one): the Revival Blessing case is fixed at this
       # pin, so an unplayable battle here is unexpected.
       - name: no battle of this group differs
-        if: ${{ inputs.campaign == 'battle' }}
+        if: ${{ inputs.campaign == 'battle' || inputs.campaign == 'targeted' }}
         run: |
           set -euo pipefail
           node --input-type=module -e '
             import { readFileSync, readdirSync } from "node:fs";
             let lines = 0, bad = 0;
-            for (const f of readdirSync("shards")) {
-              for (const l of readFileSync(`shards/${f}`, "utf8").split("\n")) {
+            for (const f of ["shards", "targeted"].flatMap((d) => readdirSync(d).map((name) => `${d}/${name}`))) {
+              for (const l of readFileSync(f, "utf8").split("\n")) {
                 if (l === "") continue;
                 lines++;
                 const b = JSON.parse(l);
@@ -406,6 +429,14 @@ jobs:
           overwrite: true
           retention-days: 30
           if-no-files-found: ignore
+      - if: ${{ always() && inputs.targeted_count != '0' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.campaign }}-targeted-${{ matrix.group }}
+          path: targeted
+          overwrite: true
+          retention-days: 30
+          if-no-files-found: ignore
       - if: always()
         run: |
           mkdir -p logs-tail
@@ -422,7 +453,7 @@ jobs:
   # Probe and kernel: the ledger from the shards, here (no pair, so nothing needs the owner's machine). A difference stops the run.
   ledger:
     needs: [plan, native, shard]
-    if: ${{ !cancelled() && needs.shard.result == 'success' && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
+    if: ${{ !cancelled() && (needs.shard.result == 'success' || inputs.campaign == 'targeted') && (inputs.campaign != 'battle' || inputs.pair_identity == '') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 300
     steps:
@@ -502,6 +533,12 @@ jobs:
           pattern: ${{ inputs.campaign }}-shards-*
           path: shards
           merge-multiple: true
+      - if: ${{ inputs.targeted_count != '0' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ${{ inputs.campaign }}-targeted-*
+          path: targeted
+          merge-multiple: true
       - name: the ledger from the shards
         env:
           CAMPAIGN: ${{ inputs.campaign }}
@@ -510,6 +547,7 @@ jobs:
           FEATURE_SETS: ${{ inputs.feature_sets }}
           COMMIT: ${{ needs.plan.outputs.commit }}
           COUNT: ${{ inputs.count }}
+          TARGETED: ${{ inputs.targeted_count }}
           DATASET_DIR: ${{ steps.data.outputs.dir }}
         shell: bash
         run: |
@@ -525,9 +563,23 @@ jobs:
           if [[ "$CAMPAIGN" == battle ]]; then
             # A scripted-only corpus (no pair): the ledger's tier is provisional, whatever the count, so production routing refuses it.
             fork=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
+            targeted_args=()
+            if [[ "$TARGETED" != 0 ]]; then
+              targeted=""
+              for ((k = 0; k < S; k++)); do
+                [[ -s "targeted/targeted-$k.jsonl" ]] || { echo "targeted shard $k is missing or empty" >&2; exit 1; }
+                targeted="$targeted,targeted/targeted-$k.jsonl"
+              done
+              targeted_args=(--targeted-shards "${targeted#,}" --targeted-battles "$TARGETED")
+            fi
             node --max-old-space-size=9000 packages/team-dataset/scripts/native-campaign.ts ledger --fork-commit "$fork" --shards "$list" --battles "$COUNT" \
               --pool "dataset:$DATASET_DIR" --native-python "$(command -v python3)" --native-data "$PWD/.tmp/ninjask/data" --native-module "$PWD/.tmp/ninjask/python" --native-threads 1 \
-              --regression --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
+              --regression "${targeted_args[@]}" --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
+          elif [[ "$CAMPAIGN" == targeted ]]; then
+            fork=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)
+            node --max-old-space-size=9000 packages/team-dataset/scripts/native-campaign.ts coverage --fork-commit "$fork" --shards "$list" --battles "$COUNT" \
+              --pool "dataset:$DATASET_DIR" --native-python "$(command -v python3)" --native-data "$PWD/.tmp/ninjask/data" --native-module "$PWD/.tmp/ninjask/python" --native-threads 1 \
+              --out out/report.json 2> out/ledger.log | tee out/summary.json
           elif [[ "$CAMPAIGN" == probe ]]; then
             export ARENEON_NINJASK_PROBE="$PWD/.tmp/ninjask/target/release/ninjask-probe"
             export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
@@ -539,6 +591,7 @@ jobs:
               --out out/ledger.jsonl --report out/report.json 2> out/ledger.log | tee out/summary.json
           fi
           (cd shards && sha256sum shard-*.jsonl) > out/shards.sha256
+          if [[ "$TARGETED" != 0 ]]; then (cd targeted && sha256sum targeted-*.jsonl) > out/targeted.sha256; fi
           (cd out && find . -type f ! -name SHA256SUMS -print0 | LC_ALL=C sort -z | xargs -0 sha256sum > SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -556,6 +609,10 @@ jobs:
         run: |
           set -euo pipefail
           # A battle report has no count_mismatches (the corpus compares steps, not queries).
+          if [[ "${CAMPAIGN:-}" == targeted ]]; then
+            jq -e '.differences == 0' out/report.json > /dev/null || { echo "a targeted battle differs (report.json in the ledger artifact)" >&2; exit 1; }
+            exit 0
+          fi
           jq -e --arg campaign "${CAMPAIGN:-}" '(.fresh.differences == 0) and ($campaign == "battle" or .fresh.count_mismatches == 0) and (.revoked == 0)' out/report.json > /dev/null || {
             jq -c '{differences: .fresh.differences, count_mismatches: .fresh.count_mismatches, revoked: .revoked}' out/report.json >&2
             echo "the fresh corpus differs, or an entity is revoked (report.json in the ledger artifact)" >&2
