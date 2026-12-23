@@ -13,6 +13,7 @@ on:
       - scripts/learner_benchmark_matrix.py
       - scripts/learner_benchmark_requirements.py
       - scripts/learner_production_benchmark.py
+      - scripts/native_profile.py
       - scripts/speed_test.py
       - tests/scripts/run_notebook.py
       - tests/scripts/test_learner_gpu_matrix_notebook.py

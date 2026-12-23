@@ -80,7 +80,8 @@ stays 256.
 ## Running it
 
 1. Open the notebook in Colab (File > Open notebook > GitHub > `piglor/areneon`, `notebooks/learner-gpu-matrix.ipynb`).
-2. Runtime > Change runtime type: **L4**. For a comparison, repeat the whole run on another GPU type afterwards.
+2. Runtime > Change runtime type: **L4 with high RAM**. For a comparison, repeat the whole run on another GPU type afterwards,
+   with `ALLOW_OTHER_GPU = True` in the first cell.
 3. Runtime > View resources: note your compute unit balance.
 4. Runtime > Run all. Allow Google Drive when asked. Keep the browser tab open.
 5. When it ends, copy the block between `=== RESULT JSON BEGIN ===` and `=== RESULT JSON END ===` and send it back with the
@@ -90,13 +91,32 @@ The first cell pins the commit under test (`87ae6a90ef1e4b5827c004079434b6d6c50b
 after the check with a tiny network. `BUDGET_MINUTES` (default 60) stops new cases from starting; skipped ones are listed
 under `not_run`.
 
-A tiny network goes through every case first. If one of them fails there, the notebook stops before it measures.
+Before anything is installed it refuses another GPU than an L4 (unless `ALLOW_OTHER_GPU` is set), fewer than 8 vCPUs, less than
+28 GiB of memory, less than 22 GiB of it free, and less than 40 GiB of free disk. A tiny network then goes through every case.
+If one of them fails there, the notebook stops before it measures.
+
+**When it stops,** for whatever reason, the last lines say why in one sentence. The block is printed too, with `stopped_by`, the
+technical details and what was finished. The runtime ends by itself about a minute later, once Drive has confirmed that it has
+the results. After a complete run it ends after three minutes.
+
+| What stops it | Setting |
+| --- | --- |
+| a refused machine, a failed install, a failed smoke or a failed case | |
+| the time for new cases is over | `BUDGET_MINUTES` (60) |
+| nothing finished for a long time, so a case hangs | `CASE_MINUTES` (30) |
+| the whole test takes too long | `MAX_MINUTES` (150) |
+
+**The runtime stays on** when a result lies only on it (Drive was refused), when Drive does not confirm, or when it cannot be
+ended. Then you read "the runtime is still running": copy the block and end it by hand (Runtime > Disconnect and delete
+runtime), or it keeps costing units. A run with `SMOKE_ONLY` that passes stays on as well, ready for the real one.
 
 **Time and cost, estimated:** about an hour on an L4 with the setup, 2 to 5 units. An A100 costs several times more an hour.
 The first real run replaces these figures.
 
 **If the session ends early,** open the notebook again on the same GPU type and choose Run all. Finished cases are read back
-from `MyDrive/areneon-learner-matrix`, in a folder of their own for each commit, GPU type and set of settings.
+from `MyDrive/areneon-learner-matrix`, in a folder of their own for each commit, GPU type and set of settings. When all of them
+are there, the notebook does the setup and the tiny network again and prints the block without measuring. The last block is
+also in that folder, as `result.json`.
 
 ## Reading the JSON
 
