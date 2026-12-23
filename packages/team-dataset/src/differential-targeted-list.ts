@@ -59,6 +59,7 @@ interface RawEntity {
 interface RawMove extends RawEntity {
   category: string;
   target: string;
+  flags: Record<string, unknown>;
   multihit?: number | number[];
   weather?: string;
   terrain?: string;
