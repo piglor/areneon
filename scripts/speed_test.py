@@ -27,10 +27,12 @@ import shutil
 import signal
 import statistics
 import subprocess
+import threading
 import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
+from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -43,7 +45,7 @@ FORMAT = "speed-test/1"
 LABEL = "a measurement on this rented machine, not a window verdict, and not comparable with any other machine"
 #: The one run config of both arms, the smoke and the training loop. What the network reads is its encoder options.
 CONFIG = "config/training/colab-speed-test-inputs.json"
-PLAN = "config/throughput/colab-speed-test-inputs.json"
+PLAN = "config/throughput/colab-speed-test-inputs-2.json"
 
 #: What the native module is built from: a checkout may use the module of another commit exactly when these are equal.
 MODULE_SOURCES = ("crates", "vendor/ninjask")
@@ -55,8 +57,8 @@ NATIVE, SHOWDOWN = "native-wave", "showdown"
 ARMS = (NATIVE, SHOWDOWN)
 #: The settings of the native arm and of the training loop: one named file, which both read themselves.
 NATIVE_PROFILE = "config/native-play/colab-l4-v3.json"
-#: The settings of the extra native run: the same with more engine threads.
-MORE_THREADS_PROFILE = "config/native-play/colab-l4-4-threads-v3.json"
+#: The settings of the extra native run: the same with more engine threads for each worker.
+MORE_THREADS_PROFILE = "config/native-play/colab-l4-6-threads-v3.json"
 #: The Showdown arm's setting in the pairs: the one that makes more decisions per core-hour.
 SHOWDOWN_PROCESSES = 4
 #: The setting of the extra Showdown run: more games per hour, for more processor time per decision.
@@ -499,7 +501,149 @@ def smoke_plan(plan: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+# ---- where a generation's time goes ----
+
+#: A line of the phase log is seen at most this many seconds after its phase ended.
+POLL_SECONDS = 0.5
+#: Writes the GPU's use twice a second, each line with its time.
+GPU_SAMPLER = (
+    *("nvidia-smi", "--query-gpu=timestamp,utilization.gpu"),
+    *("--format=csv,noheader,nounits", "-lms", "500"),
+)
+PHASE_LOG_ENV = "ARENEON_PHASE_LOG"
+#: The processes whose phases are read, and the phase that ends a generation of each.
+PLAY_PHASES = ("play", "native_generation")
+LOOP_PHASES = ("loop", "seal")
+
+
+@dataclass(frozen=True)
+class Span:
+    process: str
+    phase: str
+    start: float
+    end: float
+
+
+class PhaseWatch:
+    """Reads a phase log while a run writes it, and the GPU's use beside it.
+
+    The log's lines hold durations only. The time a line appears is the end of its phase, to `POLL_SECONDS`, so its start
+    is that less its duration. Nothing of this reaches a record of the run.
+    """
+
+    def __init__(self, log: Path, gpu_log: Path, sampler: Sequence[str] = GPU_SAMPLER) -> None:
+        self._log, self._gpu_log, self._sampler = log, gpu_log, sampler
+        self._read = 0
+        self._ended = threading.Event()
+        self._thread = threading.Thread(target=self._poll, daemon=True)
+        self._gpu: subprocess.Popen[bytes] | None = None
+        self.spans: list[Span] = []
+        self.gpu: list[tuple[float, int]] = []
+
+    def __enter__(self) -> PhaseWatch:
+        self._log.unlink(missing_ok=True)
+        self._gpu_log.unlink(missing_ok=True)
+        if shutil.which(self._sampler[0]) is not None:
+            with self._gpu_log.open("w") as handle:
+                self._gpu = subprocess.Popen(list(self._sampler), stdout=handle)
+        self._thread.start()
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        self._ended.set()
+        self._thread.join()
+        self._take()
+        if self._gpu is not None:
+            self._gpu.terminate()
+            self._gpu.wait()
+            self.gpu = gpu_samples(self._gpu_log.read_text())
+
+    def _poll(self) -> None:
+        while not self._ended.wait(POLL_SECONDS):
+            self._take()
+
+    def _take(self) -> None:
+        try:
+            with self._log.open("rb") as handle:
+                handle.seek(self._read)
+                new = handle.read()
+        except FileNotFoundError:
+            return
+        whole = new[: new.rfind(b"\n") + 1]
+        self._read += len(whole)
+        now = time.time()
+        for line in whole.splitlines():
+            row = json.loads(line)
+            self.spans.append(Span(row["process"], row["phase"], now - row["wall_ms"] / 1000, now))
+
+    def generations(self, of: tuple[str, str]) -> list[dict[str, dict[str, Any]]]:
+        return phases_by_generation(self.spans, self.gpu, of)
+
+
+def gpu_samples(text: str) -> list[tuple[float, int]]:
+    """The time and the use in percent of each `timestamp, utilisation` line; any other line is left out."""
+    out = []
+    for line in text.splitlines():
+        stamp, _, used = line.partition(",")
+        try:
+            out.append(
+                (datetime.strptime(stamp.strip(), "%Y/%m/%d %H:%M:%S.%f").timestamp(), int(used))
+            )
+        except ValueError:
+            continue
+    return out
+
+
+def phases_by_generation(
+    spans: Sequence[Span], gpu: Sequence[tuple[float, int]], of: tuple[str, str]
+) -> list[dict[str, dict[str, Any]]]:
+    """Per generation of one process: the seconds of each phase and the GPU's mean use while it lasted (None without a
+    sample). Phases may overlap. `waiting_for_slowest_worker` is the part of the wave after the first worker was done."""
+    process, last = of
+    out: list[dict[str, dict[str, Any]]] = []
+    found: dict[str, list[Span]] = {}
+    first_done: float | None = None
+    for span in spans:
+        if span.process != process:
+            continue
+        if span.phase == "wave_first_worker":
+            first_done = span.end
+            continue
+        found.setdefault(span.phase, []).append(span)
+        if span.phase == "wave" and first_done is not None:
+            waited = Span(process, "waiting_for_slowest_worker", first_done, span.end)
+            found.setdefault(waited.phase, []).append(waited)
+            first_done = None
+        if span.phase == last:
+            out.append({name: _cost(parts, gpu) for name, parts in found.items()})
+            found = {}
+    return out
+
+
+def _cost(parts: Sequence[Span], gpu: Sequence[tuple[float, int]]) -> dict[str, Any]:
+    used = [use for at, use in gpu if any(part.start <= at <= part.end for part in parts)]
+    return {
+        "seconds": round(sum(part.end - part.start for part in parts), 1),
+        "gpu_percent": round(statistics.fmean(used)) if used else None,
+    }
+
+
 # ---- a stage: one config and plan, its checkpoints and its runs ----
+
+
+def threads_per_worker(profile: Mapping[str, Any]) -> int:
+    """The engine threads each worker gets: they are shared out in whole numbers, at least one each."""
+    return max(1, int(profile["native_threads"]) // int(profile["native_workers"]))
+
+
+def check_threads(fewer: Mapping[str, Any], more: Mapping[str, Any]) -> None:
+    """Refuses a comparison of two thread settings that give every worker the same number of threads."""
+    each = threads_per_worker(fewer)
+    if threads_per_worker(more) <= each:
+        raise Refused(
+            f"{more['native_threads']} engine threads do not give a worker more than {fewer['native_threads']} do "
+            f"({each} each), so the run with more threads would measure the same setting again"
+        )
 
 
 @dataclass(frozen=True)
@@ -526,6 +670,7 @@ def make_stage(
     The open format's export and the sheet configuration are in the service command, as in a training run's, because
     the config plays and reads open sheets.
     """
+    check_threads(read_json(root / NATIVE_PROFILE), read_json(root / MORE_THREADS_PROFILE))
     directory = root / ".tmp" / f"speed-test-{name}"
     directory.mkdir(parents=True, exist_ok=True)
     (directory / "config.json").write_text(json.dumps(config, indent=1))
@@ -575,6 +720,21 @@ def checkpoint_step(stage: Stage, vcpus: int) -> base.Step:
     # both flags together.
     argv = [argument for argument in step.argv if argument != "--unaudited-experiment"]
     return replace(step, argv=(*argv, *extra), env=ctx.env)
+
+
+def train(
+    stage: Stage, vcpus: int, run: Callable[[base.Step], str] = base.run_step
+) -> dict[str, Any]:
+    """Runs the checkpoint step and gives what its generations cost, with the time and the GPU's use of each phase of
+    the training loop (`phases`) and of the play inside it (`play_phases`)."""
+    step, directory = checkpoint_step(stage, vcpus), stage.ctx.run_dir.parent
+    log = directory / "training-phases.jsonl"
+    with PhaseWatch(log, directory / "training-gpu.csv") as watch:
+        run(replace(step, env={**step.env, PHASE_LOG_ENV: str(log)}))
+    return learner_facts(stage.ctx.run_dir) | {
+        "phases": [g for g in watch.generations(LOOP_PHASES) if "play" in g],
+        "play_phases": watch.generations(PLAY_PHASES),
+    }
 
 
 def learner_facts(run_dir: Path) -> dict[str, Any]:
@@ -710,7 +870,9 @@ def run_arm(
     out.mkdir(parents=True, exist_ok=True)
     stolen0, total0 = cpu_ticks(Path("/proc/stat").read_text())
     log = out / "launcher.log"
-    with log.open("w") as handle:
+    work = ctx.out / "work" / run_id
+    watch = PhaseWatch(work / "phases.jsonl", out / "gpu.csv")
+    with log.open("w") as handle, watch:
         done = subprocess.run(
             [
                 *base.launcher_argv(ctx, spec),
@@ -725,12 +887,12 @@ def run_arm(
             check=False,
         )
     stolen1, total1 = cpu_ticks(Path("/proc/stat").read_text())
-    work = ctx.out / "work" / run_id
     sheets = games_by_sheet(work)
     shutil.rmtree(work, ignore_errors=True)
     result: dict[str, Any] = {
         "arm": arm,
         "sheets": sheets,
+        "phases": watch.generations(PLAY_PHASES),
         "steal_permille": round((stolen1 - stolen0) * 1000 / max(1, total1 - total0)),
     }
     if (out / "native-profile.json").is_file():
@@ -1040,7 +1202,7 @@ def audit_note(learner: Mapping[str, Any]) -> str | None:
     each = sum(a["ms"] for a in audits) / checked
     return (
         "The native arm was measured with the sampled audit, as a long run plays. A run's first five generations audit every "
-        f"decision: the digests took {each:.1f} ms for each decision here, added up over the writers, which work at the same "
+        f"decision: the digests took {each:.1f} ms for each decision checked, added up over the writers, which work at the same "
         "time. Building a sheet block once more for an audited decision is timed with the other blocks."
     )
 
@@ -1058,6 +1220,33 @@ def native_timers(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
         "note": "Both add up over the writers, which work at the same time, so they are not time on the clock. "
         "The rebuild is a part of what the opponent's sheet costs. The blocks built during play and the larger "
         "network input are not in it: the full sheet cost is not measured here, a session of its own measures it.",
+    }
+
+
+def native_phases(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any] | None:
+    """The mean seconds and GPU use of each phase of a warm native generation, and what no phase of the play covers."""
+    seconds: dict[str, list[float]] = {}
+    used: dict[str, list[float]] = {}
+    count = 0
+    for run in runs:
+        generations, found = run["record"]["generations"], run.get("phases", [])
+        if len(found) != len(generations):
+            continue  # a phase log that lost a line is not read
+        for generation, phases in list(zip(generations, found, strict=True))[1:]:
+            count += 1
+            outside = generation["wall_ms"] / 1000 - phases[PLAY_PHASES[1]]["seconds"]
+            for name, cost in {**phases, "outside": {"seconds": outside}}.items():
+                seconds.setdefault(name, []).append(cost["seconds"])
+                if cost.get("gpu_percent") is not None:
+                    used.setdefault(name, []).append(cost["gpu_percent"])
+    if not count:
+        return None
+    return {
+        name: {
+            "seconds": round(sum(values) / count, 1),
+            "gpu_percent": round(statistics.fmean(used[name])) if name in used else None,
+        }
+        for name, values in seconds.items()
     }
 
 
@@ -1117,6 +1306,7 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
         "clock": clock_figures(store, plan),
         "native_threads": thread_figures(store),
         "native_timers": native_timers(by_arm[NATIVE]),
+        "native_phases": native_phases(by_arm[NATIVE]),
         "native_profile": profile_facts(by_arm[NATIVE]),
         "generation_fields": list(GENERATION_FIELDS),
         "runs": [

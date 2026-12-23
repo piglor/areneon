@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from areneon_ml import phase_log
+from areneon_ml.loop.driver import Timing
 
 
 def lines(path: Path) -> list[dict[str, object]]:
@@ -71,3 +72,18 @@ def test_the_start_is_the_process_cpu_so_far_and_the_wall_time_since_it_started(
     monkeypatch.setattr("builtins.open", unreadable)
     phase_log.started("standing", "again", env={phase_log.ENV: str(path)})
     assert lines(path)[1]["wall_ms"] == 0
+
+
+def test_the_training_loops_phases_are_marked_and_timed_by_its_own_clock(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "phases.jsonl"
+    monkeypatch.setenv(phase_log.ENV, str(path))
+    ticks = iter([1.0, 3.5, 4.0, 4.25])
+    timing = Timing(lambda: next(ticks))
+    for _ in range(2):
+        with timing.phase("load"):
+            pass
+    assert timing.phase_ms == {"load": 2750}
+    rows = [json.loads(line) for line in path.read_text().splitlines()]
+    assert [(row["process"], row["phase"]) for row in rows] == [("loop", "load")] * 2

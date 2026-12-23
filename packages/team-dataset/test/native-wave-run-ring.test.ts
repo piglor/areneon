@@ -134,6 +134,21 @@ describe("runRingHost", () => {
     expect(existsSync(named("--environment-dir"))).toBe(false);
   });
 
+  it("times each wave to its slowest and to its fastest worker, when a phase log is named", async () => {
+    const path = join(scratch(), "phases.jsonl");
+    vi.stubEnv("ARENEON_PHASE_LOG", path);
+    try {
+      const m = made("ok");
+      await m.host.begin({ generation: 1, ...pair(1) });
+      await events(m.host, request(4));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    const phases = lines(path).map((line) => JSON.parse(line) as { phase: string; process: string; wall_ms: number });
+    expect(phases.map((p) => `${p.process} ${p.phase}`)).toEqual(["play wave_first_worker", "play wave"]);
+    expect(phases[1]?.wall_ms as number).toBeGreaterThanOrEqual(phases[0]?.wall_ms as number);
+  });
+
   it("plays generations 2 and 3 on the one service as a service started for each generation plays them: the same records, byte for byte", async () => {
     const persistent = made("ok");
     const got: Record<number, WaveEvent[]> = {};

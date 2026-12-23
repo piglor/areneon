@@ -12,8 +12,10 @@ import os
 import re
 import signal
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -89,7 +91,8 @@ def test_the_plan_is_the_windows_with_fewer_warm_generations() -> None:
     assert plan["generations"] == {"cold": 1, "warm": 1}
     changed = {k for k in window if plan[k] != window[k]}
     floors = {"min_games", "min_decisions", "min_native_games_per_generation", "shadow_min_games"}
-    assert changed == {"generations", "generation_timeout_minutes", *floors}
+    others = {"generations", "generation_timeout_minutes", "native_threads"}
+    assert changed == {*others, *floors}
     assert plan.keys() == window.keys()
     assert {st.SHOWDOWN_PROCESSES, st.MORE_PROCESSES} == set(plan["game_processes"])
 
@@ -635,6 +638,11 @@ def test_only_processes_that_name_the_checkout_are_ended(tmp_path: Path) -> None
 LAUNCHER = """
 import json, pathlib, sys
 args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+work = pathlib.Path(args["--work-dir"])
+work.mkdir(parents=True, exist_ok=True)
+with (work / "phases.jsonl").open("w") as log:
+    for phase in ("wave", "native_generation") * 2:
+        log.write(json.dumps({"cpu_ms": 1, "phase": phase, "process": "play", "wall_ms": 2000}) + "\\n")
 out = pathlib.Path(args["--out"]) / args["--run-id"]
 out.mkdir(parents=True, exist_ok=True)
 for name, opened in (("g5", 3), ("g6", 4)):
@@ -670,6 +678,8 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
     assert done["record"] == native() and "void" not in done
     assert 0 <= done["steal_permille"] <= 1000
     assert done["sheets"] == [{"open": 3, "closed": 9}, {"open": 4, "closed": 9}]
+    assert [list(g) for g in done["phases"]] == [["wave", "native_generation"]] * 2
+    assert done["phases"][1]["wave"]["seconds"] == 2.0
 
 
 def test_a_smoke_with_no_gpu_is_not_held_to_the_settings_file(tmp_path: Path) -> None:
@@ -686,7 +696,7 @@ def test_a_launcher_call_can_have_another_setting_and_name(tmp_path: Path) -> No
     six = launch(tmp_path / "six", "silent", arm=st.SHOWDOWN, processes=6)
     assert "launched showdown 6" in six["tail"]
     done = launch(tmp_path, "silent", profile=st.MORE_THREADS_PROFILE, name="extra")
-    assert "launched native-wave 4 --native-profile" in done["tail"]
+    assert "launched native-wave 6 --native-profile" in done["tail"]
     assert st.MORE_THREADS_PROFILE in done["tail"]
 
 
@@ -862,7 +872,7 @@ class Extra:
 
 def test_an_extra_run_plays_the_first_pairs_games_with_another_setting_once(tmp_path: Path) -> None:
     store, made = st.Store(tmp_path / "s"), stage(tmp_path)
-    extra = Extra(record={**native(cpu_ms=50000), "setting": 4})
+    extra = Extra(record={**native(cpu_ms=50000), "setting": 6})
     st.play_extra(made, store, "h", st.THREADS_RUN, run=extra)
     assert extra.calls == [], "there is no pair to compare it with"
     assert st.thread_figures(store) is None
@@ -880,7 +890,7 @@ def test_an_extra_run_plays_the_first_pairs_games_with_another_setting_once(tmp_
     asked = {"profile": st.MORE_THREADS_PROFILE, "name": st.THREADS_RUN}
     assert extra.calls == [(1, st.NATIVE, asked)]
     figures = st.summarise(store, made.plan, "c")["native_threads"]
-    assert figures["4"]["decisions_per_core_hour"] == 2 * figures["2"]["decisions_per_core_hour"]
+    assert figures["6"]["decisions_per_core_hour"] == 2 * figures["2"]["decisions_per_core_hour"]
 
 
 def faster_showdown(wall_ms: int) -> dict[str, Any]:
@@ -901,11 +911,11 @@ def test_the_clock_compares_the_faster_setting_of_each_arm(tmp_path: Path) -> No
     more = Extra(record=faster_showdown(100000))
     st.play_extra(made, store, "h", st.PROCESSES_RUN, run=more)
     assert more.calls == [(1, st.SHOWDOWN, {"processes": 6, "name": st.PROCESSES_RUN})]
-    four_threads = {**native(), "setting": 4}
-    four_threads["generations"] = [{**g, "wall_ms": 160000} for g in four_threads["generations"]]
-    st.play_extra(made, store, "h", st.THREADS_RUN, run=Extra(record=four_threads))
+    six_threads = {**native(), "setting": 6}
+    six_threads["generations"] = [{**g, "wall_ms": 160000} for g in six_threads["generations"]]
+    st.play_extra(made, store, "h", st.THREADS_RUN, run=Extra(record=six_threads))
     clock = st.summarise(store, made.plan, "c")["clock"]
-    assert (clock["best_native_setting"], clock["best_showdown_setting"]) == (4, 6)
+    assert (clock["best_native_setting"], clock["best_showdown_setting"]) == (6, 6)
     assert clock["best_native_over_best_showdown"] == 0.62
     assert [row["runs"] for row in clock["native"] + clock["showdown"]] == [3, 1, 3, 1]
     lines = st.clock_lines(clock)
@@ -913,7 +923,7 @@ def test_the_clock_compares_the_faster_setting_of_each_arm(tmp_path: Path) -> No
     assert [line.endswith(once) for line in lines[1:5]] == [False, True, False, True]
     assert "native, 2 threads: 41,472 games per hour, 0.5 cores busy" in lines[1]
     assert "Showdown, 6 processes: 82,944 games per hour, 12.0 cores busy" in lines[4]
-    assert "with 4 threads is SLOWER on the clock: 0.62 times Showdown with 6" in lines[5]
+    assert "with 6 threads is SLOWER on the clock: 0.62 times Showdown with 6" in lines[5]
     assert len(lines) == 6
 
 
@@ -935,7 +945,7 @@ def test_the_audits_cost_is_stated_from_the_full_generations_only() -> None:
     full = {"audit": {"mode": "full", "checked": 100, "ms": 300}}
     sampled = {"audit": {"mode": "sampled", "checked": 10, "ms": 9000}}
     note = st.audit_note({"h": {"generations": [full, sampled, {"audit": None}]}, "i": None})
-    assert note is not None and "3.0 ms for each decision" in note
+    assert note is not None and "3.0 ms for each decision checked," in note
     assert "added up over the writers" in note
     assert st.audit_note({"h": {"generations": [sampled]}}) is None
 
@@ -954,6 +964,121 @@ def test_the_result_says_what_the_network_reads_and_what_is_left_out() -> None:
     every: dict[str, Any] = {"model": {"encoder": {"options": {"candidate_features": {}}}}}
     assert len(st.input_facts(every)["notes"]) == 1
     assert st.input_facts({"model": {"encoder": {}}})["encoder_options"] == []
+
+
+# ---- where a generation's time goes ----
+
+
+def test_the_phases_of_a_generation_have_their_seconds_and_the_gpus_use() -> None:
+    spans = [
+        st.Span("standing", "build", 0, 1),
+        st.Span("play", "wave_first_worker", 0, 60),
+        st.Span("play", "wave", 0, 100),
+        st.Span("play", "writing", 90, 130),
+        st.Span("play", "native_generation", 0, 140),
+        st.Span("play", "wave", 200, 210),
+        st.Span("play", "native_generation", 200, 220),
+        st.Span("play", "wave", 300, 310),  # a generation that never ended
+    ]
+    gpu = [(10.0, 80), (70.0, 40), (95.0, 0), (120.0, 10), (215.0, 7)]
+    first, second = st.phases_by_generation(spans, gpu, st.PLAY_PHASES)
+    assert first == {
+        "wave": {"seconds": 100, "gpu_percent": 40},
+        "waiting_for_slowest_worker": {"seconds": 40, "gpu_percent": 20},
+        "writing": {"seconds": 40, "gpu_percent": 5},
+        "native_generation": {"seconds": 140, "gpu_percent": 32},
+    }
+    assert second["wave"] == {"seconds": 10, "gpu_percent": None}
+    assert second["native_generation"]["gpu_percent"] == 7
+    assert "waiting_for_slowest_worker" not in second
+
+
+def test_a_gpu_line_that_is_not_a_sample_is_left_out() -> None:
+    lines = "2026/12/24 10:00:01.500, 40\n[N/A], 3\n2026/12/24 10:00:02.000, [N/A]\n2026/12/24 10:0"
+    [(at, used)] = st.gpu_samples(lines)
+    assert used == 40 and datetime.fromtimestamp(at).second == 1
+
+
+def test_the_phase_log_is_read_while_it_grows(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(st, "POLL_SECONDS", 0.02)
+    script = (
+        "import datetime as d, time\n"
+        "while True:\n"
+        " print(d.datetime.now().strftime('%Y/%m/%d %H:%M:%S.%f')[:-3] + ', 50', flush=True)\n"
+        " time.sleep(0.02)"
+    )
+    log = tmp_path / "phases.jsonl"
+    log.write_text("an earlier run's\n")
+    line = json.dumps(
+        {"cpu_ms": 1, "phase": "native_generation", "process": "play", "wall_ms": 300}
+    )
+    with st.PhaseWatch(log, tmp_path / "gpu.csv", (sys.executable, "-c", script)) as watch:
+        time.sleep(0.6)
+        with log.open("a") as handle:
+            handle.write(line[:20])
+            handle.flush()
+            time.sleep(0.1)
+            assert watch.spans == []
+            handle.write(line[20:] + "\n")
+        time.sleep(0.2)
+        assert len(watch.spans) == 1
+    [generation] = watch.generations(st.PLAY_PHASES)
+    assert generation == {"native_generation": {"seconds": 0.3, "gpu_percent": 50}}
+
+
+def test_the_training_loop_is_watched_phase_by_phase(tmp_path: Path) -> None:
+    made = stage(tmp_path)
+
+    def loop(step: base.Step) -> str:
+        rows = [("loop", "write"), ("loop", "seal")]  # the untrained pair
+        rows += [("play", "wave"), ("play", "native_generation")]
+        rows += [("loop", "play"), ("loop", "train"), ("loop", "seal")]
+        with Path(step.env[st.PHASE_LOG_ENV]).open("a") as log:
+            for process, phase in rows:
+                row = {"cpu_ms": 1, "phase": phase, "process": process, "wall_ms": 1000}
+                log.write(json.dumps(row) + "\n")
+        return ""
+
+    facts = st.train(made, 12, loop)
+    assert facts["generations"] == []
+    assert [list(g) for g in facts["phases"]] == [["play", "train", "seal"]]
+    assert [list(g) for g in facts["play_phases"]] == [["wave", "native_generation"]]
+
+
+def test_the_summary_averages_the_phases_of_the_warm_generations() -> None:
+    def phases(wave: float, gpu: int | None) -> dict[str, dict[str, Any]]:
+        whole = {"seconds": 150.0, "gpu_percent": gpu}
+        return {"wave": {"seconds": wave, "gpu_percent": gpu}, "native_generation": whole}
+
+    one = {"record": native(), "phases": [phases(999, 1), phases(100, 60)]}
+    two = {"record": native(), "phases": [phases(999, 1), phases(50, None)]}
+    lost_a_line = {"record": native(), "phases": [phases(7, 7)]}
+    found = st.native_phases([one, two, lost_a_line, {"record": native()}])
+    assert found == {
+        "wave": {"seconds": 75.0, "gpu_percent": 60},
+        "native_generation": {"seconds": 150.0, "gpu_percent": 60},
+        "outside": {"seconds": 50.0, "gpu_percent": None},
+    }
+    assert st.native_phases([{"record": native()}]) is None
+
+
+def test_two_thread_settings_that_are_the_same_for_a_worker_are_refused(tmp_path: Path) -> None:
+    def profile(threads: int) -> dict[str, int]:
+        return {"native_threads": threads, "native_workers": 3}
+
+    assert [st.threads_per_worker(profile(n)) for n in (2, 4, 6)] == [1, 1, 2]
+    with pytest.raises(st.Refused, match="4 engine threads do not give a worker more than 2 do"):
+        st.check_threads(profile(2), profile(4))
+    st.check_threads(profile(2), profile(6))
+    st.check_threads(*(committed(path) for path in PROFILES))
+    stage(tmp_path)
+    same = json.loads((tmp_path / st.MORE_THREADS_PROFILE).read_text()) | {"native_threads": 4}
+    (tmp_path / st.MORE_THREADS_PROFILE).write_text(json.dumps(same))
+    installed = st.Installed(Path("/node/bin"), tmp_path / "l", tmp_path / "s")
+    with pytest.raises(st.Refused, match="the same setting again"):
+        st.make_stage(tmp_path, "full", STAGE_CONFIG, committed(st.PLAN), installed)
 
 
 # ---- the figures ----

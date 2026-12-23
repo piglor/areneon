@@ -34,7 +34,7 @@ from areneon_contracts.backend_event import uncleared_taints
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.native_check_result import NativeCheckResultError
 
-from areneon_ml import stopwatch
+from areneon_ml import phase_log, stopwatch
 from areneon_ml.checkpoint.binding import ADOPTION_NAME, BINDING_NAME, binding_bytes
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_checkpoint
 from areneon_ml.checkpoint.provenance import ProvenanceGraph
@@ -133,6 +133,10 @@ _CHECK_WORDS = {
 
 class LoopError(ValueError):
     """The loop cannot continue: a file or hash disagrees, or the simulator side failed."""
+
+
+class ConfigRefusedError(LoopError):
+    """The run cannot be run as asked: another try with the same config changes nothing."""
 
 
 class LearnerMemoryError(LoopError):
@@ -251,7 +255,8 @@ class Timing:
     def phase(self, name: str) -> Iterator[None]:
         started = self._clock()
         try:
-            yield
+            with phase_log.phase("loop", name):
+                yield
         finally:
             elapsed = int((self._clock() - started) * 1000)
             self.phase_ms[name] = self.phase_ms.get(name, 0) + max(elapsed, 0)
@@ -275,7 +280,7 @@ class Loop:
         if config.population:
             # ADR-021: a population is run by ``PopulationLoop`` (loop/population.py); running it
             # as a single lineage would be a different run.
-            raise LoopError(
+            raise ConfigRefusedError(
                 "population: this driver runs a single lineage; "
                 "a population config is run by PopulationLoop"
             )
@@ -334,7 +339,7 @@ class Loop:
         if path.exists():
             stored = layout.read_json(path)
             if sha256_hex(jcs(stored)) != self.config.hash:
-                raise LoopError("this run directory belongs to another TrainingRunConfig")
+                raise ConfigRefusedError("this run directory belongs to another TrainingRunConfig")
         else:
             layout.write_atomic(path, jcs(self.config.raw) + b"\n")
 
@@ -374,9 +379,9 @@ class Loop:
     def run(self, generations: int) -> RunResult:
         """Continue the run until ``generations`` are committed; returns what this call did."""
         if generations < 0:
-            raise LoopError("the number of generations cannot be negative")
+            raise ConfigRefusedError("the number of generations cannot be negative")
         if self._cuda_graphs and self.learner_micro_batch is None:
-            raise LoopError(
+            raise ConfigRefusedError(
                 "cuda_graphs needs --learner-micro-batch: the graphs capture micro-batch steps"
             )
         with layout.run_lock(self.run_dir):
