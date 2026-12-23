@@ -863,8 +863,9 @@ def test_the_run_with_both_regimes_never_costs_a_pair(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     name, made = "pair1-native-together", stage(tmp_path)
-    routed = {"record": native(native_games=2304 - 47)}
-    for number, spoiled in enumerate(({"void": "noise", "tail": "log"}, routed)):
+    spoils: list[dict[str, Any]] = [{"void": "noise", "tail": "log"}]
+    spoils.append({"record": native(native_games=2304 - 47)})
+    for number, spoiled in enumerate(spoils):
         store = st.Store(tmp_path / str(number))
         Player({name: [spoiled]}).play(made, store, "h")
         result = st.summarise(store, made.plan, "c")
