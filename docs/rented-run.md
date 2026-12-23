@@ -189,6 +189,15 @@ bucket until you decide.
   config hashes, the evaluation teams of each match, and which values nobody has tested. With other than 40 generations it asks for
   `--judged-generation` and `--open-only` too: they are chosen before the start, never after a look at results. A run may use
   1.25 times the hours that the trial's speed predicts, and no run is stopped for a plateau.
+
+  All four configs say `"experiment_arm": true`. Leave it so:
+
+  - The runs start from new networks, so no pair of their own exists yet that the native engine could have been checked with. The
+    ledger is therefore a provisional one, and a run is refused on it unless its config says that it is an experiment.
+  - It turns off one thing: the check that a long run makes with its own networks before it goes on. The audits and the
+    comparison with Showdown stay on, and the first difference ends native play.
+  - The price is that no network of these runs can be taken over into a production run, which starts from new networks anyway. The runs
+    are there to compare two arms.
 - [ ] For another experiment, write the files yourself: each config with its own `seeds.run_key`, `team_dataset.path` set to
   `.tmp/inputs/<run_key>/dataset`, and the hashes that move with the code (64 zeros by hand) filled in with
   `node packages/team-dataset/scripts/run-config-sources.ts --config <config> > <run_key>.json`; and one limits file per run
