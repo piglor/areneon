@@ -2,12 +2,14 @@
 // sampled play behind a worker, the actor mix recorded in the shards' source, the pair read by the progress evaluation's rules (Python,
 // read only), its policy id the loop's, and the worker path of the command.
 import { readAdmissionLines, sha256Jcs } from "@areneon/differential";
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ACTIVE_FORMAT, ALLOWED_DIFFERING_FIELDS, actorRule, computedFeatureSetup, engineDataHash, featureSetIdentity, featureSetRebindSha256, unchangedHash, featureSetup, loadEngine, policyId, type PolicyClient, type PolicyQueryInput, readEngineDataAny, readTrainingRunConfig, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
+import { jcs, type Json } from "../../showdown-bridge/src/canonical-json.ts";
 import { FRESH_MIXES, type FreshMix, freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, campaignSeed, type CampaignBattle, type CampaignSource, expectedBattle } from "../src/native-campaign.ts";
 import { CampaignUsageError, pairWorker, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
@@ -33,6 +35,31 @@ const approvedEncoderRecords = (): string => {
   return dir;
 };
 const ENCODER_DIR = approvedEncoderRecords();
+
+/**
+ * A copy of the fixture run whose pair carries the encoder version of THIS checkout, so the fixture does not age with `ENCODER_FORMAT`: the
+ * version is the harness configuration's, which the committed release file (`config/native-observation/bit-equality.json`, made by CI from the
+ * code) holds, and each generation's manifest is sealed again over the changed records. The fixture itself is not touched.
+ */
+const currentFixtureRun = (): string => {
+  const copy = join(tmp(), "run");
+  cpSync(FIXTURE_RUN, copy, { recursive: true });
+  const current = (JSON.parse(readFileSync(join(ROOT, "config/native-observation/bit-equality.json"), "utf8")) as { encoder_versions: Record<string, string> }).encoder_versions["harness-default"] as string;
+  const files = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? files(join(dir, e.name)).map((f) => join(e.name, f)) : [e.name]));
+  for (const gen of readdirSync(join(copy, "generations"))) {
+    const root = join(copy, "generations", gen);
+    for (const f of files(root).filter((f) => /^members\/[^/]+\/records\/[a-z]+\.json$/.test(f.split("\\").join("/")))) {
+      const record = JSON.parse(readFileSync(join(root, f), "utf8")) as { encoder_version?: string };
+      if (record.encoder_version !== undefined) writeFileSync(join(root, f), `${jcs({ ...record, encoder_version: current } as Json)}\n`);
+    }
+    const manifestFile = join(root, "manifest.json");
+    const manifest = JSON.parse(readFileSync(manifestFile, "utf8")) as Record<string, unknown>;
+    const sealed: Record<string, string> = {};
+    for (const f of files(root).filter((f) => f !== "manifest.json").sort()) sealed[f.split("\\").join("/")] = createHash("sha256").update(readFileSync(join(root, f))).digest("hex");
+    writeFileSync(manifestFile, `${jcs({ ...manifest, files: sealed } as Json)}\n`);
+  }
+  return copy;
+};
 const engine = loadEngine();
 const COMMIT = "a".repeat(40);
 const tmp = (): string => mkdtempSync(join(tmpdir(), "pair-"));
@@ -429,12 +456,13 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
   }, 300_000);
 
   it("re-records an unplayable pair-mix claim through the pair worker, and starts the worker only when such a claim exists", async () => {
+    const run = currentFixtureRun();
     const fork = fakeFork();
-    const found = readPairIdentity(FIXTURE_RUN, 2, "m0", wrapper({}), DATA_FILE, ENCODER_DIR);
+    const found = readPairIdentity(run, 2, "m0", wrapper({}), DATA_FILE, ENCODER_DIR);
     const good = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version });
     const broken = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version, engine_hash: "0".repeat(64) });
     const head = ["--fork-commit", fork.commit, "--max-turns", "30"];
-    const pairArgs = (py: string) => ["--pair-run-dir", FIXTURE_RUN, "--pair-generation", "2", "--pair-member", "m0", "--pair-python", py, "--encoder-rebind-dir", ENCODER_DIR, ...passed(found.policy_id)];
+    const pairArgs = (py: string) => ["--pair-run-dir", run, "--pair-generation", "2", "--pair-member", "m0", "--pair-python", py, "--encoder-rebind-dir", ENCODER_DIR, ...passed(found.policy_id)];
     const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
     const seams = { native: stand as never, regression_limit: 1 };
     const d = tmp();
@@ -457,12 +485,13 @@ describe.skipIf(!HAVE_PYTHON)("the worker path of the command", () => {
   }, 120_000);
 
   it("runs a shard and a ledger of a corpus with the pair mix: the pair's battles are played by the worker, the source carries the mix, the ledger checks it", async () => {
+    const run = currentFixtureRun();
     const fork = fakeFork();
-    const found = readPairIdentity(FIXTURE_RUN, 2, "m0", wrapper({}), DATA_FILE, ENCODER_DIR);
+    const found = readPairIdentity(run, 2, "m0", wrapper({}), DATA_FILE, ENCODER_DIR);
     const py = wrapper({ checkpoints: found.checkpoints, encoder: found.encoder_version });
     const d = tmp();
     const head = ["--fork-commit", fork.commit, "--max-turns", "30"];
-    const pair = (generation: string) => ["--pair-run-dir", FIXTURE_RUN, "--pair-generation", generation, "--pair-member", "m0", "--pair-python", py, "--encoder-rebind-dir", ENCODER_DIR, ...passed(readPairIdentity(FIXTURE_RUN, Number(generation), "m0", wrapper({}), DATA_FILE, ENCODER_DIR).policy_id)];
+    const pair = (generation: string) => ["--pair-run-dir", run, "--pair-generation", generation, "--pair-member", "m0", "--pair-python", py, "--encoder-rebind-dir", ENCODER_DIR, ...passed(readPairIdentity(run, Number(generation), "m0", wrapper({}), DATA_FILE, ENCODER_DIR).policy_id)];
     const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
     const seams = { native: stand as never, regression_limit: 2 };
     const out = (await runCampaign(["shard", ...head, ...pair("2"), "--shard", "0/1", "--battles", "5", "--out", join(d, "s.jsonl")], ROOT, undefined, seams)) as { written: number };
