@@ -61,6 +61,7 @@ export function fromCampaign(args: readonly string[], fault: CampaignFault = {})
   writeFileSync(join(dir, "campaign.json"), JSON.stringify(state));
   const own = { path: "campaign.json", size: 1, sha256: fault.unlisted === true ? "0".repeat(64) : sha(JSON.stringify(state)) };
   const list = join(dir, "files.json");
-  writeFileSync(list, JSON.stringify({ schema_version: 1, state: fault.list ?? "passed", files: [own, ...files] }));
+  const run = { schema_version: 1, data_class: "synthetic", run_key: "test-run", run_config_hash: "c".repeat(64), generation: 1, dataset_hashes: ["d".repeat(64)] };
+  writeFileSync(list, JSON.stringify({ ...run, state: fault.list ?? "passed", files: [own, ...files].sort((a, b) => (a.path < b.path ? -1 : 1)) }));
   return [...args, "--pair-campaign", list];
 }
