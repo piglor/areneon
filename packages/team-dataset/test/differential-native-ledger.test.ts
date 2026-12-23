@@ -53,7 +53,7 @@ const spec = freshCorpusSpec({ backend_format: 1, backend_commit: COMMIT }, "f".
 const files = [0, 1].map((shard) => {
   const lines = [0, 1, 2, 3, 4, 5, 6].filter((battle) => battle % 2 === shard).flatMap((battle) => {
     const own = [...queries.slice(battle * 50, battle * 50 + 50), ...(battle === 1 ? kicks : []), ...(battle === 2 ? queries.slice(0, 1) : [])];
-    return [...own.map((query) => ({ battle, query, oracle: recordOracle(pinned.run([query])[0] as Settled) })), { battle, done: true, ...shardTag(spec), queries: own.length + 1, lines: own.length, covered: own.length, ability: 0 }];
+    return [...own.map((query) => ({ battle, query, oracle: recordOracle(pinned.run([query])[0] as Settled) })), { battle, done: true, ...shardTag(spec), queries: own.length + 1, lines: own.length, covered: own.length }];
   });
   const path = join(directory, `shard-${shard}.jsonl`);
   writeFileSync(path, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n${shard === 1 ? '{"battle":7,"que' : ""}`);

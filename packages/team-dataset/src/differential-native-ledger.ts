@@ -69,7 +69,7 @@ export function probeLedger(h: NativeHarness, input: ProbeLedgerInput) {
     const sheets = freshSheets(spec.seed, featureSets, l.battle);
     if (l.done) {
       const counts = endCounts(l);
-      profile.battle(sheets, counts.queries, counts.ability);
+      profile.battle(sheets, counts.queries);
       issued += counts.queries;
       battles += 1;
       continue;
