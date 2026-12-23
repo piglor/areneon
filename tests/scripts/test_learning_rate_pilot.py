@@ -669,27 +669,47 @@ def test_a_winner_that_stopped_learning_does_not_start_the_experiment() -> None:
     assert (alone["winner"], alone["start"]) == ("rising", False)
 
 
-def test_near_the_top_the_early_match_decides() -> None:
-    # 87.5% at generation 20; at generation 10 the steady rate is clearly ahead.
-    seed = {"steady": scores(28, 30), "rising": scores(15, 35)}
+def test_a_clear_lead_counts_also_near_the_top() -> None:
+    # 87.5% against 70% at generation 20, although the other one was ahead at generation 10.
+    seed = {"steady": scores(25, 28), "rising": scores(15, 35)}
     found = lp.verdict(DECLARED, IN, [seed])
-    assert (found["winner"], found["judged_at"]) == ("steady", 10)
-    assert found["why"].startswith("generation 20 is too close to the top to separate; it leads")
-    even = {"steady": scores(20, 35), "rising": scores(20, 36)}
+    assert (found["winner"], found["judged_at"], found["start"]) == ("rising", 20, True)
+
+
+def test_near_the_top_without_a_clear_lead_the_early_match_decides() -> None:
+    seed = {"steady": scores(15, 35), "rising": scores(28, 35)}
+    found = lp.verdict(DECLARED, IN, [seed])
+    assert (found["winner"], found["judged_at"]) == ("rising", 10)
+    assert "too close to the top to separate; it leads at generation 10" in found["why"]
+    even = {"steady": scores(20, 35), "rising": scores(20, 35)}
     found = lp.verdict(DECLARED, IN, [even])
-    assert (found["winner"], found["judged_at"], found["start"]) == ("steady", 10, True)
+    assert (found["winner"], found["judged_at"]) == ("steady", 10)
     assert "no difference beyond the noise at generation 10" in found["why"]
 
 
 def test_near_the_top_twice_there_is_no_winner_by_strength() -> None:
-    seed = {"steady": scores(35, 35), "rising": scores(30, 38)}
+    seed = {"steady": scores(20, 36), "rising": scores(36, 36)}
     found = lp.verdict(DECLARED, IN, [seed])
     assert (found["winner"], found["start"]) == ("steady", True)
     assert "which has no alarm" in found["why"]
     assert "lead" not in found
     # With an alarm the steady rate is out, and it is not taken.
-    alone = lp.verdict(DECLARED, IN | {"steady": "collapse"}, [{"rising": scores(30, 38)}])
+    alone = lp.verdict(DECLARED, IN | {"steady": "collapse"}, [{"rising": scores(36, 36)}])
     assert alone["winner"] == "rising"
+
+
+def test_a_winner_near_the_top_need_not_show_a_gain() -> None:
+    flat = {"steady": scores(36, 36), "rising": scores(36, 36)}
+    assert lp.verdict(DECLARED, IN, [flat])["start"] is True
+    lower = {"steady": scores(30, 30), "rising": scores(30, 30)}
+    assert lp.verdict(DECLARED, IN, [lower])["start"] is False
+
+
+def test_below_the_top_generation_20_decides_alone() -> None:
+    # Generation 10 has a clear leader, and it does not matter.
+    seed = {"steady": scores(15, 30), "rising": scores(28, 30)}
+    found = lp.verdict(DECLARED, IN, [seed])
+    assert (found["winner"], found["judged_at"]) == ("steady", 20)
 
 
 def test_at_85_percent_generation_20_still_decides() -> None:
