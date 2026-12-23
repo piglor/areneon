@@ -28,6 +28,58 @@
    "refusals": []
   },
   {
+   "name": "the ported options with the opponent sheet are eligible",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_matchup": true,
+       "recent_history": true,
+       "history_facts": true,
+       "opponent_sheet": {
+        "feature_set": "opponent-sheet/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    },
+    "sheet_regimes": {
+     "open": {}
+    }
+   },
+   "refusals": []
+  },
+  {
+   "name": "a feature set that is not served is refused beside the ported options too",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_matchup": true,
+       "recent_history": true,
+       "history_facts": true,
+       "opponent_sheet": {
+        "feature_set": "opponent-sheet/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       },
+       "candidate_features": {
+        "feature_set": "probe-outcome/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    },
+    "sheet_regimes": {
+     "open": {}
+    }
+   },
+   "refusals": [
+    "the candidate feature set is not served natively (ADR-032 section 7)"
+   ]
+  },
+  {
    "name": "probe-damage/1 is eligible",
    "config": {
     "generation": {},

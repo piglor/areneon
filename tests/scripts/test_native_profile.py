@@ -495,6 +495,7 @@ def test_the_lineage_step_plays_two_generations_with_the_gpu_interpreter() -> No
     assert step.argv[step.argv.index("--generations") + 1] == "2"
     assert step.argv[step.argv.index("--worker-python") + 1] == str(ROOT / ".venv/bin/python")
     assert step.argv[step.argv.index("--backend-ledger") + 1] == "/l.jsonl"
+    assert "--unaudited-experiment" in step.argv
     assert step.env["ARENEON_NINJASK_DATA"].endswith(".tmp/ninjask/data")
     assert "ARENEON_WAVE_SERVICE_COMMAND" not in step.env
     with pytest.raises(np.Refused, match="at least 2"):

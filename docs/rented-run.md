@@ -10,6 +10,19 @@ before the real ones.
 **Only synthetic teams may ever be on a rented machine**: in the runs, in the evaluations, in rehearsals. Your own or any
 other real teams never go there. The tools refuse what is not proven synthetic, but they see only what they are given.
 
+**The short run is also the trial that tells what the real ones cost.** Start it with the real ones' own options and `GAMES`,
+and add `--profile`, which times each generation. Look at generation 2: the first one also carries the start. The tensor audit
+checks every decision until five clean generations are done, so later ones are a little cheaper.
+
+| Keep of each generation, from `.tmp/runs/$RUN/` | What it says |
+| --- | --- |
+| `metrics/g<N>.json` | `phase_ms`: the time of each phase; `tensor_audit`: what the audit checked and cost; `profile`: where the time went |
+| `native/g<N>.json` | `native_games`, `routed_games` (played on Showdown) and `shadow_games` |
+| `native/profile.json` | The settings, the machine and the service's command |
+
+- [ ] Write down by hand, because no file has it: the CPU model (`lscpu`), the load of the machine just before the start
+  (`uptime`, `nvidia-smi`), and the exact start command.
+
 **[owner] The size of a run is your choice, and it is still open**: `GAMES`, the games of a generation, and `GENERATIONS`, how
 many generations. Look at them together with the prices. Every run has the same size. The figures on this page are worked out
 for 40 generations of 2,304 games (1,536 self-play and 2 x 384 baseline games); that is a working figure, not a decision. More
@@ -148,11 +161,17 @@ bucket until you decide.
     ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python
   START=(ml/gpu-env/.venv/bin/python -m areneon_ml.loop.watchdog --limits "limits-$RUN.json"
     --config ".tmp/inputs/$RUN/run-config.json" --run-dir ".tmp/runs/$RUN" --generations <GENERATIONS>
-    --backend-ledger .tmp/native-ledger.jsonl --worker-python .venv/bin/python <the other start options>)
+    --backend-ledger .tmp/native-ledger.jsonl --worker-python .venv/bin/python
+    --native-wave --native-profile config/native-play/<name>.json <the other start options>)
   "${START[@]}" --check-only
   nohup setsid "${START[@]}" > ".tmp/start-$RUN.log" 2>&1 &
   ```
 
+  `--native-wave` and `--native-profile` make the native games fast; `--native-profile` alone is enough, it switches the
+  other on. A start without it is refused (`native_play_slow`, `native_profile_missing`): the run would take much more
+  time, and cost as much more. It needs `ARENEON_WAVE_SERVICE_COMMAND`: export that first ("Native games on one inference service" in
+  `docs/training-run.md`). A profile made for another machine can be used; the run then warns that its speed was not
+  measured here.
 - [ ] See that it started. This waits two minutes at most and shows what the start said; `refused` there means that nothing
   runs, so stop here and read why:
 

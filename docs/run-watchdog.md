@@ -67,7 +67,17 @@ Add `--check-only` to check the start without starting. A start is refused, with
   none. `AWS_REGION` and the like are fine;
 - the checkout has changed files, is not at the commit `scripts/setup-run-host.sh` installed, or an installed native
   file or the ledger is not the recorded one;
+- the run config names a native engine and the start would not play it fast (below);
 - the watchdog stopped this run before, another watchdog is watching it, or a process no watchdog started is running it.
+
+**A native run needs `--native-profile`.** Without it and without `--native-wave` the native games take an older, much
+slower path that no tensor audit checks. `loop run` itself accepts that only with `--unaudited-experiment`. The watchdog
+refuses it before the run starts:
+
+| Refusal | What the start has | What to do |
+| --- | --- | --- |
+| `native_play_slow` | Neither `--native-profile` nor `--native-wave` | Add `--native-profile config/native-play/<name>.json`; it switches `--native-wave` on. Only if you want the slow path, add `--allow-slow-native` to the watchdog's options and `--unaudited-experiment` to the run's; no pair of such a run may be adopted |
+| `native_profile_missing` | `--native-wave` alone | Add `--native-profile`, or `--unmeasured-native-settings` to type the settings by hand |
 
 The start looks at the dataset's label only. Its hash against the run config is checked by the game process, which
 reads the whole dataset before the first game and fails the run when it is another one; for a run whose inputs came

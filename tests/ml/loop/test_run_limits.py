@@ -83,6 +83,7 @@ def test_a_missing_key_or_file_is_refused(tmp_path: Path) -> None:
 # ---- the start ----
 
 PROBE = {"kind": "probe-native", "admission_hash": "3" * 64}
+PROFILE = ("--native-profile", "a-profile.json")
 CONFIG: dict[str, Any] = {
     "seeds": {"run_key": "a-run"},
     "lineage_id": "public-main",
@@ -105,7 +106,14 @@ def start(tmp_path: Path) -> rl.Start:
         limits=limits(tmp_path),
         config=write(tmp_path / "config.json", CONFIG),
         generations=50,
-        argv=["--config", "x", "--engine-data=a-token-file", "--tokenizer", "secret-name"],
+        argv=[
+            "--config",
+            "x",
+            "--engine-data=a-token-file",
+            "--tokenizer",
+            "secret-name",
+            *PROFILE,
+        ],
         environ={"PATH": "/bin", "AWS_SESSION_TOKEN": "", "AWS_REGION": "x", "AWS_PROFILE": "y"},
         repo=tmp_path,
         head=HEAD,
@@ -133,12 +141,12 @@ def test_a_valid_start_passes_with_and_without_a_native_engine(start: rl.Start) 
     ("change", "code"),
     [
         ({"generations": 51}, "limits_generations"),
-        ({"argv": ["--secret-access-key=x"]}, "credentials_on_command_line"),
-        ({"argv": ["AWS_SECRET_ACCESS_KEY=x"]}, "credentials_on_command_line"),
-        ({"argv": ["--api-token=x"]}, "credentials_on_command_line"),
-        ({"argv": ["--r2-secret", "x"]}, "credentials_on_command_line"),
-        ({"argv": ["--My_Api-Key=x"]}, "credentials_on_command_line"),
-        ({"argv": ["aws_session_token=x"]}, "credentials_on_command_line"),
+        ({"argv": ["--secret-access-key=x", *PROFILE]}, "credentials_on_command_line"),
+        ({"argv": ["AWS_SECRET_ACCESS_KEY=x", *PROFILE]}, "credentials_on_command_line"),
+        ({"argv": ["--api-token=x", *PROFILE]}, "credentials_on_command_line"),
+        ({"argv": ["--r2-secret", "x", *PROFILE]}, "credentials_on_command_line"),
+        ({"argv": ["--My_Api-Key=x", *PROFILE]}, "credentials_on_command_line"),
+        ({"argv": ["aws_session_token=x", *PROFILE]}, "credentials_on_command_line"),
         ({"environ": {"r2_secret": "x"}}, "credentials_in_environment"),
         ({"environ": {"AWS_ACCESS_KEY_ID": "x"}}, "credentials_in_environment"),
         ({"environ": {"GH_TOKEN": "x"}}, "credentials_in_environment"),
@@ -209,11 +217,46 @@ def test_the_host_must_be_the_installed_one(start: rl.Start) -> None:
     assert codes(start) == ("host_not_installed",)
 
 
+@pytest.mark.parametrize(
+    ("words", "wanted"),
+    [
+        ([], ("native_play_slow",)),
+        (["--backend-ledger", "x", "--profile"], ("native_play_slow",)),
+        (["--unmeasured-native-settings"], ("native_play_slow",)),
+        (["--switch-native-profile"], ("native_play_slow",)),
+        (["--native-wave"], ("native_profile_missing",)),
+        (["--native-wave", "--native-workers", "3"], ("native_profile_missing",)),
+        (["--native-wave", "--unmeasured-native-settings"], ()),
+        (["--native-profile=a-profile.json"], ()),
+        (["--native-wave", *PROFILE], ()),
+    ],
+)
+def test_a_native_run_is_not_started_on_the_slow_path_unnoticed(
+    start: rl.Start, words: list[str], wanted: tuple[str, ...]
+) -> None:
+    given = replace(start, argv=words)
+    if wanted:
+        assert codes(given) == wanted
+    else:
+        rl.preflight(given)
+
+
+def test_the_slow_path_is_open_on_request_and_to_a_run_without_a_native_engine(
+    start: rl.Start,
+) -> None:
+    rl.preflight(replace(start, argv=[], slow_native=True))
+    # The request is for the slow path only: fast play still needs its measured settings.
+    asked = replace(start, argv=["--native-wave"], slow_native=True)
+    assert codes(asked) == ("native_profile_missing",)
+    write(start.config, CONFIG | {"generation": {}})
+    rl.preflight(replace(start, argv=[]))
+
+
 def test_every_broken_rule_is_named_and_no_value_is_shown(start: rl.Start) -> None:
     broken = replace(
         start,
         environ={"AWS_SECRET_ACCESS_KEY": "canary-value"},
-        argv=["--api-token=canary-value"],
+        argv=["--api-token=canary-value", *PROFILE],
         dirty=True,
     )
     with pytest.raises(rl.PreflightError) as caught:
