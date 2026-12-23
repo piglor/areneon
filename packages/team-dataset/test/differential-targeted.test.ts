@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { BattleTrace } from "@areneon/differential/battle";
 import type { PokemonSet } from "@areneon/showdown-bridge";
 import { traceOf } from "../src/differential-battle.ts";
-import { assertTargetedEnough, type Combination, combinationName, combinations, loadTargetedReasons, type MegaNeeds, megaNeeds, MIN_REACHED, nextTry, readReached, type Tried, targetedCoverage, type TargetedPool, targetedPool, targetedSpec, triesOf } from "../src/differential-targeted.ts";
+import { assertTargetedEnough, type Combination, combinationName, combinations, loadTargetedReasons, type MegaNeeds, megaNeeds, MIN_REACHED, moveOf, nextTry, readReached, type Tried, targetedCoverage, type TargetedPool, targetedPool, targetedSpec, triesOf } from "../src/differential-targeted.ts";
 import { deriveTargetedList, loadTargetedList, sameAtEveryHit, TARGETED_LIST_FILE, targetedListHash, targetedListText } from "../src/differential-targeted-list.ts";
 import { armPoolDetail } from "../src/native-engine-arm-cli.ts";
 import { engine } from "./support.ts";
@@ -46,10 +46,20 @@ describe("the list of what a hit can change", () => {
   it("leaves out the moves that can show nothing: no second hit from the ability, or its user gone behind its own barrier", () => {
     const moves = new Map(list.left_out.filter((x) => x.kind === "move").map((x) => [x.id, x.reason]));
     expect(moves.get("shedtail")).toContain("takes its user off the field");
-    for (const id of ["solarbeam", "mistyexplosion", "blizzard"]) expect(moves.get(id)).toBe("gets no second hit from parentalbond while two targets stand");
+    // What the ability's handler stopped at: a move that charges, or one that strikes two.
+    for (const id of ["solarbeam", "solarblade"]) expect(moves.get(id)).toMatch(/: parentalbond \(flags\.charge\)$/);
+    for (const id of ["blizzard", "dragonenergy", "eruption", "mistyexplosion", "waterspout"]) expect(moves.get(id)).toMatch(/: parentalbond \(spreadHit\)$/);
     expect(list.own_code.filter((m) => !list.own_code_twice.includes(m) && !moves.has(m))).toEqual([]);
     expect(list.own_code_twice).toEqual(expect.arrayContaining(["terrainpulse", "weatherball"]));
     expect(list.barriers).not.toContain("shedtail");
+  });
+
+  it("asks an ability's handlers about a copy of the move: what they write never reaches the engine's own", () => {
+    const dex = (engine.sim as unknown as { Dex: { mod(n: string): Parameters<typeof moveOf>[0] & { moves: { get(id: string): Parameters<typeof moveOf>[1] } } } }).Dex.mod("champions");
+    const arrows = dex.moves.get("thousandarrows");
+    const before = JSON.stringify(arrows.ignoreImmunity);
+    expect(moveOf(dex, arrows, "scrappy").ignoreImmunity).toMatchObject({ Ground: true, Fighting: true, Normal: true });
+    expect(JSON.stringify(arrows.ignoreImmunity)).toBe(before);
   });
 
   it("says no handler only of an entity that has none, and names the ones of the others", () => {

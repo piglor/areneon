@@ -111,9 +111,12 @@ const nobody = (): Record<string, unknown> =>
     get: (_, key) => (/^(volatiles|species|side|field)$/.test(String(key)) ? {} : /^(is|has|get|add|remove|effective|random|chain|debug|boost|heal|set|try)/.test(String(key)) ? () => undefined : undefined),
   });
 
-/** The move as a user with the ability makes it: its type, and what it ignores, by the ability's own handlers. */
-function moveOf(dex: RawDex, move: RawMove, ability: string): RawMove {
-  const used = { ...move };
+/**
+ * The move as a user with the ability makes it: its type, and what it ignores, by the ability's own handlers. They write into the move's
+ * `ignoreImmunity`, so it is copied: the engine's own move stays as it is.
+ */
+export function moveOf(dex: Pick<RawDex, "abilities">, move: RawMove, ability: string): RawMove {
+  const used = { ...move, ...(typeof move.ignoreImmunity === "object" ? { ignoreImmunity: { ...move.ignoreImmunity } } : {}) };
   const own = dex.abilities.get(ability);
   for (const event of ["onModifyType", "onModifyMove"]) {
     const handler = own[event] as Handler | undefined;

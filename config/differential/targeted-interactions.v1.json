@@ -1399,37 +1399,37 @@
     {
       "id": "blizzard",
       "kind": "move",
-      "reason": "gets no second hit from parentalbond while two targets stand"
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (spreadHit)"
     },
     {
       "id": "dragonenergy",
       "kind": "move",
-      "reason": "gets no second hit from parentalbond while two targets stand"
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (spreadHit)"
     },
     {
       "id": "eruption",
       "kind": "move",
-      "reason": "gets no second hit from parentalbond while two targets stand"
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (spreadHit)"
     },
     {
       "id": "mistyexplosion",
       "kind": "move",
-      "reason": "gets no second hit from parentalbond while two targets stand"
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (spreadHit)"
     },
     {
       "id": "solarbeam",
       "kind": "move",
-      "reason": "gets no second hit from parentalbond while two targets stand"
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (flags.charge)"
     },
     {
       "id": "solarblade",
       "kind": "move",
-      "reason": "gets no second hit from parentalbond while two targets stand"
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (flags.charge)"
     },
     {
       "id": "waterspout",
       "kind": "move",
-      "reason": "gets no second hit from parentalbond while two targets stand"
+      "reason": "gets no second hit in a double battle; the ability and what in the move its handler stops at: parentalbond (spreadHit)"
     },
     {
       "id": "shedtail",

@@ -162,15 +162,25 @@ export function deriveTargetedList(engine: Engine): TargetedList {
   const spread = damaging.filter((m) => ["allAdjacent", "allAdjacentFoes"].includes(move(m).target));
   const second_hit_abilities = abilities.filter((a) => calls(ability(a), /^onPrepareHit$/, /\.multihit\s*=/));
   const own_code = damaging.filter((m) => ["onModifyMove", "onModifyType", "basePowerCallback", "onBasePower"].some((k) => typeof move(m)[k] === "function"));
-  /** Asks the ability's own handler, with the move as a double battle has it: a spread move strikes two. */
-  const twice = (a: string, m: string): boolean => {
-    const used = { ...move(m), flags: move(m).flags, spreadHit: spread.includes(m) };
-    (ability(a).onPrepareHit as Handler)({}, {}, used);
-    return used.multihit !== undefined;
+  /**
+   * Why the ability gives the move no second hit, or undefined when it gives one. The ability's own handler is asked, with the move as a double
+   * battle has it (a spread move strikes two): it returns at the first property that keeps it off, so that is the last one it read.
+   */
+  const noSecondHit = (a: string, m: string): string | undefined => {
+    let last = "";
+    const noting = <T extends object>(of: T, prefix: string): T => new Proxy(of, { get: (o, k) => ((last = `${prefix}${String(k)}`), Reflect.get(o, k) as unknown) });
+    const used = { ...move(m), flags: noting(move(m).flags, "flags."), spreadHit: spread.includes(m) };
+    (ability(a).onPrepareHit as Handler)({}, {}, noting(used, ""));
+    return used.multihit !== undefined ? undefined : last;
   };
   const own_code_twice = own_code.filter((m) => {
-    if (move(m).multihit !== undefined || second_hit_abilities.every((a) => twice(a, m))) return true;
-    left_out.push({ id: m, kind: "move", reason: `gets no second hit from ${second_hit_abilities.filter((a) => !twice(a, m)).join(", ")} while two targets stand` });
+    if (move(m).multihit !== undefined) return true;
+    const kept = second_hit_abilities.flatMap((a) => {
+      const by = noSecondHit(a, m);
+      return by === undefined ? [] : [`${a} (${by})`];
+    });
+    if (kept.length === 0) return true;
+    left_out.push({ id: m, kind: "move", reason: `gets no second hit in a double battle; the ability and what in the move its handler stops at: ${kept.join(", ")}` });
     return false;
   });
   const barriers = moves
