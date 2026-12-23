@@ -143,7 +143,8 @@ committed. The watchdog says so in its log with the fault, the generation and th
 seconds. It does so in every way of starting it.
 
 - **Three starts without a new committed generation stop the run** (`no_progress`), whoever made the starts: the watchdog, a
-  supervisor or a reboot. Every new generation gives three new tries, and so does an accepted stop.
+  supervisor or a reboot. A start that commits a generation and then fails is the first of three for the next one. Every new
+  generation gives three new tries, and so does an accepted stop.
 - A run that refuses its own config or files, or does not fit the memory, is not tried again (`run_refused`, exit code 3).
 - `max_hours` and the other limits count over all starts, the pauses included: another try never extends them.
 
@@ -156,7 +157,7 @@ ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'
 ```
 
 It says for each run whether it plays, is finished or was stopped and why, its last generation, its hours and the last fault.
-Below them are the hours since the machine was set up and what they cost at 0.53 USD an hour (`--price` for another price).
+Below them are the hours since the machine was set up and the least they cost at 0.53 USD an hour (`--price` for another price).
 Exit code 1 means that nothing plays, so the machine costs money for nothing.
 
 ### Run it under a supervisor

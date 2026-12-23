@@ -5,8 +5,8 @@
 From home: `ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'`.
 
 For each run under `.tmp/runs/` that a watchdog has started: whether it plays, why it does not, its last generation, its
-hours and the last fault. Below them the hours since this checkout was made, which is about when the machine was rented,
-and what they cost. Exit code 0: a run plays; 1: none does, so the machine costs money for nothing.
+hours and the last fault. Below them the hours since this checkout was made, and what they cost: the machine was rented
+somewhat earlier. Exit code 0: a run plays; 1: none does, so the machine costs money for nothing.
 """
 
 # ruff: noqa: E501  (the lines are read by a person)
@@ -107,7 +107,7 @@ def report(
     if made.exists():
         hours = (now - made.stat().st_mtime) / 3600
         lines.append(
-            f"machine: about {hours:.1f} h since the setup began, about {hours * price:.2f} USD at {price:g} an hour"
+            f"machine: {hours:.1f} h since the setup began, so at least {hours * price:.2f} USD at {price:g} an hour"
         )
     if not plays:
         lines.append("NOTHING PLAYS HERE. The machine costs money until you destroy it.")

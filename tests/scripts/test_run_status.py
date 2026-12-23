@@ -84,7 +84,7 @@ def test_the_money_counts_from_the_setup_not_only_while_a_run_plays(tmp_path: Pa
     os.utime(made, (NOW - 36_000, NOW - 36_000))
     found, _ = text(tmp_path, alive=False)
     assert "no run was started here" in found
-    assert "about 10.0 h since the setup began, about 5.00 USD at 0.5 an hour" in found
+    assert "10.0 h since the setup began, so at least 5.00 USD at 0.5 an hour" in found
 
 
 def test_a_state_that_cannot_be_read_is_not_a_running_run(tmp_path: Path) -> None:

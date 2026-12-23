@@ -141,7 +141,9 @@ def go_on(root: Path, run_dir: Path, start: Sequence[str]) -> str:
         unit = unit_name(Path("/proc/self/cgroup").read_text(encoding="utf-8"))
         there = shlex.quote(str(run_dir))
         return f"{program}{python} {accept} --run-dir {there} && systemctl --user start {unit}"
-    return f"{program}{{ nohup setsid {python} {accept} {shlex.join(start)} > /dev/null 2>&1 & }}"
+    log = shlex.quote(str(run_dir.with_name(f"{run_dir.name}.watch") / "start.log"))
+    again = f"nohup setsid {python} {accept} {shlex.join(start)} >> {log} 2>&1 &"
+    return f"{program}{{ {again} sleep 20; tail -n 3 {log}; }}"
 
 
 def accept_stop(run_dir: Path, number: int) -> str:

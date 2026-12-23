@@ -239,8 +239,9 @@ def test_the_command_to_go_on_makes_the_same_start_again(root: Path) -> None:
     line = seen[0][1][sr.GO_ON]
     assert line.startswith(f"cd {root} && {{ nohup setsid .venv/bin/python -m scripts.start_run ")
     assert subprocess.run(["bash", "-n", "-c", line], check=False).returncode == 0
+    assert line.endswith(f"tail -n 3 {root}/a.watch/start.log; }}")  # a refusal is seen
     stopped(root)
-    again = line.replace("{stop}", "1").split("scripts.start_run ")[1].split(" > ")[0]
+    again = line.replace("{stop}", "1").split("scripts.start_run ")[1].split(" >> ")[0]
     assert sr.main(shlex.split(again), root=root, start=start) == 0
     assert seen[1] == seen[0]
 
