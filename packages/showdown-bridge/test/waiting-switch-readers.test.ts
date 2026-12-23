@@ -36,7 +36,7 @@ import { activeRequest, cloneWorld, foeSwitchChoice, playChoices, type TurnBattl
 import { examplesOf } from "../src/training-loader.ts";
 import { validateTeam } from "../src/teams.ts";
 
-const DIR = join(import.meta.dirname, "../../../fixtures/showdown/gen9championsvgc2026regmd/waiting-switch");
+const DIR = join(import.meta.dirname, "../../../fixtures/waiting-switch");
 interface Recording {
   format: string;
   seed: string;

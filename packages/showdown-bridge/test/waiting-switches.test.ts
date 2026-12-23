@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { type Actor, type BattleRecord, enumerateCandidates, loadEngine, type Player, type PokemonSet, runBattle } from "../src/index.ts";
 
 const engine = loadEngine();
-const DIR = join(import.meta.dirname, "../../../fixtures/showdown/gen9championsvgc2026regmd/waiting-switch");
+const DIR = join(import.meta.dirname, "../../../fixtures/waiting-switch");
 
 interface Turn {
   p1: string;

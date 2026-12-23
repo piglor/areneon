@@ -47,7 +47,7 @@ describe("a game played on a battle backend", () => {
   }, 120_000);
 
   it("asks a seat whose own switch still waits only for what the engine accepts", async () => {
-    const r = JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixtures/showdown/gen9championsvgc2026regmd/waiting-switch/targeted-17975.json", import.meta.url)), "utf8")) as { format: string; seed: string; teams: { p1: string; p2: string }; choices: { player: "p1" | "p2"; choice: string }[] };
+    const r = JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixtures/waiting-switch/targeted-17975.json", import.meta.url)), "utf8")) as { format: string; seed: string; teams: { p1: string; p2: string }; choices: { player: "p1" | "p2"; choice: string }[] };
     const offered: (readonly string[])[] = [];
     const scripted = (player: "p1" | "p2"): Actor => {
       const left = r.choices.filter((c) => c.player === player);

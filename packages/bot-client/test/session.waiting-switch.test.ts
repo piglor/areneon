@@ -12,7 +12,7 @@ vi.mock("@areneon/showdown-bridge", async (original) => {
   return { ...real, actorRule: (legal: LegalChoiceSet) => script.choices.shift() ?? real.actorRule(legal) };
 });
 
-const r = JSON.parse(readFileSync(join(import.meta.dirname, "../../../fixtures/showdown/gen9championsvgc2026regmd/waiting-switch/targeted-17975.json"), "utf8")) as {
+const r = JSON.parse(readFileSync(join(import.meta.dirname, "../../../fixtures/waiting-switch/targeted-17975.json"), "utf8")) as {
   format: string;
   seed: string;
   teams: Record<Player, string>;
