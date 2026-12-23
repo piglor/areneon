@@ -34,7 +34,7 @@ from areneon_contracts.backend_event import uncleared_taints
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.native_check_result import NativeCheckResultError
 
-from areneon_ml import stopwatch
+from areneon_ml import phase_log, stopwatch
 from areneon_ml.checkpoint.binding import ADOPTION_NAME, BINDING_NAME, binding_bytes
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_checkpoint
 from areneon_ml.checkpoint.provenance import ProvenanceGraph
@@ -255,7 +255,8 @@ class Timing:
     def phase(self, name: str) -> Iterator[None]:
         started = self._clock()
         try:
-            yield
+            with phase_log.phase("loop", name):
+                yield
         finally:
             elapsed = int((self._clock() - started) * 1000)
             self.phase_ms[name] = self.phase_ms.get(name, 0) + max(elapsed, 0)

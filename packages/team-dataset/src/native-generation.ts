@@ -37,7 +37,7 @@ import {
   writeGeneration,
 } from "@areneon/showdown-bridge";
 import { playGeneration } from "@areneon/showdown-bridge";
-import { jcs, type Json, type SheetBuild } from "@areneon/showdown-bridge";
+import { jcs, type Json, phasedAsync, type SheetBuild, startPhase } from "@areneon/showdown-bridge";
 import { poolHash } from "./differential-battle.ts";
 import { type AuditFloorSeen, auditToFloor, keepingDigests } from "./native-audit-floor.ts";
 import type { NativeBackend } from "./native-host.ts";
@@ -257,7 +257,9 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       try {
         result = await playGeneration({ ...options, routed_policy_id: input.routed_policy_id, episodes_dir: join(dir, "episodes"), ...(options.features === undefined && options.sheet === undefined ? {} : { features_dir: join(dir, "features") }), stream_path: join(dir, "stream.jsonl"), native });
         if (audit.mode === "sampled" && kept.written !== undefined) {
+          const floorEnded = startPhase("play", "audit_floor");
           const seen = await auditToFloor({ written: kept.written, recorded, stride: audit.stride as number, seat: audit.seat ?? (() => true), digest: timedDigest, episodes_dir: join(dir, "episodes"), known_synthetic: pool.known_synthetic, ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...sheetFormats(options.config) } }), ...(audit.floor === undefined ? {} : { floor: audit.floor }) });
+          floorEnded();
           checked = seen.checked;
           floorSheetMs = seen.sheet_ms;
           floor = { eligible: seen.eligible, required: seen.required, sampled: seen.sampled };
@@ -286,7 +288,9 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
         const truncation = truncationOf(config);
         if (input.rescore !== undefined && kept.written !== undefined) {
           try {
+            const rescoreEnded = startPhase("play", "rescore");
             rescored = await rescoreAttempt({ attempt, bound_ppm: input.rescore.bound_ppm ?? loadRescoreBound().bound_ppm, played: input.rescore.played ?? (() => readPriors(priorsDir(out, attempt))), dir, engine: options.engine, pool, policy_id: options.policy_id, ...(config.generation.play?.temperature_ppm === undefined ? {} : { temperature_ppm: config.generation.play.temperature_ppm }), ...(truncation === undefined ? {} : { truncation_min_ppm: truncation }), ...(options.features === undefined ? {} : { features: options.features }), ...(options.sheet === undefined ? {} : { sheet: { setup: options.sheet, ...(config.sheet_regimes === undefined ? {} : { formats: [config.format_id, config.sheet_regimes.open_format] }) } }), written: kept.written, seeds: new Map(plan.map((e) => [e.game, e.seed])), spool, worker: input.rescore.worker });
+            rescoreEnded();
           } catch (error) {
             rmSync(dir, { recursive: true, force: true });
             throw error;
@@ -309,13 +313,14 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
       rmSync(join(out, "rescore-priors"), { recursive: true, force: true });
       dropAttemptsDir(out);
     },
-    shadow: input.shadow ?? (async (shadowInput: ShadowInput) => (seen.report = noted(await runShadow(shadowInput)))),
+    shadow: input.shadow ?? (async (shadowInput: ShadowInput) => (seen.report = noted(await phasedAsync("play", "shadow", () => runShadow(shadowInput))))),
   };
   if (input.shadow !== undefined) {
     const inner = input.shadow;
     ports.shadow = async (shadowInput) => (seen.report = noted(await inner(shadowInput)));
   }
 
+  const generationEnded = startPhase("play", "native_generation");
   const ran = await (async () => {
     try {
       return await runGeneration(input.standing, generation, ports, { ...(input.max_attempts === undefined ? {} : { max_attempts: input.max_attempts }), ...(input.last_committed === undefined ? {} : { last_committed: input.last_committed }) });
@@ -349,6 +354,7 @@ export async function playNativeGeneration(input: NativeGenerationInput): Promis
   const run_record = readLeagueRunRecord({ ...kept.result.run_record, native: counts });
   const result: GenerationResult = { ...kept.result, episodes_dir: join(out, "episodes"), stream_path: join(out, "stream.jsonl"), run_record };
   writeGeneration(out, result);
+  generationEnded();
   const entities = [...new Set(kept.natives.flatMap((g) => g.entities))].sort();
   return {
     standing: ran.standing,
