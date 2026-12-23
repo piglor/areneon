@@ -26,8 +26,8 @@ effect of a faster setting is measured, not assumed.
 
 `PROFILE = "graphs"` (7 cases) measures the learner's CUDA graph replay (`Learner(..., cuda_graphs=True)`, off by
 default) on the network the production M-D plan trains, whatever `MODEL` says: model `production-md`, the training
-sizes with the encoder options `candidate_matchup`, `candidate_target`, `recent_history`, `history_facts` and
-`opponent_sheet`. Its sheet blocks are synthetic: for each example the opponents the channel previewed get a
+sizes with the encoder options of `config/training/colab-speed-test-inputs.json`, the file the speed test trains with.
+What the network reads is listed there and nowhere else. Its sheet blocks are synthetic: for each example the opponents the channel previewed get a
 predicted sheet under a belief source, with ids of the engine data and parts per million derived from the Episode
 and request (`scripts/learner_benchmark.py`, `with_sheets`). The setting is the production one: micro-batch 256,
 teacher cache, fp32, in three cases: graphs off (the baseline of this profile), graphs on for the micro-batch steps
@@ -106,7 +106,7 @@ python -m scripts.learner_production_benchmark --matrix standard --budget-second
 python -m scripts.learner_production_benchmark --matrix production --out matrix.json
 ```
 
-`production` measures the M-D network under the training settings of `config/training/colab-speed-test.json` (two fresh
+`production` measures the M-D network under the training settings of `config/training/colab-speed-test-inputs.json` (two fresh
 networks, no anchor, no teacher examples). The other profiles use the older M-C lineage's settings, and every result names
 its `recipe` (`md` or `lineage`): never compare figures of the two.
 
