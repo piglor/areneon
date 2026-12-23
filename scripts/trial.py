@@ -1,12 +1,15 @@
 """The files and the answer of the trial before a paid experiment (docs/rented-run.md, "The trial").
 
-  .venv/bin/python -m scripts.trial prepare --games 2304
-  .venv/bin/python -m scripts.trial result --price 0.53
+  .venv/bin/python -m scripts.trial prepare
+  .venv/bin/python -m scripts.trial start trial-sheet
+  .venv/bin/python -m scripts.trial result
 
 `prepare` runs on a machine `scripts/setup-run-host.sh` has set up. It downloads the public synthetic training teams and
 writes, under `.tmp/trial/`, a run config and a limits file for each of two short runs: `trial-sheet` reads the
 opponent's sheet and plays open and closed games from its first generation on, `trial-control` plays closed games only.
 Nothing but `.tmp/` is written, and no credential is read.
+
+`start` becomes the watchdog of one of the two runs, through `scripts/start_run.py`, with the trial's fixed settings.
 
 `result` reads what the two runs recorded of their second generation and says what the experiment would cost in each size.
 With `--money`, the most it may cost, it also says for each size whether it fits. Exit code 0: the costs are there, and
@@ -19,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
@@ -26,7 +30,7 @@ from typing import Any
 
 from areneon_contracts.backend_admission import read_backend_admission_lines_hashed
 
-from scripts import native_profile, run_host
+from scripts import native_profile, run_host, start_run
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = "config/training/colab-speed-test-inputs.json"
@@ -38,6 +42,10 @@ PLACEHOLDER = "0" * 64
 #: The first generation also carries the start, so the second is the one that is timed.
 TIMED = 2
 RUNS_PER_ARM = 2
+#: The settings file of the native engine, and the learner's micro-batch on a card with 24 GB or more.
+NATIVE_PLAY, MICRO_BATCH = "colab-l4-v3", 256
+#: USD an hour of the machine the trial is planned for, read on 2026-12-23.
+PRICE = 0.53
 #: The sizes that are open: games of a generation, generations of each run.
 SIZES = ((768, 40), (2304, 40), (768, 120))
 
@@ -170,6 +178,19 @@ def prepare(
     return [out / f"{key}.json" for key in configs]
 
 
+def start_words(key: str, micro_batch: int = MICRO_BATCH) -> list[str]:
+    """`scripts.start_run`'s options for one of the two runs, from the checkout."""
+    options = {
+        "--config": f"{FILES}/{key}.json",
+        "--native-play": NATIVE_PLAY,
+        "--limits": f"{FILES}/limits-{key}.json",
+        "--run-dir": f".tmp/runs/{key}",
+        "--generations": str(TIMED),
+        "--learner-micro-batch": str(micro_batch),
+    }
+    return [word for pair in options.items() for word in pair] + ["--profile"]
+
+
 def second_generation(run_dir: Path) -> dict[str, Any]:
     name = f"g{TIMED:06d}.json"
     try:
@@ -227,6 +248,13 @@ def result(
     return {"runs": timed, "price": price, "hours_on_top": extra_hours, **limit, "sizes": found}
 
 
+def _count(text: str) -> int:
+    value = int(text)
+    if value < 1:
+        raise argparse.ArgumentTypeError("a whole number above 0")
+    return value
+
+
 def _positive(text: str) -> float:
     value = float(text)
     if not 0 < value < float("inf"):
@@ -238,11 +266,14 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     parser = argparse.ArgumentParser(prog="python -m scripts.trial", allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
     first = commands.add_parser("prepare", help="write the two runs' files")
-    first.add_argument("--games", type=int, required=True, help="of one generation, all kinds")
-    first.add_argument("--hours", type=int, default=1, help="the most one run may take")
+    first.add_argument("--games", type=_count, default=run_host.TRIAL_GAMES, help="of a generation")
+    first.add_argument("--hours", type=_count, default=1, help="the most one run may take")
     first.add_argument("--without-damage-rows", action="store_true")
+    begin = commands.add_parser("start", help="become the watchdog of one of the two runs")
+    begin.add_argument("run", choices=tuple(ROWS))
+    begin.add_argument("--learner-micro-batch", type=_count, default=MICRO_BATCH)
     last = commands.add_parser("result", help="what the experiment would cost")
-    last.add_argument("--price", type=_positive, required=True, help="of the machine, an hour")
+    last.add_argument("--price", type=_positive, default=PRICE, help="of the machine, an hour")
     last.add_argument("--money", type=_positive, help="the most it may cost; without it no verdict")
     last.add_argument(
         "--size", type=size, action="append", help="GAMESxGENERATIONS in place of the three"
@@ -250,6 +281,9 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     last.add_argument("--extra-hours", type=_positive, default=12, help="set-up, matches, campaign")
     last.add_argument("--runs", type=Path, default=Path(".tmp/runs"))
     args = parser.parse_args(argv)
+    if args.command == "start":
+        os.chdir(root)
+        return start_run.main(start_words(args.run, args.learner_micro_batch), root=root)
     try:
         if args.command == "prepare":
             for path in prepare(root, args.games, args.hours, rows=not args.without_damage_rows):

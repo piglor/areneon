@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 from areneon_ml.loop import native_service, watchdog
 
+from scripts import run_host
 from scripts import start_run as sr
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,12 +61,12 @@ def test_a_native_run_gets_the_gpu_python_the_ledger_and_the_service(root: Path)
     assert value(found.argv, "--worker-python") == str(root / ".venv/bin/python")
     assert value(found.argv, "--node") == "/n/node"
     assert found.env["PATH"].startswith("/n:")
-    assert found.env["ARENEON_NINJASK_DATA"] == str(root / ".tmp/ninjask/data")
+    assert found.env["ARENEON_NINJASK_DATA"] == str(root / run_host.MODULE / "data")
     # The loop takes this command beside a settings file, and finds what it adds to it.
     service = native_service.service_command(found.env, 512)
     flags = native_service.profiled_flags(service)
     assert set(flags) == {"--worker-bin", "--dex", "--root", "--engine-data", "--slots"}
-    assert flags["--dex"] == str(root / f".tmp/ninjask/data/format/{FORMAT}.json")
+    assert flags["--dex"] == str(root / run_host.MODULE / f"data/format/{FORMAT}.json")
     assert flags["--engine-data"] == value(found.argv, "--engine-data")
 
 
@@ -131,6 +132,28 @@ def test_the_start_becomes_the_watchdog_in_the_checkout(
     assert "start-run: " in capsys.readouterr().err
     assert sr.main(["--config", str(root / "none.json")], root=root, start=start) == 2
     assert "refused: the run config cannot be read" in capsys.readouterr().err
+
+
+def test_paths_are_read_from_where_the_command_is_given(
+    root: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    here = tmp_path / "elsewhere"
+    here.mkdir()
+    write(here / "run.json", NATIVE)
+    monkeypatch.chdir(here)
+    given: list[Sequence[str]] = []
+
+    def start(argv: Sequence[str], env: Mapping[str, str]) -> int:
+        given.append(argv)
+        return 0
+
+    words = ["--config", "run.json", "--limits=limits.json", "--run-dir", "run", "--generations"]
+    words += ["2", "--native-play", "a-card"]
+    assert sr.main(words, root=root, start=start) == 0
+    (argv,) = given
+    for flag, name in (("--config", "run.json"), ("--limits", "limits.json"), ("--run-dir", "run")):
+        assert argv[argv.index(flag) + 1] == str(here / name)
+    assert argv[-2:] == ["--generations", "2"]
 
 
 def test_it_keeps_its_process_number() -> None:

@@ -437,7 +437,14 @@ def test_ready_checks_the_commit_and_not_the_machine(
     folder.mkdir()
     (folder / f"x.native-battle.admission-{LEDGER}.jsonl.gz").touch()
     assert rh.main(words, root=host.root, seams=host.seams) == 0
-    assert json.loads(capsys.readouterr().out)["ready"] is True
+    facts, block = capsys.readouterr().out.split("\nThe trial's first block:\n")
+    assert json.loads(facts)["ready"] is True
+    commit = json.loads(facts)["commit"]
+    assert block.count(f"--commit {commit} ") == 2
+    assert block.count(f"--ledger {LEDGER}") == 2
+    assert f"/{commit}/scripts/setup-run-host.sh\n" in block
+    assert "<" not in block
+    assert subprocess.run(["bash", "-n", "-c", block], check=False).returncode == 0
     host.manifest.unlink()
     assert rh.main(words, root=host.root, seams=host.seams) == 1
     assert "module_release_missing" in capsys.readouterr().err

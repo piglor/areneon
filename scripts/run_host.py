@@ -42,6 +42,8 @@ from scripts.native_profile import Step
 ROOT = Path(__file__).resolve().parent.parent
 REQUIREMENTS = "config/run-host/requirements.json"
 GPU_ENV = "ml/gpu-env"
+#: Games of a generation in the trial (docs/rented-run.md).
+TRIAL_GAMES = 2304
 STATE = ".tmp/run-host"
 INSTALLED = "installed.json"
 MODULE = ".tmp/ninjask"
@@ -449,6 +451,23 @@ def check_commit(
     return form, header, probe_ledger
 
 
+def trial_setup(commit: str, ledger: str) -> str:
+    """The trial's first commands on the rented machine, whole, to paste as they are."""
+    address = "https://raw.githubusercontent.com/piglor/areneon"
+    script = "setup-run-host.sh"
+    options = f"--commit {commit} --dir ~/areneon --generations 4 --games {TRIAL_GAMES}"
+    return "\n".join(
+        (
+            "SUDO=$(command -v sudo)  # empty in a container, where you are root already",
+            "$SUDO apt-get update &&",
+            "  $SUDO apt-get install -y ca-certificates git curl make xz-utils",
+            f"curl -fsSLO {address}/{commit}/scripts/{script}",
+            f"bash {script} {options} --ledger {ledger} --check-only &&",
+            f"  bash {script} {options} --ledger {ledger}",
+        )
+    )
+
+
 def ready(root: Path, ledger: str, seams: Seams) -> dict[str, Any]:
     """The checks of the commit alone, for the day before the renting."""
     commit = seams.run(["git", "-C", str(root), "rev-parse", "HEAD"]).strip()
@@ -564,6 +583,8 @@ def main(
         print(f"run-host: install_failed: {type(exc).__name__}", file=sys.stderr)
         return 1
     print(json.dumps(facts, indent=1, sort_keys=True))
+    if args.ready:
+        print(f"\nThe trial's first block:\n\n{trial_setup(facts['commit'], args.ledger)}")
     return 0
 
 

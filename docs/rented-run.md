@@ -31,7 +31,7 @@ engine. Do not rent before that is done.
   python3 -m scripts.run_host --ready --ledger <first 12 digits of the ledger's hash>
   ```
 
-  `"ready": true` is the only good answer. `module_release_missing` means that the two workflows of
+  `"ready": true` is the only good answer, and under it are the trial's first commands, whole, to paste on the machine. `module_release_missing` means that the two workflows of
   `docs/colab-native-profile.md` ("One-time per commit") have not run for this commit: about 45 minutes. **Rent nothing before
   it says ready.**
 - [ ] **[owner]** The provider offers an image with **NVIDIA driver 580 or newer** (CUDA 13.0) and Ubuntu 22.04 or later. Many
@@ -43,34 +43,26 @@ Two short runs, two generations each, on the machine you mean to rent for the re
 the training teams are public and synthetic, and only small records go home. **The weights stay on the machine and are deleted
 with it.** If you want to keep them, copy them home with `scp` before you destroy the machine; never put them into a Release.
 
-- [ ] **[owner]** Rent the machine (step 1 says which) and set the provider's own limit on runtime or spending to the most the
-  trial may take. Log in by ssh key.
-- [ ] Set it up, about half an hour. If the first command refuses the machine, give it back now:
+Nothing below has to be filled in, except the address of your machine in the last command. The runs have 2,304 games per generation and need
+a GPU with 24 GB or more.
 
-  ```bash
-  sudo apt-get update && sudo apt-get install -y ca-certificates git curl make xz-utils
-  COMMIT=<full commit hash>
-  curl -fsSLO "https://raw.githubusercontent.com/piglor/areneon/$COMMIT/scripts/setup-run-host.sh"
-  SETUP=(bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon --generations 4 --games <GAMES> --ledger <first 12 digits>)
-  "${SETUP[@]}" --check-only && "${SETUP[@]}"
-  ```
-
+- [ ] **[owner]** Rent the machine and set the provider's own limit on runtime or spending to the most the trial may take. Log in by
+  ssh key.
+- [ ] Set it up, about half an hour: paste the block that `--ready` printed (above). If it refuses the machine, give the machine back
+  now.
 - [ ] Make the two runs' files. `trial-sheet` reads the opponent's sheet, and plays open and closed games from the start: a real
   run plays its closed games only later, and they are the slower ones. `trial-control` plays closed games only:
 
   ```bash
   cd ~/areneon
-  .venv/bin/python -m scripts.trial prepare --games <GAMES>
+  .venv/bin/python -m scripts.trial prepare
   { lscpu; uptime; nvidia-smi; } > .tmp/trial/machine.txt
   ```
 
 - [ ] Start the first run, and look at the first lines. `refused` means that nothing runs. A run ends by itself after an hour:
 
   ```bash
-  trial() { nohup setsid .venv/bin/python -m scripts.start_run --config ".tmp/trial/$1.json" --native-play <name> \
-    --limits ".tmp/trial/limits-$1.json" --run-dir ".tmp/runs/$1" --generations 2 --learner-micro-batch <256 or 64> \
-    --profile >> ".tmp/trial/$1.log" 2>&1 & }
-  trial trial-sheet
+  nohup setsid .venv/bin/python -m scripts.trial start trial-sheet >> .tmp/trial/trial-sheet.log 2>&1 &
   sleep 60; tail -n 5 .tmp/trial/trial-sheet.log
   ```
 
@@ -80,29 +72,53 @@ with it.** If you want to keep them, copy them home with `scp` before you destro
   ```bash
   pkill -9 -f '^[^ ]*python[^ ]* -m areneon_ml.loop run '; sleep 30
   ps -eo pid,args | grep -E '[a]reneon_ml|[p]lay-generation|[w]ave-worker'; nvidia-smi --query-gpu=memory.used --format=csv
-  trial trial-sheet
+  nohup setsid .venv/bin/python -m scripts.trial start trial-sheet >> .tmp/trial/trial-sheet.log 2>&1 &
   ```
 
-- [ ] When `.tmp/runs/trial-sheet/metrics/g000002.json` is there and the run has ended, play the other: `trial trial-control`.
-- [ ] Ask what the real runs would cost here, in each size that is open (768 or 2,304 games, 40 or 120 generations). `--extra-hours` is
-  the time for setup, final matches and the campaign, 12 when you leave it out, which is a guess:
+- [ ] Look from time to time. When `g000002.json` is there and the last line lists no process, the run has ended:
 
   ```bash
-  .venv/bin/python -m scripts.trial result --price <per hour> | tee .tmp/trial/result.json
+  ls .tmp/runs/trial-sheet/metrics; tail -n 3 .tmp/trial/trial-sheet.log; pgrep -af 'areneon_ml.loop'
   ```
 
-  `"estimated": true` marks a size with another number of games than the trial played: its time is taken in proportion. For another
-  size add `--size <games>x<generations>`.
-- [ ] **[owner]** Choose the size, or none, from these costs. If you have a limit, `--money <most>` says `go` or `stop` for each size.
+  Then play the other, and look at it in the same way with `trial-control` in place of `trial-sheet`:
+
+  ```bash
+  nohup setsid .venv/bin/python -m scripts.trial start trial-control >> .tmp/trial/trial-control.log 2>&1 &
+  sleep 60; tail -n 5 .tmp/trial/trial-control.log
+  ```
+
+- [ ] Ask what the real runs would cost here, in each size that is open (768 or 2,304 games, 40 or 120 generations). 12 hours
+  for setup, final matches and the campaign are added, which is a guess:
+
+  ```bash
+  .venv/bin/python -m scripts.trial result | tee .tmp/trial/result.json
+  ```
+
+  `"estimated": true` marks a size with another number of games than the trial played: its time is taken in proportion. The
+  price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69`. For another size add it, as in `--size 1536x40`.
+- [ ] **[owner]** Choose the size, or none, from these costs. With a limit, as in `--money 40`, it says `go` or `stop` for each size.
   **Do not start the real runs on this machine** after a trial run that ended without a second generation, or a kill step that left
   something behind.
-- [ ] If there is time left, measure what is still a guess: the evaluation teams and the matches of step 8 between the two runs, with
-  `--generation 2 --versus-generation 2 --games 20 --run-games 20`, and the estimate of step 9 (`--estimate-only`). Note how long
-  each took. `--training` is `.tmp/trial/train-md-v1` there, and the log for `TABLE` is `.tmp/trial/trial-sheet.log`.
-- [ ] Take the small records home. At home:
+- [ ] Only if you were asked for it: measure a small part of what the 12 hours are for. **This block has not been tried yet:**
 
   ```bash
-  ssh <machine> 'cd areneon && tar -cz .tmp/trial/*.json .tmp/trial/*.txt .tmp/trial/*.log .tmp/runs/*/metrics .tmp/runs/*/native \
+  TABLE=$(sed -n 's/.* --engine-data \([^ ]*\) .*/\1/p' .tmp/trial/trial-sheet.log | head -n 1)
+  export PATH="$(python3 -c 'import json; print(json.load(open(".tmp/run-host/installed.json"))["node_bin"])'):$PATH"
+  { time node packages/team-dataset/scripts/evaluation-teams.ts --training .tmp/trial/train-md-v1 --out .tmp/evaluation-teams
+    time ml/gpu-env/.venv/bin/python -m areneon_ml.loop progress --run-dir .tmp/runs/trial-sheet --generation 2 \
+      --versus-run-dir .tmp/runs/trial-control --versus-generation 2 --games 20 --run-games 20 \
+      --eval-dataset-dir .tmp/evaluation-teams/eval-sheet-policy-1 \
+      --eval-dataset-hash 172a0cd67e04cc1112f03f9b1827da59c69705d84f44586ffecfc51e92cc3007 \
+      --engine-data "$TABLE" --worker-python .venv/bin/python
+    time .venv/bin/python -m areneon_ml.loop.pair_campaign --run-dir .tmp/runs/trial-sheet --generation 2 \
+      --engine-data "$TABLE" --estimate-only; } 2>&1 | tee .tmp/trial/sample.log
+  ```
+
+- [ ] Take the small records home. At home, with the address of your machine (the user is `root` at some providers):
+
+  ```bash
+  ssh ubuntu@<address> 'cd areneon && tar -cz .tmp/trial/*.json .tmp/trial/*.txt .tmp/trial/*.log .tmp/runs/*/metrics .tmp/runs/*/native \
     .tmp/runs/*.watch' > trial.tar.gz
   tar -tzf trial.tar.gz | head
   ```

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -11,7 +12,7 @@ import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.run_limits import read_limits
 
-from scripts import native_profile, run_host
+from scripts import native_profile, run_host, start_run
 from scripts import trial as tr
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -192,12 +193,52 @@ def test_another_size_can_be_asked_for(root: Path, capsys: pytest.CaptureFixture
 @pytest.mark.parametrize(
     "words",
     [["--price", "0"], ["--price", "-1"], ["--price", "inf"], ["--price", "nan"]]
-    + [["--price", "1", "--size", text] for text in ("768", "0x40", "ax1", "1x2x3")],
+    + [
+        ["--price", "1", "--size", text]
+        for text in ("768", "0x40", "768x0", "768x-1", "ax1", "1x2x3")
+    ],
 )
 def test_a_wrong_price_or_size_is_refused(words: list[str]) -> None:
     with pytest.raises(SystemExit) as caught:
         tr.main(["result", *words])
     assert caught.value.code == 2
+
+
+@pytest.mark.parametrize("words", [["--games", "0"], ["--hours", "0"], ["--hours", "-1"]])
+def test_a_trial_has_games_and_hours(words: list[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        tr.main(["prepare", *words])
+    assert caught.value.code == 2
+
+
+@pytest.mark.parametrize("key", [tr.SHEET, tr.CONTROL])
+def test_start_gives_the_prepared_files_and_the_fixed_settings(
+    root: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, key: str
+) -> None:
+    prepared(root)
+    monkeypatch.chdir(tmp_path)
+    given: list[list[str]] = []
+
+    def main(words: list[str], *, root: Path) -> int:
+        given.append(words)
+        return 7
+
+    monkeypatch.setattr(start_run, "main", main)
+    assert tr.main(["start", key], root=root) == 7
+    (words,) = given
+    options = dict(zip(words[:-1:2], words[1::2], strict=True))
+    assert words[-1] == "--profile"
+    assert (options["--generations"], options["--learner-micro-batch"]) == ("2", "256")
+    assert (ROOT / "config/native-play" / f"{options['--native-play']}.json").is_file()
+    assert (root / options["--config"]).is_file()
+    assert (root / options["--limits"]).is_file()
+    assert root / options["--run-dir"] == root / ".tmp/runs" / key
+
+
+def test_the_trials_page_leaves_only_the_address_open() -> None:
+    page = (ROOT / "docs/rented-run.md").read_text()
+    trial = page.split("## The trial\n", 1)[1].split("\n## 1. ", 1)[0]
+    assert re.findall(r"<[^>\n]*>", trial) == ["<address>"]
 
 
 def test_the_dataset_is_the_public_synthetic_one() -> None:

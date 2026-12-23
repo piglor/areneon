@@ -136,10 +136,15 @@ def main(
         allow_abbrev=False,
     )
     parser.add_argument("--config", type=Path, required=True, help="the run config")
+    parser.add_argument("--limits", type=Path, help="the watchdog's limits file")
+    parser.add_argument("--run-dir", type=Path, help="where the run is")
     parser.add_argument("--native-play", help="a file of config/native-play/, without .json")
     args, rest = parser.parse_known_args(argv)
+    # The watchdog starts in the checkout; these are named from where this command is given.
+    paths = {"--limits": args.limits, "--run-dir": args.run_dir}
+    named = [w for flag, path in paths.items() if path for w in (flag, str(path.resolve()))]
     try:
-        found = command(root, args.config, args.native_play, rest)
+        found = command(root, args.config.resolve(), args.native_play, [*named, *rest])
     except Refused as exc:
         print(f"start-run: refused: {exc}", file=sys.stderr)
         return 2
