@@ -67,7 +67,16 @@ Add `--check-only` to check the start without starting. A start is refused, with
   none. `AWS_REGION` and the like are fine;
 - the checkout has changed files, is not at the commit `scripts/setup-run-host.sh` installed, or an installed native
   file or the ledger is not the recorded one;
+- the run config names a native engine and the start would not play it fast (below);
 - the watchdog stopped this run before, another watchdog is watching it, or a process no watchdog started is running it.
+
+**A native run needs `--native-profile`.** `loop run` itself accepts a run config with a native engine without it, and then
+plays on an older, much slower path without saying so. The watchdog refuses that:
+
+| Refusal | What the start has | What to do |
+| --- | --- | --- |
+| `native_play_slow` | Neither `--native-profile` nor `--native-wave` | Add `--native-profile config/native-play/<name>.json`; it switches `--native-wave` on. Only if you want the slow path, add `--allow-slow-native` |
+| `native_profile_missing` | `--native-wave` alone | Add `--native-profile`, or `--unmeasured-native-settings` to type the settings by hand |
 
 The start looks at the dataset's label only. Its hash against the run config is checked by the game process, which
 reads the whole dataset before the first game and fails the run when it is another one; for a run whose inputs came
