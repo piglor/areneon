@@ -249,7 +249,9 @@ class Colab:
         session.store.save(run.key, {"generations": rows})
         for generation, games in session.games.items():
             if generation <= generations:
-                match = {"checkpoints": weights, "pairs": [k % 5 for k in range(games // 2)]}
+                ends = dict.fromkeys(lp.ENDS, 0) | {"wins": games // 2, "losses": games // 2}
+                pairs = [k % 5 for k in range(games // 2)]
+                match = {"checkpoints": weights, "pairs": pairs, "ends": ends, "mean_turns": 9.5}
                 session.store.save(f"match-{run.key}-g{generation}", match)
 
 
@@ -337,6 +339,8 @@ def test_one_session_trains_one_setting_without_drive_and_ends_an_hour_later(
     assert block["machine"]["vcpus"] == 12
     assert block["pins"] == {"commit": _parameter("COMMIT"), "module": "m", "ledger": "l"}
     assert "verdict" not in block, "one setting decides nothing"
+    for match in block["scores"].values():
+        assert match["ends"].keys() == set(lp.ENDS) and match["mean_turns"] == 9.5
     _ends_in_an_hour(colab, text)
     colab.fire()
     assert colab.did[-1] == "end"
