@@ -8,6 +8,7 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -50,19 +51,35 @@ def test_the_public_config_takes_its_sizes_from_the_committed_record() -> None:
         lb.benchmark_config("huge", 16, 1, "cpu")
 
 
-def test_the_production_md_model_is_the_public_sizes_with_the_lineage_options_and_the_sheet() -> (
-    None
-):
+def test_the_production_md_model_is_the_public_sizes_with_the_training_configs_inputs() -> None:
     config = lb.benchmark_config("production-md", 256, 2, "cpu")
     public = lb.benchmark_config("public", 256, 2, "cpu")
     assert config.model.d_model == public.model.d_model
     assert config.model.n_layers == public.model.n_layers
     options = config.raw["model"]["encoder"]["options"]
-    assert options["opponent_sheet"] == lb.SHEET_OPTIONS["opponent_sheet"]
-    assert {"candidate_matchup", "candidate_target", "recent_history", "history_facts"} <= set(
-        options
-    )
+    committed = json.loads((lb.ROOT / lb.MD_CONFIG).read_text())
+    assert options == committed["model"]["encoder"]["options"]
+    assert "opponent_sheet" in options
+    small = lb.benchmark_config("tiny-sheet", 16, 1, "cpu")
+    assert small.raw["model"]["encoder"]["options"] == options, "the quick check reads the same"
     assert "options" not in public.raw["model"]["encoder"]
+    # ``public`` stays without inputs when its sizes come from the training config
+    plain = lb.model_block("public", {}, source=lb.MD_CONFIG)
+    assert "options" not in plain["encoder"]
+
+
+def test_an_input_is_changed_in_the_training_config_alone(tmp_path: Path) -> None:
+    committed = json.loads((lb.ROOT / lb.MD_CONFIG).read_text())
+    (tmp_path / "config/training").mkdir(parents=True)
+
+    def options(changed: dict[str, Any]) -> Any:
+        committed["model"]["encoder"]["options"] = changed
+        (tmp_path / lb.MD_CONFIG).write_text(json.dumps(committed))
+        return lb.model_block("production-md", {}, tmp_path, lb.MD_CONFIG)["encoder"]["options"]
+
+    assert options({"recent_history": True}) == {"recent_history": True}
+    with pytest.raises(lb.BenchmarkError, match="names no encoder options"):
+        options({})
 
 
 def test_a_sheet_model_reads_a_synthetic_block_on_every_battle_example() -> None:

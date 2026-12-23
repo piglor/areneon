@@ -11,13 +11,15 @@ from typing import Any
 import pytest
 import torch
 from areneon_ml.model.candidates import SLOTS
-from areneon_ml.model.encoder import EncodedQuery, Encoder
+from areneon_ml.model.encoder import EncodedQuery, Encoder, Layout
 from areneon_ml.native_play import arena as arena_module
 from areneon_ml.native_play.arena import (
+    FEATURE_TENSOR,
     TENSORS,
     ArenaError,
     ArenaQuerySource,
     expected_strides,
+    tensors_for,
 )
 from areneon_ml.native_play.host import BufferHandle, DriverError, RowInfo, Waited
 from areneon_ml.native_play.rust_host import (
@@ -41,15 +43,21 @@ class CtypesArena:
     """Buffers laid out like ``RowArena`` (``encode.rs``); ``tuples`` is ``row_tensors``."""
 
     def __init__(
-        self, encoder: Encoder, rows: int, candidates: int, max_rows: int = MAX_ROWS
+        self,
+        encoder: Encoder,
+        rows: int,
+        candidates: int,
+        max_rows: int = MAX_ROWS,
+        layout: Layout | None = None,
     ) -> None:
-        layout = encoder.layout
+        layout = layout or encoder.layout
+        table = tensors_for(layout)
         picks = TINY_ENCODER.max_picks
         strides = expected_strides(layout, picks, max_rows)
-        blocks = {n: rows if per == "row" else candidates for n, _, per in TENSORS}
+        blocks = {n: rows if per == "row" else candidates for n, _, per in table}
         self.arrays: dict[str, Any] = {}
         self.tuples: list[tuple[str, str, int, int, int, str]] = []
-        for name, dtype, per in TENSORS:
+        for name, dtype, per in table:
             ctype = ctypes.c_int64 if dtype == "int64" else ctypes.c_float
             capacity = blocks[name] * strides[name]
             array = (ctype * capacity)()
@@ -83,7 +91,7 @@ class CtypesArena:
         self.tensor("field_num")[ordinal * s["field_num"] : (ordinal + 1) * s["field_num"]] = (
             query.field_num
         )
-        for name in ("cand_cat", "cand_tok", "team_tok", "pending"):
+        for name in (n for n, _, _, _, _, per in self.tuples if per == "candidate"):
             self.tensor(name)[offset * s[name] : (offset + count) * s[name]] = getattr(
                 query, name
             ).reshape(-1)
@@ -140,6 +148,44 @@ def test_roundtrip_is_bit_equal_for_the_committed_corpus() -> None:
                 assert torch.equal(a, b), name
 
 
+def feature_layout() -> Layout:
+    return replace(encoder().layout, cand_num=("mean", "max", "min"))
+
+
+def with_numbers(queries: list[EncodedQuery]) -> list[EncodedQuery]:
+    """The queries with numbers of their own in every candidate slot."""
+    out, start = [], 0
+    for query in queries:
+        count = int(query.pending.shape[0])
+        size = count * SLOTS * 3
+        numbers = torch.arange(start, start + size, dtype=torch.float32).view(count, SLOTS, 3)
+        out.append(replace(query, cand_num=numbers))
+        start += size
+    return out
+
+
+def test_the_numbers_of_a_feature_set_are_a_ninth_buffer() -> None:
+    queries = with_numbers(pool()[:6])
+    total = sum(int(q.pending.shape[0]) for q in queries)
+    layout = feature_layout()
+    arena = CtypesArena(encoder(), len(queries), total, layout=layout)
+    assert [t[0] for t in arena.tuples] == [n for n, _, _ in (*TENSORS, FEATURE_TENSOR)]
+    rows, offset = [], 0
+    for ordinal, query in enumerate(queries):
+        rows.append(arena.write(query, ordinal, offset))
+        offset += int(query.pending.shape[0])
+    read = ArenaQuerySource(lambda half: arena.tuples, layout, TINY_ENCODER.max_picks)
+    for want, got in zip(queries, read.queries(0, rows), strict=True):
+        assert want.tensors().keys() == got.tensors().keys()
+        for name, a in want.tensors().items():
+            assert torch.equal(a, got.tensors()[name]), name
+    # Neither side reads the other's arena: with the numbers left out, or where none belong.
+    with pytest.raises(ArenaError, match="expected buffers"):
+        ArenaQuerySource(lambda half: arena.tuples[:8], layout, 4).queries(0, rows)
+    with pytest.raises(ArenaError, match="expected buffers"):
+        source(arena).queries(0, rows)
+
+
 def test_tensors_are_views_of_the_arena() -> None:
     arena, rows = fill(pool()[:2])
     first = source(arena).queries(0, rows)[0]
@@ -153,7 +199,7 @@ def test_layout_matches_rust_source() -> None:
     body = body[: body.index("    /// The row's slices")]
     found = re.findall(r'(int|float)\(\s*"(\w+)",[^"]*?Per::(Row|Candidate)', body)
     dtype = {"int": "int64", "float": "float32"}
-    assert [(n, dtype[d], p.lower()) for d, n, p in found] == list(TENSORS)
+    assert [(n, dtype[d], p.lower()) for d, n, p in found] == [*TENSORS, FEATURE_TENSOR]
     assert arena_module.TENSORS is TENSORS
 
 
@@ -222,7 +268,7 @@ def test_empty_arena_and_features_are_refused() -> None:
     with pytest.raises(ArenaError):
         ArenaQuerySource(lambda half: [], layout, 4).queries(0, [])
     with pytest.raises(ArenaError):
-        ArenaQuerySource(lambda half: [], replace(layout, cand_num=("x",)), 4)
+        ArenaQuerySource(lambda half: [], replace(layout, thr_cat=(("x", "y"),)), 4)
 
 
 def test_empty_buffer_reads_no_rows() -> None:

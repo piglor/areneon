@@ -35,7 +35,7 @@ import torch
 
 from areneon_ml.model.encoder import EncodedQuery, Layout
 from areneon_ml.native_play import ring_layout as rl
-from areneon_ml.native_play.arena import TENSORS, ArenaQuerySource
+from areneon_ml.native_play.arena import ArenaQuerySource
 from areneon_ml.native_play.host import RowInfo
 from areneon_ml.native_play.ring_layout import RingFormatError, RingParams, Section
 
@@ -264,7 +264,10 @@ class _Ring:
         s = self.sections[section]
         out = []
         for (name, dtype, per), stride, (offset, values) in zip(
-            TENSORS, self.params.strides, s.tensor_blocks(self.params.strides), strict=True
+            rl.table_of(self.params.strides),
+            self.params.strides,
+            s.tensor_blocks(self.params.strides),
+            strict=True,
         ):
             out.append((name, dtype, self.base + offset, values, stride, per))
         return out
@@ -486,7 +489,10 @@ class WorkerRing(_Ring):
         blocks = {
             name: (self.base + offset, values, dtype, stride)
             for (name, dtype, _), stride, (offset, values) in zip(
-                TENSORS, self.params.strides, s.tensor_blocks(self.params.strides), strict=True
+                rl.table_of(self.params.strides),
+                self.params.strides,
+                s.tensor_blocks(self.params.strides),
+                strict=True,
             )
         }
         for r, q in enumerate(queries):
@@ -516,14 +522,18 @@ class WorkerRing(_Ring):
                 raise RingProtocolError("a row does not fit its section")
             self.view(address, values, dtype)[start : start + flat.numel()] = flat
 
-        strides = dict(zip((n for n, _, _ in TENSORS), self.params.strides, strict=True))
+        table = rl.table_of(self.params.strides)
+        strides = dict(zip((n for n, _, _ in table), self.params.strides, strict=True))
         put("mon_cat", r * strides["mon_cat"], q.mon_cat)
         put("mon_num", r * strides["mon_num"], q.mon_num)
         put("field_cat", r * strides["field_cat"], q.field_cat)
         put("field_num", r * strides["field_num"], q.field_num)
         base = r * s.max_candidates
-        for name in ("cand_cat", "cand_tok", "team_tok", "pending"):
-            put(name, base * strides[name], getattr(q, name))
+        for name in (n for n, _, per in table if per == "candidate"):
+            data = getattr(q, name)
+            if data is None:
+                raise RingProtocolError("a row lacks a buffer its ring has")
+            put(name, base * strides[name], data)
 
     def wait(self, section: int) -> list[torch.Tensor]:
         """The answer of a submitted half-wave: one float32 vector per row, validated."""
