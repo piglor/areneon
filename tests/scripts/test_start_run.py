@@ -12,12 +12,13 @@ from typing import Any
 
 import pytest
 from areneon_ml.loop import native_service, watchdog
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import run_host
 from scripts import start_run as sr
 
 ROOT = Path(__file__).resolve().parents[2]
-FORMAT = "gen9championsvgc2026regmd"
+FORMAT = ACTIVE_FORMAT
 NATIVE: dict[str, Any] = {
     "format_id": FORMAT,
     "generation": {
