@@ -84,11 +84,12 @@ export const battleFreshSeed = (engine: Engine): string => freshSeed({ backend_c
 /**
  * Battle `index` of the fresh corpus: its mix, then seed, teams and actor seeds from `leagueGameStreams(<fresh seed>/<mix>, 1,
  * index)` (the reducer sweep's draw), on `pool` (the loop's own pool function: dev and training splits only). With `openFormatId` half
- * of the pair's battles are played in that format (`isOpenPairBattle`); every other battle, and every seed and team, is the same without it.
+ * of the pair's battles are played in that format (`isOpenPairBattle`); every other battle, and every seed and team, is the same without it. `draws` is the word of a pair campaign's rule for its scripted battles.
  */
-export function freshSpec(seed: string, pool: GenerationTeamPool, index: number, formatId: string, maxTurns: number, mixes: readonly FreshMix[] = FRESH_MIXES, pair?: PairActors, openFormatId?: string): TraceSpec {
+export function freshSpec(seed: string, pool: GenerationTeamPool, index: number, formatId: string, maxTurns: number, mixes: readonly FreshMix[] = FRESH_MIXES, pair?: PairActors, openFormatId?: string, draws?: string): TraceSpec {
   const mix = mixes[index % mixes.length] as FreshMix;
-  const streams = leagueGameStreams(`${seed}/${mix}`, 1, index);
+  // `draws` gives the scripted players seeds and teams of their own: without it a corpus of three mixes and one of four share every third battle.
+  const streams = leagueGameStreams(draws === undefined || mix === "pair" ? `${seed}/${mix}` : `${seed}/${draws}/${mix}`, 1, index);
   const teams = {
     p1: pool.teams[streams.team_draws.p1 % pool.teams.length] as PokemonSet[],
     p2: pool.teams[streams.team_draws.p2 % pool.teams.length] as PokemonSet[],
