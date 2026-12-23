@@ -3,6 +3,7 @@
 // but whose opponents hold different unrevealed sets give byte-identical features (rows, arrays, belief threats and hash); a port
 // handed the real opponent team gives different ones (negative control); a real unrevealed move the belief does not propose appears in
 // no belief threat of the real port and does in the leaking one (canary).
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import {
   BELIEF_THREATS_PER_FOE,
   type BeliefThreatsPort,
@@ -142,7 +143,7 @@ function equalPrefixes(a: BattleRecord, b: BattleRecord): [string[], string[]][]
 function featuresAt(lines: string[], team: PokemonSet[], threats: BeliefThreatsPort = port): ReturnType<typeof candidateFeatures3> | null {
   const decoded = decodeRequest((lines.at(-1) as string).slice("|request|".length));
   if (decoded.phase !== "move" && decoded.phase !== "forceSwitch") return null;
-  const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+  const candidates = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map(({ choice, pending }) => ({ choice, pending }));
   return candidateFeatures3(engine, configs(threats), playerChannel({ schema_version: 1, data_class: "synthetic", player: "p1", lines }), team as never, candidates);
 }
 

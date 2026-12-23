@@ -68,24 +68,29 @@ export function endsWithNewline(path: string): boolean {
  * one chunk and one line are held at a time.
  */
 export function eachLine(path: string, visit: (line: string, n: number) => void, chunkBytes = CHUNK_BYTES): void {
+  let n = 0;
+  for (const line of linesOf(path, chunkBytes)) visit(line, n++);
+}
+
+/** The lines of a file one after another, for a reader that goes through several files side by side. */
+export function* linesOf(path: string, chunkBytes = CHUNK_BYTES): Generator<string> {
   const fd = openSync(path, "r");
   try {
     const chunk = Buffer.alloc(chunkBytes);
     let carry: Buffer = Buffer.alloc(0);
-    let n = 0;
     for (;;) {
       const got = readSync(fd, chunk, 0, chunkBytes, null);
       if (got === 0) break;
       let from = 0;
       for (let at = chunk.indexOf(0x0a, 0); at !== -1 && at < got; at = chunk.indexOf(0x0a, from)) {
         const head = chunk.subarray(from, at);
-        visit((carry.length === 0 ? head : Buffer.concat([carry, head])).toString("utf8"), n++);
+        yield (carry.length === 0 ? head : Buffer.concat([carry, head])).toString("utf8");
         carry = Buffer.alloc(0);
         from = at + 1;
       }
       if (from < got) carry = Buffer.concat([carry, chunk.subarray(from, got)]);
     }
-    if (carry.length > 0) visit(carry.toString("utf8"), n);
+    if (carry.length > 0) yield carry.toString("utf8");
   } finally {
     closeSync(fd);
   }

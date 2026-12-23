@@ -12,7 +12,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { PINNED_SHOWDOWN_COMMIT } from "../src/engine.ts";
+import { NATIVE_CANDIDATE_RULE } from "../src/native-episode.ts";
 import { PINNED_NINJASK_COMMIT } from "../src/ninjask-pin.ts";
+import { CANDIDATE_RULE } from "../src/waiting-switches.ts";
 import {
   BUILD_FILES,
   fetchEverySubmodule,
@@ -49,6 +51,10 @@ describe("the vendored Ninjask pin", () => {
   it("is a gitlink at the pinned commit", () => {
     expect(git("ls-files", "--stage", "vendor/ninjask").trim()).toBe(`160000 ${PINNED_NINJASK_COMMIT} 0\tvendor/ninjask`);
     expect(git("config", "--file", ".gitmodules", "--get", "submodule.vendor/ninjask.url").trim()).toBe("https://github.com/piglor/ninjask.git");
+  });
+
+  it("names the candidate rule its own lists apply: none at the first pin, and every later one has it", () => {
+    expect(NATIVE_CANDIDATE_RULE).toBe(PINNED_NINJASK_COMMIT.startsWith("44618a3a") ? null : CANDIDATE_RULE);
   });
 
   it("is initialised in a run that requires it (ARENEON_REQUIRE_NINJASK=1)", () => {

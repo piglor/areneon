@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { type HistoryFactsData, historyFactsAtRequests, ownHistoryChannel } from "../src/index.ts";
-import { FORMAT_DIR, ROOT, type Fixture, fixtures, readJson } from "./support.ts";
+import { ENGINE_DATA, type Fixture, fixtures, FORMAT_DIR, readJson, ROOT } from "./support.ts";
 
 // ADR-022 erratum E-22.5.2, slice H1: the TS module and the Python reducer's `history` hold the same facts at every
 // request of every committed own channel (the Python reducer is the one the encoder will read; the TS module is the
@@ -16,7 +16,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(ROOT, "ml", "areneon_ml", "reducer", "data");
 
 export function committedHistoryData(): HistoryFactsData {
-  const engine = readJson(join(FORMAT_DIR, "engine-data.json"));
+  const engine = readJson(ENGINE_DATA);
   const file = readJson(join(DATA_DIR, `history-facts.${engine.format_id}.json`));
   const stall = readJson(join(DATA_DIR, `stall-moves.${engine.format_id}.json`)).stall_moves as string[];
   const copy = readJson(join(DATA_DIR, `volatile-copy.${engine.format_id}.json`));
@@ -37,6 +37,12 @@ export function committedHistoryData(): HistoryFactsData {
     null_cant_reasons: file.null_cant_reasons,
     protect_breaker_moves: file.protect_breaker_moves,
     slot_conditions: file.slot_conditions,
+    smart_target_moves: file.smart_target_moves,
+    multiaccuracy_moves: file.multiaccuracy_moves,
+    field_activations: file.field_activations,
+    protocol_starts: file.protocol_starts,
+    volatile_overwrites: file.volatile_overwrites,
+    field_removals: file.field_removals,
     volatile_not_copied: copy.not_copied,
     shed_tail_copies: copy.shed_tail_copies,
   };
@@ -64,7 +70,7 @@ describe.skipIf(!existsSync(python))("the TS history facts against the Python re
   const reference = (() => {
     const jobs = all.map((f) => ({ id: f.id, player: f.player, lines: f.lines, team: f.team }));
     const run = spawnSync(python, [join(here, "history_points.py")], {
-      input: JSON.stringify({ engine_data: join(FORMAT_DIR, "engine-data.json"), jobs }),
+      input: JSON.stringify({ engine_data: ENGINE_DATA, jobs }),
       maxBuffer: 1 << 30,
       encoding: "utf8",
       env: { ...process.env, PYTHONPATH: [join(ROOT, "ml"), join(ROOT, "packages", "schema", "python"), process.env.PYTHONPATH ?? ""].join(":") },

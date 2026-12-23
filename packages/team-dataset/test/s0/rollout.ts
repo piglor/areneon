@@ -9,6 +9,7 @@
 // the fork's generator with a seed derived from (battle, seat, turn, r) and nothing else, so every candidate of a decision meets the
 // same draws (common random numbers) and a rerun gives the same values.
 
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import {
   type Actor,
   CloneJudge,
@@ -72,7 +73,8 @@ const requestCount = (channel: readonly string[]): number => channel.filter((lin
 function requestFor(engine: Engine, battle: TurnBattle, player: Player, text: string, seq: number): RequestRecord | null {
   const decoded = decodeRequest(text);
   if (decoded.phase === "wait") return null;
-  const request: RequestRecord = { ...decoded, request_seq: seq };
+  // The rollout does not keep the seat's own choices: a list that offers a waiting switch's Pokémon stops the rollout with an error.
+  const request: RequestRecord = withoutTurnChoice({ ...decoded, request_seq: seq });
   request.legal = legalChoiceSet({ request, showdown_commit: engine.commit, judge: new CloneJudge(engine, battle as never, player) });
   return request;
 }

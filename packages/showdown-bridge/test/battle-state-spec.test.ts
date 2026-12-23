@@ -101,8 +101,9 @@ async function points(visit: (point: Point) => void): Promise<number> {
 
 /**
  * A difference the reader has and the corpus shows once (b156): the reader starts a volatile from `-start|stockpile1`
- * and does not end it on the `-end|Stockpile` line (the name carries no layer count), so the seat keeps a Stockpile the engine ended.
- * Tracked in the issue tracker; any other difference fails.
+ * and does not end it on the `-end|Stockpile` line (the name carries no layer count), so the seat keeps a Stockpile the engine ended. The reader's
+ * own file cannot change (its hash is part of every identity); the reducer ends every numbered form of a volatile at its `-end` line.
+ * Any other difference fails.
  */
 const knownGap = (miss: string, battle: string): boolean => battle === "b156" && miss === "active.volatile_present: volatile stockpile shown but not in the engine";
 
@@ -227,7 +228,7 @@ const COMPARE: Record<string, Compare> = {
   "battle.ended": (c) => one(same("ended", c.json.ended, c.state.winner !== null)),
   "field.weather": (c) => one(same("weather", toId(c.json.field.weather), toId(c.state.weather ?? ""))),
   "field.terrain": (c) => one(same("terrain", toId(c.json.field.terrain), toId(c.state.terrain ?? ""))),
-  // Fairy Lock is announced only as `-fieldactivate|move: Fairy Lock` (no start or end line), so a seat's field has no Fairy Lock (tracked in the issue tracker).
+  // Fairy Lock is announced only as `-fieldactivate|move: Fairy Lock` (no start or end line), so the reader's field has no Fairy Lock (its file cannot change: its hash is part of every identity; the reducer takes the condition from that line).
   "field.pseudo_present": (c) => one(same("field conditions", Object.keys(c.json.field.pseudoWeather).filter((id) => id !== "fairylock").sort(), c.state.field_conditions.map(toId).filter((id) => id !== "fairylock").sort())),
   "side.condition_present": (c) => one(same("side conditions", Object.keys(c.foe.sideConditions).sort(), Object.keys(c.state.opponent.conditions).map(toId).sort())),
   "side.condition_layers": (c) =>

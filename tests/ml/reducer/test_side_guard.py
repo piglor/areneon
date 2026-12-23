@@ -78,3 +78,36 @@ def test_ally_side_moves_meet_the_stalling_moves_in_exactly_the_two_side_guards(
     """Mirrors the TS parity assertion: only Quick Guard and Wide Guard are both."""
     assert VOCAB.stall_moves is not None
     assert VOCAB.ally_side_moves & VOCAB.stall_moves == {"quickguard", "wideguard"}
+
+
+def _guard_line(lines: list[str]) -> int:
+    return next(
+        at
+        for at, line in enumerate(lines)
+        if line.startswith("|-singleturn|") and line.endswith(("|Wide Guard", "|Quick Guard"))
+    )
+
+
+@pytest.mark.parametrize("player", PLAYERS)
+def test_a_side_wide_guard_is_a_condition_of_its_side_until_the_turn_ends(player: str) -> None:
+    """A request in the middle of a turn sees the engine's side condition: the line that starts the
+    guard puts it among its side's conditions, and the end of the turn takes it off."""
+    lines = _lines(player)
+    at = _guard_line(lines)
+    guard = lines[at].rsplit("|", 1)[1].replace(" ", "").lower()
+    owner = lines[at].split("|")[2][:2]
+    mine = owner == player
+    before = _reduce(player, lines[:at])
+    during = _reduce(player, lines[: at + 1])
+
+    def held(state: Any) -> dict[str, int]:
+        side = state.own if mine else state.opponent
+        return side.conditions  # type: ignore[no-any-return]
+
+    assert guard not in held(before)
+    assert held(during).get(guard) == 1
+    ended = next(i for i in range(at, len(lines)) if lines[i] == "|upkeep")
+    assert guard not in held(_reduce(player, lines[: ended + 1]))
+    # the other side never holds it
+    other = during.opponent if mine else during.own
+    assert guard not in other.conditions

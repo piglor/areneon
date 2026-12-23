@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { createInterpreter, interpretChannel, parseSheet, readerSha256, SheetError } from "../src/index.ts";
-import { FORMAT_DIR, ROOT, fixtures, fullDex, openFixtures } from "./support.ts";
+import { ENGINE_DATA, fixtures, fullDex, openFixtures, ROOT } from "./support.ts";
 
 const dex = fullDex();
 const python = join(ROOT, ".venv", "bin", "python");
@@ -170,7 +170,7 @@ describe("the interpreter against the Python reducer on the open-regime channels
     const reference = (): Record<string, Record<string, any>> => (cached ??= (() => {
       const jobs = open.map((f) => ({ id: f.id, player: f.player, lines: f.lines, team: f.team, cuts: [f.lines.length] }));
       const out = spawnSync(python, [join(here, "reduce_points.py")], {
-        input: JSON.stringify({ engine_data: join(FORMAT_DIR, "engine-data.json"), jobs }),
+        input: JSON.stringify({ engine_data: ENGINE_DATA, jobs }),
         maxBuffer: 1 << 30,
         encoding: "utf8",
       });
