@@ -45,6 +45,7 @@ _COUNTS = {
 _FIELDS = {"format", "name", "status", "basis", "machine", "seat_shadow", "audit", *_COUNTS}
 #: Variables of the environment that change how fast a run plays: recorded, not refused.
 SPEED_VARIABLES = (
+    "ARENEON_NATIVE_REGIMES",
     "ARENEON_RINV_CACHE",
     "CUBLAS_WORKSPACE_CONFIG",
     "CUDA_VISIBLE_DEVICES",

@@ -393,7 +393,10 @@ line. `--requests session` keeps the process: the policy is set up once before t
 request line is played in turn, and the process exits 0 when the input ends. An empty request (no
 entries) gets its `done` with no games; a malformed request ends the session with exit 2, a failed one with exit 1, after the output of the requests before it. In
 both modes each `record` event is written as soon as its game has ended (by a thread of its own, so a slow reader does not hold up the play) and `done` only when every game of the
-plan is accounted for: a failed request may have written records, never a `done`, and its records are not used. The run-lifetime host passes them on at once. The host, the engine threads and the environment file are per request (the environment file is read again before each request, so a changed file is the next
+plan is accounted for: a failed request may have written records, never a `done`, and its records are not used. A request with closed and open-sheet entries has one
+host for each regime. They play one after the other, or with `--regimes together` at the same time on the request's threads: the rows they have parked then go to the policy in one call (in
+the same ring sections, so the ring and the graphs keep their size), which takes fewer calls and more memory in the worker. For a run on the inference service, set
+`ARENEON_NATIVE_REGIMES=together` in its environment; `apart` is the default. What a game plays does not depend on the games beside it. The run-lifetime host passes them on at once. The host, the engine threads and the environment file are per request (the environment file is read again before each request, so a changed file is the next
 request's environment); the encoder's tables are built once per process; the ring's sequence numbers go on across requests. Each request's output is that of a process of its own
 (its `done` counters count that request alone); the tests play two real requests, one seating the damage-aware seat, in one session and compare them to separate processes. The
 service does not start workers in session mode yet: the consumer that keeps one worker per run and sends it a request per generation is a separate change.

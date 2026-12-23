@@ -128,6 +128,15 @@ pub trait PolicyPort {
     /// The forward pass failed or the policy's reply broke its contract.
     fn infer(&mut self, batch: &mut Batch<'_>) -> Result<(), PortError>;
 
+    /// As [`PolicyPort::infer`] for several parked half-waves, of different hosts, at once. A row's answer is the one it
+    /// gets alone; a port whose forward pass can hold rows of all of them overrides this.
+    ///
+    /// # Errors
+    /// As [`PolicyPort::infer`].
+    fn infer_together(&mut self, batches: &mut [Batch<'_>]) -> Result<(), PortError> {
+        batches.iter_mut().try_for_each(|batch| self.infer(batch))
+    }
+
     /// The forward passes issued so far (one per replay of a (role, bucket) graph).
     fn replays(&self) -> u64;
 }
