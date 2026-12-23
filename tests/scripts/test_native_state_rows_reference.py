@@ -31,7 +31,7 @@ def _file(team_sheets: str = "closed", hashes: str = HASH) -> dict[str, Any]:
         for i, one in enumerate(request["active"][0]["moves"], 1)
         if one.get("target") in ("normal", "any", "adjacentFoe")
     )
-    row = {"slot": 0, "move": move, "target": 1, "mega": False}
+    row: dict[str, Any] = {"slot": 0, "move": move, "target": 1, "mega": False}
     row |= {"kind": "computed", "min_ppm": 10, "mean_ppm": 20, "max_ppm": 30, "ohko_rolls": 0}
     value = {
         name: {"feature_set": name, "feature_set_hash": hashes, "rows": [row]}

@@ -228,10 +228,12 @@ def test_a_game_rows_damage_rows_without_a_number_are_checked() -> None:
     generation = load("generation.json")
     state: dict[str, Any] = {"rows": 40, "unpriced": {"changed_types": 3, "transformed": 1}}
     generation["games"][0]["feature_state"] = state
-    assert readers.read_generation(generation, 1).games[0].game == 0
+    found = readers.read_generation(generation, 1).games[0].state_rows
+    assert found is not None
+    assert (found.rows, found.without_number) == (40, 4)
     broken_states: list[tuple[dict[str, Any], str]] = [
-        ({"rows": 40}, "unpriced"),
-        (state | {"extra": 1}, "extra"),
+        ({"rows": 40}, "exactly"),
+        (state | {"extra": 1}, "exactly"),
         (state | {"rows": -1}, "rows"),
         (state | {"unpriced": []}, "known causes"),
         (state | {"unpriced": {"other": 1}}, "known causes"),

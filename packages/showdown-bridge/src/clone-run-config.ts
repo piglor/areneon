@@ -5,6 +5,7 @@
 // schema checks the shape; the two model rules it cannot say are checked here,
 // and again by the Python reader (`areneon_ml.learner.clone_config`).
 
+import { checkSheetRows } from "./training-run-config.ts";
 import { ajvFor } from "@areneon/schema/ajv";
 import cloneRunConfigSchema from "@areneon/schema/contracts/v1/clone-run-config.schema.json" with { type: "json" };
 import type { CloneRunConfig } from "@areneon/schema/types/v1/clone-run-config.ts";
@@ -47,6 +48,7 @@ export function readCloneRunConfig(value: unknown): CloneRunConfig {
     throw new CloneRunConfigError(`max_picks ${model.encoder.max_picks} cannot exceed max_team ${model.encoder.max_team}`);
   }
   checkSituationWeights(config);
+  checkSheetRows(config.model.encoder.options as Parameters<typeof checkSheetRows>[0], (message) => new CloneRunConfigError(message));
   return config;
 }
 

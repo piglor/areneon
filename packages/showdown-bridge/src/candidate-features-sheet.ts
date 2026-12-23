@@ -7,9 +7,10 @@
 //
 // A Pokemon the sheet gives no set has `unsupported` rows (`query_kind`), counted by cause (`FeatureMemo.unpriced`): it is an Illusion twin the
 // sheet does not list, no legal set holds what is known, or its shown status is one its ability blocks (the ability it was built with is then not
-// the one in force). The request is never refused for it and no assumed set takes its place. No run config may name this set yet.
+// the one in force). The request is never refused for it and no assumed set takes its place. A sheet the reader could not take at all refuses
+// every request of the game.
 import type { PublicMon, PublicSheetMon, PublicState } from "@areneon/public-state";
-import { type CandidateFeatures, createFeatureMemo, FEATURE_SET_SHEET, type FeatureConfigs, type FeatureMemo, featureSetHash, featureSetIdentity, inlineProbe, requestRowsG } from "./candidate-features.ts";
+import { type CandidateFeatures, createFeatureMemo, FEATURE_SET_SHEET, FeatureBuildError, type FeatureConfigs, type FeatureMemo, featureSetHash, featureSetIdentity, inlineProbe, requestRowsG } from "./candidate-features.ts";
 import { assumedFoesG, foesNowG, ownNow } from "./candidate-features-4.ts";
 import type { Candidate } from "./choices.ts";
 import type { AssumedSet } from "./damage-aware-assumed-set.ts";
@@ -34,7 +35,12 @@ export function* candidateFeaturesSheetG(engine: Engine, configs: FeatureConfigs
   const hash = featureSetHash(featureSetIdentity(engine, { ...configs, snapshot }, FEATURE_SET_SHEET));
   const formatId = configs.config.format_id;
   const rows = yield* requestRowsG(engine, { ...configs, snapshot }, channel, candidates, memo, {
-    own: (view, state, body) => ownNow(engine, formatId, view, state, body, team),
+    own: (view, state, body) => {
+      // A sheet line that the reader could not take leaves no sheet: the assumed sets must not stand in for it unseen.
+      const line = `|showteam|${channel.player === "p1" ? "p2" : "p1"}|`;
+      if (state.opponent.sheet === undefined && channel.lines.some((one) => one.startsWith(line))) throw new FeatureBuildError("reader_flagged");
+      return ownNow(engine, formatId, view, state, body, team);
+    },
     foes: (view, state) => {
       const sheet = state.opponent.sheet;
       // The sheet lists the team in the order of the preview, which is the roster's; an Illusion twin the reader added comes after it.
