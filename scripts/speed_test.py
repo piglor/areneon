@@ -514,6 +514,8 @@ PHASE_LOG_ENV = "ARENEON_PHASE_LOG"
 #: The processes whose phases are read, and the phase that ends a generation of each.
 PLAY_PHASES = ("play", "native_generation")
 LOOP_PHASES = ("loop", "seal")
+#: The parts of the training loop's load phase: seconds added up over its worker processes, not time on the clock.
+LOAD_PARTS = ("load", "encode")
 
 
 @dataclass(frozen=True)
@@ -712,7 +714,7 @@ def make_stage(
     return Stage(ctx, plan, held=not cpu)
 
 
-def checkpoint_step(stage: Stage, vcpus: int) -> base.Step:
+def checkpoint_step(stage: Stage) -> base.Step:
     """Two generations of the stage's config, played and trained as a training run does it: one inference service and its
     workers stay for both, and the learner trains between them (a rerun goes on after the last finished one)."""
     ctx = stage.ctx
@@ -722,7 +724,7 @@ def checkpoint_step(stage: Stage, vcpus: int) -> base.Step:
         profile = read_json(ctx.root / NATIVE_PROFILE)
         extra = ["--native-wave", "--native-workers", str(profile["native_workers"])]
         extra += ["--native-threads", str(profile["native_threads"])]
-    extra += ["--load-processes", str(max(1, min(4, vcpus // 2)))]
+    extra += ["--load-processes", "auto"]  # half the cores, fewer when the memory is short
     if stage.held:  # there is a GPU
         extra += ["--learner-resident-mb", "4096"]
     # The profile notebook's loop plays without the wave, unaudited, and says so; this one is audited, and the loop refuses
@@ -731,18 +733,21 @@ def checkpoint_step(stage: Stage, vcpus: int) -> base.Step:
     return replace(step, argv=(*argv, *extra), env=ctx.env)
 
 
-def train(
-    stage: Stage, vcpus: int, run: Callable[[base.Step], str] = base.run_step
-) -> dict[str, Any]:
+def train(stage: Stage, run: Callable[[base.Step], str] = base.run_step) -> dict[str, Any]:
     """Runs the checkpoint step and gives what its generations cost, with the time and the GPU's use of each phase of
-    the training loop (`phases`) and of the play inside it (`play_phases`)."""
-    step, directory = checkpoint_step(stage, vcpus), stage.ctx.run_dir.parent
+    the training loop (`phases`) and of the play inside it (`play_phases`), and the seconds each part of the load took,
+    added up over its workers (`load_seconds`)."""
+    step, directory = checkpoint_step(stage), stage.ctx.run_dir.parent
     log = directory / "training-phases.jsonl"
     with PhaseWatch(log, directory / "training-gpu.csv") as watch:
         run(replace(step, env={**step.env, PHASE_LOG_ENV: str(log)}))
     return learner_facts(stage.ctx.run_dir) | {
         "phases": [g for g in watch.generations(LOOP_PHASES) if "play" in g],
         "play_phases": watch.generations(PLAY_PHASES),
+        "load_seconds": [
+            {part: cost["seconds"] for part, cost in parts.items()}
+            for parts in watch.generations(LOAD_PARTS)
+        ],
         "bad_phase_lines": watch.bad_lines,
     }
 

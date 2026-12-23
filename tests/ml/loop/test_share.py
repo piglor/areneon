@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from areneon_ml import phase_log, stopwatch
 from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import main
 from areneon_ml.loop.metrics import (
@@ -207,3 +208,20 @@ def test_the_driver_records_the_profile_the_simulator_side_reports_and_nothing_e
         assert "profile" not in layout.read_json(metrics_path(plain, g))
     # Generation 0 plays nothing and has none.
     assert "profile" not in layout.read_json(metrics_path(profiled, 0))
+
+
+def test_the_load_split_is_in_the_phase_log_of_a_run_with_no_profile(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A native run's player reports no profile, so the phase log is where its split is written."""
+    plain, logged, log = tmp_path / "plain", tmp_path / "logged", tmp_path / "phases.jsonl"
+    make_loop(plain).run(2)
+    monkeypatch.setenv(phase_log.ENV, str(log))
+    make_loop(logged).run(2)
+    assert manifests(logged) == manifests(plain)  # the generation files are byte-identical
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    found = [row["phase"] for row in rows if row["process"] == "load"]
+    assert found == ["validate", "reduce", "encode"] * 2
+    assert sum(row["cpu_ms"] for row in rows if row["process"] == "load") > 0
+    assert not stopwatch.enabled()
+    assert "profile" not in layout.read_json(metrics_path(logged, 1))
