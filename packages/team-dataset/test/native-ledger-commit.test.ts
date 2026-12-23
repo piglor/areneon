@@ -54,7 +54,7 @@ describe("the committed native-probe ledger", () => {
     expect(report.admission_hash).toBe(admissionHash(ledger));
     // A difference keeps the ledger valid but revokes every entity present at it (docs/architecture/differential.md). The ledger of the fork
     // before had 14 differences, all move_outcome (#1656), and 59 revoked entities; this one, at the live fork, has none,
-    // so nothing is revoked and `kind:move_outcome` is admitted.
+    // so nothing is revoked and every kind the Regulation M-D rows and the damage-aware seat ask is admitted.
     const entities = lines.flatMap((l) => (l.entity === undefined ? [] : [l.entity as { id: string; admitted: boolean; counts: { differing: number }[] }]));
     const revoked = lines.flatMap((l) => (l.revoked === undefined ? [] : [(l.revoked as { id: string }).id]));
     const differing = entities.filter((e) => e.counts.some((c) => c.differing > 0));
@@ -64,7 +64,7 @@ describe("the committed native-probe ledger", () => {
     expect(differing).toHaveLength(0);
     expect(report.revoked).toBe(0);
     expect(revoked).toHaveLength(0);
-    expect(entities.find((e) => e.id === "kind:move_outcome")?.admitted).toBe(true);
+    for (const kind of ["kind:damage", "kind:speed_order", "kind:stats"]) expect(entities.find((e) => e.id === kind)?.admitted, kind).toBe(true);
     expect(entities.find((e) => e.id === "move:revivalblessing")?.admitted).not.toBe(false);
   });
 });

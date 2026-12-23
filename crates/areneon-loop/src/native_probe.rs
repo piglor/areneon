@@ -1477,32 +1477,35 @@ mod tests {
     }
 
     /// The committed ledger and the recorded games: the entities `entities()` names are the spelling the ledger uses, so a recorded
-    /// query the ledger admits (by the TypeScript router's rule) is admitted here, with no process. Since #1614 a query's entities are
-    /// what its answer can depend on (the other moves of a set are not), so the committed ledger admits 1,717 of the 1,794 recorded queries (1,274 of the 1,336 without a declared Mega
-    /// Evolution; 718 at the 0f453037 ledger, 958 at the 10f88a12 one; 3 before), and `admission-entities.json` (held by the TypeScript test over the real
-    /// `queryFacts`) names the entities of each one: this side reproduces them all.
+    /// query the ledger admits (by the TypeScript router's rule) is admitted here, with no process. `admission-entities.json` (held by
+    /// the TypeScript test over the real `queryFacts`) names the entities of each query, and a ledger of earlier pins, which never
+    /// changes, with the count it admits: this side reproduces both. What the live ledger admits depends on its size, so it is only
+    /// held to admit most of them.
     #[test]
     fn the_committed_ledger_admits_recorded_queries_by_the_entities_it_spells() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let format = crate::active::format_id().unwrap();
-        let path = root.join(format!(
+        let read = |file: String| {
+            let path = root.join(file);
+            let text = fs::read_to_string(&path).unwrap();
+            let header: Value = serde_json::from_str(text.lines().next().unwrap()).unwrap();
+            let header = &header["header"];
+            let engine = header["showdown_commit"].as_str().unwrap();
+            LedgerAdmission::read(
+                &path,
+                header["backend"]["backend_commit"].as_str().unwrap(),
+                engine,
+            )
+            .expect("a committed ledger reads under its own commits")
+            .with_form_table(
+                &root.join(format!("fixtures/showdown/{format}/form-table.json")),
+                engine,
+            )
+            .expect("the engine's form table")
+        };
+        let ledger = read(format!(
             "config/backends/{format}.native-probe.admission.{LEDGER_SUFFIX}.jsonl"
         ));
-        let header: Value =
-            serde_json::from_str(fs::read_to_string(&path).unwrap().lines().next().unwrap())
-                .unwrap();
-        let header = &header["header"];
-        let ledger = LedgerAdmission::read(
-            &path,
-            header["backend"]["backend_commit"].as_str().unwrap(),
-            header["showdown_commit"].as_str().unwrap(),
-        )
-        .expect("the committed ledger reads under its own commits")
-        .with_form_table(
-            &root.join(format!("fixtures/showdown/{format}/form-table.json")),
-            header["showdown_commit"].as_str().unwrap(),
-        )
-        .expect("the engine's form table");
         let games: Value = serde_json::from_str(
             &fs::read_to_string(
                 root.join(format!("fixtures/loop/{format}/damage-aware-v3/games.json")),
@@ -1517,7 +1520,9 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        let (mut queries, mut named, mut declared_mega, mut admitted) = (0, 0, 0, 0);
+        let counted = read(expected["counted"]["ledger"].as_str().unwrap().to_string());
+        let (mut queries, mut named, mut declared_mega) = (0, 0, 0);
+        let (mut admitted, mut admitted_by_counted) = (0, 0);
         let mut reasons: std::collections::BTreeMap<String, u64> =
             std::collections::BTreeMap::new();
         for key in games["probe"].as_object().unwrap().keys() {
@@ -1544,6 +1549,7 @@ mod tests {
             } else if names.is_some() {
                 named += 1;
             }
+            admitted_by_counted += u64::from(counted.admitted(&query));
             if ledger.admitted(&query) {
                 admitted += 1;
             } else {
@@ -1554,14 +1560,19 @@ mod tests {
         }
         // the recorded queries the ledger refuses name an entity or pair it lacks; none is refused for want of a name
         let total = expected["queries"].as_u64().unwrap();
-        let want = expected["admitted_by_committed_ledger"].as_u64().unwrap();
-        assert_eq!(reasons.values().sum::<u64>(), total - want, "{reasons:?}");
+        assert_eq!(
+            reasons.values().sum::<u64>(),
+            total - admitted,
+            "{reasons:?}"
+        );
         assert!(!reasons.contains_key("mega") && !reasons.contains_key("unnamed"));
         assert!(!reasons.contains_key("admitted"));
         assert_eq!((queries, named + declared_mega), (total, total));
         assert!(declared_mega > 0);
+        assert!(admitted > total / 2, "{admitted} of {total}");
         assert_eq!(
-            admitted, want,
+            admitted_by_counted,
+            expected["counted"]["admitted"].as_u64().unwrap(),
             "the router's rule admits the count the fixture names of the recorded queries"
         );
     }
