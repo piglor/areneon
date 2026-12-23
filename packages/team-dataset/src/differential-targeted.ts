@@ -284,7 +284,8 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
     if (Object.values(parts).some((list) => (list as Member[]).length === 0)) impossible.push(combinationName(combination));
     else possible.push({ combination, parts, ...(immune === undefined ? {} : { immune }) });
   }
-  return { possible, impossible, members, partners: having("partner", (m) => m.guards && m.waits), dex, list };
+  // A search of the new kind alone, never merged: it builds no ledger.
+  return { possible: possible.filter((p) => "source" in p), impossible, members, partners: having("partner", (m) => m.guards && m.waits), dex, list };
 }
 
 /** A stream of draws from one seed. */
