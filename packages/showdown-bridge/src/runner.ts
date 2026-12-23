@@ -13,6 +13,7 @@ import { addSince, startTimer, timed } from "./profile.ts";
 import { type DecodedRequest, decodeRequest } from "./request.ts";
 import { teamHash } from "./team-class.ts";
 import { validateTeam } from "./teams.ts";
+import { withWaitingSwitches } from "./waiting-switches.ts";
 
 export type Player = "p1" | "p2";
 const PLAYERS: readonly Player[] = ["p1", "p2"];
@@ -379,8 +380,9 @@ export async function runBattle(options: BattleOptions): Promise<BattleRecord> {
         } else if (line.startsWith("|request|")) {
           pendingSubmission = null;
           unjudgedSubmission = null;
+          const own = record.choices.filter((c) => c.player === player);
           const request: RequestRecord = {
-            ...timed("o_obs", () => decodeRequest(line.slice("|request|".length))),
+            ...timed("o_obs", () => withWaitingSwitches(decodeRequest(line.slice("|request|".length)), record.channels[player], own)),
             request_seq: 0,
           };
           request.request_seq = record.requests[player].push(request);

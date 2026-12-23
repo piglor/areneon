@@ -13,6 +13,7 @@ export {
   enumerateCandidates,
   EnumerationError,
 } from "./choices.ts";
+export { CANDIDATE_RULE, decisionWaiting, episodeWaiting, type OwnChoice, turnChoiceKnown, waitingSlots, withTurnChoice, withWaitingSwitches } from "./waiting-switches.ts";
 export {
   type ChoiceJudge,
   CloneJudge,

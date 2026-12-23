@@ -96,7 +96,7 @@ describe("a turn on a world", () => {
 
   it("takes the opponent's first non-pending choice in canonical order when it must choose alone", () => {
     const clone = cloneWorld(engine, JSON.stringify(world.battle.toJSON()), SEED);
-    expect(foeSwitchChoice(clone, world.seat)).toBe(legalReplies(engine, world)[0]);
+    expect(foeSwitchChoice(clone, world.seat, { lines: [], foe: "move 1, move 1" })).toBe(legalReplies(engine, world)[0]);
   });
 
   it("reads a request from the clone", () => {
