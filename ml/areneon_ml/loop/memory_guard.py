@@ -40,11 +40,50 @@ DEFAULT_POLICY_WORKER_BYTES = 43 * GIB // 100
 DEFAULT_GPU_POLICY_WORKER_BYTES = 8 * GIB // 5
 #: Kept free for the driver, its learner and the load phase (observed driver RSS: 3.2 to 3.6 GB).
 DRIVER_RESERVE_BYTES = 4 * GIB
+#: The run's inference service and each of its game workers. ESTIMATES, not measurements, and high
+#: on purpose: the service holds a CUDA context like a CUDA policy worker (1.6 GB), two copies of
+#: each network while it reloads and its replay buffers; a worker holds the engine's tables and its
+#: game slots. A machine that is refused for them can pass ``--no-memory-guard``.
+SERVICE_BYTES = 4 * GIB
+SERVICE_WORKER_BYTES = 1 * GIB
+#: What each writer of finished native games has beside it: a thread that rebuilds the opponent
+#: sheet blocks, and a process that audits the tensors. Seen once each on one machine, so estimates.
+SHEET_THREAD_BYTES = GIB // 2
+AUDIT_PROCESS_BYTES = GIB // 4
 MEMINFO = Path("/proc/meminfo")
 
 
 class MemoryGuardError(RuntimeError):
     """The requested game processes do not fit the memory available."""
+
+
+@dataclass(frozen=True)
+class NativePlay:
+    """What the coming play of a native generation starts beside its game processes. What a
+    running session holds already is in what the machine no longer has available."""
+
+    #: The game workers of an inference service, or None: no service is started.
+    service_workers: int | None = None
+    sheet_threads: int = 0
+    audit_processes: int = 0
+
+    @property
+    def parts(self) -> dict[str, int]:
+        """The estimated bytes of each part that is started, by its name in a message."""
+        found = {}
+        if self.service_workers is not None:
+            found[f"the inference service and its {self.service_workers} game workers"] = (
+                SERVICE_BYTES + SERVICE_WORKER_BYTES * self.service_workers
+            )
+        if self.sheet_threads > 0:
+            found[f"{self.sheet_threads} opponent sheet threads"] = (
+                SHEET_THREAD_BYTES * self.sheet_threads
+            )
+        if self.audit_processes > 0:
+            found[f"{self.audit_processes} audit processes"] = (
+                AUDIT_PROCESS_BYTES * self.audit_processes
+            )
+        return found
 
 
 @dataclass(frozen=True)
@@ -130,8 +169,8 @@ def estimate(
     return Estimate(game + worker * policy_workers * effective, peaks is not None)
 
 
-def largest_fit(available: int, per_process: int) -> int:
-    return max(0, (available - DRIVER_RESERVE_BYTES) // per_process)
+def largest_fit(available: int, per_process: int, beside: int = 0) -> int:
+    return max(0, (available - DRIVER_RESERVE_BYTES - beside) // per_process)
 
 
 def check(  # noqa: PLR0913
@@ -142,21 +181,28 @@ def check(  # noqa: PLR0913
     metrics_dir: Path,
     meminfo: Path = MEMINFO,
     gpu_workers: bool = False,
+    native: NativePlay | None = None,
 ) -> None:
-    """Raise :class:`MemoryGuardError` when ``game_processes`` do not fit; else return."""
+    """Raise :class:`MemoryGuardError` when ``game_processes`` do not fit; else return.
+
+    ``native``: what a natively played generation starts beside the game processes."""
     available = available_bytes(meminfo)
     if available is None:
         return  # no /proc/meminfo (not Linux): nothing to compare with
     found = estimate(metrics_dir, policy_workers, members, game_processes, gpu_workers)
-    fit = largest_fit(available, found.per_process_bytes)
+    parts = {} if native is None else native.parts
+    fit = largest_fit(available, found.per_process_bytes, sum(parts.values()))
     if game_processes <= fit:
         return
     source = "measured in the last generation" if found.learned else "default"
     kind = "CUDA policy workers" if gpu_workers else "policy workers"
+    beside = "".join(
+        f" and an estimated {size >> 20} MB for {name}" for name, size in parts.items()
+    )
     raise MemoryGuardError(
         f"memory guard: {game_processes} game processes x {found.per_process_bytes >> 20} MB "
         f"({source}; {policy_workers} {kind} x {members} members each) do not fit "
         f"{available >> 20} MB available (MemAvailable, less "
-        f"{DRIVER_RESERVE_BYTES >> 20} MB for the driver): the largest "
+        f"{DRIVER_RESERVE_BYTES >> 20} MB for the driver{beside}): the largest "
         f"--game-processes that fits is {fit}; lower it, or pass --no-memory-guard"
     )

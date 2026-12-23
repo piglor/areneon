@@ -73,6 +73,11 @@ from areneon_ml.loop.driver import Loop, LoopError, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_eligible import native_wave_refusals
+from areneon_ml.loop.native_install import (
+    NativeInstallError,
+    check_service_python,
+    check_worker_build,
+)
 from areneon_ml.loop.native_profile import (
     NativeProfile,
     ProfileError,
@@ -93,6 +98,7 @@ from areneon_ml.loop.native_service import (
     ServiceCommandError,
     profiled_flags,
     service_command,
+    sheet_flags,
 )
 from areneon_ml.loop.own_model_check import (
     DROPPED,
@@ -101,7 +107,7 @@ from areneon_ml.loop.own_model_check import (
     drop_check,
     record_check,
 )
-from areneon_ml.loop.play import NodePlayer, PlayError
+from areneon_ml.loop.play import SHEET_CONFIG, NodePlayer, PlayError
 from areneon_ml.loop.population import PopulationLoop
 from areneon_ml.loop.share import run_loop_share
 from areneon_ml.loop.switch_backend import SwitchError, switch_backend
@@ -284,6 +290,13 @@ def _add_run(commands: Any) -> None:
         help="play the natively routed games of each generation with the batched wave loop "
         "(ADR-032): needs the native battle backend and a run the loop's predicate admits "
         "(no opponent sheet, belief features, sheet regimes, search labels)",
+    )
+    run.add_argument(
+        "--unaudited-experiment",
+        action="store_true",
+        help="let a run with a native battle backend play without --native-wave, where no tensor "
+        "audit compares what the policy saw natively with the reference encoder: for experiments "
+        "and comparisons only, no pair of such a run may be adopted",
     )
     run.add_argument(
         "--native-routed",
@@ -1096,9 +1109,13 @@ def _plays_on_a_gpu(args: argparse.Namespace, config: RunConfig) -> bool:
     command = os.environ.get(
         WAVE_HOST_COMMAND if args.native_workers is None else SERVICE_COMMAND, ""
     )
-    on_cpu = re.search(r'"--device(=|",\s*")cpu"', command) is not None
     # Without a command the run is refused for that, in its own words.
-    return config.device == "cuda" or (command != "" and not on_cpu)
+    return config.device == "cuda" or (command != "" and not _on_cpu(command))
+
+
+def _on_cpu(command: str) -> bool:
+    """Whether an inference host's command (its JSON text) keeps it off the GPU."""
+    return re.search(r'"--device(=|",\s*")cpu"', command) is not None
 
 
 def _start_of(profile: NativeProfile | None) -> Start | None:
@@ -1135,8 +1152,19 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
         )
     try:
         slots = None if profile is None else profile.service_slots
-        ProgramFiles(worker_program(service_command(os.environ, slots)), REPO).read()
-    except ServiceCommandError as error:
+        command = service_command(os.environ, slots)
+        ProgramFiles(worker_program(command), REPO).read()
+        sheet_flags(raw, command, Path(SHEET_CONFIG))  # refuses what the play would only find out
+        # A run without a native backend is refused for that, in its own words.
+        for backend in raw["generation"].get("backends", []):
+            if backend["kind"] != "battle-native":
+                continue  # the probe for the damage numbers is no game worker
+            on_gpu = not _on_cpu(json.dumps(command))
+            commit = backend["backend_commit"]
+            check_worker_build(worker_program(command), commit, required=on_gpu)
+            if on_gpu:
+                check_service_python(command)
+    except (ServiceCommandError, NativeInstallError) as error:
         raise LoopError(str(error)) from error
 
 
@@ -1169,6 +1197,25 @@ def _check_native_wave(
     refused = native_wave_refusals(raw) if args.native_wave else []
     if refused:
         raise LoopError("; ".join(refused))
+    _check_audited(args, bool(raw["generation"].get("backends")))
+
+
+def _check_audited(args: argparse.Namespace, declared: bool) -> None:
+    """Every native training generation has a tensor audit (ADR-032 section 5.4), and only the
+    wave path has one. ``--generations 0`` plays nothing, and a run whose config declares
+    no backend plays nothing natively."""
+    if args.unaudited_experiment and (args.native_wave or args.backend_ledger is None):
+        raise LoopError(
+            "--unaudited-experiment is for a run with a native battle backend and without "
+            "--native-wave"
+        )
+    audited = args.native_wave or args.unaudited_experiment
+    if declared and args.backend_ledger is not None and args.generations > 0 and not audited:
+        raise LoopError(
+            "a run with a native battle backend needs --native-wave: without it nothing audits "
+            "the native games' tensors. For an experiment whose pairs are never adopted, give "
+            "--unaudited-experiment"
+        )
 
 
 def _native_settings(args: argparse.Namespace, config: RunConfig) -> NativeProfile | None:

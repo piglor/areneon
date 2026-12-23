@@ -27,11 +27,21 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from areneon_ml.device import GPU_DEVICE
 from areneon_ml.loop import memory_guard as guard
-from areneon_ml.loop.native_run import NativeRequest
-from areneon_ml.loop.native_service import PlayFiles, native_environment, native_flags
+from areneon_ml.loop.native_run import SUMMARY_DIR, NativeRequest
+from areneon_ml.loop.native_service import (
+    PlayFiles,
+    native_environment,
+    native_flags,
+    service_command,
+    sheet_flags,
+)
 
 if TYPE_CHECKING:  # play_session imports this module; it is imported where it is used
     from areneon_ml.loop.play_session import PlaySession, SessionGeneration
+
+
+#: The sheet belief of the run's inference service, in the run's ``native/``.
+SHEET_CONFIG = "sheet-config.json"
 
 
 class PlayError(RuntimeError):
@@ -249,7 +259,17 @@ class NodePlayer:
             raise PlayError(f"{script} failed (exit {child.returncode}): {stderr[-_STDERR_TAIL:]}")
         return stdout
 
-    def _guard(self, members: int) -> None:
+    def _native_starts(self, native: NativeRequest) -> guard.NativePlay:
+        """What this generation's play starts: a session that is up has its service and its sheet
+        threads already, and the audit's processes are new ones in every generation."""
+        up = self.slot.session is not None
+        return guard.NativePlay(
+            None if up else native.workers,
+            native.writers if native.sheet and not up else 0,
+            native.writers if native.wave else 0,
+        )
+
+    def _guard(self, members: int, native: NativeRequest | None = None) -> None:
         if not self.memory_guard:
             return
         try:
@@ -260,6 +280,7 @@ class NodePlayer:
                 metrics_dir=self.run_dir / "metrics",
                 meminfo=self.meminfo,
                 gpu_workers=self._cuda_workers(),
+                native=None if native is None else self._native_starts(native),
             )
         except guard.MemoryGuardError as exc:
             raise PlayError(str(exc)) from None
@@ -304,7 +325,7 @@ class NodePlayer:
         return found
 
     def play(self, request: PlayRequest) -> None:
-        self._guard(1)
+        self._guard(1, request.native)
         self.resource_usage.clear()
         self.last_profile.clear()
         self.last_divergence.clear()
@@ -388,8 +409,26 @@ class NodePlayer:
         )
 
     def _environment(self, native: NativeRequest | None) -> dict[str, str] | None:
-        files = PlayFiles(self.config_path, self.engine_data, self.worker_python)
+        sheet = self._sheet(native)
+        files = PlayFiles(self.config_path, self.engine_data, self.worker_python, sheet)
         return native_environment(native, files, os.environ)
+
+    def _sheet(self, native: NativeRequest | None) -> dict[str, str]:
+        """The sheet arguments of a run on the inference service, with the file they name written
+        from the run's config. The script refuses a config the native blocks do not answer to."""
+        if native is None or native.workers is None:
+            return {}
+        out = self.run_dir / SUMMARY_DIR / SHEET_CONFIG
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        flags = sheet_flags(config, service_command(os.environ, native.slots), out)
+        if "--sheet-config" in flags:
+            out.parent.mkdir(exist_ok=True)
+            self._run(
+                "packages/team-dataset/scripts/native-sheet-config.ts",
+                *("--config", str(self.config_path)),
+                *("--out", str(out)),
+            )
+        return flags
 
     def _note(self, out: str) -> None:
         """Keep what the play script reported about its processes (never an input to a file)."""

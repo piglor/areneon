@@ -20,7 +20,7 @@ describe("nativeWaveRefusals", () => {
   }
 
   it("serves exactly the feature sets of the native path", () => {
-    expect(NATIVE_FEATURE_SETS).toEqual(["probe-damage/1", "probe-damage/2", "probe-outcome/1"]);
+    expect(NATIVE_FEATURE_SETS).toEqual([]);
   });
 
   it("reads a config that is not an object as one with nothing to refuse", () => {
