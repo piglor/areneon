@@ -119,7 +119,7 @@ async function play(name: string, tamper?: Tamper, mode: Pick<NativeAuditInput, 
     },
   });
   const counted: number[] = [];
-  const audit: NativeAuditInput = { ...mode, digest: (_observation, opponent_sheet) => Promise.resolve(sha(opponent_sheet)) };
+  const audit: NativeAuditInput = { ...mode, digest: (_observation, extras) => Promise.resolve(sha(extras?.opponent_sheet)) };
   const out = join(dir, name);
   const ran = await playNativeGeneration({
     options: { engine, config, generation: 1, policy_id: POLICY, client, pool, sheet: setup.setup, on_sheet_counts: (game) => void counted.push(game) },

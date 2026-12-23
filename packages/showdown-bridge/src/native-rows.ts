@@ -46,8 +46,15 @@ export async function writeNativeRows(
 /** An opponent sheet block as the audit's query carries it. */
 export type AuditSheet = NonNullable<TrainingExample["opponent_sheet"]>;
 
-/** The writers' recomputation of a decision's tensor digest, over the seat's observation and (when the encoder reads one) its sheet block. */
-export type AuditDigest = (observation: Awaited<ReturnType<typeof decisionObservations>>[number], opponent_sheet?: AuditSheet) => Promise<string>;
+/** What an audited decision's query carries beside the observation, for an encoder that reads it. */
+export interface AuditExtras {
+  opponent_sheet?: AuditSheet;
+  /** The feature rows the decision was played with, from the record: the digest shows they are what the network was fed, not that they are right. */
+  candidate_features?: AnyCandidateFeatures;
+}
+
+/** The writers' recomputation of a decision's tensor digest, over the seat's observation and what else the encoder reads. */
+export type AuditDigest = (observation: Awaited<ReturnType<typeof decisionObservations>>[number], extras?: AuditExtras) => Promise<string>;
 
 /**
  * Whether every block recomputed from the written Episode is, byte for byte, the one its decision was played over: the record names
@@ -71,7 +78,8 @@ export interface TensorAudit {
 /**
  * Compare, per decision of the Episode, the digest the loop recorded with `digest(observation)`, the writers' recomputation
  * of the unpadded `EncodedQuery` digest (the Python `Encoder.encode`, behind this port). Any mismatch fails the attempt.
- * `sheets` are the opponent sheet blocks recomputed from the same Episode, one per decision, for a run whose encoder reads them.
+ * `sheets` are the opponent sheet blocks recomputed from the same Episode, one per decision, for a run whose encoder reads them. A decision the record
+ * holds feature rows for is encoded over those rows: whether the rows are right is the rows shadow's to show, which recomputes a sample with the pinned probe.
  */
 export async function auditNativeTensors(
   record: NativeGameRecord,
@@ -83,6 +91,7 @@ export async function auditNativeTensors(
 ): Promise<TensorAudit> {
   if (episode.player !== player) throw new NativeRecordError("bad_decision");
   const recorded = new Map<number, string>();
+  const rows = nativePlayRows(record, player);
   for (const d of record.decisions) {
     if (d.player !== player) continue;
     if (recorded.has(d.request_seq)) throw new NativeRecordError("bad_decision");
@@ -95,7 +104,9 @@ export async function auditNativeTensors(
   const mismatched: number[] = [];
   for (const [index, observation] of observations.entries()) {
     const seq = observation.identity.request_seq;
-    if (recorded.get(seq) !== (await digest(observation, sheets?.[index]))) mismatched.push(seq);
+    const [opponent_sheet, candidate_features] = [sheets?.[index], rows.get(seq)];
+    const extras: AuditExtras = { ...(opponent_sheet === undefined ? {} : { opponent_sheet }), ...(candidate_features === undefined ? {} : { candidate_features }) };
+    if (recorded.get(seq) !== (await digest(observation, extras))) mismatched.push(seq);
   }
   return { checked: observations.length, mismatched };
 }

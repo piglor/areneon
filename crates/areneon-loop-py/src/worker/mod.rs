@@ -573,6 +573,7 @@ fn play_on(
                 add_counts(&mut sum.stages, &report.stages);
                 sum.seats.extend(report.seats);
                 sum.skipped.extend(report.skipped);
+                sum.forfeits.extend(report.forfeits);
                 sum
             }
         });
@@ -647,7 +648,7 @@ fn play_group(
         .skipping();
     let played = driver::play(&mut host, &mut *policy, request.sampling.temperature_ppm)
         .map_err(|e| Fail::Failure(e.to_string()))?;
-    let records = checked_records(request, played.records, &played.skipped)?;
+    let records = checked_records(request, played.records, &played.skipped, &played.forfeits)?;
     let (stats, stages) = split_stats(
         host.stats(),
         played.rows,
@@ -667,6 +668,7 @@ fn play_group(
             stages,
             seats: per_seat,
             skipped: played.skipped,
+            forfeits: played.forfeits,
         },
     ))
 }
