@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import re
+import shlex
 from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
@@ -25,11 +27,12 @@ CHOICE: dict[str, Any] = {
     "learning_rate": "rising",
 }
 WORDS = ["--games", "768", "--generations", "40", "--seeds", "1", "11", "--learning-rate", "rising"]
-TIMED = {
+TIMED: dict[str, Any] = {
+    "learning_rate": "rising",
     "runs": {
         trial.SHEET: {"seconds": 900, "games": 2304},
         trial.CONTROL: {"seconds": 600, "games": 2304},
-    }
+    },
 }
 HEAD = "c" * 40
 
@@ -54,8 +57,8 @@ def fill(argv: Sequence[str], **_: object) -> str:
 
 def written(root: Path, **change: Any) -> tuple[dict[str, dict[str, Any]], dict[str, Any]]:
     out = root / se.FILES
-    given = {"trial_result": root / "result.json"} | CHOICE | change
-    said = se.write(root, out, ledger=ledger()[:12], run=fill, **given)
+    given: dict[str, Any] = {"trial_result": root / "result.json", "run": fill} | CHOICE | change
+    said = se.write(root, out, ledger=ledger()[:12], **given)
     assert json.loads((out / se.DECLARATION).read_text()) == said
     configs = {
         key: json.loads((out / f"{key}.json").read_text()) for key in said["run_config_hashes"]
@@ -99,6 +102,7 @@ def test_every_run_starts_from_nothing_on_synthetic_teams_with_the_fixed_inputs(
     configs, said = written(root)
     assert len(configs) == 4
     for key, config in configs.items():
+        assert config["experiment_arm"] is True
         assert read_run_config(config).hash == said["run_config_hashes"][key]
         assert "warm_start" not in config
         assert config["model"]["encoder"]["max_moves"] == 9
@@ -116,7 +120,49 @@ def test_every_run_starts_from_nothing_on_synthetic_teams_with_the_fixed_inputs(
     ]
 
 
-def test_the_start_check_accepts_every_run(root: Path) -> None:
+def test_one_seed_gives_the_two_runs_of_that_seed(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    both, _ = written(root)
+    (root / se.FILES).rename(root / "both")
+    configs, said = written(root, seeds=(1,))
+    keys = ["sheet-experiment-sheet-a", "sheet-experiment-control-a"]
+    assert configs == {key: both[key] for key in keys}
+    assert (said["seeds"], len(said["matches"]), list(said["max_hours"])) == ({"a": 1}, 1, keys)
+    names = {path.name for path in (root / se.FILES).iterdir()}
+    assert names == {se.DECLARATION} | {f"{p}{key}.json" for key in keys for p in ("", "limits-")}
+    for key in keys:
+        played(root, key, 40)
+    assert se.main(["report"], root=root) == 0
+    assert "every match may be played" in capsys.readouterr().out
+
+
+def test_no_run_starts_while_the_collapse_rule_is_provisional(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    configs, said = written(root)
+    assert said["collapse_rule"]["status"] == "provisional"
+    assert "before the experiment's first game" in said["collapse_rule"]["open_until"]
+    assert not set(said["collapse_rule"]["causes"]) & set(said["stop_rule"]["causes"])
+    for key in configs:
+        with pytest.raises(start_run.Refused, match="collapse rule is provisional"):
+            start_run.check_experiment(root, key)
+    for free in ("trial-sheet", "trial-control", "rehearsal"):
+        start_run.check_experiment(root, free)
+    with pytest.raises(start_run.Refused, match="without this run"):
+        start_run.check_experiment(root, "again-control-a")
+    (root / se.FILES).rename(root / "elsewhere")
+    with pytest.raises(start_run.Refused, match="needs its declaration"):
+        start_run.check_experiment(root, "sheet-experiment-control-a")
+    monkeypatch.setitem(se.COLLAPSE_RULE, "status", start_run.DECIDED)
+    for key in written(root)[0]:
+        start_run.check_experiment(root, key)
+
+
+def test_the_start_check_accepts_every_run_once_the_collapse_rule_is_set(
+    root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(se.COLLAPSE_RULE, "status", start_run.DECIDED)
     configs, _ = written(root)
     form, header = ledger_form()
     probe = run_host.check_probe_ledger(ROOT, form, header).relative_to(ROOT)
@@ -160,6 +206,8 @@ def test_the_start_check_accepts_every_run(root: Path) -> None:
         ({"open_only": 0}, "are declared"),
         ({"seeds": (1, 3)}, "3 apart"),
         ({"seeds": (4, 4)}, "3 apart"),
+        ({"seeds": (1, 11, 21)}, "one seed or two"),
+        ({"learning_rate": "steady"}, "a trial at the learning rate rising"),
     ],
 )
 def test_a_choice_that_breaks_the_design_is_refused(
@@ -203,11 +251,22 @@ def test_the_limits_come_from_the_trials_times_and_treat_the_runs_alike(root: Pa
 
 
 @pytest.mark.parametrize(
-    "timed", [{}, {"runs": {}}, {"runs": {k: {"seconds": 0, "games": 9} for k in trial.ROWS}}]
+    "timed",
+    [
+        {},
+        {"runs": {}},
+        {"runs": {k: {"seconds": 0, "games": 9} for k in trial.ROWS}},
+    ],
 )
 def test_a_trial_result_without_times_is_refused(root: Path, timed: dict[str, Any]) -> None:
     (root / "result.json").write_text(json.dumps(timed))
     with pytest.raises(se.Refused, match="--trial-result"):
+        written(root)
+
+
+def test_a_trial_result_that_does_not_name_its_rate_is_refused(root: Path) -> None:
+    (root / "result.json").write_text(json.dumps({"runs": TIMED["runs"]}))
+    with pytest.raises(se.Refused, match="at the learning rate None"):
         written(root)
 
 
@@ -231,8 +290,10 @@ def played(root: Path, key: str, generation: int, *causes: str, accepted: bool =
             ("collapse",),
             False,
             1,
-            "THE COMPARISON IS OVER: sheet-experiment-control-b (collapse)",
+            "STOPPED, TO BE JUDGED: sheet-experiment-control-b (collapse)",
         ),
+        (40, ("collapse_unchecked",), True, 1, "JUDGED: sheet-experiment-control-b (collapse_unch"),
+        (40, ("collapse", "forfeits"), True, 1, "OVER: sheet-experiment-control-b (forfeits)"),
         (40, ("disk", "forfeits"), True, 1, "OVER: sheet-experiment-control-b (forfeits)"),
     ],
 )
@@ -253,7 +314,7 @@ def test_the_report_says_whether_the_comparison_holds(  # noqa: PLR0913, PLR0917
 def test_every_cause_that_ends_the_comparison_is_one_the_watchdog_knows() -> None:
     loop = ROOT / "ml/areneon_ml/loop"
     known = "".join((loop / name).read_text() for name in ("watchdog.py", "health.py"))
-    assert all(f'"{cause}"' in known for cause in se.UNSOUND)
+    assert all(f'"{cause}"' in known for cause in (*se.UNSOUND, *se.COLLAPSE_RULE["causes"]))
 
 
 def test_a_repeated_experiment_has_other_names_and_so_other_games(root: Path) -> None:
@@ -267,6 +328,37 @@ def test_nothing_is_written_over(root: Path) -> None:
     written(root)
     with pytest.raises(se.Refused, match="exists already"):
         written(root, games=2304)
+
+
+def test_a_write_that_fails_leaves_nothing_and_can_be_repeated(root: Path) -> None:
+    done: list[str] = []
+
+    def fail(argv: Sequence[str], **_: object) -> str:
+        done.append(argv[-1])
+        if len(done) == 3:
+            raise native_profile.Refused("no engine")
+        return fill(argv)
+
+    with pytest.raises(native_profile.Refused, match="no engine"):
+        written(root, run=fail)
+    assert list((root / se.FILES).parent.iterdir()) == []
+    assert len(written(root)[0]) == 4
+    assert [path.name for path in (root / se.FILES).parent.iterdir()] == [Path(se.FILES).name]
+
+
+def test_the_documented_command_is_one_the_parser_takes(monkeypatch: pytest.MonkeyPatch) -> None:
+    page = (ROOT / "docs/rented-run.md").read_text()
+    found = re.findall(r"python -m scripts\.sheet_experiment (write(?:.*\\\n)*.*)", page)
+    assert len(found) == 1
+    text = found[0].replace("\\\n", " ").replace("<first 12 digits of the ledger's hash>", "0" * 12)
+    values = {"<GAMES>": "2304", "<GENERATIONS>": "40", "<A>": "1", "<NAME>": "steady"}
+    for blank, value in values.items():
+        text = text.replace(blank, value)
+    given: dict[str, Any] = {}
+    monkeypatch.setattr(se, "write", lambda *_, **choice: given.update(choice) or {})
+    assert se.main(shlex.split(text)) == 0
+    named = ("games", "generations", "seeds", "learning_rate", "ledger")
+    assert [given[name] for name in named] == [2304, 40, [1], "steady", "0" * 12]
 
 
 def test_another_training_dataset_than_the_evaluation_teams_know_is_refused(

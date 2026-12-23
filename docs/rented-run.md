@@ -1,7 +1,7 @@
 # Checklist: training runs on a rented machine
 
 From "what to rent" to "machine given back", in order. The example is an experiment of **four public runs**
-(two arms, two seeds each). Tick every line; when a command refuses, stop there and read its message.
+(two arms, with one seed or two each). Tick every line; when a command refuses, stop there and read its message.
 Steps marked **[owner]** need money or a credential, and nobody else does them.
 
 This has not been done on a real rented machine yet. Do **the trial** (below) first: two short runs without any bucket, about
@@ -102,8 +102,10 @@ a GPU with 24 GB or more.
   ```
 
   `"estimated": true` marks a size with another number of games than the trial played: its time is taken in proportion. The
+  costs are for one seed, which is a run of either kind; `second_seed_adds` is what a second seed costs on top. The
   price is 0.53 USD an hour; if yours is another, add it, as in `--price 0.69`. For another size add it, as in `--size 1536x40`.
-- [ ] **[owner]** Choose the size, or none, from these costs. With a limit, as in `--money 40`, it says `go` or `stop` for each size.
+- [ ] **[owner]** Choose the size, or none, from these costs. With a limit, as in `--money 40`, it says `go` or `stop` for each size:
+  `verdict` for one seed, `verdict_with_two_seeds` for two.
   **Do not start the real runs on this machine** after a trial run that ended without a second generation, or a kill step that left
   something behind.
 - [ ] Only if you were asked for it: measure a small part of what the 12 hours are for. **This block has not been tried yet:**
@@ -163,10 +165,10 @@ little cheaper than the timed one.
 | GPU memory | 16 GB | 60 GB on one GPU |
 | Disk for 40 generations of 2,304 games | 172 GiB | 597 GiB |
 
-With K = 1 the four runs still share one disk: without pruning it needs the 597 GiB too. With `--prune-keep` (step 5) one
+With K = 1 the four runs of two seeds still share one disk: without pruning it needs the 597 GiB too. With `--prune-keep` (step 5) one
 run's 172 GiB is enough.
 
-**In the bucket** a run takes about 11 GB, four runs about 44 GB. That is under 1 USD a month at 0.0185 USD per GB and
+**In the bucket** a run takes about 11 GB, the four runs of two seeds about 44 GB. That is under 1 USD a month at 0.0185 USD per GB and
 month, which is an assumption: look at the current price.
 
 **At home** you keep a slim copy, an estimated 180 MB a run: the records, reports, metrics, event log, watch records,
@@ -180,21 +182,29 @@ bucket until you decide.
 
 - [ ] **[owner]** Two private buckets without a public address: one for inputs, one for results. A bucket lock on
   `results/` for as long as you want to be safe from a mistake.
-- [ ] The four run configs and their limits, made at home after the trial, in a checkout at `COMMIT` that has been set up
+- [ ] The run configs and their limits, made at home after the trial, in a checkout at `COMMIT` that has been set up
   (`make setup`). `result.json` is what the trial's last command printed:
 
   ```bash
   .venv/bin/python -m scripts.sheet_experiment write --ledger <first 12 digits of the ledger's hash> \
-    --games <GAMES> --generations <GENERATIONS> --seeds <A> <B> --trial-result result.json --learning-rate <NAME>
+    --games <GAMES> --generations <GENERATIONS> --seeds <A> --trial-result result.json --learning-rate <NAME>
   ```
 
+  One seed gives two runs. A second one, as in `--seeds <A> <B>`, gives four: it costs the same hours again
+  (`second_seed_adds` in `result.json`) and shows whether the answer holds for other starting weights. **Decide it now**: it is not
+  added after a look at the results. `<NAME>` is the learning rate the trial ran at; another is refused, because its times are others.
+
   Under `.tmp/sheet-experiment/` there are then, for each run, `<run_key>.json` and `limits-<run_key>.json`: two arms, `sheet` and
-  `control`, with the two seeds each, alike in everything the arms are meant to share. `declaration.json` beside them lists the
+  `control`, with each seed, alike in everything the arms are meant to share. `declaration.json` beside them lists the
   config hashes, the evaluation teams of each match, and which values nobody has tested. With other than 40 generations it asks for
   `--judged-generation` and `--open-only` too: they are chosen before the start, never after a look at results. A run may use
   1.25 times the hours that the trial's speed predicts, and no run is stopped for a plateau.
 
-  All four configs say `"experiment_arm": true`. Leave it so:
+  **A start of these runs is refused for now**: the declaration says that the rule for a stop of the collapse check is provisional.
+  It is set in `COLLAPSE_RULE` of `scripts/sheet_experiment.py`, in a reviewed change, when the learning-rate pilot has been read. Then
+  write the files again, with another `--out` or without the old folder. The start check reads the declaration, so the machine needs it too (step 4).
+
+  All the configs say `"experiment_arm": true`. Leave it so:
 
   - The runs start from new networks, so no pair of their own exists yet that the native engine could have been checked with. The
     ledger is therefore a provisional one, and a run is refused on it unless its config says that it is an experiment.
@@ -242,7 +252,7 @@ bucket until you decide.
 ## 4. Bring the inputs and the credentials
 
 - [ ] Copy the limits files to `~/areneon` as `limits-<run_key>.json` (`scp`).
-- [ ] For the sheet experiment also `declaration.json`, to `~/areneon/.tmp/sheet-experiment/`.
+- [ ] For the sheet experiment also `declaration.json`, to `~/areneon/.tmp/sheet-experiment/`. Without it no run of the experiment starts.
 - [ ] **[owner]** Make three temporary credentials per run, with the shortest life that will do. The first two are for the
   machine, the third stays at home:
   - inputs: read only, `runs/<run_key>/inputs/` of the inputs bucket;
@@ -289,8 +299,8 @@ bucket until you decide.
 - [ ] For the sheet experiment: **the control run with seed A goes first and alone, up to generation 12**, whatever the learning rate.
   A rising rate reaches its last value in generation 11, and the trial did not get that far. For this run put 12 in place of
   `<GENERATIONS>` in the start and in the push below. When it has ended, `.venv/bin/python -m scripts.sheet_experiment report` must not
-  say that the comparison is over or that no other run may start. Then start it and its push again with the real `<GENERATIONS>`: it
-  goes on from generation 12, and the other three runs follow. **Look only at the safety stops then: play no match and compare no
+  say that the comparison is over, that a stop is to be judged or that no other run may start. Then start it and its push again with the real `<GENERATIONS>`: it
+  goes on from generation 12, and the other runs follow. **Look only at the safety stops then: play no match and compare no
   strength**, for the rule of the experiment allows one look, at the end.
 - [ ] Check the start, then start it. It goes on when the ssh link drops:
 
@@ -371,7 +381,8 @@ played is lost.
 They are too heavy for the PC at home, so they are played here, before the machine goes.
 
 - [ ] For the sheet experiment: `.venv/bin/python -m scripts.sheet_experiment report` says that every match may be played. A run that was
-  stopped because its training or its games went wrong ends the comparison of all four, also when somebody accepted that stop.
+  stopped because its training or its games went wrong ends the comparison of all of them, also when somebody accepted that stop.
+  A stop of the collapse check is judged first, by the rule in the declaration.
 - [ ] Every run reached generation `GENERATIONS`, and step 7 allowed each of them. If a run was lost with another machine, pull it
   onto this one first (the command of step 10 without `--slim`, `--out .tmp/runs/<run_key>`).
 - [ ] Make the evaluation teams, in a few minutes. The command refuses a set whose hash is not the one in the reviewed file,

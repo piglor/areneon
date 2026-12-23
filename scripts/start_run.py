@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -38,6 +39,13 @@ TABLES = "config/regulation/engine-data.json"
 WATCHDOG = ("-m", "areneon_ml.loop.watchdog")
 #: What the watchdog prints after a stop: the command that accepts it and goes on, `{stop}` for the stop's number.
 GO_ON = "ARENEON_GO_ON"
+
+
+#: The declaration of the sheet experiment (`scripts/sheet_experiment.py`), and how its runs' keys end.
+EXPERIMENT = ".tmp/sheet-experiment/declaration.json"
+EXPERIMENT_RUN = re.compile(r"-(sheet|control)-[ab]$")
+#: What its collapse rule says of itself once it is set.
+DECIDED = "declared"
 
 
 class Refused(Exception):
@@ -93,10 +101,26 @@ def service_command(root: Path, python: Path, format_id: str, table: Path) -> li
     ]
 
 
+def check_experiment(root: Path, run_key: str) -> None:
+    """A run of the sheet experiment starts only when every rule of its declaration is set."""
+    if not EXPERIMENT_RUN.search(run_key):
+        return
+    if not (path := root / EXPERIMENT).is_file():
+        raise Refused(f"a run of the sheet experiment needs its declaration at {EXPERIMENT}")
+    declared = read(path, "the declaration")
+    if run_key not in declared.get("run_config_hashes", {}):
+        raise Refused(f"{EXPERIMENT} is of an experiment without this run")
+    if declared.get("collapse_rule", {}).get("status") != DECIDED:
+        raise Refused(
+            "the experiment's collapse rule is provisional: it is declared before the first game"
+        )
+
+
 def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) -> Command:
     """The watchdog's command line and environment for this run config on this machine."""
     host = read(root / run_host.STATE / run_host.INSTALLED, "the record of the run-host setup")
     raw = read(config, "the run config")
+    check_experiment(root, str(raw.get("seeds", {}).get("run_key")))
     format_id = str(raw.get("format_id"))
     generation = raw.get("generation", {})
     table = engine_data(root, format_id)

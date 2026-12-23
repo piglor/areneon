@@ -1,9 +1,9 @@
-"""The four runs of the sheet experiment: does a policy that reads the opponent's sheet play closed games better?
+"""The runs of the sheet experiment: does a policy that reads the opponent's sheet play closed games better?
 
-  .venv/bin/python -m scripts.sheet_experiment write --ledger HEX12 --games 2304 --generations 40 --seeds A B --trial-result FILE --learning-rate NAME
+  .venv/bin/python -m scripts.sheet_experiment write --ledger HEX12 --games 2304 --generations 40 --seeds A [B] --trial-result FILE --learning-rate NAME
   .venv/bin/python -m scripts.sheet_experiment report
 
-Two arms with two seeds each, all from fresh networks on the public synthetic training teams. The sheet arm reads the
+Two arms with one seed or two each, all from fresh networks on the public synthetic training teams. The sheet arm reads the
 opponent's sheet, plays open sheets only at first and then half its games closed. The control arm has no sheet input and
 plays closed games only. Everything else is the same in both. `--games` counts the baselines' games too. A seed N gives
 the initial weights N (Preview) and N + 1 (Battle) and the learner's shuffles N + 2.
@@ -16,10 +16,12 @@ runs play at, with its TypeScript packages and Showdown built, and Node in `PATH
 needs another `--out`.
 
 One run goes first and alone, up to generation 12, whatever the learning rate: its safety stops see the full rate at the
-full size before the other three cost anything. Its strength is not looked at then.
+full size before the others cost anything. Its strength is not looked at then.
 
 `report`, on the machine of the runs, says whether the comparison still holds: a run that was stopped because its training
-or its games went wrong ends it for all four, also when that stop was accepted. Exit code 0: every match may be played;
+or its games went wrong ends it for all of them, also when that stop was accepted. A stop of the collapse check is not
+such a cause yet: its rule is provisional, and `scripts/start_run.py` starts no run of an experiment whose declaration
+says so. Set `COLLAPSE_RULE` in a reviewed change, then write the files again. Exit code 0: every match may be played;
 1: not yet, not any more, or refused.
 """
 
@@ -29,7 +31,9 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import shutil
 import sys
+import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -61,21 +65,26 @@ UNSOUND = (
     "clip_fraction",
     "approx_kl",
     "forfeits",
-    "collapse",
-    "collapse_unchecked",
     "unreadable_generation",
 )
 #: The run that goes first and alone, and how far: a rate that rises reaches its last value in generation 11.
 FIRST_ARM, FIRST_SEED, FIRST_GENERATIONS = "control", "a", 12
 ORDER = (
-    "the first run plays alone up to this generation; if no safety stop came, it goes on and the other three follow. "
+    "the first run plays alone up to this generation; if no safety stop came, it goes on and the others follow. "
     "Only its safety values are looked at before that, never its strength"
 )
-RULE = "a run stopped for one of these causes ends the comparison of all four runs"
+RULE = "a run stopped for one of these causes ends the comparison of all runs"
+#: What a stop of the collapse check means is open. `status` becomes `start_run.DECIDED` once the rule is set.
+COLLAPSE_RULE = {
+    "status": "provisional",
+    "causes": ["collapse", "collapse_unchecked"],
+    "rule": "the check stops a run at its first alarm, as a safety net only; the stopped run is to be judged",
+    "open_until": "the learning-rate pilot is read; the rule is declared before the experiment's first game",
+}
 #: What nobody has tested for this experiment.
 UNTESTED = {
     "source": trial.TEMPLATE,
-    "note": "taken over from the speed test's config, the same in all four runs; not a tested choice",
+    "note": "taken over from the speed test's config, the same in all runs; not a tested choice",
     "values": [
         "network",
         "opponents and their shares",
@@ -198,7 +207,7 @@ def write(
     node: str = "node",
     run: Callable[..., str] = native_profile.shell,
 ) -> dict[str, Any]:
-    """Write the four configs; the declaration."""
+    """Write the configs of the runs; the declaration."""
     template = json.loads((root / trial.TEMPLATE).read_text(encoding="utf-8"))
     try:
         template["ppo"] |= learning_rate_pilot.rate(root, learning_rate)
@@ -208,7 +217,13 @@ def write(
     judged, open_only = schedule(generations, judged, open_only)
     timed = start_run.read(trial_result, "--trial-result")
     each = {arm: seconds(timed, arm, games) for arm in ARMS}
-    if abs(seeds[0] - seeds[1]) < len(SEEDED):
+    if (trialled := timed.get("learning_rate")) != learning_rate:
+        raise Refused(
+            f"--trial-result is of a trial at the learning rate {trialled}: its times do not count here"
+        )
+    if not 1 <= len(seeds) <= len(SEEDS):
+        raise Refused("--seeds takes one seed or two")
+    if len(seeds) > 1 and abs(seeds[0] - seeds[1]) < len(SEEDED):
         raise Refused(f"the two seeds are at least {len(SEEDED)} apart: each gives that many")
     if (found := versions(root, template["format_id"])) != VERSIONS:
         raise Refused(f"the experiment is declared with {VERSIONS}, this checkout has {found}")
@@ -217,7 +232,7 @@ def write(
     if out.exists():
         raise Refused("--out exists already: a config that a run may have used is not replaced")
     engines = trial.engines(root, ledger)
-    numbers = dict(zip(SEEDS, seeds, strict=True))
+    numbers = dict(zip(SEEDS, seeds, strict=False))
     configs = {
         run_key(arm, seed, name): run_config(
             template,
@@ -234,50 +249,58 @@ def write(
     }
     bounds = {
         run_key(arm, seed, name): limits(run_key(arm, seed, name), each[arm], generations)
-        for seed in SEEDS
+        for seed in numbers
         for arm in ARMS
     }
-    out.mkdir(parents=True)
     hashes = {}
-    for key, config in configs.items():
-        path = out / f"{key}.json"
-        path.write_text(json.dumps(config), encoding="utf-8")
-        trial.fill_sources(root, path, node, run)
-        text = json.dumps(bounds[key], indent=1) + "\n"
-        (out / f"limits-{key}.json").write_text(text, encoding="utf-8")
-        hashes[key] = read_run_config(json.loads(path.read_text(encoding="utf-8"))).hash
-    declaration = {
-        "run_config_hashes": hashes,
-        "games": games,
-        "generations": generations,
-        "judged_generation": judged,
-        "open_only_generations": open_only,
-        "seeds": numbers,
-        "predicted_seconds_per_generation": each,
-        "max_hours": {key: bound["max_hours"] for key, bound in bounds.items()},
-        "order": {
-            "first": run_key(FIRST_ARM, FIRST_SEED, name),
-            "alone_up_to": min(FIRST_GENERATIONS, generations),
-            "rule": ORDER,
-        },
-        "stop_rule": {"causes": list(UNSOUND), "rule": RULE},
-        "learning_rate": {"name": learning_rate, "source": learning_rate_pilot.DECLARATION},
-        "untested": UNTESTED,
-        **found,
-        "training_dataset_hash": native_profile.DATASET_HASH,
-        "backends": engines,
-        "matches": [
-            {
-                "sheet": run_key("sheet", seed, name),
-                "control": run_key("control", seed, name),
-                "generation": judged,
-                "dataset_id": one["dataset_id"],
-                "dataset_hash": one["dataset_hash"],
-            }
-            for seed, one in zip(SEEDS, teams["sets"], strict=True)
-        ],
-    }
-    (out / DECLARATION).write_text(json.dumps(declaration, indent=1) + "\n", encoding="utf-8")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    made = Path(tempfile.mkdtemp(prefix=f"{out.name}.", dir=out.parent))
+    try:
+        for key, config in configs.items():
+            path = made / f"{key}.json"
+            path.write_text(json.dumps(config), encoding="utf-8")
+            trial.fill_sources(root, path, node, run)
+            text = json.dumps(bounds[key], indent=1) + "\n"
+            (made / f"limits-{key}.json").write_text(text, encoding="utf-8")
+            hashes[key] = read_run_config(json.loads(path.read_text(encoding="utf-8"))).hash
+        declaration = {
+            "run_config_hashes": hashes,
+            "games": games,
+            "generations": generations,
+            "judged_generation": judged,
+            "open_only_generations": open_only,
+            "seeds": numbers,
+            "predicted_seconds_per_generation": each,
+            "max_hours": {key: bound["max_hours"] for key, bound in bounds.items()},
+            "order": {
+                "first": run_key(FIRST_ARM, FIRST_SEED, name),
+                "alone_up_to": min(FIRST_GENERATIONS, generations),
+                "rule": ORDER,
+            },
+            "stop_rule": {"causes": list(UNSOUND), "rule": RULE},
+            "collapse_rule": COLLAPSE_RULE,
+            "learning_rate": {"name": learning_rate, "source": learning_rate_pilot.DECLARATION},
+            "untested": UNTESTED,
+            **found,
+            "training_dataset_hash": native_profile.DATASET_HASH,
+            "backends": engines,
+            "matches": [
+                {
+                    "sheet": run_key("sheet", seed, name),
+                    "control": run_key("control", seed, name),
+                    "generation": judged,
+                    "dataset_id": one["dataset_id"],
+                    "dataset_hash": one["dataset_hash"],
+                }
+                for seed, one in zip(numbers, teams["sets"], strict=False)
+            ],
+        }
+        (made / DECLARATION).write_text(json.dumps(declaration, indent=1) + "\n", encoding="utf-8")
+        made.chmod(0o755)
+        made.rename(out)
+    except BaseException:  # nothing half-written stays, whatever went wrong
+        shutil.rmtree(made)
+        raise
     return declaration
 
 
@@ -286,7 +309,10 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
     declared = start_run.read(out / DECLARATION, "the declaration")
     judged = declared["judged_generation"]
     first, alone = declared["order"]["first"], declared["order"]["alone_up_to"]
-    lines, unsound, ready = [], [], True
+    lines: list[str] = []
+    unsound: list[str] = []
+    unjudged: list[str] = []
+    ready = True
     for key in declared["run_config_hashes"]:
         folder = runs / f"{key}.watch"
         stops = sorted(
@@ -303,12 +329,18 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
             f"{key}: generation {newest} of {judged}"
             + (f", stops: {', '.join(found)}" if found else "")
         )
-        unsound += [
-            f"{key} ({cause})" for cause in found if cause in declared["stop_rule"]["causes"]
-        ]
+        for causes, those in (
+            (declared["stop_rule"]["causes"], unsound),
+            (declared["collapse_rule"]["causes"], unjudged),
+        ):
+            those += [f"{key} ({cause})" for cause in found if cause in causes]
     if unsound:
         lines.append(
-            f"THE COMPARISON IS OVER: {', '.join(unsound)}. {RULE}: play no match, and start all four again with another --name."
+            f"THE COMPARISON IS OVER: {', '.join(unsound)}. {RULE}: play no match, and start all of them again with another --name."
+        )
+    elif unjudged:
+        lines.append(
+            f"STOPPED, TO BE JUDGED: {', '.join(unjudged)}. Until the experiment's collapse rule says what follows, play no match and start no other run."
         )
     elif run_status.newest(runs / first) < alone:
         lines.append(f"Start no other run before {first} has reached generation {alone}.")
@@ -318,7 +350,7 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
         lines.append(
             "The comparison holds so far. No match is played before every run has reached its generation."
         )
-    return lines, ready and not unsound
+    return lines, ready and not unsound and not unjudged
 
 
 def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
@@ -328,7 +360,13 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     make.add_argument("--ledger", required=True, help="12 digits of the battle ledger's hash")
     make.add_argument("--games", type=int, required=True, help="of a generation, baselines too")
     make.add_argument("--generations", type=int, required=True, help="of every run")
-    make.add_argument("--seeds", type=int, nargs=2, required=True, metavar=("A", "B"))
+    make.add_argument(
+        "--seeds",
+        type=int,
+        nargs="+",
+        required=True,
+        help="one, or two: each gives a run of either arm",
+    )
     make.add_argument(
         "--trial-result", type=Path, required=True, help="what `scripts.trial result` printed"
     )

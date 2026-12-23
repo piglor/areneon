@@ -12,11 +12,12 @@ import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.run_limits import read_limits
 
-from scripts import native_profile, run_host, start_run
+from scripts import learning_rate_pilot, native_profile, run_host, start_run
 from scripts import trial as tr
 
 ROOT = Path(__file__).resolve().parents[2]
 NAMES = (run_host.ROOT / "tests/native_ledger_names.py").read_text()
+STEADY = learning_rate_pilot.rate(ROOT, "steady")
 
 
 def ledger_form() -> tuple[Path, dict[str, Any]]:
@@ -138,13 +139,13 @@ def test_prepare_prints_the_configs(
     ]
 
 
-def timed(root: Path, key: str, seconds: int) -> None:
+def timed(root: Path, key: str, seconds: int, rate: dict[str, Any] = STEADY) -> None:
     phases = {"play": seconds * 600, "train": seconds * 400}
     plan = {"games": 1536, "baseline_games": [{"games": 384}, {"games": 384}]}
     for name, value in (
         ("metrics/g000002.json", {"phase_ms": phases, "counts": {"games": 2000}}),
         ("native/g000002.json", {"routed_games": 3}),
-        ("run-config.json", {"generation": plan}),
+        ("run-config.json", {"generation": plan, "ppo": {"gamma": 1} | rate}),
     ):
         path = root / ".tmp/runs" / key / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -165,35 +166,57 @@ def test_the_result_is_the_cost_of_every_size(
     assert "trial-control has no record" in capsys.readouterr().err
     timed(root, tr.CONTROL, 800)
     code, found = answer(root, capsys)
-    # Two seeds of 40 generations of each kind: 80 x 1,800 s is 40 hours, and 10 on top.
+    # 40 of each kind: 40 x 1,800 s is 20 hours, and 10 on top; a second seed is 20 more.
+    names = ("size", "estimated", "hours_of_the_runs", "cost", "second_seed_adds")
     assert (code, "money" in found) == (0, False)
     assert found["sizes"] == [
-        {"size": "768x40", "estimated": True, "hours_of_the_runs": 13.3, "cost": 11.67},
-        {"size": "2304x40", "estimated": False, "hours_of_the_runs": 40.0, "cost": 25.0},
-        {"size": "768x120", "estimated": True, "hours_of_the_runs": 40.0, "cost": 25.0},
+        dict(zip(names, row, strict=True))
+        for row in (
+            ("768x40", True, 6.7, 8.33, 3.33),
+            ("2304x40", False, 20.0, 15.0, 10.0),
+            ("768x120", True, 20.0, 15.0, 10.0),
+        )
     ]
+    assert found["learning_rate"] == "steady"
     assert found["runs"][tr.SHEET]["phase_seconds"] == {"play": 600, "train": 400}
     assert found["runs"][tr.SHEET]["routed_games"] == 3
 
 
 @pytest.mark.parametrize(
-    ("money", "code", "verdicts"),
-    [("25", 0, ["go", "go", "go"]), ("24.99", 0, ["go", "stop", "stop"]), ("11", 1, ["stop"] * 3)],
+    ("money", "code", "verdicts", "with_two"),
+    [
+        ("25", 0, ["go", "go", "go"], ["go", "go", "go"]),
+        ("24.99", 0, ["go", "go", "go"], ["go", "stop", "stop"]),
+        ("14.99", 0, ["go", "stop", "stop"], ["go", "stop", "stop"]),
+        ("8", 1, ["stop"] * 3, ["stop"] * 3),
+    ],
 )
-def test_a_limit_is_compared_with_every_size(
-    root: Path, capsys: pytest.CaptureFixture[str], money: str, code: int, verdicts: list[str]
-) -> None:
+def test_a_limit_is_compared_with_every_size(  # noqa: PLR0913, PLR0917
+    root: Path, capsys: pytest.CaptureFixture[str],
+    money: str, code: int, verdicts: list[str], with_two: list[str],
+) -> None:  # fmt: skip
     timed(root, tr.SHEET, 1000)
     timed(root, tr.CONTROL, 800)
     got, found = answer(root, capsys, "--money", money)
     assert (got, [one["verdict"] for one in found["sizes"]]) == (code, verdicts)
+    assert [one["verdict_with_two_seeds"] for one in found["sizes"]] == with_two
+
+
+@pytest.mark.parametrize("other", [{"epochs": 2}, learning_rate_pilot.rate(ROOT, "rising")])
+def test_a_trial_that_mixed_its_learning_rates_or_ran_at_no_known_one_has_no_result(
+    root: Path, capsys: pytest.CaptureFixture[str], other: dict[str, Any]
+) -> None:
+    timed(root, tr.SHEET, 1000)
+    timed(root, tr.CONTROL, 800, rate=other)
+    assert tr.main(["result"], root=root) == 1
+    assert "did not learn at one of the pilot's" in capsys.readouterr().err
 
 
 def test_another_size_can_be_asked_for(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     timed(root, tr.SHEET, 1000)
     timed(root, tr.CONTROL, 800)
     _, found = answer(root, capsys, "--size", "2304x20")
-    assert [(one["size"], one["cost"]) for one in found["sizes"]] == [("2304x20", 15.0)]
+    assert [(one["size"], one["cost"]) for one in found["sizes"]] == [("2304x20", 10.0)]
 
 
 @pytest.mark.parametrize(

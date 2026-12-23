@@ -11,8 +11,9 @@ Nothing but `.tmp/` is written, and no credential is read.
 
 `start` becomes the watchdog of one of the two runs, through `scripts/start_run.py`, with the trial's fixed settings.
 
-`result` reads what the two runs recorded of their second generation and says what the experiment would cost in each size.
-With `--money`, the most it may cost, it also says for each size whether it fits. Exit code 0: the costs are there, and
+`result` reads what the two runs recorded of their second generation and says what the experiment would cost in each size,
+with one seed (a run of either kind) and what a second seed adds.
+With `--money`, the most it may cost, it also says for each size whether one seed fits, and whether two do. Exit code 0: the costs are there, and
 with `--money` at least one size fits; 1: none fits, or a run has no second generation; 2: a wrong command.
 """
 
@@ -41,7 +42,6 @@ ROWS = {SHEET: "probe-damage-sheet/1", CONTROL: "probe-damage/4"}
 PLACEHOLDER = "0" * 64
 #: The first generation also carries the start, so the second is the one that is timed.
 TIMED = 2
-RUNS_PER_ARM = 2
 #: The most moves one Pokemon can show: four of a disguised one, four of the one it looks like, and Struggle.
 MAX_MOVES = 9
 #: The settings file of the native engine, and the learner's micro-batch on a card with 24 GB or more.
@@ -221,6 +221,22 @@ def second_generation(run_dir: Path) -> dict[str, Any]:
     }
 
 
+def learned_at(root: Path, runs: Path) -> str:
+    """The name of the learning rate both runs learned at."""
+    variants = json.loads((root / learning_rate_pilot.DECLARATION).read_text(encoding="utf-8"))[
+        "variants"
+    ]
+    settings = {setting for variant in variants.values() for setting in variant}
+    found = set()
+    for key in ROWS:
+        ppo = json.loads((runs / key / "run-config.json").read_text(encoding="utf-8"))["ppo"]
+        used = {setting: ppo[setting] for setting in settings if setting in ppo}
+        found |= {name for name, variant in variants.items() if variant == used} or {None}
+    if len(found) != 1 or None in found:
+        raise Refused("the two runs did not learn at one of the pilot's learning rates")
+    return str(found.pop())
+
+
 def size(text: str) -> tuple[int, int]:
     """`768x120`: games of a generation, and generations of each run."""
     try:
@@ -233,6 +249,7 @@ def size(text: str) -> tuple[int, int]:
 
 
 def result(
+    root: Path,
     runs: Path,
     *,
     price: float,
@@ -242,10 +259,11 @@ def result(
 ) -> dict[str, Any]:
     """What the experiment would cost in each size, at the speed the trial had on this machine."""
     timed = {key: second_generation(runs / key) for key in ROWS}
+    rate = learned_at(root, runs)
     found: list[dict[str, Any]] = []
     for games, generations in sizes:
         seconds = sum(run["seconds"] * games / run["games"] for run in timed.values())
-        hours = RUNS_PER_ARM * generations * seconds / 3600
+        hours = generations * seconds / 3600  # one seed: a run of either kind
         cost = (hours + extra_hours) * price
         found.append(
             {
@@ -254,11 +272,26 @@ def result(
                 "estimated": any(run["games"] != games for run in timed.values()),
                 "hours_of_the_runs": round(hours, 1),
                 "cost": round(cost, 2),
+                "second_seed_adds": round(hours * price, 2),
             }
-            | ({} if money is None else {"verdict": "go" if cost <= money else "stop"})
+            | (
+                {}
+                if money is None
+                else {
+                    "verdict": "go" if cost <= money else "stop",
+                    "verdict_with_two_seeds": "go" if cost + hours * price <= money else "stop",
+                }
+            )
         )
     limit = {} if money is None else {"money": money}
-    return {"runs": timed, "price": price, "hours_on_top": extra_hours, **limit, "sizes": found}
+    return {
+        "learning_rate": rate,
+        "runs": timed,
+        "price": price,
+        "hours_on_top": extra_hours,
+        **limit,
+        "sizes": found,
+    }
 
 
 def _count(text: str) -> int:
@@ -313,6 +346,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
                 print(path.relative_to(root))
             return 0
         found = result(
+            root,
             root / args.runs,
             price=args.price,
             money=args.money,
