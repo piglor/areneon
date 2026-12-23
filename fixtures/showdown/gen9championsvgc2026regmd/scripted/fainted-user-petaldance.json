@@ -1,0 +1,389 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: hand-written teams and choices",
+  "id": "fainted-user-petaldance",
+  "what": "Rocky Helmet knocks the user out in the middle of its Petal Dance: what the hit still does for a user at 0 HP.",
+  "seed": "sodium,11111111111111111111111111111111",
+  "max_turns": 4,
+  "teams": {
+    "p1": [
+      {
+        "name": "Meganium",
+        "species": "Meganium",
+        "item": "",
+        "ability": "Leaf Guard",
+        "moves": [
+          "Petal Dance",
+          "Swords Dance"
+        ],
+        "nature": "Modest",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Noivern",
+        "species": "Noivern",
+        "item": "",
+        "ability": "Telepathy",
+        "moves": [
+          "Super Fang",
+          "Protect",
+          "Tailwind"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Thick Fat",
+        "moves": [
+          "Protect",
+          "Rest"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Purifying Salt",
+        "moves": [
+          "Protect",
+          "Recover"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Synchronize",
+        "moves": [
+          "Protect",
+          "Moonlight"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Blastoise",
+        "species": "Blastoise",
+        "item": "",
+        "ability": "Torrent",
+        "moves": [
+          "Protect",
+          "Yawn"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ],
+    "p2": [
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "Rocky Helmet",
+        "ability": "Marvel Scale",
+        "moves": [
+          "Coil",
+          "Recover"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 32,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Noivern",
+        "species": "Noivern",
+        "item": "",
+        "ability": "Telepathy",
+        "moves": [
+          "Super Fang",
+          "Protect",
+          "Tailwind"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Thick Fat",
+        "moves": [
+          "Protect",
+          "Rest"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Purifying Salt",
+        "moves": [
+          "Protect",
+          "Recover"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Synchronize",
+        "moves": [
+          "Protect",
+          "Moonlight"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Blastoise",
+        "species": "Blastoise",
+        "item": "",
+        "ability": "Torrent",
+        "moves": [
+          "Protect",
+          "Yawn"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1234",
+      "move 2, move 3",
+      "move 2, move 3",
+      "move 2, move 3",
+      "move 1, move 3",
+      "switch 3, pass"
+    ],
+    "p2": [
+      "team 1234",
+      "move 1, move 1 1",
+      "move 1, move 1 1",
+      "move 1, move 1 1",
+      "move 1, move 3"
+    ]
+  },
+  "shows": [
+    "|move|p1a: Meganium|Petal Dance|p2a: Milotic",
+    "|-supereffective|p2a: Milotic|1",
+    "|-damage|p2a: Milotic|36/100",
+    "|-damage|p1a: Meganium|0 fnt|[from] item: Rocky Helmet|[of] p2a: Milotic",
+    "|faint|p1a: Meganium"
+  ]
+}
