@@ -33,14 +33,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::{BufRead, Write};
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 
+use areneon_loop::host::Host;
 use areneon_loop::json::Json;
 use areneon_loop::policy_id::Bucket;
 use areneon_loop::record::NativeGameRecord;
+use rayon::ThreadPool;
 use serde_json::Value;
 
-use crate::core::{EncoderSetup, PlanRow, Setup};
+use crate::core::{EncoderSetup, PlanRow, PortEngine, Setup, worker_pool};
 use events::{
     ContractError, RecordCheck, Report, end_lines, record_line, split_stats, with_skips,
     write_environment,
@@ -118,6 +120,9 @@ pub struct Args {
     /// One request per process, or many.
     pub requests: RequestMode,
     pub regime: String,
+    /// Whether the closed and the open games of a request are played at the same time, or one regime after the other. The
+    /// games are the same; together takes fewer calls of the policy and more memory.
+    pub regimes_together: bool,
     pub damage_aware_config: Option<String>,
     /// The ring client's arguments, exactly when the policy is [`PolicyKind::Ring`].
     pub ring: Option<RingArgs>,
@@ -155,6 +160,27 @@ pub enum PolicyKind {
     Ring,
 }
 
+/// The names [`parse_args`] takes.
+const KNOWN_ARGUMENTS: [&str; 17] = [
+    "dex",
+    "open-dex",
+    "root",
+    "encoder-config",
+    "policy",
+    "rows",
+    "slots",
+    "requests",
+    "regime",
+    "regimes",
+    "damage-aware-config",
+    "ring-fd",
+    "ring-req-fd",
+    "ring-done-fd",
+    "service-pid",
+    "encoder-version",
+    "environment",
+];
+
 /// The arguments of the command line (`--name value` pairs).
 ///
 /// # Errors
@@ -174,25 +200,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
             return Err(usage("an argument is given once"));
         }
     }
-    let known = [
-        "dex",
-        "open-dex",
-        "root",
-        "encoder-config",
-        "policy",
-        "rows",
-        "slots",
-        "requests",
-        "regime",
-        "damage-aware-config",
-        "ring-fd",
-        "ring-req-fd",
-        "ring-done-fd",
-        "service-pid",
-        "encoder-version",
-        "environment",
-    ];
-    if found.keys().any(|k| !known.contains(k)) {
+    if found.keys().any(|k| !KNOWN_ARGUMENTS.contains(k)) {
         return Err(usage("an argument is not one this worker takes"));
     }
     let need = |key: &str| {
@@ -238,6 +246,11 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
     if !matches!(regime, "closed" | "open") {
         return Err(usage("--regime is closed or open"));
     }
+    let regimes_together = match found.get("regimes").copied().unwrap_or("apart") {
+        "apart" => false,
+        "together" => true,
+        _ => return Err(usage("--regimes is apart or together")),
+    };
     let requests = match found.get("requests").copied().unwrap_or("single") {
         "single" => RequestMode::Single,
         "session" => RequestMode::Session,
@@ -255,6 +268,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         slots: number("slots")?.unwrap_or(DEFAULT_SLOTS),
         requests,
         regime: regime.to_owned(),
+        regimes_together,
         damage_aware_config: found.get("damage-aware-config").map(|v| (*v).to_owned()),
         ring,
     })
@@ -546,22 +560,31 @@ fn play_on(
         &policy.environment().map_err(|e| Fail::Failure(e.0))?,
     )?;
     if !any_open {
-        let (records, report) = play_group(
-            request,
-            args,
-            (&args.dex, &args.regime),
-            damage,
-            policy,
-            send,
-        )?;
+        let group = make_group(request, args, (&args.dex, &args.regime), damage, None)?;
+        let (records, report) = play_groups(vec![group], request, policy, send)?;
         return Ok(end_lines(records, Some(&report)));
     }
     // An open-sheet entry is played on the open format's export, recorded and validated as open: the entries of each
-    // regime are one host of their own, one after the other on the same policy, and the attempt reports their sum.
+    // regime are one host of their own. The hosts play one after the other, or at the same time on the same threads; the
+    // policy is the same, and the attempt reports their sum.
     let (open, closed): (Vec<Entry>, Vec<Entry>) =
         request.entries.iter().cloned().partition(|e| e.open);
+    let pool = if args.regimes_together {
+        let threads = worker_pool(request.threads)
+            .map_err(|_| failure("the threads of the engine cannot be started"))?;
+        Some(Arc::new(threads))
+    } else {
+        None
+    };
     let mut records = 0;
     let mut total: Option<Report> = None;
+    let mut play_now = |groups: Vec<Group>| -> Result<(), Fail> {
+        let (found, report) = play_groups(groups, request, policy, send)?;
+        records += found;
+        total = Some(sum_reports(total.take(), report));
+        Ok(())
+    };
+    let mut waiting = Vec::new();
     for (entries, is_open) in [(closed, false), (open, true)] {
         if entries.is_empty() {
             continue;
@@ -577,27 +600,36 @@ fn play_on(
             entries,
             ..request.clone()
         };
-        let (dex, record) = if is_open {
+        let regime = if is_open {
             (open_dex.unwrap_or_default(), "open")
         } else {
             (args.dex.as_str(), args.regime.as_str())
         };
         let group_damage = damage_aware_config(&sub, args)?;
-        let (found, report) = play_group(&sub, args, (dex, record), group_damage, policy, send)?;
-        records += found;
-        total = Some(match total {
-            None => report,
-            Some(mut sum) => {
-                add_counts(&mut sum.stats, &report.stats);
-                add_counts(&mut sum.stages, &report.stages);
-                sum.seats.extend(report.seats);
-                sum.skipped.extend(report.skipped);
-                sum.forfeits.extend(report.forfeits);
-                sum
-            }
-        });
+        let group = make_group(&sub, args, regime, group_damage, pool.clone())?;
+        if args.regimes_together {
+            waiting.push(group);
+        } else {
+            play_now(vec![group])?;
+        }
+    }
+    if !waiting.is_empty() {
+        play_now(waiting)?;
     }
     Ok(end_lines(records, total.as_ref()))
+}
+
+/// The report of two plays: the sum of their counters, and what each says of its games.
+fn sum_reports(total: Option<Report>, more: Report) -> Report {
+    let Some(mut sum) = total else {
+        return more;
+    };
+    add_counts(&mut sum.stats, &more.stats);
+    add_counts(&mut sum.stages, &more.stages);
+    sum.seats.extend(more.seats);
+    sum.skipped.extend(more.skipped);
+    sum.forfeits.extend(more.forfeits);
+    sum
 }
 
 /// Add the whole-number counters of `more` to those of `total`, by name (a name `total` lacks is added).
@@ -618,19 +650,19 @@ fn add_counts(total: &mut Json, more: &Json) {
     }
 }
 
-/// One host over `request`'s entries, all of one regime (`dex_path`, and the name its games are recorded under): its
-/// checked records go to `send`; how many there were and the counters of its play are returned. The policy's replay
-/// counter is read as a difference, so the counters are this host's.
-fn play_group(
+/// A host over the entries of one regime, and the check its records go through.
+type Group = (Host<PortEngine>, RecordCheck);
+
+/// The host over `request`'s entries, all of one regime (`dex_path`, and the name its games are recorded under), on `pool`
+/// (`None`: threads of its own).
+fn make_group(
     request: &WaveRequest,
     args: &Args,
     (dex_path, record): (&str, &str),
     damage: Option<Value>,
-    policy: &mut dyn PolicyPort,
-    send: &mut SendRecord<'_>,
-) -> Result<(usize, Report), Fail> {
+    pool: Option<Arc<ThreadPool>>,
+) -> Result<Group, Fail> {
     let buckets = buckets_with(args.rows);
-    let replays_before = policy.replays();
     let slots = slots_for(request.entries.len(), args.slots);
     let widest = buckets.last().map_or(0, |b| b.max_candidates as usize);
     let team_sets: Vec<Value> = request
@@ -662,41 +694,61 @@ fn play_group(
         priors_dir: Some(request.priors_dir()),
     };
     let damage_text = damage.map(|v| v.to_string());
-    let mut host = setup
-        .build_with(damage_text.as_deref())
+    let host = setup
+        .build_on(damage_text.as_deref(), pool, |engine| engine)
         .map_err(|e| Fail::Failure(format!("the host cannot be set up: {e}")))?
         .skipping();
-    let mut check = RecordCheck::new(request);
+    Ok((host, RecordCheck::new(request)))
+}
+
+/// Play the groups at the same time: their checked records go to `send`; how many there were and the sum of the groups'
+/// counters are returned. The policy's replay counter is read as a difference, so the counters are this play's;
+/// the forward passes are shared, so they count once, with the first group's.
+fn play_groups(
+    groups: Vec<Group>,
+    request: &WaveRequest,
+    policy: &mut dyn PolicyPort,
+    send: &mut SendRecord<'_>,
+) -> Result<(usize, Report), Fail> {
+    let (mut hosts, mut checks): (Vec<_>, Vec<_>) = groups.into_iter().unzip();
+    let replays_before = policy.replays();
     let played = driver::play(
-        &mut host,
+        &mut hosts,
         &mut *policy,
         request.sampling.temperature_ppm,
-        &mut |record| check.take(record).map_err(|e| e.0).and_then(&mut *send),
+        &mut |place, record| {
+            checks[place]
+                .take(record)
+                .map_err(|e| e.0)
+                .and_then(&mut *send)
+        },
     )
     .map_err(|e| Fail::Failure(e.to_string()))?;
-    let records = check.finish(&played.skipped, &played.forfeits)?;
-    let (stats, stages) = split_stats(
-        host.stats(),
-        played.rows,
+    let mut shared = (
         policy.replays().saturating_sub(replays_before),
         played.policy_ns,
-    )?;
-    let stats = with_skips(stats, &played.skipped)?;
-    let per_seat = host
-        .seat_reports()
-        .iter()
-        .map(areneon_loop::damage_seat::GameReport::to_json)
-        .collect::<Vec<Json>>();
-    Ok((
-        records,
-        Report {
-            stats,
+    );
+    let mut records = 0;
+    let mut total: Option<Report> = None;
+    for ((host, check), found) in hosts.iter().zip(checks).zip(played.hosts) {
+        records += check.finish(&found.skipped, &found.forfeits)?;
+        let (replays, policy_ns) = std::mem::take(&mut shared);
+        let (stats, stages) = split_stats(host.stats(), found.rows, replays, policy_ns)?;
+        let report = Report {
+            stats: with_skips(stats, &found.skipped)?,
             stages,
-            seats: per_seat,
-            skipped: played.skipped,
-            forfeits: played.forfeits,
-        },
-    ))
+            seats: host
+                .seat_reports()
+                .iter()
+                .map(areneon_loop::damage_seat::GameReport::to_json)
+                .collect(),
+            skipped: found.skipped,
+            forfeits: found.forfeits,
+        };
+        total = Some(sum_reports(total, report));
+    }
+    let report = total.ok_or_else(|| failure("a play has at least one group"))?;
+    Ok((records, report))
 }
 
 /// Write one event and flush it; whether the output took it.
@@ -917,6 +969,15 @@ mod tests {
             refused(&["--slots", "x"])
                 .to_string()
                 .contains("whole numbers")
+        );
+        assert!(!a.regimes_together);
+        let together = |value| parse_args(&argv(&["--regimes", value])).map(|a| a.regimes_together);
+        assert_eq!(together("together"), Ok(true));
+        assert_eq!(together("apart"), Ok(false));
+        assert!(
+            refused(&["--regimes", "mixed"])
+                .to_string()
+                .contains("apart or together")
         );
         assert!(
             refused(&["--regime", "half"])

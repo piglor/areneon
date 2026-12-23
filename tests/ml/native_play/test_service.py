@@ -648,6 +648,27 @@ def test_the_open_format_export_is_handed_to_every_worker(tmp_path: Path) -> Non
     ]  # fmt: skip
 
 
+def test_how_the_two_sheet_regimes_are_played_comes_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    args = service_module.parse_args(base)
+
+    def told() -> list[str]:
+        return service_module.worker_arguments(args, tmp_path / "c.json", "/r")[4:]
+
+    monkeypatch.delenv(service_module.REGIMES_ENV, raising=False)
+    assert told() == []
+    for value, expected in (("", []), ("apart", ["--regimes", "apart"])):
+        monkeypatch.setenv(service_module.REGIMES_ENV, value)
+        assert told() == expected
+    monkeypatch.setenv(service_module.REGIMES_ENV, "together")
+    assert told() == ["--regimes", "together"]
+    monkeypatch.setenv(service_module.REGIMES_ENV, "mixed")
+    with pytest.raises(ServiceError, match="apart, together"):
+        told()
+
+
 def test_a_control_service_starts_its_workers_in_session_mode(tmp_path: Path) -> None:
     """A run-lifetime service's workers serve a request line for each generation until their
     input ends; without --control a worker serves one request."""

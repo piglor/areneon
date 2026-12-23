@@ -150,7 +150,7 @@ export function machineDifferences(profile: NativeProfile, machine: ReadMachine)
 }
 
 /** Variables of the environment that change how fast a run plays: recorded, not refused (the training loop's `SPEED_VARIABLES`). */
-export const SPEED_VARIABLES = ["ARENEON_RINV_CACHE", "CUBLAS_WORKSPACE_CONFIG", "CUDA_VISIBLE_DEVICES", "MALLOC_ARENA_MAX", "MKL_NUM_THREADS", "NODE_OPTIONS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "PYTORCH_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF", "RAYON_NUM_THREADS", "UV_THREADPOOL_SIZE"] as const;
+export const SPEED_VARIABLES = ["ARENEON_NATIVE_REGIMES", "ARENEON_RINV_CACHE", "CUBLAS_WORKSPACE_CONFIG", "CUDA_VISIBLE_DEVICES", "MALLOC_ARENA_MAX", "MKL_NUM_THREADS", "NODE_OPTIONS", "OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "PYTORCH_ALLOC_CONF", "PYTORCH_CUDA_ALLOC_CONF", "RAYON_NUM_THREADS", "UV_THREADPOOL_SIZE"] as const;
 export const speedEnvironment = (env: Readonly<Record<string, string | undefined>>, root: string): Record<string, string> =>
   Object.fromEntries(SPEED_VARIABLES.flatMap((name) => (env[name] === undefined ? [] : [[name, keptText(env[name], root)]])));
 
