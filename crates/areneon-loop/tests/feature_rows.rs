@@ -410,44 +410,59 @@ fn a_row_never_depends_on_who_answered() {
     assert!(compared > 0 && native > 0 && pinned > 0 && mixed > 0);
 }
 
-/// The sets of the state on the field, in closed and open games: the reference's rows. The pinned probe answers a query that declares an
-/// ability even where the ledger admits everything, because the native one does not read that field.
+/// The sets of the state on the field, in closed and open games: the reference's rows, whoever answers. The pinned probe answers a query
+/// that declares an ability even where the ledger admits everything, because the native one does not read that field.
 #[test]
-fn the_sets_of_the_state_on_the_field_are_served_and_a_declared_ability_goes_to_the_pinned_probe() {
+fn the_sets_of_the_state_on_the_field_never_depend_on_who_answered() {
     let Some(files) = reference_in("ARENEON_FIELD_STATE_REF") else {
         return;
     };
-    let (mut compared, mut native, mut declared) = (0, 0, 0);
-    for (name, file) in &files {
-        let answers = answers(file);
-        for set in ["probe-damage/4", "probe-damage-sheet/1"] {
-            let serving = serving_of(set, file, Ledger::Full, &answers);
-            assert_eq!(serving.names().0, set);
-            for ((index, features), record) in play(file, &serving)
-                .iter()
-                .zip(file["records"].as_array().unwrap())
-            {
-                if record.get("refusal").is_some() {
-                    assert!(features.is_err(), "{name} {set}: line {index}");
-                    continue;
+    for set in ["probe-damage/4", "probe-damage-sheet/1"] {
+        for regime in ["closed", "open"] {
+            let (mut compared, mut native, mut declared, mut pinned, mut mixed) = (0, 0, 0, 0, 0);
+            for (name, file) in files.iter().filter(|(_, f)| f["team_sheets"] == regime) {
+                let answers = answers(file);
+                for ledger in [Ledger::Empty, Ledger::Half, Ledger::Full] {
+                    let serving = serving_of(set, file, ledger, &answers);
+                    assert_eq!(serving.names().0, set);
+                    let got = play(file, &serving);
+                    let want = file["records"].as_array().unwrap();
+                    assert_eq!(got.len(), want.len(), "{name} {set} {ledger:?}");
+                    for ((index, features), record) in got.iter().zip(want) {
+                        if record.get("refusal").is_some() {
+                            assert!(features.is_err(), "{name} {set} {ledger:?}: line {index}");
+                            continue;
+                        }
+                        assert_eq!(
+                            canonicalize(features.as_ref().unwrap()).unwrap(),
+                            canonicalize(&record["value"][set]).unwrap(),
+                            "{name} {set} {ledger:?}: line {index}"
+                        );
+                        compared += 1;
+                    }
+                    let counts = serving.counts();
+                    match ledger {
+                        Ledger::Empty => {
+                            assert_eq!(counts.native, 0);
+                            pinned += counts.unadmitted;
+                        }
+                        Ledger::Half => {
+                            mixed += u64::from(counts.native > 0 && counts.unadmitted > 0);
+                        }
+                        Ledger::Full => {
+                            native += counts.native;
+                            declared += counts.unadmitted;
+                        }
+                    }
                 }
-                assert_eq!(
-                    canonicalize(features.as_ref().unwrap()).unwrap(),
-                    canonicalize(&record["value"][set]).unwrap(),
-                    "{name} {set}: line {index}"
-                );
-                compared += 1;
             }
-            let counts = serving.counts();
-            native += counts.native;
-            declared += counts.unadmitted;
+            println!(
+                "{set}, {regime} games, in play: {compared} requests; {pinned} queries all pinned; {mixed} seats mixed; {native} native beside {declared} that declare an ability"
+            );
+            assert!(compared > 0 && pinned > 0 && mixed > 0 && native > 0);
+            assert!(declared < native);
         }
     }
-    println!(
-        "the state on the field in play: {compared} requests; {native} queries native, {declared} pinned"
-    );
-    assert!(compared > 0 && native > 0 && declared > 0);
-    assert!(declared < native);
 }
 
 #[test]
