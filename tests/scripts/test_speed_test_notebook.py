@@ -131,7 +131,7 @@ def test_the_machine_and_the_pins_are_checked_before_anything_is_installed_or_pl
         "np.machine_facts(",
         "st.smoke_config(",
         "st.require_time(DEADLINE",
-        "st.checkpoint_step(full",
+        "st.train(full",
         "st.play_pairs(full",
         "st.summarise(played, plan",
         "np.delete_weights(",
@@ -197,6 +197,27 @@ def test_the_pin_is_in_the_history_and_its_module_was_built_from_the_same_crates
     for path in st.MODULE_SOURCES:
         built, pinned = (_git("rev-parse", f"{c}:{path}").stdout for c in (module[1], pin))
         assert built and built == pinned, f"{path} differs between the module and the pin"
+
+
+def test_the_pinned_service_takes_the_setting_the_test_plays_with() -> None:
+    pin = _pinned()
+    helper = _git("show", f"{pin}:{MODULES['st']}").stdout
+    service = _git("show", f"{pin}:ml/areneon_ml/native_play/service.py").stdout
+    for text in (helper, service):
+        assert re.search(rf'^REGIMES_ENV = "{st.REGIMES_ENV}"$', text, re.MULTILINE)
+    assert 'REGIMES = ("apart", "together")' in service
+
+
+def test_the_result_so_far_is_shown_between_its_own_marks(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    plan = json.loads((ROOT / st.PLAN).read_text())
+    store = st.Store(tmp_path)
+    _own("show_so_far", st=st, np=np, store=store, plan=plan, COMMIT="c")(1)
+    begin, block, end = capsys.readouterr().out.splitlines()
+    assert (begin, end) == ("=== RESULT SO FAR BEGIN ===", "=== RESULT SO FAR END ===")
+    assert json.loads(block)["commit"] == "c"
+    assert "after=show_so_far" in "\n".join(_code())
 
 
 def test_the_result_is_printed_once_and_the_weights_are_deleted_in_the_last_cell() -> None:

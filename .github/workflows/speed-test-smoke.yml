@@ -53,10 +53,17 @@ jobs:
             "$GITHUB_WORKSPACE/notebooks/speed-test.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee first.log
           grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
           jq -e '.smoke_only and .ratio.warm.pairs == 1 and .routed_share_ppm == 0 and (.void | length) == 0' first.json
-          # both arms played open and closed games, and the same number of each
-          jq -e '[.runs[].sheets] | length == 2 and .[0] == .[1] and all(.[0][]; .open > 0 and .closed > 0)' first.json
+          # every run played open and closed games, and the same number of each
+          jq -e '[.runs[].sheets] | length == 3 and (unique | length) == 1 and all(.[0][]; .open > 0 and .closed > 0)' first.json
           # the training loop ran two generations on the service, and both extra runs were played
           jq -e '([.learner[].generations[]] | length) == 2 and (.native_threads | length) == 2 and ([.clock.native, .clock.showdown] | map(length) == [2, 2])' first.json
+          # the time of every phase was read, in the training loop and in the native run, and no line of the phase log was lost
+          jq -e '[.learner[] | .phases, .play_phases, .load_seconds | length] == [2, 2, 2] and ([.learner[].load_seconds[] | keys == ["encode", "reduce", "validate"]] | all)' first.json
+          jq -e '.native_phases.wave.seconds > 0 and .bad_phase_lines == 0 and ([.learner[].bad_phase_lines] | add) == 0' first.json
+          # both ways of playing the sheet regimes were played and their batches counted; with one row per batch neither sends
+          # fewer, so they are not compared here
+          jq -e '[.runs[] | select(.arm != "showdown") | .policy_requests] | length == 2 and all(.[]; length == 2 and all(.[]; . > 0))' first.json
+          jq -e '.both_regimes_together | keys == ["refused"]' first.json
       - name: a rerun plays nothing again and gives the same runs
         run: |
           set -euo pipefail
