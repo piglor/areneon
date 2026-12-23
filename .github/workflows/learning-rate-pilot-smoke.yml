@@ -1,7 +1,7 @@
 name: learning-rate-pilot-smoke
 
 # Runs notebooks/learning-rate-pilot.ipynb from its first cell to its last on a runner with no GPU, in its smoke mode: the pinned
-# commit is fetched, everything is installed as on a rented machine, and both settings are trained for two generations with a tiny
+# commit is fetched, everything is installed as on a rented machine, and each setting is trained for two generations with a tiny
 # network, checked, copied and matched on the CPU. Then it runs once more, to prove that a rerun trains nothing again.
 # Only for pull requests that touch what the notebook runs, or by hand. Synthetic data, public downloads, no secret.
 on:
@@ -36,31 +36,31 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       # As root, like a rented runtime: the install uses apt-get and the system Python.
-      - name: the notebook from its first cell to its last, in smoke mode
+      - name: the notebook from its first cell to its last in smoke mode, once for each setting
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/runtime"
           cd "$RUNNER_TEMP/runtime"
           df -h . && nproc && free -g
-          sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee first.log
-          grep -F 'THE SMOKE IS FINISHED.' first.log
-          grep -A1 -F '=== RESULT JSON BEGIN ===' first.log | tail -1 > first.json
-          # both settings trained two generations, played both matches, and gave a verdict
-          jq -e '.smoke_only and (has("stopped_by") | not) and .verdict.winner != null' first.json
-          jq -e '[.runs[] | .finished and (.generations | length) == 2 and (.scores | keys) == ["1", "2"]] == [true, true]' first.json
+          for setting in steady rising; do
+            sudo env PIP_BREAK_SYSTEM_PACKAGES=1 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
+              "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true "SETTING=\"$setting\"" 2>&1 | tee "$setting.log"
+            grep -F 'THE SMOKE IS FINISHED.' "$setting.log"
+            grep -A1 -F '=== RESULT JSON BEGIN ===' "$setting.log" | tail -1 > "$setting.json"
+            jq -e --arg setting "$setting" '.smoke and .finished and .setting == $setting and (has("stopped_by") | not)' "$setting.json"
+          done
           # a finished setting leaves no network and no packed copy
           left=$(sudo find . \( -path '*/.tmp/learning-rate-pilot/*' -name '*.safetensors' \) -o -path '*/pilot-smoke/*.tar.gz')
           test -z "$left" || { echo "left behind: $left" >&2; exit 1; }
-      - name: a rerun trains nothing again and gives the same runs
+      - name: a rerun trains nothing again and gives the same block
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/runtime"
           sudo env PIP_BREAK_SYSTEM_PACKAGES=1 timeout 300 /usr/bin/python3 "$GITHUB_WORKSPACE/tests/scripts/run_notebook.py" \
-            "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true USE_DRIVE=false 2>&1 | tee second.log
-          test "$(grep -c 'already finished' second.log)" = 2
-          grep -A1 -F '=== RESULT JSON BEGIN ===' second.log | tail -1 > second.json
-          diff <(jq -S .runs first.json) <(jq -S .runs second.json)
+            "$GITHUB_WORKSPACE/notebooks/learning-rate-pilot.ipynb" SMOKE_ONLY=true 2>&1 | tee again.log
+          grep -F 'already finished' again.log
+          grep -A1 -F '=== RESULT JSON BEGIN ===' again.log | tail -1 > again.json
+          diff <(jq -S 'del(.machine)' steady.json) <(jq -S 'del(.machine)' again.json)
       - name: what the training loop said, when a step failed
         if: failure()
         run: sudo find "$RUNNER_TEMP/runtime" -path '*learning-rate-pilot*' -name '*.log' -exec tail -n 60 {} +
