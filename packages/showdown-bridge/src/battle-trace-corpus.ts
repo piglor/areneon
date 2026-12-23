@@ -1,7 +1,8 @@
 // The committed battles the battle-level differential records (ADR-028 section 5 "Corpora", #1462): each as a `TraceSpec` the
 // recorder can play, with the actors its corpus was played by. The golden battle (first legal choice, 300-turn cap), the
 // random-play corpus and the singles (random-legal), the `unavailable/` corpus (pending-first) and the targeted
-// `search-fidelity/` corpus (each seat's recorded actor kind); all but the golden battle are cut at 30 turns as captured.
+// `search-fidelity/` corpus (each seat's recorded actor kind), all but the golden battle cut at 30 turns as captured; and the `scripted/`
+// battles of rare interactions, every choice written out (`scripted-corpus.ts`).
 // `transform/battle.json` is not here: it was cut from a league game and holds no choices, so it cannot be played again.
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -10,6 +11,7 @@ import { firstLegal, GOLDEN_DIR, GOLDEN_FORMAT, GOLDEN_SEED, syntheticTeam } fro
 import { loadRandomCorpus, pendingFirstActor, RANDOM_DIR, RANDOM_MAX_TURNS, type RandomBattleFile, UNAVAILABLE_DIR } from "./random-corpus.ts";
 import { randomLegalActor } from "./random-legal.ts";
 import type { Actor, Player } from "./runner.ts";
+import { loadScriptedCorpus, scriptedActor } from "./scripted-corpus.ts";
 import { FIDELITY_DIR } from "./search-fidelity-corpus.ts";
 
 /** One-battle corpora beside the random one, each `<dir>/battle.json`, played random-legal against random-legal. */
@@ -35,7 +37,7 @@ const specOf = (corpus: string, b: RandomBattleFile & { actors?: Record<Player, 
   },
 });
 
-/** The committed corpora, in a fixed order: golden, random, unavailable, the singles, search-fidelity. Actors are fresh per call. */
+/** The committed corpora, in a fixed order: golden, random, unavailable, the singles, search-fidelity; `scripted` only by name. Actors are fresh per call. */
 export function committedBattles(corpora: readonly string[] = ["golden", "random", "unavailable", "singles", "search-fidelity"]): CommittedBattle[] {
   const out: CommittedBattle[] = [];
   const team = syntheticTeam();
@@ -49,6 +51,8 @@ export function committedBattles(corpora: readonly string[] = ["golden", "random
       }
     } else if (corpus === "search-fidelity") {
       for (const b of loadRandomCorpus(FIDELITY_DIR) as (RandomBattleFile & { actors: Record<Player, string> })[]) out.push(specOf(corpus, b, (p) => b.actors[p]));
+    } else if (corpus === "scripted") {
+      for (const b of loadScriptedCorpus()) out.push({ corpus, spec: { battle_id: `${corpus}/${b.id}`, format_id: GOLDEN_FORMAT, seed: b.seed, teams: b.teams, actors: { p1: scriptedActor(b.choices.p1), p2: scriptedActor(b.choices.p2) }, max_turns: b.max_turns } });
     } else throw new Error(`no committed corpus named ${corpus}`);
   }
   return out;
