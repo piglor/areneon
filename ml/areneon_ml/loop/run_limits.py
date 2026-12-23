@@ -49,6 +49,12 @@ REFUSALS = {
     "native_changed": "an installed native file or the ledger is not the one the setup recorded",
     "ledger_other": "the run config declares another ledger than the installed one",
     "probe_not_served": "the run config names a native probe, which native play does not serve yet",
+    "native_play_slow": "the run config names a native engine, but the start has neither"
+    " --native-profile nor --native-wave, so the run would play on the slow path; give"
+    " --native-profile config/native-play/<name>.json, or --allow-slow-native to want it so",
+    "native_profile_missing": "--native-wave without --native-profile plays with settings no speed"
+    " test describes; give --native-profile config/native-play/<name>.json, or"
+    " --unmeasured-native-settings to type them by hand",
     "watch_state_invalid": "the watchdog's own state of this run cannot be read",
     "watch_state_missing": "the run has generations but no state of a watchdog; if no watchdog ever"
     " watched it, say so with --never-watched",
@@ -162,6 +168,8 @@ class Start:
     head: str
     dirty: bool
     stopped: bool
+    #: The owner wants a native run on the slow path (``--allow-slow-native``).
+    slow_native: bool = False
 
 
 #: Where the run-host setup records what it installed: the commit and, for the native engine, the
@@ -215,6 +223,17 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     return codes
 
 
+def _native_play_codes(start: Start, raw: Mapping[str, Any], names: Sequence[str]) -> list[str]:
+    """What keeps a native run from the fast play. The run command itself takes a start on the
+    slow path without a word, and only the time of its games shows it."""
+    backends = raw.get("generation", {}).get("backends", [])
+    if all(b.get("kind") == "probe-native" for b in backends) or "--native-profile" in names:
+        return []
+    if "--native-wave" not in names:
+        return [] if start.slow_native else ["native_play_slow"]
+    return [] if "--unmeasured-native-settings" in names else ["native_profile_missing"]
+
+
 def is_secret(name: str) -> bool:
     """Whether a variable or an option is named like one that holds a secret, in any case."""
     return SECRET_NAME.search(name.lstrip("-").replace("-", "_").upper()) is not None
@@ -238,5 +257,6 @@ def preflight(start: Start) -> None:
     except (OSError, ValueError):
         raise PreflightError([*codes, "config_unreadable"]) from None
     codes += _config_codes(start, raw) + _host_codes(start, raw)
+    codes += _native_play_codes(start, raw, names)
     if codes:
         raise PreflightError(codes)
