@@ -101,7 +101,9 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       python as string,
       [
         "-I", "-m", "areneon_ml.loop", "run", "--config", from, "--run-dir", runDir, "--engine-data", ENGINE_DATA, "--generations", String(generations), "--node", process.execPath,
-        "--worker-python", python as string, "--backend-ledger", ledgerPath as string, "--native-wave", "--native-workers", String(WORKERS), "--native-threads", "2", ...extra,
+        "--worker-python", python as string, "--backend-ledger", ledgerPath as string, "--native-wave", "--native-workers", String(WORKERS), "--native-threads", "2",
+        // The guard counts with a real network on a GPU, 4 GiB for its service alone. This one is tiny and on the CPU, and a runner's free memory is just at that sum.
+        "--no-memory-guard", ...extra,
       ],
       // A cache of the run's own: its events say which gate each generation took.
       { cwd: ROOT, env: { ...process.env, ARENEON_WAVE_SERVICE_COMMAND: command, ARENEON_RINV_CACHE: `${runDir}-cache` }, detached: true, stdio: ["ignore", "ignore", "pipe"] },
