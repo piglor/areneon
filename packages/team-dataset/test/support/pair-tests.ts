@@ -51,16 +51,18 @@ export function fromCampaign(args: readonly string[], fault: CampaignFault = {})
     "--pair-tests-evaluation": () => "progress/g000001/progress.json",
     "--pair-identity": () => "pair-identity.json",
   };
+  // An option given twice counts once, with its last value, as the command reads it.
   const files = args.flatMap((option, i) =>
-    where[option] === undefined ? [] : (args[i + 1] as string).split(",").map((file, k) => ({ path: (where[option] as (k: number) => string)(k), size: readFileSync(file).length, sha256: createHash("sha256").update(readFileSync(file)).digest("hex") })),
+    where[option] === undefined || args.lastIndexOf(option) !== i ? [] : (args[i + 1] as string).split(",").map((file, k) => ({ path: (where[option] as (k: number) => string)(k), size: readFileSync(file).length, sha256: createHash("sha256").update(readFileSync(file)).digest("hex") })),
   );
   const dir = mkdtempSync(join(tmpdir(), "pair-campaign-"));
-  const results = JSON.parse(readFileSync(args[args.indexOf("--pair-tests") + 1] as string, "utf8")) as PairTests;
+  const results = JSON.parse(readFileSync(args[args.lastIndexOf("--pair-tests") + 1] as string, "utf8")) as PairTests;
   const settings = { policy_id: fault.policy_id ?? results.policy_id, fork_commit: "f".repeat(40), dataset_hash: "d".repeat(64), rule_sha256: "a".repeat(64), native_sha256: "b".repeat(64), processes: 1 };
   const state = { format: "pair-campaign/1", settings, used_ms: 1, sampled: true, test_end: 1, state: fault.own ?? "passed", cause: null, battle: fault.own === "difference" ? 7 : null, tests: {} };
   writeFileSync(join(dir, "campaign.json"), JSON.stringify(state));
   const own = { path: "campaign.json", size: 1, sha256: fault.unlisted === true ? "0".repeat(64) : sha(JSON.stringify(state)) };
   const list = join(dir, "files.json");
-  writeFileSync(list, JSON.stringify({ schema_version: 1, state: fault.list ?? "passed", files: [own, ...files] }));
+  const run = { schema_version: 1, data_class: "synthetic", run_key: "test-run", run_config_hash: "c".repeat(64), generation: 1, dataset_hashes: ["d".repeat(64)] };
+  writeFileSync(list, JSON.stringify({ ...run, state: fault.list ?? "passed", files: [own, ...files].sort((a, b) => (a.path < b.path ? -1 : 1)) }));
   return [...args, "--pair-campaign", list];
 }

@@ -38,7 +38,7 @@ describe("the records of an ended pair campaign", () => {
 describe("what a ledger may be built from", () => {
   const file = (path: string, digit: string) => ({ path, size: 1, sha256: digit.repeat(64) });
   const files = [file("campaign.json", "0"), file("pair-identity.json", "1"), file("pair-tests.health.json", "2"), file("pair-tests.json", "3"), file("progress/g000040/progress.json", "4"), file("shards/shard-003.jsonl", "5"), file("shards/shard-007.jsonl", "6"), file("tests/shard-000.jsonl", "7")];
-  const list = { schema_version: 1, state: "passed", files };
+  const list = { schema_version: 1, data_class: "synthetic", run_key: "r", run_config_hash: "c".repeat(64), generation: 40, state: "passed", dataset_hashes: ["d".repeat(64)], files };
 
   it("is what the list of a passed campaign names, each file as what it is", () => {
     const named = campaignEvidence(list);
@@ -47,7 +47,9 @@ describe("what a ledger may be built from", () => {
   });
 
   it("is nothing of a campaign that ended in another way, or of a list that cannot be read", () => {
-    for (const state of [...PAIR_CAMPAIGN_ENDS.filter((end) => end !== "passed"), "running", undefined]) expect(() => campaignEvidence({ ...list, state }), String(state)).toThrow("did not pass: its files are no evidence");
-    for (const raw of [null, 1, {}, { ...list, schema_version: 2 }, { ...list, files: [{ path: "x" }] }, { ...list, files: {} }]) expect(() => campaignEvidence(raw)).toThrow("cannot be read");
+    for (const state of [...PAIR_CAMPAIGN_ENDS.filter((end) => end !== "passed")]) expect(() => campaignEvidence({ ...list, state }), state).toThrow("only a campaign that passed is evidence");
+    // Everything the archive refuses is refused here as well: one reader.
+    for (const raw of [null, 1, {}, { ...list, state: "running" }, { ...list, schema_version: 2 }, { ...list, run_key: undefined }, { ...list, files: [{ path: "x" }] }, { ...list, files: {} }]) expect(() => campaignEvidence(raw)).toThrow("invalid RunCampaignFiles");
+    expect(() => campaignEvidence({ ...list, files: [...files].reverse() })).toThrow("sorted");
   });
 });
