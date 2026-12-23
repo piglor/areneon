@@ -177,6 +177,13 @@ as the decision's `tensor_sha256` (the observer's own `digest` is a placeholder 
   thread for each writer; `sheet-service.ts` is what a thread runs) and wait for its blocks, so the thread that plays goes on. The blocks
   are a pure function of the Episode, so the number of threads changes no byte. A thread that fails or ends fails the generation, and
   nothing of the attempt is committed. A session keeps its threads for the next generation; they end with their process.
+- **A helper that hangs.** A sheet thread and an audit digest process each have a limit for loading and for one piece of work (one Episode's
+  blocks, one digest), and a sheet thread has a limit for its heap. Past a limit the helper is ended and the generation fails as it does when
+  the helper dies; the error names the limit. The time a task waits for its turn, and the time in which the play process itself stands
+  still, do not count. The limits are in `config/native/helper-limits.v1.json`: for each the longest healthy piece of work that was measured,
+  and the factor it is multiplied by. For a machine that needs more, add a new file with new measurements and name it in
+  `packages/team-dataset/src/native-helper-limits.ts`. The heap limit counts objects, not buffers; a heap that fills very fast can still end
+  the whole play process.
 - **The binding builds it (MC-2, #1538).** `encoder=(root, config_json, team_sets_json, candidate_budget)` on `Host`:
   `root` holds the committed engine data, `config_json` is the `EncoderConfig` (`volatile_buckets`, `condition_buckets`,
   `max_moves`, `max_team`, `max_picks`, `stat_scale`, `turn_scale`, optionally `options` as `read_options`; no other key),
