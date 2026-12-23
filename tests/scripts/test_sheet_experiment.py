@@ -11,6 +11,7 @@ import pytest
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop import layout, run_limits
 from areneon_ml.model.encoder import ENCODER_FORMAT
+from areneon_ml.regulation import ACTIVE_OPEN_FORMAT
 
 from scripts import native_profile, run_host, start_run, trial
 from scripts import sheet_experiment as se
@@ -62,7 +63,7 @@ def test_the_arms_of_one_seed_differ_only_in_the_sheets(root: Path) -> None:
     for seed in se.SEEDS:
         sheet, control = (configs[se.run_key(arm, seed)] for arm in se.ARMS)
         assert sheet.pop("sheet_regimes") == {
-            "open_format": "gen9championsvgc2026regmdbo3",
+            "open_format": ACTIVE_OPEN_FORMAT,
             "closed_share_ppm": 500_000,
             "open_only_generations": 10,
             "closed_sheet_source": "belief",
