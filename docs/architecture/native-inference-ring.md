@@ -153,3 +153,5 @@ The service maps each ring and asks CUDA to page-lock it (`cudaHostRegister`, fl
 ## Golden image
 
 `ring-v1-tiny` is the ring of `GOLDEN_PARAMS` in `ring_layout.py`: two halves, buckets `(2 candidates, 3 rows)` and `(4, 2)`, `max_rows 3`, `slots 2`, `max_picks 2`, strides `6 3 2 1 2 4 2 1`. Half 0, `battle`, bucket 0 holds one answered request: row 0 with 2 candidates, 2 token rows and 1 own; tensor `t` holds `(t + 1) * 100 + p` at value `p` of the row's used extent; probabilities `0.25, 0.75`; `req_seq = done_seq = 1`, `live_rows = 1`; the service is `ready`. `ring-v1-tiny.json` lists every offset and the image's SHA-256. Regenerate with `uv run python -m areneon_ml.native_play.ring_layout fixtures/native-loop/ring-v1-tiny`; a change to the layout is a new `ring/N`, never an edit of `ring/1`.
+
+`ring-v2-tiny` is the same ring with a ninth stride of 10, so a `ring/2`: tensor 8, `cand_num`, holds `900 + p`. Regenerate with `--features` before the path. The Rust and the Python tests read both images.

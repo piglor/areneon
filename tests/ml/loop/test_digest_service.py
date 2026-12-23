@@ -14,10 +14,12 @@ import pytest
 from areneon_ml.loop import digest_service
 from areneon_ml.loop.digest_service import DigestRefused, DigestService
 from areneon_ml.model.encoder import Encoder
+from areneon_ml.model.options import read_options
 from areneon_ml.model.query_digest import query_digest
 from areneon_ml.regulation import active_format_sample
 
-from tests.ml.model.support import FORMAT_DIR, encoder, game, sample
+from scripts.native_encoder_options import config_with
+from tests.ml.model.support import FORMAT_DIR, TINY_ENCODER, encoder, game, sample
 from tests.ml.model.test_sheet import ON as SHEET_ENCODER
 from tests.ml.model.test_sheet import block as sheet_block
 
@@ -80,6 +82,32 @@ def test_the_opponent_sheet_is_part_of_the_digest_of_an_encoder_that_reads_it() 
     assert DigestService(reads).digest(other) != digest
     # the block and the option come together or not at all
     without = {k: v for k, v in query.items() if k != "opponent_sheet"}
+    with pytest.raises(DigestRefused, match="the encoder refused"):
+        DigestService(reads).digest(without)
+    with pytest.raises(DigestRefused, match="the encoder refused"):
+        DigestService(encoder()).digest(query)
+
+
+def test_the_played_rows_are_part_of_the_digest_of_an_encoder_with_a_feature_set() -> None:
+    full = sample("policy-query/valid/battle-features.json")
+    rows = full["candidate_features"]
+    named = {k: rows[k] for k in ("feature_set", "feature_set_hash")}
+    options = read_options("encoder", {"candidate_features": named})
+    reads = Encoder(game(), config_with(TINY_ENCODER, options))
+    query = {
+        **query_of("battle-features"),
+        "candidates": full["candidates"],
+        "candidate_features": rows,
+    }
+    digest = DigestService(reads).digest(query)
+    assert digest == query_digest(reads.encode(query))
+    # another row is another digest: the audit sees what the network was fed
+    other = json.loads(json.dumps(query))
+    row = next(r for r in other["candidate_features"]["rows"] if r["kind"] == "computed")
+    row["mean_ppm"] += 1000
+    assert DigestService(reads).digest(other) != digest
+    # the rows and the option come together or not at all
+    without = {k: v for k, v in query.items() if k != "candidate_features"}
     with pytest.raises(DigestRefused, match="the encoder refused"):
         DigestService(reads).digest(without)
     with pytest.raises(DigestRefused, match="the encoder refused"):
