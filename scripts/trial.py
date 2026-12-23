@@ -76,7 +76,12 @@ def backends(root: Path, rows: bool) -> list[dict[str, Any]]:
     native = installed["native"]
     if native is None:
         raise Refused("this machine was set up without the native engine")
-    form = native_profile.ledger_form(root, native["ledger_hash"][:12])
+    return engines(root, native["ledger_hash"][:12], rows=rows)
+
+
+def engines(root: Path, admission12: str, *, rows: bool = True) -> list[dict[str, Any]]:
+    """The `generation.backends` of a run on a committed battle ledger, and on its probe ledger for the damage rows."""
+    form = native_profile.ledger_form(root, admission12)
     with form.open(encoding="utf-8") as lines:
         header = json.loads(lines.readline())["header"]
     engine = {name: header["backend"][name] for name in ("backend_format", "backend_commit")}
@@ -154,8 +159,11 @@ def limits(run_key: str, hours: int) -> dict[str, Any]:
 def with_sources(root: Path, path: Path, run: Callable[..., str]) -> None:
     """Fill in the hashes that move with the checkout's code."""
     installed = json.loads((root / run_host.STATE / run_host.INSTALLED).read_text(encoding="utf-8"))
+    fill_sources(root, path, f"{installed['node_bin']}/node", run)
+
+
+def fill_sources(root: Path, path: Path, node: str, run: Callable[..., str]) -> None:
     script = "packages/team-dataset/scripts/run-config-sources.ts"
-    node = f"{installed['node_bin']}/node"
     path.write_text(run([node, script, "--config", str(path)], cwd=str(root)), encoding="utf-8")
 
 
@@ -169,8 +177,8 @@ def prepare(
     run: Callable[..., str] = native_profile.shell,
 ) -> list[Path]:
     template = json.loads((root / TEMPLATE).read_text(encoding="utf-8"))
-    engines = backends(root, rows)
-    configs = {key: run_config(template, key, games, engines, rows=rows) for key in ROWS}
+    found = backends(root, rows)
+    configs = {key: run_config(template, key, games, found, rows=rows) for key in ROWS}
     out = root / FILES
     fetch(out, "piglor/areneon")
     for key, config in configs.items():

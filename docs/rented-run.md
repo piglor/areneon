@@ -176,11 +176,18 @@ bucket until you decide.
 
 - [ ] **[owner]** Two private buckets without a public address: one for inputs, one for results. A bucket lock on
   `results/` for as long as you want to be safe from a mistake.
-- [ ] One run config per run, each with its own `seeds.run_key`, and `team_dataset.path` set to
-  `.tmp/inputs/<run_key>/dataset`. Everything the arms are meant to share is the same in all of them.
-- [ ] In a checkout at `COMMIT`, fill in the hashes that move with the code (the opponent sheet's source and the damage rows'
-  set, 64 zeros in a config that is written by hand):
-  `node packages/team-dataset/scripts/run-config-sources.ts --config <config> > <run_key>.json`
+- [ ] The four run configs, made at home in a checkout at `COMMIT` that has been set up (`make setup`):
+
+  ```bash
+  .venv/bin/python -m scripts.sheet_experiment --ledger <first 12 digits of the ledger's hash> \
+    --games <GAMES> --generations <GENERATIONS> --seeds <A> <B>
+  ```
+
+  They are `.tmp/sheet-experiment/<run_key>.json`: two arms, `sheet` and `control`, with the two seeds each, alike in everything the
+  arms are meant to share. The hashes that move with the code are filled in, and `declaration.json` beside them lists the config
+  hashes and the evaluation teams of each match. For another experiment write the configs yourself, each with its own
+  `seeds.run_key` and with `team_dataset.path` set to `.tmp/inputs/<run_key>/dataset`, and fill in those hashes (64 zeros in a
+  config written by hand) with `node packages/team-dataset/scripts/run-config-sources.ts --config <config> > <run_key>.json`.
 - [ ] One limits file per run (`docs/run-watchdog.md`), with `max_hours` and with `max_generations` set to `GENERATIONS`.
 - [ ] The start options of the runs are written down (`docs/training-run.md`), and are the same for every run of an arm.
 - [ ] The config hashes, the decision rule and the evaluation teams are recorded before the first game.
