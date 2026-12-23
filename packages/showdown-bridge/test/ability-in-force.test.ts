@@ -13,6 +13,7 @@ import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { MECHANICS_ADAPTER_FORMAT } from "../src/mechanics-result.ts";
 import { MechanicsQueryError, mechanicsQueryHash, type ParsedMechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
 import { probeMechanics } from "../src/mechanics-probe.ts";
+import { nativeCase } from "../src/native-probe-backend.ts";
 import { playerChannel } from "../src/player-channel.ts";
 import { declaresAbility } from "../src/query-history.ts";
 import { decodeRequest } from "../src/request.ts";
