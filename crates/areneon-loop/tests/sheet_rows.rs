@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use areneon_loop::belief::prior::{BeliefConfig, UsagePrior};
+use areneon_loop::belief::recent::MemoCounts;
 use areneon_loop::belief::sheet::{BeliefSetup, SHEET_K};
 use areneon_loop::belief::trapping::{TrapCandidate, TrapInput, TrapLevel, TrapProbe};
 use areneon_loop::belief::vocab::BeliefVocabulary;
@@ -232,12 +233,18 @@ fn run(path: &str, dir: &str, regime: Regime) {
             loud += 1;
             continue;
         }
-        let digest = found.unwrap_or_else(|e| panic!("{at}: {e}")).digest;
+        let found = found.unwrap_or_else(|e| panic!("{at}: {e}"));
+        // The hash the record will name is the recorded TypeScript block's own.
+        assert_eq!(
+            found.sheet_sha256.as_deref(),
+            want["sha256"].as_str(),
+            "{at}"
+        );
         let bare = plain
             .encode(&built.plain, kind, &[], &mut arena, 0, 0)
-            .unwrap()
-            .digest;
-        if digest != bare {
+            .unwrap();
+        assert_eq!(bare.sheet_sha256, None, "{at}");
+        if found.digest != bare.digest {
             differs += 1;
         }
         served += 1;
@@ -337,7 +344,10 @@ fn the_option_must_name_the_sheet_beliefs_feature_set_hash() {
     config.options.opponent_sheet = hash_of(reference["block_hash"].as_str().unwrap());
     // A closed encoder takes the belief's hash.
     let closed = RowEncoder::load(&root(), config, Vec::new(), Regime::Closed, 0).unwrap();
-    assert!(closed.with_sheets(serving(false)).is_ok());
+    // The memo's counts are a diagnostic of an encoder with blocks: nothing asked yet.
+    assert_eq!(closed.sheet_memo(), None);
+    let closed = closed.with_sheets(serving(false)).unwrap();
+    assert_eq!(closed.sheet_memo(), Some(MemoCounts::default()));
 }
 
 #[test]

@@ -2,12 +2,14 @@
 //! [`Ratio`] and every normaliser an integer, with no floating point. A `Ratio` is always in lowest terms with a positive
 //! denominator, so two equal values are the same value and print the same text (`num/den`).
 
+use std::collections::HashMap;
+
 use num_bigint::{BigInt, BigUint};
 use num_integer::Integer;
 use num_traits::{One, Zero};
 
 /// A reduced fraction with a positive denominator (`Ratio` of the bridge).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Ratio {
     num: BigInt,
     den: BigInt,
@@ -56,6 +58,14 @@ impl Ratio {
             num: &sign * &num / &g,
             den: &sign * &den / &g,
         })
+    }
+
+    /// `num / den` as it is, not in lowest terms; `None` for a denominator that is not positive. Its value is [`Ratio::new`]'s:
+    /// for a reader of values ([`Ratio::round_ppm`], [`Ratio::is_zero`], [`Ratio::is_one`], [`Ratio::greater`]), never for one
+    /// that prints a ratio or compares two with `==`.
+    #[must_use]
+    pub fn unreduced(num: BigInt, den: BigInt) -> Option<Self> {
+        (den > BigInt::zero()).then_some(Self { num, den })
     }
 
     /// The integer `n` as a ratio.
@@ -139,7 +149,9 @@ impl Ratio {
         &self.num * &other.den > &other.num * &self.den
     }
 
-    /// `round half up of self * 10^6`, exact (`roundPpm`; the value is non-negative).
+    /// `round half up of self * 10^6`, exact (`roundPpm`; the value is non-negative): `floor(self * 10^6 + 1/2)`. It is a
+    /// function of the value: a common factor of the numerator and the denominator is one of both sides of the division below, so
+    /// a ratio that is not in lowest terms rounds alike, a tie included.
     #[must_use]
     pub fn round_ppm(&self) -> Option<i64> {
         let ppm = BigInt::from(1_000_000);
@@ -184,10 +196,19 @@ pub fn lcm(a: &BigInt, b: &BigInt) -> BigInt {
 /// `integerise`: the values scaled by the lcm of their denominators, as integers in the same proportion.
 #[must_use]
 pub fn integerise(values: &[Ratio]) -> (BigInt, Vec<BigInt>) {
-    let scale = values
-        .iter()
-        .fold(BigInt::one(), |all, v| lcm(&all, &v.den));
-    let weights = values.iter().map(|v| &v.num * (&scale / &v.den)).collect();
+    // Most values of a list share a few denominators: what each is multiplied by is worked out once.
+    let mut times: HashMap<&BigInt, BigInt> = HashMap::new();
+    let mut scale = BigInt::one();
+    for v in values {
+        times.entry(&v.den).or_insert_with(|| {
+            scale = lcm(&scale, &v.den);
+            BigInt::zero()
+        });
+    }
+    for (den, by) in &mut times {
+        *by = &scale / *den;
+    }
+    let weights = values.iter().map(|v| &v.num * &times[&v.den]).collect();
     (scale, weights)
 }
 
@@ -235,6 +256,31 @@ mod tests {
         assert_eq!(Ratio::sum(&[r("1/3"), r("1/3"), r("1/3")]), Ratio::one());
         assert_eq!(r("1/3").num(), &BigInt::one());
         assert_eq!(r("1/3").den(), &BigInt::from(3));
+    }
+
+    #[test]
+    fn rounding_reads_the_value_alone_ties_included() {
+        let near = BigInt::from(10).pow(30);
+        let half = BigInt::from(2_000_000);
+        for factor in [BigInt::one(), BigInt::from(6), &near + BigInt::from(7)] {
+            let ppm = |num: BigInt, den: &BigInt| {
+                Ratio::unreduced(num * &factor, den * &factor)
+                    .unwrap()
+                    .round_ppm()
+            };
+            for n in [0i64, 1, 7812, 333_333, 999_999] {
+                // (2 n + 1) / 2000000 is exactly n + 1/2 ppm: up; a value just beside it goes to its own side.
+                let odd = BigInt::from(2 * n + 1);
+                assert_eq!(ppm(odd.clone(), &half), Some(n + 1));
+                let wide = &half * &near;
+                assert_eq!(ppm(&odd * &near - 1, &wide), Some(n));
+                assert_eq!(ppm(&odd * &near + 1, &wide), Some(n + 1));
+            }
+            let one = Ratio::unreduced(factor.clone(), factor.clone()).unwrap();
+            assert!(one.is_one() && !one.is_zero());
+        }
+        assert!(Ratio::unreduced(BigInt::one(), BigInt::zero()).is_none());
+        assert!(Ratio::unreduced(BigInt::one(), BigInt::from(-1)).is_none());
     }
 
     #[test]

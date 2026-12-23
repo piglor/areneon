@@ -21,7 +21,11 @@ One JSON file per run, whole numbers only. Every key is required and there are n
   "forfeit_ppm": 20000,
   "collapse_generations": [1],
   "disk_used_permille": 900,
-  "max_unpushed_generations": 3
+  "max_unpushed_generations": 3,
+  "plateau_every": 25,
+  "plateau_games": 200,
+  "plateau_score_ppm": 520000,
+  "plateau_results": 2
 }
 ```
 
@@ -38,9 +42,12 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | `collapse` | A network has collapsed at one of `collapse_generations` (`docs/checkpoint-health.md`). A warm-started run is noted, not stopped |
 | `collapse_unchecked` | That check could not be made |
 | `unreadable_generation` | A file of a committed generation is missing or not what it should be |
+| `plateau` | Every `plateau_every` generations the newest pair plays its own pair from as many generations before; `plateau_results` scores in a row are under `plateau_score_ppm` (520000 is 52%) |
+| `plateau_unchecked` | Two of those matches in a row gave no score |
 
-**Not here yet: the plateau stop**, which ends a run that no longer improves on its own earlier networks. It follows as
-a change of its own. Do not start a production run before it is there.
+The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
+number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
+that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
 
 ## Start a run
 
@@ -82,7 +89,18 @@ What happens to the run:
   the next start. That start finds it, ends it (asked first, then killed), says so, and goes on from the last committed
   generation. It does this also when the start itself is then refused. Under systemd this case does not arise: the whole
   service is ended with its main process.
-- **A run started by hand**, without a watchdog, is never ended: the start is refused as `run_in_progress`.
+- **Anything else on the run**, such as a run started by hand, is never ended: the start is refused as
+  `run_in_progress`. A left-behind run is known by the boot, the start time of its process and a mark in its
+  environment, never by a process number alone.
+
+When a start is refused as `run_in_progress` because of a play worker the last run left, the message names the process
+group and what is in it, for example `process group 4711 still has: 4803 (python)`. Look at it, and if it is of the old
+run, end the group and start again:
+
+```bash
+ps -eo pid,pgid,lstart,args | awk '$2 == 4711'     # what it is, and since when
+kill -- -4711                                      # end the whole group; add -9 if it stays
+```
 
 A stop is written to disk before the run is ended, so a watchdog that dies while ending the run does not forget it: the
 next start is refused as `run_stopped`.
@@ -139,15 +157,53 @@ nohup setsid bash -c 'for try in 1 2 3 4 5; do
 done' > /dev/null 2>&1 &
 ```
 
+## Keeping the disk free
+
+A generation of 2,304 games takes about 2.4 GB, nearly all of it bulk files that later generations do not need. With
+`--prune-keep 2` the watchdog deletes them from every generation but the newest two:
+
+- `stream.jsonl`, the training stream;
+- `learner-<g>.safetensors`, the learner's state;
+- everything under `episodes/`.
+
+The manifest, the records, the reports, the metrics and the checkpoints stay. A generation is pruned only when the
+results bucket holds it and the push is running without a failure at that moment (`docs/run-results.md`): without a push
+nothing is ever deleted. A generation still to be judged, one that a plateau match reads, and those whose labels the
+next generation trains on (`ppo.search_distill`) are kept. If anything goes wrong the pruning ends, the log says so, and
+the run goes on.
+
+A pruned run on the machine still plays, resumes and is pushed. What verifies every generation whole refuses it there:
+`provenance`, adopting its checkpoints, and the delete from the bucket. For those, pull the run: `run-archive.ts pull`
+brings everything back.
+
+The free disk `scripts/setup-run-host.sh` asks for is for a run that is not pruned.
+
 ## After a stop
 
-The committed generations are whole; the one in flight is dropped. The watchdog writes only beside the run directory,
-in `<run-dir>.watch/`: `watch.json` (the heartbeat, hours used, last generation judged, whether the calibration was
-checked), the two logs, and `stop.json` (the cause and counts). To go
-on after reading why it stopped, move `stop.json` away and start the same command again.
+The committed generations are whole; the one in flight is dropped. Pruning apart, the watchdog writes only beside the
+run directory, in `<run-dir>.watch/`: `watch.json` (the heartbeat, hours used, last generation judged, whether the calibration was
+checked, and in `push_silent` why no push is taking the results away, if none is), the two logs, and `stop.json` (the
+cause and counts).
+
+The run ends at once; nothing is waited for. **A rented machine goes on costing money after a stop.** When no push is
+running, the watchdog's log says `NO PUSH IS TAKING THIS STOP OFF THE MACHINE` with the reason. Then start the push
+again, and follow "Giving up the machine" in `docs/run-results.md`.
+
+To go on after reading why it stopped, rename `stop.json` to `accepted-stop-1.json` (the next one
+`accepted-stop-2.json`, and so on) and start the same command again. The push stores that the stop was accepted. Never
+delete the record or move it elsewhere: the watchdog counts the stops, and refuses the start as `stop_not_accepted`.
+
+Never remove `<run-dir>.watch/` either: it holds the hours used. A run that has generations is not started without it:
+
+| Refusal | What to do |
+| --- | --- |
+| `watch_state_missing` | If the run was played without a watchdog until now, add `--never-watched` once. Otherwise restore the directory, or pull the run again (`docs/run-results.md`) |
+| `watch_state_lost` | The results push has stored more hours or stops of this run than the directory shows. Pull the run again |
+
+Nothing on the machine can prevent somebody from removing all of these files together. The records in the bucket stay.
 
 The exit code is 20 after a stop, 21 when the start was refused, 2 for a wrong command line, and the run's own code
 otherwise.
 
-The hours are counted on one machine. On a new machine the count starts again, so also set the provider's own maximum
-runtime or budget limit.
+The hours are counted in `watch.json`. A run pulled from the results bucket onto a new machine goes on with them;
+otherwise the count starts again there. Also set the provider's own maximum runtime or budget limit.

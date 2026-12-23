@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import gc
 import json
 import os
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,7 @@ from areneon_ml.model.batch import collate
 from areneon_ml.model.network import ROLES, PolicyNetwork
 
 from scripts import learner_benchmark as base
+from scripts import learner_benchmark as lb
 from scripts import learner_benchmark_matrix as matrix
 from scripts import learner_production_benchmark as lp
 from tests.ml.learner.support import networks as support_networks
@@ -26,9 +29,40 @@ from tests.ml.model.support import RANDOM
 CPU = torch.device("cpu")
 
 
+#: Encoding the committed corpus takes most of a minute on a CI runner, so the module does it once
+#: per network and recipe. The first of each is the real builder's work.
+TEACHER_EXAMPLES = 400
+EXAMPLES = ("--teacher-examples", str(TEACHER_EXAMPLES))
+BUILD = lp.build_inputs
+
+
 @pytest.fixture(scope="module")
-def inputs(tmp_path_factory: pytest.TempPathFactory) -> lp.Inputs:
-    return lp.build_inputs("tiny", 1, tmp_path_factory.mktemp("teacher"), teacher_examples=400)
+def built(tmp_path_factory: pytest.TempPathFactory) -> Callable[..., lp.Inputs]:
+    @functools.cache
+    def build(*arguments: Any) -> lp.Inputs:
+        model, decisions, *rest = arguments
+        return BUILD(model, decisions, tmp_path_factory.mktemp("teacher"), *rest)
+
+    return build
+
+
+@pytest.fixture(scope="module")
+def inputs(built: Callable[..., lp.Inputs]) -> lp.Inputs:
+    return built("tiny", 1, TEACHER_EXAMPLES, "lineage")
+
+
+@pytest.fixture
+def shared_inputs(monkeypatch: pytest.MonkeyPatch, built: Callable[..., lp.Inputs]) -> None:
+    """The commands get the module's inputs for what they ask, not a build of their own. The
+    stream file still appears in the directory they name, so that they must clear it away."""
+
+    def build_inputs(
+        model: str, decisions: int, directory: Path, examples: int, recipe: str = "lineage"
+    ) -> lp.Inputs:
+        (directory / "teacher.jsonl").write_text("")
+        return built(model, decisions, examples, recipe)
+
+    monkeypatch.setattr(lp, "build_inputs", build_inputs)
 
 
 def config(found: lp.Inputs) -> Any:
@@ -64,7 +98,8 @@ def test_private_paths_are_refused_with_a_rule_not_a_value(tmp_path: Path) -> No
         assert "secret-name" not in str(e.value)
 
 
-def test_only_a_synthetic_teacher_manifest_is_accepted(inputs: lp.Inputs) -> None:
+def test_only_a_synthetic_teacher_manifest_is_accepted(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lp, "RANDOM", RANDOM[:1])  # the manifest says the same of one battle
     _, manifest, files = lp.teacher_stream(1)
     lp.refuse_unless_synthetic(manifest)
     assert manifest["data_class"] == "synthetic"
@@ -398,11 +433,12 @@ def test_the_sweep_runs_every_configuration_and_the_budget_skips(tmp_path: Path)
     json.dumps(record)
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_cli_writes_one_json_file(tmp_path: Path) -> None:
     out = tmp_path / "r.json"
     code = lp.main(
         ["--out", str(out), "--device", "cpu", "--model", "tiny", "--placements", "host",
-         "--load-processes", "1", "--decisions", "1", "--teacher-examples", "300",
+         "--load-processes", "1", "--decisions", "1", *EXAMPLES,
          "--epochs", "1", "--iterations", "1", "--warmup", "0", "--profile-runs", "1"]
     )  # fmt: skip
     assert code == 0
@@ -478,11 +514,12 @@ def test_another_micro_batch_is_close_and_far_closer_than_the_update_moved(
     assert found["policy_between_variants"]["top1_agreement"] >= 0.9
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_equivalence_cli_writes_one_json_file(tmp_path: Path) -> None:
     out = tmp_path / "eq.json"
     code = lp.main(
         ["--out", str(out), "--device", "cpu", "--model", "tiny", "--decisions", "1",
-         "--teacher-examples", "300", "--epochs", "1", "--equivalence", "64,128", "--probe", "20"]
+         *EXAMPLES, "--epochs", "1", "--equivalence", "64,128", "--probe", "20"]
     )  # fmt: skip
     assert code == 0
     assert json.loads(out.read_text())["variants"][1]["micro_batch"] == 128
@@ -610,8 +647,8 @@ def test_bf16_against_fp32_is_measured_and_not_assumed(inputs: lp.Inputs) -> Non
 
 MATRIX_ARGS: dict[str, Any] = {
     "commit": "c" * 40, "device_name": "cpu", "model": "tiny", "decisions": 1,
-    "teacher_examples": 300, "epochs": 1, "iterations": 1, "warmup": 0, "profile_runs": 0,
-    "placement": "host", "probe": 20,
+    "teacher_examples": TEACHER_EXAMPLES, "epochs": 1, "iterations": 1, "warmup": 0,
+    "profile_runs": 0, "placement": "host", "probe": 20,
 }  # fmt: skip
 
 
@@ -641,6 +678,7 @@ def test_the_matrix_runs_every_case_and_every_equivalence_on_one_set_of_inputs(
     assert not list(tmp_path.iterdir())
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_matrix_budget_skips_the_tail_and_unsupported_or_full_equivalences_are_results(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -659,9 +697,11 @@ def test_the_matrix_budget_skips_the_tail_and_unsupported_or_full_equivalences_a
     full = lp.run_matrix(
         cases=[], equivalences=[("64", "256")], work_dir=tmp_path, **MATRIX_ARGS
     )  # fmt: skip
-    assert full["equivalence"] == [{"pair": "64,256", "status": "out_of_memory"}]
+    (pair,) = full["equivalence"]  # in a clean checkout it is also stamped with its settings
+    assert (pair["pair"], pair["status"]) == ("64,256", "out_of_memory")
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_graphs_cases_carry_the_flag_the_minibatch_and_what_the_graphs_did(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -729,7 +769,7 @@ def test_the_md_recipe_is_the_committed_run_config_s_training_settings(inputs: l
     ppo = committed["ppo"]
     assert ppo["learning_rate_micro"] == 30
     assert lp.recipe_ppo("md") == ppo
-    assert lp.recipe_config("lineage") == lp.base.PUBLIC_CONFIG
+    assert lp.recipe_config("lineage") == lb.PUBLIC_CONFIG
     cfg = lp.production_config(
         "tiny-sheet", ppo["minibatch_size"], ppo["epochs"], "cpu", "0" * 64, recipe="md"
     )
@@ -743,9 +783,11 @@ def test_the_md_recipe_is_the_committed_run_config_s_training_settings(inputs: l
         lp.production_config("tiny", 256, 2, "cpu", "0" * 64, recipe="other")
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_production_profile_runs_without_a_teacher_and_goes_on_from_what_is_done(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    monkeypatch.setattr(lb, "checkout_state", lambda: "clean")
     monkeypatch.setattr(graphs, "backend_for", lambda device: EagerBackend())
     cases = [
         matrix.Case(n, 1, False, "fp32", g, None, "tiny-sheet") for n, g in ((8, False), (8, True))
@@ -781,48 +823,115 @@ def test_the_production_profile_runs_without_a_teacher_and_goes_on_from_what_is_
     assert [entry.get("case") for entry in seen] == [cases[1].name]
 
 
-def test_a_result_measured_under_anything_else_is_measured_again(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.fixture
+def resumed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, inputs: lp.Inputs) -> Any:
+    """Runs one case and one pair with stand-ins; gives what was measured and the record."""
+    monkeypatch.setattr(lp, "build_inputs", lambda *_: inputs)
+    monkeypatch.setattr(lb, "checkout_state", lambda: "clean")
     ran: list[str] = []
+    status = {"case": "ok"}
 
     def measured(**arguments: Any) -> dict[str, Any]:
         ran.append(arguments["model"])
-        return {"status": "ok"}
+        return {"status": status["case"]}
+
+    def compared(**_: Any) -> dict[str, Any]:
+        ran.append("pair")
+        return {}
 
     monkeypatch.setattr(lp, "measure", measured)
-    monkeypatch.setattr(lp, "equivalence", lambda **_: ran.append("pair") or {})
-    case = matrix.Case(8, 1, False, "fp32")
-    arguments: dict[str, Any] = {
-        **MATRIX_ARGS,
-        "cases": [case],
-        "equivalences": [("8", "16")],
-        "work_dir": tmp_path,
-    }
-    first = lp.run_matrix(**arguments)
-    done = {case.name: first["results"][0], "8,16": first["equivalence"][0]}
-    ran.clear()
-    lp.run_matrix(**arguments, done=done)
-    assert ran == [], "the same commit, machine and settings: nothing is measured again"
+    monkeypatch.setattr(lp, "equivalence", compared)
 
-    def again(changed: dict[str, Any]) -> list[str]:
+    def run(done: dict[str, Any] | None = None, **changed: Any) -> tuple[list[str], dict[str, Any]]:
         ran.clear()
-        lp.run_matrix(**{**arguments, **changed}, done=done)
-        return ran
+        status["case"] = changed.pop("status", "ok")
+        arguments: dict[str, Any] = {
+            **MATRIX_ARGS,
+            "cases": [matrix.Case(8, 1, False, "fp32")],
+            "equivalences": [("8", "16")],
+            "work_dir": tmp_path,
+            **changed,
+        }
+        record = lp.run_matrix(**arguments, done=done)
+        entries = record["results"] + record["equivalence"]
+        by_name = {e.get("case") or e["pair"]: json.loads(json.dumps(e)) for e in entries}
+        return list(ran), by_name
 
-    both = ["tiny", "pair"]
-    assert again({"commit": "d" * 40}) == both
-    assert again({"minibatch": 128}) == both
-    assert again({"iterations": 2}) == both
-    assert again({"profile": "production", "pair_model": "tiny"}) == both, "another recipe"
+    return run
+
+
+BOTH = ["tiny", "pair"]
+
+
+def test_a_result_measured_under_anything_else_is_measured_again(
+    resumed: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ran, done = resumed()
+    assert ran == BOTH
+    assert resumed(done)[0] == [], "the same commit, machine and settings: nothing is repeated"
+    assert resumed(done, commit="d" * 40)[0] == BOTH
+    assert resumed(done, minibatch=128)[0] == BOTH
+    assert resumed(done, iterations=2)[0] == BOTH
+    assert resumed(done, profile="production", pair_model="tiny")[0] == BOTH, "another recipe"
+    assert resumed({k: {**e, "measured_under": None} for k, e in done.items()})[0] == BOTH
     facts = lp.environment
-    for key, value in (("gpu_name", "Another GPU"), ("driver_version", "1.2")):
-        monkeypatch.setattr(lp, "environment", lambda d, c, k=key, v=value: {**facts(d, c), k: v})
-        assert again({}) == both
-    unstamped = {name: {**entry, "measured_under": None} for name, entry in done.items()}
-    monkeypatch.setattr(lp, "environment", facts)
-    done = unstamped
-    assert again({}) == both
+    monkeypatch.setattr(lp, "environment", lambda d, c: {**facts(d, c), "torch": "0.0"})
+    assert resumed(done)[0] == BOTH
+
+
+@pytest.mark.parametrize("state", ["dirty", None])
+def test_a_checkout_with_changes_gives_and_takes_no_earlier_result(
+    resumed: Any, monkeypatch: pytest.MonkeyPatch, state: str | None
+) -> None:
+    _, clean = resumed()
+    monkeypatch.setattr(lb, "checkout_state", lambda: state)
+    ran, dirty = resumed(clean)
+    assert ran == BOTH, "a clean result is not this code's"
+    assert all("measured_under" not in entry for entry in dirty.values())
+    assert resumed(dirty)[0] == BOTH, "nor is one dirty checkout another's"
+    monkeypatch.setattr(lb, "checkout_state", lambda: "clean")
+    assert resumed(dirty)[0] == BOTH, "the commit's name does not say what ran"
+
+
+def test_only_what_was_measured_is_kept(resumed: Any) -> None:
+    name = matrix.Case(8, 1, False, "fp32").name
+    ticks = iter(range(0, 10_000, 100))
+    _, skipped = resumed(budget_seconds=1, clock=lambda: float(next(ticks)))
+    assert skipped[name]["status"] == "skipped_time_budget"
+    assert "measured_under" not in skipped[name]
+    assert resumed(skipped)[0] == ["tiny"], "a larger budget measures it; the pair stands"
+    for status in ("unsupported", "error"):
+        _, found = resumed(status=status)
+        assert "measured_under" not in found[name]
+        assert resumed(found)[0] == ["tiny"]
+    for status in ("out_of_memory", "resident_over_budget"):
+        _, found = resumed(status=status)
+        assert resumed(found)[0] == [], "a finding about this machine"
+    # a stamp alone is not enough
+    _, done = resumed()
+    done[name]["status"] = "skipped_time_budget"
+    assert resumed(done)[0] == ["tiny"]
+
+
+def test_an_unknown_fact_never_matches_and_no_gpu_is_a_known_one() -> None:
+    facts = {
+        "commit": "c" * 40,
+        "gpu_name": "A GPU",
+        "driver_version": "570.1",
+        "torch": "2.14",
+        "cuda": "13.0",
+        "device": "cuda",
+    }
+    assert lp.stamped_facts(facts, "clean") == facts
+    for key in ("gpu_name", "driver_version", "torch", "cuda", "commit"):
+        assert lp.stamped_facts({**facts, key: None}, "clean") is None, key
+    assert lp.stamped_facts(facts, "dirty") is None
+    assert lp.stamped_facts(facts, None) is None
+    cpu = {**facts, "device": "cpu", "gpu_name": None, "driver_version": None, "cuda": None}
+    found = lp.stamped_facts(cpu, "clean")
+    assert found is not None
+    assert (found["gpu_name"], found["driver_version"], found["cuda"]) == ("no GPU",) * 3
+    assert lp.stamped_facts({**cpu, "torch": None}, "clean") is None
 
 
 def test_the_md_recipe_reads_its_sizes_from_its_own_config(tmp_path: Path) -> None:
@@ -847,11 +956,12 @@ def test_the_matrix_refuses_a_private_directory(tmp_path: Path) -> None:
         )  # fmt: skip
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_matrix_command_writes_one_summary_json(tmp_path: Path) -> None:
     out = tmp_path / "m.json"
     code = lp.main(
         ["--out", str(out), "--device", "cpu", "--model", "tiny", "--decisions", "1",
-         "--teacher-examples", "300", "--epochs", "1", "--iterations", "1", "--warmup", "0",
+         *EXAMPLES, "--epochs", "1", "--iterations", "1", "--warmup", "0",
          "--profile-runs", "0", "--probe", "20", "--matrix", "quick", "--matrix-loaders", "1",
          "--matrix-placement", "host"]
     )  # fmt: skip
@@ -872,6 +982,7 @@ def test_the_parameter_bound_is_not_vacuous_a_perturbed_set_exceeds_it() -> None
     assert lp.parameter_distance(start, start, start)["relative_max"] == 0.0
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_a_failing_case_or_pair_is_a_result_and_the_run_goes_on(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -978,11 +1089,12 @@ def test_the_overlap_options_are_recorded_and_the_prefetch_changes_no_bit(
     assert fused["variants"][1]["fused_adam"] is True
 
 
+@pytest.mark.usefixtures("shared_inputs")
 def test_the_cli_takes_the_overlap_flags(tmp_path: Path) -> None:
     out = tmp_path / "r.json"
     code = lp.main(
         ["--out", str(out), "--device", "cpu", "--model", "tiny", "--placements", "host",
-         "--load-processes", "1", "--decisions", "1", "--teacher-examples", "300",
+         "--load-processes", "1", "--decisions", "1", *EXAMPLES,
          "--epochs", "1", "--iterations", "1", "--warmup", "0", "--profile-runs", "0",
          "--prefetch", "--fused-adam"]
     )  # fmt: skip

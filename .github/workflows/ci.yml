@@ -173,6 +173,13 @@ jobs:
       - run: uv run mypy
       - name: generated pydantic models (ADR-008)
         run: uv run --locked python scripts/contract_models.py
+      - name: every notebook pins a commit of main
+        # The history of main without its files: the checkout above is shallow. The last file asks the pinned commit for the functions it calls.
+        env:
+          NOTEBOOK_PINS_REQUIRED: "1"
+        run: |
+          git fetch -q --unshallow --no-recurse-submodules --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main
+          uv run pytest --no-cov -q -k "pin" tests/scripts/test_notebook_pins.py tests/scripts/test_learner_production_notebook.py
 
   # The pytest suite in PYTHON_SHARDS parallel jobs (scripts/ci_shard.py: a deterministic split balanced by the measured seconds of
   # scripts/ci_pytest_weights.json, by file and by heavy item). A shard writes raw coverage, its junit file (the input of
@@ -182,6 +189,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.py == 'true'
     runs-on: ubuntu-24.04
+    # A shard takes about 15 minutes; a slow runner has taken 1.6 times as long. Anything near this is stuck.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -541,7 +550,7 @@ jobs:
       # it prints enters a record or a hash. The numbers are in the log and the job summary; the perf profile (best effort: the
       # runner's kernel may not offer perf) is uploaded with them.
       - name: profile the engine stage of the wave host (timings per engine call; perf when the runner has it)
-        timeout-minutes: 10
+        timeout-minutes: 15
         run: |
           set -euo pipefail
           out="$RUNNER_TEMP/engine-profile"
@@ -553,6 +562,11 @@ jobs:
           args=(".tmp/ninjask/data/format/$format_id.json" .tmp/loop-py/teams.txt .tmp/loop-py/team-sets.json 600 64 2)
           "$bin" "${args[@]}" | tee "$out/timings.txt"
           { echo '### Engine stage profile (#1688)'; echo '```'; cat "$out/timings.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # What the opponent sheet block costs a native decision, in both sheet regimes (one thread, the committed corpora).
+          cargo build --release --locked --manifest-path crates/areneon-loop-py/Cargo.toml --example sheet_block_profile
+          open_id="$(node -p "require('./config/regulation/active.json').open_format_id")"
+          "$CARGO_TARGET_DIR/release/examples/sheet_block_profile" ".tmp/ninjask/data/format/$format_id.json" ".tmp/ninjask/data/format/$open_id.json" 5 | tee "$out/sheet-block.txt"
+          { echo '### Opponent sheet block'; echo '```'; cat "$out/sheet-block.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           if sudo apt-get install -y -q linux-tools-common "linux-tools-$(uname -r)" >/dev/null 2>&1 \
             && sudo sysctl -q kernel.perf_event_paranoid=-1 2>/dev/null \
             && perf record -q -F 499 --call-graph dwarf,8192 -o "$out/perf.data" -- "$bin" "${args[@]}" >/dev/null 2>"$out/perf.err"; then
@@ -622,7 +636,7 @@ jobs:
           pnpm exec vitest run packages/team-dataset/test/native-wave-ring-real.test.ts packages/team-dataset/test/native-wave-run-ring-real.test.ts packages/team-dataset/test/native-wave-open-sheets-real.test.ts --coverage.enabled=false
       - name: a tiny native-wave generation end to end on the real engine (launcher, wave host, tensor audit, shadow replay; MC-12)
         # `native-wave-arm.ts` over the real wave host and the audit's digest service with a seeded untrained pair on the CPU: a handful of games.
-        # The root ledger is the Release asset the committed routing form names (checked against its admission hash): the provisional, scripted-only ledger of the live fork, so the run is an experiment arm. The suite plays a closed-format run and a sheet_regimes run (open-sheet games on the service with a Rust worker). No skip (ARENEON_REQUIRE_NINJASK=1).
+        # The root ledger is the Release asset the committed routing form names (checked against its admission hash): the provisional, scripted-only ledger of the live fork, so the run is an experiment arm. The suite plays a closed-format run and two sheet_regimes runs (open-sheet games on the service with a Rust worker), one of whose encoder reads the opponent sheet. No skip (ARENEON_REQUIRE_NINJASK=1).
         env:
           ARENEON_REQUIRE_NINJASK: "1"
         run: |
@@ -637,6 +651,10 @@ jobs:
           export ARENEON_NATIVE_LEDGER="$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
           pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts --coverage.enabled=false
+      - name: a tiny pair's part of the native campaign, stopped and started again, and its ledger (docs/native-pair-campaign.md)
+        # The rule's marks are replaced by tiny ones in this checkout while it runs; no battle of a real campaign's pair is played. It is the last step.
+        run: |
+          .venv/bin/python tests/ml/loop/pair_campaign_smoke.py "$RUNNER_TEMP" || { tail -n 40 "$RUNNER_TEMP"/run.campaign/logs/*.log; exit 1; }
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and

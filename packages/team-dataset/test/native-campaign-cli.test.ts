@@ -1,21 +1,21 @@
 // The campaign's shard and ledger commands: the shard loop (resumable only within its own corpus and shard, torn lines cut), the ledger
 // from shards held to the corpus, the code checks (fork HEAD, build record, judged backends), the usage errors, and the real command
 // against the built module where it is given.
-import { execFileSync } from "node:child_process";
 import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readAdmissionLines } from "@areneon/differential";
-import { ACTIVE_FORMAT, loadEngine, recordHash, showdownBattleBackend } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, loadEngine, PINNED_NINJASK_COMMIT, recordHash, showdownBattleBackend } from "@areneon/showdown-bridge";
 import { beforeAll, describe, expect, it } from "vitest";
 import { freshSpec, loadInteractionClasses, poolHash, traceOf } from "../src/differential-battle.ts";
 import { AUDIT_FILES, type CampaignBattle, CampaignError, campaignSeed, type CampaignSource, shownSpeciesHash } from "../src/native-campaign.ts";
 import { shownSpecies } from "../../public-state/src/index.ts";
-import { assertBuildRecord, assertForkCheckout, assertJudged, CampaignUsageError, NATIVE_THREADS_DEFAULT, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
+import { assertBuildRecord, assertForkCheckout, assertJudged, campaignHost, CampaignUsageError, NATIVE_THREADS_DEFAULT, readShard, runCampaign, runShard } from "../src/native-campaign-cli.ts";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR, loadFixtureInputs, readFixtureRun, recordedPilot, regenerate, writeFixtures } from "../src/fixtures.ts";
 import { armPool, parsePoolSpec, PoolSpecError } from "../src/native-engine-arm-cli.ts";
+import { commitFork } from "./support/fork-repo.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
@@ -33,11 +33,7 @@ function fakeFork(): { dir: string; commit: string } {
     mkdirSync(dirname(join(dir, file)), { recursive: true });
     writeFileSync(join(dir, file), `artifact ${file}`);
   }
-  const git = (...args: string[]): string => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
-  git("init", "-q");
-  git("add", ".");
-  git("commit", "-q", "-m", "x");
-  return { dir, commit: git("rev-parse", "HEAD") };
+  return { dir, commit: commitFork(dir) };
 }
 const FORK = fakeFork();
 const COMMIT = FORK.commit;
@@ -206,8 +202,8 @@ describe("the real native backend of the shard command", () => {
 
 describe("usage", () => {
   it.each([
-    [[], "campaign: shard | ledger"],
-    [["bogus"], "campaign: shard | ledger"],
+    [[], "campaign: shard | ledger | host"],
+    [["bogus"], "campaign: shard | ledger | host"],
     [["shard", "--battles", "3", "--out", "x"], "--fork-commit is 40"],
     [["shard", "--fork-commit", COMMIT, "--out", "x"], "--battles must be an integer"],
     [["shard", "--fork-commit", COMMIT, "--battles", "3"], "--out is required"],
@@ -377,4 +373,30 @@ describe("the teams the native engine refuses", () => {
     const [line] = readShard(join(d, "s.jsonl")) as CampaignBattle[];
     expect(line?.difference?.kind).toBe("refusal");
   }, 300_000);
+});
+
+describe("the host step, by which a command that starts shards learns what it plays with", () => {
+  it("names the pinned commit and one hash over the module and its data", async () => {
+    const root = mkdtempSync(join(tmpdir(), "campaign-host-"));
+    await expect(runCampaign(["host"], root)).rejects.toThrow("the native module is not installed");
+    const at = (path: string, text: string): void => {
+      mkdirSync(dirname(join(root, ".tmp/ninjask", path)), { recursive: true });
+      writeFileSync(join(root, ".tmp/ninjask", path), text);
+    };
+    at("python/engine/core.so", "one build");
+    at("data/format/x.json", "{}");
+    const host = campaignHost(root);
+    expect(await runCampaign(["host"], root)).toEqual(host);
+    expect(Object.keys(host)).toEqual(["fork_commit", "native_sha256"]);
+    expect(host.fork_commit).toBe(PINNED_NINJASK_COMMIT);
+    expect(host.native_sha256).toMatch(/^[0-9a-f]{64}$/);
+    // what a start leaves behind is no part of it; another build, or other data, is another hash
+    at("python/engine/__pycache__/x.pyc", "compiled");
+    expect(campaignHost(root)).toEqual(host);
+    at("data/format/x.json", "[]");
+    expect(campaignHost(root).native_sha256).not.toBe(host.native_sha256);
+    at("data/format/x.json", "{}");
+    at("python/engine/core.so", "another build");
+    expect(campaignHost(root).native_sha256).not.toBe(host.native_sha256);
+  });
 });

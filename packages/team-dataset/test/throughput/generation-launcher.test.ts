@@ -7,7 +7,7 @@ import { readLeagueRunRecord } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { UsageError } from "../../src/throughput/errors.ts";
 import { GenerationRefusal } from "../../src/throughput/generation-facts.ts";
-import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, type LaunchPorts, type LaunchOutcome, playGenerations, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
+import { COST_FILE, cpuConsistencyProblem, type GenerationLauncherIo, LAUNCHER_OPTIONS, type LaunchPorts, type LaunchOutcome, playGenerations, PROFILE_FILE, readShowdownGeneration, realPorts, RUN_FILE, runGenerationLauncher, type SessionSpec, VOID_FILE } from "../../src/throughput/generation-launcher.ts";
 import { evaluateGenerationWindow, type GenerationRun, readGenerationRuns, readWindowPlan, type WindowPlanV4 } from "../../src/throughput/mc-window.ts";
 import { Proc } from "../../src/throughput/procfs.ts";
 import type { StandingServer, StandingServerRequest } from "../../src/throughput/native-loop-arm.ts";
@@ -95,7 +95,7 @@ function setup(arm: "native-wave" | "showdown" = "native-wave", settingValue = a
   const servers = { started: 0, closed: 0 };
   return {
     dir: w.dir, work, out, w, standings, servers,
-    argv: (extra = []) => ["--arm", arm, "--setting", settingValue, "--run-id", `mc-${arm}-r1`, "--out", out, "--work-dir", work, "--config", w.config, "--run-dir", w.runDir, "--engine-data", "/e.json", "--worker-python", "/py", "--ids-python", "/py", "--backend-ledger", "/l.jsonl", "--checkpoint-a", "1", "--checkpoint-b", "2", "--play-script", FAKE_SESSION, ...extra],
+    argv: (extra = []) => ["--arm", arm, "--setting", settingValue, "--run-id", `mc-${arm}-r1`, "--out", out, "--work-dir", work, "--config", w.config, "--run-dir", w.runDir, "--engine-data", "/e.json", "--worker-python", "/py", "--ids-python", "/ids", "--backend-ledger", "/l.jsonl", "--checkpoint-a", "1", "--checkpoint-b", "2", "--play-script", FAKE_SESSION, ...extra],
     io: (env = {}, p) => {
       const own = p ?? ports(snapshotsOf(COSTS), arm === "native-wave" ? NATIVE_EXIT : TOTAL);
       const run = (command: string, args: readonly string[]): string => policyIdsRun(command, args);
@@ -156,7 +156,93 @@ describe("the native run", () => {
     expect(first.audit).toBe(plan.audit_mode);
     expect(first.rayon).toBe("2");
     expect(first.service).toBe(s.w.service);
-    expect(JSON.parse(first.auditCommand)).toEqual(["/py", "-m", "areneon_ml.loop.digest_service", "--config", s.w.config, "--engine-data", "/e.json"]);
+    expect(JSON.parse(first.auditCommand)).toEqual(["/ids", "-m", "areneon_ml.loop.digest_service", "--config", s.w.config, "--engine-data", "/e.json"]);
+  });
+
+  it("starts the session exactly as the training loop does (fixtures/native-loop/session-command.json; the loop's side is tests/ml/loop/test_native_service.py)", async () => {
+    const expected = JSON.parse(readFileSync(new URL("../../../../fixtures/native-loop/session-command.json", import.meta.url), "utf8")) as { run: { native_threads: number }; play_script: string; arguments: string[]; environment: Record<string, string | string[]>; differs: Record<string, string> };
+    const s = setup("native-wave", String(expected.run.native_threads));
+    const io = s.io();
+    await runGenerationLauncher(s.argv(), io);
+    const first = s.log()[0] as { argv: string[]; env: Record<string, string> };
+    const names = new Map([[s.w.config, "<config>"], [s.w.runDir, "<run-dir>"], ["/e.json", "<engine-data>"], ["/py", "<worker-python>"], ["/ids", "<audit-python>"], ["enc1:abc", "<encoder-version>"]]);
+    const named = (list: string[]): string[] => list.map((item) => names.get(item) ?? item);
+    expect(named(first.argv)).toEqual(expected.arguments);
+    // Every variable the launcher adds or changes, so one that only this side sets is found; the ones that may differ are named in the fixture.
+    const changed = Object.fromEntries(Object.entries(first.env).filter(([name, value]) => io.env[name] !== value));
+    expect(Object.keys(expected.differs).filter((name) => name.startsWith("ARENEON_") && !(name in changed))).toEqual([]);
+    const { ARENEON_WAVE_SERVICE_COMMAND: _service, ...environment } = expected.environment;
+    const shown = Object.entries(changed).filter(([name]) => !(name in expected.differs)).map(([name, value]) => [name, value.startsWith("[") ? named(JSON.parse(value) as string[]) : value]);
+    expect(Object.fromEntries(shown)).toEqual(environment);
+    // The service command is the shell's own on both sides (the launcher refuses the fixture's: it names no seat configuration).
+    expect(first.env.ARENEON_WAVE_SERVICE_COMMAND).toBe(s.w.service);
+    expect(LAUNCHER_OPTIONS["play-script"].default).toBe(expected.play_script);
+  });
+
+  describe("with a native profile", () => {
+    const fileOf = (name: string): string => new URL(`../../../../config/native-play/${name}.json`, import.meta.url).pathname;
+    const L4 = fileOf("colab-l4-v1");
+    /** A service command as the speed test builds it. */
+    const service = (s: Setup, ...more: string[]): Record<string, string> => ({
+      ARENEON_WAVE_SERVICE_COMMAND: JSON.stringify(["env", "PYTHONPATH=/r/ml:/r/packages/schema/python:/r/.tmp/loop-py/python", "/r/.tmp/gpu-venv/bin/python", "-m", "areneon_ml.native_play.service", "--worker-bin", "/r/.tmp/loop-py/bin/areneon-wave-worker", "--dex", "/r/.tmp/ninjask/data/format/f.json", "--root", "/r", "--engine-data", "/r/fixtures/showdown/f/engine-data.json", "--slots", "512", "--damage-aware-config", s.w.seat, ...more]),
+    });
+    const launch = (s: Setup, extra: string[], env: Record<string, string> = {}): ReturnType<typeof runGenerationLauncher> => {
+      const io = s.io({ ...service(s), ...env });
+      return runGenerationLauncher(s.argv(extra), { ...io, run: (command, args, own) => (command === "nvidia-smi" ? "Tesla L4, 23034\n" : io.run(command, args, own)) });
+    };
+    const kept = (s: Setup, run: string): Record<string, unknown> => JSON.parse(readFileSync(join(s.out, run, PROFILE_FILE), "utf8")) as Record<string, unknown>;
+
+    it("plays each committed profile with the speed test's command, and leaves the profile and the machine beside the record", async () => {
+      for (const [name, threads] of [["colab-l4-v1", "2"], ["colab-l4-4-threads-v1", "4"]] as const) {
+        const s = setup("native-wave", threads);
+        const { outcome } = await launch(s, ["--native-profile", fileOf(name)], { OMP_NUM_THREADS: "2" });
+        expect(outcome.status, name).toBe("ok");
+        const found = kept(s, "mc-native-wave-r1");
+        expect(found).toMatchObject({ name, status: "provisional", machine: { gpu_name: "Tesla L4", gpu_memory_mib: 23034 }, environment: { OMP_NUM_THREADS: "2" } });
+        expect(found.sha256).toMatch(/^[0-9a-f]{64}$/);
+        expect(Array.isArray(found.differs)).toBe(true);
+        const { command, files } = found.service as { command: string[]; files: Record<string, string | null> };
+        expect(command).toContain("areneon_ml.native_play.service");
+        expect(files["--damage-aware-config"]).toMatch(/^[0-9a-f]{64}$/);
+      }
+    });
+
+    it("plays with the writers of a profile that names them, as the training loop does", async () => {
+      const s = setup("native-wave", "2");
+      expect((await launch(s, ["--native-profile", fileOf("colab-l4-v2")])).outcome.status).toBe("ok");
+      expect(s.standings.every((call) => call.writers === 4)).toBe(true);
+    });
+
+    it("does not start when anything would differ from the profile", async () => {
+      const refused = async (s: Setup, extra: string[], rule: RegExp, env: Record<string, string> = {}): Promise<void> => {
+        await expect(launch(s, extra, env)).rejects.toThrow(rule);
+        expect(s.log()).toEqual([]);
+      };
+      await refused(setup("native-wave", "4"), ["--native-profile", L4], /would not measure colab-l4-v1: native_threads is 4, not the profile's 2/);
+      await refused(setup(), ["--native-profile", L4, "--policy-workers", "4"], /policy_workers is 4/);
+      await refused(setup(), ["--native-profile", "/absent.json"], /not a readable JSON file/);
+      const s = setup();
+      await refused(s, ["--native-profile", L4], /gives --rows/, service(s, "--rows", "1"));
+      await refused(s, ["--native-profile", L4], /gives --slot:/, service(s, "--slot", "64"));
+      const bad = join(s.dir, "bad.json");
+      writeFileSync(bad, "{}");
+      await refused(setup(), ["--native-profile", bad], /native profile: a native play profile's fields/);
+    });
+
+    it("clears what an earlier run of the same id left, so no profile is claimed for figures it did not play", async () => {
+      const s = setup();
+      await launch(s, ["--native-profile", L4]);
+      expect(kept(s, "mc-native-wave-r1").name).toBe("colab-l4-v1");
+      const again = s.io();
+      await runGenerationLauncher(s.argv(), again);
+      expect(existsSync(join(s.out, "mc-native-wave-r1", PROFILE_FILE))).toBe(false);
+    });
+
+    it("changes nothing for the baseline, which has none of these settings", async () => {
+      const s = setup("showdown");
+      await launch(s, ["--native-profile", L4]);
+      expect(existsSync(join(s.out, "mc-showdown-r1", PROFILE_FILE))).toBe(false);
+    });
   });
 
   it("measures each generation from the tree around its request: the CPU delta of the tree, the wall time, the counts of its own files", async () => {
@@ -168,7 +254,18 @@ describe("the native run", () => {
     expect(run.teardown).toMatchObject({ cpu_ms: 200 });
     expect(run.teardown?.wall_ms).toBeGreaterThan(0);
     expect(run.generations.every((g) => g.wall_ms > 0 && Number.isInteger(g.wall_ms))).toBe(true);
-    expect(run.generations[0]).toEqual({ games: 6, native_games: 5, decisions: 122, cpu_ms: 8000 + STAND, wall_ms: run.generations[0]?.wall_ms, shadow_games: 2, shadow_diffs: 0, audit_stride: 13, audit_checked: 11, audit_eligible: 122 });
+    expect(run.generations[0]).toEqual({ games: 6, native_games: 5, decisions: 122, cpu_ms: 8000 + STAND, wall_ms: run.generations[0]?.wall_ms, shadow_games: 2, shadow_diffs: 0, audit_stride: 13, audit_checked: 11, audit_eligible: 122, audit_ms: 7 });
+  });
+
+  it("reports what building the opponent sheet blocks again took, only when the seats read opponent sheets", async () => {
+    const first = async (ms: string): Promise<unknown> => {
+      const s = setup();
+      return readRun((await runGenerationLauncher(s.argv(), s.io({ FAKE_SHEET_MS: ms }))).path).generations[0];
+    };
+    expect(await first("9")).toMatchObject({ audit_ms: 7, audit_sheet_ms: 9 });
+    expect(await first("null")).not.toHaveProperty("audit_sheet_ms");
+    const s = setup();
+    expect((await runGenerationLauncher(s.argv(), s.io({ FAKE_SHEET_MS: "1.5" }))).outcome).toMatchObject({ status: "void", reason: expect.stringContaining("sheet blocks") as string });
   });
 
   it("counts every kind of shadow evidence of failure as a difference", async () => {

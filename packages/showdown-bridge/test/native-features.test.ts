@@ -188,12 +188,11 @@ describe("a native game with candidate features", () => {
     for (const rows of played.kept.values()) for (const seat of Object.values(rows)) expect(seat.size).toBe(0);
   }, 600_000);
 
-  it("still refuses sheets and labels with the seam", async () => {
+  it("still refuses search labels with the seam", async () => {
     const native = { route: () => new Set<number>(), play: async function* () {}, writers: 1 };
     const common = { engine, config: base.config, generation: 1, policy_id: POLICY, routed_policy_id: ROUTED, client: client(base.hash), pool, episodes_dir: join(dir, "refuse", "episodes"), native };
     mkdirSync(join(dir, "refuse", "episodes"), { recursive: true });
-    await expect(playEntries({ ...common, sheet: {} as never })).rejects.toThrow(/sheets or labels/);
-    await expect(playEntries({ ...common, labels: {} as never })).rejects.toThrow(/sheets or labels/);
+    await expect(playEntries({ ...common, labels: {} as never })).rejects.toThrow(/search labels/);
   });
 });
 

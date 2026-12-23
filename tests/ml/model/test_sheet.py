@@ -16,6 +16,7 @@ from typing import Any
 
 import pytest
 import torch
+from areneon_contracts.opponent_sheet import engine_sheet_hash
 from areneon_ml.checkpoint.files import (
     FORMAT_OPTIONS,
     CheckpointOptionsError,
@@ -256,17 +257,17 @@ def test_the_tensors_are_the_same_alone_and_after_others() -> None:
 def test_an_open_regime_block_names_the_option_through_its_derived_hash() -> None:
     open_block = query()
     source = open_block["opponent_sheet"]["source"]
-    source.update(kind="engine-sheet", hash=sheet_of.engine_sheet_hash(HASH))
+    source.update(kind="engine-sheet", hash=engine_sheet_hash(HASH))
     assert ENCODE.encode(open_block).mon_cat.shape[0] > 0
     # the option's own hash is not an open block's source, nor is a derived hash of another belief
     source["hash"] = HASH
     with pytest.raises(EncodingError, match="another feature set"):
         ENCODE.encode(open_block)
-    source["hash"] = sheet_of.engine_sheet_hash("7" * 64)
+    source["hash"] = engine_sheet_hash("7" * 64)
     with pytest.raises(EncodingError, match="another feature set"):
         ENCODE.encode(open_block)
     # a block of another kind does not take the derived hash
-    source.update(kind="belief", hash=sheet_of.engine_sheet_hash(HASH))
+    source.update(kind="belief", hash=engine_sheet_hash(HASH))
     with pytest.raises(EncodingError, match="another feature set"):
         ENCODE.encode(open_block)
 

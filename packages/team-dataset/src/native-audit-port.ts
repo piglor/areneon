@@ -8,7 +8,7 @@
 // query is an `AuditPortError` naming the rule that broke, never a message of the child's stderr.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { decodeRequestShared, enumerateCandidates, type Observation } from "@areneon/showdown-bridge";
+import { type AuditSheet, decodeRequestShared, enumerateCandidates, type Observation } from "@areneon/showdown-bridge";
 
 export class AuditPortError extends Error {
   override name = "AuditPortError";
@@ -16,7 +16,7 @@ export class AuditPortError extends Error {
 
 /** The recomputation of an audited decision's tensor digest, and the end of the process behind it. */
 export interface DigestPort {
-  digest(observation: Observation): Promise<string>;
+  digest(observation: Observation, opponent_sheet?: AuditSheet): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -38,12 +38,14 @@ export function auditModeOf(env: NodeJS.ProcessEnv = process.env): AuditSetting 
 export interface AuditQuery {
   observation: { kind: Observation["kind"]; player: Observation["player"]; log: string[]; team: { team: unknown[] } };
   candidates: { choice: string; pending: boolean }[];
+  /** Only for an encoder that reads it: the block recomputed from the same view (never an oracle's: the type has no such kind). */
+  opponent_sheet?: AuditSheet;
 }
 
 const REQUEST = "|request|";
 
-/** The seat's own view of a decision, as the audit encodes it: its channel, its team, the candidates of the request its channel ends in. */
-export function auditQuery(observation: Observation): AuditQuery {
+/** The seat's own view of a decision, as the audit encodes it: its channel, its team, the candidates of the request its channel ends in and, when the encoder reads one, its opponent sheet block. */
+export function auditQuery(observation: Observation, opponent_sheet?: AuditSheet): AuditQuery {
   const last = observation.log[observation.log.length - 1] as string;
   if (!last.startsWith(REQUEST)) throw new AuditPortError("the audit observation's channel does not end in a request");
   let candidates: AuditQuery["candidates"];
@@ -52,7 +54,7 @@ export function auditQuery(observation: Observation): AuditQuery {
   } catch {
     throw new AuditPortError("the candidates of the audit observation's request cannot be enumerated");
   }
-  return { observation: { kind: observation.kind, player: observation.player, log: [...observation.log], team: { team: [...observation.team.team] } }, candidates };
+  return { observation: { kind: observation.kind, player: observation.player, log: [...observation.log], team: { team: [...observation.team.team] } }, candidates, ...(opponent_sheet === undefined ? {} : { opponent_sheet }) };
 }
 
 export interface ProcessDigestPortOptions {
@@ -115,8 +117,8 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
     return opened;
   };
 
-  const ask = async (observation: Observation): Promise<string> => {
-    const query = auditQuery(observation);
+  const ask = async (observation: Observation, opponent_sheet?: AuditSheet): Promise<string> => {
+    const query = auditQuery(observation, opponent_sheet);
     const open = session ?? (await start());
     const id = ++counter;
     open.child.stdin?.write(`${JSON.stringify({ id, query })}\n`);
@@ -135,8 +137,8 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
   };
 
   return {
-    digest(observation) {
-      const answered = queue.then(() => ask(observation));
+    digest(observation, opponent_sheet) {
+      const answered = queue.then(() => ask(observation, opponent_sheet));
       // A failure ends the session (the attempt it voids starts a fresh one) and does not poison the queue for the caller that reads it.
       queue = answered.catch(() => stop());
       return answered;
@@ -148,8 +150,36 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
   };
 }
 
-/** The digest port of the composition root: ARENEON_AUDIT_COMMAND is a JSON list, the program and its arguments. */
-export function defaultAuditPort(): DigestPort {
+/**
+ * One digest port over `size` of them, so as many writers are served at once. The decisions of an Episode arrive one after the other over one growing channel, and a
+ * process keeps the channels it has reduced: a decision goes to the port that had the one before it, and a new Episode to a port nobody waits for. Which port answers
+ * changes the time only: each gives the digest of the query alone.
+ */
+export function digestPorts(size: number, make: () => DigestPort): DigestPort {
+  if (!Number.isInteger(size) || size < 1) throw new AuditPortError("the number of audit digest processes is a whole number of at least 1");
+  const ports = Array.from({ length: size }, () => ({ port: make(), waiting: 0, last: undefined as Observation | undefined }));
+  type Held = (typeof ports)[number];
+  const follows = ({ last }: Held, { player, log }: Observation): boolean => last !== undefined && last.player === player && last.log.length < log.length && last.log.at(-1) === log[last.log.length - 1];
+  return {
+    async digest(observation, opponent_sheet) {
+      const free = [...ports].sort((a, b) => a.waiting - b.waiting)[0] as Held;
+      const chosen = ports.find((held) => follows(held, observation)) ?? free;
+      chosen.last = observation;
+      chosen.waiting++;
+      try {
+        return await chosen.port.digest(observation, opponent_sheet);
+      } finally {
+        chosen.waiting--;
+      }
+    },
+    async close() {
+      await Promise.all(ports.map(({ port }) => port.close()));
+    },
+  };
+}
+
+/** The digest port of the composition root, over `processes` of them: ARENEON_AUDIT_COMMAND is a JSON list, the program and its arguments. */
+export function defaultAuditPort(processes = 1): DigestPort {
   const text = process.env.ARENEON_AUDIT_COMMAND;
   if (text === undefined || text === "") throw new AuditPortError("ARENEON_AUDIT_COMMAND names the audit digest program and is not set");
   let list: unknown;
@@ -159,5 +189,6 @@ export function defaultAuditPort(): DigestPort {
     list = null;
   }
   if (!Array.isArray(list) || list.length === 0 || !list.every((item) => typeof item === "string")) throw new AuditPortError("ARENEON_AUDIT_COMMAND is a JSON list of strings: the program, then its arguments");
-  return processDigestPort({ command: list[0] as string, args: list.slice(1) as string[] });
+  const [command, ...args] = list as [string, ...string[]];
+  return digestPorts(processes, () => processDigestPort({ command, args }));
 }

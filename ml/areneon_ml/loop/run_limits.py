@@ -48,7 +48,14 @@ REFUSALS = {
     "tree_dirty": "the checkout has changed tracked files",
     "native_changed": "an installed native file or the ledger is not the one the setup recorded",
     "ledger_other": "the run config declares another ledger than the installed one",
+    "probe_not_served": "the run config names a native probe, which native play does not serve yet",
     "watch_state_invalid": "the watchdog's own state of this run cannot be read",
+    "watch_state_missing": "the run has generations but no state of a watchdog; if no watchdog ever"
+    " watched it, say so with --never-watched",
+    "watch_state_lost": "this run was watched before, and the watchdog's state is gone or older"
+    " than what the results push stored; pull the run from the bucket",
+    "stop_not_accepted": "the run was stopped more often than there are accepted stops; rename its"
+    " stop.json to accepted-stop-<n>.json, never delete it",
     "watchdog_running": "another watchdog is watching this run",
     "run_in_progress": "another process runs this run, and it is not one a watchdog left behind",
     "run_stopped": "the watchdog stopped this run; read its stop record before starting it again",
@@ -58,8 +65,9 @@ REFUSALS = {
 class PreflightError(ValueError):
     """The run may not start; ``codes`` names every broken rule."""
 
-    def __init__(self, codes: Sequence[str]) -> None:
-        super().__init__("\n".join(f"{code}: {REFUSALS[code]}" for code in codes))
+    def __init__(self, codes: Sequence[str], detail: str = "") -> None:
+        lines = [f"{code}: {REFUSALS[code]}" for code in codes]
+        super().__init__("\n".join([*lines, detail] if detail else lines))
         self.codes = tuple(codes)
 
 
@@ -81,6 +89,12 @@ class RunLimits:
     disk_used_permille: int
     #: Committed generations that may wait for their copy in the results bucket.
     max_unpushed_generations: int
+    #: Every so many generations the newest pair plays its own pair from as many before, in games.
+    plateau_every: int
+    plateau_games: int
+    #: This many results in a row under the score (ppm of the points) stop the run.
+    plateau_score_ppm: int
+    plateau_results: int
     hash: str
 
 
@@ -95,6 +109,10 @@ _NUMBERS = (
     "forfeit_ppm",
     "disk_used_permille",
     "max_unpushed_generations",
+    "plateau_every",
+    "plateau_games",
+    "plateau_score_ppm",
+    "plateau_results",
 )
 
 
@@ -118,6 +136,7 @@ def read_limits(path: Path) -> RunLimits:
         or not isinstance(raw["collapse_generations"], list)
         or not raw["collapse_generations"]
         or not all(_whole(g) for g in raw["collapse_generations"])
+        or raw["plateau_games"] % 2  # every team pair is played from both seats
     ):
         raise PreflightError(["limits_invalid"])
     return RunLimits(
@@ -183,9 +202,12 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
         return [*codes, "host_not_installed"]
     if commit != start.head:
         codes.append("host_other_commit")
-    declared = {b.get("admission_hash") for b in raw.get("generation", {}).get("backends", [])}
-    if declared - {ledger}:
+    backends = raw.get("generation", {}).get("backends", [])
+    probes = [b for b in backends if b.get("kind") == "probe-native"]
+    if {b.get("admission_hash") for b in backends if b not in probes} - {ledger}:
         codes.append("ledger_other")
+    if probes:
+        codes.append("probe_not_served")
     for path, digest in files.items():
         file = start.repo / path
         if not file.is_file() or layout.sha256_file(file) != digest:
@@ -193,7 +215,7 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     return codes
 
 
-def _is_secret(name: str) -> bool:
+def is_secret(name: str) -> bool:
     """Whether a variable or an option is named like one that holds a secret, in any case."""
     return SECRET_NAME.search(name.lstrip("-").replace("-", "_").upper()) is not None
 
@@ -203,9 +225,9 @@ def preflight(start: Start) -> None:
     codes = ["run_stopped"] if start.stopped else []
     # The name of every option and of every NAME=value: never a value.
     names = [word.partition("=")[0] for word in start.argv if word[:2] == "--" or "=" in word]
-    if any(map(_is_secret, names)):
+    if any(map(is_secret, names)):
         codes.append("credentials_on_command_line")
-    if any(value and _is_secret(name) for name, value in start.environ.items()):
+    if any(value and is_secret(name) for name, value in start.environ.items()):
         codes.append("credentials_in_environment")
     if start.generations > start.limits.max_generations:
         codes.append("limits_generations")

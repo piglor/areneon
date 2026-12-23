@@ -26,6 +26,7 @@ import { featureRowsProblem } from "./feature-rows.ts";
 import { createSheetBuilder, sheetForChannel, type SheetSetup } from "./belief-features.ts";
 import type { SheetRegime } from "./sheet-regimes.ts";
 import { opponentSheetProblem } from "./opponent-sheet.ts";
+import type { SheetCounts } from "./sheet-counts.ts";
 import { type ChunkLimits, ChunkedFileWriter, checkStringLength } from "./chunked-file.ts";
 import { enumerateCandidates, EnumerationError } from "./choices.ts";
 import { type Episode, episodeHash } from "./episode.ts";
@@ -315,9 +316,54 @@ export async function examplesOf(episode: Episode, hash: string, features: Train
 
 /** The opponent sheet block of one decision, recomputed from the channel prefix and the own team; an oracle block is never training data. */
 function sheetOf(builder: ReturnType<typeof createSheetBuilder>, observation: TrainingExample["observation"], episode: Episode): NonNullable<TrainingExample["opponent_sheet"]> {
-  const block = sheetForChannel(builder, { player: observation.player, lines: observation.log, team: episode.team.team });
+  return trainingSheet(sheetForChannel(builder, { player: observation.player, lines: observation.log, team: episode.team.team }));
+}
+
+function trainingSheet(block: ReturnType<typeof sheetForChannel>): NonNullable<TrainingExample["opponent_sheet"]> {
   if (block.source.kind === "oracle-diagnostic") throw new TrainingLoaderError("an oracle-diagnostic opponent sheet is never training data");
   return block as NonNullable<TrainingExample["opponent_sheet"]>;
+}
+
+/**
+ * The opponent sheet block of every decision of an Episode, in decision order, with the builder's counts: what `examplesOf` puts in the
+ * stream, for a caller that needs the blocks beside it (the native writer audits the played tensors over them). `observations` are the
+ * Episode's own, one per decision.
+ */
+export function episodeSheets(episode: Episode, hash: string, sheet: SheetSetup, formats: readonly string[] | undefined, observations: readonly Observation[]): EpisodeSheets {
+  return buildSheets(sheet, sheetTask(episode, hash, formats, observations));
+}
+
+/** The opponent sheet blocks of one Episode, in decision order, with the builder's counts. */
+export interface EpisodeSheets {
+  blocks: NonNullable<TrainingExample["opponent_sheet"]>[];
+  counts: SheetCounts;
+}
+
+/**
+ * What the blocks of one Episode are built from: the seat's own channel up to its last decision, how many of its lines each decision saw, its own
+ * team and the regime of the Episode's format. Plain data, so another thread can build them (`buildSheets`).
+ */
+export interface SheetTask {
+  player: Observation["player"];
+  lines: readonly string[];
+  ends: readonly number[];
+  team: Episode["team"]["team"];
+  regime: SheetRegime;
+}
+
+export function sheetTask(episode: Episode, hash: string, formats: readonly string[] | undefined, observations: readonly Observation[]): SheetTask {
+  const lines = observations.at(-1)?.log ?? [];
+  for (const { player, log } of observations) {
+    if (player !== episode.player || !log.every((line, at) => line === lines[at])) throw new TrainingLoaderError(`the observations of ${hash} are not of one growing channel`);
+  }
+  return { player: episode.player, lines, ends: observations.map(({ log }) => log.length), team: episode.team.team, regime: checkRegime(episode, hash, formats) };
+}
+
+/** The blocks of a task, by one builder over the growing channel: a pure function of the task and the setup. */
+export function buildSheets(sheet: SheetSetup, { player, lines, ends, team, regime }: SheetTask): EpisodeSheets {
+  const builder = createSheetBuilder(sheet, regime);
+  const blocks = ends.map((end) => trainingSheet(sheetForChannel(builder, { player, lines: lines.slice(0, end), team })));
+  return { blocks, counts: builder.counts() };
 }
 
 /**

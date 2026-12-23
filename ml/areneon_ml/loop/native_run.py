@@ -18,10 +18,14 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import append_aborted, read_run_log
+
+if TYPE_CHECKING:  # audit_schedule reads this module
+    from areneon_ml.loop.audit_schedule import ProgramFiles
+    from areneon_ml.loop.native_profile import NativeProfile, Start
 
 HISTORY = "native-history.json"
 #: The ledger in force after a generation's revisions, as a delta from the root ledger: staged
@@ -49,12 +53,30 @@ class NativeRun:
     journaled_heads: Path | None = None
     #: The generation's native games are played by the batched wave loop (``--native-wave``,
     #: ADR-032 section 7) and the routed Showdown processes budgeted beside it (``--native-routed``,
-    #: None: the play script's default). Operational: neither enters a hash.
+    #: None: the play script's default). Neither enters a game or a stream; without the wave there
+    #: is no tensor audit, so the records of such a generation name no tier.
     wave: bool = False
     routed: int | None = None
     #: Continue the run with another native host than the one it is held to
     #: (``--switch-play-host``, ``loop.native_host``).
     switch_host: bool = False
+    #: The Rust game workers of the run's inference service (``--native-workers``; None: the
+    #: in-process wave host) and the native engine's threads (``--native-threads``; None: the play
+    #: script's budget). Operational: neither enters a hash.
+    workers: int | None = None
+    threads: int | None = None
+    #: A play process, and so a service, is started for each generation
+    #: (``--per-generation-process``) and not once for the run.
+    per_generation: bool = False
+    #: The programs the tensor audit depends on (``loop.audit_schedule.ProgramFiles``). Given, the
+    #: driver schedules each generation's audit; None leaves it to ``ARENEON_NATIVE_AUDIT``.
+    programs: ProgramFiles | None = None
+    #: The named settings the run plays with (``--native-profile``; None: typed by hand), and
+    #: whether to continue a run that was played with other ones.
+    profile: NativeProfile | None = None
+    switch_profile: bool = False
+    #: The machine and the environment of this start, for the profile's record.
+    start: Start | None = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +89,10 @@ class NativeRequest:
     routed_policy_id: str
     wave: bool = False
     routed: int | None = None
+    workers: int | None = None
+    threads: int | None = None
+    #: The game slots of each worker, from the run's profile (None: the service command's).
+    slots: int | None = None
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:
@@ -176,3 +202,18 @@ def standing_state(native: NativeRun, run_dir: Path, last_committed: int) -> dic
 
 def summary_dir(run_dir: Path) -> Path:
     return run_dir / SUMMARY_DIR
+
+
+def native_diagnostics(
+    summary: dict[str, Any] | None,
+) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
+    """The run metrics' ``tensor_audit`` and ``sheet_blocks`` values of a native summary.
+
+    None without a summary (a run with no native backend). An audit that was off has no value; one
+    that was on has a value with ``checked`` 0 when every game went to Showdown. The blocks are the
+    committed attempt's, and None when it has none.
+    """
+    if summary is None:
+        return None, None
+    audit = summary.get("tensor_audit")
+    return None if audit is None or audit["mode"] == "off" else audit, summary.get("sheet_blocks")

@@ -25,6 +25,10 @@ LIMITS: dict[str, Any] = {
     "collapse_generations": [1],
     "disk_used_permille": 900,
     "max_unpushed_generations": 3,
+    "plateau_every": 25,
+    "plateau_games": 200,
+    "plateau_score_ppm": 520_000,
+    "plateau_results": 2,
 }
 HEAD = "c" * 40
 LEDGER = "1" * 64
@@ -59,6 +63,7 @@ def test_the_limits_are_read_and_named_by_their_content(tmp_path: Path) -> None:
         {"collapse_generations": []},
         {"collapse_generations": [0]},
         {"collapse_generations": 1},
+        {"plateau_games": 201},
     ],
 )
 def test_a_limits_file_that_is_not_complete_whole_numbers_is_refused(
@@ -77,6 +82,7 @@ def test_a_missing_key_or_file_is_refused(tmp_path: Path) -> None:
 
 # ---- the start ----
 
+PROBE = {"kind": "probe-native", "admission_hash": "3" * 64}
 CONFIG: dict[str, Any] = {
     "seeds": {"run_key": "a-run"},
     "lineage_id": "public-main",
@@ -160,6 +166,7 @@ def test_each_broken_start_has_its_own_code(
         ({"team_dataset": None}, ("dataset_missing",)),
         ({"team_dataset": {"path": "other"}}, ("dataset_missing",)),
         ({"generation": {"backends": [{"admission_hash": "2" * 64}]}}, ("ledger_other",)),
+        ({"generation": {"backends": [{"admission_hash": LEDGER}, PROBE]}}, ("probe_not_served",)),
     ],
 )
 def test_a_config_that_is_not_the_declared_public_run_is_refused(

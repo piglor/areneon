@@ -230,6 +230,10 @@ The gate (`crates/areneon-observe/tests/damage_rows.rs`) is oracle-answered and 
 
 Not in this step: the encoder option `candidate_features` refused `probe-damage/1` and `/2` until the encoder consumed these rows (step A5b, below), and the production `Probe` (the `ninjask::declared` fast path with the probe service on abstention) is still the loop's.
 
+A game chooses the sets it builds (`Sets::One`, `Two` or `Both`); `/1` alone asks none of `/2`'s queries. `SeatRows` reads one seat's channel forward once: `next_request` takes the channel so far, goes on after the last line it read and builds the next move request, and `Kept` holds the answers between requests. `records` is a loop over it. A refused request ends the seat's rows, as it ends the reference's stream and as the policy seat forfeits on it: every later call is an error.
+
+The opposing sets come from a source (`FoeSets`): for each living opposing active its paste, whether it has Mega Evolved, its shown hit points and the moves to ask about. `AssumedSets` is the reference's source, the assumed set. A source is given the player's own view only. What a source reads is part of the feature set, so a run with another source needs another feature set id.
+
 The four approximations of the driver are documented in the header of `rows_driver.rs` and refused rather than guessed. A5b's review notes are in: `assumed_hp` is checked i64 arithmetic (an absurd denominator is the assumed-set refusal, never an overflow), `group()` casts the action index with `u64::try_from`, the clippy allow at the top of the file is narrowed to the lints it needs, and the gate prints how many records it holds, how many are the reference's refusals, how many probe answers are refusals and how many files end in a request the engine could not enumerate (held to the records before it); it asserts that the first two are not zero, so a corpus that stopped exercising a refusal path fails instead of passing quietly.
 
 ## Encoder option `candidate_features`, feature sets `probe-damage/1` and `/2` (step A5b; #1598)

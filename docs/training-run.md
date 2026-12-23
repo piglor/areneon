@@ -1394,8 +1394,153 @@ process per generation, for comparison; a GPU-inference run (`generation.inferen
 run always start one process per generation.
 
 A native run is held to its native host: `native/host.json` in the run directory names the host of its
-generations (`engine`, or `wave-host` with `--native-wave`), and a resume that asks for another one is refused. To
+generations (`engine`; `wave-host` with `--native-wave`; `service` with `--native-workers`, or
+`service-per-generation` when `--per-generation-process` is given too), and a resume that asks for another one is refused. To
 change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
+
+**To move a run off the native engine, or back,** stop the driver, run one command and start the driver again:
+
+```bash
+.venv/bin/python -m areneon_ml.loop switch-backend --run-dir RUN --to showdown
+.venv/bin/python -m areneon_ml.loop switch-backend --run-dir RUN --to native --journal NUMBER
+```
+
+The next generation, and every later one, is played in that mode; what is already committed stays as it is. The command
+refuses while a driver is running, and when the run already plays that way. Anybody may switch to Showdown.
+**Back to native is the owner's decision:** `--journal` is the number of the journal note that holds it. The number is
+kept in `backend-events.jsonl` so that the note can be found. It does not prove who ran the command, and an automated agent
+runs it only on the owner's own words. It is refused after the check with the run's own model found a difference, and
+while that check is overdue and has not passed.
+
+**The check with the run's own model.** A run that starts from a fresh network on the native engine has to show, by a
+deadline, that both engines still agree when its own model plays. Experiment arms and runs with a warm start need no such check.
+
+1. When the generation that plays is committed, say which battles it plays, before it plays them:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop declare-check --run-dir RUN --generation 30 --first-index 400000 --last-index 423999 \
+     --campaign-commit COMMIT --team-dataset-hash HASH
+   ```
+
+2. Run the campaign with exactly that checkpoint and those battles, on synthetic teams.
+3. Stop the driver, record the campaign's result file, and start the driver again:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop record-check --run-dir RUN --result RESULT.json
+   ```
+
+The earliest generation, the deadline, the number of steps and the battles that may be used are in
+`config/differential/native-check-rule.v1.json`.
+
+- **A pass** is written into the records of the native generations that follow. A result counts only for this run's own
+  engine, Showdown commit, starting ledger and model. A broken, short or missing result counts as none.
+- **No pass by the deadline:** the run goes on, but on Showdown, and says so. After a late pass, the owner switches back with
+  `switch-backend --to native --journal NUMBER`.
+- **A difference,** even in an unfinished campaign or after a pass: the run stays on Showdown for good.
+- **Too few steps:** the campaign may add battles above its declared last index, up to the rule's limit. A new try
+  after that needs a new declaration with battles nobody has seen.
+- **A campaign that gave no result file** (it crashed, was stopped or never started) has to be explained, or no pair of the
+  run can be adopted: `drop-check --run-dir RUN --first-index 400000 --why crashed --last-index 407311 --journal NUMBER`.
+  `--last-index` is the last battle that was played, added ones included (leave it out with `--why never-started`); the next
+  range starts above it. `--journal` is the journal note that says what happened. **Nobody can check either of them:** they are
+  the operator's word, kept so that it can be read later.
+- **Do not edit or delete `native/own-model-check.json`.** The event log names its hash after every change. A run whose file is
+  missing or different does not start and cannot be adopted: put the file back from a copy of the run directory.
+
+**Before you adopt a pair,** ask whether the engine that played its games allows it:
+
+```bash
+.venv/bin/python -m areneon_ml.loop adoptable --run-dir RUN --generation 60
+```
+
+It reads the run and writes nothing. It refuses, with every reason, when
+
+- a tainted generation that nobody cleared is among the pair's ancestors;
+- they were played natively below the full tier, or their records do not name the engine;
+- a native generation up to the pair has no tensor audit, or its summary (`native/g<N>.json`) is gone: every generation played
+  without `--native-wave`, for example;
+- a run from a fresh network has no passed check with its own model, or that check found a difference;
+- battles were declared for that check and nobody recorded what became of them.
+
+A pair from a warm start of the Battle network alone, played natively, is always refused: its Preview network started fresh, so
+it needs that check, but a run with a warm start has none to declare.
+
+It does not say how strong the pair is.
+
+The answer also holds `event_log_head`, the position and hash of the last line of the run's event log. Keep it with your notes:
+if somebody cut the last lines off the log and removed the state file with them, the shorter log would still be a valid chain, and
+only comparing it with an earlier head shows that lines are gone.
+
+`loop provenance` asks the same question before it exports a run with natively played games, and puts the answer into
+the export (`adoption.json`). With `--not-for-adoption` it exports the run all the same, and marks the export. `--mark-refused`
+does that only when the answer is no, and warns: a tool that copies runs of any kind uses it. Neither helps when
+`backend-events.jsonl` is damaged, a cut last line included: the run cannot be exported until the log is repaired.
+`areneon_ml.checkpoint classify` and `independent` print the answer, and `adoption_evidence: false` for a marked export and for
+one that carries no answer; for a run that never played natively, ask with `--run-dir`.
+
+**Whatever you add that adopts, exports or publishes a checkpoint calls `adoptable()`** (`ml/areneon_ml/loop/adoption.py`) and
+stops when it refuses. A backup of a run's results never asks: it must not fail. But whatever restores a checkpoint from
+such a backup to use or publish it has to ask.
+
+### Native games on one inference service (`--native-profile FILE`)
+
+`loop run ... --native-profile config/native-play/<name>.json` plays the native games on one inference service and its Rust
+game workers, with the workers, engine threads, game slots and policy workers the file names. The throughput launcher
+takes the same file (`mc-generations.ts --native-profile FILE`) and refuses to start when anything it would play with
+differs, so the speed it measures is the speed of that file. They start with the first generation, stay for the whole run (they wait while the learner trains) and end with
+it. Before each generation the service loads that generation's weights and checks itself; the first check after a start,
+a resume included, is the full one.
+
+- **Which file.** One per kind of machine; `status` says whether a measurement on that machine chose its settings
+  (`measured`) or not (`provisional`), and `basis` where they come from. On a machine with other cores or another GPU than
+  `machine` names, the run says so and goes on: the games are the same, the speed is not the measured one.
+- **The writers.** `writers` says how many finished games are written at once. For a pair that reads the opponent sheet, as many
+  threads build the games' sheet blocks again, beside the play instead of on its thread. Each writer also has an audit process of its
+  own. A thread took about 0.5 GB of main memory and an audit process about 0.25 GB in a test on one PC, and neither uses the GPU. The files whose name ends in `-v1` have no such setting: they
+  play with 2 writers, and so with 2 such threads and 2 audit processes.
+- **What a profile does not allow.** The service command then holds only the interpreter with its `PYTHONPATH`, the service's
+  files and `--slots`, each flag once and in full: `--device`, `--rows` and the like are refused. So are a damage-aware
+  configuration with another shadow rate or seed than the profile's, other values typed beside it, and
+  `--per-generation-process`.
+- **What is recorded.** `native/profile.json` keeps, for each start that differs from the one before, the machine, how it
+  differs from the profile's, and the environment variables that change speed (`OMP_NUM_THREADS`, `ARENEON_RINV_CACHE`
+  and similar), and the service's command with the SHA-256 of the files it names. Paths are kept relative to the
+  repository or from `~`, so no user name gets into the record. The launcher leaves the same facts in `native-profile.json` beside a run's record.
+- **Never edit a file a run has used.** Other settings are a new file. The run keeps its profile's name and hash in
+  `native/profile.json`; a resume with another profile, an edited one or none is refused, unless you add
+  `--switch-native-profile`.
+- **Without a profile.** `--native-wave --native-workers N [--native-threads T]` sets them by hand. A run whose learner or
+  inference is on a GPU refuses that, unless you add `--unmeasured-native-settings`: no speed test then describes the run.
+  (Inference takes the GPU unless its command gives `--device cpu`.) The flag belongs to the start, not to the run: a run
+  that began with settings typed by hand needs it again each time you resume it.
+
+Export the service's command first, a JSON list with the program and its fixed arguments:
+
+```bash
+export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","<repo>/ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/<format>.json","--root","<repo>","--engine-data","<repo>/fixtures/showdown/<format>/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
+```
+
+The profile's `--slots` is added; a command that names another number is refused. Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
+command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's
+command (`ARENEON_AUDIT_COMMAND`) is made from the run's own files unless you export one.
+
+The run schedules its tensor audit: every decision until five clean generations have been audited in full, then a sample, and
+in full again (five generations) after a change of the inference environment, the worker program or the checkout, and in the
+first generation after a start. `native/g<N>.json` says what each generation was asked for (`audit`), and `metrics/g<N>.json` what was compared
+and what it cost (`tensor_audit`). `ARENEON_NATIVE_AUDIT` has no effect on such a run.
+A full audit costs up to about 3 ms of CPU per decision (measured on one PC for a pair that reads the opponent sheet; less without
+it, more on a slower machine) and a sampled one about a thirteenth of that, so each start of the
+driver costs one full audit: about 3 minutes of CPU for a generation of 64,000 decisions, spread over as many audit processes as
+the profile has writers. A start on another
+commit costs five of them, unless only tests or documents changed. Restart a run when you need to, not as a routine.
+
+Do not update the checkout of a run that is going. The run plays on with the code it started with, but it says so on its
+error output, marks the generations in `native/g<N>.json` (`checkout_changed`, or `checkout_changed_during_play`) and audits in
+full again. Stop the run first, update, then start it again.
+
+If the service or a worker dies, the generation fails with a `PlayError` that carries the end of their error output,
+every process of the session is ended and the run stops. Start the same command again: it plays that generation again
+with a new service.
 
 A session that fails is not restarted inside the run. A generation that ends with a code other than 0, a
 process that dies or stops printing, a malformed line and a generation past `--generation-timeout-minutes`
@@ -1595,6 +1740,8 @@ The native backend plays training generations only (ADR-031); evaluation, progre
   "admission_hash": "<admissionHash(ledger)>", "routing_format": 2, "tier": "full" } ] }
 ```
 
+A second entry may name the native mechanics probe and its ledger: `{ "kind": "probe-native", "backend_format": …, "backend_commit": …, "admission_hash": … }`, after the battle entry and only for a config with the `candidate_features` encoder option. The probe answers the queries its ledger admits; every other query goes to Showdown. Native play does not serve it yet, so a run that names one is refused at the start.
+
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
@@ -1749,7 +1896,7 @@ node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/profile/out
 
 `--profile` works with every `run` arm (`showdown`, `native-loop`, `ma`, `mb`, `mc`, `command`); `profile` reads any directory of records. Both label a non-idle result NON-IDLE: relative figures only.
 
-To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`.
+To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`. To measure the native arm against the Showdown arm there, see `docs/colab-speed-test.md`.
 
 #### The M-C measurement window (runbook, #1539, #1538)
 
@@ -1857,7 +2004,7 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mc --out .tmp/m
 **3a. The same window with Rust game workers.** The native arm can play through one per-GPU inference service (`areneon_ml.native_play.service`) and N Rust game workers (`areneon-wave-worker`) instead of the one in-process wave host. The worker count is the plan's `native_workers` in `config/throughput/mc-window.json` (a whole number: `0` is the in-process host above, `1` to `999` is the service with that many workers per run); it is part of the plan and its hash, the same for every native run of the window, and `preconditions` and `verdict` print the plan hash. Pick the count to fit the cores the machine leaves free beside the service and the GPU process (the harness measures whatever is chosen); set it, review the edit, and run the window with the same count in the harness:
 
 1. The worker is installed by the same fetch as the extension (`scripts/fetch-native-module.sh`): `.tmp/loop-py/bin/areneon-wave-worker`, with `.tmp/loop-py/build.json` naming the fork commit it was built for. `preconditions` (with the same `--wave-extension-dir .tmp/loop-py/python`) refuses a worker that is missing, not executable, or of another fork commit than `.tmp/ninjask/build.json` and the pin.
-2. Export the service command in the shell that starts the gate and the harness: a JSON list, the program and its fixed arguments. The play adds `--run-id`, `--workers`, `--environment-dir` and `--stdio-base` itself. `--worker-bin` must be the installed worker (the gate checks it), and the interpreter is the CUDA torch's, as for the host:
+2. Export the service command in the shell that starts the gate and the harness: a JSON list, the program and its fixed arguments. The play adds `--run-id`, `--workers`, `--environment-dir` and `--stdio-base` itself. `--worker-bin` must be the installed worker (the gate checks it), and the interpreter is the CUDA torch's, as for the host. This form is for a run without `--native-profile`: with a profile, leave out `--run-dir`, `--preview` and `--battle` (the play adds them), or the launcher refuses the command:
 
 ```bash
 export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json","--root","<repo>","--run-dir",".tmp/mc/run","--preview","<P>","--battle","<B>","--engine-data","<repo>/fixtures/showdown/gen9championsvgc2026regmc/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'

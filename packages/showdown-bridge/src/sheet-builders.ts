@@ -31,9 +31,16 @@ export const SHEET_BUILDERS_FORMAT = "sheet-builders/1";
 const FULL = 1_000_000;
 const MAX_MOVES = 4;
 
-const hashOf = (feature_set: string): string => createHash("sha256").update(jcs({ feature_set, sheet_builders_format: SHEET_BUILDERS_FORMAT })).digest("hex");
+/**
+ * Bump when the revealed-only builder alone computes a value differently for the same input. It names only the revealed-only
+ * block's source hash, so the engine-sheet hash (which the native loop and the worker state as a literal) stays as it was.
+ * `revealed-only-builder/2`: an evolved Mega's own ability is not stated as the set's.
+ */
+export const REVEALED_ONLY_FORMAT = "revealed-only-builder/2";
+
+const hashOf = (feature_set: string, extra: Record<string, string> = {}): string => createHash("sha256").update(jcs({ feature_set, sheet_builders_format: SHEET_BUILDERS_FORMAT, ...extra })).digest("hex");
 export const ENGINE_SHEET_HASH = hashOf(ENGINE_SHEET_FEATURE_SET);
-export const REVEALED_ONLY_HASH = hashOf(REVEALED_ONLY_FEATURE_SET);
+export const REVEALED_ONLY_HASH = hashOf(REVEALED_ONLY_FEATURE_SET, { revealed_only_format: REVEALED_ONLY_FORMAT });
 
 /** A channel or record this builder cannot give a block for; the message names a rule and quotes no value. */
 export class SheetBuildError extends Error {
@@ -120,16 +127,21 @@ export function sheetWithBrought(block: OpponentSheet, belief: OpponentSheet, be
 /** Whether a block is of the source a worker stated (the belief feature set hash): an open-regime block carries the derived hash. */
 export const sheetSourceFits = (block: Pick<OpponentSheet, "source">, stated_hash: string): boolean => block.source.hash === (block.source.kind === "engine-sheet" ? engineSheetHashOf(stated_hash) : stated_hash);
 
-/** The `revealed-only/1` block of the reader's opponent half: revealed facts at 1,000,000 ppm, all else unknown. */
-export function revealedOnlySheet(opponent: Pick<PublicSide, "roster">, flags: readonly PublicFlag[] = []): OpponentSheet {
+/**
+ * The `revealed-only/1` block of the reader's opponent half: revealed facts at 1,000,000 ppm, all else unknown. `before_mega` is
+ * the ability, by roster index, that a Pokemon showed as its own before it Mega Evolved (the state alone cannot tell it from the
+ * Mega forme's); without it an evolved Mega's ability is unknown.
+ */
+export function revealedOnlySheet(opponent: Pick<PublicSide, "roster">, flags: readonly PublicFlag[] = [], before_mega: ReadonlyMap<number, string> = new Map()): OpponentSheet {
   // Fail closed, as the belief does (`reader_flagged`): a line the reader could not take, or an Illusion twin it could not
   // reconcile, leaves a state that is not the facts. Slots are then exactly the non-phantom roster.
   if (flags.length > 0 || opponent.roster.some((mon) => mon.phantom === true)) throw new SheetBuildError("reader_flagged");
-  const slots = opponent.roster.map((mon): Slot => {
+  const slots = opponent.roster.map((mon, index): Slot => {
     const transformed = mon.volatiles.includes("transform");
     // The same evidence the belief reads: an item or ability a Pokemon received or copied is not its own.
     const item = mon.item_known && mon.item !== null && !mon.item_received ? mon.item : mon.mega ? mon.mega_stone : null;
-    const ability = mon.ability_received ? null : mon.ability;
+    // An evolved Mega's ability is the Mega forme's, not its set's: it counts only as the set's when it was shown before the evolution.
+    const ability = mon.mega ? (before_mega.get(index) ?? null) : mon.ability_received ? null : mon.ability;
     const moves = transformed ? [] : [...new Set(mon.moves_revealed)].sort(byId);
     return {
       species: mon.base_species,

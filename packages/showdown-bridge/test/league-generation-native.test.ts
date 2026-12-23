@@ -121,11 +121,10 @@ describe("the native play seam", () => {
     expect(existsSync(join(dir, "dead", "episodes"))).toBe(false);
   }, 300_000);
 
-  it("refuses sheets and labels with the seam (candidate features are played: test/native-features.test.ts)", async () => {
+  it("refuses search labels with the seam (candidate features are played: test/native-features.test.ts; opponent sheets: the team-dataset package)", async () => {
     const native = { route: () => new Set<number>(), play: nativePlay, writers: 1 };
     const base = { routed_policy_id: ROUTED, native };
-    await expect(playEntries(opts("s", { ...base, sheet: {} as never }))).rejects.toThrow(/sheets or labels/);
-    await expect(playEntries(opts("l", { ...base, labels: {} as never }))).rejects.toThrow(/sheets or labels/);
+    await expect(playEntries(opts("l", { ...base, labels: {} as never }))).rejects.toThrow(/search labels/);
   });
 
   it("plays a sheet_regimes generation's games natively, each under its own format's manifest", async () => {

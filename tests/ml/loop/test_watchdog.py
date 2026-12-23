@@ -5,6 +5,8 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -17,8 +19,11 @@ from typing import Any
 import pytest
 from areneon_ml.checkpoint.rebind import REPO
 from areneon_ml.inspector.checkpoint_health import Alarm, HealthError, Report, RoleReport
-from areneon_ml.loop import layout, watchdog
+from areneon_ml.loop import layout, prune, watchdog
+from areneon_ml.loop.left_behind import Started
 from areneon_ml.loop.metrics import metrics_path
+from areneon_ml.loop.plateau import Plateau
+from areneon_ml.loop.prune import Pruner
 from areneon_ml.loop.run_limits import INSTALLED
 
 from tests.ml.loop.test_run_limits import CONFIG, limits, write
@@ -202,9 +207,13 @@ def watch(tmp: Path, child: FakeChild, **options: Any) -> tuple[watchdog.Watch, 
     def sleep(seconds: float) -> None:
         now[0] += seconds
 
+    judged = judge(tmp, **options.pop("limits", {}))
+    folder = tmp / "run.watch"
     found = watchdog.Watch(
-        judge(tmp),
+        judged,
         child,
+        Plateau(judged.run_dir, judged.limits, folder, ["false"], [], {}, kill=child.kill),
+        Started("boot", child.pid, 1, "mark"),
         clock=lambda: now[0],
         sleep=sleep,
         kill=child.kill,
@@ -284,6 +293,22 @@ def test_a_full_disk_stops_and_a_child_that_ignores_sigterm_is_killed(tmp_path: 
     assert stop_record(tmp_path)["cause"] == "disk"
 
 
+def push_state(tmp: Path, confirmed: int, run_key: str = "a-run") -> None:
+    layout.write_json(tmp / "run" / layout.CONFIG, {"seeds": {"run_key": "a-run"}})
+    entries = []
+    for g in range(confirmed + 1):
+        manifest = layout.generation_dir(tmp / "run", g) / layout.MANIFEST
+        write(manifest, g)
+        entries.append({"index_hash": "a", "manifest_sha256": layout.sha256_file(manifest)})
+    state = {
+        "format": "run-push/1",
+        "run_key": run_key,
+        "confirmed_generation": confirmed,
+        "generations": entries,
+    }
+    write(tmp / "run.push" / "state.json", state)
+
+
 def test_a_run_whose_results_are_not_leaving_the_machine_is_stopped(tmp_path: Path) -> None:
     run = tmp_path / "run"
     commit(run, 1)
@@ -291,13 +316,74 @@ def test_a_run_whose_results_are_not_leaving_the_machine_is_stopped(tmp_path: Pa
     found, _ = watch(tmp_path, FakeChild(ends_after=0))
     assert found.run() == 0  # generations 0 to 2 wait: as many as the limit
     commit(run, 3)
-    write(tmp_path / "run.push" / "state.json", {"confirmed_generation": 0})
+    push_state(tmp_path, 0)
     found, _ = watch(tmp_path, FakeChild(ends_after=0))
     assert found.run() == 0
     commit(run, 4)
     found, _ = watch(tmp_path, FakeChild())
     assert found.run() == watchdog.EXIT_STOPPED
     assert (stop_record(tmp_path)["cause"], stop_record(tmp_path)["generation"]) == ("backlog", 4)
+
+
+def test_a_run_that_has_gone_flat_is_stopped(tmp_path: Path) -> None:
+    commit(tmp_path / "run", 1)
+    child = FakeChild()
+    found, said = watch(tmp_path, child, limits={"plateau_every": 1, "plateau_results": 1})
+    ended = FakeChild(ends_after=0)
+    found.plateau.playing, found.plateau.kill = (1, ended), ended.kill
+    found.plateau._score = lambda generation: 510_000  # type: ignore[method-assign]
+    assert found.run() == watchdog.EXIT_STOPPED
+    assert stop_record(tmp_path)["cause"] == "plateau"
+    assert "watchdog: generation 1: scores 51.0% against generation 0" in said
+    state = json.loads((tmp_path / "run.watch" / watchdog.WATCH).read_text())
+    assert state["plateau"] == {"done": 1, "missed": 0, "results": [[1, 510_000]]}
+
+
+def test_a_plateau_stop_too_is_on_disk_before_anything_is_ended_or_saved(tmp_path: Path) -> None:
+    commit(tmp_path / "run", 1)
+    child, ended = FakeChild(), FakeChild(ends_after=0)
+    found, _ = watch(tmp_path, child, limits={"plateau_every": 1, "plateau_results": 1})
+    found.plateau.playing, found.plateau.kill = (1, ended), ended.kill
+    found.plateau._score = lambda generation: 510_000  # type: ignore[method-assign]
+    folder, seen = tmp_path / "run.watch", []
+
+    def kill(pid: int, sig: int) -> None:
+        seen.append((folder / watchdog.STOP).exists())
+        child.kill(pid, sig)
+
+    save = found._save
+
+    def saving() -> None:
+        if found.plateau.results:
+            seen.append((folder / watchdog.STOP).exists())
+        save()
+
+    found.kill, found._save = kill, saving  # type: ignore[method-assign]
+    assert found.run() == watchdog.EXIT_STOPPED
+    assert len(seen) > 1
+    assert all(seen)
+
+
+def test_a_stop_says_loudly_when_no_push_takes_it_off_the_machine(tmp_path: Path) -> None:
+    commit(tmp_path / "run", 1, forfeits=50)
+    beat = tmp_path / "run.push" / "heartbeat.json"
+    now = time.time()
+    for value, why in (
+        (None, "it is not running"),
+        ([], "its heartbeat cannot be read"),
+        ({"heartbeat_unix": now - 3600, "failing": None}, "it has been silent for 60 minutes"),
+        ({"heartbeat_unix": now, "failing": "denied"}, "it fails: denied"),
+        ({"heartbeat_unix": now, "failing": None}, None),
+    ):
+        if value is not None:
+            write(beat, value)
+        found, said = watch(tmp_path, FakeChild())
+        assert found.run() == watchdog.EXIT_STOPPED
+        state = json.loads((tmp_path / "run.watch" / watchdog.WATCH).read_text())
+        assert state["push_silent"] == why
+        loud = f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}"
+        assert (loud in said) == (why is not None)
+        assert ("release" in said[-1]) == (why is not None)
 
 
 def test_a_push_state_that_cannot_be_read_confirms_nothing(tmp_path: Path) -> None:
@@ -307,6 +393,7 @@ def test_a_push_state_that_cannot_be_read_confirms_nothing(tmp_path: Path) -> No
 
 def test_the_last_generation_of_a_finished_run_is_judged_too(tmp_path: Path) -> None:
     commit(tmp_path / "run", 1, forfeits=50)
+    write(tmp_path / "run.push/heartbeat.json", {"heartbeat_unix": time.time(), "failing": None})
     found, said = watch(tmp_path, FakeChild(ends_after=0))
     assert found.run() == watchdog.EXIT_STOPPED
     assert said[-2:] == [
@@ -325,15 +412,29 @@ LOOP = """
 import json, os, signal, subprocess, sys, time
 from pathlib import Path
 
-args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+words = [word for word in sys.argv[2:] if word != "--allow-pruned"]
+args = dict(zip(words[::2], words[1::2]))
 run = Path(args["--run-dir"])
-signal.signal(signal.SIGTERM, lambda *_: (run / "cleaned").touch() or sys.exit(143))
+if sys.argv[1] == "progress":
+    (run / "match.json").write_text(json.dumps(os.getpid()))
+    time.sleep(300)
+
+
+def clean_up(*_):
+    if (run.parent / "slow").exists():
+        time.sleep(3)
+    (run / "cleaned").touch()
+    sys.exit(143)
+
+
+signal.signal(signal.SIGTERM, clean_up)
 if (run.parent / "stubborn").exists():
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 print("the run speaks", flush=True)
-helper = subprocess.Popen(["sleep", "300"])
+helper = subprocess.Popen(["sleep", "300"], env={})  # as a play worker: without the mark
+detached = subprocess.Popen(["sleep", "300"], start_new_session=True)  # as a service
 run.mkdir(exist_ok=True)
-(run / "pids.json").write_text(json.dumps([os.getpid(), helper.pid]))
+(run / "pids.json").write_text(json.dumps([os.getpid(), helper.pid, detached.pid]))
 for g in range(1, int(args["--generations"]) + 1):
     folder = run / "generations" / f"g{g:06d}"
     if folder.exists():
@@ -400,7 +501,9 @@ def test_a_stopped_run_cleans_up_and_is_not_started_again(
 def test_a_check_starts_nothing_and_a_credential_or_changed_limits_refuse(
     host: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert start(host, "--check-only") == 0
+    assert start(host, "--check-only", "--prune-keep", "2") == 0
+    with pytest.raises(SystemExit):
+        start(host, "--prune-keep", "0")
     assert not (host / "run").exists()
     assert start(host, environ={"AWS_SECRET_ACCESS_KEY": "canary"}) == watchdog.EXIT_REFUSED
     assert start(host, "--forfeit-at", "0") == 0
@@ -412,6 +515,90 @@ def test_a_check_starts_nothing_and_a_credential_or_changed_limits_refuse(
     assert "canary" not in err
 
 
+def test_a_later_start_goes_on_from_what_the_earlier_ones_used(host: Path) -> None:
+    assert start(host, "--forfeit-at", "0") == 0
+    path = host / "run.watch" / watchdog.WATCH
+    plateau = {"done": 50, "missed": 1, "results": [[25, 600_000]]}
+    state = json.loads(path.read_text()) | {"used_seconds": 36_000, "plateau": plateau}
+    path.write_text(json.dumps(state))
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    assert json.loads((host / "run.watch/stop.json").read_text())["cause"] == "max_hours"
+    assert json.loads(path.read_text())["plateau"] == plateau
+
+
+def test_old_bulk_files_go_only_once_the_bucket_holds_them(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    streams = [layout.generation_dir(run, g) / "stream.jsonl" for g in range(5)]
+    layout.write_file(streams[0], b"x")
+    for g in range(1, 5):
+        commit(run, g)
+        layout.write_file(streams[g], b"x")
+
+    def left(matches: int = 0, **options: Any) -> list[int]:
+        found, _ = watch(tmp_path, FakeChild(ends_after=0), pruner=Pruner(run, 1), **options)
+        match = FakeChild()
+        found.plateau.asked = matches
+        found.plateau.kill = match.kill
+        found.plateau._start = lambda generation: match  # type: ignore[method-assign]
+        assert found.run() == 0
+        return [g for g, path in enumerate(streams) if path.exists()]
+
+    def beat(**change: Any) -> None:
+        beating = {"heartbeat_unix": time.time(), "failing": None}
+        write(tmp_path / "run.push/heartbeat.json", beating | change)
+
+    many = {"max_unpushed_generations": 9}
+    beat()
+    assert left(limits=many) == [0, 1, 2, 3, 4]  # nothing is confirmed
+    push_state(tmp_path, 1)
+    for silent in ({"failing": "not_checked_yet"}, {"heartbeat_unix": time.time() - 3600}):
+        beat(**silent)  # nobody looks whether the bucket still has them
+        assert left(limits=many) == [0, 1, 2, 3, 4]
+    (tmp_path / "run.push/heartbeat.json").unlink()
+    assert left(limits=many) == [0, 1, 2, 3, 4]
+    beat()
+    assert left(limits=many) == [2, 3, 4]
+    push_state(tmp_path, 4)
+    # The match of generation 3 is on, against generation 2; nothing it reads changes meanwhile.
+    assert left(limits=many | {"plateau_every": 1}, matches=2) == [2, 3, 4]
+    assert left(limits=many) == [4]  # the newest stays
+
+
+def test_a_file_that_cannot_be_deleted_ends_the_pruning_not_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run = tmp_path / "run"
+    commit(run, 1)
+    push_state(tmp_path, 1)
+    write(tmp_path / "run.push/heartbeat.json", {"heartbeat_unix": time.time(), "failing": None})
+
+    def refuse(folder: Path) -> int:
+        raise PermissionError(1, "not permitted")
+
+    monkeypatch.setattr(prune, "prune_generation", refuse)
+    found, said = watch(tmp_path, FakeChild(ends_after=0), pruner=Pruner(run, 1))
+    assert found.run() == 0
+    assert said[-1].startswith("watchdog: pruning is over: a file could not be deleted (")
+    assert found.pruner is None
+
+
+def test_a_push_state_that_does_not_fit_ends_the_pruning_not_the_run(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    write(tmp_path / "run.push/heartbeat.json", {"heartbeat_unix": time.time(), "failing": None})
+    commit(run, 1)
+    commit(run, 2)
+    push_state(tmp_path, 2)
+    write(layout.generation_dir(run, 0) / layout.MANIFEST, "changed since")
+    found, said = watch(tmp_path, FakeChild(ends_after=0), pruner=Pruner(run, 1))
+    assert found.run() == 0
+    assert said[-1] == (
+        "watchdog: pruning is over: the bucket holds another archive of a generation"
+    )
+    push_state(tmp_path, 2, run_key="b-run")
+    found, _ = watch(tmp_path, FakeChild(ends_after=0), limits={"max_unpushed_generations": 2})
+    assert found.run() == watchdog.EXIT_STOPPED  # another run's state confirms nothing
+
+
 def test_what_the_run_leaves_behind_is_ended_with_it(host: Path) -> None:
     assert start(host, "--forfeit-at", "0") == 0
     pids = json.loads((host / "run/pids.json").read_text())
@@ -420,7 +607,8 @@ def test_what_the_run_leaves_behind_is_ended_with_it(host: Path) -> None:
     assert "the run's output goes to" in (host / "run.watch/watchdog.log").read_text()
 
 
-@pytest.mark.parametrize("text", ["{", "[]", '{"limits_hash": null}'])
+# The last is what a pull with --read-only leaves.
+@pytest.mark.parametrize("text", ["{", "[]", '{"limits_hash": null}', '{"read_only":true}'])
 def test_a_state_of_the_watchdog_that_cannot_be_read_is_refused(
     host: Path, capsys: pytest.CaptureFixture[str], text: str
 ) -> None:
@@ -429,6 +617,102 @@ def test_a_state_of_the_watchdog_that_cannot_be_read_is_refused(
     assert start(host) == watchdog.EXIT_REFUSED
     refusal = "limits_changed" if "null" in text else "watch_state_invalid"
     assert refusal in capsys.readouterr().err
+
+
+def stopped_once(host: Path) -> Path:
+    """A run its watchdog stopped after generation 2; returns the watch directory."""
+    assert start(host, "--forfeit-at", "2") == watchdog.EXIT_STOPPED
+    folder = host / "run.watch"
+    assert json.loads((folder / watchdog.WATCH).read_text())["stops"] == 1
+    return folder
+
+
+def refused_for(host: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> list[str]:
+    capsys.readouterr()
+    assert start(host, "--forfeit-at", "0", *extra) == watchdog.EXIT_REFUSED
+    found = re.findall(r"^watchdog: refused: (\w+):", capsys.readouterr().err, re.MULTILINE)
+    return [str(code) for code in found]
+
+
+def test_a_stop_counts_as_accepted_only_by_its_renamed_record(
+    host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stopped_once(host)
+    stop, accepted = folder / watchdog.STOP, folder / "accepted-stop-1.json"
+    assert refused_for(host, capsys) == ["run_stopped"]
+    record = stop.read_text()
+    stop.unlink()
+    assert refused_for(host, capsys) == ["stop_not_accepted"]
+    (host / "elsewhere.json").write_text(record)  # moved away: not accepted either
+    assert refused_for(host, capsys) == ["stop_not_accepted"]
+    for wrong in ("", "{}", "[]"):
+        accepted.write_text(wrong)
+        assert refused_for(host, capsys) == ["watch_state_invalid"]
+    accepted.unlink()
+    (folder / "accepted-stop-2.json").write_text(record)  # not the first one's name
+    assert refused_for(host, capsys) == ["watch_state_invalid"]
+    (folder / "accepted-stop-2.json").rename(accepted)
+    # The run goes on, is stopped again, and one accepted stop is no longer enough.
+    write(host / "run/generations/g000003/generation.json", {"forfeits": 9, "games": [{}] * 10})
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    assert json.loads((folder / watchdog.WATCH).read_text())["stops"] == 2
+    stop.unlink()
+    assert refused_for(host, capsys) == ["stop_not_accepted"]
+    (folder / "accepted-stop-2.json").write_text('{"accepted": true}')  # as a pull leaves it
+    assert start(host, "--forfeit-at", "0") == 0
+
+
+def test_a_stop_its_watchdog_did_not_live_to_count_is_counted_by_the_next_start(
+    host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stopped_once(host)
+    state = json.loads((folder / watchdog.WATCH).read_text())
+    write(folder / watchdog.WATCH, state | {"stops": 0})
+    record = (folder / watchdog.STOP).read_text()
+    assert refused_for(host, capsys) == ["run_stopped"]
+    (folder / watchdog.STOP).unlink()
+    assert refused_for(host, capsys) == ["stop_not_accepted"]
+    # Accepted before any start could count it: then the accepted one is the count.
+    write(folder / watchdog.WATCH, state | {"stops": 0})
+    (folder / "accepted-stop-1.json").write_text(record)
+    assert start(host, "--forfeit-at", "0") == 0
+    assert json.loads((folder / watchdog.WATCH).read_text())["stops"] == 1
+
+
+def test_a_run_that_was_watched_is_not_started_without_its_state(
+    host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stopped_once(host)
+    noted = host / "run.push" / "watched.json"
+    (folder / watchdog.WATCH).unlink()  # the stop is still there
+    assert refused_for(host, capsys, "--never-watched") == ["watch_state_lost"]
+    shutil.rmtree(folder)
+    assert refused_for(host, capsys) == ["watch_state_missing"]  # the run has generations
+    write(noted, {"format": "run-watched/1", "stops": 1, "used_seconds": 5})
+    assert refused_for(host, capsys, "--never-watched") == ["watch_state_lost"]
+    noted.unlink()
+    # Its owner says so: it starts, is judged from its first generation, and stopped for the second.
+    assert start(host, "--forfeit-at", "0", "--never-watched") == watchdog.EXIT_STOPPED
+
+
+@pytest.mark.parametrize(
+    ("known", "code"),
+    [
+        ({"stops": 1, "used_seconds": 5}, "watch_state_lost"),
+        ({"stops": 0, "used_seconds": 3600}, "watch_state_lost"),
+        ({}, "watch_state_invalid"),
+        ({"stops": 0, "used_seconds": 50}, None),
+    ],
+)
+def test_a_state_older_than_what_the_push_stored_is_refused(
+    host: Path, capsys: pytest.CaptureFixture[str], known: dict[str, int], code: str | None
+) -> None:
+    assert start(host, "--forfeit-at", "0", "--generations", "1") == 0
+    write(host / "run.push" / "watched.json", {"format": "run-watched/1"} | known)
+    if code is None:
+        assert start(host, "--forfeit-at", "0") == 0
+    else:
+        assert refused_for(host, capsys) == [code]
 
 
 def test_a_run_another_process_still_runs_is_refused(
@@ -491,8 +775,11 @@ def watching(host: Path, ready: Callable[[], bool], forfeit_at: str) -> Iterator
         wait_until(ready)
         yield child
     finally:
+        for pid in json.loads((host / "run/pids.json").read_text()):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(pid, signal.SIGKILL)
         with contextlib.suppress(ProcessLookupError):
-            os.killpg(state_of(host)["run_group"], signal.SIGKILL)
+            os.killpg(state_of(host)["started"]["pid"], signal.SIGKILL)
         with contextlib.suppress(ProcessLookupError):
             os.kill(child.pid, signal.SIGKILL)
         child.wait()
@@ -525,7 +812,7 @@ def test_a_stop_is_not_forgotten_when_the_watchdog_dies_while_it_ends_the_run(
         assert alive(pids[0])
         # The tether goes as well, so nothing is left that would end the run.
         os.kill(outside.pid, signal.SIGKILL)
-        os.kill(state_of(host)["run_group"], signal.SIGKILL)
+        os.kill(state_of(host)["started"]["pid"], signal.SIGKILL)
         outside.wait()
         assert alive(pids[0])
         monkeypatch.setattr(watchdog, "GRACE_SECONDS", 0.3)
@@ -541,7 +828,7 @@ def test_a_run_that_lost_its_watchdog_and_its_tether_is_ended_by_the_next_start(
 ) -> None:
     pids = json.loads((host / "run/pids.json").read_text())
     os.kill(outside.pid, signal.SIGSTOP)  # so that it does not see the tether go
-    os.kill(state_of(host)["run_group"], signal.SIGKILL)
+    os.kill(state_of(host)["started"]["pid"], signal.SIGKILL)
     os.kill(outside.pid, signal.SIGKILL)
     outside.wait()
     time.sleep(1.5)
@@ -550,6 +837,53 @@ def test_a_run_that_lost_its_watchdog_and_its_tether_is_ended_by_the_next_start(
     assert not any(map(alive, pids))
     assert "ended a run that no watchdog was watching" in capsys.readouterr().out
     assert (host / "run/cleaned").exists()  # it was asked first
+
+
+@pytest.mark.parametrize("which", ["worker", "service"])
+def test_what_a_dead_run_left_alive_is_ended_or_refuses_the_start(
+    host: Path, outside: subprocess.Popen[bytes], capsys: pytest.CaptureFixture[str], which: str
+) -> None:
+    driver, worker, service = json.loads((host / "run/pids.json").read_text())
+    os.kill(outside.pid, signal.SIGSTOP)
+    gone = [driver, service if which == "worker" else worker]
+    for pid in (state_of(host)["started"]["pid"], *gone, outside.pid):
+        os.kill(pid, signal.SIGKILL)
+    outside.wait()
+    code = start(host, "--forfeit-at", "0")
+    if which == "service":  # it has the mark: surely the last run's
+        assert code == 0
+        assert not alive(service)
+        assert "ended a run that no watchdog was watching" in capsys.readouterr().out
+    else:
+        assert code == watchdog.EXIT_REFUSED
+        err = capsys.readouterr().err
+        assert "run_in_progress" in err
+        group = state_of(host)["started"]["pid"]
+        assert f"process group {group} still has: {worker} (sleep)\n" in err
+        assert alive(worker)
+
+
+@pytest.mark.parametrize("change", [{"boot": "another"}, {"mark": "another"}, {"ticks": 1}])
+def test_a_run_that_is_not_surely_the_last_start_is_left_alone_and_refused(
+    host: Path,
+    outside: subprocess.Popen[bytes],
+    capsys: pytest.CaptureFixture[str],
+    change: dict[str, Any],
+) -> None:
+    pids = json.loads((host / "run/pids.json").read_text())
+    path = host / "run.watch" / watchdog.WATCH
+    os.kill(outside.pid, signal.SIGSTOP)
+    before = state_of(host)
+    if "ticks" not in change:  # with the tether alive, its start time tells it from another
+        os.kill(before["started"]["pid"], signal.SIGKILL)
+    path.write_text(json.dumps(before | {"started": before["started"] | change}))
+    try:
+        (host / "run.watch" / watchdog.LOCK).unlink()  # as if the watchdog had let go of it
+        assert start(host, "--forfeit-at", "0") == watchdog.EXIT_REFUSED
+        assert "run_in_progress" in capsys.readouterr().err
+        assert alive(pids[0])
+    finally:
+        path.write_text(json.dumps(before))
 
 
 def test_a_second_watchdog_is_refused_and_touches_nothing(
@@ -575,6 +909,28 @@ def test_a_run_ends_when_only_its_watchdog_is_killed_and_a_new_start_goes_on(
     after = json.loads((host / "run.watch" / watchdog.WATCH).read_text())
     assert after["judged_generation"] == before["judged_generation"] == 3
     assert after["heartbeat_unix"] >= before["heartbeat_unix"]
+
+
+def test_a_watchdog_that_dies_during_a_plateau_match_lets_the_run_clean_up(host: Path) -> None:
+    """Both tethers live: the match's is done at once, the run's driver needs three seconds."""
+    (host / "slow").touch()
+    limits(host, collapse_generations=[9], max_unpushed_generations=9, plateau_every=1)
+    match = host / "run/match.json"
+
+    def playing() -> bool:
+        return match.exists() and judged(host) == 3
+
+    with watching(host, playing, "none") as outside:
+        pids = [*json.loads((host / "run/pids.json").read_text()), json.loads(match.read_text())]
+        assert all(map(alive, pids))
+        os.kill(outside.pid, signal.SIGKILL)
+        wait_until(lambda: not alive(pids[-1]))
+        assert alive(pids[0])  # the match is gone and the driver still cleans up
+        wait_until(lambda: not any(map(alive, pids)))
+        assert (host / "run/cleaned").exists()
+        (host / "slow").unlink()
+        limits(host, collapse_generations=[9], max_unpushed_generations=9, plateau_every=1)
+        assert start(host, "--forfeit-at", "0") == 0
 
 
 def test_a_lost_terminal_ends_neither(host: Path, outside: subprocess.Popen[bytes]) -> None:

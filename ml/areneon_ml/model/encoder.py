@@ -30,6 +30,7 @@ from typing import Any
 
 import torch
 from areneon_contracts.contracts import jcs, sha256_hex
+from areneon_contracts.opponent_sheet import engine_sheet_hash
 
 from areneon_ml import stopwatch
 from areneon_ml.model import features as rows_of
@@ -1206,7 +1207,7 @@ class Encoder:
         # The option names the belief's feature set; an open-regime block (the engine's sheet with
         # the belief's share brought) names it through the derived hash, as the worker's check does.
         derived = (
-            sheet_of.engine_sheet_hash(wanted.feature_set_hash)
+            engine_sheet_hash(wanted.feature_set_hash)
             if source["kind"] == "engine-sheet"
             else wanted.feature_set_hash
         )
@@ -1216,11 +1217,12 @@ class Encoder:
         if len(sent["slots"]) != len(previewed):
             raise EncodingError("the opponent_sheet has not one slot per previewed opponent")
         by_mon: dict[int, tuple[list[int], list[float]]] = {}
-        base_of = self.game.vocabulary.species_base
+        vocabulary = self.game.vocabulary
         for mon, slot in zip(previewed, sent["slots"], strict=True):
             # A slot is named by the species the preview shows (a forme such as Rotom-Frost); the
             # reducer's entry holds the engine's base species of it (Rotom).
-            if base_of.get(slot["species"]) != mon.base_species:
+            row = vocabulary.row(slot["species"])
+            if vocabulary.species_base.get(row) != mon.base_species:
                 raise EncodingError("an opponent_sheet slot is of another species than its entry")
             try:
                 by_mon[id(mon)] = sheet_of.slot_columns(self.game, sent, slot)

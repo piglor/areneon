@@ -53,6 +53,10 @@ const context = (config: typeof withBackend, out: string) => { const pool = trai
 describe("the native generation runner", () => {
   it("refuses a config with no native backend and a missing module", async () => {
     await expect(nativeGenerationRunner(context(without as never, "x"))).rejects.toThrow(NativeRunError);
+    const battle = { kind: "battle-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: "a".repeat(64), routing_format: 2, tier: "full" };
+    const probe = { kind: "probe-native", backend_format: 1, backend_commit: "1".repeat(40), admission_hash: "b".repeat(64) };
+    const named = { ...(without as object), generation: { ...(without as { generation: object }).generation, backends: [battle, probe] } };
+    await expect(nativeGenerationRunner(context(named as never, "x"))).rejects.toThrow("names a native probe, which native play does not serve yet");
     vi.stubEnv("ARENEON_NINJASK_PYTHON", "");
     await expect(nativeGenerationRunner(context(withBackend, "x"))).rejects.toThrow("ARENEON_NINJASK_PYTHON");
   });
@@ -377,6 +381,10 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", "");
     expect(() => defaultRunHost(2, { run_dir: "/r" })).toThrow("ARENEON_WAVE_SERVICE_COMMAND names the inference service program");
     expect(nativeRunnerWith({ wave_host: () => scriptedHost([]) as never }).run_host).toBeUndefined();
+    for (const fixed of [["--preview", "a"], ["--battle=b"], ["--seeded-config", "c.json"]]) {
+      vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script, ...fixed]));
+      expect(() => defaultRunHost(2, { run_dir: "/r" })).toThrow(new RegExp(`gives ${(fixed[0] as string).split("=")[0]}: the run's service`));
+    }
     vi.stubEnv("ARENEON_WAVE_SERVICE_COMMAND", JSON.stringify([process.execPath, script]));
     vi.stubEnv("MODE", "ok");
     const made: string[] = [];
@@ -614,13 +622,14 @@ describe("the native wave runner (ADR-032 L5a)", () => {
   });
 
   describe("the tensor audit of the wave path (ADR-032 section 5.4)", () => {
-    const play = async (env: Record<string, string>, ports: Parameters<typeof nativeRunnerWith>[0] = {}) => {
+    const play = async (env: Record<string, string>, ports: Parameters<typeof nativeRunnerWith>[0] = {}, standing: { audit?: string } = {}) => {
       stub();
       Object.entries(env).forEach(([k, v]) => vi.stubEnv(k, v));
       const out = mkdtempSync(join(tmpdir(), "areneon-native-wave-run-"));
       dirs.push(out);
       closes.length = 0;
-      return nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost(), ...ports })(wave(withBackend, out, { routed: 2 }));
+      const base = wave(withBackend, out, { routed: 2 });
+      return nativeRunnerWith({ audit: auditPort(), wave_host: () => fakeHost(), ...ports })({ ...base, state: { ...(base.state as object), ...standing } });
     };
 
     it("audits the run's own policy seats and no other", () => {
@@ -638,6 +647,13 @@ describe("the native wave runner (ADR-032 L5a)", () => {
     it("audits a sample when the setting names a stride", async () => {
       const ran = await play({ ARENEON_NATIVE_AUDIT: "sampled:3" });
       expect((ran.summary as { tensor_audit: { mode: string } }).tensor_audit.mode).toBe("sampled");
+    });
+
+    it("takes the setting of the generation's standing over the environment's", async () => {
+      const mode = async (env: Record<string, string>, audit: string): Promise<string> => ((await play(env, {}, { audit })).summary as { tensor_audit: { mode: string } }).tensor_audit.mode;
+      expect(await mode({ ARENEON_NATIVE_AUDIT: "full" }, "sampled:13")).toBe("sampled");
+      expect(await mode({ ARENEON_NATIVE_AUDIT: "sampled:13" }, "full")).toBe("full");
+      await expect(play({}, {}, { audit: "off" })).rejects.toThrow(/audited, full or sampled/);
     });
 
     it("refuses a run with no audit, before any host is started", async () => {

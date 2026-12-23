@@ -6,7 +6,7 @@
 // always a whole Episode, whatever kills the writer; a dot-file left by a killed writer is removed when the next attempt starts.
 // The rows sidecar (play-time rows) and the tensor audit run per record. Any failure (a refused record, an audit mismatch, a write
 // error) discards the attempt: the Episodes and sidecars it wrote are removed with its directory and never reach a stream.
-// Writers are concurrent tasks of one Node process here; separate writer processes are the caller's choice (G-d decides).
+// Writers are concurrent tasks of one Node process here. Their heaviest step, the opponent sheet blocks, can be built elsewhere (`sheet.build`).
 import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, renameSync, rmdirSync, rmSync, unlinkSync } from "node:fs";
 import { open, readFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -16,17 +16,19 @@ import type { Engine } from "./engine.ts";
 import type { VersionManifest } from "./formats.ts";
 import type { StoredRef, TrainingPool } from "./league-generation.ts";
 import { type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
-import { auditNativeTensors, writeNativeRows } from "./native-rows.ts";
+import { type AuditDigest, auditNativeTensors, playedSheetsEqual, writeNativeRows } from "./native-rows.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import type { ChunkLimits } from "./chunked-file.ts";
 import { decisionObservations, EpisodeError, readEpisodeObserved } from "./episode-io.ts";
-import { type Spooled, spoolExamples, type TrainSetup } from "./training-loader.ts";
+import type { SheetSetup } from "./belief-features.ts";
+import type { SheetCounts } from "./sheet-counts.ts";
+import { buildSheets, type EpisodeSheets, type SheetTask, sheetTask, type Spooled, spoolExamples, type TrainSetup } from "./training-loader.ts";
 import type { Player } from "./runner.ts";
 
 export class NativeAuditError extends Error {
   override name = "NativeAuditError";
   constructor() {
-    super("a recorded tensor digest differs from the recomputed one: the attempt fails");
+    super("what a decision was played with (its recorded tensor digest or opponent sheet hash) differs from the recomputation: the attempt fails");
   }
 }
 
@@ -64,6 +66,9 @@ const durableFs: NativeWriterFs = {
   syncDir: syncDirectory,
 };
 
+/** Builds the opponent sheet blocks of one Episode; `ms` is the time the building itself took. */
+export type SheetBuild = (task: SheetTask) => Promise<EpisodeSheets & { ms: number }>;
+
 export interface NativeWriterOptions {
   /** The attempt's partial directory; `episodes/` (and `rows/` with `features`) are made inside it. */
   dir: string;
@@ -82,10 +87,18 @@ export interface NativeWriterOptions {
   features?: { engine: Engine; configs: FeatureConfigs; dir: string };
   rowsSeat?: (side: string) => boolean;
   /** With `auditSeat`: the writers' recomputed tensor digest of an observation; every seat it accepts is audited. */
-  audit?: (observation: Awaited<ReturnType<typeof decisionObservations>>[number]) => Promise<string>;
+  audit?: AuditDigest;
   auditSeat?: (side: string) => boolean;
   /** Narrows the audit to some games (a sampled audit); absent: every game. */
   auditGame?: (plan_index: number) => boolean;
+  /**
+   * The opponent sheet the run's pair reads: the blocks of every seat `seat` accepts are recomputed once from its verified Episode, under the
+   * regime of that Episode's format (`formats`: the run's two, for a run with `sheet_regimes`). The audit's queries and the training examples both take them.
+   * With `hashed` (a native loop, which names each played block by its hash) every recomputed block of every game must be the played one byte for byte,
+   * whatever the audit mode; a difference is a `NativeAuditError`. Without it the seats played with blocks this process built.
+   * `build` builds an Episode's blocks elsewhere (worker threads) and says how long that took there; absent, this thread builds them from `setup`.
+   */
+  sheet?: { setup: SheetSetup; formats?: readonly string[]; seat: (side: string) => boolean; hashed?: boolean; build?: SheetBuild };
   /**
    * With it, the training examples of every seat `seat` accepts are made here, from the Episode's one verification, and left as
    * `<spool_dir>/<hash>.jsonl` for the training pass to make its stream from (`StoredTrainingInput.spool`). `limits` bound a stream line as the pass does.
@@ -108,12 +121,16 @@ export interface WrittenSeat {
   hash: string;
   player: Player;
   decisions: { request_seq: number; refused?: string; source_policy_id: string }[];
+  /** The counts of the seat's opponent sheet blocks, for a seat that reads them. */
+  sheet?: SheetCounts;
 }
 
 export interface NativeAttemptResult {
   /** Per game, in plan order: the Episodes written, in seat order, and (`seats`) each one's decisions. */
   games: { plan_index: number; stored: StoredRef[]; seats?: WrittenSeat[] }[];
   audit: { checked: number; mismatched: number[] };
+  /** With `sheet`: the decisions whose opponent sheet block was built again from the written Episodes, and the milliseconds that took where they were built (summed over the workers with `build`), without the hash comparison. */
+  sheets?: { recomputed: number; ms: number };
 }
 
 const PLAYERS = ["p1", "p2"] as const;
@@ -122,7 +139,14 @@ function clean(dir: string): void {
   for (const name of readdirSync(dir)) if (name.startsWith(".")) unlinkSync(join(dir, name));
 }
 
-async function writeRecord(record: NativeGameRecord, options: NativeWriterOptions, audit: NativeAttemptResult["audit"], held: { chars: number }): Promise<{ stored: StoredRef[]; seats: WrittenSeat[] }> {
+async function sheetsOf({ setup, build }: NonNullable<NativeWriterOptions["sheet"]>, task: SheetTask): Promise<EpisodeSheets & { ms: number }> {
+  if (build !== undefined) return build(task);
+  // The thread is held until the blocks are there, so writers in flight do not count each other's time.
+  const began = performance.now();
+  return { ...buildSheets(setup, task), ms: performance.now() - began };
+}
+
+async function writeRecord(record: NativeGameRecord, options: NativeWriterOptions, audit: NativeAttemptResult["audit"], held: { chars: number }, recomputed: NonNullable<NativeAttemptResult["sheets"]>): Promise<{ stored: StoredRef[]; seats: WrittenSeat[] }> {
   const fs = options.fs ?? durableFs;
   const sides = options.sides(record);
   // The Episodes are built unchecked: each is verified once below, from its persisted bytes, never from this in-memory object.
@@ -139,20 +163,33 @@ async function writeRecord(record: NativeGameRecord, options: NativeWriterOption
     await fs.write(tmp, `${text}\n`);
     fs.rename(tmp, path);
     stored.push({ hash, behaviour_policy_id: episode.provenance.behaviour_policy_id });
-    seats.push({ hash, player, decisions: episode.decisions.map((d) => ({ request_seq: d.identity.request_seq, ...(d.refused === undefined ? {} : { refused: d.refused }), source_policy_id: d.source_policy_id })) });
+    const seat: WrittenSeat = { hash, player, decisions: episode.decisions.map((d) => ({ request_seq: d.identity.request_seq, ...(d.refused === undefined ? {} : { refused: d.refused }), source_policy_id: d.source_policy_id })) };
+    seats.push(seat);
     // The Episode is verified once, from the bytes just persisted: nothing is derived (rows, audit, spooled examples) from an Episode that has not passed.
     const verified = await verifyPersisted(path, hash, options.pool.known_synthetic);
     const observed = verified.observations ?? (await decisionObservations(verified.episode));
+    const sheets = options.sheet?.seat(sides[player]) === true ? await sheetsOf(options.sheet, sheetTask(verified.episode, hash, options.sheet.formats, observed)) : undefined;
+    if (sheets !== undefined) {
+      recomputed.recomputed += sheets.blocks.length;
+      recomputed.ms += sheets.ms;
+    }
+    if (sheets !== undefined) {
+      seat.sheet = sheets.counts;
+      if (options.sheet?.hashed === true && !(await playedSheetsEqual(record, player, observed, sheets.blocks))) throw new NativeAuditError();
+    }
     if (options.features !== undefined && options.rowsSeat?.(sides[player]) === true) {
       await writeNativeRows({ engine: options.features.engine, configs: options.features.configs }, record, player, verified.episode, hash, options.features.dir, observed);
     }
     if (options.audit !== undefined && options.auditSeat?.(sides[player]) === true && (options.auditGame?.(record.plan_index) ?? true)) {
-      const result = await auditNativeTensors(record, player, verified.episode, options.audit, observed);
+      const result = await auditNativeTensors(record, player, verified.episode, options.audit, observed, sheets?.blocks);
       audit.checked += result.checked;
       if (result.mismatched.length > 0) throw new NativeAuditError();
     }
     if (options.train?.seat(sides[player]) === true) {
-      const spooled = await spoolExamples({ episode: verified.episode, observations: observed }, hash, options.train.setup, options.train.limits ?? {}, join(options.train.spool_dir, `${hash}.jsonl`));
+      const { setup } = options.train;
+      // The blocks above are this Episode's: the examples take them instead of asking the belief again.
+      const given = sheets === undefined || setup.sheet === undefined ? setup : { ...setup, sheet: { ...setup.sheet, precomputed: () => sheets.blocks } };
+      const spooled = await spoolExamples({ episode: verified.episode, observations: observed }, hash, given, options.train.limits ?? {}, join(options.train.spool_dir, `${hash}.jsonl`));
       const memory = options.train.memory;
       if (memory !== undefined && held.chars + spooled.text.length <= memory.max_chars) {
         held.chars += spooled.text.length;
@@ -201,13 +238,14 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
   }
   const audit = { checked: 0, mismatched: [] as number[] };
   const held = { chars: 0 };
+  const recomputed = { recomputed: 0, ms: 0 };
   const games: NativeAttemptResult["games"] = [];
   const active = new Set<Promise<void>>();
   let failure: { error: unknown } | null = null;
   try {
     for await (const record of records) {
       if (failure !== null) break;
-      const task: Promise<void> = writeRecord(record, options, audit, held).then(
+      const task: Promise<void> = writeRecord(record, options, audit, held, recomputed).then(
         ({ stored, seats }) => {
           games.push({ plan_index: record.plan_index, stored, seats });
           options.onGameDone?.(record.plan_index);
@@ -232,5 +270,5 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
   const fs = options.fs ?? durableFs;
   fs.syncDir?.(episodes);
   if (options.features !== undefined && existsSync(options.features.dir)) fs.syncDir?.(options.features.dir);
-  return { games: games.sort((a, b) => a.plan_index - b.plan_index), audit };
+  return { games: games.sort((a, b) => a.plan_index - b.plan_index), audit, ...(options.sheet === undefined ? {} : { sheets: { ...recomputed, ms: Math.round(recomputed.ms) } }) };
 }

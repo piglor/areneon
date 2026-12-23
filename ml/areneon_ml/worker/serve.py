@@ -18,11 +18,10 @@ from pathlib import Path
 from typing import Any, BinaryIO, cast
 
 from areneon_contracts.contracts import jcs
-from areneon_contracts.opponent_sheet import sheet_problem
+from areneon_contracts.opponent_sheet import engine_sheet_hash, sheet_problem
 
 from areneon_ml.device import GPU_DEVICE
 from areneon_ml.model.encoder import EncodingError
-from areneon_ml.model.sheet import engine_sheet_hash
 from areneon_ml.reducer import ReducerError
 from areneon_ml.worker.candidates import UnsupportedCandidate, parse_choice
 from areneon_ml.worker.features import coverage_problem, rows_problem

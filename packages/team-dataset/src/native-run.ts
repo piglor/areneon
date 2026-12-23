@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { type BackendAdmission, readBackendAdmission } from "@areneon/differential";
 import { readInteractionClasses } from "@areneon/differential/battle";
 import { NATIVE_ACTOR_PREFIXES, nativeBattleBackend, nativeServerCommand, PLAY_JUDGE, resumeStanding, type ResumeInput } from "@areneon/native-engine-bridge";
-import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { type Engine, type GenerationOptions, type NativeEarlyStart, type NativeGenerationContext, type NativeGenerationRunner, type NativeRunHost, type ServedPair, loadEngine, NATIVE_PROBE_FORMAT, nativeProbeBackend, type NativeProbeBackend, PINNED_NINJASK_COMMIT, battleBackendOf, readFormTable, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { harnessConfigs } from "./differential-mechanics.ts";
 import { auditModeOf, defaultAuditPort, type DigestPort } from "./native-audit-port.ts";
@@ -22,6 +22,7 @@ import { nativeProbeRoute, readProbeLedger, type NativeProbeRoute } from "./nati
 import { applyLedgerDelta, type LedgerDelta } from "./native-ledger-delta.ts";
 import { playNativeGeneration } from "./native-generation.ts";
 import { sheetRouteData } from "./native-sheet-route.ts";
+import { sheetBuild } from "./sheet-pool.ts";
 import type { ProbeRowsSeen } from "./native-rows-shadow.ts";
 import { type NativeBackend, nativeHost } from "./native-host.ts";
 import { DAMAGE_AWARE_POLICY_ID } from "./native-wave-request.ts";
@@ -73,10 +74,11 @@ export function defaultWaveHost(workers: number | undefined, pair: ServedPair, e
   return workers === undefined ? processWaveHost({ command: list[0] as string, args }) : ringWaveHost({ command: list[0] as string, args: [...args, ...rinvCacheArguments(list, env)], workers });
 }
 
+const names = (command: readonly string[], flag: string): boolean => command.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
+
 /** The flags that name the generation's checkpoints, for a host command that may name them itself but only the same ones. */
 function pairArguments(name: string, command: readonly string[], pair: ServedPair): string[] {
-  const given = (flag: string): boolean => command.some((arg) => arg === flag || arg.startsWith(`${flag}=`));
-  if (given("--seeded-config")) throw new NativeRunError(`${name} seeds its own weights (--seeded-config): a generation is played with its own checkpoints`);
+  if (names(command, "--seeded-config")) throw new NativeRunError(`${name} seeds its own weights (--seeded-config): a generation is played with its own checkpoints`);
   for (const role of ["preview", "battle"] as const) {
     const flag = `--${role}`;
     const named = command.flatMap((arg, index) => (arg === flag ? [command[index + 1]] : arg.startsWith(`${flag}=`) ? [arg.slice(flag.length + 1)] : []));
@@ -87,10 +89,13 @@ function pairArguments(name: string, command: readonly string[], pair: ServedPai
 
 /**
  * The run-lifetime host of a `--session` (`--service-lifetime run`): one inference service and `workers` Rust workers for the whole run, from the same service command
- * as `defaultWaveHost`, serving the checkpoints of `run_dir`. `begin` reloads it between generations and hands the runner the host to play the generation on.
+ * as `defaultWaveHost`, serving the checkpoints of `run_dir`. It is given
+ * every generation's pair, so a command that names any checkpoint, or seeds its own weights, is refused. `begin` reloads it between generations and hands the runner the host to play the generation on.
  */
 export function defaultRunHost(workers: number, run: { run_dir: string }, env: NodeJS.ProcessEnv = process.env): NativeRunHost {
   const list = commandList("ARENEON_WAVE_SERVICE_COMMAND", "inference service program");
+  const fixed = ["--preview", "--battle", "--seeded-config"].find((flag) => names(list, flag));
+  if (fixed !== undefined) throw new NativeRunError(`ARENEON_WAVE_SERVICE_COMMAND gives ${fixed}: the run's service is given each generation's own checkpoints`);
   const host = runRingHost({ command: list[0] as string, args: [...list.slice(1), ...rinvCacheArguments(list, env)], workers, run_dir: run.run_dir });
   return {
     warm: (first) => host.warm(first),
@@ -270,9 +275,11 @@ const commandsOf = (config: TrainingRunConfig, command: (format: string) => Retu
 
 async function playGeneration(context: NativeGenerationContext, probe_batch: GenerationOptions["probe_batch"], on_probe_rows?: (seen: ProbeRowsSeen) => void, wave_host?: (budget: ThreadBudget) => WaveHost, audit_port?: () => DigestPort): ReturnType<NativeGenerationRunner> {
   const { engine, config, generation, out } = context;
-  const backend = (config.generation.backends ?? [])[0];
+  const backend = battleBackendOf(config);
   if (backend === undefined) throw new NativeRunError("the run config declares no native battle backend");
-  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number };
+  // The loop refuses it first; said here too, so that no other caller plays a run whose record would name a probe that answered nothing.
+  if (config.generation.backends?.some((entry) => entry.kind === "probe-native") === true) throw new NativeRunError("the run config names a native probe, which native play does not serve yet");
+  const state = context.state as ResumeInput & { last_committed: number; ledger_delta?: LedgerDelta | null; writers?: number; threads?: number; audit?: string };
   const root = readRootOnce(state.ledger, engine.commit);
   // The ledger in force: the root with the run-time revocations the driver kept (the log holds only their hash, which resumeStanding checks).
   const ledger = state.ledger_delta === undefined || state.ledger_delta === null ? root : applyLedgerDelta(root, state.ledger_delta);
@@ -288,8 +295,10 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
   const budget = computed === undefined || wave?.threads === undefined ? computed : { ...computed, rust: wave.threads };
   const counters = new WaveCounters();
   // The wave path is always audited (ADR-032 section 5.4): the setting and the digest port are settled before any host starts, so a run with no audit plays nothing.
-  const setting = budget === undefined ? undefined : auditModeOf();
-  const auditPort = budget === undefined ? undefined : (audit_port ?? defaultAuditPort)();
+  // The driver's schedule (`audit` of the standing) names this generation's setting; without one it is the environment's.
+  const setting = budget === undefined ? undefined : auditModeOf(state.audit === undefined ? process.env : { ARENEON_NATIVE_AUDIT: state.audit });
+  // Each writer waits for its own digests, so each has a process.
+  const auditPort = budget === undefined ? undefined : (audit_port?.() ?? defaultAuditPort(writers));
   let waveHost: WaveHost | undefined;
   let host: NativeBackend | undefined;
   try {
@@ -328,6 +337,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
         ...(context.peers === undefined ? {} : { peers: [...context.peers] }),
         pool: context.pool,
         ...(context.features === undefined ? {} : { features: context.features }),
+        ...(context.sheet === undefined ? {} : { sheet: context.sheet }),
+        ...(context.on_sheet_counts === undefined ? {} : { on_sheet_counts: context.on_sheet_counts }),
         ...(probe_batch === undefined ? {} : { probe_batch }),
         ...(context.seam?.on_seam_stats === undefined ? {} : { on_seam_stats: context.seam.on_seam_stats }),
       },
@@ -343,6 +354,8 @@ async function playGeneration(context: NativeGenerationContext, probe_batch: Gen
       forms,
       classes,
       writers,
+      // As many threads build sheet blocks as writers wait for them; a session keeps them for its later generations.
+      ...(context.sheet === undefined ? {} : { sheet_build: await sheetBuild(config, writers, generation) }),
       now: nowSeconds,
       last_committed: state.last_committed,
       // The audited seats are the run's own policy seats: the decisions it trains on.
