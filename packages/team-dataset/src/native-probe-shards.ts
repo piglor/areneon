@@ -25,24 +25,26 @@ function* shardLines(file: string, wanted: (text: string) => boolean = () => tru
 }
 
 /**
- * The lines of `files` in the order of their battles, up to the last battle that every shard has reached. A shard holds its battles in
+ * The lines of `files` in the order of their battles, up to the last battle that every shard has finished; what a shard holds
+ * after its part of them is not read, a torn line there included. A shard holds its battles in
  * rising order and no two hold the same one. `check` sees the end line of every battle first, those past the last one included.
  */
 export function* mergedShards(files: readonly string[], check: (end: ShardLine) => void): Generator<ShardLine> {
-  const reached = files.map((file) => {
-    let most = -1;
+  const ends = files.map((file) => {
+    const battles: number[] = [];
     for (const line of shardLines(file, (text) => text.includes('"done":true'))) {
       if (line.done !== true) continue;
       check(line);
-      most = Math.max(most, line.battle);
+      battles.push(line.battle);
     }
-    return most;
+    return battles;
   });
-  const last = Math.min(...reached);
-  const open = files.map((file) => ({ lines: shardLines(file), next: null as ShardLine | null, battle: -1 }));
+  const last = Math.min(...ends.map((battles) => Math.max(-1, ...battles)));
+  // `end`: the shard's last battle that is wanted. Nothing behind its end line is read.
+  const open = files.map((file, i) => ({ lines: shardLines(file), next: null as ShardLine | null, battle: -1, end: Math.max(-1, ...(ends[i] as number[]).filter((battle) => battle <= last)) }));
   const step = (shard: (typeof open)[number]): void => {
-    const { value, done } = shard.lines.next();
-    shard.next = done === true || value.battle > last ? null : value;
+    const over = shard.end === -1 || (shard.next?.done === true && shard.battle === shard.end);
+    shard.next = over ? null : (shard.lines.next().value as ShardLine);
     if (shard.next !== null && shard.next.battle < shard.battle) throw new ProbeShardError("a shard's battles are not in rising order");
     if (shard.next !== null) shard.battle = shard.next.battle;
   };

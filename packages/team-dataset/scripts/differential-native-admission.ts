@@ -18,7 +18,9 @@
 //                                                                    [--pool ...] [--feature-sets ...] [--first N] [--known-errors FILE] --classes C0.json,C1.json --out LEDGER.jsonl --report REPORT.json
 //       the fresh corpus from the shards in battle order (the same --pool and --feature-sets as the shards: a shard of another corpus
 //       or pool is refused), the native backend compared with the recorded probe answers; plus the committed corpora (per feature
-//       set) and sweeps as regression corpora; writes the BackendAdmission ledger (lines form) and a counts report.
+//       set) and sweeps as regression corpora; writes the BackendAdmission ledger (lines form) and a counts report. The shards are read as
+//       a stream up to the last battle that all of them finished; what a shard holds after it is not read, so a torn line there (a run
+//       that was stopped) is not refused.
 //   node packages/team-dataset/scripts/differential-native-admission.ts classes --fork-commit SHA --shard K/S --json FILE [--known-errors FILE]
 //       the class sweep (`native-probe-classes.ts`): every move with every item and ability on either side, low hit points, the conditions, ability pairs and the turn order; each
 //       difference that is no known error with both answers. No evidence, but `ledger` needs every shard of it.
@@ -27,17 +29,15 @@
 import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
-import { addBatch, admissionHash, admissionLines, type Backend, newTally } from "@areneon/differential";
-import { jcs, type NativeAbstain, type Json, loadEngine, type MechanicsResult, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, readMechanicsQuery, type Settled } from "@areneon/showdown-bridge";
-import { freshBattle, moveSweep, nativeHarness, nativeLedger, type NativeCorpusRun, nativeQueries, builderQueries, poolHash, speedSweep, COMMITTED_CORPORA } from "../src/differential-native.ts";
-import { compareNoted } from "../src/differential-native.ts";
-import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, freshSheets, parseFeatureSets, parseScope, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
+import { jcs, type NativeAbstain, type Json, loadEngine, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, type Settled } from "@areneon/showdown-bridge";
+import { freshBattle, moveSweep, nativeHarness, type NativeCorpusRun, nativeQueries, builderQueries, poolHash, speedSweep, COMMITTED_CORPORA } from "../src/differential-native.ts";
+import { freshCorpusSpec, freshPool, freshQueries, freshSheets, parseFeatureSets, parseScope, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { addToShard, classSweep, maxHpOf, newClassShard, readClassShards } from "../src/native-probe-classes.ts";
 import { type KnownErrors, readKnownErrors } from "../src/native-probe-known-errors.ts";
 import { newProfile } from "../src/differential-native-profile.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
 import { remembering } from "../src/differential-mechanics.ts";
-import { mergedShards } from "../src/native-probe-shards.ts";
+import { probeLedger, runSummary as summary } from "../src/differential-native-ledger.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const args = process.argv.slice(2);
@@ -63,8 +63,6 @@ const corpusChoice = () => {
   const known = knownErrors(flag("fork-commit"));
   return { pool: freshPool(engine, FORMAT, optional("pool")), featureSets: parseFeatureSets(optional("feature-sets")), known, scope: parseScope(optional("first"), known.errors) };
 };
-
-const summary = (r: NativeCorpusRun) => ({ battles: r.battles, queries: r.queries, answered: r.answered, differences: r.tally.differences.length, note_differences: r.note_differences, abstained_top: Object.fromEntries([...r.abstained].sort((a, b) => b[1] - a[1]).slice(0, 25)) });
 
 function sweeps(h: ReturnType<typeof nativeHarness>, speed: number, seed: number): NativeCorpusRun[] {
   const targeted = targetedSpecs().map((spec) => specQuery(engine, spec, FORMAT));
@@ -139,86 +137,12 @@ if (mode === "regression") {
   const size = Number(flag("size", "200000"));
   const { pool, featureSets, known, scope } = corpusChoice();
   const spec = freshCorpusSpec(h.native, poolHash(pool), featureSets, scope);
-  const left = { spec: { ...spec, id: `${spec.id}-left-out` }, items: [] as ParsedMechanicsQuery[], by_entity: {} as Record<string, number> };
   const classes = readClassShards(flag("classes").split(",").map((file) => JSON.parse(readFileSync(file, "utf8")) as unknown), h.native.backend_commit, known.hash);
-  // The answers of the queries not yet compared, and of those left out: the corpus itself is never held whole.
-  const answers = new Map<string, Settled>();
-  const recorded: Backend<ParsedMechanicsQuery, MechanicsResult> = { id: "showdown-probe-recorded", backend_format: 2, backend_commit: engine.commit, run: (batch) => batch.map((q) => answers.get(mechanicsQueryHash(q)) as Settled) as never };
-  const tally = newTally(spec);
-  const noteDifferences: Record<string, number> = {};
-  const differing: ParsedMechanicsQuery[] = [];
-  let compared = 0;
-  let batch: ParsedMechanicsQuery[] = [];
-  const compare = (): void => {
-    if (batch.length === 0) return;
-    const before = tally.differences.length;
-    addBatch(tally, compareNoted(h.level, recorded, h.native as Backend<ParsedMechanicsQuery, MechanicsResult>, batch, compared, noteDifferences));
-    for (const { position } of tally.differences.slice(before)) if (differing.length < 200) differing.push(batch[position - compared] as ParsedMechanicsQuery);
-    for (const q of batch) answers.delete(mechanicsQueryHash(q));
-    compared += batch.length;
-    batch = [];
-  };
-  const seen = new Set<string>();
-  let issued = 0;
-  let battles = 0;
-  const profile = newProfile(engine, FORMAT);
-  for (const l of mergedShards(flag("shards").split(","), (end) => checkShardTag(end, spec))) {
-    const sheets = freshSheets(spec.seed, featureSets, l.battle);
-    if (l.done) {
-      profile.battle(sheets, l.queries ?? 0, l.ability ?? 0);
-      issued += l.queries ?? 0;
-      battles += 1;
-      continue;
-    }
-    const q = readMechanicsQuery(l.query);
-    const key = mechanicsQueryHash(q);
-    if (seen.has(key) || compared + batch.length >= size) continue;
-    seen.add(key);
-    // Known errors of the backend: compared below on their own, and no evidence.
-    const concerned = known.names(q);
-    if (concerned.length > 0) {
-      left.items.push(q);
-      for (const id of concerned) left.by_entity[id] = (left.by_entity[id] ?? 0) + 1;
-      answers.set(key, readRecordedOracle(l.oracle));
-      continue;
-    }
-    batch.push(q);
-    const answer = readRecordedOracle(l.oracle);
-    answers.set(key, answer);
-    profile.query(sheets, q, answer.ok);
-    if (batch.length === 256) compare();
-  }
-  compare();
-  if (compared < size) throw new Error(`the shards hold ${compared} distinct answered queries, below ${size}: run them longer`);
-  const apart = newTally(left.spec);
-  for (let first = 0; first < left.items.length; first += 256) addBatch(apart, compareNoted(h.level, recorded, h.native as Backend<ParsedMechanicsQuery, MechanicsResult>, left.items.slice(first, first + 256), first, noteDifferences));
-  const explained: Record<string, number> = {};
-  const unexplained: ParsedMechanicsQuery[] = [];
-  for (const { position } of apart.differences) {
-    const query = left.items[position] as ParsedMechanicsQuery;
-    const cause = known.explains(query, answers.get(mechanicsQueryHash(query)) as Settled, h.native.run([query])[0] as Settled);
-    if (cause === null) unexplained.push(query);
-    else explained[cause] = (explained[cause] ?? 0) + 1;
-  }
-  const regressions = [...regressionRuns(h, undefined, featureSets), ...sweeps(h, Number(flag("speed", "20000")), Number(flag("seed", "20261125")))];
-  for (const run of regressions) if (run.tally.differences.length > 0) throw new Error(`${run.tally.spec.id}: ${run.tally.differences.length} differences; fix the layer and add a regression test: ${JSON.stringify(run.tally.differences.slice(0, 5))}`);
-  const ledger = nativeLedger(h, [{ tally, queries: {}, answered: {}, abstained: new Map(), battles, note_differences: noteDifferences }, ...regressions]);
-  writeFileSync(flag("out"), admissionLines(ledger));
-  const admitted = ledger.entities.filter((e) => e.admitted);
-  const report = {
-    admission_hash: admissionHash(ledger),
-    corpus: { id: spec.id, first_battle: scope.first ?? 0, feature_sets: featureSets, pool_hash: spec.pool },
-    differing: differing.map((q) => q.query),
-    fresh: { battles, queries: issued, answered: compared, differences: tally.differences.length, note_differences: noteDifferences, count_mismatches: tally.count_mismatches },
-    by_sheets: profile.report,
-    // Queries of the entities a known error concerns: no evidence, compared apart. `unexplained` holds any that differs in another way.
-    left_out: { known_errors: known.errors, record_hash: known.hash, queries: left.items.length, by_entity: left.by_entity, explained, unexplained },
-    classes,
-    regression: Object.fromEntries(regressions.map((r) => [r.tally.spec.id, summary(r)])),
-    entities: { listed: ledger.entities.length, admitted: admitted.length, by_kind: Object.fromEntries([...new Set(admitted.map((e) => e.id.split(":")[0] as string))].map((kind) => [kind, admitted.filter((e) => e.id.startsWith(`${kind}:`)).length])) },
-    pairs: { listed: ledger.pairs.length, admitted: ledger.pairs.filter((p) => p.admitted).length },
-    revoked: ledger.revoked.length,
-  };
+  const { lines, report } = probeLedger(h, {
+    files: flag("shards").split(","), size, spec, featureSets, known, scope, classes, profile: newProfile(engine, FORMAT),
+    regressions: () => [...regressionRuns(h, undefined, featureSets), ...sweeps(h, Number(flag("speed", "20000")), Number(flag("seed", "20261125")))],
+  });
+  writeFileSync(flag("out"), lines);
   writeFileSync(flag("report"), `${JSON.stringify(report, null, 2)}\n`);
   console.log(JSON.stringify(report));
   h.native.close();
