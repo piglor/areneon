@@ -1,0 +1,13 @@
+{
+  "format": "native-play-profile/1",
+  "name": "colab-l4-v1",
+  "status": "provisional",
+  "basis": "Not chosen by a measurement on this machine. The workers and the slots are the throughput window's. Of its two thread settings, which differed by less than 1% in the last local window, this is the smaller one. The machine: 12 CPUs were read on one L4 runtime, and its GPU memory was recorded as 22 GiB, without an exact figure (the card is sold as 24 GB). The sheet blocks of native games are being made faster, so the best counts will change: measure again, in a new file.",
+  "machine": { "logical_cpus": 12, "gpu_name": "L4", "gpu_memory_mib": 22528 },
+  "native_workers": 3,
+  "native_threads": 2,
+  "service_slots": 512,
+  "policy_workers": 1,
+  "seat_shadow": { "rate_ppm": 100000, "seed": 1 },
+  "audit": "full:5,sampled:13"
+}

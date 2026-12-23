@@ -12,7 +12,7 @@
       "probe-damage/2": "25bf37208f671d0806ecee0d3950b5a91a41015f761a006ae0238251a5d90139",
       "probe-outcome/1": "17ca8cb8c6d542c4b4cd9dbd2b1ded74552e5e6fd8d509279377a1d0495b2c76"
     },
-    "sources_sha256": "f044d6c1eb34b077fae6e22e99e3b2bf82c6f892c91d9c411ee2c017e7ac7262",
+    "sources_sha256": "1d1fc773518bfed5b02875e9e8a8ee0a613941f4903267a9c00d7a72b1eb80b3",
     "mechanics_config_hash": "5675256088d87342e16f0a227adb6dce8edc562b685394faf9b59be26750e922",
     "damage_aware_config_hash": "5381b64630773f975cee7b28723bd4d1e35fdef153624a667b7239c57530f135",
     "outcome_config_hash": "fd166c96be27eb9fda9a5e4ebd73a5cdf008209fdad04394791f6af7562b7e45",

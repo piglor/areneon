@@ -115,6 +115,7 @@ describe("a generation played with the native backend", () => {
     expect(run.summary.events).toEqual([]);
     expect(run.summary.history).toEqual({ generation: 1, entities: [...TEAM].sort() });
     expect(run.summary.tensor_audit).toEqual({ mode: "off", checked: 0, mismatched: 0, ms: 0 });
+    expect(run.summary.sheet_blocks).toBeNull();
   }, 300_000);
 
   it("plays the native seats with the candidate feature set: the rows are in the stream, and the scratch sidecar does not stay", async () => {

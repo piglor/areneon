@@ -44,8 +44,9 @@ MIN_LINEAGE_GENERATIONS = 2
 #: Fields of /proc/<pid>/stat after the command name that the CPU times need (through stime).
 STAT_FIELDS = 13
 FORMAT = "native-profile/1"
-#: The CUDA wheel indexes of the PyTorch download site, newest first: (major, minor, index name).
-CUDA_INDEXES = ((13, 0, "cu130"), (12, 8, "cu128"), (12, 6, "cu126"))
+#: The CUDA wheel indexes of the PyTorch download site that hold the pinned torch, newest first: (major, minor, index
+#: name). The cu128 and cu129 indexes stop before it, so a driver of 12.8 or 12.9 takes cu126, which it also runs.
+CUDA_INDEXES = ((13, 0, "cu130"), (12, 6, "cu126"))
 #: The synthetic team dataset Release the native campaign reads (its tarball hash is checked before it is read).
 DATASET_TAG = "dataset-train-md-v1-4424e6a854a5"
 DATASET_TARBALL_SHA256 = "d51d573e701d94f92d570dddc6f266c32960a3083bb4c6e9796f7091b064bc48"
@@ -103,7 +104,7 @@ def require_vcpus(count: int | None = None, minimum: int = MIN_VCPUS) -> int:
 
 def cuda_index(smi_text: str) -> str:
     """The PyTorch wheel index for the CUDA version `nvidia-smi` reports: the newest not above the driver's."""
-    found = re.search(r"CUDA Version:\s*(\d+)\.(\d+)", smi_text)
+    found = re.search(r"CUDA (?:UMD )?Version\s*:\s*(\d+)\.(\d+)", smi_text)
     if found is None:
         raise Refused(
             "nvidia-smi reports no CUDA version: choose a GPU runtime (Runtime > Change runtime type)"
@@ -322,7 +323,7 @@ def setup_steps(
         ),
         Step(
             "the GPU interpreter",
-            ("uv", "venv", "--python", "3.12", str(root / ".tmp/gpu-venv")),
+            ("uv", "venv", "--clear", "--python", "3.12", str(root / ".tmp/gpu-venv")),
             str(root),
         ),
         Step(

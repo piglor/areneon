@@ -182,6 +182,8 @@ jobs:
     needs: scope
     if: needs.scope.outputs.py == 'true'
     runs-on: ubuntu-24.04
+    # A shard takes about 15 minutes; a slow runner has taken 1.6 times as long. Anything near this is stuck.
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
@@ -642,6 +644,10 @@ jobs:
           export ARENEON_NATIVE_LEDGER="$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
           pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts --coverage.enabled=false
+      - name: a tiny pair's part of the native campaign, stopped and started again, and its ledger (docs/native-pair-campaign.md)
+        # The rule's marks are replaced by tiny ones in this checkout while it runs; no battle of a real campaign's pair is played. It is the last step.
+        run: |
+          .venv/bin/python tests/ml/loop/pair_campaign_smoke.py "$RUNNER_TEMP" || { tail -n 40 "$RUNNER_TEMP"/run.campaign/logs/*.log; exit 1; }
 
   # The root Cargo workspace (crates/, ADR-032 step L0): fmt, clippy, tests with the 90% line floor, and cargo deny on the
   # lock. cargo-deny and cargo-llvm-cov are pinned prebuilt binaries whose tarball sha256 is checked (bump version and

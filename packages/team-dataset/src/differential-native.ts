@@ -24,6 +24,7 @@ import {
   type Level,
   MIN_FRESH_ITEMS,
   newTally,
+  type Refusal,
   sha256Jcs,
 } from "@areneon/differential";
 import {
@@ -493,4 +494,11 @@ export function speedSweep(engine: Engine, format: string, n: number, seed: numb
     }
   }
   return out;
+}
+
+/** A refusal as a reason word: the entity, pair or kind count the router named. */
+export function refusalReason(refusal: NonNullable<Refusal>): string {
+  if ("entity" in refusal) return `ledger:${refusal.entity}`;
+  if ("pair" in refusal) return `ledger:${refusal.pair[0]}|${refusal.pair[1]}`;
+  return `ledger:kinds=${refusal.kinds}`;
 }

@@ -252,7 +252,7 @@
           }
         },
         "search_labels": {
-          "description": "Optional (a minor change within v1, ADR-026 erratum E2 decisions 3 and 5, #1291): the frozen pair's own Battle move decisions are also LABELLED by the decision-time search after the game, from the stored Episode, into a separate label stream (labels.jsonl with its manifest label-set.json); nothing the search does is played or enters an Episode or the PPO stream. search_config_hash is the SHA-256 of the JCS bytes of the label search config (config/search/rerank-1-label.v1.json). An eligible decision (a Battle move request of the pair's own seat with two or more non-pending candidates) is selected when the first 8 bytes of SHA-256 over the JCS of {run_key, generation, game, player, request_seq, purpose: \"search-label/1\"}, read big-endian as n, satisfy n * 10^6 < label_share_ppm * 2^64. Labels start at start_generation. Comes with ppo.search_distill (both or neither) and needs warm_start, ppo.value_warmup (start_generation at least value_warmup.generations + 1), a team_dataset, and no opponent_sheet and no candidate feature set whose value reads candidate rows (probe-damage/1 and probe-damage-belief/1 are allowed). Absent keeps every byte and run_config_hash; a config that carries it is a new run from generation 0.",
+          "description": "Optional (a minor change within v1, ADR-026 erratum E2 decisions 3 and 5, #1291): the frozen pair's own Battle move decisions are also LABELLED by the decision-time search after the game, from the stored Episode, into a separate label stream (labels.jsonl with its manifest label-set.json); nothing the search does is played or enters an Episode or the PPO stream. search_config_hash is the SHA-256 of the JCS bytes of the label search config (config/search/rerank-1-label.v1.json). An eligible decision (a Battle move request of the pair's own seat with two or more non-pending candidates) is selected when the first 8 bytes of SHA-256 over the JCS of {run_key, generation, game, player, request_seq, purpose: \"search-label/1\"}, read big-endian as n, satisfy n * 10^6 < label_share_ppm * 2^64. Labels start at start_generation. Comes with ppo.search_distill (both or neither) and needs warm_start, ppo.value_warmup (start_generation at least value_warmup.generations + 1), a team_dataset, and no opponent_sheet and no candidate feature set whose value reads candidate rows (probe-damage/1, probe-damage/4 and probe-damage-belief/1 are allowed). Absent keeps every byte and run_config_hash; a config that carries it is a new run from generation 0.",
           "type": "object",
           "additionalProperties": false,
           "required": [
@@ -281,12 +281,12 @@
           }
         },
         "backends": {
-          "description": "Optional (a minor change within v1; ADR-031 section 4, erratum E31.1): the native backends this run plays training games on. At most one battle-native entry. Absent means every game is played on the pinned Showdown engine. Reader rule: routing_format 2 with tier provisional needs experiment_arm.",
+          "description": "Optional (a minor change within v1; ADR-031 section 4, erratum E31.1): the native backends this run plays training games on. At most one entry of each kind. Absent means every game is played on the pinned Showdown engine. Reader rules: the first entry is battle-native; a probe-native entry may follow it and needs the candidate_features encoder option; routing_format 2 with tier provisional needs experiment_arm.",
           "type": "array",
           "minItems": 1,
-          "maxItems": 1,
+          "maxItems": 2,
           "items": {
-            "$ref": "#/$defs/BattleNativeBackend"
+            "$ref": "#/$defs/NativeBackend"
           }
         }
       }
@@ -1278,7 +1278,7 @@
           "additionalProperties": false,
           "properties": {
             "candidate_features": {
-              "description": "ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts; probe-damage/3 adds belief_threats (damage of moves the opponent belief says a foe may hold), which the encoder folds into the threat rows with a belief flag and the inclusion. probe-outcome/1 (ADR-022 erratum E-22.5, slice H5) holds the five arrays of probe-damage/2 recomputed with the history facts declared, read exactly as probe-damage/2 reads them, plus outcomes (whether each own move part works now, per opposing-action branch), which the encoder pools per foe location and reads per branch in the move part; history_unknown is its own reason category.",
+              "description": "ADR-022 tier A (ADR-010 erratum A5 items 2 to 4). Each damaging move part of a battle candidate also reads the rows of the engine's damage calculation on assumed opponent sets, which the Node side builds (PolicyQuery.candidate_features). Names the feature set; feature_set_hash is the identity hash the builder computes (mechanics config, assumed-set config, adapter format, reader, version manifest), so a pin bump or a config change is another set. Layout changing: it changes the encoder version and the checkpoint format. A pair that sets it has a policy id with a features member. probe-damage/2 (ADR-022 erratum E-22.3) also carries threat, speed and priority arrays, which the encoder attaches to the own and foe tokens and to the slot parts; probe-damage/3 adds belief_threats (damage of moves the opponent belief says a foe may hold), which the encoder folds into the threat rows with a belief flag and the inclusion. probe-damage/4 has the rows of probe-damage/1 alone, corrected for what a Pokemon on the field is now (its form, its types, its ability in force); probe-damage-sheet/1 has those rows with the opponent's sets read from the opponent's sheet in an open-sheet game and needs the opponent_sheet option. probe-outcome/1 (ADR-022 erratum E-22.5, slice H5) holds the five arrays of probe-damage/2 recomputed with the history facts declared, read exactly as probe-damage/2 reads them, plus outcomes (whether each own move part works now, per opposing-action branch), which the encoder pools per foe location and reads per branch in the move part; history_unknown is its own reason category.",
               "type": "object",
               "additionalProperties": false,
               "required": [
@@ -1530,6 +1530,49 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1000000
+        }
+      }
+    },
+    "NativeBackend": {
+      "type": "object",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/BattleNativeBackend"
+        },
+        {
+          "$ref": "#/$defs/ProbeNativeBackend"
+        }
+      ],
+      "discriminator": {
+        "propertyName": "kind"
+      }
+    },
+    "ProbeNativeBackend": {
+      "description": "The native mechanics probe that may answer the candidate features' questions in natively played games, for the queries its ledger admits; every other query goes to the pinned Showdown engine. Names the backend version and its ledger (admission_hash, the SHA-256 of the ledger's JCS bytes). A probe ledger has no tier and no routing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "backend_format",
+        "backend_commit",
+        "admission_hash"
+      ],
+      "properties": {
+        "kind": {
+          "const": "probe-native"
+        },
+        "backend_format": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "backend_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "admission_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     },

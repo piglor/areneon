@@ -6,7 +6,7 @@
 
 import { ajvFor } from "@areneon/schema/ajv";
 import trainingRunConfigSchema from "@areneon/schema/contracts/v1/training-run-config.schema.json" with { type: "json" };
-import type { TrainingRunConfig } from "@areneon/schema/types/v1/training-run-config.ts";
+import type { BattleNativeBackend, NativeBackend, TrainingRunConfig } from "@areneon/schema/types/v1/training-run-config.ts";
 import { type Json, jcs } from "./canonical-json.ts";
 import { nodeSha256 } from "./player-channel.ts";
 
@@ -121,16 +121,31 @@ export function checkSheetRows(options: { candidate_features?: { feature_set: st
 }
 
 /**
- * The rule of `generation.backends` the profile cannot say (ADR-031 erratum E31-1): a provisional-tier native backend routed on
- * entities only (`routing_format` 2) is for experiment arms, so it needs `experiment_arm`. The tier the run declares must be its
- * ledger's, which the loop driver checks when it loads the root ledger.
+ * The rules of `generation.backends` the profile cannot say. The battle backend is the first entry and the probe may follow it, so
+ * whoever reads the first entry reads the battle backend. The probe answers the candidate features' questions, so an entry for it
+ * needs a candidate feature set. A provisional-tier native backend routed on entities only (`routing_format` 2) is for experiment
+ * arms (ADR-031 erratum E31-1), so it needs `experiment_arm`. The tier the run declares must be its ledger's, which the loop driver
+ * checks when it loads the root ledger.
  */
 function checkBackends(config: TrainingRunConfig): void {
+  const kinds = (config.generation.backends ?? []).map((backend) => backend.kind);
+  if (kinds.length > 0 && kinds.join() !== "battle-native" && kinds.join() !== "battle-native,probe-native") {
+    throw new TrainingRunConfigError("generation.backends: the battle-native entry comes first, and one probe-native entry may follow it");
+  }
+  if (kinds.includes("probe-native") && config.model.encoder.options?.candidate_features === undefined) {
+    throw new TrainingRunConfigError("generation.backends: a probe-native entry needs the candidate_features encoder option (nothing else asks the probe)");
+  }
   for (const backend of config.generation.backends ?? []) {
-    if (backend.routing_format === 2 && backend.tier === "provisional" && config.experiment_arm !== true) {
+    if (backend.kind === "battle-native" && backend.routing_format === 2 && backend.tier === "provisional" && config.experiment_arm !== true) {
       throw new TrainingRunConfigError("generation.backends: routing_format 2 on the provisional tier needs experiment_arm");
     }
   }
+}
+
+/** The run's native battle backend, or undefined for a run that plays every game on Showdown. */
+export function battleBackendOf(config: Pick<TrainingRunConfig, "generation">): BattleNativeBackend | undefined {
+  const backends: readonly NativeBackend[] = config.generation.backends ?? [];
+  return backends.find((backend) => backend.kind === "battle-native");
 }
 
 /** Feature sets whose rows carry `threats`, `speeds` and `foe_priorities`, which the Threatened flag of `ppo.anchor.threatened` reads (ADR-010 erratum A11.2). */

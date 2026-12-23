@@ -159,6 +159,10 @@ INVALID = sorted(p.name for p in (CONFIGS / "invalid").iterdir())
         ("aux-opponent-empty.json", "at least one of action_micro"),
         ("native-backend-provisional-format-2.json", "needs experiment_arm"),
         ("candidate-features-sheet-alone.json", "needs the opponent_sheet encoder option"),
+        ("native-backend-probe-without-features.json", "needs the candidate_features"),
+        ("native-backend-probe-alone.json", "battle-native entry comes first"),
+        ("native-backend-probe-first.json", "battle-native entry comes first"),
+        ("native-backend-two-battles.json", "one probe-native entry may follow"),
         ("sheet-regimes-same-format.json", "open_format must be another format"),
         ("sheet-regimes-belief-source.json", "closed_sheet_source belief is accepted once"),
         ("sheet-regimes-population.json", "cannot be combined with a population"),
@@ -174,7 +178,7 @@ def test_the_reader_rules_the_profile_cannot_say(name: str, message: str) -> Non
 
 
 def test_every_reader_invalid_sample_is_checked_above() -> None:
-    assert len(READER_INVALID) == 49
+    assert len(READER_INVALID) == 53
 
 
 @pytest.mark.parametrize("name", INVALID)
