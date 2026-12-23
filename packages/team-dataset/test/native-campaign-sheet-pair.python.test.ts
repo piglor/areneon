@@ -17,7 +17,7 @@ import { pairWorker, readShard, runCampaign } from "../src/native-campaign-cli.t
 import { armPool } from "../src/native-engine-arm-cli.ts";
 import { readPairIdentity } from "../src/native-campaign-pair.ts";
 import { checkPairTestSources, readPairTests } from "../src/native-check-report.ts";
-import { passed, passingTests } from "./support/pair-tests.ts";
+import { fromCampaign, passed, passingTests } from "./support/pair-tests.ts";
 import { commitFork } from "./support/fork-repo.ts";
 import { DATA, json, loop, PYTHON, ROOT, SOURCE } from "./support/progress-run.ts";
 import { engine, FORMAT } from "./support.ts";
@@ -83,7 +83,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const native = (() => Object.assign(showdownBattleBackend(engine), { close: () => undefined })) as never;
     const head = ["--fork-commit", commit, "--max-turns", "20", "--pair-run-dir", run, "--pair-generation", "1", "--pair-python", PYTHON, "--battles", "4", ...passed(readPairIdentity(run, 1, null, PYTHON, DATA).policy_id)];
     const said: string[] = [];
-    const ledger = (shard: string, ...more: string[]): Promise<unknown> => runCampaign(["ledger", ...head, ...more, "--shards", shard, "--out", `${shard}.ledger`, "--report", `${shard}.report`, "--fork-dir", fork], ROOT, undefined, { native, regression_limit: 1 });
+    const ledger = (shard: string, ...more: string[]): Promise<unknown> => runCampaign(fromCampaign(["ledger", ...head, ...more, "--shards", shard, "--out", `${shard}.ledger`, "--report", `${shard}.report`, "--fork-dir", fork]), ROOT, undefined, { native, regression_limit: 1 });
     const [bad, good] = [join(dir, "bad.jsonl"), join(dir, "good.jsonl")];
     const made = (await runCampaign(["shard", ...head, "--shard", "0/1", "--out", bad], ROOT, (line) => said.push(line), { native, belief: refusing })) as { written: number; blocks: { requests: number; refused: number; valid: boolean } };
     expect(made.written).toBe(4);

@@ -194,7 +194,7 @@ static SHARED: OnceLock<SeatTables> = OnceLock::new();
 const BUILD_STACK: usize = 32 << 20;
 
 /// Run `build` on a thread with a stack of its own and give its result back.
-fn on_big_stack<R: Send>(build: impl FnOnce() -> R + Send) -> Result<R, String> {
+pub(crate) fn on_big_stack<R: Send>(build: impl FnOnce() -> R + Send) -> Result<R, String> {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
             .stack_size(BUILD_STACK)

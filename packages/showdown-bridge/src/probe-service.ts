@@ -9,6 +9,9 @@
 // Evolution, or its priority is not a whole number) and `{kind: "refused", status}` (a declared state the engine does not take; `status`
 // is true when it is the declared status). The games recorder (`test/support/damage-aware-games.ts`) uses the same mapping, so the
 // recorded answers are exactly what this service says.
+//
+// The native feature rows read more of an answer than the scorer: why a query is unsupported, the counts of a knock out, and which limit
+// a speed order met. With `replies: "whole"` the service gives the probe's result as it is, and names the limit.
 import type { MechanicsContext } from "./mechanics-probe.ts";
 import { probeMechanics } from "./mechanics-probe.ts";
 import { MechanicsProbeError } from "./mechanics-error.ts";
@@ -21,7 +24,7 @@ const FRACTIONAL = "the action's priority is not a whole number";
 const STATUS_REFUSED = "the engine does not take that status";
 
 /** A probe's answer as the native side reads it (`wire.rs`). */
-export type Reply = { kind: "computed"; answer: unknown } | { kind: "unsupported" } | { kind: "limit" } | { kind: "refused"; status: boolean };
+export type Reply = { kind: "computed"; answer: unknown } | { kind: "unsupported"; reason?: string } | { kind: "limit"; limit?: "unqueueable" | "fractional_priority" } | { kind: "refused"; status: boolean };
 
 /** The part of a probe result the native scorer reads. */
 export function slimReply(result: { kind: string; answer?: { kind: string } & Record<string, unknown> }): Reply {
@@ -49,14 +52,30 @@ export function replyTo(context: MechanicsContext, query: ParsedMechanicsQuery):
   }
 }
 
+/** The probe's reply with everything the native feature rows read: the whole answer, the reason of an unsupported query, the limit's name. */
+export function wholeReplyTo(context: MechanicsContext, query: ParsedMechanicsQuery): Reply {
+  try {
+    const result = probeMechanics(context, query).result as { kind: string; answer?: unknown; reason?: string };
+    if (result.kind === "computed") return { kind: "computed", answer: result.answer };
+    if (result.kind === "unsupported") return { kind: "unsupported", reason: result.reason as string };
+    throw new Error(`a probe result of a kind the native side does not read: ${result.kind}`);
+  } catch (error) {
+    if (!(error instanceof MechanicsProbeError)) throw error;
+    const reply = failureReply(query.query, error);
+    return reply.kind === "limit" ? { kind: "limit", limit: error.message.startsWith(FRACTIONAL) ? "fractional_priority" : "unqueueable" } : reply;
+  }
+}
+
 export interface ProbeServiceOptions {
   context: MechanicsContext;
   format_id: string;
   data_class: ParsedMechanicsQuery["data_class"];
+  /** `scorer` (the default): what the `damage-aware` scorer reads. `whole`: what the feature rows read. */
+  replies?: "scorer" | "whole";
 }
 
 /** One line in (the query object's JSON), one line out (the reply's canonical JSON). */
 export function serveLine(options: ProbeServiceOptions, line: string): string {
   const query = readMechanicsQuery({ schema_version: 1, data_class: options.data_class, format_id: options.format_id, query: JSON.parse(line) as unknown });
-  return jcs(replyTo(options.context, query) as unknown as Json);
+  return jcs((options.replies === "whole" ? wholeReplyTo : replyTo)(options.context, query) as unknown as Json);
 }
