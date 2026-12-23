@@ -18,7 +18,7 @@
     "teams": "config/evaluation/rate-pilot-teams.json",
     "key": "learning-rate-pilot",
     "match": "actor-rule-argmax",
-    "games": { "10": 500, "20": 1000 }
+    "games": { "10": 1000, "20": 1000 }
   },
   "standard_errors": 2,
   "stops": { "clip_ppm": 600000, "kl_ppm": 200000, "generations_in_a_row": 3 }

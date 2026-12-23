@@ -15,6 +15,9 @@ the sheet arm plays open sheets only for 10 generations; with another `--generat
 runs play at, with its TypeScript packages and Showdown built, and Node in `PATH`. It writes over nothing: another choice
 needs another `--out`.
 
+One run goes first and alone, up to generation 12, whatever the learning rate: its safety stops see the full rate at the
+full size before the other three cost anything. Its strength is not looked at then.
+
 `report`, on the machine of the runs, says whether the comparison still holds: a run that was stopped because its training
 or its games went wrong ends it for all four, also when that stop was accepted. Exit code 0: every match may be played;
 1: not yet, not any more, or refused.
@@ -61,6 +64,12 @@ UNSOUND = (
     "collapse",
     "collapse_unchecked",
     "unreadable_generation",
+)
+#: The run that goes first and alone, and how far: a rate that rises reaches its last value in generation 11.
+FIRST_ARM, FIRST_SEED, FIRST_GENERATIONS = "control", "a", 12
+ORDER = (
+    "the first run plays alone up to this generation; if no safety stop came, it goes on and the other three follow. "
+    "Only its safety values are looked at before that, never its strength"
 )
 RULE = "a run stopped for one of these causes ends the comparison of all four runs"
 #: What nobody has tested for this experiment.
@@ -162,7 +171,7 @@ def limits(key: str, each: int, generations: int) -> dict[str, Any]:
         "clip_ppm": 600_000,
         "kl_ppm": 200_000,
         "forfeit_ppm": 20_000,
-        "collapse_generations": [1],
+        "collapse_generations": sorted({1, min(FIRST_GENERATIONS, generations)}),
         "disk_used_permille": 900,
         "max_unpushed_generations": 3,
         # Off: no such generation is ever played.
@@ -246,6 +255,11 @@ def write(
         "seeds": numbers,
         "predicted_seconds_per_generation": each,
         "max_hours": {key: bound["max_hours"] for key, bound in bounds.items()},
+        "order": {
+            "first": run_key(FIRST_ARM, FIRST_SEED, name),
+            "alone_up_to": min(FIRST_GENERATIONS, generations),
+            "rule": ORDER,
+        },
         "stop_rule": {"causes": list(UNSOUND), "rule": RULE},
         "learning_rate": {"name": learning_rate, "source": learning_rate_pilot.DECLARATION},
         "untested": UNTESTED,
@@ -271,6 +285,7 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
     """One line for each run, then whether the matches may be played."""
     declared = start_run.read(out / DECLARATION, "the declaration")
     judged = declared["judged_generation"]
+    first, alone = declared["order"]["first"], declared["order"]["alone_up_to"]
     lines, unsound, ready = [], [], True
     for key in declared["run_config_hashes"]:
         folder = runs / f"{key}.watch"
@@ -295,6 +310,8 @@ def report(out: Path, runs: Path) -> tuple[list[str], bool]:
         lines.append(
             f"THE COMPARISON IS OVER: {', '.join(unsound)}. {RULE}: play no match, and start all four again with another --name."
         )
+    elif run_status.newest(runs / first) < alone:
+        lines.append(f"Start no other run before {first} has reached generation {alone}.")
     elif ready:
         lines.append("The comparison holds, and every match may be played.")
     else:

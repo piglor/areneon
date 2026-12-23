@@ -43,6 +43,9 @@ Two short runs, two generations each, on the machine you mean to rent for the re
 the training teams are public and synthetic, and only small records go home. **The weights stay on the machine and are deleted
 with it.** If you want to keep them, copy them home with `scp` before you destroy the machine; never put them into a Release.
 
+The trial does not test the whole of a rising learning rate: it ends after two generations, and the rate rises until generation 11.
+The first of the real runs does that (step 5).
+
 Nothing below has to be filled in, except the learning rate and the address of your machine in the last command. The runs have 2,304 games per generation and need
 a GPU with 24 GB or more.
 
@@ -283,6 +286,12 @@ bucket until you decide.
 
 ## 5. Start a run
 
+- [ ] For the sheet experiment: **the control run with seed A goes first and alone, up to generation 12**, whatever the learning rate.
+  A rising rate reaches its last value in generation 11, and the trial did not get that far. For this run put 12 in place of
+  `<GENERATIONS>` in the start and in the push below. When it has ended, `.venv/bin/python -m scripts.sheet_experiment report` must not
+  say that the comparison is over or that no other run may start. Then start it and its push again with the real `<GENERATIONS>`: it
+  goes on from generation 12, and the other three runs follow. **Look only at the safety stops then: play no match and compare no
+  strength**, for the rule of the experiment allows one look, at the end.
 - [ ] Check the start, then start it. It goes on when the ssh link drops:
 
   ```bash

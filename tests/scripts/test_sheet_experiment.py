@@ -319,3 +319,30 @@ def test_the_runs_learn_at_the_rate_that_won_the_pilot(root: Path) -> None:
         assert config["ppo"]["learning_rate_schedule"]["final_micro"] == 150
     with pytest.raises(se.Refused, match="learning rate is one of"):
         written(root, learning_rate="fast", name="again")
+
+
+def test_one_run_goes_first_until_the_rate_is_at_its_height(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    configs, said = written(root)
+    first, alone = said["order"]["first"], said["order"]["alone_up_to"]
+    assert (first, alone) == ("sheet-experiment-control-a", 12)
+    assert "never its strength" in said["order"]["rule"]
+    # The rate's last value is used from the update after `generations` on.
+    assert configs[first]["ppo"]["learning_rate_schedule"]["generations"] + 1 < alone
+    for key in configs:
+        limits = json.loads((root / se.FILES / f"limits-{key}.json").read_text())
+        assert limits["collapse_generations"] == [1, 12]
+    played(root, first, 11)
+    assert se.main(["report"], root=root) == 1
+    wait = f"Start no other run before {first} has reached generation 12."
+    assert capsys.readouterr().out.splitlines()[-1] == wait
+    played(root, "sheet-experiment-control-b", 0)
+    (root / f".tmp/runs/{first}/generations/g000012").mkdir()
+    assert se.main(["report"], root=root) == 1
+    assert "holds so far" in capsys.readouterr().out.splitlines()[-1]
+
+
+def test_a_run_shorter_than_that_is_checked_at_its_end() -> None:
+    assert se.limits("k", 1, 8)["collapse_generations"] == [1, 8]
+    assert se.limits("k", 1, 1)["collapse_generations"] == [1]

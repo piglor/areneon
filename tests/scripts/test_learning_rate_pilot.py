@@ -70,6 +70,10 @@ def test_a_rate_is_taken_by_its_name() -> None:
         lp.rate(ROOT, "fast")
 
 
+def test_both_matches_play_the_same_games() -> None:
+    assert DECLARED["evaluation"]["games"] == {"10": 1000, "20": 1000}
+
+
 def test_the_seeds_are_not_the_experiments() -> None:
     used = {seed + i for seed in DECLARED["seeds"] for i in range(len(lp.SEEDED))}
     assert len(used) == 6
@@ -553,8 +557,7 @@ def scores(early: int, late: int, pairs: int = 40) -> dict[int, list[int]]:
     """Pair scores around a mean, in tenths of a half-game, with some spread."""
     values = {10: early, 20: late}
     return {
-        g: [min(4, v // 10 + (k % 10 < v % 10)) for k in range(pairs // 2 if g == 10 else pairs)]
-        for g, v in values.items()
+        g: [min(4, v // 10 + (k % 10 < v % 10)) for k in range(pairs)] for g, v in values.items()
     }
 
 
