@@ -630,6 +630,10 @@ pub fn row_encoder_on(
     let sheet = serde_json::from_str::<Value>(&setup.config)
         .ok()
         .and_then(|v| v.get("sheet").cloned());
+    // the rows of a feature set are built and encoded, but no play carries them yet: a host with one stays refused
+    if let Some(set) = &config.options.candidate_features {
+        return Err(encoder_error(&EncodeError::Features(set.id.name())));
+    }
     let wants = config.options.opponent_sheet.is_some();
     let encoder = RowEncoder::load(root, config, teams, regime, setup.candidate_budget)
         .map_err(|e| encoder_error(&e))?;
