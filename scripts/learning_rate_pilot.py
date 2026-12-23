@@ -53,6 +53,8 @@ MICRO_BATCH = 256
 STARTS = 3
 #: The health check's exit codes that come with a report: no alarm, or an alarm.
 CHECKED = (0, 1)
+#: The check whose alarm ends a run at once.
+NOT_FINITE = ": non_finite"
 #: Games of one pair of teams, one from each seat; a pair's score is 0 to 4 half-games.
 SEATS, HALVES = 2, 4
 #: How a game can end for the network that is evaluated. A forfeit is in no other number.
@@ -295,6 +297,7 @@ def facts_of(run_dir: Path, generation: int, report: Mapping[str, Any]) -> dict[
         for role in ("preview", "battle")
         for name, value in (
             ("spread", roles[role]["state_spread"]),
+            ("start_spread", roles[role]["start_spread"]),
             ("value_sd", roles[role]["value_sd"]),
             ("kl", trained[role]["approx_kl"]),
             ("clip", trained[role]["clip_fraction"]),
@@ -302,14 +305,31 @@ def facts_of(run_dir: Path, generation: int, report: Mapping[str, Any]) -> dict[
     }
 
 
-def ruled_out(stops: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> str | None:
+def collapsed(declaration: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> str | None:
+    """Why a run is out for its networks. One alarm alone does not end it: the same network has to have one again in the
+    next generation, or to have it at the last one. A network with numbers that are not finite is out at once."""
+    streak: dict[str, int] = {}
+    for row in rows:
+        alarmed = {alarm.split(":")[0] for alarm in row["alarms"]}
+        streak = {role: streak.get(role, 0) + 1 for role in alarmed}
+        at = f"generation {row['generation']} ({', '.join(row['alarms'])})"
+        if any(alarm.endswith(NOT_FINITE) for alarm in row["alarms"]):
+            return f"not finite at {at}"
+        if any(n >= declaration["stops"]["alarms_in_a_row"] for n in streak.values()):
+            return f"collapse, in a row up to {at}"
+        if alarmed and row["generation"] == declaration["generations"]:
+            return f"collapse at the last {at}"
+    return None
+
+
+def ruled_out(declaration: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> str | None:
     """Why a run is out: a collapsed network, or the experiment's limits for the clip fraction and the KL, three generations in a row.
 
     Stricter than the experiment in one point: a number that is not finite counts as above the limit.
     """
-    for row in rows:
-        if row["alarms"]:
-            return f"collapse at generation {row['generation']} ({', '.join(row['alarms'])})"
+    if (why := collapsed(declaration, rows)) is not None:
+        return why
+    stops = declaration["stops"]
     last = rows[-stops["generations_in_a_row"] :]
     if len(last) < stops["generations_in_a_row"]:
         return None
@@ -457,7 +477,7 @@ class Session:
     def out(self, run: Run) -> str | None:
         if self.stage.smoke:
             return None
-        return ruled_out(self.stage.declaration["stops"], self.rows(run))
+        return ruled_out(self.stage.declaration, self.rows(run))
 
     def trained(self, run: Run) -> bool:
         return len(self.rows(run)) >= int(self.stage.declaration["generations"])
@@ -583,7 +603,8 @@ class Session:
             row = rows[-1]
             print(
                 f"{run.key} generation {generation}: {row['seconds'] or '?'} s, preview spread {row['preview_spread']}, "
-                f"value_sd {row['preview_value_sd']}",
+                f"value_sd {row['preview_value_sd']}, battle spread {row['battle_spread']}, "
+                f"value_sd {row['battle_value_sd']}, alarms: {', '.join(row['alarms']) or 'none'}",
                 flush=True,
             )
             if (why := self.out(run)) is not None:
@@ -724,7 +745,7 @@ def verdict(
             judged = None if near else lead_at(left, seeds, early, times)
         if judged is None:
             winner = declaration["fallback"]
-            why = f"{said}so is generation {early}: the declared fallback, which has no alarm"
+            why = f"{said}so is generation {early}: the declared fallback, which is not out"
         else:
             found |= {name: judged[name] for name in ("judged_at", "lead", "lead_error", "ahead")}
             at = judged["judged_at"]
@@ -773,9 +794,11 @@ LIMITS = (
     "Only the control arm was played. The experiment also has the sheet arm, with the opponent's sheet as an input and open games.",
     "No damage rows were read here. The experiment's runs read them.",
 )
+#: Of every generation: `start_spread` is generation 0's network on the same decisions, which the check compares with.
 COLUMNS = (
-    *("generation", "seconds", "preview_spread", "preview_value_sd", "preview_kl", "preview_clip"),
-    *("battle_spread", "battle_value_sd", "battle_kl", "battle_clip"),
+    *("generation", "seconds"),
+    *("preview_spread", "preview_start_spread", "preview_value_sd", "preview_kl", "preview_clip"),
+    *("battle_spread", "battle_start_spread", "battle_value_sd", "battle_kl", "battle_clip"),
 )
 
 
@@ -802,6 +825,7 @@ def block(session: Session, run: Run, pins: Mapping[str, str]) -> dict[str, Any]
         "scores": shown,
         "columns": COLUMNS,
         "generations": [[row[name] for name in COLUMNS] for row in rows],
+        # Those that did not end the run too: the experiment's own rule is set from these numbers.
         "alarms": {str(row["generation"]): row["alarms"] for row in rows if row["alarms"]},
         "notes": list(LIMITS),
     }

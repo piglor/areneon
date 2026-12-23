@@ -242,7 +242,7 @@ def commit(run_dir: Path, generation: int, weights: str = "w") -> None:
 
 def report(spread: float = 0.1, alarm: str | None = None) -> dict[str, Any]:
     alarms = [] if alarm is None else [{"check": alarm, "message": "m"}]
-    battle = {"state_spread": 0.2, "value_sd": 0.05, "alarms": []}
+    battle = {"state_spread": 0.2, "start_spread": 0.2, "value_sd": 0.05, "alarms": []}
     return {
         "roles": {"preview": battle | {"state_spread": spread, "alarms": alarms}, "battle": battle}
     }
@@ -370,11 +370,13 @@ def match_of(pairs: list[int]) -> dict[str, Any]:
 
 
 def session(
-    stage: lp.Stage, loop: Loop, alarm: tuple[str, int] | None = None, **change: Any
+    stage: lp.Stage, loop: Loop, alarm: tuple[str, *tuple[int, ...]] = ("",), **change: Any
 ) -> lp.Session:
     def check(_: lp.Stage, run_dir: Path, generation: int) -> dict[str, Any]:
         variant = run_dir.parent.name.split("-")[2]
-        return report(alarm="state_spread" if alarm == (variant, generation) else None)
+        return report(
+            alarm="state_spread" if variant == alarm[0] and generation in alarm[1:] else None
+        )
 
     def match(_: lp.Stage, run_dir: Path, generation: int, games: int) -> dict[str, Any]:
         pairs = SCORES[run_dir.parent.name.split("-")[2], generation]
@@ -434,13 +436,24 @@ def test_no_network_is_stored_unless_it_is_asked_for(stage: lp.Stage, loop: Loop
     assert not list(drive.glob("copy-*"))
 
 
-def test_a_collapsed_network_ends_its_run_at_once(stage: lp.Stage, loop: Loop) -> None:
-    play = session(stage, loop, alarm=("steady", 2))
+def test_a_network_that_stays_collapsed_ends_its_run(stage: lp.Stage, loop: Loop) -> None:
+    play = session(stage, loop, alarm=("steady", 1, 2))
     found = played(play, STEADY)
-    assert found["out"] == "collapse at generation 2 (preview: state_spread)"
-    assert found["alarms"] == {"2": ["preview: state_spread"]}
+    assert found["out"] == "collapse, in a row up to generation 2 (preview: state_spread)"
+    assert found["alarms"] == {g: ["preview: state_spread"] for g in ("1", "2")}
     assert len(found["generations"]) == 2
     assert lp.complete(play, STEADY)
+
+
+def test_a_single_alarm_ends_nothing_and_stands_in_the_block(stage: lp.Stage, loop: Loop) -> None:
+    found = played(session(stage, loop, alarm=("steady", 2)), STEADY)
+    assert (found["out"], found["finished"]) == (None, True)
+    assert found["alarms"] == {"2": ["preview: state_spread"]}
+    kept = [dict(zip(found["columns"], row, strict=True)) for row in found["generations"]]
+    assert [row["generation"] for row in kept] == [1, 2, 3]
+    for role, spread in (("preview", 0.1), ("battle", 0.2)):
+        for name, value in (("spread", spread), ("start_spread", 0.2), ("value_sd", 0.05)):
+            assert [row[f"{role}_{name}"] for row in kept] == [value] * 3
 
 
 def test_with_copies_a_lost_machine_costs_one_generation(stage: lp.Stage, loop: Loop) -> None:
@@ -607,16 +620,39 @@ def rows(**change: Any) -> list[dict[str, Any]]:
 
 
 def test_a_run_is_out_for_what_the_experiments_limits_stop() -> None:
-    stops = DECLARED["stops"]
-    assert lp.ruled_out(stops, rows()) is None
-    assert lp.ruled_out(stops, []) is None
-    assert lp.ruled_out(stops, rows(battle_kl=0.2)) is None, "at the limit is not above it"
+    assert lp.ruled_out(DECLARED, rows()) is None
+    assert lp.ruled_out(DECLARED, []) is None
+    assert lp.ruled_out(DECLARED, rows(battle_kl=0.2)) is None, "at the limit is not above it"
     assert (
-        lp.ruled_out(stops, rows(battle_kl=0.21))
+        lp.ruled_out(DECLARED, rows(battle_kl=0.21))
         == "battle kl above its limit at generations 1 to 3"
     )
-    assert "battle clip" in str(lp.ruled_out(stops, rows(battle_clip=None)))
-    assert lp.ruled_out(stops, rows(battle_clip=0.9)[:2]) is None, "three in a row"
+    assert "battle clip" in str(lp.ruled_out(DECLARED, rows(battle_clip=None)))
+    assert lp.ruled_out(DECLARED, rows(battle_clip=0.9)[:2]) is None, "three in a row"
+
+
+def alarms(*said: str) -> str | None:
+    """What becomes of a run with these alarms, one entry for each of its generations."""
+    found = [
+        rows()[0] | {"generation": g, "alarms": [a for a in each.split(", ") if a]}
+        for g, each in enumerate(said, 1)
+    ]
+    return lp.ruled_out(DECLARED | {"generations": len(said)}, found)
+
+
+def test_an_alarm_counts_when_the_same_network_has_it_again_or_at_the_end() -> None:
+    flat, value, battle = "preview: state_spread", "preview: value_sd", "battle: value_sd"
+    assert alarms(flat, "", flat, "") is None, "not in a row"
+    assert alarms(flat, battle, flat, "") is None, "not the same network"
+    assert "up to generation 2" in str(alarms(flat, value, "", "")), "any of its alarms"
+    assert "up to generation 3" in str(alarms("", f"{battle}, {flat}", battle, ""))
+    assert "at the last generation 3" in str(alarms("", "", battle))
+    assert "not finite at generation 1" in str(alarms("battle: non_finite", "", ""))
+
+
+def test_the_check_calls_numbers_that_are_not_finite_what_the_driver_looks_for() -> None:
+    source = (ROOT / "ml/areneon_ml/inspector/checkpoint_health.py").read_text()
+    assert f'"{lp.NOT_FINITE.removeprefix(": ")}"' in source
 
 
 def scores(early: int, late: int, pairs: int = 40) -> dict[int, list[int]]:
@@ -688,9 +724,9 @@ def test_near_the_top_twice_there_is_no_winner_by_strength() -> None:
     seed = {"steady": scores(20, 36), "rising": scores(36, 36)}
     found = lp.verdict(DECLARED, IN, [seed])
     assert (found["winner"], found["start"]) == ("steady", True)
-    assert "which has no alarm" in found["why"]
+    assert "which is not out" in found["why"]
     assert "lead" not in found
-    # With an alarm the steady rate is out, and it is not taken.
+    # When it has collapsed, the steady rate is out, and it is not taken.
     alone = lp.verdict(DECLARED, IN | {"steady": "collapse"}, [{"rising": scores(36, 36)}])
     assert alone["winner"] == "rising"
 
