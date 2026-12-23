@@ -252,7 +252,8 @@ bucket until you decide.
 ## 4. Bring the inputs and the credentials
 
 - [ ] Copy the limits files to `~/areneon` as `limits-<run_key>.json` (`scp`).
-- [ ] For the sheet experiment also `declaration.json`, to `~/areneon/.tmp/sheet-experiment/`. Without it no run of the experiment starts.
+- [ ] For the sheet experiment also `declaration.json`, to `~/areneon/.tmp/sheet-experiment/`. No run of the
+  experiment starts without it, or with a config that it does not record: after a new `write`, copy the new one over the old.
 - [ ] **[owner]** Make three temporary credentials per run, with the shortest life that will do. The first two are for the
   machine, the third stays at home:
   - inputs: read only, `runs/<run_key>/inputs/` of the inputs bucket;

@@ -144,19 +144,22 @@ def test_no_run_starts_while_the_collapse_rule_is_provisional(
     assert said["collapse_rule"]["status"] == "provisional"
     assert "before the experiment's first game" in said["collapse_rule"]["open_until"]
     assert not set(said["collapse_rule"]["causes"]) & set(said["stop_rule"]["causes"])
-    for key in configs:
+    for config in configs.values():
         with pytest.raises(start_run.Refused, match="collapse rule is provisional"):
-            start_run.check_experiment(root, key)
+            start_run.check_experiment(root, config)
     for free in ("trial-sheet", "trial-control", "rehearsal"):
-        start_run.check_experiment(root, free)
+        start_run.check_experiment(root, {"seeds": {"run_key": free}})
     with pytest.raises(start_run.Refused, match="without this run"):
-        start_run.check_experiment(root, "again-control-a")
+        start_run.check_experiment(root, {"seeds": {"run_key": "again-control-a"}})
     (root / se.FILES).rename(root / "elsewhere")
     with pytest.raises(start_run.Refused, match="needs its declaration"):
-        start_run.check_experiment(root, "sheet-experiment-control-a")
+        start_run.check_experiment(root, configs["sheet-experiment-control-a"])
     monkeypatch.setitem(se.COLLAPSE_RULE, "status", start_run.DECIDED)
-    for key in written(root)[0]:
-        start_run.check_experiment(root, key)
+    for config in written(root)[0].values():
+        start_run.check_experiment(root, config)
+        other = config | {"ppo": config["ppo"] | {"epochs": 3}}
+        with pytest.raises(start_run.Refused, match="not the one the declaration records"):
+            start_run.check_experiment(root, other)
 
 
 def test_the_start_check_accepts_every_run_once_the_collapse_rule_is_set(
