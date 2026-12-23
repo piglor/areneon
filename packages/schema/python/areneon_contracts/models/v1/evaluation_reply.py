@@ -124,6 +124,10 @@ class ErrorReply(BaseModel):
     """
     A short reason, never the query's content.
     """
+    cause: Literal["encoder_capacity"] | MISSING = MISSING
+    """
+    Only on an invalid_query: encoder_capacity when the state holds more than the encoder has places for (its max_moves or max_team), so the game is unusual and the query is not broken. Absent for every other refusal, so those keep their bytes. Added within v1 (ADR-008 section 3): a reader older than the field rejects a reply that carries it.
+    """
 
 
 class EvaluationReply(BaseModel):

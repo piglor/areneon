@@ -21,7 +21,7 @@ from areneon_contracts.contracts import jcs
 from areneon_contracts.opponent_sheet import engine_sheet_hash, sheet_problem
 
 from areneon_ml.device import GPU_DEVICE
-from areneon_ml.model.encoder import EncodingError
+from areneon_ml.model.encoder import EncoderCapacityError, EncodingError
 from areneon_ml.reducer import ReducerError
 from areneon_ml.worker.candidates import UnsupportedCandidate, parse_choice
 from areneon_ml.worker.features import coverage_problem, rows_problem
@@ -279,7 +279,7 @@ class Worker:
             # The channel is the player's own, but the line is not echoed back.
             return self._error(query_id, "invalid_query", f"{type(exc).__name__}: {exc.message}")
         except EncodingError as exc:
-            return self._error(query_id, "invalid_query", f"EncodingError: {exc}")
+            return self._encoding_error(query_id, exc)
         check_probabilities(probabilities, len(query["candidates"]))
         if drawn is not None:
             check_probabilities(drawn, len(query["candidates"]))
@@ -353,7 +353,7 @@ class Worker:
                     query_id, "invalid_query", f"{type(found).__name__}: {found.message}"
                 )
             elif isinstance(found, EncodingError):
-                replies[index] = self._error(query_id, "invalid_query", f"EncodingError: {found}")
+                replies[index] = self._encoding_error(query_id, found)
             else:
                 assert isinstance(found, tuple)  # every refusal was handled above
                 probabilities, value = found
@@ -398,7 +398,7 @@ class Worker:
         except ReducerError as exc:
             return self._error(query_id, "invalid_query", f"{type(exc).__name__}: {exc.message}")
         except EncodingError as exc:
-            return self._error(query_id, "invalid_query", f"EncodingError: {exc}")
+            return self._encoding_error(query_id, exc)
         reply = {
             "schema_version": 1,
             "query_id": query["query_id"],
@@ -463,6 +463,14 @@ class Worker:
             index = select(drawn, {"kind": "sample", **query["sampling"]["pick"]})
             reply["reply"]["evaluation"]["choice"] = query["candidates"][index]["choice"]
         check("evaluation-reply", reply)
+        return reply
+
+    @classmethod
+    def _encoding_error(cls, query_id: object, exc: EncodingError) -> dict[str, Any]:
+        """The refusal of the encoder; ``cause`` marks a state it has no places for."""
+        reply = cls._error(query_id, "invalid_query", f"EncodingError: {exc}")
+        if isinstance(exc, EncoderCapacityError):
+            reply["reply"]["cause"] = "encoder_capacity"
         return reply
 
     @staticmethod

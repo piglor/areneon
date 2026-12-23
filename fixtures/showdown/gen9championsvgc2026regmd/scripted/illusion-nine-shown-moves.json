@@ -1,0 +1,420 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: hand-written teams and choices",
+  "id": "illusion-nine-shown-moves",
+  "what": "A Zoroark shown as Clefable uses its four moves and leaves undamaged; the real Clefable then uses its four and, taunted, Struggle: its opponent has seen nine moves of one Pokemon, the most the format allows.",
+  "seed": "sodium,00000000000000000000000000000002",
+  "max_turns": 11,
+  "teams": {
+    "p1": [
+      {
+        "name": "Whimsicott",
+        "species": "Whimsicott",
+        "item": "",
+        "ability": "Prankster",
+        "moves": [
+          "Taunt",
+          "Helping Hand",
+          "Tailwind",
+          "Protect"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Incineroar",
+        "species": "Incineroar",
+        "item": "",
+        "ability": "Intimidate",
+        "moves": [
+          "Protect",
+          "Swords Dance",
+          "Bulk Up",
+          "Parting Shot"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Clefable",
+        "species": "Clefable",
+        "item": "",
+        "ability": "Magic Guard",
+        "moves": [
+          "Follow Me",
+          "Calm Mind",
+          "Moonlight",
+          "Helping Hand"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Zoroark",
+        "species": "Zoroark",
+        "item": "",
+        "ability": "Illusion",
+        "moves": [
+          "Nasty Plot",
+          "Protect",
+          "Agility",
+          "Swords Dance"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garchomp",
+        "species": "Garchomp",
+        "item": "",
+        "ability": "Rough Skin",
+        "moves": [
+          "Protect",
+          "Earthquake",
+          "Dragon Claw",
+          "Rock Slide"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Pikachu",
+        "species": "Pikachu",
+        "item": "",
+        "ability": "Lightning Rod",
+        "moves": [
+          "Protect",
+          "Thunderbolt",
+          "Fake Out",
+          "Volt Tackle"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ],
+    "p2": [
+      {
+        "name": "Whimsicott",
+        "species": "Whimsicott",
+        "item": "",
+        "ability": "Prankster",
+        "moves": [
+          "Protect",
+          "Helping Hand",
+          "Tailwind",
+          "Moonblast"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Zoroark",
+        "species": "Zoroark",
+        "item": "",
+        "ability": "Illusion",
+        "moves": [
+          "Nasty Plot",
+          "Protect",
+          "Agility",
+          "Swords Dance"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Incineroar",
+        "species": "Incineroar",
+        "item": "",
+        "ability": "Intimidate",
+        "moves": [
+          "Fake Out",
+          "Parting Shot",
+          "Protect",
+          "Flare Blitz"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Clefable",
+        "species": "Clefable",
+        "item": "",
+        "ability": "Magic Guard",
+        "moves": [
+          "Follow Me",
+          "Calm Mind",
+          "Moonlight",
+          "Helping Hand"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garchomp",
+        "species": "Garchomp",
+        "item": "",
+        "ability": "Rough Skin",
+        "moves": [
+          "Protect",
+          "Earthquake",
+          "Dragon Claw",
+          "Rock Slide"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Pikachu",
+        "species": "Pikachu",
+        "item": "",
+        "ability": "Lightning Rod",
+        "moves": [
+          "Protect",
+          "Thunderbolt",
+          "Fake Out",
+          "Volt Tackle"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 2
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1234",
+      "move 2 -2, move 2",
+      "move 2 -2, move 2",
+      "move 2 -2, move 2",
+      "move 2 -2, move 2",
+      "move 2 -2, move 2",
+      "move 2 -2, move 2",
+      "move 2 -2, move 2",
+      "move 2 -2, move 2",
+      "move 2 -2, move 2",
+      "move 1 2, move 2",
+      "move 2 -2, move 2"
+    ],
+    "p2": [
+      "team 1234",
+      "move 2 -2, move 1",
+      "move 2 -2, move 2",
+      "move 2 -2, move 3",
+      "move 2 -2, move 4",
+      "move 2 -2, switch 4",
+      "move 2 -2, move 1",
+      "move 2 -2, move 2",
+      "move 2 -2, move 3",
+      "move 2 -2, move 4 -1",
+      "move 2 -2, move 1",
+      "move 2 -2, move 1"
+    ]
+  },
+  "shows": [
+    "|move|p2b: Clefable|Struggle|p1a: Whimsicott"
+  ]
+}

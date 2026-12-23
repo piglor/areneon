@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PolicyWorkerError, UnsupportedCandidateError } from "../src/evaluation-harness.ts";
-import { type EvaluateQueryInput, PolicyProtocolError, type PolicyQueryInput, readPolicyQuery, type ValueQueryInput } from "../src/policy-protocol.ts";
+import { EncoderCapacityError, type EvaluateQueryInput, PolicyProtocolError, type PolicyQueryInput, readPolicyQuery, type ValueQueryInput } from "../src/policy-protocol.ts";
 import { PolicyHandshakeError, PolicyReplyError, PolicyWorkerClient, type PolicyWorkerOptions } from "../src/policy-worker.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { CHECKPOINTS, ENCODER_VERSION, ENGINE_DATA_HASH, MAX_LINE_BYTES } from "./policy-fake.ts";
@@ -162,6 +162,11 @@ describe("failures are classified for guardActor (ADR-010 section 2)", () => {
   it("a refused query is a protocol fault of the harness", async () => {
     const worker = await started("invalid-query");
     await expect(worker.ask("g1", INPUT)).rejects.toThrow(PolicyProtocolError);
+    await expect(worker.ask("g1", INPUT)).rejects.not.toThrow(EncoderCapacityError);
+  });
+
+  it("a state the worker's encoder has no place for has an error of its own", async () => {
+    await expect((await started("encoder-capacity")).ask("g1", INPUT)).rejects.toThrow(EncoderCapacityError);
   });
 
   it("refuses to send a query above the candidate cap, or above the line limit", async () => {

@@ -89,9 +89,9 @@ pub enum EncodeError {
     Channel(SeatLogError),
     /// The reducer refused a line or the channel shrank. Carries the reader's record of the refusal.
     Reader(String),
-    /// The reducer refused a line for want of capacity (the refusal class `CapacityOverflow`: a Pokemon past a fixed
-    /// bound of the reader). The one reader refusal a wave may skip a game for, within its cap; any other fails closed.
-    /// Carries the reader's record of the refusal.
+    /// The game holds more than there is a place for: the reducer refused a line for want of capacity (the refusal class
+    /// `CapacityOverflow`), or a Pokemon has shown more moves than the encoder's `max_moves`. The one refusal of either a wave
+    /// may skip a game for, within its cap; any other fails closed. Carries the record of the refusal.
     ReaderCapacity(String),
     /// The seat's last request is missing or not one the encoder reads.
     Request(&'static str),
@@ -2092,10 +2092,14 @@ impl SeatRows {
                 foe_cat: &mut [],
                 foe_num: &mut [],
             };
-            encoder
-                .encoder
-                .encode(&input, &mut sink)
-                .map_err(|fail| EncodeError::Encoder(format!("{fail:?}")))?
+            encoder.encoder.encode(&input, &mut sink).map_err(|fail| {
+                let why = format!("{fail:?}");
+                if encoder.encoder.holds(sides) {
+                    EncodeError::Encoder(why)
+                } else {
+                    EncodeError::ReaderCapacity(why)
+                }
+            })?
         };
         let row = RowRef {
             ordinal,
