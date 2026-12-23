@@ -293,7 +293,7 @@ def _run_all(colab: Colab, space: dict[str, Any] | None = None, **changed: Any) 
     """Every code cell in order, as Run all does; no cell may raise. The same `space` is the same
     runtime once more. Drive's folder is `tmp/drive`."""
     space = {"HERE": colab.tmp} if space is None else space
-    for path in (st.NATIVE_PROFILE, lp.DECLARATION):
+    for path in (st.NATIVE_PROFILE, lp.DECLARATION, DECLARATION["evaluation"]["teams"]):
         copy = colab.tmp / "areneon" / path
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_text((ROOT / path).read_text())
