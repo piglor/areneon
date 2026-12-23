@@ -77,6 +77,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/episode/reader-invalid/class-below-stored-floor.json",
       "the Episode is labelled synthetic, but its collection record's class floor is private",
     ],
+    ["v1/episode/reader-invalid/candidate-rule-unneeded.json", "the Episode names a candidate rule that changes none of its lists"],
     ["v1/episode/reader-invalid/sparring-synthetic.json", "a sparring Episode is private: it records a battle against a human"],
     [
       "v1/episode/reader-invalid/class-below-opponent.json",
@@ -88,6 +89,12 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
     const known_synthetic = sampleSyntheticFixtureHashes(engine);
     await expect(readEpisode(committed(file), { known_synthetic, engine })).rejects.toThrow(EpisodeError);
     await expect(readEpisode(committed(file), { known_synthetic, engine })).rejects.toThrow(message);
+  });
+
+  it("readEpisode accepts the sample whose list the own waiting switch changes", async () => {
+    const engine = loadSampleEngine();
+    const read = await readEpisode(committed("v1/episode/valid/own-waiting-switch.json"), { known_synthetic: sampleSyntheticFixtureHashes(engine), engine });
+    expect(read.provenance.candidate_rule).toBe("own-waiting-switches/1");
   });
 
   it("holds every reader-invalid sample under its contract's directory, and each is refused above", () => {
@@ -227,6 +234,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/engine-data/reader-invalid/duplicate-species.json",
       "v1/engine-data/reader-invalid/short-damage-row.json",
       "v1/engine-data/reader-invalid/unsorted-species.json",
+      "v1/episode/reader-invalid/candidate-rule-unneeded.json",
       "v1/episode/reader-invalid/class-below-floor.json",
       "v1/episode/reader-invalid/class-below-opponent.json",
       "v1/episode/reader-invalid/class-below-stored-floor.json",
@@ -347,6 +355,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/league-run-record/reader-invalid/native-sum-without-games.json",
       "v1/league-run-record/reader-invalid/native-unadmitted-exceeds-native.json",
       "v1/league-run-record/reader-invalid/opponents-do-not-sum.json",
+      "v1/league-run-record/reader-invalid/refused-skips-do-not-sum.json",
       "v1/league-run-record/reader-invalid/regimes-do-not-sum.json",
       "v1/league-run-record/reader-invalid/regimes-without-manifests.json",
       "v1/league-run-record/reader-invalid/skips-do-not-sum.json",

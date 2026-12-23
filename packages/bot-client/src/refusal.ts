@@ -14,6 +14,11 @@ export interface CurrentRequest {
   rqid?: number;
   /** The set the bot chose from; `null` for a `wait` request, which asks for nothing. */
   legal: LegalChoiceSet | null;
+  /**
+   * Set on a forced switch when the bot does not know its own answer to the turn's move request (it was given by another
+   * process, or by the server): its list may offer a Pokémon that the bot's own waiting switch brings in.
+   */
+  own_turn_unknown?: true;
 }
 
 /** A choice the bot sent, and the request it answered. */
@@ -29,7 +34,7 @@ export interface RefusalInput {
   /** `null` when no request is open (none yet, or withdrawn by `|request|null`). */
   current: CurrentRequest | null;
   mode: RefusalMode;
-  /** Live match only: choices for the current request the engine already refused as defects. */
+  /** Choices for the current request the engine already refused, each with a `next`. */
   refused?: readonly string[];
 }
 
@@ -47,6 +52,12 @@ export type Refusal =
    */
   | { kind: "stale_choice"; choice: string; reason: "not_current" | "no_request" | "refused_as_stale" }
   /**
+   * Not a defect: at a forced switch whose own turn choice is not known (`own_turn_unknown`) the engine refused a Pokémon
+   * that a switch of the bot's own still brings in. The request stays open and the bot sends `next`, in any mode. The
+   * battle's lists were not the rule's, so it is never an Episode.
+   */
+  | { kind: "own_switch_waiting"; choice: string; next: { choice: string; rqid?: number } }
+  /**
    * Live match only: the engine refused a current, non-pending candidate.
    * The incident is `error` and the match is marked `defect: true`
    * (ADR-005 §1). After an `[Invalid choice]` the request stays open and the
@@ -61,6 +72,9 @@ export type Refusal =
       defect: true;
       next?: { choice: string; rqid?: number };
     };
+
+/** `sim/side.ts` `chooseSwitch`, for a Pokémon that a switch of the same side already brings in. */
+const TAKEN = /^\[Invalid choice\] Can't switch: The Pokémon in slot \d+ can only switch in once$/;
 
 /** A refusal no rule classifies. It is never retried. */
 export class RefusalError extends Error {
@@ -88,7 +102,9 @@ const STALE_REFUSALS: readonly string[] = [
  * - a choice for a request that is no longer current, or with no request
  *   open, is a `stale_choice`; so is a server-layer refusal;
  * - `[Unavailable choice]` of a pending candidate is `unavailable`;
- * - a refusal of a current, non-pending candidate is an enumerator defect:
+ * - a Pokémon refused as already switching in, at a forced switch whose own turn
+ *   choice is not known, is `own_switch_waiting`, with the next candidate;
+ * - any other refusal of a current, non-pending candidate is an enumerator defect:
  *   it throws `EnumeratorDefectError` in a harness. In a live match, after
  *   an `[Invalid choice]`, it returns the next non-pending candidate in
  *   canonical order not yet refused, and finally `default`, each with the
@@ -121,11 +137,14 @@ export function classifyRefusal(input: RefusalInput): Refusal {
   if (revealed && legal.pending.includes(choice)) return { kind: "unavailable", choice };
   const index = legal.choices.indexOf(choice);
   if (index < 0) throw new RefusalError(`refused ${choice}, which is not a non-pending candidate: ${error}`);
+  const tried = new Set([...refused, choice]);
+  const send = (nextChoice = "default") => (current.rqid === undefined ? { choice: nextChoice } : { choice: nextChoice, rqid: current.rqid });
+  if (current.own_turn_unknown === true && TAKEN.test(error)) {
+    // The policy may have picked any of them: every other candidate is open, before or after it.
+    return { kind: "own_switch_waiting", choice, next: send(legal.choices.find((c) => !tried.has(c))) };
+  }
   const defect = new EnumeratorDefectError([{ choice, legal: false, error }]);
   if (mode === "harness") throw defect;
   if (revealed) return { kind: "defect", error: defect, defect: true };
-  const tried = new Set([...refused, choice]);
-  const nextChoice = legal.choices.slice(index + 1).find((c) => !tried.has(c)) ?? "default";
-  const next = current.rqid === undefined ? { choice: nextChoice } : { choice: nextChoice, rqid: current.rqid };
-  return { kind: "defect", error: defect, defect: true, next };
+  return { kind: "defect", error: defect, defect: true, next: send(legal.choices.slice(index + 1).find((c) => !tried.has(c))) };
 }

@@ -11,6 +11,7 @@
 // into `labels.jsonl` and `label-set.json` in Episode-hash then decision order. A missing or stale file is recomputed by the
 // writer's process; more than 5% missing fails the generation as a harness incident. A file is a pure function of the Episode
 // and the reviewed records, so the stream's bytes do not depend on which process labelled what.
+import { withoutTurnChoice } from "./waiting-switches.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -162,7 +163,7 @@ export async function labelEpisode(context: LabelContext, episode: Episode, hash
     const request = decodeRequest(line.slice("|request|".length));
     if (request.phase !== "move") continue;
     const request_seq = observation.identity.request_seq;
-    const candidates = enumerateCandidates(request).candidates;
+    const candidates = enumerateCandidates(withoutTurnChoice(request)).candidates; // a move request: no switch waits
     if (candidates.filter((candidate) => !candidate.pending).length < 2) continue;
     if (!labelSelected({ run_key, generation, game, player, request_seq }, labels.share_ppm)) continue;
     const world = worldRequestOf(setup.facts_data, player, { channel: observation.log, team: episode.team.team });

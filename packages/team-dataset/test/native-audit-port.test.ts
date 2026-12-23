@@ -1,5 +1,6 @@
 // The tensor audit's digest port of the wave path (ADR-032 section 5.4): the child process behind it, the query it sends (the seat's own channel, own team
 // and candidates, never anything of the opponent) and the audit it feeds (a clean record has no mismatch, a flipped digest voids the attempt).
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,7 +37,7 @@ describe("the audit query", () => {
     expect(query.observation.log).toEqual(battle.log);
     expect(query.observation.team).toEqual({ team: battle.team.team });
     const last = battle.log[battle.log.length - 1] as string;
-    expect(query.candidates).toEqual(enumerateCandidates(decodeRequest(last.slice("|request|".length))).candidates.map(({ choice, pending }) => ({ choice, pending })));
+    expect(query.candidates).toEqual(enumerateCandidates(withoutTurnChoice(decodeRequest(last.slice("|request|".length)))).candidates.map(({ choice, pending }) => ({ choice, pending })));
     expect(JSON.stringify(query)).not.toMatch(/opponent|foe|seed|manifest/);
   });
 
@@ -52,6 +53,18 @@ describe("the audit query", () => {
     const rows = { feature_set: "probe-damage/1", feature_set_hash: "b".repeat(64), rows: [] } as never;
     expect(auditQuery(battle, { candidate_features: rows })).toEqual({ ...auditQuery(battle), candidate_features: rows });
     expect(Object.keys(auditQuery(battle, {})).sort()).toEqual(["candidates", "observation"]);
+  });
+
+  it("leaves out the slots the seat's own waiting switches take, and says nothing else of them", () => {
+    const forced = JSON.parse(readFileSync(root("fixtures/contracts/v1/engine-request/valid/force-switch.json"), "utf8")) as object;
+    const battle = observations.find((o) => o.kind === "battle") as Observation;
+    const observation = { ...battle, log: [...battle.log.slice(0, -1), `|request|${JSON.stringify(forced)}`] } as unknown as Observation;
+    const all = auditQuery(observation);
+    const taken = Number(/switch (\d+)/.exec(all.candidates[0]?.choice as string)?.[1]);
+    const query = auditQuery(observation, { waiting_switches: [taken] });
+    expect(all.candidates.some((c) => c.choice.includes(`switch ${taken}`))).toBe(true);
+    expect(query.candidates.some((c) => c.choice.includes(`switch ${taken}`))).toBe(false);
+    expect(Object.keys(query).sort()).toEqual(["candidates", "observation"]);
   });
 
   it("builds the committed shared queries the Python service digests (fixtures/native-loop/audit-queries.json)", () => {
