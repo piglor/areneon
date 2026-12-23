@@ -132,40 +132,72 @@ def test_prepare_prints_the_configs(
 
 
 def timed(root: Path, key: str, seconds: int) -> None:
+    phases = {"play": seconds * 600, "train": seconds * 400}
+    plan = {"games": 1536, "baseline_games": [{"games": 384}, {"games": 384}]}
     for name, value in (
-        (
-            "metrics",
-            {"phase_ms": {"play": seconds * 600, "train": seconds * 400}, "counts": {"games": 9}},
-        ),
-        ("native", {"routed_games": 3}),
+        ("metrics/g000002.json", {"phase_ms": phases, "counts": {"games": 2000}}),
+        ("native/g000002.json", {"routed_games": 3}),
+        ("run-config.json", {"generation": plan}),
     ):
-        path = root / ".tmp/runs" / key / name / "g000002.json"
-        path.parent.mkdir(parents=True)
+        path = root / ".tmp/runs" / key / name
+        path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(value))
 
 
-def test_the_result_is_the_cost_at_the_measured_speed(
+def answer(root: Path, capsys: pytest.CaptureFixture[str], *words: str) -> tuple[int, Any]:
+    argv = ["result", "--price", "0.5", "--extra-hours", "10", *words]
+    code = tr.main(argv, root=root)
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_the_result_is_the_cost_of_every_size(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    words = ["result", "--price", "0.5", "--generations", "40", "--extra-hours", "10", "--money"]
     timed(root, tr.SHEET, 1000)
-    assert tr.main([*words, "40"], root=root) == 1
+    assert tr.main(["result", "--price", "0.5"], root=root) == 1
     assert "trial-control has no record" in capsys.readouterr().err
     timed(root, tr.CONTROL, 800)
-    assert tr.main([*words, "25"], root=root) == 0
-    found = json.loads(capsys.readouterr().out)
+    code, found = answer(root, capsys)
     # Two seeds of 40 generations of each kind: 80 x 1,800 s is 40 hours, and 10 on top.
-    assert (found["hours_of_the_runs"], found["cost"], found["verdict"]) == (40.0, 25.0, "go")
+    assert (code, "money" in found) == (0, False)
+    assert found["sizes"] == [
+        {"size": "768x40", "estimated": True, "hours_of_the_runs": 13.3, "cost": 11.67},
+        {"size": "2304x40", "estimated": False, "hours_of_the_runs": 40.0, "cost": 25.0},
+        {"size": "768x120", "estimated": True, "hours_of_the_runs": 40.0, "cost": 25.0},
+    ]
     assert found["runs"][tr.SHEET]["phase_seconds"] == {"play": 600, "train": 400}
     assert found["runs"][tr.SHEET]["routed_games"] == 3
-    assert tr.main([*words, "24.99"], root=root) == 1
-    assert json.loads(capsys.readouterr().out)["verdict"] == "stop"
 
 
-@pytest.mark.parametrize("price", ["0", "-1", "inf", "nan"])
-def test_a_price_is_a_number_above_zero(price: str) -> None:
-    with pytest.raises(SystemExit):
-        tr.main(["result", "--price", price, "--money", "1", "--generations", "1"])
+@pytest.mark.parametrize(
+    ("money", "code", "verdicts"),
+    [("25", 0, ["go", "go", "go"]), ("24.99", 0, ["go", "stop", "stop"]), ("11", 1, ["stop"] * 3)],
+)
+def test_a_limit_is_compared_with_every_size(
+    root: Path, capsys: pytest.CaptureFixture[str], money: str, code: int, verdicts: list[str]
+) -> None:
+    timed(root, tr.SHEET, 1000)
+    timed(root, tr.CONTROL, 800)
+    got, found = answer(root, capsys, "--money", money)
+    assert (got, [one["verdict"] for one in found["sizes"]]) == (code, verdicts)
+
+
+def test_another_size_can_be_asked_for(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    timed(root, tr.SHEET, 1000)
+    timed(root, tr.CONTROL, 800)
+    _, found = answer(root, capsys, "--size", "2304x20")
+    assert [(one["size"], one["cost"]) for one in found["sizes"]] == [("2304x20", 15.0)]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [["--price", "0"], ["--price", "-1"], ["--price", "inf"], ["--price", "nan"]]
+    + [["--price", "1", "--size", text] for text in ("768", "0x40", "ax1", "1x2x3")],
+)
+def test_a_wrong_price_or_size_is_refused(words: list[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        tr.main(["result", *words])
+    assert caught.value.code == 2
 
 
 def test_the_dataset_is_the_public_synthetic_one() -> None:

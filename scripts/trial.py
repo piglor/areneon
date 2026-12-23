@@ -1,15 +1,16 @@
 """The files and the answer of the trial before a paid experiment (docs/rented-run.md, "The trial").
 
   .venv/bin/python -m scripts.trial prepare --games 2304
-  .venv/bin/python -m scripts.trial result --price 0.53 --money 40 --generations 40
+  .venv/bin/python -m scripts.trial result --price 0.53
 
 `prepare` runs on a machine `scripts/setup-run-host.sh` has set up. It downloads the public synthetic training teams and
 writes, under `.tmp/trial/`, a run config and a limits file for each of two short runs: `trial-sheet` reads the
 opponent's sheet and plays open and closed games from its first generation on, `trial-control` plays closed games only.
 Nothing but `.tmp/` is written, and no credential is read.
 
-`result` reads what the two runs recorded of their second generation and says what the experiment would cost, and
-whether that fits the money. Exit code 0: it fits; 1: it does not, or a run has no second generation; 2: a wrong command.
+`result` reads what the two runs recorded of their second generation and says what the experiment would cost in each size.
+With `--money`, the most it may cost, it also says for each size whether it fits. Exit code 0: the costs are there, and
+with `--money` at least one size fits; 1: none fits, or a run has no second generation; 2: a wrong command.
 """
 
 # ruff: noqa: E501, PLR0913  (rule messages read better unwrapped)
@@ -37,6 +38,8 @@ PLACEHOLDER = "0" * 64
 #: The first generation also carries the start, so the second is the one that is timed.
 TIMED = 2
 RUNS_PER_ARM = 2
+#: The sizes that are open: games of a generation, generations of each run.
+SIZES = ((768, 40), (2304, 40), (768, 120))
 
 
 class Refused(Exception):
@@ -172,32 +175,56 @@ def second_generation(run_dir: Path) -> dict[str, Any]:
     try:
         metrics = json.loads((run_dir / "metrics" / name).read_text(encoding="utf-8"))
         native = json.loads((run_dir / "native" / name).read_text(encoding="utf-8"))
+        plan = json.loads((run_dir / "run-config.json").read_text(encoding="utf-8"))["generation"]
     except (OSError, ValueError):
         raise Refused(f"{run_dir.name} has no record of its second generation") from None
     return {
         "seconds": sum(metrics["phase_ms"].values()) // 1000,
         "phase_seconds": {k: v // 1000 for k, v in metrics["phase_ms"].items()},
-        "games": metrics["counts"]["games"],
+        # As planned: the metrics count only the games that were learned from.
+        "games": sum(part["games"] for part in (plan, *plan["baseline_games"])),
         "routed_games": native["routed_games"],
     }
 
 
+def size(text: str) -> tuple[int, int]:
+    """`768x120`: games of a generation, and generations of each run."""
+    try:
+        games, generations = (int(part) for part in text.split("x"))
+    except ValueError:
+        raise argparse.ArgumentTypeError("GAMESxGENERATIONS, as 768x120") from None
+    if min(games, generations) < 1:
+        raise argparse.ArgumentTypeError("whole numbers above 0")
+    return games, generations
+
+
 def result(
-    runs: Path, *, price: float, money: float, generations: int, extra_hours: float
+    runs: Path,
+    *,
+    price: float,
+    sizes: Sequence[tuple[int, int]],
+    extra_hours: float,
+    money: float | None = None,
 ) -> dict[str, Any]:
-    """What the experiment would cost at the speed the trial had on this machine."""
+    """What the experiment would cost in each size, at the speed the trial had on this machine."""
     timed = {key: second_generation(runs / key) for key in ROWS}
-    seconds = sum(run["seconds"] for run in timed.values())
-    hours = RUNS_PER_ARM * generations * seconds / 3600
-    cost = (hours + extra_hours) * price
-    return {
-        "runs": timed,
-        "hours_of_the_runs": round(hours, 1),
-        "hours_on_top": extra_hours,
-        "cost": round(cost, 2),
-        "money": money,
-        "verdict": "go" if cost <= money else "stop",
-    }
+    found: list[dict[str, Any]] = []
+    for games, generations in sizes:
+        seconds = sum(run["seconds"] * games / run["games"] for run in timed.values())
+        hours = RUNS_PER_ARM * generations * seconds / 3600
+        cost = (hours + extra_hours) * price
+        found.append(
+            {
+                "size": f"{games}x{generations}",
+                # The trial played another number of games: its time in proportion, a guess.
+                "estimated": any(run["games"] != games for run in timed.values()),
+                "hours_of_the_runs": round(hours, 1),
+                "cost": round(cost, 2),
+            }
+            | ({} if money is None else {"verdict": "go" if cost <= money else "stop"})
+        )
+    limit = {} if money is None else {"money": money}
+    return {"runs": timed, "price": price, "hours_on_top": extra_hours, **limit, "sizes": found}
 
 
 def _positive(text: str) -> float:
@@ -216,8 +243,10 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     first.add_argument("--without-damage-rows", action="store_true")
     last = commands.add_parser("result", help="what the experiment would cost")
     last.add_argument("--price", type=_positive, required=True, help="of the machine, an hour")
-    last.add_argument("--money", type=_positive, required=True, help="the most it may cost")
-    last.add_argument("--generations", type=int, required=True, help="of each of the four runs")
+    last.add_argument("--money", type=_positive, help="the most it may cost; without it no verdict")
+    last.add_argument(
+        "--size", type=size, action="append", help="GAMESxGENERATIONS in place of the three"
+    )
     last.add_argument("--extra-hours", type=_positive, default=12, help="set-up, matches, campaign")
     last.add_argument("--runs", type=Path, default=Path(".tmp/runs"))
     args = parser.parse_args(argv)
@@ -230,14 +259,15 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
             root / args.runs,
             price=args.price,
             money=args.money,
-            generations=args.generations,
+            sizes=args.size or SIZES,
             extra_hours=args.extra_hours,
         )
     except (Refused, run_host.Refused, native_profile.Refused) as exc:
         print(f"trial: refused: {exc}", file=sys.stderr)
         return 1
     print(json.dumps(found, indent=1))
-    return 0 if found["verdict"] == "go" else 1
+    verdicts = [one.get("verdict", "go") for one in found["sizes"]]
+    return 0 if "go" in verdicts else 1
 
 
 if __name__ == "__main__":

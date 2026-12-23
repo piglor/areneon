@@ -84,15 +84,18 @@ with it.** If you want to keep them, copy them home with `scp` before you destro
   ```
 
 - [ ] When `.tmp/runs/trial-sheet/metrics/g000002.json` is there and the run has ended, play the other: `trial trial-control`.
-- [ ] Ask what the real runs would cost here. `--money` is the most you want to spend on everything, `--extra-hours` the time for
-  setup, final matches and the campaign, 12 when you leave it out, which is a guess:
+- [ ] Ask what the real runs would cost here, in each size that is open (768 or 2,304 games, 40 or 120 generations). `--extra-hours` is
+  the time for setup, final matches and the campaign, 12 when you leave it out, which is a guess:
 
   ```bash
-  .venv/bin/python -m scripts.trial result --price <per hour> --money <most> --generations <GENERATIONS> | tee .tmp/trial/result.json
+  .venv/bin/python -m scripts.trial result --price <per hour> | tee .tmp/trial/result.json
   ```
 
-  **`"verdict": "stop"` means: do not start the real runs on this machine.** So does a run that ended without a second generation,
-  and a kill step that left something behind.
+  `"estimated": true` marks a size with another number of games than the trial played: its time is taken in proportion. For another
+  size add `--size <games>x<generations>`.
+- [ ] **[owner]** Choose the size, or none, from these costs. If you have a limit, `--money <most>` says `go` or `stop` for each size.
+  **Do not start the real runs on this machine** after a trial run that ended without a second generation, or a kill step that left
+  something behind.
 - [ ] If there is time left, measure what is still a guess: the evaluation teams and the matches of step 8 between the two runs, with
   `--generation 2 --versus-generation 2 --games 20 --run-games 20`, and the estimate of step 9 (`--estimate-only`). Note how long
   each took. `--training` is `.tmp/trial/train-md-v1` there, and the log for `TABLE` is `.tmp/trial/trial-sheet.log`.
@@ -104,7 +107,8 @@ with it.** If you want to keep them, copy them home with `scp` before you destro
   tar -tzf trial.tar.gz | head
   ```
 
-- [ ] **[owner]** Destroy the machine and its disks (step 11), or go on with step 2 on the same one.
+- [ ] **[owner]** Destroy the machine and its disks (step 11), or go on with step 2 on the same one. It is gone when the provider's lists
+  of machines and of disks are both empty and the bill has stopped growing a day later. A finished run does not end the costs.
 
 | In the records | What it says |
 | --- | --- |
