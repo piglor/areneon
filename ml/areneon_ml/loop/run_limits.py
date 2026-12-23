@@ -48,7 +48,8 @@ REFUSALS = {
     "tree_dirty": "the checkout has changed tracked files",
     "native_changed": "an installed native file or the ledger is not the one the setup recorded",
     "ledger_other": "the run config declares another ledger than the installed one",
-    "probe_not_served": "the run config names a native probe, which native play does not serve yet",
+    "probe_ledger_missing": "the run config names a native probe whose ledger the setup did not"
+    " record: only the probe ledger of the installed engine commits may be used",
     "native_play_slow": "the run config names a native engine, but the start has neither"
     " --native-profile nor --native-wave, so the run would play on the slow path; give"
     " --native-profile config/native-play/<name>.json, or to want it so --allow-slow-native"
@@ -206,6 +207,18 @@ def _config_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     return codes
 
 
+def _probe_ledger_recorded(
+    raw: Mapping[str, Any], probe: Mapping[str, Any], files: Mapping[str, str]
+) -> bool:
+    """Whether the setup recorded the ledger of this probe's engine commit, one file an engine
+    pair. What is in it is held to the config when the run starts."""
+    commit = re.escape(str(probe.get("backend_commit"))[:8])
+    name = (
+        rf"config/backends/{raw.get('format_id')}\.native-probe\.admission\.\w{{8}}-{commit}\.jsonl"
+    )
+    return any(re.fullmatch(name, path) for path in files)
+
+
 def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     codes = ["tree_dirty"] if start.dirty else []
     try:
@@ -221,8 +234,8 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
     probes = [b for b in backends if b.get("kind") == "probe-native"]
     if {b.get("admission_hash") for b in backends if b not in probes} - {ledger}:
         codes.append("ledger_other")
-    if probes:
-        codes.append("probe_not_served")
+    if any(not _probe_ledger_recorded(raw, probe, files) for probe in probes):
+        codes.append("probe_ledger_missing")
     for path, digest in files.items():
         file = start.repo / path
         if not file.is_file() or layout.sha256_file(file) != digest:

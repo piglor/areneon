@@ -26,6 +26,7 @@ from areneon_ml.loop.plateau import Plateau
 from areneon_ml.loop.prune import Pruner
 from areneon_ml.loop.run_limits import INSTALLED
 
+from tests.ml.inspector.test_checkpoint_health import write_run
 from tests.ml.loop.test_run_limits import CONFIG, limits, write
 
 GOOD = {"battle": {"clip_fraction": 0.1, "approx_kl": 0.01}, "preview": {"clip_fraction": 0.9}}
@@ -150,6 +151,17 @@ def test_a_collapsed_fresh_run_stops_at_generation_one(tmp_path: Path) -> None:
     commit(tmp_path / "run", 2)
     found.judge()
     assert seen == [1]
+
+
+@pytest.mark.parametrize("collapsed", [True, False])
+def test_the_real_check_stops_a_collapsed_network_and_passes_its_healthy_twin(
+    tmp_path: Path, collapsed: bool
+) -> None:
+    run = write_run(tmp_path, collapsed=collapsed)
+    commit(run, 1)
+    found = watchdog.Judge(run, limits(tmp_path))
+    assert found.judge() == (watchdog.Stop("collapse", 1) if collapsed else None)
+    assert any("ALARM preview" in note for note in found.notes) is collapsed
 
 
 def test_a_warm_started_run_is_only_noted(tmp_path: Path) -> None:

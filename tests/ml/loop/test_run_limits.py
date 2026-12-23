@@ -82,7 +82,8 @@ def test_a_missing_key_or_file_is_refused(tmp_path: Path) -> None:
 
 # ---- the start ----
 
-PROBE = {"kind": "probe-native", "admission_hash": "3" * 64}
+PROBE = {"kind": "probe-native", "admission_hash": "3" * 64, "backend_commit": "ab12cd34" * 5}
+PROBE_LEDGER = "config/backends/afmt.native-probe.admission.11111111-ab12cd34.jsonl"
 PROFILE = ("--native-profile", "a-profile.json")
 CONFIG: dict[str, Any] = {
     "seeds": {"run_key": "a-run"},
@@ -174,7 +175,10 @@ def test_each_broken_start_has_its_own_code(
         ({"team_dataset": None}, ("dataset_missing",)),
         ({"team_dataset": {"path": "other"}}, ("dataset_missing",)),
         ({"generation": {"backends": [{"admission_hash": "2" * 64}]}}, ("ledger_other",)),
-        ({"generation": {"backends": [{"admission_hash": LEDGER}, PROBE]}}, ("probe_not_served",)),
+        (
+            {"generation": {"backends": [{"admission_hash": LEDGER}, PROBE]}},
+            ("probe_ledger_missing",),
+        ),
     ],
 )
 def test_a_config_that_is_not_the_declared_public_run_is_refused(
@@ -193,6 +197,34 @@ def test_a_dataset_without_the_synthetic_label_is_refused(start: rl.Start, manif
 def test_a_config_that_is_not_an_object_is_refused(start: rl.Start) -> None:
     write(start.config, [])
     assert codes(start) == ("config_unreadable",)
+
+
+@pytest.mark.parametrize(
+    ("format_id", "commit", "wanted"),
+    [
+        ("afmt", PROBE["backend_commit"], ()),
+        ("afmt", "0" * 40, ("probe_ledger_missing",)),
+        ("other", PROBE["backend_commit"], ("probe_ledger_missing",)),
+    ],
+)
+def test_a_native_probe_is_served_by_the_recorded_ledger_of_its_own_engine_commit(
+    start: rl.Start, format_id: str, commit: str, wanted: tuple[str, ...]
+) -> None:
+    path = start.repo / PROBE_LEDGER
+    path.parent.mkdir(parents=True)
+    path.write_text("a ledger")
+    host = json.loads((start.repo / rl.INSTALLED).read_text())
+    host["native"]["files"][PROBE_LEDGER] = layout.sha256_file(path)
+    write(start.repo / rl.INSTALLED, host)
+    probe = PROBE | {"backend_commit": commit}
+    generation = {"backends": [{"admission_hash": LEDGER}, probe]}
+    write(start.config, CONFIG | {"format_id": format_id, "generation": generation})
+    if wanted:
+        assert codes(start) == wanted
+        return
+    rl.preflight(start)
+    path.write_text("another ledger")
+    assert codes(start) == ("native_changed",)
 
 
 def test_the_host_must_be_the_installed_one(start: rl.Start) -> None:
