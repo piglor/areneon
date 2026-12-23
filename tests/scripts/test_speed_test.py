@@ -758,14 +758,14 @@ class Player:
 
 ALL_RUNS = [
     "pair1-native",
-    "pair1-native-together",
     "pair1-showdown",
-    "pair2-showdown",
+    "pair1-native-together",
     "pair2-native-together",
+    "pair2-showdown",
     "pair2-native",
     "pair3-native",
-    "pair3-native-together",
     "pair3-showdown",
+    "pair3-native-together",
 ]
 
 
@@ -820,7 +820,7 @@ def test_two_runs_of_two_machines_are_never_a_pair(tmp_path: Path) -> None:
     store.save("pair1-native", {"arm": st.NATIVE, "host": "h1", "record": native()})
     store.save("pair1-showdown", {"arm": st.SHOWDOWN, "host": "h2", "record": showdown()})
     assert st.finished_pair(store, 1) is None
-    assert st.arms_to_run(store, 1, "h2") == [st.NATIVE, st.TOGETHER]
+    assert st.arms_to_run(store, 1, "h2") == [st.NATIVE]
 
 
 def test_a_pair_that_would_pass_the_time_limit_is_left_out(
@@ -831,8 +831,8 @@ def test_a_pair_that_would_pass_the_time_limit_is_left_out(
     player.now = st.PAIR_SECONDS
     player.play(stage(tmp_path), store, "h", deadline=2 * st.PAIR_SECONDS)
     assert player.played == ALL_RUNS
-    slow = Player(seconds=st.PAIR_SECONDS / 3)
-    slow.play(stage(tmp_path), st.Store(tmp_path / "slow"), "h", deadline=2.5 * st.PAIR_SECONDS)
+    slow = Player(seconds=st.PAIR_SECONDS / 2)
+    slow.play(stage(tmp_path), st.Store(tmp_path / "slow"), "h", deadline=3.5 * st.PAIR_SECONDS)
     assert slow.played == ALL_RUNS[:6]
     assert "pair 3 is left out" in capsys.readouterr().out
     late = Player()
@@ -844,6 +844,48 @@ def test_one_pair_can_be_played_on_its_own(tmp_path: Path) -> None:
     store, player = st.Store(tmp_path / "s"), Player()
     player.play(stage(tmp_path), store, "h", pairs=[1])
     assert player.played == ALL_RUNS[:3]
+
+
+def test_the_result_so_far_can_be_shown_after_each_pair_that_was_played(tmp_path: Path) -> None:
+    store, made = st.Store(tmp_path / "s"), stage(tmp_path)
+    shown: list[tuple[int, int]] = []
+
+    def after(pair: int) -> None:
+        shown.append((pair, st.summarise(store, made.plan, "c")["ratio"]["warm"]["pairs"]))
+
+    Player().play(made, store, "h", after=after)
+    assert shown == [(1, 1), (2, 2), (3, 3)]
+    Player().play(made, store, "h", after=after)
+    assert len(shown) == 3, "nothing was played"
+
+
+def test_the_run_with_both_regimes_never_costs_a_pair(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    name, made = "pair1-native-together", stage(tmp_path)
+    routed = {"record": native(native_games=2304 - 47)}
+    for number, spoiled in enumerate(({"void": "noise", "tail": "log"}, routed)):
+        store = st.Store(tmp_path / str(number))
+        Player({name: [spoiled]}).play(made, store, "h")
+        result = st.summarise(store, made.plan, "c")
+        assert result["ratio"]["warm"]["pairs"] == 3 and st.is_complete(store, made.plan)
+        assert len([run for run in result["runs"] if run["arm"] == st.TOGETHER]) == 2
+        assert list(result["void"]) == [f"void-{name}-h"]
+        elsewhere = Player()
+        elsewhere.play(made, store, "other")
+        assert elsewhere.played == [], "its pair is another machine's"
+        again, shown = Player(), list[int]()
+        again.play(made, store, "h", after=shown.append)
+        assert again.played == [name] and shown == [1], "made good on the same machine"
+    # the pair's native run took 400 seconds, by its record
+    store, player = st.Store(tmp_path / "late"), Player()
+    player.now = st.PAIR_SECONDS
+    player.play(made, store, "h", pairs=[1], deadline=2 * st.PAIR_SECONDS)
+    assert player.played == ALL_RUNS[:3]
+    tight = Player(seconds=st.PAIR_SECONDS / 2)
+    tight.play(made, st.Store(tmp_path / "tight"), "h", pairs=[1], deadline=st.PAIR_SECONDS + 399)
+    assert tight.played == ALL_RUNS[:2]
+    assert f"{name} is left out" in capsys.readouterr().out
 
 
 def test_a_second_attempt_starts_only_when_it_can_finish(tmp_path: Path) -> None:
@@ -1159,12 +1201,21 @@ def test_both_regimes_at_once_are_compared_pair_by_pair(tmp_path: Path) -> None:
     assert "2.0 times the decisions per core-hour" in line and "700 MiB, not 450" in line
     assert result["ratio"]["warm"]["ratio"] == 10.0, "the pairs' ratio stays the default's"
     used = [(run["regimes"], run["policy_requests"]) for run in result["runs"]]
-    assert used[0] == ("apart", [1900, 1800]) and used[3] == ("together", [900, 1001])
-    assert used[-1] == (None, []), "Showdown has neither"
+    assert used[0] == ("apart", [1900, 1800]) and used[-3] == ("together", [900, 1001])
+    assert used[3] == (None, []), "Showdown has neither"
+    assert [(row["pair"], row["together_first"]) for row in found["pairs"]] == [
+        (1, False),
+        (2, True),
+        (3, False),
+    ]
+    assert {row["games_per_hour"] for row in found["pairs"]} == {1.25}
+    assert "pair by pair: 1.25 (together last), 1.25 (together first)" in st.headline(result)
     plain = {
         key: {"pairs": 1, "ratio": 1.0} for key in ("games_per_hour", "decisions_per_core_hour")
     }
-    text = st.together_line(plain | {"workers_peak_mib": {"apart": None, "together": None}})
+    text = st.together_line(
+        plain | {"pairs": [], "workers_peak_mib": {"apart": None, "together": None}}
+    )
     assert "interval" not in text and "MiB" not in text
 
 
@@ -1224,8 +1275,8 @@ def test_the_summary_holds_the_ratio_the_arms_and_the_machines(tmp_path: Path) -
     assert figures["cold_decisions_per_core_hour"] == 2016000
     assert figures["decisions_per_core_hour"] == 2016000 and figures["mean_busy_cores"] == 0.5
     assert result["runs"][0]["generations"][0] == [2304, 2304, 56000, 100000, 200000, 3000, 8000]
-    assert result["runs"][-1]["generations"][0][-2:] == [None, None]
-    assert len(base.compact(result)) < 9000, "it is short enough to paste"
+    assert result["runs"][3]["generations"][0][-2:] == [None, None]
+    assert len(base.compact(result)) < 8000, "it is short enough to paste"
     text = st.headline(result)
     lines = text.splitlines()
     assert lines[0].startswith("1. PROCESSOR TIME, decisions per CPU core-hour")

@@ -5,9 +5,9 @@ project is installed. It builds on `scripts/native_profile.py` (installing a run
 
 * the pins: the native module's public Release, the damage-aware seat's admission record, the run config and the plan;
 * early refusals: too few vCPUs, too little memory or disk, a wrong pin, games routed to Showdown;
-* the runs as pairs (a native and a Showdown run of the same games beside each other in time on one machine, and between
-  them a native run that plays both sheet regimes at the same time; the order alternating, every pair on games of its
-  own), each finished run written at once to a results directory, so a later
+* the runs as pairs (one native, one Showdown run of the same games beside each other in time on one machine, the order
+  alternating, every pair on games of its own; beside each pair one more native run of its games that plays both sheet
+  regimes at the same time, before the pair or after it), each finished run written at once to a results directory, so a later
   session goes on where an earlier one stopped;
 * the figures: decisions per host-core-hour of each arm, the ratio per pair with an interval over the pairs, the
   amortised ratio, games per hour, CPU by process role, the learner's seconds per generation.
@@ -59,8 +59,8 @@ ARMS = (NATIVE, SHOWDOWN)
 #: The native arm once more, with the closed and the open games of a worker played at the same time and not one regime
 #: after the other.
 TOGETHER = "native-wave-together"
-#: Every run of a pair: what each is called.
-PAIR_RUNS = {NATIVE: "native", TOGETHER: "native-together", SHOWDOWN: "showdown"}
+#: What the runs of a pair's games are called.
+RUN_NAMES = {NATIVE: "native", TOGETHER: "native-together", SHOWDOWN: "showdown"}
 REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
 #: A worker process as the kernel names it: the first 15 letters of its program.
 WORKER_COMM = "areneon-wave-worker"[:15]
@@ -74,7 +74,7 @@ SHOWDOWN_PROCESSES = 4
 MORE_PROCESSES = 6
 #: What the time limit reserves before anything was timed here: the training loop's generations and one pair.
 TRAINING_SECONDS = 35 * 60
-PAIR_SECONDS = 45 * 60
+PAIR_SECONDS = 30 * 60
 #: From this many vCPUs on, the Showdown arm's busy processes each have a physical core of their own.
 COMFORTABLE_VCPUS = 12
 #: More games routed to Showdown than this stops the test: the native arm would not be what is measured.
@@ -979,15 +979,13 @@ def run_arm(
 # ---- the pairs ----
 
 
-def pair_order(pair: int) -> tuple[str, ...]:
-    """Odd pairs play the native arm first (the cheap one, so a wrong setup shows early), even pairs the Showdown arm. The
-    native run with both regimes together stands in the middle: beside the native one, and after or before it in turn."""
-    order = tuple(PAIR_RUNS)
-    return order if pair % 2 == 1 else order[::-1]
+def pair_order(pair: int) -> tuple[str, str]:
+    """Odd pairs play the native arm first (the cheap one, so a wrong setup shows early), even pairs the Showdown arm."""
+    return (NATIVE, SHOWDOWN) if pair % 2 == 1 else (SHOWDOWN, NATIVE)
 
 
 def run_name(pair: int, arm: str) -> str:
-    return f"pair{pair}-{PAIR_RUNS[arm]}"
+    return f"pair{pair}-{RUN_NAMES[arm]}"
 
 
 def skipped_generations(plan: Mapping[str, Any], pair: int) -> int:
@@ -997,10 +995,10 @@ def skipped_generations(plan: Mapping[str, Any], pair: int) -> int:
 
 
 def finished_pair(store: Store, pair: int) -> dict[str, dict[str, Any]] | None:
-    """The runs of a pair when all are finished and of one machine, else None."""
-    runs = {arm: store.load(run_name(pair, arm)) for arm in PAIR_RUNS}
+    """Both runs of a pair when both are finished and of one machine, else None."""
+    runs = {arm: store.load(run_name(pair, arm)) for arm in ARMS}
     found = {arm: run for arm, run in runs.items() if run is not None}
-    if len(found) < len(PAIR_RUNS) or len({run["host"] for run in found.values()}) > 1:
+    if len(found) < len(ARMS) or len({run["host"] for run in found.values()}) > 1:
         return None
     return found
 
@@ -1035,7 +1033,7 @@ def play_run(
         if attempt > 1:
             require_time(deadline, PAIR_SECONDS / 2, f"a second attempt at {name}", clock)
         done = {**run(stage, pair, arm), "host": host, "pair": pair}
-        if arm != SHOWDOWN and "record" in done:
+        if arm == NATIVE and "record" in done:
             share = routed_share(done["record"])
             if share > MAX_ROUTED_SHARE:
                 raise Refused(
@@ -1051,6 +1049,50 @@ def play_run(
     raise Refused(f"{name} was void {ATTEMPTS} times, so the test stops")
 
 
+def together_run(store: Store, pair: int) -> dict[str, Any] | None:
+    """The run of a finished pair's games with both sheet regimes at the same time, when it was played on its machine."""
+    run, first = store.load(run_name(pair, TOGETHER)), finished_pair(store, pair)
+    same = run is not None and first is not None and run["host"] == first[NATIVE]["host"]
+    return run if same else None
+
+
+def play_together(
+    stage: Stage,
+    store: Store,
+    pair: int,
+    host: str,
+    run: Run,
+    deadline: float,
+    clock: Callable[[], float],
+) -> bool:
+    """Plays a pair's games once more on the native arm, with both sheet regimes at the same time; whether it did.
+
+    It never stops the test: after its pair it is left out when it may pass the deadline (the pair's native run is the
+    estimate) or the pair is another machine's, and a void one is only reported. Before its pair the caller has looked at
+    the time.
+    """
+    name, first = run_name(pair, TOGETHER), finished_pair(store, pair)
+    needed, pairs_host = 0.0, host
+    if first is not None:
+        needed = sum(g["wall_ms"] for g in first[NATIVE]["record"]["generations"]) / 1000
+        pairs_host = first[NATIVE]["host"]
+    if (store.load(name) or {}).get("host") == pairs_host:
+        return False
+    if pairs_host != host or clock() + needed > deadline:
+        print(f"{name} is left out")
+        return False
+    done = {**run(stage, pair, TOGETHER), "host": host, "pair": pair, "first": first is None}
+    if "void" not in done and routed_share(done["record"]) > MAX_ROUTED_SHARE:
+        done["void"] = "too many of its games were routed to Showdown"
+    if "void" in done:
+        store.save(f"void-{name}-{host}", done)
+        print(f"{name}: void, {done['void']}\n{done.get('tail', '')}", flush=True)
+        return False
+    store.save(name, done)
+    print(f"{name}: finished", flush=True)
+    return True
+
+
 def play_pairs(
     stage: Stage,
     store: Store,
@@ -1060,8 +1102,12 @@ def play_pairs(
     clock: Callable[[], float] = time.monotonic,
     run: Run = run_arm,
     pairs: Sequence[int] | None = None,
+    after: Callable[[int], None] = lambda _pair: None,
 ) -> None:
-    """Plays the plan's pairs (or only `pairs`) until they are done or the next one would not finish by the deadline.
+    """Plays the plan's pairs (or only `pairs`) until they are done or the next one would not finish by the deadline, and
+    with each the native run with both sheet regimes together. That one comes after the pair, so that a session that ends
+    early has whole pairs; only in even pairs it comes first when there is time for both, so that a slow drift of the
+    machine does not always count against the same way. `after` is called when one of a pair's runs was played.
 
     The longest pair played here is the estimate for the ones after it; before there is one, `PAIR_SECONDS` is.
     """
@@ -1070,16 +1116,23 @@ def play_pairs(
         arms = arms_to_run(store, pair, host)
         if not arms:
             print(f"pair {pair}: already finished")
+            if play_together(stage, store, pair, host, run, deadline, clock):
+                after(pair)
             continue
-        started = clock()
-        if started + (longest or PAIR_SECONDS) > deadline:
+        needed = longest or PAIR_SECONDS
+        if clock() + needed > deadline:
             print(f"pair {pair} is left out: it would pass the time limit. Run all again to add it")
             return
+        if pair % 2 == 0 and clock() + 2 * needed <= deadline:
+            play_together(stage, store, pair, host, run, deadline, clock)
+        started = clock()
         for arm in arms:
             play_run(stage, store, pair, arm, host, run, deadline, clock)
         longest = max(longest, clock() - started)
         ratio = next(p["warm"] for p in pairs_of(store, stage.plan) if p["pair"] == pair)
         print(f"pair {pair}: warm ratio {ratio:.2f}, {longest / 60:.0f} minutes", flush=True)
+        play_together(stage, store, pair, host, run, deadline, clock)
+        after(pair)
 
 
 #: The extra runs: the arm, how its launcher call differs from the pairs', and what they are called.
@@ -1253,33 +1306,34 @@ def together_problem(apart: Mapping[str, Any], together: Mapping[str, Any]) -> s
 def together_figures(store: Store, plan: Mapping[str, Any]) -> dict[str, Any] | None:
     """Both sheet regimes at the same time against one after the other, on the native arm: per pair, the same games on the
     same machine. `games_per_hour` and `decisions_per_core_hour` are ratios of the warm generations, above 1 when together
-    is better. `policy_requests` are the batches the workers sent in a warm generation. The memory is that of all workers
-    added up, the highest of any run. Only `refused`, with the reason, when a pair does not show the setting at work. None
-    before a pair is finished."""
-    pairs = {p["pair"]: finished_pair(store, p["pair"]) or {} for p in pairs_of(store, plan)}
-    if not pairs:
-        return None
-    for number, pair in pairs.items():
-        problem = together_problem(pair[NATIVE], pair[TOGETHER])
+    is better, over the pairs and in `pairs` one by one. `policy_requests` are the batches the workers sent in a warm
+    generation. The memory is that of all workers added up, the highest of any run. Only `refused`, with the reason, when a pair does not show the setting at work. None
+    before there is such a run."""
+    apart, together = list[dict[str, Any]](), list[dict[str, Any]]()
+    for number in range(1, plan["repeats"] + 1):
+        pair, run = finished_pair(store, number), together_run(store, number)
+        if pair is None or run is None:
+            continue
+        problem = together_problem(pair[NATIVE], run)
         if problem is not None:
             return {"refused": f"pair {number}: {problem}"}
-    apart, together = ([pair[arm] for pair in pairs.values()] for arm in (NATIVE, TOGETHER))
+        apart.append(pair[NATIVE])
+        together.append(run)
+    if not together:
+        return None
     keys = ("games_per_hour", "decisions_per_core_hour")
-    ratios = {
-        key: interval(
-            [
-                arm_figures([b])[key] / arm_figures([a])[key]
-                for a, b in zip(apart, together, strict=True)
-            ]
-        )
-        for key in keys
-    }
+    each = [
+        {"pair": b["pair"], "together_first": b["first"]}
+        | {key: round(arm_figures([b])[key] / arm_figures([a])[key], 4) for key in keys}
+        for a, b in zip(apart, together, strict=True)
+    ]
     sides = {"apart": apart, "together": together}
     peaks = {
         side: [run.get("workers_peak_mib") or 0 for run in runs] for side, runs in sides.items()
     }
     return {
-        **ratios,
+        **{key: interval([row[key] for row in each]) for key in keys},
+        "pairs": each,
         "policy_requests": {
             side: round(statistics.fmean(n for run in runs for n in run["policy_requests"][1:]))
             for side, runs in sides.items()
@@ -1418,7 +1472,8 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
     """The one JSON the notebook prints, from what the results directory holds."""
     pairs = pairs_of(store, plan)
     finished = [finished_pair(store, p["pair"]) or {} for p in pairs]
-    by_arm = {arm: [pair[arm] for pair in finished] for arm in PAIR_RUNS}
+    by_arm = {arm: [pair[arm] for pair in finished] for arm in ARMS}
+    by_arm[TOGETHER] = [run for p in pairs if (run := together_run(store, p["pair"])) is not None]
     native = [*by_arm[NATIVE], *by_arm[TOGETHER]]
     routed = [round(routed_share(run["record"]) * 1_000_000) for run in native]
     saved = {kind: store.names(f"{kind}-") for kind in ("machine", "learner", "void")}
@@ -1511,6 +1566,10 @@ def together_line(found: Mapping[str, Any]) -> str:
     clock, cpu, peak = (
         found[key] for key in ("games_per_hour", "decisions_per_core_hour", "workers_peak_mib")
     )
+    pairs = ", ".join(
+        f"{row['games_per_hour']:.2f} (together {'first' if row['together_first'] else 'last'})"
+        for row in found["pairs"]
+    )
     span = f" (95% interval {clock['low']} to {clock['high']})" if "low" in clock else ""
     memory = (
         f"; its workers took {peak['together']} MiB, not {peak['apart']}"
@@ -1519,7 +1578,7 @@ def together_line(found: Mapping[str, Any]) -> str:
     )
     return (
         f"3. BOTH SHEET REGIMES AT ONCE, native arm: {clock['ratio']} times the games per hour{span} and {cpu['ratio']} times "
-        f"the decisions per core-hour of one regime after the other{memory}."
+        f"the decisions per core-hour of one regime after the other{memory}.\n   Games per hour, pair by pair: {pairs}."
     )
 
 
@@ -1539,7 +1598,7 @@ def headline(result: Mapping[str, Any]) -> str:
             if "low" in warm
             else "   One pair says nothing about how much this varies.",
             *clock_lines(result["clock"]),
-            together_line(result["both_regimes_together"]),
+            *([together_line(together)] if (together := result["both_regimes_together"]) else []),
             f"Apart from that, in processor time: {cold['ratio']} times in the cold first generation, {amortised['ratio']} "
             f"times over a run of {result['amortised_generations']} generations.",
             f"This is {LABEL}.",
