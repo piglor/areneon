@@ -11,6 +11,7 @@
 // once with all of them at their second end (all 2^n corners would be too many). Each unknown fact alone and the all-second-ends
 // corner are covered; other joint interactions of unknown facts are not modelled (ADR-022 E-22.5.3 leaves the combination open). `probeMechanics` keeps equal answers and makes different ones `unsupported` (`history_unknown`).
 
+import { declaresAbility } from "./query-history.ts";
 import type { MechanicsQuery } from "./mechanics-query.ts";
 import { DECLARED_FACT } from "./mechanics-error.ts";
 import { need as guard } from "./mechanics-guard.ts";
@@ -152,9 +153,13 @@ export function historyVariants(query: AnyQuery): (ResolvedHistory | null)[] {
   return out;
 }
 
-/** What the profile cannot say of the history of a query: names resolve to declared Pokemon and the dating facts have a turn to count from. */
+/**
+ * What the profile cannot say of the history of a query: names resolve to declared Pokemon and the dating facts have a turn to count from. And of an
+ * ability in force: only a `damage` query declares one. (It is checked here because `mechanics-query.ts` is an input of the damage kernel's
+ * admission ledger, so its bytes stay.)
+ */
 export function historyProblems(query: AnyQuery): string[] {
-  const problems: string[] = [];
+  const problems: string[] = query.kind !== "damage" && declaresAbility(query) ? ["/ability is declared by a damage query only"] : [];
   const declared = combatantsOf(query);
   const sizes = query.kind === "damage" ? [1, 1] : query.kind === "stats" ? [] : query.sides.map((side) => side.length);
   const battle = battleHistoryOf(query) as { turn?: number; sides?: { pending_slots?: Fact<SlotEntry[]> }[] } | undefined;
