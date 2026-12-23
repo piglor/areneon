@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import copy
 import json
+import random
 from dataclasses import replace
 from typing import Any
 
 import pytest
 import torch
+from areneon_contracts import training
 from areneon_ml.learner import parallel
 from areneon_ml.learner.data import _Collector, trajectories
 from areneon_ml.model.batch import collate
@@ -16,7 +18,7 @@ from areneon_ml.model.encoder import Encoder, EncodingError
 from areneon_ml.model.network import ROLES, init_network
 from areneon_ml.model.options import OPPONENT_SHEET, read_options
 
-from tests.ml.learner.support import POLICY, stream_of
+from tests.ml.learner.support import POLICY, episode_lines, stream_of
 from tests.ml.model.support import SAMPLES, TINY_ENCODER, TINY_MODEL, game
 from tests.ml.model.test_sheet import HASH, block
 
@@ -79,3 +81,31 @@ def test_a_worker_process_sends_the_block_columns_bit_for_bit() -> None:
     (after,) = next(v for k, v in back.collected.steps.items() if k[1] == "battle")[:1]
     assert torch.equal(before.query.mon_num, after.query.mon_num)
     assert torch.equal(before.query.mon_cat, after.query.mon_cat)
+
+
+def test_the_quick_check_of_the_blocks_changes_no_tensor(monkeypatch: pytest.MonkeyPatch) -> None:
+    examples = [
+        {**line, "opponent_sheet": block(line)}
+        for seat in ("p1", "p2")
+        for line in episode_lines(0, seat, random.Random(1))
+    ]
+    text, manifest = stream_of(examples)
+
+    def columns() -> list[tuple[int, str, torch.Tensor]]:
+        return [
+            (step.chosen, name, tensor)
+            for t in trajectories(text, manifest, encoders(ON), POLICY)
+            for step in t.steps
+            for name, tensor in step.query.tensors().items()
+        ]
+
+    quick = columns()
+    monkeypatch.setattr(training, "_sheet_check", lambda _: None)
+    split = training._static_shortcut()
+    assert split is not None
+    assert split.sheet is None  # jsonschema reads the blocks now
+    whole = columns()
+    assert len(quick) == len(whole) > 100
+    for (chosen, name, tensor), (other_chosen, other_name, other) in zip(quick, whole, strict=True):
+        assert (chosen, name, tensor.dtype) == (other_chosen, other_name, other.dtype)
+        assert torch.equal(tensor, other), name
