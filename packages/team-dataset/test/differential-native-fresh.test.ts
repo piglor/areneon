@@ -7,8 +7,10 @@ import { mechanicsEntities } from "@areneon/differential";
 import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { COMMITTED_CORPORA, corpusBattles, DIFFERENTIAL_FEATURE_SETS, harnessConfigs, mechanicsHarnessLevel, remembering } from "../src/differential-mechanics.ts";
-import { compareNoted, poolHash } from "../src/differential-native.ts";
-import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
+import { newProfile } from "../src/differential-native-profile.ts";
+import { measureShare } from "../src/differential-native-share.ts";
+import { compareNoted, freshBattle, type NativeHarness, poolHash } from "../src/differential-native.ts";
+import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, freshSheets, parseScope, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { PoolSpecError } from "../src/native-engine-arm-cli.ts";
@@ -215,4 +217,70 @@ describe("a shard line records the pinned answer with its queue_read note, and t
     expect(() => readRecordedOracle({ ok: false })).toThrow(FreshCorpusError);
     expect(() => readRecordedOracle(null)).toThrow(FreshCorpusError);
   });
+});
+
+describe("the scope of a fresh corpus", () => {
+  it("names other battles and what is no evidence, and changes the corpus's id with each; without a scope the id is the old one", () => {
+    expect(parseScope(undefined, [])).toEqual({});
+    expect(parseScope("0", [])).toEqual({});
+    const scope = parseScope("1000000", [{ entity: "item:focusband" }, { entity: "species:kangaskhanmega" }]);
+    expect(scope).toEqual({ first: 1_000_000, left_out: ["item:focusband", "species:kangaskhanmega"] });
+    for (const first of ["-1", "x", "1.5"]) expect(() => parseScope(first, [])).toThrow(FreshCorpusError);
+    const id = (of: ReturnType<typeof parseScope>): string => freshCorpusSpec(backend, POOL, ["probe-damage/2"], of).id;
+    expect(id({})).toBe(freshCorpusId(backend));
+    expect(new Set([id({}), id(scope), id({ first: 1_000_000 }), id({ left_out: ["item:focusband"] })]).size).toBe(4);
+    expect(freshCorpusSpec(backend, POOL, ["probe-damage/2"], scope).seed).toBe(freshSeed(backend));
+  });
+});
+
+describe("a corpus with open-sheet battles", () => {
+  const both = ["probe-damage/4", "probe-damage-sheet/1"] as const;
+  const seed = freshSeed(backend);
+  const h = { engine, configs: harnessConfigs(engine, FORMAT), native: backend } as unknown as NativeHarness;
+  const oracle = remembering(probeBackend(engine, { config: h.configs.oracle, snapshot: h.configs.snapshot }));
+
+  it("plays one of every two battles open when both kinds are asked, and one kind alone otherwise", () => {
+    expect(parseFeatureSets("probe-damage-sheet/1,probe-damage/4")).toEqual([...both]);
+    const sheets = Array.from({ length: 40 }, (_, i) => freshSheets(seed, both, i));
+    for (let i = 0; i < 40; i += 2) expect([...sheets.slice(i, i + 2)].sort()).toEqual(["closed", "open"]);
+    expect(freshSheets(seed, ["probe-damage-sheet/1"], 0)).toBe("open");
+    expect(freshSheets(seed, ["probe-damage/2", "probe-damage/4"], 1)).toBe("closed");
+  });
+
+  it("asks the opponent's sheet in open battles only, and the report counts both kinds apart", async () => {
+    const pool = freshPool(engine, FORMAT, undefined);
+    const closed = await freshBattle(h, pool, 0);
+    const open = await freshBattle(h, pool, 0, undefined, "open");
+    expect(open.channels.p1.lines.some((l) => l.startsWith("|showteam|"))).toBe(true);
+    // Neither kind of battle is read as the other.
+    expect(() => freshQueries(h, [open], oracle, both)).toThrow();
+    expect(() => freshQueries(h, [closed], oracle, both, "open")).toThrow();
+    const asked = { closed: freshQueries(h, [closed], oracle, both), open: freshQueries(h, [open], oracle, both, "open") };
+    expect(asked.closed).toEqual(freshQueries(h, [closed], oracle, ["probe-damage/4"]));
+    const keys = new Set(asked.closed.map((q) => mechanicsQueryHash(q)));
+    expect(asked.open.some((q) => !keys.has(mechanicsQueryHash(q)))).toBe(true);
+
+    const profile = newProfile(engine, FORMAT);
+    for (const sheets of ["closed", "open"] as const) {
+      profile.battle(sheets, asked[sheets].length, 1);
+      for (const q of asked[sheets]) profile.query(sheets, q, oracle.run([q])[0]?.ok === true);
+    }
+    const damage = asked.open.find((q) => q.query.kind === "damage") as ParsedMechanicsQuery;
+    const defender = (damage.query as { defender: object }).defender;
+    profile.query("open", { ...damage, query: { ...damage.query, defender: { ...defender, mega: true, status: "brn" } } } as ParsedMechanicsQuery, false);
+    const { report } = profile;
+    expect(report.closed).toMatchObject({ battles: 1, issued: asked.closed.length, declared_ability: 1, taken: asked.closed.length });
+    expect(report.open.taken).toBe(asked.open.length + 1);
+    expect(report.open.refused).toBeGreaterThanOrEqual(1);
+    expect(report.open.mega_defenders).toBeGreaterThanOrEqual(1);
+    expect(report.open.defenders_with_status).toBeGreaterThanOrEqual(1);
+    expect(report.open.defender_items).toBeGreaterThan(1);
+    expect(report.open.defender_abilities).toBeGreaterThan(1);
+    expect(Object.keys(report.open.forms)).toEqual(expect.arrayContaining(["aegislashblade", "mimikyubusted", "morpekohangry", "palafinhero"]));
+    expect(report.closed.forms.aegislashblade).toEqual({ attacker: expect.any(Number), defender: expect.any(Number) });
+
+    const empty = buildLedger({ level: "mechanics-query", backend: { kind: "native-probe", ...backend }, showdown_commit: engine.commit, tallies: [newTally(freshCorpusSpec(backend, POOL, both))] });
+    const share = measureShare(engine, h.configs, empty, [open], "probe-damage-sheet/1", 5, "open");
+    expect(share).toMatchObject({ feature_set: "probe-damage-sheet/1", battles: 1, asked: asked.open.length, admitted: 0 });
+  }, 600_000);
 });
