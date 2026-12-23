@@ -108,7 +108,7 @@ class Player(FakePlayer):
         )
 
 
-def start(setup: Setup, generations: int) -> None:
+def start(setup: Setup, generations: int, player: type[Player] = Player) -> None:
     def edit(raw: dict[str, Any]) -> None:
         backend = setup.ledger["backend"]
         raw["generation"]["backends"] = [
@@ -123,7 +123,7 @@ def start(setup: Setup, generations: int) -> None:
         ]
 
     config = edited_config(edit)
-    loop = make_loop(setup.run, config, Player(setup, config))
+    loop = make_loop(setup.run, config, player(setup, config))
     routing = {
         "routing_format": 1,
         "tier": setup.ledger["tier"],
@@ -165,7 +165,8 @@ def find_a_difference(setup: Setup, sample: dict[str, Any]) -> None:
     record_check(setup.run, path)
 
 
-def main() -> None:
+def stdin_setup() -> tuple[dict[str, Any], Setup]:
+    """What the test asks, on standard input."""
     asked = json.loads(sys.stdin.read())
     own_model_check.load_native_check_rule = lambda: RULE  # the numbers are not under test
     setup = Setup(
@@ -175,6 +176,11 @@ def main() -> None:
         asked["admission_hash"],
         asked["entities"],
     )
+    return asked, setup
+
+
+def main() -> None:
+    asked, setup = stdin_setup()
     start(setup, 2)
     if "result" not in asked:  # only the run is wanted: two native generations, nothing checked
         return
