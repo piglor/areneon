@@ -14,6 +14,8 @@ import pytest
 import torch
 from areneon_ml.learner.trainer import to_device
 from areneon_ml.model.batch import collate
+from areneon_ml.model.encoder import Encoder
+from areneon_ml.model.gamedata import NONE, UNKNOWN
 from areneon_ml.model.network import (
     ConfigError,
     ModelConfig,
@@ -333,3 +335,41 @@ def test_a_tempered_query_answers_the_same_alone_and_after_others(cpu_inference:
     plain = scorer.probabilities(view)
     powered = [p ** (1 / 0.4) for p in plain]
     assert first == pytest.approx([p / sum(powered) for p in powered], abs=1e-5)
+
+
+@pytest.mark.parametrize("role", ["battle", "preview"])
+def test_an_empty_move_slot_only_shifts_the_own_and_the_opponents_vector(role: str) -> None:
+    """``max_moves`` one higher adds nothing the network could not say before: an empty slot adds
+    one constant to every own Pokemon and one to every opponent's, which ``side`` does as well."""
+    view = encoder_input(sample(f"policy-query/valid/{role}.json"))
+    wider = replace(TINY_MODEL, encoder=replace(TINY_ENCODER, max_moves=TINY_ENCODER.max_moves + 1))
+    small, large = network(role, 1), init_network(role, game(), wider, 2)
+    d, weights = TINY_MODEL.d_model, large.state_dict()
+    at = [name for name, _ in large.layout.mon_cat].index(f"move_{wider.encoder.max_moves}")
+    pp = large.layout.mon_num.index(f"pp_{wider.encoder.max_moves}")
+    empty = weights["mon_cat.weight"][:, at * d : (at + 1) * d].clone()
+    for name, old in small.state_dict().items():  # the same weights, and the new slot's own
+        value = old
+        if name == "mon_cat.weight":
+            value = torch.cat([old[:, : at * d], empty, old[:, at * d :]], 1)
+        elif name == "mon_num.weight":
+            value = torch.cat([old[:, :pp], weights[name][:, pp : pp + 1], old[:, pp:]], 1)
+        elif name == "embeddings.move_slot.weight":
+            value = torch.cat([old, weights[name][-1:]])
+        weights[name] = value
+    large.load_state_dict(weights)
+
+    def said(net: PolicyNetwork, config: ModelConfig) -> torch.Tensor:
+        with torch.no_grad():
+            out = net(collate([Encoder(game(), config.encoder).encode(view)]))
+        return torch.cat([out.logits.flatten(), out.value])
+
+    before, after = said(small, TINY_MODEL), said(large, wider)
+    assert not torch.allclose(before, after, atol=1e-5)
+    with torch.no_grad():
+        for side, pad in enumerate((NONE, UNKNOWN)):
+            small.side.weight[side] += empty @ small.embed("move", torch.tensor(pad))
+    assert torch.allclose(said(small, TINY_MODEL), after, atol=1e-5)
+    with torch.no_grad():
+        large.mon_cat.weight[:, at * d : (at + 1) * d] = 0
+    assert torch.allclose(said(large, wider), before, atol=1e-5)

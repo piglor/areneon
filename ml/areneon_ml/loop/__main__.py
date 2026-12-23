@@ -139,6 +139,7 @@ from areneon_ml.progress.run import (
     DEFAULT_GAMES,
     DEFAULT_RECORD_GAMES,
     DEFAULT_RUN_GAMES,
+    ORDINARY_MATCHES,
     SCHEDULE_EVERY,
     NodeProgressPlayer,
     ProgressError,
@@ -687,6 +688,13 @@ def _parser() -> argparse.ArgumentParser:  # noqa: PLR0915
         + " (used for the head-to-head lineage check of both runs)",
     )
     progress.add_argument(
+        "--only-match",
+        choices=ORDINARY_MATCHES,
+        help="play this match and nothing else, with the games the whole evaluation plays in it: "
+        "a quarter of the time when only one result is read; not with an option that adds or "
+        "changes matches; use a progress directory of its own",
+    )
+    progress.add_argument(
         "--situational",
         action="store_true",
         help="also run the situational move-use diagnostic (engine re-simulation of every stored "
@@ -1008,6 +1016,7 @@ def _progress(args: argparse.Namespace) -> dict[str, object]:
             preview_solve=args.preview_solve,
             team_sheets_open=args.team_sheets == "open",
             allow_pruned=args.allow_pruned,
+            only_match=args.only_match,
         )
         for g in generations
     ]

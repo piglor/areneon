@@ -247,7 +247,7 @@ class LeagueRunRecord(BaseModel):
         StrictInt | MISSING, Field(ge=1, le=9007199254740991)
     ] = MISSING
     """
-    Games the native host skipped because the player-view reader refused a line for want of capacity: no Episode, no result and no training row, neither played nor forfeited. played + forfeits + reader_capacity_skips = games. Absent when no game was skipped, so every other record keeps its bytes. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
+    Games skipped because the player-view reader or the encoder had no place for what a Pokemon had shown, on the native engine or on Showdown: no Episode, no result and no training row, neither played nor forfeited. played + forfeits + reader_capacity_skips = games. Absent when no game was skipped, so every other record keeps its bytes. Added within v1 (ADR-008 section 3): a reader older than the field rejects a record that carries it.
     """
     refused_choice_skips: Annotated[
         StrictInt | MISSING, Field(ge=1, le=9007199254740991)

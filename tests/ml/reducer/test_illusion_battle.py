@@ -11,13 +11,14 @@ and review the diff.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
 from typing import Any
 
 import pytest
-from areneon_ml.model.encoder import Encoder
+from areneon_ml.model.encoder import Encoder, EncoderCapacityError
 from areneon_ml.reducer import BattleState, reduce_channel
 
 from tests.ml.model.support import TINY_ENCODER, game, observation
@@ -178,3 +179,20 @@ def test_the_reduced_state_matches_its_golden_snapshot(player: str) -> None:
     if os.environ.get("ARENEON_UPDATE_GOLDEN") == "1":
         snapshot.write_text(document)
     assert snapshot.read_text() == document
+
+
+def test_one_pokemon_shows_nine_moves_under_illusion_and_the_encoder_needs_nine_places() -> None:
+    # The scripted battle `illusion-nine-shown-moves`: a Zoroark shown as Clefable uses its four
+    # moves and leaves, the real Clefable uses its four and Struggle.
+    cases = FORMAT_DIR.parents[1] / "native-observation" / "reducer-view" / "cases"
+    name = "nine-moves-shown-by-one-pokemon-under-illusion.json"
+    case = json.loads((cases / name).read_text())
+    lines, team = case["channels"]["p1"]["lines"], case["teams"]["p1"]
+    state = reduce_channel("p1", lines, team, VOCAB)
+    clefable = next(m for m in state.opponent.roster if m.base_species == "clefable")
+    assert len(clefable.moves_revealed) == 9
+    asked = lines[: _requests(lines)[-1]]
+    query = {"observation": observation("p1", asked, team, "battle"), "candidates": []}
+    Encoder(game(), dataclasses.replace(TINY_ENCODER, max_moves=9)).encode(query)
+    with pytest.raises(EncoderCapacityError, match="shows 9 moves, more than max_moves"):
+        Encoder(game(), dataclasses.replace(TINY_ENCODER, max_moves=8)).encode(query)

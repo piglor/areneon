@@ -44,11 +44,13 @@ node packages/team-dataset/scripts/dataset-hash.ts --dir .tmp/datasets/train-v1 
 
 `config/training/public-gpu16.json` is sized for a 16 GB GPU (6 layers of width
 256, 256 self-play games and 64 games against each scripted baseline per
-generation, 8 games in parallel). The encoder holds up to 8 moves per Pokémon
-(`max_moves`), because Mimic, Sketch and Transform can show a Pokémon more moves
-than its set holds; it refuses a Pokémon that shows more than `max_moves`, so a
-run fails closed rather than dropping a move. Copy it, then change:
+generation, 8 games in parallel). Copy it, then change:
 
+- `model.encoder.max_moves`: 9. That is the most moves an opponent can have seen
+  of one Pokémon: its own four, four of a Zoroark shown in its place, and
+  Struggle. (The file keeps the 8 that earlier runs used.) The encoder never drops
+  a move: a game with a Pokémon that shows more is left out of its generation, and
+  more than one such game in a hundred ends the run;
 - `seeds.run_key`: a fresh name for every run (it names the battle seeds, the
   team draws and each Episode's collection record);
 - `team_dataset.dataset_hash`: the hash printed above (`path` is relative to
@@ -282,6 +284,10 @@ and skips it.
   hidden information. It is for you to look at on a synthetic run: never a
   policy input, never training data (the training loader refuses it), and it
   stays under the progress root.
+
+**One match alone.** `--only-match actor-rule-argmax` plays that match and nothing else, in a quarter of the time; the other
+names are `actor-rule-sample`, `random-legal-argmax` and `random-legal-sample`. Its games are the ones the whole evaluation plays in
+that match. It is refused beside an option that adds or changes matches, and needs a `--progress-dir` of its own.
 
 **What is played.** Four matches per generation: `random-legal@v1` and
 `actor-rule@v1`, each against the pair in sample mode (temperature 1, as in
@@ -2067,15 +2073,15 @@ The host-core time counts the service process (role `wave_service`), every worke
 
 The damage-aware baseline plays natively: the wave path routes `damage-aware@v3` games to the native host (`native_actors` of `playNativeGeneration`, set by `native-run.ts`; every other path keeps the router's default actors), `native-wave-request.ts` maps `damage-aware@v3` to seat code 3 (MC-DA, #665), and the wave host takes the seat's configuration, which names the admission record, with `--damage-aware-config` (it refuses a plan that seats the damage-aware without one). The host command above carries it; write the file once, after step 1.3 (the pins and the paths are written out, the file is local):
 
-The seat's configuration carries `form_table`, so a declared Mega Evolution is named by the engine's forme table and answered natively where the ledger admits its entities (#1687, lands with PR #717; without the key every Mega query goes to the pinned probe). The admission record must have been made with `--forms` (the `native-seat-admission` workflow does), because the record binds the table's SHA-256 and the seat refuses a record whose table differs.
+The seat's configuration carries `form_table`, so a declared Mega Evolution is named by the engine's forme table and answered natively where the ledger admits its entities (#1687); a configuration without the key is refused, because every Mega query would go to the pinned probe. The admission record must have been made with `--forms` (the `native-seat-admission` workflow does), because the record binds the table's SHA-256 and the seat refuses a record whose table differs.
 
 ```bash
 SEAT=$(jq -r .record.backend.backend_commit .tmp/mc/seat-record.json)
 jq -n --arg root "$PWD" --arg backend "$SEAT" --arg probe "$(jq -r .fork_commit .tmp/ninjask/build.json)" --arg sd "$(git rev-parse HEAD:vendor/pokemon-showdown)" \
   --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.a2eddd7d-7ab82d7a.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
   '{root:$root, backend_commit:$backend, probe_commit:$probe, showdown_commit:$sd, probe_bin:($root+"/.tmp/ninjask/target/release/ninjask-probe"),
-    probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmc.json"),
-    ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmc/form-table.json"),
+    probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmd.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmd.json"),
+    ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmd/form-table.json"),
     pinned:{program:"node",args:[($root+"/packages/showdown-bridge/scripts/probe-service.ts")]},
     legality:{program:"node",args:[($root+"/packages/showdown-bridge/scripts/legality-service.ts")]}}' > .tmp/mc/damage-aware.json
 ```

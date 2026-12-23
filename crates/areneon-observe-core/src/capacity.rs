@@ -5,8 +5,10 @@ use crate::error::{CoreError, Field};
 
 /// Volatiles per Pokemon (measured 3, no engine bound).
 pub const VOLATILES: usize = 16;
-/// Revealed moves per Pokemon (measured 6; the encoder's `max_moves`).
+/// Moves of an own Pokemon or a sheet entry (four slots).
 pub const MOVES: usize = 8;
+/// Moves a Pokemon has shown. The most is 9: four of its own, four of an Illusion user shown as it, and Struggle.
+pub const MOVES_REVEALED: usize = 16;
 /// Roster entries per side, phantoms included (measured 7).
 pub const ROSTER: usize = 12;
 /// Derived suffixes per Pokemon (measured 1).
@@ -121,8 +123,15 @@ mod tests {
     #[test]
     fn the_capacities_are_the_adr_table() {
         assert_eq!(
-            (VOLATILES, MOVES, ROSTER, DERIVED, NICKNAME_BYTES),
-            (16, 8, 12, 4, 54)
+            (
+                VOLATILES,
+                MOVES,
+                MOVES_REVEALED,
+                ROSTER,
+                DERIVED,
+                NICKNAME_BYTES
+            ),
+            (16, 8, 16, 12, 4, 54)
         );
     }
 }
