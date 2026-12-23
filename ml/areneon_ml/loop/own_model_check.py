@@ -38,7 +38,12 @@ from areneon_contracts.native_check_result import (
 from areneon_ml.checkpoint.record import read_record
 from areneon_ml.learner.config import RunConfig, read_run_config
 from areneon_ml.loop import layout
-from areneon_ml.loop.backend_events import append_aborted, cut_torn_line, read_run_log
+from areneon_ml.loop.backend_events import (
+    append_aborted,
+    cut_torn_line,
+    read_run_log,
+    whole_lines,
+)
 from areneon_ml.loop.native_check_rule import load_native_check_rule
 from areneon_ml.loop.native_run import SUMMARY_DIR
 
@@ -111,7 +116,7 @@ def _write(run_dir: Path, state: dict[str, Any], cause: str, now: float) -> None
 
 def _logged_state(run_dir: Path) -> str | None:
     """The hash of the state after the last event that changed it."""
-    hashes = [e["state_hash"] for e in read_run_log(run_dir) if e["kind"] == "check"]
+    hashes = [e["state_hash"] for e in whole_lines(run_dir)[0] if e["kind"] == "check"]
     return hashes[-1] if hashes else None
 
 
