@@ -44,18 +44,22 @@ function ancestors(path: string): string[] {
   return parts.slice(0, -1).map((_, index) => parts.slice(0, index + 1).join("/"));
 }
 
+/** The rules for a list of files that is made again on another disk: safe paths, sorted, each once also ignoring case, none both a file and a directory. */
+export function checkListedPaths(paths: readonly string[], fail: (message: string) => never): void {
+  if (!paths.every(isSafeRelativePath)) fail("paths must be safe relative paths: no absolute path, no empty, dot or dot-dot segment and no backslash");
+  if (paths.some((path, index) => index > 0 && path <= (paths[index - 1] as string))) fail("files must be sorted by path, each once");
+  if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length) fail("paths must differ ignoring case: a case-insensitive disk would merge them");
+  const directories = new Set(paths.flatMap(ancestors).map((path) => path.toLowerCase()));
+  if (paths.some((path) => directories.has(path.toLowerCase()))) fail("a path cannot be both a file and a directory");
+}
+
 /** Read a RunInputManifest: the schema, then the rules above. Returns a copy. */
 export function readRunInputManifest(value: unknown): RunInputManifest {
   if (!validManifest(value)) throw new RunInputManifestError(`invalid RunInputManifest: ${JSON.stringify(validManifest.errors)}`);
   const manifest = structuredClone(value) as unknown as RunInputManifest;
   const paths = manifest.files.map((file) => file.path);
-  for (const path of [manifest.config_file, manifest.dataset_dir, ...paths]) {
-    if (!isSafeRelativePath(path)) fail("paths must be safe relative paths: no absolute path, no empty, dot or dot-dot segment and no backslash");
-  }
-  if (paths.some((path, index) => index > 0 && path <= (paths[index - 1] as string))) fail("files must be sorted by path, each once");
-  if (new Set(paths.map((path) => path.toLowerCase())).size !== paths.length) fail("paths must differ ignoring case: a case-insensitive disk would merge them");
-  const directories = new Set(paths.flatMap(ancestors).map((path) => path.toLowerCase()));
-  if (paths.some((path) => directories.has(path.toLowerCase()))) fail("a path cannot be both a file and a directory");
+  if (![manifest.config_file, manifest.dataset_dir].every(isSafeRelativePath)) fail("paths must be safe relative paths: no absolute path, no empty, dot or dot-dot segment and no backslash");
+  checkListedPaths(paths, fail);
   if (!paths.includes(manifest.config_file)) fail("the config file must be one of the files");
   const prefix = `${manifest.dataset_dir}/`;
   if (manifest.config_file.startsWith(prefix)) fail("the config file cannot be inside the dataset directory");

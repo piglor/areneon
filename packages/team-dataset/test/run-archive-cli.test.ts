@@ -26,6 +26,7 @@ const cli = (argv: string[], change: Partial<RunArchiveDeps> = {}): Promise<numb
     provenance: () => undefined,
     sheetConfig: () => "",
     alive: () => false,
+    syntheticTeams: () => { throw new Error("not asked"); },
     syntheticDataset: () => { throw new Error("not asked"); },
     sleep: () => Promise.reject(new Error("no wait expected")),
     out: (line) => said.push(line),
