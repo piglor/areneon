@@ -124,6 +124,20 @@ describe("the digest port over a process", () => {
     await p.close();
   });
 
+  it.each([
+    ["mute", "audit_start_ms", 3000], // long enough for the stand-in to start and say who it is
+    ["hang", "audit_answer_ms", 500],
+  ])("kills a service that hangs (%s), names the limit it passed, and starts another for the next attempt", async (mode, kind, limit) => {
+    const file = join(scratch(), "pid");
+    const env = { ...process.env, MODE: mode, PID: file };
+    const p = processDigestPort({ command: process.execPath, args: [script], env, limits: { audit_start_ms: 60_000, audit_answer_ms: 60_000, [kind]: limit } });
+    await expect(p.digest(observations[0] as Observation)).rejects.toThrow(new AuditPortError(`the audit digest process hangs: it passed the limit ${kind} = ${limit} of config/native/helper-limits.v1.json`));
+    expect(() => process.kill(Number(readFileSync(file, "utf8")), 0)).toThrow("ESRCH");
+    env.MODE = "ok";
+    expect(await p.digest(observations[0] as Observation)).toBe(expected(observations[0] as Observation));
+    await p.close();
+  });
+
   it("does not repeat the child's own words when it refuses a query", async () => {
     await expect(port("refuse").digest(observations[0] as Observation)).rejects.not.toThrow(/holds only/);
   });
