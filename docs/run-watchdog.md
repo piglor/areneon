@@ -62,7 +62,7 @@ On a machine `scripts/setup-run-host.sh` has set up, in its checkout:
 `start_run` fills in what the machine and the run config already say, prints the whole command and becomes the watchdog:
 the interpreters and Node, the engine-data table of the run's format, and for a run with a native engine the ledger, the
 native module, the inference service's command and `--native-profile config/native-play/<name>.json`. It needs no
-variable from your shell. Leave `--native-play` out for a run without a native engine. A run with a damage-aware opponent
+variable from your shell. `--config`, `--limits` and `--run-dir` are read from the directory you call it in. Leave `--native-play` out for a run without a native engine. A run with a damage-aware opponent
 is refused: its seat record is not part of the setup.
 
 Add `--check-only` to check the start without starting. A start is refused, with every broken rule listed, when:

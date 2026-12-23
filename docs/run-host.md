@@ -23,7 +23,7 @@ python3 -m scripts.run_host --ready --ledger <first 12 digits of the ledger's ha
 ```
 
 `"ready": true` means that the module's Release, the battle ledger's Release and the committed probe ledger are there, all
-three for the engine commits of this checkout.
+three for the engine commits of this checkout. Under it stands the first block of the trial (`docs/rented-run.md`) for that commit.
 
 ```bash
 COMMIT=<full commit hash>
