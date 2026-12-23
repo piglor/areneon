@@ -172,3 +172,13 @@ def test_it_keeps_its_process_number() -> None:
     )
     first, second = done.stdout.split()
     assert first == second
+
+
+def test_it_needs_nothing_installed_and_names_the_loops_own_service() -> None:
+    """The pilot's notebook imports it before the project is installed."""
+    code = "import sys; sys.path.insert(0, '.'); from scripts import learning_rate_pilot, start_run"
+    code += "; print('areneon_ml' in sys.modules)"
+    asked = [sys.executable, "-I", "-S", "-c", code]
+    done = subprocess.run(asked, cwd=ROOT, capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "False"
+    assert run_host.SERVICE_MODULE == native_service.SERVICE_MODULE
