@@ -384,6 +384,8 @@ def test_a_stop_says_loudly_when_no_push_takes_it_off_the_machine(tmp_path: Path
         loud = f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}"
         assert (loud in said) == (why is not None)
         assert ("release" in said[-1]) == (why is not None)
+        accept = "watchdog: to accept this stop and go on, once its cause is dealt with: "
+        assert any(line.startswith(accept) for line in said)
 
 
 def test_a_push_state_that_cannot_be_read_confirms_nothing(tmp_path: Path) -> None:
@@ -396,10 +398,21 @@ def test_the_last_generation_of_a_finished_run_is_judged_too(tmp_path: Path) -> 
     write(tmp_path / "run.push/heartbeat.json", {"heartbeat_unix": time.time(), "failing": None})
     found, said = watch(tmp_path, FakeChild(ends_after=0))
     assert found.run() == watchdog.EXIT_STOPPED
-    assert said[-2:] == [
+    assert said[-3:-1] == [
         "watchdog: stopping the run at generation 1: forfeits",
         "watchdog: the run ended after forfeits",
     ]
+
+
+def test_a_stop_says_the_command_that_accepts_it(tmp_path: Path) -> None:
+    run = tmp_path / "run"
+    given = {watchdog.GO_ON: "start --accept-stop {stop}"}
+    assert watchdog.go_on_words(given, run, 1) == "start --accept-stop 2"
+    assert f"--accept-stop 1 --run-dir {run}" in watchdog.go_on_words({}, run, 0)
+    for cause, wanted in (("disk", True), ("max_hours", False)):
+        said: list[str] = []
+        watchdog.say_stopped(run, watchdog.Stop(cause, 1), "the command", said.append)
+        assert any("the command" in line for line in said) == wanted
 
 
 def test_the_disk_share_is_read(tmp_path: Path) -> None:

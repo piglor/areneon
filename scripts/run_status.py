@@ -85,6 +85,11 @@ def report(
         hours = float(state.get("used_seconds", 0)) / 3600
         lines.append(f"{run.name}: {found}")
         lines.append(f"  generation {newest(run)}, {hours:.1f} h used")
+        if found.startswith("STOPPED: max_hours"):
+            lines.append("  it cannot go on: its hours are used up")
+        elif found.startswith("STOPPED") and state.get("go_on"):
+            lines.append("  to accept the stop and go on, once its cause is dealt with:")
+            lines.append(f"  {state['go_on']}")
         tries = state.get("tries", {})
         if found == "RUNNING" and tries.get("count", 0) > 1:
             lines.append(f"  try {tries['count']} of the next generation")

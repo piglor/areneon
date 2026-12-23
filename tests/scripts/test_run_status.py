@@ -65,6 +65,18 @@ def test_a_run_that_does_not_play_says_why_and_that_it_costs(
     assert found.endswith("NOTHING PLAYS HERE. The machine costs money until you destroy it.")
 
 
+def test_a_stop_comes_with_the_command_that_accepts_it(tmp_path: Path) -> None:
+    run(tmp_path, stop="no_progress", go_on="the command")
+    assert "  the command\n" in text(tmp_path, alive=False)[0]
+
+
+def test_a_run_whose_hours_are_used_up_gets_no_command(tmp_path: Path) -> None:
+    run(tmp_path, stop="max_hours", go_on="the command")
+    found, _ = text(tmp_path, alive=False)
+    assert "it cannot go on" in found
+    assert "the command" not in found
+
+
 def test_the_money_counts_from_the_setup_not_only_while_a_run_plays(tmp_path: Path) -> None:
     made = tmp_path / ".git/description"
     made.parent.mkdir()

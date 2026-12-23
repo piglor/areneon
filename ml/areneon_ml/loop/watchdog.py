@@ -113,6 +113,11 @@ RETRY_SECONDS = 30.0
 #: The run command's codes for a wrong command line, and for a config or files it refuses.
 CODE_USAGE = 2
 CODE_REFUSED = 3
+#: Set by ``scripts/start_run.py``: the command that accepts a stop and goes on, ``{stop}`` for the
+#: stop's number.
+GO_ON = "ARENEON_GO_ON"
+#: The stops a run cannot go on after: its limits do not change, and its hours are used up.
+FINAL = ("max_hours",)
 #: How much of the run's last line the log and the state repeat.
 FAULT_CHARS = 300
 WATCH = "watch.json"
@@ -317,6 +322,7 @@ class Watch:
     halted: OnShowdown | None = None
     tries: Tries = field(default_factory=Tries)
     last_fault: dict[str, Any] | None = None
+    go_on: str = ""
 
     def __post_init__(self) -> None:
         self.started = self.clock()
@@ -330,6 +336,7 @@ class Watch:
         state = {
             "calibrated": self.judge.calibrated,
             "exit_code": code,
+            "go_on": self.go_on,
             "heartbeat_unix": int(time.time()),
             "last_fault": self.last_fault,
             "metrics_missed": self.judge.missed,
@@ -411,7 +418,7 @@ class Watch:
                 self._save(EXIT_STOPPED if stop is not None else code)
                 if stop is not None:
                     self._reap()
-                    say_stopped(self.judge.run_dir, stop, self.say)
+                    say_stopped(self.judge.run_dir, stop, self.go_on, self.say)
                     return EXIT_STOPPED
                 if code is not None:
                     return code
@@ -434,8 +441,21 @@ class Watch:
                 os.killpg(group, signal.SIGKILL)
 
 
-def say_stopped(run_dir: Path, stop: Stop, say: Callable[[str], None]) -> None:
+def go_on_words(env: Mapping[str, str], run_dir: Path, stops: int) -> str:
+    """The command that accepts the next stop of a run that had ``stops`` until now."""
+    number = str(stops + 1)
+    if (words := env.get(GO_ON)) is not None:
+        return words.replace("{stop}", number)
+    start = "python -m scripts.start_run"
+    return f"{start} --accept-stop {number} --run-dir {run_dir}  # then start it as before"
+
+
+def say_stopped(run_dir: Path, stop: Stop, go_on: str, say: Callable[[str], None]) -> None:
     say(f"watchdog: the run ended after {stop.cause}")
+    if stop.cause in FINAL:
+        say("watchdog: this run cannot go on: its hours are used up")
+    else:
+        say(f"watchdog: to accept this stop and go on, once its cause is dealt with: {go_on}")
     if (why := push_silence(run_dir, time.time())) is not None:
         say(f"watchdog: NO PUSH IS TAKING THIS STOP OFF THE MACHINE: {why}")
         say("watchdog: a rented machine goes on costing money: start the push,")
@@ -690,6 +710,7 @@ def _watched(  # noqa: PLR0913, PLR0917
     last = Started.of(child.pid, mark)
     watch = Watch(judge, child, plateau, last, saved.used, saved.stops, pruner=pruner, say=say)
     watch.tries, watch.last_fault = saved.tries, saved.last_fault
+    watch.go_on = go_on_words(env, run_dir, saved.stops)
     return watch.run(), watch
 
 
@@ -731,7 +752,7 @@ def _ended(watch: Watch, code: int, words: str) -> int | None:
         return None
     stop = Stop("run_refused" if refused else "no_progress", tries.committed)
     _give_up(run_dir, watch.judge.limits, stop, watch.seconds())
-    say_stopped(run_dir, stop, watch.say)
+    say_stopped(run_dir, stop, watch.go_on, watch.say)
     return code if refused else EXIT_STOPPED
 
 
@@ -757,7 +778,7 @@ def _once(  # noqa: PLR0913, PLR0917
         say(f"watchdog: {MAX_TRIES} starts without a new generation: no other one")
         stop = Stop("no_progress", newest)
         _give_up(run_dir, limits, stop, saved.used)
-        say_stopped(run_dir, stop, say)
+        say_stopped(run_dir, stop, go_on_words(env, run_dir, saved.stops), say)
         return EXIT_STOPPED
     saved = replace(saved, tries=tries)
     named = ["--run-dir", str(run_dir), "--config", str(args.config)]

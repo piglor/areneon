@@ -314,7 +314,7 @@ To free the disk while the run plays, add `--prune-keep 2` to the start. It dele
 
 | What you see | What to do |
 | --- | --- |
-| `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on (rename it to `accepted-stop-1.json`, the next one to `accepted-stop-2.json` and so on, and start again) or go to step 7 |
+| `stop.json` is there | The watchdog stopped the run; the cause is in it. **The machine goes on costing money.** Decide now: go on with the command that `.venv/bin/python -m scripts.run_status` prints, once the cause is dealt with, or go to step 7 |
 | `push_silent` has a reason | Read the push's log, start the push again |
 | The heartbeat is older than five minutes | Start the same watchdog command again; the run goes on from its last whole generation |
 | The machine is gone | Rent another, do steps 3 and 4, pull the run there: the command of step 10 without `--slim`, with `--out .tmp/runs/$RUN` and the new machine's results credential, `~/results-$RUN.env`. Then step 5 |

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from collections.abc import Mapping, Sequence
@@ -13,7 +14,7 @@ from typing import Any
 import pytest
 from areneon_ml.loop import native_service, watchdog
 
-from scripts import run_host
+from scripts import run_host, run_status
 from scripts import start_run as sr
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -171,3 +172,87 @@ def test_it_keeps_its_process_number() -> None:
     )
     first, second = done.stdout.split()
     assert first == second
+
+
+def stopped(root: Path, *accepted: int, pid: int = 0) -> Path:
+    folder = root / "a.watch"
+    write(folder / "watch.json", {"pid": pid})
+    write(folder / "stop.json", {"format": "run-stop/1", "cause": "forfeits"})
+    for number in accepted:
+        write(folder / f"accepted-stop-{number}.json", {"accepted": True})
+    return folder
+
+
+def accept(root: Path, number: int, *more: str) -> int:
+    words = ["--accept-stop", str(number), "--run-dir", str(root / "a"), *more]
+    return sr.main(words, root=root, start=lambda argv, env: 7)
+
+
+def test_a_stop_is_accepted_once_by_its_number_and_keeps_its_cause(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stopped(root, 1)
+    assert accept(root, 3) == 2
+    assert "the open stop is number 2, not 3" in capsys.readouterr().err
+    assert accept(root, 1) == 0  # an old command accepts nothing new
+    assert (folder / "stop.json").exists()
+    assert accept(root, 2) == 0
+    assert "accepted stop 2 (forfeits)" in capsys.readouterr().err
+    assert not (folder / "stop.json").exists()
+    assert json.loads((folder / "accepted-stop-2.json").read_text())["cause"] == "forfeits"
+    assert accept(root, 3) == 2
+    assert "no open stop 3" in capsys.readouterr().err
+
+
+def test_a_stop_is_accepted_only_after_the_watchdog_and_only_by_a_start_that_can_work(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    folder = stopped(root, pid=5)
+    monkeypatch.setattr(run_status, "watching", lambda pid: pid == 5)
+    assert accept(root, 1) == 2
+    assert "still ending the run" in capsys.readouterr().err
+    monkeypatch.setattr(run_status, "watching", lambda pid: False)
+    config = str(write(root / "run.json", NATIVE))
+    assert accept(root, 1, "--config", config) == 2  # no --native-play
+    assert (folder / "stop.json").exists()
+    assert accept(root, 1, "--config", config, "--native-play", "a-card") == 7
+    assert not (folder / "stop.json").exists()
+
+
+@pytest.mark.parametrize("words", [[], ["--accept-stop", "1"]])
+def test_a_start_needs_a_config_and_an_accepted_stop_its_run(words: list[str]) -> None:
+    with pytest.raises(SystemExit) as caught:
+        sr.main(words)
+    assert caught.value.code == 2
+
+
+def test_the_command_to_go_on_makes_the_same_start_again(root: Path) -> None:
+    config = str(write(root / "run.json", NATIVE))
+    seen: list[tuple[Sequence[str], Mapping[str, str]]] = []
+
+    def start(argv: Sequence[str], env: Mapping[str, str]) -> int:
+        seen.append((argv, env))
+        return 0
+
+    words = ["--config", config, "--native-play", "a-card", "--run-dir", str(root / "a")]
+    assert sr.main([*words, "--generations", "2"], root=root, start=start) == 0
+    line = seen[0][1][sr.GO_ON]
+    assert line.startswith(f"cd {root} && {{ nohup setsid .venv/bin/python -m scripts.start_run ")
+    assert subprocess.run(["bash", "-n", "-c", line], check=False).returncode == 0
+    stopped(root)
+    again = line.replace("{stop}", "1").split("scripts.start_run ")[1].split(" > ")[0]
+    assert sr.main(shlex.split(again), root=root, start=start) == 0
+    assert seen[1] == seen[0]
+
+
+def test_a_service_goes_on_as_a_service(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("SYSTEMD_EXEC_PID", str(os.getpid()))
+    monkeypatch.setattr(sr, "unit_name", lambda cgroup: "areneon-run")
+    line = sr.go_on(root, root / "a", ["--config", "x"])
+    assert line.endswith(f"--run-dir {root / 'a'} && systemctl --user start areneon-run")
+
+
+def test_the_unit_is_the_last_part_of_the_control_group() -> None:
+    there = "0::/user.slice/user-1.slice/user@1.service/app.slice/areneon-run.service\n"
+    assert sr.unit_name(there) == "areneon-run"
+    assert sr.unit_name("0::/user.slice/user-1.slice/session-3.scope\n") is None

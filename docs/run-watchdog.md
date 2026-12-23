@@ -237,8 +237,10 @@ The run ends at once; nothing is waited for. **A rented machine goes on costing 
 running, the watchdog's log says `NO PUSH IS TAKING THIS STOP OFF THE MACHINE` with the reason. Then start the push
 again, and follow "Giving up the machine" in `docs/run-results.md`.
 
-To go on after reading why it stopped, rename `stop.json` to `accepted-stop-1.json` (the next one
-`accepted-stop-2.json`, and so on) and start the same command again. The push stores that the stop was accepted. Never
+To go on, read why it stopped, deal with the cause, and give the command that the end of `watchdog.log` and
+`scripts/run_status.py` print. It accepts this one stop by its number and starts the run as it was started before (a container's
+loop is not started with it). By hand: `.venv/bin/python -m scripts.start_run --accept-stop 1 --run-dir <run>` renames `stop.json`
+to `accepted-stop-1.json` (the next one is number 2, and so on), and then the start command. After `max_hours` a run cannot go on. The push stores that the stop was accepted. Never
 delete the record or move it elsewhere: the watchdog counts the stops, and refuses the start as `stop_not_accepted`.
 
 Never remove `<run-dir>.watch/` either: it holds the hours used. A run that has generations is not started without it:
