@@ -679,7 +679,7 @@ def test_a_launcher_call_gives_its_record_and_the_stolen_time(tmp_path: Path) ->
     assert 0 <= done["steal_permille"] <= 1000
     assert done["sheets"] == [{"open": 3, "closed": 9}, {"open": 4, "closed": 9}]
     assert [list(g) for g in done["phases"]] == [["wave", "native_generation"]] * 2
-    assert done["phases"][1]["wave"]["seconds"] == 2.0
+    assert done["phases"][1]["wave"]["seconds"] == 2.0 and done["bad_phase_lines"] == 0
 
 
 def test_a_smoke_with_no_gpu_is_not_held_to_the_settings_file(tmp_path: Path) -> None:
@@ -1022,8 +1022,9 @@ def test_the_phase_log_is_read_while_it_grows(
             time.sleep(0.1)
             assert watch.spans == []
             handle.write(line[20:] + "\n")
+            handle.write('{"phase":\n[1]\n{"process": "play"}\n')
         time.sleep(0.2)
-        assert len(watch.spans) == 1
+        assert len(watch.spans) == 1 and watch.bad_lines == 3
     [generation] = watch.generations(st.PLAY_PHASES)
     assert generation == {"native_generation": {"seconds": 0.3, "gpu_percent": 50}}
 
@@ -1111,7 +1112,7 @@ def test_the_summary_holds_the_ratio_the_arms_and_the_machines(tmp_path: Path) -
     store.save("learner-h1", {"generations": []})
     result = st.summarise(store, made.plan, "c" * 40)
     assert result["ratio"]["warm"]["ratio"] == 10.0 and result["ratio"]["warm"]["pairs"] == 3
-    assert result["routed_share_ppm"] == 0
+    assert result["routed_share_ppm"] == 0 and result["bad_phase_lines"] == 0
     assert result["machines"] == {"h1": {"vcpus": 12}} and "h1" in result["learner"]
     figures = result["arms"][st.NATIVE]
     assert figures["cpu_ms_per_game"] == 43.4 and figures["games_per_hour"] == 41472

@@ -5,7 +5,7 @@
 //
 // Fail closed: a record the plan did not ask for, a second record for a game, a record that is not this attempt's, a stream that ends without its `done` line
 // or short of a game, a host that dies or answers something unreadable, all end the attempt with a `WaveHostError`. A game the host did not finish never
-// becomes a record, so never an Episode. The records are handed on in plan order, whatever order the games finished in.
+// becomes a record, so never an Episode. The records are handed on as they come, in whatever order the games finish; the caller puts what it makes of them in plan order.
 //
 // Protocol limit: a record carries its attempt and ledger hash and is checked against them; a forfeit line carries only its `plan_index` (the
 // `NativeForfeit` shape of the bridge has no attempt or ledger field). A forfeit is therefore tied to its attempt by the request alone: one `play` call is
@@ -240,11 +240,10 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         if (wanted.has(entry.game)) throw new WaveHostError("the plan names a game twice");
         wanted.set(entry.game, entry);
       }
-      const order = entries.map((entry) => entry.game);
       const ready = new Map<number, { record: NativeGameRecord; steps?: BattleStepOutput[] } | { forfeit: NativeForfeit } | { skip: NativeSkip }>();
       let skips = 0;
       const seen = new Set<number>();
-      let next = 0;
+      let handed = 0;
       let done = false;
       const take = (game: number, what: string): GamePlan => {
         const entry = wanted.get(game);
@@ -284,10 +283,10 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
           if (record.seed !== entry.seed || record.team_indices.p1 !== entry.teams.p1 || record.team_indices.p2 !== entry.teams.p2) throw new WaveHostError("the wave host sent a record that is not its plan entry's game");
           ready.set(record.plan_index, { record, ...(event.steps === undefined ? {} : { steps: event.steps }) });
         }
-        while (next < order.length && ready.has(order[next] as number)) {
-          const game = order[next++] as number;
-          const item = ready.get(game) as NonNullable<ReturnType<typeof ready.get>>;
+        // Handed on as it comes, not in plan order: a long game would hold back the writing of every game after it.
+        for (const [game, item] of ready) {
           ready.delete(game);
+          handed++;
           const started = clock();
           if ("forfeit" in item) {
             yield item.forfeit;
@@ -303,7 +302,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
         }
       }
       if (!done) throw new WaveHostError("the wave host's answer ended without its done line");
-      if (next !== order.length) throw new WaveHostError("the wave host finished without all of the attempt's games");
+      if (handed !== entries.length) throw new WaveHostError("the wave host finished without all of the attempt's games");
     },
     has: (name) => kept.has(name),
     steps(name) {
