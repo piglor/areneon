@@ -13,6 +13,7 @@ import type { TrainingPool } from "./league-generation.ts";
 import type { VersionManifest } from "./formats.ts";
 import { playerChannel } from "./player-channel.ts";
 import { decodeRequestShared } from "./request-shared.ts";
+import { type CANDIDATE_RULE } from "./waiting-switches.ts";
 import type { ForfeitCause, Player } from "./runner.ts";
 import { stampTeam, teamHash } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
@@ -89,7 +90,8 @@ export type NativeRecordCode =
   | "request_hash_mismatch"
   | "missing_request"
   | "bad_decision"
-  | "bad_shape";
+  | "bad_shape"
+  | "older_candidate_list";
 
 /** Fixed messages only: nothing of a team, a line or a hash is quoted. */
 const MESSAGES: Record<NativeRecordCode, string> = {
@@ -100,7 +102,14 @@ const MESSAGES: Record<NativeRecordCode, string> = {
   missing_request: "a choice or decision names a request the channel does not hold",
   bad_decision: "a decision does not match a submitted choice of its seat",
   bad_shape: "the record is not shaped like a NativeGameRecord",
+  older_candidate_list: "a forced switch was offered a Pokemon the seat's own waiting switch takes: the native engine's list does not apply the candidate rule",
 };
+
+/**
+ * The candidate rule the pinned native engine's own lists apply, or none. A game in which the rule matters, played by an engine
+ * without it, was chosen from a longer list than its Episode would name, so it is refused. It changes with the pin (the pin's test says so).
+ */
+export const NATIVE_CANDIDATE_RULE: typeof CANDIDATE_RULE | undefined = undefined;
 
 export class NativeRecordError extends Error {
   override name = "NativeRecordError";
@@ -186,6 +195,7 @@ export function nativeEpisodeSource(record: NativeGameRecord, pool: NativePool):
  * One Episode per seat of a natively played game: `seatEpisodes`' definition (a league collection record with `run_id`, the
  * battle seed and the other seat's policy id, each seat classified by BOTH teams, which are stamped from the pool the plan
  * drew from) applied to the `EpisodeSource` of the record, so there is one Episode definition (ADR-032 section 6).
+ * A game whose lists need a candidate rule the engine that played it does not apply (`candidate_rule`) is refused.
  * `sides` names each seat's behaviour policy. A team outside `pool.known_synthetic` is stamped private.
  */
 export async function nativeSeatEpisodes(
@@ -194,21 +204,27 @@ export async function nativeSeatEpisodes(
   run_id: string,
   sides: Record<Player, string>,
   manifest: VersionManifest,
-  { verify = true }: { verify?: boolean } = {},
+  { verify = true, candidate_rule = NATIVE_CANDIDATE_RULE }: { verify?: boolean; candidate_rule?: typeof CANDIDATE_RULE | undefined } = {},
 ): Promise<Episode[]> {
   const source = nativeEpisodeSource(record, { teams: pool.teams, manifest });
   const episodes: Episode[] = [];
   for (const player of PLAYERS) {
     const rival = player === "p1" ? "p2" : "p1";
-    episodes.push(
-      await episodeFromRecord(source, player, {
+    const episode = await episodeFromRecord(
+      source,
+      player,
+      {
         team: stampTeam(pool.teams[record.team_indices[player]] as StampSets, pool.known_synthetic),
         opponent_team: stampTeam(pool.teams[record.team_indices[rival]] as StampSets, pool.known_synthetic),
         known_synthetic: pool.known_synthetic,
         behaviour_policy_id: sides[player],
         collection: { kind: "league", run_id, seed: record.seed, opponent_policy_id: sides[rival] },
-      }, { verify }),
+      },
+      { verify },
     );
+    const needed = episode.provenance.candidate_rule;
+    if (needed !== undefined && needed !== candidate_rule) throw new NativeRecordError("older_candidate_list");
+    episodes.push(episode);
   }
   return episodes;
 }

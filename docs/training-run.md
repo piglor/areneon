@@ -238,6 +238,9 @@ and exploiter seats are still refused.
 The run's `metrics/g<NNNNNN>.json` has the resident-set peaks of the driver, the largest game
 process and the largest policy worker (`peak_rss_bytes`, Linux, optional) and the peak reserved
 accelerator memory (`peak_accelerator_reserved_bytes`, optional), so a run reports what it used.
+`device_memory_at_end` (a CUDA learner only) is the memory in use on the learner's device at the end of training, every
+process counted, and the device's total. With `--native-workers` the inference service stays on the device while the
+learner trains: what it holds is about `in_use` less the peak reserved memory, and `in_use` must stay well under `total`.
 The driver's figure is the process's high-water mark so far, not the generation's.
 
 ## 4. Look at a generation: the progress evaluation
@@ -2141,6 +2144,8 @@ Each run leaves one file in `.tmp/mc/out/<run id>/`:
 - `generation-run.json`: the run's measurements, one record per generation (games, native games, decisions, CPU and wall time of the process tree, shadow and audit counts), the teardown and the start-up breakdown (`startup`). This is what the verdict reads.
 - `generation-void.json`: the run's id and the reason it has no measurement. The reason names the rule that broke (not idle before the run, a session that died or took too long, an unreadable generation, a shadow difference, a CPU total that does not agree, a process left behind). When the session's output did not close after its processes were ended, the reason also says so and lists the session pids still present: look for them with `ps`.
 - `generation-cost-run.json`: the full-audit cost run's record (reported apart in the verdict).
+
+If `mc-generations.ts` itself is ended (Ctrl-C, a kill, a crash), it does not end the play session it started: on a machine of your own, look for processes that are left (`ps -eo pid,sid,args | grep -E 'play-generation|native_play|wave-worker'`, and `nvidia-smi`) and end them before the next run.
 
 The exit code of `mc-generations.ts` is 0 for a record, 1 for a void run and 2 when a rule refused it before anything started (a usage error, a checkpoint or config rule; nothing is written).
 

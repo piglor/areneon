@@ -111,6 +111,7 @@ export {
   NativeRecordError,
   nativeEpisodeSource,
   nativeSeatEpisodes,
+  NATIVE_CANDIDATE_RULE,
   type NativeForfeit,
   type NativeGameRecord,
   type NativePool,

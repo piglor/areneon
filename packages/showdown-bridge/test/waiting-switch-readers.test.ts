@@ -14,6 +14,10 @@ import {
   type HypotheticalTurn,
   hypotheticalCandidates,
   loadEngine,
+  NATIVE_CANDIDATE_RULE,
+  type NativeGameRecord,
+  NativeRecordError,
+  nativeSeatEpisodes,
   type Player,
   type PokemonSet,
   readEpisode,
@@ -23,6 +27,7 @@ import {
   type StampedTeam,
   startHypothetical,
   teamHash,
+  type TrainingPool,
   turnChoiceKnown,
   withTurnChoice,
   withWaitingSwitches,
@@ -36,7 +41,7 @@ import { activeRequest, cloneWorld, foeSwitchChoice, playChoices, type TurnBattl
 import { examplesOf } from "../src/training-loader.ts";
 import { validateTeam } from "../src/teams.ts";
 
-const DIR = join(import.meta.dirname, "../../../fixtures/showdown/gen9championsvgc2026regmd/waiting-switch");
+const DIR = join(import.meta.dirname, "../../../fixtures/waiting-switch");
 interface Recording {
   format: string;
   seed: string;
@@ -91,6 +96,31 @@ describe("battle 17975 as Episodes", () => {
     const episode = await episodeOf("p1");
     expect(await listOf(episode)).toEqual(["pass, switch 3"]);
     expect(record.requests.p1.find((q) => q.waiting_switches !== undefined)?.legal?.choices).toEqual(["pass, switch 3"]);
+  });
+
+  it("refuses a native game played by an engine whose lists lack the rule, and takes it from one that applies it", async () => {
+    const played = teamsOf(r);
+    const native: NativeGameRecord = {
+      plan_index: 0,
+      seed: record.seed,
+      attempt: 0,
+      ledger_hash: "0".repeat(64),
+      team_indices: { p1: 0, p2: 1 },
+      channels: record.channels,
+      team_hashes: { ...record.team_hashes },
+      request_hashes: { p1: record.requests.p1.map((q) => q.request_hash), p2: record.requests.p2.map((q) => q.request_hash) },
+      choices: record.choices,
+      decisions: [],
+      winner: record.winner,
+      turns: record.turns,
+    };
+    const pool = { teams: [played.p1, played.p2], known_synthetic: known } as unknown as TrainingPool;
+    const convert = (options?: Parameters<typeof nativeSeatEpisodes>[5]) => nativeSeatEpisodes(native, pool, "run", { p1: "a@test", p2: "b@test" }, record.manifest, options);
+    await expect(convert({ candidate_rule: undefined })).rejects.toMatchObject({ code: "older_candidate_list" });
+    if (NATIVE_CANDIDATE_RULE === undefined) await expect(convert()).rejects.toThrow(NativeRecordError);
+    const [p1, p2] = await convert({ candidate_rule: CANDIDATE_RULE });
+    expect(p1?.provenance.candidate_rule).toBe(CANDIDATE_RULE);
+    expect(p2?.provenance).not.toHaveProperty("candidate_rule");
   });
 
   it("keeps the older list of an Episode that lacks the field", async () => {
