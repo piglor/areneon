@@ -25,4 +25,32 @@ describe("random teams", () => {
     expect(plain).toHaveLength(6);
     expect(teamDrawer(engine, 12345).team()).toEqual(plain);
   });
+
+  /** An engine whose team validator answers from `answer(call, team)`: the drawer's repair and retry paths. */
+  const validated = (answer: (call: number, team: { species: string }[]) => string[] | null): Engine => {
+    let call = 0;
+    const sim = { ...engine.sim, TeamValidator: { get: () => ({ validateTeam: (team: { species: string }[]) => answer(call++, team) }) } };
+    return { ...engine, sim } as unknown as Engine;
+  };
+
+  it("re-rolls the Pokemon a problem names, and draws a whole new team when no problem names one", () => {
+    let named = "";
+    const rerolled = teamDrawer(validated((call, team) => {
+      if (call === 0) {
+        named = (team[2] as { species: string }).species;
+        return [`${named} cannot learn that`];
+      }
+      return null;
+    }), 7, true).team();
+    expect(rerolled).toHaveLength(6);
+    expect(rerolled.map((set) => set.species)).not.toContain(named);
+    expect(new Set(rerolled.map((set) => set.species)).size).toBe(6);
+    // a problem naming nobody leaves the team as it is: that attempt is dropped and the next one is drawn
+    const second = teamDrawer(validated((call) => (call === 0 ? ["the team is invalid"] : [])), 7).team();
+    expect(second).toHaveLength(6);
+  });
+
+  it("refuses when no team is ever accepted", () => {
+    expect(() => teamDrawer(validated(() => ["the team is invalid"]), 7).team()).toThrow("no valid random team found");
+  }, 120000);
 });
