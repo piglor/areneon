@@ -121,7 +121,6 @@ def test_main_fails_a_class_above_its_pooled_rate_and_records_the_sweep(
                         "id": "x",
                         "pattern": r"^facts \S+ \d+: x$",
                         "reason": "r",
-                        "max_battles_per_1000": 50,
                         "pooled_battles": 4000,
                         "pooled_count": 3,
                     }

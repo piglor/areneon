@@ -3,26 +3,33 @@
 Every line of the differences file must match the pattern of one class of
 ``config/sweep/explained-classes.json`` (each class carries the reason it is explained). A line
 that matches none is unexplained and fails the run (exit status 1); the counts per class and the
-unexplained lines are printed. A class also has a ceiling per 1,000 battles (set from a sweep,
-with room): a class that occurs more often fails the run, so a new bug of an explained shape
-cannot hide behind its class.
+unexplained lines are printed.
+
+A class is held to its rate in one of two ways, so that a new bug of an explained shape cannot
+hide behind its class:
+
+* a ceiling per 1,000 battles (``max_battles_per_1000``, set from a sweep, with room): a class that
+  occurs more often fails the run. A class without pooled numbers has one;
+* the evidence its rate was set from (``pooled_battles`` and ``pooled_count``: reviewed numbers
+  that change only by a commit, never by a sweep; the largest count any run of a battle range
+  showed, each range counted once). Two tests of a Poisson count read them, replace the ceiling,
+  and fail at p < 0.001 against the pooled rate ((count + 1) over battles, so that a class never
+  seen is not taken for impossible):
+
+  * every sweep: the class count of the sweep against the rate over the sweep's battles;
+  * drift: the counts of the last ``DRIFT_SWEEPS`` sweeps (the ones of ``--history``, a file with
+    one ``sweep-record`` line each, and this one) pooled against the rate over their battles,
+    which sees a rate that rose a little in every sweep and never enough in one.
+
+A sweep prints its own ``sweep-record`` line. In CI the merge job of ``sweep-random.yml`` builds
+the history file from the ``sweep-random`` artifacts of the last successful runs of that workflow
+(artifacts are kept for 30 days); run by hand, put the ``sweep-record`` lines of earlier sweeps
+into a file, oldest first. A run with no history tests the sweep alone.
+``tests/scripts/test_sweep_statistics.py`` shows with simulated counts what the tests let through
+and catch.
 
     uv run python scripts/sweep_explained.py --battles N DIFFERENCES.txt [CLASSES.json] \\
         [--history H.jsonl]
-
-Beside the ceiling a class may carry the evidence its rate was set from (``pooled_battles`` and
-``pooled_count``, reviewed numbers that change only by a commit, never by a sweep). Two tests of
-a Poisson count read them, each at p < 0.001 against the pooled rate (the count plus one over
-the battles, so a class never seen is not taken for impossible):
-
-* every sweep: the class count of the sweep against the rate over the sweep's battles;
-* drift: the counts of the last ``DRIFT_SWEEPS`` sweeps (the ones of ``--history``, a file with
-  one ``sweep-record`` line each, and this one) pooled against the rate over their battles, which
-  sees a rate that rose a little in every sweep and never enough in one.
-
-A sweep prints its own ``sweep-record`` line so that the lines of past sweeps can be collected
-into the history file. ``tests/scripts/test_sweep_statistics.py`` shows with simulated counts
-what the two tests let through and catch.
 """
 
 from __future__ import annotations
@@ -46,14 +53,21 @@ def load_classes(path: Path) -> list[tuple[str, re.Pattern[str]]]:
     return [(name, pattern) for name, pattern, _ in load_entries(path)]
 
 
-def load_entries(path: Path) -> list[tuple[str, re.Pattern[str], int]]:
-    """The (id, pattern, ceiling in battles per 1,000) of every class (a reason, a ceiling each)."""
+def load_entries(path: Path) -> list[tuple[str, re.Pattern[str], int | None]]:
+    """The (id, pattern, ceiling in battles per 1,000) of every class (a reason each). A class with
+    pooled numbers is held to its pooled rate by the statistical tests and has no ceiling (None);
+    a class without them has a fixed one."""
     document: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    entries: list[tuple[str, re.Pattern[str], int]] = []
+    entries: list[tuple[str, re.Pattern[str], int | None]] = []
     for entry in document["classes"]:
         if not str(entry.get("reason", "")).strip():
             raise ValueError(f"class {entry.get('id')!r} has no reason")
         ceiling = entry.get("max_battles_per_1000")
+        if pooled_rate(entry) is not None:
+            if ceiling is not None:
+                raise ValueError(f"class {entry.get('id')!r} has pooled numbers and a ceiling")
+            entries.append((str(entry["id"]), re.compile(str(entry["pattern"])), None))
+            continue
         if not isinstance(ceiling, int) or isinstance(ceiling, bool) or ceiling < 0:
             raise ValueError(f"class {entry.get('id')!r} has no ceiling")
         entries.append((str(entry["id"]), re.compile(str(entry["pattern"])), ceiling))
@@ -136,13 +150,13 @@ def drift(
 
 
 def over_ceiling(
-    counts: Counter[str], entries: list[tuple[str, re.Pattern[str], int]], battles: int
+    counts: Counter[str], entries: list[tuple[str, re.Pattern[str], int | None]], battles: int
 ) -> list[str]:
     """The classes that occur more often over ``battles`` battles than their ceiling allows."""
     return [
         f"{name}: {counts[name]} (ceiling {ceiling} per 1,000 = {ceiling * battles / 1000:g})"
         for name, _, ceiling in entries
-        if counts[name] > ceiling * battles / 1000
+        if ceiling is not None and counts[name] > ceiling * battles / 1000
     ]
 
 
@@ -183,7 +197,8 @@ def main(argv: list[str] | None = None) -> int:
     counts, unexplained = classify(lines, [(name, pattern) for name, pattern, _ in entries])
     for name, _, ceiling in entries:
         rate = 1000 * counts[name] / args.battles
-        print(f"explained {name}: {counts[name]} ({rate:.2f} per 1,000 battles, ceiling {ceiling})")
+        held = "pooled rate" if ceiling is None else f"ceiling {ceiling}"
+        print(f"explained {name}: {counts[name]} ({rate:.2f} per 1,000 battles, {held})")
     print(f"unexplained: {len(unexplained)}")
     for line in unexplained[:50]:
         print(line[:400])

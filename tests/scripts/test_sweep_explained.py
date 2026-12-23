@@ -30,6 +30,17 @@ def test_the_committed_classes_each_have_a_reason_and_match_their_own_tag() -> N
     assert sx.classify([reducer], classes)[1] == [reducer]
 
 
+def _with_ceiling(tmp_path: Path) -> Path:
+    """The endure class with a fixed ceiling in place of its pooled numbers."""
+    document = json.loads(sx.DEFAULT_CLASSES.read_text(encoding="utf-8"))
+    entry = next(c for c in document["classes"] if c["id"] == "endure-at-one-hp")
+    entry.pop("pooled_battles"), entry.pop("pooled_count")
+    entry["max_battles_per_1000"] = 2
+    path = tmp_path / "ceiling.json"
+    path.write_text(json.dumps({"classes": [entry]}))
+    return path
+
+
 def test_a_class_without_a_reason_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "classes.json"
     path.write_text(json.dumps({"classes": [{"id": "x", "pattern": "x", "reason": " "}]}))
@@ -37,6 +48,11 @@ def test_a_class_without_a_reason_is_refused(tmp_path: Path) -> None:
         sx.load_classes(path)
     path.write_text(json.dumps({"classes": [{"id": "x", "pattern": "x", "reason": "r"}]}))
     with pytest.raises(ValueError, match="no ceiling"):
+        sx.load_classes(path)
+    # pooled numbers replace the ceiling: a class with both is refused
+    both = {"id": "x", "pattern": "x", "reason": "r", "max_battles_per_1000": 2}
+    path.write_text(json.dumps({"classes": [{**both, "pooled_battles": 10, "pooled_count": 0}]}))
+    with pytest.raises(ValueError, match="pooled numbers and a ceiling"):
         sx.load_classes(path)
 
 
@@ -49,13 +65,14 @@ def test_a_class_over_its_ceiling_fails_even_when_every_line_is_explained(
         "".join(EXPLAINED.replace("s000587", f"s00058{n}") + "\n" for n in range(7))
         + (EXPLAINED + "\n") * 5
     )
-    assert sx.main(["--battles", "3000", str(many)]) == 1
+    classes = str(_with_ceiling(tmp_path))
+    assert sx.main(["--battles", "3000", str(many), classes]) == 1
     assert "over its ceiling: endure-at-one-hp" in capsys.readouterr().out
-    assert sx.main(["--battles", "4000", str(many)]) == 0
+    assert sx.main(["--battles", "4000", str(many), classes]) == 0
     # the same battle many times is one battle
     once = tmp_path / "once.txt"
     once.write_text((EXPLAINED + "\n") * 20)
-    assert sx.main(["--battles", "3000", str(once)]) == 0
+    assert sx.main(["--battles", "3000", str(once), classes]) == 0
 
 
 def test_main_fails_on_an_unexplained_line_and_passes_on_an_explained_one(

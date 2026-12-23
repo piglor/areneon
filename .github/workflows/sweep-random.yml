@@ -138,6 +138,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     name: merge
+    permissions:
+      contents: read
+      actions: read
     steps:
       # The explained classes (`config/sweep/explained-classes.json`) and the script that reads them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -169,6 +172,27 @@ jobs:
             echo "by kind (the id of each difference left out):"
             sed -E 's#^(facts|reducer) [^ ]+ ?##; s#[0-9]+#N#g' out/differences.txt | cut -c1-160 | sort | uniq -c | sort -rn | head -60
           } | tee out/summary.txt
+      # The history of the drift test: the `sweep-record` line of the summary of each of the last 15 successful runs of this workflow whose
+      # artifact is still kept (30 days), oldest first. A run that finds none tests the sweep alone.
+      - name: the explained classes, and the sweeps before this one
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BATTLES: ${{ inputs.battles || '34' }}
+        run: |
+          set -uo pipefail
+          : > out/history.jsonl
+          for id in $(gh run list --workflow sweep-random.yml --status success --limit 16 --json databaseId --jq '.[].databaseId' | grep -vx "$GITHUB_RUN_ID" | head -15 | sort -n); do
+            gh run download "$id" --name sweep-random --dir "$RUNNER_TEMP/history/$id" > /dev/null 2>&1 || continue
+            grep '^sweep-record ' "$RUNNER_TEMP/history/$id/summary.txt" | tail -1 >> out/history.jsonl || true
+          done
+          echo "history: $(wc -l < out/history.jsonl) earlier sweeps"
+          # every difference must be one of the explained classes, each with its reason in the file, and no class may be above its pooled rate
+          # (or its ceiling): the summary gets the verdict and this sweep's own record line before it is uploaded; the run fails on it after.
+          set +e
+          python3 scripts/sweep_explained.py --battles "$((30 * ${BATTLES}))" --history out/history.jsonl out/differences.txt | tee -a out/summary.txt
+          echo "${PIPESTATUS[0]}" > out/explained-status.txt
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sweep-random
@@ -183,5 +207,5 @@ jobs:
           set -euo pipefail
           test "$(ls "$RUNNER_TEMP"/parts/status-*.txt | wc -l)" -eq 30
           ! grep -qv '^0$' out/status.txt
-          # every difference must be one of the explained classes, each with its reason in the file: an unlisted one fails the run
-          python3 scripts/sweep_explained.py --battles "$((30 * ${BATTLES}))" out/differences.txt | tee -a out/summary.txt
+          # the verdict of `scripts/sweep_explained.py`, made before the upload: an unlisted difference, or a class above its rate, fails the run
+          test "$(cat out/explained-status.txt)" -eq 0
