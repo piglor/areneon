@@ -335,7 +335,7 @@ describe("runRingHost", () => {
     const badId = made("ok", 1, { run_id: () => "NOT HEX" });
     expect((await codeOf(badId.host.begin({ generation: 1, ...pair(1) }))).message).toMatch(/lowercase hex/);
     for (const workers of [0, 1.5, -2]) expect(() => runRingHost({ command: "x", workers, run_dir: "/r" })).toThrow(/at least one worker/);
-    const crashed = made("crash", 2);
+    const crashed = made("crash", 2, { stderr_drain_ms: 60_000 }); // as above: its last words are read whole, however slow the machine
     const error = await codeOf(crashed.host.begin({ generation: 1, ...pair(1) }));
     expect(error.code).toBe("service_died");
     expect(error.message).toContain("a worker could not map its ring"); // the service's last words
