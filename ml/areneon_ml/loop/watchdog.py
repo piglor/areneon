@@ -34,8 +34,8 @@ its tether both; a run no watchdog started is never touched, the start is refuse
 
 A run that fails is started again after ``RETRY_SECONDS``, with the fault in the log. ``MAX_TRIES``
 starts without a new committed generation are the end of it, whoever made them (this command, a
-supervisor, a reboot): a stop with the cause ``no_progress``. A run that refuses its own config or
-files is not tried again: a stop with the cause ``run_refused``. Limits, hours included, count over
+supervisor, a reboot): a stop with the cause ``no_progress``. A run that refuses its own config is
+not tried again: a stop with the cause ``run_refused``. Limits, hours included, count over
 all starts and the pauses between them.
 
 A stop is on disk before anything is ended and before its generation counts as judged, so it is not
@@ -110,7 +110,7 @@ PUSH_SILENT_SECONDS = 300.0
 #: Starts without a new committed generation before the run counts as unable to go on.
 MAX_TRIES = 3
 RETRY_SECONDS = 30.0
-#: The run command's codes for a wrong command line, and for a config or files it refuses.
+#: The run command's codes for a wrong command line, and for a config it refuses.
 CODE_USAGE = 2
 CODE_REFUSED = 3
 #: Set by ``scripts/start_run.py``: the command that accepts a stop and goes on, ``{stop}`` for the
@@ -273,7 +273,7 @@ def disk_used_permille(path: Path) -> int:
 
 @dataclass(frozen=True)
 class Tries:
-    """The starts that tried to play the generation after ``committed``."""
+    """The starts since ``committed`` that brought no new generation; the one that did is none."""
 
     committed: int = 0
     count: int = 0
@@ -332,7 +332,7 @@ class Watch:
 
     def _save(self, code: int | None = None) -> None:
         if (newest := self.judge.newest()) != self.tries.committed:
-            self.tries = Tries(newest, 1, self.tries.stops)
+            self.tries = Tries(newest, 0, self.tries.stops)
         state = {
             "calibrated": self.judge.calibrated,
             "exit_code": code,
@@ -731,10 +731,11 @@ def _ended(watch: Watch, code: int, words: str) -> int | None:
     where = f"generation {tries.committed + 1}"
     refused = code == CODE_REFUSED
     said = f"exit code {code}: {words[:FAULT_CHARS]}"
+    which = f"try {tries.count} of {MAX_TRIES}" if tries.count else "after a new generation"
     if refused:
         watch.say(f"watchdog: THE RUN REFUSED TO GO ON in {where}: {said}")
     else:
-        watch.say(f"watchdog: THE RUN FAILED in {where}, try {tries.count} of {MAX_TRIES}: {said}")
+        watch.say(f"watchdog: THE RUN FAILED in {where}, {which}: {said}")
     watch.last_fault = {
         "code": code,
         "generation": tries.committed + 1,

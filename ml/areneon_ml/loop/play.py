@@ -48,10 +48,6 @@ class PlayError(RuntimeError):
     """The simulator side failed; its message holds the end of its stderr."""
 
 
-class PlayRefusedError(PlayError):
-    """The play does not fit this machine: nothing was started, and another try changes nothing."""
-
-
 @dataclass(frozen=True)
 class PlayRequest:
     generation: int
@@ -287,7 +283,7 @@ class NodePlayer:
                 native=None if native is None else self._native_starts(native),
             )
         except guard.MemoryGuardError as exc:
-            raise PlayRefusedError(str(exc)) from None
+            raise PlayError(str(exc)) from None
 
     def _cuda_workers(self) -> bool:
         """Whether the play workers are started from the CUDA Python (the larger worker).

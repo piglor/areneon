@@ -87,6 +87,35 @@ def test_the_money_counts_from_the_setup_not_only_while_a_run_plays(tmp_path: Pa
     assert "10.0 h since the setup began, so at least 5.00 USD at 0.5 an hour" in found
 
 
+@pytest.mark.parametrize(
+    ("booted", "wanted"),
+    [
+        (NOW - 43_200, "12.0 h since the machine started, so at least 6.00 USD"),
+        (NOW - 7200, "10.0 h since the setup began, so at least 5.00 USD"),  # a reboot
+        (None, "10.0 h since the setup began, so at least 5.00 USD"),
+    ],
+)
+def test_the_money_counts_from_the_start_of_the_machine_when_that_was_earlier(
+    tmp_path: Path, booted: float | None, wanted: str
+) -> None:
+    made = tmp_path / ".git/description"
+    made.parent.mkdir()
+    made.touch()
+    os.utime(made, (NOW - 36_000, NOW - 36_000))
+    lines, _ = rs.report(tmp_path, 0.5, NOW, lambda pid: False, booted)
+    assert wanted in "\n".join(lines)
+
+
+def test_a_container_does_not_know_when_its_machine_was_rented(tmp_path: Path) -> None:
+    (tmp_path / "proc").mkdir()
+    (tmp_path / "proc/stat").write_text("cpu 1 2\nbtime 1234\n")
+    assert rs.boot_time(tmp_path) is None  # no systemd: a container
+    (tmp_path / "run/systemd/system").mkdir(parents=True)
+    assert rs.boot_time(tmp_path) == 1234.0
+    (tmp_path / "run/systemd/container").write_text("lxc")
+    assert rs.boot_time(tmp_path) is None
+
+
 def test_a_state_that_cannot_be_read_is_not_a_running_run(tmp_path: Path) -> None:
     run(tmp_path)
     for broken in ("{", "[]"):

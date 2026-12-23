@@ -205,7 +205,7 @@ The memory guard (#1394). At 9 game processes a 4-member population generation w
 23 GB machine (peak about 18 GB plus swap at 6 processes). Before each play phase the driver
 compares `MemAvailable` from `/proc/meminfo` (swap is not counted: a run that swaps misses its latency
 budgets), less 4 GB kept for the driver and the load phase (its resident set was observed at 3.2 to 3.6 GB), with `S` times an estimate per game process, and if `S` does not fit it refuses with a fixed
-message (a `PlayRefusedError`, exit 3, nothing started) naming the largest `S` that does. It never lowers `S` itself: you choose.
+message (a `PlayError`, exit 4, nothing started) naming the largest `S` that does. It never lowers `S` itself: you choose.
 The estimate is the largest game process peak plus `K` times the largest policy worker peak (times the
 members of a population run) of the newest `metrics/g*.json` that has both
 `peak_rss_bytes.game_process` and `peak_rss_bytes.policy_worker` (a population run reports them too since #1394, as the single lineage does); with none (generation 0, or a run

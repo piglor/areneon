@@ -522,17 +522,15 @@ def watched(host: Path) -> tuple[str, dict[str, Any]]:
     return (folder / watchdog.LOG).read_text(), state
 
 
-@pytest.mark.parametrize("code", [4, 1, -signal.SIGKILL])
+@pytest.mark.parametrize("code", [4, 5, 1, -signal.SIGKILL])
 def test_a_run_that_fails_in_passing_goes_on_by_itself(host: Path, code: int) -> None:
     faults(host, (code, 1), (code, 0))
     assert start(host, "--forfeit-at", "0") == 0
     log, state = watched(host)
     ended = 128 - code if code < 0 else code
-    for number in (1, 2):
-        assert (
-            f"watchdog: THE RUN FAILED in generation 2, try {number} of 3: exit code {ended}: "
-            "areneon_ml.loop: a helper hangs" in log
-        )
+    said = f": exit code {ended}: areneon_ml.loop: a helper hangs"
+    assert f"watchdog: THE RUN FAILED in generation 2, after a new generation{said}" in log
+    assert f"watchdog: THE RUN FAILED in generation 2, try 1 of 3{said}" in log
     assert not (host / "run.watch/stop.json").exists()
     assert (state["exit_code"], state["tries"]) == (0, {"committed": 3, "count": 0, "stops": 0})
     assert state["last_fault"]["generation"] == 2
@@ -556,8 +554,16 @@ def test_a_finished_run_can_be_asked_for_again_and_again(host: Path) -> None:
 
 
 def test_every_new_generation_gives_new_tries(host: Path) -> None:
-    faults(host, (4, 0), (4, 0), (4, 1), (4, 0), (4, 1), (4, 0))
+    faults(host, (4, 0), (4, 0), (4, 1), (4, 0), (4, 0), (4, 1), (4, 0), (4, 0))
     assert start(host, "--forfeit-at", "0") == 0
+
+
+def test_a_start_that_commits_and_then_fails_leaves_three_tries(host: Path) -> None:
+    faults(host, (4, 1), *[(4, 0)] * 9)
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_STOPPED
+    assert len(json.loads((host / "faults.json").read_text())) == 6  # it and three more
+    record = json.loads((host / "run.watch/stop.json").read_text())
+    assert (record["cause"], record["committed_generations"]) == ("no_progress", 1)
 
 
 def test_the_tries_are_counted_over_the_starts_of_a_supervisor(host: Path) -> None:
@@ -1041,7 +1047,7 @@ def test_what_a_killed_run_started_is_ended_by_its_watchdog(
     wait_until(lambda: json.loads((host / "run/pids.json").read_text()) != pids)
     assert outside.poll() is None  # the same watchdog has started the run again
     log, state = watched(host)
-    assert f"try 1 of 3: exit code {128 + signal.SIGKILL}: " in log
+    assert f"after a new generation: exit code {128 + signal.SIGKILL}: " in log
     assert state["last_fault"]["code"] == 128 + signal.SIGKILL
     assert not (host / "run.watch" / watchdog.STOP).exists()
 
