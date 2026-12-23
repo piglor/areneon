@@ -480,8 +480,11 @@ mod tests {
         assert!(pidfd_open(i32::MAX).is_err());
     }
 
+    /// A file of `len` bytes that no other test of this process holds: the tests run in parallel and each deletes its own.
     fn temp_file(len: usize) -> (File, std::path::PathBuf) {
-        let path = std::env::temp_dir().join(format!("areneon-map-{}-{len}", std::process::id()));
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!("areneon-map-{}-{n}", std::process::id()));
         let file = std::fs::OpenOptions::new()
             .read(true)
             .write(true)
