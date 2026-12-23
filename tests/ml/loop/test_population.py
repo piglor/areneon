@@ -633,6 +633,8 @@ def test_a_record_of_another_pair_is_refused(tmp_path: Path) -> None:
             for o in entry["opponents"]:
                 if o.get("member") == "m0":
                     o["opponent_policy_id"] = "policy:" + "e" * 64
+            # the rows stay in their order, whatever the ids are: only the pair is wrong
+            entry["opponents"].sort(key=lambda o: (o["opponent_policy_id"], o.get("member", "")))
 
     refuses(tmp_path, break_record(other), "other pairs than the ones played")
 
