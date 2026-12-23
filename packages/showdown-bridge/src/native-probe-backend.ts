@@ -7,6 +7,7 @@
 // The layer never guesses. What it does not implement (a history block, a move with a step before the hit it does not model, a
 // declared state the engine refuses) comes back as an abstention; the backend returns a `NativeAbstain` outcome, the caller routes
 // the query to the pinned probe, and admission leaves the entity unadmitted. Showdown stays the oracle.
+import { declaresAbility } from "./query-history.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
 import type { MechanicsConfig } from "./mechanics-config.ts";
 import { historyVariants, type ResolvedHistory } from "./mechanics-history.ts";
@@ -187,6 +188,10 @@ export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOp
             out[index] = abstain(new NativeAbstain("query:history", "a declared history is answered natively only for a move_outcome query"));
             return;
           }
+          if (declaresAbility(query.query)) {
+            out[index] = abstain(new NativeAbstain("query:ability", "a declared ability in force is answered by the pinned probe only"));
+            return;
+          }
           const ids = envelope.sets.map((set: PokemonSet) => {
             const wire = wireSet(set);
             const key = JSON.stringify(wire);
@@ -272,7 +277,7 @@ export function nativeProbeBackend(engine: Engine, options: NativeProbeBackendOp
 export function nativeCase(context: { engine: Engine; config: MechanicsConfig; snapshot?: RulesSnapshot }, query: ParsedMechanicsQuery): { sets: WireSet[]; query: WireQuery } | null {
   const envelope = probeEnvelope(context, query);
   // A `move_outcome` query is asked once per history variant: `nativeOutcomeCases`.
-  if (envelope.kind === "done" || hasHistory(query.query) || query.query.kind === "move_outcome") return null;
+  if (envelope.kind === "done" || hasHistory(query.query) || declaresAbility(query.query) || query.query.kind === "move_outcome") return null;
   const sets = envelope.sets.map((set: PokemonSet) => wireSet(set));
   return { sets, query: wireQuery(query.query, sets.map((_, i) => i)) };
 }

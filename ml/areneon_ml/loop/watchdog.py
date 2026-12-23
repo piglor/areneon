@@ -658,6 +658,11 @@ def main(
         help="start a run with a native engine without --native-profile and --native-wave: "
         "its games take much longer",
     )
+    parser.add_argument(
+        "--allow-no-memory-guard",
+        action="store_true",
+        help="start a run with --no-memory-guard: nothing then checks that it fits the memory",
+    )
     given = list(sys.argv[1:] if argv is None else argv)
     args, rest = parser.parse_known_args(given)
     if args.prune_keep is not None and args.prune_keep < 1:
@@ -680,6 +685,7 @@ def main(
                 dirty=_git(repo, "status", "--porcelain", "--untracked-files=no") != "",
                 stopped=(watch_dir(run_dir) / STOP).exists(),
                 slow_native=args.allow_slow_native,
+                unguarded_memory=args.allow_no_memory_guard,
             )
         )
         return limits, saved

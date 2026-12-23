@@ -99,6 +99,10 @@ export const NATIVE_MODULE_WORKFLOW = "native-module.yml";
 /** The workflow that runs the native seat's admission (#1588): it builds the engine at the guarded SHA and fetches the submodules. */
 export const NATIVE_SEAT_ADMISSION_WORKFLOW = "native-seat-admission.yml";
 export const NATIVE_CAMPAIGN_WORKFLOW = "native-campaign.yml";
+/** The workflow that proves the training loop on its inference service: one job builds the engine from the submodule, the others play on it. */
+export const NATIVE_SERVICE_LOOP_WORKFLOW = "native-service-loop.yml";
+/** The workflows beside ci.yml that may fetch the submodule and build the engine. */
+const ENGINE_WORKFLOWS: readonly string[] = [NATIVE_MODULE_WORKFLOW, NATIVE_SEAT_ADMISSION_WORKFLOW, NATIVE_CAMPAIGN_WORKFLOW, NATIVE_SERVICE_LOOP_WORKFLOW];
 /** Its local counterpart: downloads, verifies and installs the CI-built module at .tmp/ninjask. */
 export const NATIVE_MODULE_FETCH = "scripts/fetch-native-module.sh";
 /** The helper that verifies and installs the downloaded artifact (it names the artifact layout `ninjask/`). */
@@ -113,7 +117,7 @@ export function fetchEverySubmodule(workflows: Record<string, string>): string[]
   return Object.keys(workflows)
     .filter((name) => {
       const code = (workflows[name] as string).replace(/^\s*#.*$/gm, "").replace(/\\\n\s*/g, " ");
-      const flag = name !== "ci.yml" && name !== NATIVE_MODULE_WORKFLOW && name !== NATIVE_SEAT_ADMISSION_WORKFLOW && name !== NATIVE_CAMPAIGN_WORKFLOW && /^\s*submodules:\s*(true|recursive)\b/m.test(code);
+      const flag = name !== "ci.yml" && !ENGINE_WORKFLOWS.includes(name) && /^\s*submodules:\s*(true|recursive)\b/m.test(code);
       const update = code.split("\n").some((l) => /git\s+submodule\s+(update|foreach)\b/.test(l) && (!/vendor\/pokemon-showdown\b/.test(l) || /vendor\/ninjask\b/.test(l)));
       const clone = /--recurse-submodules\b/.test(code) || /git\s+clone\b[^\n]*--recursive\b/.test(code);
       return flag || update || clone;
@@ -157,7 +161,7 @@ export const ALLOWED = new Set([
 /** The guards themselves name what they forbid. */
 export const GUARDS = new Set(["packages/showdown-bridge/test/ninjask-pin.test.ts", "packages/showdown-bridge/test/ninjask-tree.test.ts", "packages/showdown-bridge/test/support/ninjask-guards.ts"]);
 /** The only places outside it that build the engine: the Makefile target `ninjask` and the job `ninjask` of the CI workflow. */
-export const BUILD_FILES = new Set(["Makefile", ".github/workflows/ci.yml", `.github/workflows/${NATIVE_MODULE_WORKFLOW}`, `.github/workflows/${NATIVE_SEAT_ADMISSION_WORKFLOW}`, `.github/workflows/${NATIVE_CAMPAIGN_WORKFLOW}`, NATIVE_MODULE_FETCH, NATIVE_MODULE_HELPER]);
+export const BUILD_FILES = new Set(["Makefile", ".github/workflows/ci.yml", ...ENGINE_WORKFLOWS.map((name) => `.github/workflows/${name}`), NATIVE_MODULE_FETCH, NATIVE_MODULE_HELPER]);
 /** The vendored tree carries real public player teams (pools/, third-party, attributed in its NOTICE): nothing here reads them. */
 export const POOLS = /ninjask\/pools|vgcpastes/i;
 export const TEXT = /\.(ts|js|mjs|cjs|py|sh|json|jsonl|ya?ml|toml|sql|html|css)$|^Makefile$/;
@@ -174,8 +178,8 @@ export function outsideBuildBlocks(path: string, text: string): string {
     return lines.filter((l, i) => !(i >= start && i < end) && !own(l)).join("\n").replace(/^\s*#.*$/gm, "");
   }
   if (path === ".github/workflows/ci.yml") return text.replace(jobBlock(text, "ninjask"), "").replace(/^\s*#.*$/gm, "");
-  // The native-module workflow only builds the engine: all of it is a build block.
-  if (path === `.github/workflows/${NATIVE_MODULE_WORKFLOW}` || path === `.github/workflows/${NATIVE_SEAT_ADMISSION_WORKFLOW}` || path === `.github/workflows/${NATIVE_CAMPAIGN_WORKFLOW}` || path === NATIVE_MODULE_FETCH || path === NATIVE_MODULE_HELPER) return "";
+  // A workflow that builds the engine is a build block as a whole.
+  if (ENGINE_WORKFLOWS.some((name) => path === `.github/workflows/${name}`) || path === NATIVE_MODULE_FETCH || path === NATIVE_MODULE_HELPER) return "";
   // A comment in a workflow or other YAML explains; it runs nothing.
   return /\.ya?ml$/.test(path) ? text.replace(/^\s*#.*$/gm, "") : text;
 }

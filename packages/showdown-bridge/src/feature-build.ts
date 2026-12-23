@@ -3,10 +3,12 @@
 // same bytes wherever they are made. `probe-damage/1` is `candidateFeatures`, `probe-damage/2` is `candidateFeatures2`, `probe-damage/3` is `candidateFeatures3`,
 // `probe-damage-belief/1` is `candidateFeaturesBelief`, `probe-outcome/1` is `candidateFeaturesOutcome`. The wire carries `probe-outcome/1` since E-22.5 slice H4 and the run config enums name it since the encoder
 // that reads it (slice H5).
-import { candidateFeatures, candidateFeaturesG, type CandidateFeatures, type FeatureConfigs, type FeatureMemo, featureSetHash, featureSetIdentity, type FeatureSetId, FEATURE_SET, FEATURE_SET_3, FEATURE_SET_BELIEF, FEATURE_SET_OUTCOME } from "./candidate-features.ts";
+import { candidateFeatures, candidateFeaturesG, type CandidateFeatures, type FeatureConfigs, type FeatureMemo, featureSetHash, featureSetIdentity, type FeatureSetId, FEATURE_SET, FEATURE_SET_3, FEATURE_SET_BELIEF, FEATURE_SET_OUTCOME, FEATURE_SET_4, FEATURE_SET_SHEET } from "./candidate-features.ts";
+import { type CandidateFeatures4, candidateFeatures4, candidateFeatures4G } from "./candidate-features-4.ts";
 import { candidateFeaturesBelief, type CandidateFeaturesBelief } from "./candidate-features-belief.ts";
 import { candidateFeatures2, candidateFeatures2G, type CandidateFeatures2 } from "./candidate-features-2.ts";
 import { candidateFeatures3, candidateFeatures3G, type CandidateFeatures3 } from "./candidate-features-3.ts";
+import { type CandidateFeaturesSheet, candidateFeaturesSheet, candidateFeaturesSheetG } from "./candidate-features-sheet.ts";
 import { candidateFeaturesOutcome, candidateFeaturesOutcomeG, type CandidateFeaturesOutcome } from "./candidate-features-outcome.ts";
 import type { Candidate } from "./choices.ts";
 import type { Engine, PokemonSet } from "./engine.ts";
@@ -14,13 +16,13 @@ import type { PlayerChannel } from "./observation.ts";
 import type { Gen } from "./probe-batch.ts";
 
 /** The object a decision carries under either set. */
-export type AnyCandidateFeatures = CandidateFeatures | CandidateFeatures2 | CandidateFeatures3 | CandidateFeaturesBelief | CandidateFeaturesOutcome;
+export type AnyCandidateFeatures = CandidateFeatures | CandidateFeatures2 | CandidateFeatures3 | CandidateFeaturesBelief | CandidateFeaturesOutcome | CandidateFeatures4 | CandidateFeaturesSheet;
 
 /** The set a run reads: the configs' own, `probe-damage/1` when they name none (so every earlier caller is unchanged). */
 export const featureSetOf = (configs: Pick<FeatureConfigs, "feature_set">): FeatureSetId => configs.feature_set ?? FEATURE_SET;
 
 /** Whether `name` is a feature set this side can build. */
-export const isFeatureSetId = (name: string): name is FeatureSetId => name === FEATURE_SET || name === "probe-damage/2" || name === FEATURE_SET_3 || name === FEATURE_SET_BELIEF || name === FEATURE_SET_OUTCOME;
+export const isFeatureSetId = (name: string): name is FeatureSetId => name === FEATURE_SET || name === "probe-damage/2" || name === FEATURE_SET_3 || name === FEATURE_SET_BELIEF || name === FEATURE_SET_OUTCOME || name === FEATURE_SET_4 || name === FEATURE_SET_SHEET;
 
 /** `feature_set_hash` of the set the configs name; under a rebind (`FeatureConfigs.rebound`) the hash the run names, as its rows carry it. */
 export function configuredSetHash(engine: Engine, configs: FeatureConfigs): string {
@@ -60,6 +62,8 @@ function buildUnlabelled(
   if (set === FEATURE_SET_3) return candidateFeatures3(engine, configs, channel, team, candidates, memo);
   if (set === FEATURE_SET_OUTCOME) return candidateFeaturesOutcome(engine, configs, channel, team, candidates, memo);
   if (set === FEATURE_SET_BELIEF) return candidateFeaturesBelief(engine, configs, channel, team, candidates, memo);
+  if (set === FEATURE_SET_4) return candidateFeatures4(engine, configs, channel, team, candidates, memo);
+  if (set === FEATURE_SET_SHEET) return candidateFeaturesSheet(engine, configs, channel, team, candidates, memo);
   return candidateFeatures(engine, configs, channel, team, candidates, memo);
 }
 
@@ -93,5 +97,7 @@ function* buildUnlabelledG(
   if (set === FEATURE_SET_3) return yield* candidateFeatures3G(engine, configs, channel, team, candidates, memo);
   if (set === FEATURE_SET_OUTCOME) return yield* candidateFeaturesOutcomeG(engine, configs, channel, team, candidates, memo);
   if (set === FEATURE_SET_BELIEF) return candidateFeaturesBelief(engine, configs, channel, team, candidates, memo);
+  if (set === FEATURE_SET_4) return yield* candidateFeatures4G(engine, configs, channel, team, candidates, memo);
+  if (set === FEATURE_SET_SHEET) return yield* candidateFeaturesSheetG(engine, configs, channel, team, candidates, memo);
   return yield* candidateFeaturesG(engine, configs, channel, team, candidates, memo);
 }
