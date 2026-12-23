@@ -110,8 +110,8 @@ def test_a_run_that_names_a_probe_is_held_to_that_committed_ledger(
     assert routing is not None
     assert routing["tier"] == led["tier"]
     path = write(tmp_path, led)
-    # No committed file carries the hash.
-    with pytest.raises(LoopError, match="not a committed ledger"):
+    # No committed file of the run's engine commits.
+    with pytest.raises(LoopError, match="no committed ledger"):
         load_backend_ledger(named, path, PIN)
 
     committed = tmp_path / "backends"
@@ -122,14 +122,17 @@ def test_a_run_that_names_a_probe_is_held_to_that_committed_ledger(
         for old in committed.iterdir():
             old.unlink()
         entry = run.raw["generation"]["backends"][1]
-        name = f"{run.raw['format_id']}.native-probe.admission.x-{entry['admission_hash'][:12]}"
+        pins = f"{pin[:8]}-{entry['backend_commit'][:8]}"
+        name = f"{run.raw['format_id']}.native-probe.admission.{pins}"
         (committed / f"{name}.jsonl").write_text(backend_admission_lines(content))
 
     commit(probe, named)
     check_probe_ledger(named, pin, committed)
-    assert probe_ledger_file(named, committed) == next(committed.iterdir())
-    with pytest.raises(LoopError, match="another pinned engine"):
+    assert probe_ledger_file(named, pin, committed) == next(committed.iterdir())
+    with pytest.raises(LoopError, match="no committed ledger"):
         check_probe_ledger(named, "0" * 40, committed)
+    with pytest.raises(LoopError, match="another pinned engine"):
+        check_probe_ledger(named, pin[:8] + "0" * 32, committed)
     # Another ledger under the name, a ledger of another kind, and another version of the probe.
     another = copy.deepcopy(probe)
     another["corpora"][0]["pool_hash"] = "b" * 64
@@ -171,7 +174,8 @@ def test_a_run_on_damage_rows_starts_with_the_probe_ledger_of_its_own_engine_onl
             (SAMPLES / "training-run-config/valid/sheet-regimes.json").read_text(encoding="utf-8")
         )
         raw["sheet_regimes"] = sample["sheet_regimes"] | {"closed_sheet_source": "belief"}
-        name = f"{raw['format_id']}.native-probe.admission.x-{admission_hash(probe)[:12]}.jsonl"
+        pins = f"{PIN[:8]}-{probe['backend']['backend_commit'][:8]}"
+        name = f"{raw['format_id']}.native-probe.admission.{pins}.jsonl"
         (committed / name).write_text(backend_admission_lines(probe))
         return read_run_config(raw)
 

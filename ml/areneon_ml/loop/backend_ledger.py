@@ -9,8 +9,8 @@ corpus's actor mix do not allow. The TS twin of the routing rules is ``checkRout
 ``@areneon/differential``.
 
 A run whose games read the damage feature rows also names the native probe's ledger (a
-``probe-native`` entry). That ledger is a committed file of this repository, found by its hash and
-held to the same rules, and it must be of the battle ledger's engine commit.
+``probe-native`` entry). That ledger is the committed file of the run's two engine commits, held to
+the declared hash and the same rules, and it must be of the battle ledger's engine commit.
 """
 
 from __future__ import annotations
@@ -54,24 +54,23 @@ def declared_admission_hash(config: Any) -> str | None:
     return None if entry is None else str(entry["admission_hash"])
 
 
-def probe_ledger_file(config: Any, directory: Path = BACKENDS) -> Path | None:
-    """The committed ledger file of the native probe the run names (``None``: it names none): the
-    file name carries the first twelve digits of the admission hash."""
+def probe_ledger_file(config: Any, showdown_commit: str, directory: Path = BACKENDS) -> Path | None:
+    """The committed ledger file of the native probe the run names (``None``: it names none): its
+    name carries the pinned engine's commit and the probe's, eight digits each."""
     entry = _entry(config, "probe-native")
     if entry is None:
         return None
-    name = (
-        f"{config.raw['format_id']}.native-probe.admission.*-{entry['admission_hash'][:12]}.jsonl"
-    )
-    found = sorted(directory.glob(name))
-    if len(found) != 1:
-        raise LoopError("probe ledger: the run names one that is not a committed ledger")
-    return found[0]
+    pins = f"{showdown_commit[:8]}-{entry['backend_commit'][:8]}"
+    path = directory / f"{config.raw['format_id']}.native-probe.admission.{pins}.jsonl"
+    if not path.is_file():
+        raise LoopError("probe ledger: there is no committed ledger of the run's engine commits")
+    return path
 
 
 def check_probe_ledger(config: Any, showdown_commit: str, directory: Path = BACKENDS) -> None:
     """Hold the probe ledger a run names to the run's declaration; a run that names none passes."""
-    entry, path = _entry(config, "probe-native"), probe_ledger_file(config, directory)
+    entry = _entry(config, "probe-native")
+    path = probe_ledger_file(config, showdown_commit, directory)
     if entry is None or path is None:
         return
     try:
