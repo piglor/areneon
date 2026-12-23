@@ -1,0 +1,16 @@
+name: runner disk, a throwaway check that is never merged
+on:
+  push:
+    branches: [spike/1598-family-search]
+    paths: [.github/workflows/tmp-runner-disk.yml]
+permissions: {}
+jobs:
+  disk:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          pwd
+          df -h . "$RUNNER_TEMP"
+          free -g
+          nproc
