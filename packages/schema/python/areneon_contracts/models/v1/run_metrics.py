@@ -300,4 +300,4 @@ class RunMetrics(BaseModel):
     """
     tensor_audit: TensorAudit | MISSING = MISSING
     sheet_blocks: SheetBlocks | MISSING = MISSING
-    device_memory: DeviceMemory | MISSING = MISSING
+    device_memory_at_end: DeviceMemory | MISSING = MISSING

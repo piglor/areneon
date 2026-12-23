@@ -1183,7 +1183,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       r.device = "cuda";
       r.peak_accelerator_memory_bytes = 3_221_225_472;
       r.peak_accelerator_reserved_bytes = 4_294_967_296;
-      r.device_memory = { in_use: 7_516_192_768, total: 17_179_869_184 };
+      r.device_memory_at_end = { in_use: 7_516_192_768, total: 17_179_869_184 };
     }),
     "run-metrics/rss-only": runMetricsWith((r) => (r.peak_rss_bytes = { driver: 1_073_741_824 })),
     "run-metrics/profile": runMetricsWith((r) => (r.profile = profileSample())),
@@ -1721,7 +1721,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "run-metrics/inference-divergence-fractional": runMetricsWith((r) => (r.inference_divergence = { max_batch: 2, decisions: 2, sampled: 1, differing: 0, max_prior_diff_ppm: 0.5, target_met: true })),
     "run-metrics/fractional-ms": runMetricsWith((r) => (r.phase_ms = { ...runMetrics.phase_ms, play: 1.5 })),
     "run-metrics/negative-reserved": runMetricsWith((r) => (r.peak_accelerator_reserved_bytes = -1)),
-    "run-metrics/device-memory-extra-field": runMetricsWith((r) => (r.device_memory = { in_use: 1, total: 2, free: 1 })),
+    "run-metrics/device-memory-extra-field": runMetricsWith((r) => (r.device_memory_at_end = { in_use: 1, total: 2, free: 1 })),
     "run-metrics/profile-unknown-field": runMetricsWith((r) => (r.profile = { ...profileSample(), kernel: 1 })),
     "run-metrics/profile-fractional-ms": runMetricsWith((r) => {
       const profile = profileSample();

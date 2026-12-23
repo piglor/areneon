@@ -22,7 +22,7 @@
   "peak_accelerator_memory_bytes": null,
   "device": "cpu",
   "threads": 1,
-  "device_memory": {
+  "device_memory_at_end": {
     "in_use": 1,
     "total": 2,
     "free": 1

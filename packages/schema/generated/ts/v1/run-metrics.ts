@@ -48,7 +48,7 @@ export interface RunMetrics {
   threads: number;
   tensor_audit?: TensorAudit;
   sheet_blocks?: SheetBlocks;
-  device_memory?: DeviceMemory;
+  device_memory_at_end?: DeviceMemory;
 }
 /**
  * Wall-clock milliseconds per phase of the generation, 0 for a phase the generation does not have. play: the simulator side (its battles and its own files). load: reading the generation's files and encoding the trajectories. train: the learner's epochs. write: the driver's own files (train report, learner state, records, team set) and the checkpoint store. seal: fsync of the partial directory, the manifest and the commit rename.

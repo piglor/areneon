@@ -238,7 +238,7 @@ and exploiter seats are still refused.
 The run's `metrics/g<NNNNNN>.json` has the resident-set peaks of the driver, the largest game
 process and the largest policy worker (`peak_rss_bytes`, Linux, optional) and the peak reserved
 accelerator memory (`peak_accelerator_reserved_bytes`, optional), so a run reports what it used.
-`device_memory` (a CUDA learner only) is the memory in use on the learner's device at the end of training, every
+`device_memory_at_end` (a CUDA learner only) is the memory in use on the learner's device at the end of training, every
 process counted, and the device's total. With `--native-workers` the inference service stays on the device while the
 learner trains: what it holds is about `in_use` less the peak reserved memory, and `in_use` must stay well under `total`.
 The driver's figure is the process's high-water mark so far, not the generation's.

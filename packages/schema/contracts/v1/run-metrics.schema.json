@@ -92,7 +92,7 @@
     "sheet_blocks": {
       "$ref": "#/$defs/SheetBlocks"
     },
-    "device_memory": {
+    "device_memory_at_end": {
       "$ref": "#/$defs/DeviceMemory"
     }
   },

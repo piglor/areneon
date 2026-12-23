@@ -23,7 +23,7 @@
   "device": "cuda",
   "threads": 1,
   "peak_accelerator_reserved_bytes": 4294967296,
-  "device_memory": {
+  "device_memory_at_end": {
     "in_use": 7516192768,
     "total": 17179869184
   }
