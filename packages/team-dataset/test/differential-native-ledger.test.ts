@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACTIVE_FORMAT, type MechanicsResult, type NativeProbeBackend, probeBackend, type Settled } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, jcs, type MechanicsResult, type NativeProbeBackend, probeBackend, type Settled } from "@areneon/showdown-bridge";
 import { afterAll, describe, expect, it } from "vitest";
 import { type NativeHarness, nativeQueries } from "../src/differential-native.ts";
 import { freshCorpusSpec, parseFeatureSets, recordOracle, shardTag } from "../src/differential-native-fresh.ts";
@@ -49,11 +49,11 @@ const featureSets = parseFeatureSets("probe-damage/2");
 const scope = { left_out: ["item:focusband"] };
 const spec = freshCorpusSpec({ backend_format: 1, backend_commit: COMMIT }, "f".repeat(64), featureSets, scope);
 /** Six battles over two shards, 50 queries each, both kicks in the second and the first query again in the third; one more that only one shard
- * has reached; the sixth battle's end line has no counts, as the shards of old campaigns have none; and a line that was cut off. */
+ * has reached; and a line that was cut off. */
 const files = [0, 1].map((shard) => {
   const lines = [0, 1, 2, 3, 4, 5, 6].filter((battle) => battle % 2 === shard).flatMap((battle) => {
     const own = [...queries.slice(battle * 50, battle * 50 + 50), ...(battle === 1 ? kicks : []), ...(battle === 2 ? queries.slice(0, 1) : [])];
-    return [...own.map((query) => ({ battle, query, oracle: recordOracle(pinned.run([query])[0] as Settled) })), { battle, done: true, ...shardTag(spec), ...(battle === 5 ? {} : { queries: own.length, covered: own.length, ability: 0 }) }];
+    return [...own.map((query) => ({ battle, query, oracle: recordOracle(pinned.run([query])[0] as Settled) })), { battle, done: true, ...shardTag(spec), queries: own.length + 1, lines: own.length, covered: own.length, ability: 0 }];
   });
   const path = join(directory, `shard-${shard}.jsonl`);
   writeFileSync(path, `${lines.map((line) => JSON.stringify(line)).join("\n")}\n${shard === 1 ? '{"battle":7,"que' : ""}`);
@@ -69,7 +69,7 @@ const step = (h: NativeHarness, change: { size?: number; files?: string[]; regre
 describe("the ledger step over small shards", () => {
   it("counts each query once, compares the known error apart, and writes the same bytes as ever", () => {
     const { lines, report } = step(harness(isKick));
-    expect(report.fresh).toEqual({ battles: 6, queries: 253, answered: 300, differences: 0, note_differences: {}, count_mismatches: 0 });
+    expect(report.fresh).toEqual({ battles: 6, queries: 309, answered: 300, differences: 0, note_differences: {}, count_mismatches: 0 });
     expect(report.left_out).toMatchObject({ queries: 2, by_entity: { "item:focusband": 2 }, explained: { "item:focusband": 2 }, unexplained: [] });
     expect(report.regression.small).toMatchObject({ answered: { damage: 10 }, differences: 0 });
     expect(report.entities.admitted).toBe(0); // 300 queries admit nothing
@@ -77,6 +77,7 @@ describe("the ledger step over small shards", () => {
     expect(step(harness(isKick), { files: [...files].reverse() }).lines).toBe(lines);
     // A change of these bytes changes every ledger built from now on: it is meant, or it is a defect.
     expect(createHash("sha256").update(lines).digest("hex")).toBe("de2603bb543d53fe653969562e0044bba08d062b7c570ecbabfaaf7a36a085ad");
+    expect(createHash("sha256").update(jcs({ by_sheets: report.by_sheets, classes: report.classes, entities: report.entities, pairs: report.pairs } as never)).digest("hex")).toBe("aa2b26f7169716918ac58cd6b737f8f40978732dd5e04493b673846c57eef955");
   }, 120_000);
 
   it("reports a query that differs with the query itself, in the batch it was compared in, and revokes its entities", () => {
