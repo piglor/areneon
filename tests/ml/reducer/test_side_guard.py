@@ -99,7 +99,11 @@ def test_a_side_wide_guard_is_a_condition_of_its_side_until_the_turn_ends(player
     mine = owner == player
     before = _reduce(player, lines[:at])
     during = _reduce(player, lines[: at + 1])
-    held = lambda state: (state.own if mine else state.opponent).conditions  # noqa: E731
+
+    def held(state: Any) -> dict[str, int]:
+        side = state.own if mine else state.opponent
+        return side.conditions  # type: ignore[no-any-return]
+
     assert guard not in held(before)
     assert held(during).get(guard) == 1
     ended = next(i for i in range(at, len(lines)) if lines[i] == "|upkeep")

@@ -31,6 +31,7 @@ export {
   type EngineData,
   EngineDataError,
   engineDataHash,
+  engineDataPath,
   engineDataSummary,
   exportEngineData,
   readEngineData,
@@ -118,7 +119,7 @@ export {
   skipCap,
 } from "./native-episode.ts";
 export { NativeAuditError, type NativeAttemptResult, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
-export { type AuditDigest, type AuditSheet, auditNativeTensors, nativePlayRows, playedSheetsEqual, type TensorAudit, writeNativeRows } from "./native-rows.ts";
+export { type AuditDigest, type AuditExtras, type AuditSheet, auditNativeTensors, nativePlayRows, playedSheetsEqual, type TensorAudit, writeNativeRows } from "./native-rows.ts";
 export {
   battleClass,
   type BattleClass,

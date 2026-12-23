@@ -56,6 +56,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::engine::Request;
+use crate::features::{FeatureError, FeatureServing, SeatFeatures};
 use crate::policy::{NULL_DIGEST, Observer};
 use crate::sampler::Player;
 use crate::seat_log::{SeatChannel, SeatLogError, seat_of};
@@ -109,6 +110,11 @@ pub enum EncodeError {
     /// fallback to another block or to Showdown for the one game): the engine declined a scenario the routing ledger had
     /// admitted, or the block is of another shape than the option names. Carries the rule that failed.
     Sheet(String),
+    /// The feature rows of a request could not be built (a service, a table or the reader failed): a loud failure of the attempt.
+    /// Carries the rule.
+    FeatureRows(String),
+    /// The feature builder refuses the request, so the seat forfeits the game, as it does in the reference. Carries the code.
+    FeatureRefused(&'static str),
     /// A game is not guaranteed servable: the routing ledger does not admit an engine entity of the game's blocks (carries
     /// the entity's id) or the block's belief cannot name the opponent's formes. Raised only for a game that was not
     /// screened out at its start.
@@ -133,6 +139,8 @@ impl fmt::Display for EncodeError {
                 write!(f, "rows: {what}: {want} wanted, {have} held")
             }
             Self::Sheet(why) => write!(f, "rows: opponent sheet: {why}"),
+            Self::FeatureRows(why) => write!(f, "rows: {why}"),
+            Self::FeatureRefused(code) => write!(f, "rows: no candidate features: {code}"),
             Self::Unrouted(why) => write!(f, "rows: opponent sheet: game is not servable: {why}"),
         }
     }
@@ -432,6 +440,7 @@ pub struct RowEncoder {
     regime: Regime,
     candidate_budget: usize,
     sheets: Option<Arc<SheetServing>>,
+    features: Option<Arc<FeatureServing>>,
 }
 
 /// What a run needs to give the encoder the `opponent_sheet` block: the belief's setup, the engine probe the own trapping check
@@ -647,7 +656,36 @@ impl RowEncoder {
             regime,
             candidate_budget,
             sheets: None,
+            features: None,
         })
+    }
+
+    /// Serve the `candidate_features` option: each query carries the rows `serving` builds. An encoder with the option and no
+    /// serving fails every row with [`EncodeError::FeatureRows`].
+    ///
+    /// # Errors
+    /// The configuration has no such option, or it names another feature set or hash.
+    pub fn with_features(mut self, serving: Arc<FeatureServing>) -> Result<Self, EncodeError> {
+        let Some(named) = &self.encoder.config().options.candidate_features else {
+            return Err(EncodeError::Options(
+                "a feature serving needs the candidate_features encoder option".to_owned(),
+            ));
+        };
+        let (set, hash) = serving.names();
+        if named.id.name() != set || hash.map(str::as_bytes) != Some(named.hash.as_slice()) {
+            return Err(EncodeError::Options(
+                "the candidate_features option names another feature set than the one served"
+                    .to_owned(),
+            ));
+        }
+        self.features = Some(serving);
+        Ok(self)
+    }
+
+    /// Whether this encoder has a feature set.
+    #[must_use]
+    pub const fn reads_features(&self) -> bool {
+        self.encoder.config().options.candidate_features.is_some()
     }
 
     /// Serve the `opponent_sheet` option: each request's block is built from the belief (closed regime) or the engine's
@@ -1290,6 +1328,15 @@ pub struct SeatRows {
     /// The opponent's team preview formes as the `|poke|` lines show them, in order (what the bridge's reader keeps as the
     /// preview entry's species: it has no species table, so the entry is the shown forme, not the engine's base species).
     shown: Vec<String>,
+    /// The seat's feature rows, for an encoder with a feature set.
+    features: Option<SeatFeatures>,
+}
+
+fn feature_error(error: &FeatureError) -> EncodeError {
+    match error {
+        FeatureError::Refused(code) => EncodeError::FeatureRefused(code),
+        FeatureError::Failed(_) => EncodeError::FeatureRows(error.to_string()),
+    }
 }
 
 /// Why the block of a request was not given.
@@ -1377,7 +1424,48 @@ impl SeatRows {
             last: None,
             last_at: None,
             shown: Vec::new(),
+            features: encoder
+                .features
+                .as_ref()
+                .map(|serving| SeatFeatures::open(serving, player))
+                .transpose()
+                .map_err(|e| feature_error(&e))?,
         })
+    }
+
+    /// The turn the seat's channel has come to, 0 before the first.
+    #[must_use]
+    pub fn turn(&self) -> u32 {
+        self.channel
+            .lines()
+            .iter()
+            .rev()
+            .find_map(|line| line.strip_prefix("|turn|")?.parse().ok())
+            .unwrap_or(0)
+    }
+
+    /// The `candidate_features` object of the request the channel ends in, `None` for an encoder without a feature set.
+    /// `candidates` are the request's choices in the engine's order, the pending ones too.
+    ///
+    /// # Errors
+    /// [`EncodeError::FeatureRefused`] when the seat forfeits, [`EncodeError::FeatureRows`] when the rows cannot be built.
+    pub fn features(
+        &mut self,
+        encoder: &RowEncoder,
+        candidates: &[EncCandidate<'_>],
+    ) -> Result<Option<Value>, EncodeError> {
+        if !encoder.reads_features() {
+            return Ok(None);
+        }
+        let (Some(serving), Some(seat)) = (&encoder.features, &mut self.features) else {
+            return Err(EncodeError::FeatureRows(
+                "the encoder has a feature set and no serving".to_owned(),
+            ));
+        };
+        let choices = candidates.iter().map(|c| c.choice.to_owned()).collect();
+        seat.next(serving, self.channel.lines(), &self.team, choices)
+            .map(Some)
+            .map_err(|e| feature_error(&e))
     }
 
     /// Keep the opponent's preview formes: a `|poke|` line of the other seat adds one, `|clearpoke` clears them.

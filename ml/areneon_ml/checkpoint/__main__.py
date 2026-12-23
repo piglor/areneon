@@ -65,7 +65,8 @@ class _Evidence:
     sources_hash: str
     basis: str
     #: Whether ``adoption`` is stated: for a run with natively played games, and for every export
-    #: (None there: it came without an answer). A Showdown run read itself says nothing of it.
+    #: and population (None there: without an answer). A single lineage played on Showdown and read
+    #: itself says nothing of it.
     asked: bool
     adoption: dict[str, Any] | None
 
@@ -87,6 +88,7 @@ def _graph(args: argparse.Namespace) -> _Evidence:
     if args.run_dir is not None:
         if args.records is not None or args.sources is not None:
             raise ProvenanceError("--run-dir replaces --records and --sources")
+        from areneon_ml.loop import layout  # noqa: PLC0415
         from areneon_ml.loop.adoption import (  # noqa: PLC0415 (the loop imports this package)
             native_answer,
         )
@@ -101,7 +103,9 @@ def _graph(args: argparse.Namespace) -> _Evidence:
             graph = provenance_graph(args.run_dir)
             answer = native_answer(args.run_dir)
             found = sha256_hex(jcs(sources_registry(args.run_dir)))
-            return _Evidence(graph, found, "run-dir", answer is not None, answer)
+            newest = layout.latest_complete(args.run_dir)
+            population = newest is not None and "members" in newest.manifest
+            return _Evidence(graph, found, "run-dir", population or answer is not None, answer)
         except (LoopError, OwnModelCheckError, BackendEventError) as exc:
             raise ProvenanceError(str(exc)) from exc
     if args.records is None or args.sources is None:

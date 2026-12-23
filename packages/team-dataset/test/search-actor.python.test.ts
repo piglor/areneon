@@ -12,11 +12,12 @@ import {
   battleClass,
   configuredSetHash,
   engineDataHash,
+  engineDataPath,
   loadDamageAwareConfig,
   loadMechanicsConfig,
-  type PolicyWorkerOptions,
   PolicyWorkerClient,
-  readEngineData,
+  type PolicyWorkerOptions,
+  readEngineDataAny,
   runBattle,
   searchActor,
   searchPolicy,
@@ -25,7 +26,7 @@ import {
   teamHash,
 } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { firstLegal, GOLDEN_DIR } from "../../showdown-bridge/src/golden.ts";
+import { firstLegal, GOLDEN_FORMAT } from "../../showdown-bridge/src/golden.ts";
 import { loadRandomCorpus } from "../../showdown-bridge/src/random-corpus.ts";
 import { engine, FORMAT } from "./support.ts";
 import { manifest, setupFor, snapshot, vocabulary } from "./search-actor-support.ts";
@@ -41,8 +42,8 @@ const TINY_MODEL = {
 };
 
 describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER !== "1")("the search actor behind the Python worker", () => {
-  const dataFile = join(GOLDEN_DIR, "engine-data.json");
-  const expectedHash = engineDataHash(readEngineData(JSON.parse(readFileSync(dataFile, "utf8"))));
+  const dataFile = engineDataPath(GOLDEN_FORMAT);
+  const expectedHash = engineDataHash(readEngineDataAny(JSON.parse(readFileSync(dataFile, "utf8"))));
   const maxLine = 8_000_000;
   let runDir: string;
   let preview: string;

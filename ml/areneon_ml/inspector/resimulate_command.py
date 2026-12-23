@@ -18,6 +18,7 @@ from areneon_ml.inspector.replay_page import read_engine_data
 from areneon_ml.inspector.resimulate import Runner, resimulate
 from areneon_ml.inspector.resimulate_page import dex_for, page_path, resimulation_page
 from areneon_ml.loop import layout
+from areneon_ml.regulation import engine_data_path
 
 
 def parse_target(spec: str) -> tuple[int, int]:
@@ -44,9 +45,7 @@ def resimulate_game(  # noqa: PLR0913
         raise InspectError("the output directory must not be inside the run directory")
     generation, game = target
     done, format_id = resimulate(run_dir, generation, game, runner=runner)
-    table = read_engine_data(
-        engine_data or repo / "fixtures" / "showdown" / format_id / "engine-data.json", format_id
-    )
+    table = read_engine_data(engine_data or engine_data_path(format_id, repo), format_id)
     inspector = (where / "index.html").is_file()
     path = page_path(generation, game)
     size = _write(where / path, resimulation_page(done, dex_for(table, done), inspector=inspector))
