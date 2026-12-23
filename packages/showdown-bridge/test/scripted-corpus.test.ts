@@ -57,9 +57,10 @@ describe("the scripted battles", () => {
       // The effect the file is named after is there: the move itself, or the ability or the item of the user.
       const effect = file.id.slice(PREFIX.length).split("-")[0];
       const name = user?.slice(user.indexOf(": ") + 2);
-      const set = file.teams.p1.find((m) => m.name === name);
+      const seat = user?.startsWith("p2") === true ? "p2" : "p1";
+      const set = file.teams[seat].find((m) => m.name === name);
       const stone = dex.items.get(set?.item ?? "");
-      const forme = file.choices.p1.some((c) => c.split(", ")[0]?.endsWith(" mega")) ? Object.values(stone.megaStone ?? {})[0] : undefined;
+      const forme = file.choices[seat].some((c) => c.split(", ")[0]?.endsWith(" mega")) ? Object.values(stone.megaStone ?? {})[0] : undefined;
       const ability = forme === undefined ? (set?.ability ?? "") : ((dex.species.get(forme as string).abilities as Record<string, string>)["0"] ?? "");
       expect([dex.moves.get(last?.split("|")[3] ?? "").id, dex.abilities.get(ability).id, stone.id]).toContain(effect);
     });
@@ -79,6 +80,15 @@ describe("the scripted battles", () => {
       const covered = new Set(fainted.map((f) => f.id.slice(PREFIX.length).split("-")[0]));
       expect([...moves, ...abilities, ...items].filter((id) => !covered.has(id))).toEqual([]);
     });
+  });
+
+  it("a waiting switch: after Emergency Exit the choice falls on a Pokemon the partner's switch does not bring in", () => {
+    const { choices } = files.find((f) => f.id === "emergency-exit-waiting-switch-played") as (typeof files)[number];
+    const [both, forced] = choices.p1.slice(-2) as [string, string];
+    expect(both).toMatch(/^switch \d, switch \d$/);
+    expect(forced).toMatch(/^pass, switch \d$/);
+    // The second place moved in first; the first place's switch waits.
+    expect(forced.split(", ")[1]).not.toBe(both.split(", ")[0]);
   });
 
   it("an actor gives its choices in order and refuses to go on past its script", () => {

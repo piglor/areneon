@@ -13,7 +13,7 @@ import type { TrainingPool } from "./league-generation.ts";
 import type { VersionManifest } from "./formats.ts";
 import { playerChannel } from "./player-channel.ts";
 import { decodeRequestShared } from "./request-shared.ts";
-import { type CANDIDATE_RULE } from "./waiting-switches.ts";
+import { CANDIDATE_RULE } from "./waiting-switches.ts";
 import type { ForfeitCause, Player } from "./runner.ts";
 import { stampTeam, teamHash } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
@@ -102,10 +102,10 @@ const MESSAGES: Record<NativeRecordCode, string> = {
 };
 
 /**
- * The candidate rule the pinned native engine's own lists apply, or none. A game in which the rule matters, played by an engine
+ * The candidate rule the pinned native engine's own lists apply. A game in which the rule matters, played by an engine
  * without it, was chosen from a longer list than its Episode would name, so it is refused. It changes with the pin (the pin's test says so).
  */
-export const NATIVE_CANDIDATE_RULE: typeof CANDIDATE_RULE | undefined = undefined;
+export const NATIVE_CANDIDATE_RULE = CANDIDATE_RULE;
 
 export class NativeRecordError extends Error {
   override name = "NativeRecordError";
@@ -191,7 +191,7 @@ export function nativeEpisodeSource(record: NativeGameRecord, pool: NativePool):
  * One Episode per seat of a natively played game: `seatEpisodes`' definition (a league collection record with `run_id`, the
  * battle seed and the other seat's policy id, each seat classified by BOTH teams, which are stamped from the pool the plan
  * drew from) applied to the `EpisodeSource` of the record, so there is one Episode definition (ADR-032 section 6).
- * A game whose lists need a candidate rule the engine that played it does not apply (`candidate_rule`) is refused.
+ * A game whose lists need a candidate rule the engine that played it does not apply (`candidate_rule`; null: it applies none) is refused.
  * `sides` names each seat's behaviour policy. A team outside `pool.known_synthetic` is stamped private.
  */
 export async function nativeSeatEpisodes(
@@ -200,7 +200,7 @@ export async function nativeSeatEpisodes(
   run_id: string,
   sides: Record<Player, string>,
   manifest: VersionManifest,
-  { verify = true, candidate_rule = NATIVE_CANDIDATE_RULE }: { verify?: boolean; candidate_rule?: typeof CANDIDATE_RULE | undefined } = {},
+  { verify = true, candidate_rule = NATIVE_CANDIDATE_RULE }: { verify?: boolean; candidate_rule?: typeof CANDIDATE_RULE | null } = {},
 ): Promise<Episode[]> {
   const source = nativeEpisodeSource(record, { teams: pool.teams, manifest });
   const episodes: Episode[] = [];

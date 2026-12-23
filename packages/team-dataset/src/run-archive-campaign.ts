@@ -138,7 +138,7 @@ function isUnplayable(line: Rec): boolean {
   if (!shaped(line, ["source", "index", "unplayable"]) || !shaped(claim, ["phase", "engine_error"], ["forfeit", "turn", "request_seq"]) || claim.phase !== "record") return false;
   const { forfeit } = claim;
   const forfeited = shaped(forfeit, ["player", "request_seq", "cause", "detail"]) && SEATS.includes(forfeit.player as string) && isCount(forfeit.request_seq) && forfeit.cause === "crash" && text(/^no candidate features: [a-z_]{1,64}$/)(forfeit.detail);
-  const known = ["choices-done-after-request", "queued-switch-offered"].includes(claim.engine_error as string) ? forfeit === undefined : claim.engine_error === "pair-actor-forfeit" && forfeited;
+  const known = claim.engine_error === "choices-done-after-request" ? forfeit === undefined : claim.engine_error === "pair-actor-forfeit" && forfeited;
   return known && [claim.turn, claim.request_seq].every((value) => value === undefined || isCount(value));
 }
 
