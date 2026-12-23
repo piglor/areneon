@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { FORMAT_DIR, ROOT, fixtures, fullDex, loadInterpreter, readJson } from "./support.ts";
+import { ENGINE_DATA, fixtures, FORMAT_DIR, fullDex, loadInterpreter, readJson, ROOT } from "./support.ts";
 
 const api = loadInterpreter();
 const dex = fullDex();
@@ -11,9 +11,14 @@ const python = process.env.ARENEON_PYTHON ?? join(ROOT, ".venv", "bin", "python"
 const here = dirname(fileURLToPath(import.meta.url));
 
 /** The reducer's own fields, compared as they are. `hp_fraction` is derived and the page does not carry it; `item_received` and `ability_received` are the interpreter's (ADR-025), the reducer has no such field; `types` (the type a `typechange` gave, ADR-010 erratum A4 item 7) is the reducer's, the interpreter keeps the volatile alone; so are `recent` (per Pokemon), `condition_turns` (per side) and `elapsed` (the field), the recent-history fields of #1013 (state schema 2), which the interpreter does not carry (the world facts hold its own `active_turns`, `last_move`, `protect_streak` and condition start turns); and `history` (state schema 3, ADR-022 E-22.5.2), the history facts, which `history-facts.ts` derives and `history-facts-parity.test.ts` holds equal to the reducer's. */
+/** A side-wide guard is a side condition of the reducer until the turn's residual, which the frozen interpreter does not model: it is compared without it. */
+const SIDE_GUARDS = new Set(["quickguard", "wideguard"]);
+const withoutGuards = (conditions: Record<string, unknown> | undefined) => (conditions === undefined ? conditions : Object.fromEntries(Object.entries(conditions).filter(([id]) => !SIDE_GUARDS.has(id))));
+
 function reducerShape(state: any): any {
   const strip = (side: any) => ({
     ...side,
+    conditions: withoutGuards(side.conditions),
     condition_turns: undefined,
     roster: side.roster.map((mon: any) => {
       const { hp_fraction: _fraction, own: _own, item_received: _ir, ability_received: _ar, types: _types, recent: _recent, ...rest } = mon;
@@ -113,7 +118,7 @@ describe.skipIf(!existsSync(python))("the interpreter against the reducer at req
     if (!existsSync(python)) return {} as Record<string, Record<string, any>>;
     const jobs = all.map((f) => ({ id: f.id, player: f.player, lines: f.lines, team: f.team, cuts: cutsOf(f.lines, f.id) }));
     const run = spawnSync(python, [join(here, "reduce_points.py")], {
-      input: JSON.stringify({ engine_data: join(FORMAT_DIR, "engine-data.json"), jobs }),
+      input: JSON.stringify({ engine_data: ENGINE_DATA, jobs }),
       maxBuffer: 1 << 30,
       encoding: "utf8",
     });

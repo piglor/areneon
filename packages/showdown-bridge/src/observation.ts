@@ -132,7 +132,8 @@ function assertOwnTeam(team: PrivateTeamSpec, lines: readonly string[]): void {
   // Greninja shows as Greninja), which only the engine knows; `assertOwnTeamStats` compares the shown species with
   // the engine's own `details` for the team.
   // A set written as a Mega forme names the Mega forme's ability, while the request shows the base forme and its base ability
-  // (the validator rewrites the set), so such a set is matched by item and moves; `assertOwnTeamStats` checks the rest with the engine.
+  // (the validator rewrites the set), so such a set is matched by item and moves; `assertOwnTeamStats` checks its stats, its shown species and its base
+  // ability against the engine's own request for the team.
   const key = (item: string, ability: string | null, moves: readonly string[]): string => [toID(item), ability === null ? "" : toID(ability), ...moves.map(toID).sort()].join("|");
   const sets = team.team.map((set) => ({ name: set.name, key: key(set.item, MEGA_FORME.test(set.species) ? null : set.ability, set.moves), anyAbility: MEGA_FORME.test(set.species) }));
   for (const mon of preview.side.pokemon) {

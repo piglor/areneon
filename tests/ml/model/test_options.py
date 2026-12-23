@@ -24,8 +24,8 @@ from areneon_ml.model.options import REGISTRY, OptionError, OptionSpec, read_opt
 from tests.ml.model.support import TINY_ENCODER, TINY_MODEL, game
 
 # Pinned for the active regulation: the bytes the encoder and a seeded network give with no option.
-TODAY_CHECKPOINT_ID = "448ca5070b27e06cb0250f442d44456aca091d34454a62dd07ac640819ad4d53"
-TODAY_ENCODER_VERSION = "enc1:1a4b3016fbc502aba3b4e2528ad9168f6e98110750dcddb657aac8e5501b6cb6"
+TODAY_CHECKPOINT_ID = "8d04bdb32cbbdc0c3a5c1ae9b6b5217d5aeb9ad65dfbdb1b1e14d69329ffc743"
+TODAY_ENCODER_VERSION = "enc3:184ccad77493d7927f7e726f5017f809fe1486c921a257e9ee7b301d1137190f"
 
 
 @pytest.fixture

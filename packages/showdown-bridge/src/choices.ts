@@ -1,5 +1,5 @@
 import engineRequestSchema from "@areneon/schema/contracts/v1/engine-request.schema.json" with { type: "json" };
-import type { DecodedRequest, JsonObject, RequestPhase } from "./request.ts";
+import type { JsonObject, ListedRequest, RequestPhase } from "./request.ts";
 import type { Json } from "./request-identity.ts";
 
 /**
@@ -273,13 +273,14 @@ function revivalCandidates(flags: boolean[], team: Mon[]): Candidate[] {
   return joint(perSlot[0] as SlotOption[], perSlot[1] as SlotOption[]);
 }
 
-function forceSwitchCandidates(request: JsonObject, team: Mon[]): Candidate[] {
+function forceSwitchCandidates(request: JsonObject, team: Mon[], waiting: readonly number[]): Candidate[] {
   const flags = array(request.forceSwitch, "forceSwitch");
   if (flags.length !== ACTIVE_SLOTS || flags.some((f) => typeof f !== "boolean")) {
     throw new EnumerationError("forceSwitch must hold one boolean per doubles slot");
   }
   if (team.some((m) => m.reviving)) return revivalCandidates(flags as boolean[], team);
-  const bench = benchSlots(team);
+  // The engine counts the player's own waiting switches as chosen (`clearChoice`), and as no free Pokémon (`canSwitch`).
+  const bench = benchSlots(team).filter((slot) => !waiting.includes(slot));
   const forced = Math.min(flags.filter(Boolean).length, bench.length);
   const perSlot = flags.map((flag): SlotOption[] =>
     flag
@@ -296,11 +297,12 @@ function forceSwitchCandidates(request: JsonObject, team: Mon[]): Candidate[] {
 
 /**
  * Every engine-distinct joint choice for the player's own request, in
- * ADR-006 order. A pure function of the request: it proposes, the engine
- * judges (`legalChoiceSet`). Throws `EnumerationError` on any request field
- * it does not understand rather than guessing. Doubles only.
+ * ADR-006 order. A pure function of the request and, at a forced switch, of
+ * the player's own waiting switches (`waiting_switches`): it proposes, the
+ * engine judges (`legalChoiceSet`). Throws `EnumerationError` on any request
+ * field it does not understand rather than guessing. Doubles only.
  */
-export function enumerateCandidates(decoded: DecodedRequest): CandidateSet {
+export function enumerateCandidates(decoded: ListedRequest): CandidateSet {
   const request = object(decoded.request, "request", REQUEST_KEYS);
   const team = readSide(request);
   const { phase } = decoded;
@@ -309,7 +311,7 @@ export function enumerateCandidates(decoded: DecodedRequest): CandidateSet {
   if (team.some((m) => m.reviving) && phase !== "forceSwitch") {
     throw new EnumerationError("a reviving Pokémon outside a forced switch request");
   }
-  if (phase === "forceSwitch") return { phase, candidates: forceSwitchCandidates(request, team) };
+  if (phase === "forceSwitch") return { phase, candidates: forceSwitchCandidates(request, team, decoded.waiting_switches ?? []) };
 
   const active = array(request.active, "active");
   if (active.length !== ACTIVE_SLOTS) {

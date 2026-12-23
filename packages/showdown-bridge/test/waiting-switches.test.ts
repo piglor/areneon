@@ -1,0 +1,92 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { type Actor, type BattleRecord, enumerateCandidates, loadEngine, type Player, type PokemonSet, runBattle } from "../src/index.ts";
+
+const engine = loadEngine();
+const DIR = join(import.meta.dirname, "../../../fixtures/waiting-switch");
+
+interface Turn {
+  p1: string;
+  p2: string;
+  /** The waiting switches of both sides, e.g. `p1:4`, as the engine's queue held them. */
+  waiting: string[];
+  /** What the pinned engine accepted from p1. */
+  accepted: string[];
+}
+interface Recording {
+  format: string;
+  seed: string;
+  teams: Record<Player, string>;
+  choices: { player: Player; choice: string }[];
+  at?: number;
+  accepted?: string[];
+  turns?: Turn[];
+}
+const recording = (name: string): Recording => JSON.parse(readFileSync(join(DIR, `${name}.json`), "utf8")) as Recording;
+
+class Reached extends Error {}
+
+function play(r: Recording, choices: Recording["choices"], onEnd: (player: Player) => Actor): Promise<BattleRecord> {
+  const actor = (player: Player): Actor => {
+    const left = choices.filter((c) => c.player === player);
+    const last = onEnd(player);
+    return (request, context) => left.shift()?.choice ?? last(request, context);
+  };
+  const teams = { p1: engine.sim.Teams.unpack(r.teams.p1) as PokemonSet[], p2: engine.sim.Teams.unpack(r.teams.p2) as PokemonSet[] };
+  return runBattle({ engine, formatId: r.format, seed: r.seed, teams, actors: { p1: actor("p1"), p2: actor("p2") } });
+}
+
+/** What the runner gives p1 at the request after `choices`. */
+async function reach(r: Recording, choices: Recording["choices"]): Promise<{ offered: string[]; pending: number; lines: readonly string[] }> {
+  let seen: { offered: string[]; pending: number; lines: readonly string[] } | undefined;
+  await play(r, choices, (player) => (request, context) => {
+    if (player === "p1") {
+      const { candidates } = enumerateCandidates(request);
+      seen = { offered: candidates.map((c) => c.choice), pending: candidates.filter((c) => c.pending).length, lines: context?.channel ?? [] };
+    }
+    throw new Reached(player);
+  }).catch((error: unknown) => {
+    if (!(error instanceof Reached)) throw error;
+  });
+  if (seen === undefined) throw new Error("p1 was not asked");
+  return seen;
+}
+
+describe("a forced switch while the partner's switch waits", () => {
+  it("does not offer the waiting Pokémon of battle 17975", async () => {
+    const r = recording("targeted-17975");
+    const { offered, pending } = await reach(r, r.choices.slice(0, r.at));
+    expect(offered).toEqual(["pass, switch 3"]);
+    expect(pending).toBe(0);
+  });
+
+  it("plays battle 17975 on to its end", async () => {
+    const r = recording("targeted-17975");
+    const record = await play(r, r.choices, (player) => () => {
+      throw new Error(`no choice left for ${player}`);
+    });
+    expect(record.winner).toBe("p2");
+    expect(record.choices).toHaveLength(r.choices.length);
+  });
+
+  it("covers an Emergency Exit that Trace copied", async () => {
+    const r = recording("trace");
+    expect((await reach(r, r.choices)).offered).toEqual(r.accepted);
+  });
+
+  it("offers what the engine accepts whichever side has a switch waiting, and shows nothing of the other side's", async () => {
+    const r = recording("both-sides");
+    const given = new Map<string, Set<string>>();
+    const sides = new Set<string>();
+    for (const turn of r.turns as Turn[]) {
+      const { offered, lines } = await reach(r, [...r.choices, { player: "p1", choice: turn.p1 }, { player: "p2", choice: turn.p2 }]);
+      expect(offered).toEqual(turn.accepted);
+      given.set(turn.p1, (given.get(turn.p1) ?? new Set()).add(JSON.stringify([offered, lines])));
+      sides.add([...new Set(turn.waiting.map((w) => w.slice(0, 2)))].sort().join());
+    }
+    expect([...sides].sort()).toEqual(["", "p1", "p1,p2", "p2"]);
+    // One own choice gives one list and one channel, whatever the other side has waiting.
+    expect([...given.values()].every((views) => views.size === 1)).toBe(true);
+  });
+});

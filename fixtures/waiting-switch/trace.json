@@ -1,0 +1,47 @@
+{
+ "id": "waiting-switch-trace",
+ "format": "gen9championsvgc2026regmd",
+ "provenance": "synthetic: teams of Areneon's synthetic generator with one ability and one move changed, every choice made by a seeded script (CC0). A Gardevoir's Trace copies Emergency Exit from the Golisopod across, and Spikes take it below half.",
+ "seed": "sodium,6db59e111287425ceb34bc64f672694a",
+ "teams": {
+  "p1": "Gardevoir||RoseliBerry|Trace|Wish,PsychicTerrain,Psychic,IcePunch|Modest|29,,10,6,16,5||||50|]Gallade||Galladite|Steadfast|Psychic,ConfuseRay,Reflect,AirSlash|Calm|7,,31,,27,1|M|||50|]Clefable||Clefablite|Unaware|DazzlingGleam,IcyWind,LifeDew,Protect|Timid|19,4,15,,28,||||50|]Cobalion||NormalGem|Justified|BodyPress,StealthRock,ThunderWave,Coaching|Impish|30,,15,,3,18|N|||50|]Gourgeist|GourgeistSuper|Leftovers|Frisk|Poltergeist,Protect,ShadowSneak,TrickRoom|Quiet|12,,22,,,32||||50|]Infernape||ShellBell|Blaze|KnockOff,CloseCombat,Overheat,FakeOut|Sassy|25,,20,,,21||||50|",
+  "p2": "Lopunny||Lopunnite|CuteCharm|GrassKnot,TripleAxel,ThunderPunch,HyperVoice|Adamant|,2,3,4,28,29||||50|]Heliolisk||RoseliBerry|DrySkin|VoltSwitch,Glare,Thunderbolt,Protect|Naughty|21,3,8,12,,22||||50|]Alcremie||ToxicOrb|AromaVeil|Protect,Decorate,DazzlingGleam,AlluringVoice|Naughty|10,17,7,,29,3|F|||50|]Banette||Banettite|Frisk|Protect,ThunderWave,WillOWisp,Encore|Quiet|,3,22,,32,9||||50|]Cinderace||LightClay|Blaze|Uturn,PyroBall,Protect,SuckerPunch|Sassy|6,,28,,,32||||50|]Golisopod||Golisopite|EmergencyExit|Uturn,LeechLife,IronHead,Spikes|Timid|22,8,,,15,21||||50|"
+ },
+ "choices": [
+  {
+   "player": "p1",
+   "choice": "team 1452"
+  },
+  {
+   "player": "p2",
+   "choice": "team 6132"
+  },
+  {
+   "player": "p1",
+   "choice": "move 2, move 3 1"
+  },
+  {
+   "player": "p2",
+   "choice": "move 4, move 2 1"
+  },
+  {
+   "player": "p1",
+   "choice": "switch 3, move 2"
+  },
+  {
+   "player": "p2",
+   "choice": "move 4, move 3 2"
+  },
+  {
+   "player": "p1",
+   "choice": "switch 4, switch 3"
+  },
+  {
+   "player": "p2",
+   "choice": "move 4, move 1 1"
+  }
+ ],
+ "accepted": [
+  "pass, switch 3"
+ ]
+}

@@ -1,6 +1,7 @@
 // `probe-damage-sheet/1` in open-sheet games built by hand: what is asked about an opponent, field by field, against a question written out here,
 // what the battle shows over the sheet, and the opponents a sheet gives no set for. Then every committed open-sheet game against the opponent's
 // true team, which only this test reads, with the Stat Points and IVs a sheet does not show replaced by the record's.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { createInterpreter, type PublicMon, type PublicState } from "@areneon/public-state";
 import { describe, expect, it } from "vitest";
 import { battleDocument, openSheetFiles } from "../scripts/native-rows-ref.ts";
@@ -25,7 +26,7 @@ const configs = (change: Partial<FeatureConfigs> = {}): FeatureConfigs => ({ voc
 /** The features at the last request of `lines`, and every opposing Pokemon a damage query asked about, by its base species. */
 function ask(lines: string[], seat: Seat, team: PokemonSet[], assume?: FeatureConfigs["assume"]) {
   const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: seat, lines }, "open");
-  const { candidates } = enumerateCandidates(decodeRequest((lines.at(-1) as string).slice("|request|".length)));
+  const { candidates } = enumerateCandidates(withoutTurnChoice(decodeRequest((lines.at(-1) as string).slice("|request|".length))));
   const asked = new Map<string, Defender>();
   const probe: NonNullable<FeatureConfigs["probe"]> = (context, query) => {
     const { query: body } = query;
@@ -175,7 +176,7 @@ describe("an opponent under Illusion in an open-sheet game", () => {
     const lines = against(ZOROARK, { choices: [twice] });
     expect(stateAfter(lines, "p1").opponent.roster.filter((mon) => (mon as PublicMon & { phantom?: boolean }).phantom)).toHaveLength(1);
     expect(() => ask(lines, "p1", OURS)).toThrow("the state reader flagged a line");
-    const { candidates } = enumerateCandidates(decodeRequest((lines.at(-1) as string).slice("|request|".length)));
+    const { candidates } = enumerateCandidates(withoutTurnChoice(decodeRequest((lines.at(-1) as string).slice("|request|".length))));
     const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player: "p1", lines }, "open");
     expect(() => candidateFeatures(engine, configs(), channel, OURS, candidates)).toThrow("the state reader flagged a line");
     const { rows, unpriced } = ask(against(ZOROARK, { choices: [twice, ["move swordsdance, move sunnyday", "move protect, move protect"]] }), "p1", OURS);

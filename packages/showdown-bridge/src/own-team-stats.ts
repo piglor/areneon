@@ -38,6 +38,7 @@ export class OwnTeamStatsError extends ObservationError {
 interface RequestMon {
   details: string;
   condition: string;
+  baseAbility?: string;
   stats: { [stat: string]: number };
 }
 
@@ -95,19 +96,23 @@ export function assertOwnTeamStats(
     throw new OwnTeamStatsError("the channel does not start at Team Preview, so the team's stats cannot be checked");
   }
   let computed: PreviewRequest | undefined;
+  const megaPositions = new Set<number>();
   try {
     // The runner plays the team after the validator has rewritten it in place: a set written as the Mega forme its own Mega Stone gives
-    // (the engine's `megaStone` data names it) becomes its base forme, which is what the request shows. Only that rewrite is taken,
-    // from a copy of the set, so nothing else the validator normalises (level, defaults) hides a mirror team of another level.
+    // (the engine's `megaStone` data names it) becomes its base forme and takes that forme's ability, which is what the request shows.
+    // Only that rewrite (the species and the ability) is taken, from a copy of the set, so nothing else the validator normalises (level,
+    // defaults) hides a mirror team of another level. The base ability of such a set is compared with the request below.
     const played = structuredClone(team.team);
     const validator = engine.sim.TeamValidator.get(formatid);
     const dex = engine.sim.Dex.mod(engine.sim.Dex.formats.get(formatid).mod);
-    for (const set of played) {
+    for (const [position, set] of played.entries()) {
       const stone = dex.items.get(set.item).megaStone;
       if (stone === undefined || !Object.values(stone).includes(dex.species.get(set.species).name)) continue;
       const judged = structuredClone(set);
       validator.validateSet(judged, {});
       set.species = judged.species;
+      set.ability = judged.ability;
+      megaPositions.add(position);
     }
     const packed = engine.sim.Teams.pack(played);
     const battle = new engine.sim.Battle({ formatid, seed: SEED });
@@ -126,9 +131,17 @@ export function assertOwnTeamStats(
     throw new OwnTeamStatsError("the team and the player's Team Preview request differ in size");
   }
   shown.side.pokemon.forEach((mon, position) => {
-    if (numbers(mon) !== numbers(computed.side.pokemon[position] as RequestMon)) {
+    const expected = computed.side.pokemon[position] as RequestMon;
+    if (numbers(mon) !== numbers(expected)) {
       throw new OwnTeamStatsError(
         `the stats of the team's Pokémon at position ${position} are not those of the player's Team Preview request`,
+        position,
+      );
+    }
+    // A set written as a Mega forme is matched by item and moves in `assertOwnTeam`, so the base ability the request shows is checked here.
+    if (megaPositions.has(position) && mon.baseAbility !== expected.baseAbility) {
+      throw new OwnTeamStatsError(
+        `the base ability of the team's Pokémon at position ${position} is not the one of the player's Team Preview request`,
         position,
       );
     }
