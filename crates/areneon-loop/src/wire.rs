@@ -94,9 +94,14 @@ fn holds_history(value: &Value) -> bool {
 }
 
 /// The inverse of [`query_value`]: the query a `MechanicsQuery.query` object states, `None` for any other shape (a history block, a
-/// kind the baseline never asks).
+/// kind the baseline never asks). A query is read whole or not at all: an object with a member this port does not know, or with more
+/// Pokemon or actions than it reads, is `None`, so the native layer never answers a question with a part of it left out.
 #[must_use]
 pub fn query_from_value(value: &Value) -> Option<ProbeQuery> {
+    read_query(value).filter(|read| query_value(read) == *value)
+}
+
+fn read_query(value: &Value) -> Option<ProbeQuery> {
     // declared history (at the query level, on a side or on a combatant) is applied to the set's move slots and so makes every move of
     // a set matter to the answer (#1614): such a query is never this layer's, whatever else it holds
     if holds_history(value) {
@@ -454,6 +459,33 @@ mod tests {
 
     /// Declared history makes every move of a set matter (`moves_used` against Last Resort, `last_move` against Encore), so a query that
     /// declares any, at the query level, on a combatant or in a side, is not this layer's: the narrowed entities never meet one.
+    #[test]
+    fn a_query_with_a_member_the_port_does_not_know_is_never_read() {
+        let known = query_value(&ProbeQuery::Damage {
+            attacker: fighter("A"),
+            defender: fighter("B"),
+            mv: "tackle".to_string(),
+            field: field(),
+        });
+        assert!(query_from_value(&known).is_some());
+        // wherever it stands: on a Pokemon (an ability received in battle), on a side, on the field, on the query
+        for at in [
+            "/attacker",
+            "/defender",
+            "/attacker/boosts",
+            "/state",
+            "/state/sides/1",
+            "",
+        ] {
+            let mut query = known.clone();
+            query.pointer_mut(at).unwrap()["ability"] = json!("levitate");
+            assert_eq!(query_from_value(&query), None, "{at}");
+            // a null is a member too: it is for the pinned probe to say that it means nothing
+            query.pointer_mut(at).unwrap()["ability"] = Value::Null;
+            assert_eq!(query_from_value(&query), None, "{at}");
+        }
+    }
+
     #[test]
     fn a_query_with_declared_history_is_never_read() {
         let query = ProbeQuery::Damage {

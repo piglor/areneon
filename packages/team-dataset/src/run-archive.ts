@@ -4,6 +4,7 @@
 //   parts/<sha256>              one piece of a generation, compressed with zstd, named by its stored bytes
 //   generations/g000012.json    the generation's RunArchiveIndex, written last
 //   watch/000003.json           a RunWatchRecord: the hours used and the stop, if any
+//   evaluations/progress-000000.json   what an evaluation of the run left beside it, in parts as well
 //   stops/000003.json           the same record a second time, when it is the first with its stop
 //
 // This module holds what the machine that writes and the one that reads share:
@@ -30,6 +31,7 @@ export const RUN_ARCHIVE_REFUSALS = [
   "generation_changed",
   "generation_gap",
   "run_busy",
+  "run_going",
   "push_running",
   "lock_unavailable",
   "record_too_large",
@@ -41,6 +43,11 @@ export const RUN_ARCHIVE_REFUSALS = [
   "confirmed_lost",
   "delete_allowed",
   "output_exists",
+  "evaluation_private",
+  "evaluation_running",
+  "evaluation_unfinished",
+  "evaluation_changed",
+  "evaluation_invalid",
   "nothing_stored",
   "part_missing",
   "config_mismatch",
@@ -63,6 +70,7 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   generation_changed: "a committed generation's files are not the ones its manifest or a checkpoint's name states",
   generation_gap: "the generations are not without a gap from 0",
   run_busy: "the run's records were changing while they were read; try again",
+  run_going: "the run or its watchdog is still going: end it first",
   push_running: "another push of this run is going on on this machine",
   lock_unavailable: "the push could not lock its directory: it needs the flock command and a local Linux file system",
   record_too_large: "a JSON record in the run's native/ directory, or a line of another file, is larger than any should be",
@@ -73,6 +81,11 @@ const MESSAGES: Readonly<Record<RunArchiveRefusal, string>> = {
   index_mismatch: "the bucket holds another archive of this generation",
   confirmed_lost: "the bucket no longer holds an index that was confirmed; nothing counts as confirmed any more",
   delete_allowed: "the credential may delete objects; give the machine one that may only put, get, head and list",
+  evaluation_private: "an evaluation is not proven to be of this run on synthetic teams, so it is taken for a private one; name its team dataset with --evaluation-dataset if it is synthetic",
+  evaluation_running: "an evaluation is still writing its results",
+  evaluation_unfinished: "an evaluation was begun and did not finish: run it again, or remove what it left (a hidden .partial directory)",
+  evaluation_changed: "the results of an evaluation are not the ones its manifest or an earlier stored copy names",
+  evaluation_invalid: "a stored evaluation cannot be read, is not this run's, or one of its copies is missing",
   output_exists: "the output path already exists; a run is rebuilt in a fresh directory only",
   nothing_stored: "the bucket holds no complete generation of this run",
   part_missing: "a part an index names is not in the bucket",
@@ -103,6 +116,9 @@ export const ZSTD_LEVEL = 3;
 const RUN_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH = /^[0-9a-f]{64}$/;
 const WATCH_NAME = /^[0-9]{6}\.json$/;
+/** The roots beside a run whose evaluations are kept: `<run>.progress`, `<run>.progress-<word>` and `<run>.plateau`. */
+export const EVALUATION_ROOT = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau)$/;
+const EVALUATION_NAME = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau)-[0-9]{6}\.json$/;
 const INDEX_NAME = /^g[0-9]{6}\.json$/;
 
 export const resultsPrefix = (runKey: string): string => {
@@ -113,6 +129,8 @@ export const partsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}
 export const indexesPrefix = (runKey: string): string => `${resultsPrefix(runKey)}generations/`;
 export const watchPrefix = (runKey: string): string => `${resultsPrefix(runKey)}watch/`;
 export const watchKey = (runKey: string, sequence: number): string => `${watchPrefix(runKey)}${String(sequence).padStart(6, "0")}.json`;
+export const evaluationsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}evaluations/`;
+export const evaluationKey = (runKey: string, root: string, sequence: number): string => `${evaluationsPrefix(runKey)}${root}-${String(sequence).padStart(6, "0")}.json`;
 export const stopsPrefix = (runKey: string): string => `${resultsPrefix(runKey)}stops/`;
 export const stopKey = (runKey: string, sequence: number): string => `${stopsPrefix(runKey)}${String(sequence).padStart(6, "0")}.json`;
 export const partKey = (runKey: string, hash: string): string => `${partsPrefix(runKey)}${hash}`;
@@ -126,11 +144,13 @@ export function runArchiveLayout(runKey: string): ObjectLayout {
   const indexes = indexesPrefix(runKey);
   const watch = watchPrefix(runKey);
   const stops = stopsPrefix(runKey);
+  const evaluations = evaluationsPrefix(runKey);
   return {
     allowsKey: (key) =>
       [watch, stops].some((prefix) => key.startsWith(prefix) && WATCH_NAME.test(key.slice(prefix.length))) ||
+      (key.startsWith(evaluations) && EVALUATION_NAME.test(key.slice(evaluations.length))) ||
       (key.startsWith(parts) && HASH.test(key.slice(parts.length))) || (key.startsWith(indexes) && INDEX_NAME.test(key.slice(indexes.length))),
-    allowsListPrefix: (prefix) => [parts, indexes, watch, stops].includes(prefix),
+    allowsListPrefix: (prefix) => [parts, indexes, watch, stops, evaluations].includes(prefix),
     overwriteKey: null,
   };
 }

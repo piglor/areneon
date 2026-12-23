@@ -134,6 +134,35 @@ pub enum Reply {
     Refused { message: String },
 }
 
+/// What a refusal of the probe is to the builders.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Refused {
+    /// The engine does not take the declared status.
+    Status,
+    /// A speed order that names an action the probe cannot queue.
+    Unqueueable,
+    /// A speed order whose priority is not a whole number.
+    Fractional,
+    /// Any other declared state the engine does not take.
+    Other,
+}
+
+impl Reply {
+    /// A refusal for a probe that names its kind and not the reference's words.
+    #[must_use]
+    pub fn refused(kind: Refused) -> Self {
+        let message = match kind {
+            Refused::Status => STATUS_REFUSED,
+            Refused::Unqueueable => UNQUEUEABLE,
+            Refused::Fractional => FRACTIONAL,
+            Refused::Other => "the engine does not take the declared state",
+        };
+        Self::Refused {
+            message: message.to_owned(),
+        }
+    }
+}
+
 /// The mechanics probe behind the builders: `ninjask::declared` in process, the TS probe service for an abstention, or a
 /// recorded table in the gate.
 pub trait Probe {
@@ -1031,6 +1060,10 @@ impl Pass<'_> {
     fn damage_rows(&mut self, own: &[OwnSlot], parsed: &[Vec<Part>]) -> R<Vec<Value>> {
         let mut rows: BTreeMap<(usize, u64, i64, bool), Value> = BTreeMap::new();
         let mut deferred = false;
+        // Hundreds of joint candidates are made of a few parts: each part is read once, and each row asked for once in a pass. A
+        // query that is still to come has no row yet, so the rows alone cannot tell that it was asked for.
+        let mut read: BTreeSet<(usize, u64, Option<i64>, bool)> = BTreeSet::new();
+        let mut asked: BTreeSet<(usize, u64, i64, bool)> = BTreeSet::new();
         for parts in parsed {
             for (slot, part) in parts.iter().enumerate() {
                 let Part::Move {
@@ -1041,6 +1074,9 @@ impl Pass<'_> {
                 else {
                     continue;
                 };
+                if !read.insert((slot, index, aim, mega)) {
+                    continue;
+                }
                 let (id, kind) = self.request_move(slot, index)?;
                 let Some((category, _)) = self.env.moves.get(&id) else {
                     continue;
@@ -1068,7 +1104,7 @@ impl Pass<'_> {
                     .collect();
                 for loc in locs {
                     let key = (slot, index, loc, mega);
-                    if rows.contains_key(&key) {
+                    if !asked.insert(key) {
                         continue;
                     }
                     let mine = &own[slot].fighter;
@@ -1886,6 +1922,8 @@ pub struct SeatRows<'p> {
     previous: Option<usize>,
     /// A call failed: what was read is no longer known to be whole.
     failed: bool,
+    /// A request was refused: the reference's stream ends there, and a seat in play forfeits.
+    ended: bool,
 }
 
 impl<'p> SeatRows<'p> {
@@ -1909,11 +1947,12 @@ impl<'p> SeatRows<'p> {
             fed: 0,
             previous: None,
             failed: false,
+            ended: false,
         })
     }
 
     /// Read on in `lines`, the whole channel so far, to the next request that asks for a move, and build its features; `None` when the
-    /// lines end first. A refusal is of its request alone: the next call goes on after it.
+    /// lines end first. A refusal ends the seat's rows, as it ends the reference's stream: every later call is an error.
     ///
     /// # Errors
     /// [`RowsError`]: a channel shorter than what was read, a line the public reader refuses, a missing table or answer, a probe that
@@ -1930,8 +1969,20 @@ impl<'p> SeatRows<'p> {
                 "the seat's reader failed before and reads no further".to_owned(),
             ));
         }
+        if self.ended {
+            return Err(RowsError::Reader(
+                "the seat's rows ended at a refused request".to_owned(),
+            ));
+        }
         let built = self.read_on(game, lines, team);
         self.failed = built.is_err();
+        self.ended = matches!(
+            &built,
+            Ok(Some(Built {
+                features: Err(_),
+                ..
+            }))
+        );
         built
     }
 

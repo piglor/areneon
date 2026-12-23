@@ -1,12 +1,12 @@
-import { rmSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deleteIsDenied, type InMemoryObjectStore, ObjectStoreError, R2ObjectStore } from "@areneon/object-store";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN, FakeR2, SECRETS } from "../../object-store/test/support.ts";
-import { deleteProbeKey, indexKey, watchKey } from "../src/run-archive.ts";
+import { deleteProbeKey, evaluationKey, indexKey, watchKey } from "../src/run-archive.ts";
 import { type RunArchiveDeps, runArchiveCli } from "../src/run-archive-cli.ts";
-import { lockPush } from "../src/run-archive-push.ts";
-import { commit, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, tinyConfig, watchState } from "./run-archive-support.ts";
+import { lockPush, pushHeartbeatFile } from "../src/run-archive-push.ts";
+import { commit, evaluate, makeRun, newStore, put, removeDir, RUN_KEY, scratchDir, stopRecord, tinyConfig, watchState } from "./run-archive-support.ts";
 
 let root: string;
 let store: InMemoryObjectStore;
@@ -25,6 +25,8 @@ const cli = (argv: string[], change: Partial<RunArchiveDeps> = {}): Promise<numb
     deleteIsDenied: () => Promise.resolve(true),
     provenance: () => undefined,
     sheetConfig: () => "",
+    alive: () => false,
+    syntheticDataset: () => { throw new Error("not asked"); },
     sleep: () => Promise.reject(new Error("no wait expected")),
     out: (line) => said.push(line),
     err: (line) => said.push(line),
@@ -76,6 +78,45 @@ describe("the results archive command", () => {
     expect(said[0]).toContain("run_busy");
   });
 
+  it("checks the credential for a run that has only its config, before it starts", async () => {
+    put(root, "inputs/run-config.json", JSON.stringify(tinyConfig()));
+    put(root, "inputs/dataset/teams.jsonl", "");
+    expect(await cli(args("check", join(root, "inputs")))).toBe(0);
+    expect(said).toEqual([`{"run_key":"${RUN_KEY}","generations":0,"delete_denied":true}`]);
+    expect(existsSync(join(root, "inputs.push"))).toBe(false);
+  });
+
+  it("stores the finished evaluations by a command of their own", async () => {
+    const dir = makeRun(root, 1);
+    evaluate(dir, "progress", 0);
+    evaluate(dir, "progress-open", 0);
+    expect(await cli(args("push-evaluations", dir))).toBe(0);
+    expect(said).toEqual([`{"run_key":"${RUN_KEY}","evaluations":{"progress":0,"progress-open":0}}`]);
+    put(`${dir}.progress`, ".g000005.partial/x", "");
+    expect(await cli(args("push-evaluations", dir))).toBe(1);
+    expect(said.at(-1)).toContain("evaluation_unfinished");
+    removeDir(`${dir}.progress/.g000005.partial`);
+    evaluate(dir, "progress-eval", 0, { teams: { evaluation_dataset_hash: "8".repeat(64) } });
+    expect(await cli(args("push-evaluations", dir))).toBe(1);
+    expect(said.at(-1)).toContain("evaluation_private");
+    const asked: string[] = [];
+    const syntheticDataset = (at: string, format: string): string => (asked.push(at, format), "8".repeat(64));
+    const named = args("push-evaluations", dir, "--evaluation-dataset", join(root, "eval"));
+    expect(await cli(named, { syntheticDataset: () => { throw new Error("team 7 is not synthetic"); } })).toBe(1);
+    expect(said.at(-1)).toContain("evaluation_private");
+    expect(said.join()).not.toContain("team 7");
+    expect(await cli(named, { syntheticDataset })).toBe(0);
+    expect(asked).toEqual([join(root, "eval"), tinyConfig().format_id]);
+    // Two sets of evaluation teams, each named: the results of both are stored.
+    evaluate(dir, "progress-second", 0, { teams: { evaluation_dataset_hash: "9".repeat(64) } });
+    expect(await cli(named, { syntheticDataset })).toBe(1); // the second set was not named
+    const both = [...named, "--evaluation-dataset", join(root, "second")];
+    expect(await cli(both, { syntheticDataset: (at) => (at.endsWith("second") ? "9" : "8").repeat(64) })).toBe(0);
+    expect(said.at(-1)).toContain('"progress-second":0');
+    expect(await cli(args("push", dir, "--evaluation-dataset", "x"))).toBe(2);
+    expect(await cli(args("push-evaluations", dir, "--follow", "--until-generation", "1"))).toBe(2);
+  });
+
   it("refuses a second push, and a run config that names somebody, before anything is stored", async () => {
     const dir = makeRun(root, 1);
     const unlock = lockPush(dir);
@@ -89,6 +130,162 @@ describe("the results archive command", () => {
       expect(said.at(-1)).toContain("record_personal");
     }
     expect(store.writes).toEqual([]);
+  });
+
+  it("leaves a heartbeat while it follows, with what is failing", async () => {
+    const dir = makeRun(root, 1);
+    const beats: (string | null)[] = [];
+    const beat = (): void => void beats.push((JSON.parse(readFileSync(pushHeartbeatFile(dir), "utf8")) as { failing: string | null }).failing);
+    let rounds = 0;
+    const flaky = Object.assign(Object.create(store) as InMemoryObjectStore, {
+      list: (prefix: string) => store.list(prefix),
+      get: (key: string) => store.get(key),
+      putIfAbsent: (key: string, body: Uint8Array) => (beat(), rounds === 0 ? Promise.reject(new ObjectStoreError("denied")) : store.putIfAbsent(key, body)),
+    });
+    const sleep = (): Promise<void> => (beat(), (rounds += 1), Promise.resolve());
+    expect(await cli(args("push", dir, "--follow", "--until-generation", "0"), { openStore: () => flaky, sleep })).toBe(0);
+    expect(beats.slice(0, 3)).toEqual(["not_checked_yet", "denied", "denied"]);
+    const last = JSON.parse(readFileSync(pushHeartbeatFile(dir), "utf8")) as { heartbeat_unix: number; pid: number };
+    expect(Math.abs(last.heartbeat_unix - Date.now() / 1000)).toBeLessThan(60);
+    expect(last.pid).toBe(process.pid);
+  });
+
+  describe("release", () => {
+    const stopped = (generations: number): string => {
+      const dir = makeRun(root, generations);
+      put(`${dir}.watch`, "watch.json", watchState({ pid: 11, started: { pid: 12 }, judged_generation: 1 }));
+      put(`${dir}.watch`, "stop.json", stopRecord());
+      return dir;
+    };
+
+    it("stores what is left, the last seconds and a generation without metrics too, and lets the machine go", async () => {
+      const dir = stopped(2);
+      expect(await cli(args("push", dir))).toBe(0);
+      commit(dir, 2, { metrics: false });
+      put(`${dir}.watch`, "watch.json", watchState({ pid: 11, judged_generation: 1, used_seconds: 70 }));
+      expect(await cli(args("release", dir))).toBe(0);
+      expect(said.at(-1)).toBe(`{"run_key":"${RUN_KEY}","release":true,"losses":[]}`);
+      const newest = JSON.parse(Buffer.from((await store.get(watchKey(RUN_KEY, 1))) as Uint8Array).toString()) as { used_seconds: number; stop: object };
+      expect([newest.used_seconds, newest.stop !== undefined]).toEqual([70, true]);
+      expect(await store.head(indexKey(RUN_KEY, 2))).not.toBeNull();
+    });
+
+    it("refuses while the watchdog or the run is going", async () => {
+      const dir = stopped(1);
+      for (const pid of [11, 12]) expect(await cli(args("release", dir), { alive: (found) => found === pid })).toBe(1);
+      expect(said.every((line) => line.includes("run_going"))).toBe(true);
+      expect(store.writes).toEqual([]);
+      put(`${dir}.watch`, "watch.json", "{");
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said.at(-1)).toContain("watch_invalid");
+    });
+
+    it("names what would be lost, and gives the machine up only when told to go on", async () => {
+      const dir = stopped(1);
+      expect(await cli(args("push", dir))).toBe(0);
+      commit(dir, 1);
+      commit(dir, 2);
+      put(`${dir}.watch`, "watch.json", watchState({ judged_generation: 2 }));
+      const down = Object.assign(Object.create(store) as InMemoryObjectStore, { list: (prefix: string) => store.list(prefix), get: (key: string) => store.get(key), putIfAbsent: () => Promise.reject(new ObjectStoreError("denied")) });
+      said = [];
+      expect(await cli(args("release", dir), { openStore: () => down })).toBe(1);
+      expect(said).toEqual([
+        expect.stringContaining("so lost with this machine: that the run was stopped, and the hours used (object store refused: the store refused the credentials"),
+        expect.stringContaining("lost with this machine: generations 1 to 2 (object store refused"),
+        expect.stringContaining("release_refused: keep the machine"),
+      ]);
+      expect(await cli(args("release", dir, "--anyway"), { openStore: () => down })).toBe(0);
+      expect((JSON.parse(said.at(-1) as string) as { losses: string[] }).losses).toHaveLength(2);
+    });
+
+    it("says what cannot be seen any more when the credential has expired", async () => {
+      const dir = stopped(1);
+      expect(await cli(args("push", dir))).toBe(0);
+      const denied = () => Promise.reject(new ObjectStoreError("denied"));
+      const expired = Object.assign(Object.create(store) as InMemoryObjectStore, { list: denied, get: denied, putIfAbsent: denied });
+      expect(await cli(args("push", dir), { openStore: () => expired })).toBe(1);
+      said = [];
+      const sleep = () => Promise.resolve();
+      expect(await cli(args("release", dir), { openStore: () => expired, deleteIsDenied: denied, sleep })).toBe(1);
+      expect(said).toEqual([
+        expect.stringContaining("store: denied"),
+        expect.stringContaining("store: denied"),
+        expect.stringContaining("that the run was stopped, and the hours used"),
+        expect.stringContaining("the generations up to 0: they were stored, but it cannot be seen that they still are"),
+        expect.stringContaining("release_refused"),
+      ]);
+    });
+
+    it("asks about the delete again when the listing works after a failure, and stores nothing before that", async () => {
+      const dir = stopped(1);
+      const flaky = (failures: number): InMemoryObjectStore => {
+        let left = failures;
+        return Object.assign(Object.create(store) as InMemoryObjectStore, {
+          list: (prefix: string) => (left-- > 0 ? Promise.reject(new ObjectStoreError("unavailable")) : store.list(prefix)),
+          get: (key: string) => store.get(key),
+          putIfAbsent: (key: string, body: Uint8Array) => store.putIfAbsent(key, body),
+        });
+      };
+      const sleep = () => Promise.resolve();
+      expect(await cli(args("release", dir), { openStore: () => flaky(1), deleteIsDenied: () => Promise.resolve(false), sleep })).toBe(1);
+      expect(said.at(-1)).toContain("delete_allowed");
+      expect(await cli(args("release", dir), { openStore: () => flaky(2), deleteIsDenied: () => Promise.resolve(false), sleep })).toBe(1); // it works again, unchecked
+      expect(said.at(-1)).toContain("release_refused");
+      expect(store.writes).toEqual([]);
+      expect(await cli(args("release", dir), { openStore: () => flaky(1), sleep })).toBe(0);
+    });
+
+    it("names a stop that has lost the watchdog's state, also when the bucket has an older record", async () => {
+      const dir = stopped(1);
+      rmSync(`${dir}.watch/stop.json`);
+      expect(await cli(args("push", dir))).toBe(0);
+      put(`${dir}.watch`, "stop.json", stopRecord());
+      rmSync(`${dir}.watch/watch.json`);
+      said = [];
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said[0]).toContain("lost with this machine: that the run was stopped: there is a stop record");
+      rmSync(`${dir}.watch/stop.json`);
+      said = [];
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said[0]).toContain("the watchdog has left no state");
+    });
+
+    it("stores the evaluations beside the run, and refuses while one is not stored", async () => {
+      const dir = stopped(1);
+      evaluate(dir, "progress", 0);
+      put(`${dir}.progress`, ".g000005.partial/x", "");
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said.join("\n")).toContain("so lost with this machine: the evaluation results in progress (run archive refused: an evaluation was begun and did not finish");
+      removeDir(`${dir}.progress/.g000005.partial`);
+      put(`${dir}.matches`, "x", "");
+      expect(await cli(args("release", dir))).toBe(0);
+      expect(said.join("\n")).toContain("not stored: the directory run.matches beside the run");
+      expect(await store.head(evaluationKey(RUN_KEY, "progress", 0))).not.toBeNull();
+    });
+
+    it("refuses while a push is going on, and ends with the lock given back", async () => {
+      const dir = stopped(1);
+      const unlock = lockPush(dir);
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said.at(-1)).toContain("push_running");
+      unlock();
+      expect(await cli(args("release", dir))).toBe(0);
+      lockPush(dir)();
+    });
+
+    it("says so when no watchdog has left a state, or only the last hours and generation are missing", async () => {
+      const dir = makeRun(root, 1);
+      expect(await cli(args("release", dir))).toBe(1);
+      expect(said.some((line) => line.includes("the watchdog has left no state"))).toBe(true);
+      put(`${dir}.watch`, "watch.json", watchState());
+      commit(dir, 1);
+      writeFileSync(join(dir, "generations/g000001/episodes/a.json"), "changed");
+      const down = Object.assign(Object.create(store) as InMemoryObjectStore, { list: (prefix: string) => store.list(prefix), get: (key: string) => store.get(key), putIfAbsent: () => Promise.reject(new Error("secret detail")) });
+      said = [];
+      expect(await cli(args("release", dir), { openStore: () => down })).toBe(1);
+      expect(said[0]).toBe("run-archive: not known to be in the bucket, so lost with this machine: the hours used since the last stored record (it could not be stored)");
+      expect(said[1]).toContain("lost with this machine: generation 1 (");
+    });
   });
 
   it("ends following on a refusal", async () => {
@@ -114,6 +311,8 @@ describe("the results archive command", () => {
 
   it.each([
     [["delete"]],
+    [["push", "--run-dir", "x", "--bucket", BUCKET, "--anyway"]],
+    [["release", "--run-dir", "x", "--bucket", BUCKET, "--follow", "--until-generation", "1"]],
     [["pull", "--bucket", BUCKET]],
     [["pull", "--bucket", BUCKET, "--run-key", "x", "--out", "y", "--force"]],
     [["push", "--bucket", BUCKET]],
@@ -136,12 +335,14 @@ describe("the results archive command", () => {
     const deps = { deleteIsDenied: () => Promise.reject(new Error("not asked")), provenance: (python: string) => void checked.push(python) };
     expect(await cli(["pull", "--run-key", RUN_KEY, "--out", join(root, "back"), "--bucket", BUCKET, "--python", "py"], deps)).toBe(0);
     expect(checked).toEqual(["py"]);
-    expect(said.at(-1)).toMatch(new RegExp(`^{"run_key":"${RUN_KEY}","generations":2,"objects":[0-9]+}$`));
+    expect(said.at(-1)).toMatch(new RegExp(`^{"run_key":"${RUN_KEY}","generations":2,"objects":[0-9]+,"slim":false}$`));
     expect(await cli(["pull", "--run-key", RUN_KEY, "--out", join(root, "back"), "--bucket", BUCKET], deps)).toBe(1);
     expect(said.at(-1)).toContain("output_exists");
     const again = (...more: string[]): Promise<number> => cli(["pull", "--run-key", RUN_KEY, "--out", join(root, more.join("")), "--bucket", BUCKET, ...more], deps);
     expect(await again("--to-generation", "0", "--read-only")).toBe(0);
     expect(said.at(-1)).toContain('"generations":1');
+    expect(await again("--slim")).toBe(0);
+    expect(said.at(-1)).toContain('"slim":true');
     expect(await again("--to-generation", "x")).toBe(2);
   });
 
