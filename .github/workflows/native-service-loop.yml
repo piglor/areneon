@@ -10,6 +10,7 @@ on:
       - .github/actions/pnpm-install/**
       - .github/actions/showdown/**
       - .github/workflows/native-service-loop.yml
+      - Makefile
       - config/backends/**
       - config/native/**
       - config/native-play/**
