@@ -7,13 +7,29 @@ unexplained lines are printed. A class also has a ceiling per 1,000 battles (set
 with room): a class that occurs more often fails the run, so a new bug of an explained shape
 cannot hide behind its class.
 
-    uv run python scripts/sweep_explained.py --battles N DIFFERENCES.txt [CLASSES.json]
+    uv run python scripts/sweep_explained.py --battles N DIFFERENCES.txt [CLASSES.json] \\
+        [--history H.jsonl]
+
+Beside the ceiling a class may carry the evidence its rate was set from (``pooled_battles`` and
+``pooled_count``, reviewed numbers that change only by a commit, never by a sweep). Two tests of
+a Poisson count read them, each at p < 0.001 against the pooled rate (the count plus one over
+the battles, so a class never seen is not taken for impossible):
+
+* every sweep: the class count of the sweep against the rate over the sweep's battles;
+* drift: the counts of the last ``DRIFT_SWEEPS`` sweeps (the ones of ``--history``, a file with
+  one ``sweep-record`` line each, and this one) pooled against the rate over their battles, which
+  sees a rate that rose a little in every sweep and never enough in one.
+
+A sweep prints its own ``sweep-record`` line so that the lines of past sweeps can be collected
+into the history file. ``tests/scripts/test_sweep_statistics.py`` shows with simulated counts
+what the two tests let through and catch.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import sys
 from collections import Counter
@@ -42,6 +58,81 @@ def load_entries(path: Path) -> list[tuple[str, re.Pattern[str], int]]:
             raise ValueError(f"class {entry.get('id')!r} has no ceiling")
         entries.append((str(entry["id"]), re.compile(str(entry["pattern"])), ceiling))
     return entries
+
+
+#: The level of both tests: a check of a class at its pooled rate fails one time in a thousand.
+ALPHA = 0.001
+#: The sweeps the drift test pools (this one and the ones before it in the history).
+DRIFT_SWEEPS = 16
+
+
+def poisson_upper_tail(count: int, mean: float) -> float:
+    """P(X >= count) for a Poisson variable with the given mean (exact, by the lower terms)."""
+    if count <= 0:
+        return 1.0
+    term = math.exp(-mean)
+    below = 0.0
+    for i in range(count):
+        below += term
+        term *= mean / (i + 1)
+    return max(0.0, 1.0 - below)
+
+
+def pooled_rate(entry: dict[str, Any]) -> float | None:
+    """The class's pooled rate per battle: (count + 1) / battles of its evidence, or None."""
+    battles, count = entry.get("pooled_battles"), entry.get("pooled_count")
+    if battles is None and count is None:
+        return None
+    if not (isinstance(battles, int) and isinstance(count, int)) or battles <= 0 or count < 0:
+        raise ValueError(f"class {entry.get('id')!r}: pooled_battles and pooled_count are needed")
+    return (count + 1) / battles
+
+
+def load_pooled(path: Path) -> dict[str, float]:
+    """The pooled rate of every class that carries evidence."""
+    document: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
+    rates = {str(e["id"]): pooled_rate(e) for e in document["classes"]}
+    return {name: rate for name, rate in rates.items() if rate is not None}
+
+
+def rate_above_pooled(
+    counts: Counter[str] | dict[str, int], battles: int, rates: dict[str, float]
+) -> list[str]:
+    """The classes whose count over ``battles`` battles is above the pooled rate at ALPHA."""
+    out: list[str] = []
+    for name, rate in sorted(rates.items()):
+        tail = poisson_upper_tail(counts.get(name, 0), battles * rate)
+        if tail < ALPHA:
+            out.append(f"{name}: {counts.get(name, 0)} in {battles} battles, p = {tail:.2g}")
+    return out
+
+
+def read_history(path: Path | None) -> list[dict[str, Any]]:
+    """The sweep records of a history file (``sweep-record {json}`` lines or bare JSON lines)."""
+    if path is None:
+        return []
+    records: list[dict[str, Any]] = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        text = line.strip().removeprefix("sweep-record").strip()
+        if text:
+            records.append(json.loads(text))
+    return records
+
+
+def drift(
+    history: list[dict[str, Any]],
+    counts: Counter[str],
+    battles: int,
+    rates: dict[str, float],
+) -> list[str]:
+    """The classes whose counts over the last DRIFT_SWEEPS sweeps (this one included) are above
+    the pooled rate at ALPHA; with fewer past sweeps than that the test pools the ones there are."""
+    window = [*history[-(DRIFT_SWEEPS - 1) :], {"battles": battles, "counts": dict(counts)}]
+    total = sum(int(r["battles"]) for r in window)
+    pooled: Counter[str] = Counter()
+    for record in window:
+        pooled.update({k: int(v) for k, v in record["counts"].items()})
+    return [f"drift {line}" for line in rate_above_pooled(pooled, total, rates)]
 
 
 def over_ceiling(
@@ -81,6 +172,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("differences", type=Path)
     parser.add_argument("classes", type=Path, nargs="?", default=DEFAULT_CLASSES)
     parser.add_argument("--battles", type=int, required=True, help="battles the sweep played")
+    parser.add_argument(
+        "--history", type=Path, default=None, help="the sweep records before this one"
+    )
     args = parser.parse_args(argv)
     lines = [
         line for line in args.differences.read_text(encoding="utf-8").splitlines() if line.strip()
@@ -96,7 +190,16 @@ def main(argv: list[str] | None = None) -> int:
     exceeded = over_ceiling(counts, entries, args.battles)
     for line in exceeded:
         print(f"over its ceiling: {line}")
-    return 1 if unexplained or exceeded else 0
+    rates = load_pooled(args.classes)
+    above = rate_above_pooled(counts, args.battles, rates)
+    above += drift(read_history(args.history), counts, args.battles, rates)
+    for line in above:
+        print(f"above the pooled rate: {line}")
+    print(
+        "sweep-record "
+        + json.dumps({"battles": args.battles, "counts": dict(sorted(counts.items()))})
+    )
+    return 1 if unexplained or exceeded or above else 0
 
 
 if __name__ == "__main__":
