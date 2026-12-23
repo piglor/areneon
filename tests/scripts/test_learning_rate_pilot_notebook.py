@@ -124,6 +124,12 @@ def test_the_pin_defines_everything_and_its_module_was_built_from_the_same_crate
     pin, module = _parameter("COMMIT"), _parameter("MODULE")
     if _git("cat-file", "-e", f"{pin}^{{commit}}").returncode != 0:
         pytest.skip("the pinned commit is not fetched in this checkout")
+    for path in ("scripts/learning_rate_pilot.py", lp.DECLARATION):
+        pinned = _git("show", f"{pin}:{path}").stdout
+        assert pinned == (ROOT / path).read_text(), (
+            f"the notebook's pin is stale: {path} at COMMIT {pin[:12]} is not this checkout's; "
+            "set COMMIT to a commit that has it"
+        )
     _check_names(lambda path: _git("show", f"{pin}:{path}").stdout)
     if _git("cat-file", "-e", f"{module}^{{commit}}").returncode != 0:
         pytest.skip("the module's commit is not fetched in this checkout")

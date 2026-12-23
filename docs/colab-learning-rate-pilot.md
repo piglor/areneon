@@ -10,12 +10,15 @@ game:
 
 - **`steady`**: the learning rate stays at 30 micro, with 4 passes over each generation's games.
 - **`rising`**: the learning rate climbs from 30 to 150 micro over 10 generations, with 2 passes.
-- After every generation a check looks for a network that has collapsed. A setting that collapses is out. If both are out,
-  there is no winner.
+- After every generation a check looks for a network that has collapsed. One alarm and the setting is out.
+- A setting is also out when the updates of its Battle network are too large 3 generations in a row: more than 60% of them
+  clipped, or a KL divergence above 0.2. A value that is not a finite number counts as above the limit.
+- If both settings are out, there is no winner.
 - After generations 10 and 20 the network plays 1,000 games against a scripted player. Both settings play the same teams from
-  the same seats.
+  the same seats. The games they train on differ.
 - With more than 1% forfeits or more than 10% ties in a match of a setting that is still in, there is no verdict.
-- A lead of at least 2 standard errors at generation 20 wins, whatever the scores are.
+- A lead of at least 2 standard errors at generation 20 wins, whatever the scores are. When both settings were also trained
+  with the second seed, the leader has to lead with each seed.
 - Without such a lead, and with a setting above 85% of the points there, generation 10 decides in the same way: so close to
   the top a match can hardly separate two networks.
 - If a setting is above 85% at generation 10 too, or no lead is found, `steady` is used.
@@ -82,6 +85,8 @@ With `KEEP_PROGRESS_IN_DRIVE = True`:
 - **When it is deleted:** the notebook deletes the copies when the setting is finished. Drive keeps deleted files in its bin
   until you empty it, and the notebook cannot do that for you. If you never finish the setting, delete the folder yourself.
 - It needs 5 GiB free in Drive and does not start without them.
+- The runtime also ends when Drive has not confirmed the last files. The copies are written in turn over two files, so an
+  earlier whole copy is still there.
 
 ## Which machines it accepts
 
