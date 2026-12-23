@@ -24,6 +24,8 @@ export interface SetupFiles {
   readonly datasets_dir: string;
   /** The Python of the policy worker. */
   readonly python: string;
+  /** The engine-data table the pair was made for, when it is not version 1 of the design's format. */
+  readonly engine_data?: string;
 }
 
 /** A design may name a second pair that plays the other seat, and a pair that is blind to the opponent at Team Preview. */
@@ -51,7 +53,7 @@ export function openSetup<D extends PlayedDesign>(design: D, files: SetupFiles):
   if (config.format_id !== format_id) throw new PracticeError("the run config is of another format than the design");
   const features = pairFeatureSetup(engine, config);
   if (features === undefined) throw new PracticeError("the pair reads no candidate features: this driver is for one that does");
-  const engineDataFile = join(ROOT, "fixtures/showdown", format_id, "engine-data.json");
+  const engineDataFile = files.engine_data ?? join(ROOT, "fixtures/showdown", format_id, "engine-data.json");
   const engine_data_hash = engineDataHash(readEngineDataAny(json(engineDataFile)));
   const open = (ids: PairIds, run_dir: string) => {
     const policy_id = policyId({ preview: ids.preview, battle: ids.battle }, "sample", {}, features.statement.feature_set_hash);
