@@ -7,7 +7,7 @@ import { checkShardTag, type FreshScope, freshSheets, type parseFeatureSets, rea
 import type { newProfile } from "./differential-native-profile.ts";
 import type { readClassShards } from "./native-probe-classes.ts";
 import type { KnownErrors } from "./native-probe-known-errors.ts";
-import { mergedShards } from "./native-probe-shards.ts";
+import { endCounts, mergedShards } from "./native-probe-shards.ts";
 
 export const runSummary = (r: NativeCorpusRun) => ({ battles: r.battles, queries: r.queries, answered: r.answered, differences: r.tally.differences.length, note_differences: r.note_differences, abstained_top: Object.fromEntries([...r.abstained].sort((a, b) => b[1] - a[1]).slice(0, 25)) });
 
@@ -68,8 +68,9 @@ export function probeLedger(h: NativeHarness, input: ProbeLedgerInput) {
   for (const l of mergedShards(files, (end) => checkShardTag(end, spec))) {
     const sheets = freshSheets(spec.seed, featureSets, l.battle);
     if (l.done) {
-      profile.battle(sheets, l.queries ?? 0, l.ability ?? 0);
-      issued += l.queries ?? 0;
+      const counts = endCounts(l);
+      profile.battle(sheets, counts.queries, counts.ability);
+      issued += counts.queries;
       battles += 1;
       continue;
     }

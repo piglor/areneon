@@ -11,9 +11,19 @@ export interface ShardLine {
   query?: ParsedMechanicsQuery;
   oracle?: unknown;
   done?: boolean;
+  /** The queries the battle asked, those the native probe left to the pinned one included: they have no line. */
   queries?: number;
+  /** The query lines the shard holds for the battle. */
+  lines?: number;
   covered?: number;
   ability?: number;
+}
+
+/** The counts of a battle's end line. A line without one of them (a campaign of before they were written) is refused, never guessed at. */
+export function endCounts(end: ShardLine): { queries: number; lines: number; ability: number } {
+  const { queries, lines, ability } = end;
+  for (const count of [queries, lines, ability]) if (!Number.isSafeInteger(count) || (count as number) < 0) throw new ProbeShardError(`the end of battle ${end.battle} does not name its counts`);
+  return { queries, lines, ability } as { queries: number; lines: number; ability: number };
 }
 
 export class ProbeShardError extends Error {
@@ -28,6 +38,7 @@ function* shardLines(file: string, wanted: (text: string) => boolean = () => tru
  * The lines of `files` in the order of their battles, up to the last battle that every shard has finished; what a shard holds
  * after its part of them is not read, a torn line there included. A shard holds its battles in
  * rising order and no two hold the same one. `check` sees the end line of every battle first, those past the last one included.
+ * A battle with more or fewer query lines than its end line names is refused: a line was lost or doubled.
  */
 export function* mergedShards(files: readonly string[], check: (end: ShardLine) => void): Generator<ShardLine> {
   const ends = files.map((file) => {
@@ -35,6 +46,7 @@ export function* mergedShards(files: readonly string[], check: (end: ShardLine) 
     for (const line of shardLines(file, (text) => text.includes('"done":true'))) {
       if (line.done !== true) continue;
       check(line);
+      endCounts(line);
       battles.push(line.battle);
     }
     return battles;
@@ -56,7 +68,10 @@ export function* mergedShards(files: readonly string[], check: (end: ShardLine) 
       const battle = Math.min(...waiting.map((shard) => shard.battle));
       const [shard, other] = waiting.filter((s) => s.battle === battle) as [(typeof open)[number], (typeof open)[number]?];
       if (other !== undefined) throw new ProbeShardError(`two shards hold battle ${battle}`);
+      let held = 0;
       while (shard.next !== null && shard.battle === battle) {
+        if (shard.next.done !== true) held += 1;
+        else if (held !== endCounts(shard.next).lines) throw new ProbeShardError(`battle ${battle} has ${held} query lines, and its end names ${endCounts(shard.next).lines}`);
         yield shard.next;
         step(shard);
       }
