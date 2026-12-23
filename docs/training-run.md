@@ -44,11 +44,13 @@ node packages/team-dataset/scripts/dataset-hash.ts --dir .tmp/datasets/train-v1 
 
 `config/training/public-gpu16.json` is sized for a 16 GB GPU (6 layers of width
 256, 256 self-play games and 64 games against each scripted baseline per
-generation, 8 games in parallel). The encoder holds up to 8 moves per Pokémon
-(`max_moves`), because Mimic, Sketch and Transform can show a Pokémon more moves
-than its set holds; it refuses a Pokémon that shows more than `max_moves`, so a
-run fails closed rather than dropping a move. Copy it, then change:
+generation, 8 games in parallel). Copy it, then change:
 
+- `model.encoder.max_moves`: 9. That is the most moves an opponent can have seen
+  of one Pokémon: its own four, four of a Zoroark shown in its place, and
+  Struggle. (The file keeps the 8 that earlier runs used.) The encoder never drops
+  a move: a game with a Pokémon that shows more is left out of its generation, and
+  more than one such game in a hundred ends the run;
 - `seeds.run_key`: a fresh name for every run (it names the battle seeds, the
   team draws and each Episode's collection record);
 - `team_dataset.dataset_hash`: the hash printed above (`path` is relative to
@@ -282,6 +284,10 @@ and skips it.
   hidden information. It is for you to look at on a synthetic run: never a
   policy input, never training data (the training loader refuses it), and it
   stays under the progress root.
+
+**One match alone.** `--only-match actor-rule-argmax` plays that match and nothing else, in a quarter of the time; the other
+names are `actor-rule-sample`, `random-legal-argmax` and `random-legal-sample`. Its games are the ones the whole evaluation plays in
+that match. It is refused beside an option that adds or changes matches, and needs a `--progress-dir` of its own.
 
 **What is played.** Four matches per generation: `random-legal@v1` and
 `actor-rule@v1`, each against the pair in sample mode (temperature 1, as in

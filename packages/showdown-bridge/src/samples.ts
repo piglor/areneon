@@ -1228,6 +1228,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     // One native game skipped for a reader capacity refusal: neither played nor forfeited, and no Episode (played + forfeits + skips = games).
     "league-run-record/native-refused-choice": { ...nativeLeagueRun, played: 4, episodes: 8, refused_choice_skips: 1 },
     "league-run-record/native-skipped": { ...nativeLeagueRun, played: 4, episodes: 8, reader_capacity_skips: 1 },
+    // A game on Showdown is skipped for the encoder's capacity too, so these skips are not bounded by the native games.
+    "league-run-record/routed-skipped": { ...nativeLeagueRun, played: 4, episodes: 8, reader_capacity_skips: 1, native: { ...nativeCounts, native_games: 0, routed_games: 6, shadow_games: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0 } },
     "training-run-config/sheet-regimes": sheetRegimesWith(() => undefined),
     "training-run-config/candidate-features-4": runConfigWith((c) => {
       runSection(runSection(c, "model"), "encoder").options = { candidate_features: { feature_set: "probe-damage/4", feature_set_hash: hexOf("c") } };
@@ -1314,6 +1316,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "evaluation-reply/evaluation-choice": withChoice(evaluationOf(priorOf(battleQuery.candidates.length), 620000), "move 1"),
     "evaluation-reply/value-out-of-unit": evaluationOf(priorOf(battleQuery.candidates.length), -150000),
     "evaluation-reply/invalid-query": replyOf({ kind: "error", error: "invalid_query", detail: "the query's identity differs from its observation's identity" }),
+    "evaluation-reply/encoder-capacity": replyOf({ kind: "error", error: "invalid_query", detail: "the encoder has no place for what the game has shown", cause: "encoder_capacity" }),
+    "policy-reply/encoder-capacity": replyOf({ kind: "error", error: "invalid_query", detail: "the encoder has no place for what the game has shown", cause: "encoder_capacity" }),
     "policy-reply/recommendation": replyOf({ kind: "recommendation", recommendation }),
     "policy-reply/unsupported-candidate": replyOf({ kind: "error", error: "unsupported_candidate", detail: "a candidate has a shape the worker does not know" }),
     "policy-reply/invalid-query": replyOf({ kind: "error", error: "invalid_query", detail: "the query's identity differs from its observation's identity" }),
@@ -1404,10 +1408,10 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "league-run-record/native-exposure-half": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, exposure_p_bound_ppb: 150_000_000 })),
     "league-run-record/refused-skips-do-not-sum": mutated(nativeLeagueRun, (r) => (r.refused_choice_skips = 2)),
     "league-run-record/skips-do-not-sum": mutated(nativeLeagueRun, (r) => (r.reader_capacity_skips = 2)),
-    "league-run-record/skips-exceed-native": mutated(nativeLeagueRun, (r) => {
+    "league-run-record/refused-skips-exceed-native": mutated(nativeLeagueRun, (r) => {
       r.played = 4;
       r.episodes = 8;
-      r.reader_capacity_skips = 1;
+      r.refused_choice_skips = 1;
       r.native = { ...nativeCounts, native_games: 0, routed_games: 6, shadow_games: 0, unadmitted_pair_games: 0, unadmitted_pair_sum: 0, shadow_unadmitted_games: 0 };
     }),
     "league-run-record/native-games-do-not-sum": mutated(nativeLeagueRun, (r) => (r.native = { ...nativeCounts, routed_games: 2 })),
@@ -2189,6 +2193,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "evaluation-reply/recommendation": replyOf({ kind: "recommendation", recommendation }),
     "evaluation-reply/extra-field": { ...evaluationOf([1000000], 0), probabilities: [1] },
     "policy-reply/unknown-error": replyOf({ kind: "error", error: "timeout", detail: "slow" }),
+    "policy-reply/unknown-cause": replyOf({ kind: "error", error: "invalid_query", detail: "the encoder has no place for what the game has shown", cause: "slow" }),
+    "evaluation-reply/unknown-cause": replyOf({ kind: "error", error: "invalid_query", detail: "the encoder has no place for what the game has shown", cause: "slow" }),
     "policy-reply/unknown-kind": replyOf({ kind: "retry" }),
     "policy-reply/extra-field": { ...replyOf({ kind: "recommendation", recommendation }), probabilities: [1] },
     "policy-reply/no-query-id": mutated(replyOf({ kind: "recommendation", recommendation }), (r) => delete r.query_id),

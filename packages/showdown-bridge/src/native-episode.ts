@@ -58,7 +58,7 @@ export interface NativeForfeit {
   turns: number;
 }
 
-/** Why a native game was skipped: the player-view reader's capacity refused a line (the reader refusal class `CapacityOverflow`). */
+/** Why a game was skipped: the player-view reader or the encoder had no place for what a Pokemon had shown (on Showdown: the worker's `encoder_capacity`). */
 export const SKIP_READER_CAPACITY = "reader_capacity";
 /** Why a native game was skipped: the native engine refused a candidate its own list offered as legal, so the game could not go on. */
 export const SKIP_REFUSED_CHOICE = "refused_choice";

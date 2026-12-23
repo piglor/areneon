@@ -34,6 +34,7 @@ import {
   encodeFrame,
   inferenceWire,
   type InferenceSettings,
+  EncoderCapacityError,
   PolicyProtocolError,
   type PolicyQuery,
   type PolicyQueryInput,
@@ -78,6 +79,13 @@ export interface EvaluationClient {
   readonly valueQuery?: boolean;
   /** The policy's value of a state with no candidates and no rows, from the trunk and value head alone (same session rules as `evaluate`). */
   value?(battle: string, query: ValueQueryInput): Promise<ValueEvaluation>;
+}
+
+/** The error a worker's typed refusal of a query stands for. */
+function refusalOf(reply: { error: string; detail: string; cause?: string }): Error {
+  if (reply.error === "unsupported_candidate") return new UnsupportedCandidateError(reply.detail);
+  const message = `the worker refused the query: ${reply.detail}`;
+  return reply.cause === "encoder_capacity" ? new EncoderCapacityError(message) : new PolicyProtocolError(message);
 }
 
 /** The worker's reply is invalid: schema-invalid, for another query, wrong identity, or a choice outside the candidates. A policy forfeit. */
@@ -460,8 +468,7 @@ export class PolicyWorkerClient implements PolicyClient, EvaluationClient {
       throw new PolicyReplyError((error as Error).message);
     }
     if (reply.kind === "error") {
-      if (reply.error === "unsupported_candidate") throw new UnsupportedCandidateError(reply.detail);
-      throw new PolicyProtocolError(`the worker refused the query: ${reply.detail}`);
+      throw refusalOf(reply);
     }
     const { recommendation } = reply;
     if (!answersRequest(recommendation, query.identity)) {
@@ -485,8 +492,7 @@ export class PolicyWorkerClient implements PolicyClient, EvaluationClient {
       throw new PolicyReplyError((error as Error).message);
     }
     if (reply.kind === "error") {
-      if (reply.error === "unsupported_candidate") throw new UnsupportedCandidateError(reply.detail);
-      throw new PolicyProtocolError(`the worker refused the query: ${reply.detail}`);
+      throw refusalOf(reply);
     }
     if (reply.kind !== "evaluation") throw new PolicyReplyError("the reply to an evaluate query is not an evaluation");
     const { evaluation } = reply;
@@ -515,8 +521,7 @@ export class PolicyWorkerClient implements PolicyClient, EvaluationClient {
       throw new PolicyReplyError((error as Error).message);
     }
     if (reply.kind === "error") {
-      if (reply.error === "unsupported_candidate") throw new UnsupportedCandidateError(reply.detail);
-      throw new PolicyProtocolError(`the worker refused the query: ${reply.detail}`);
+      throw refusalOf(reply);
     }
     if (reply.kind !== "value") throw new PolicyReplyError("the reply to a value query is not a value");
     if (!answersRequest(reply.value, query.identity)) {
