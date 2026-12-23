@@ -651,6 +651,23 @@ jobs:
           export ARENEON_NATIVE_LEDGER="$RUNNER_TEMP/native-ledger.jsonl"
           export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
           pnpm exec vitest run packages/team-dataset/test/native-wave-e2e.test.ts --coverage.enabled=false
+          echo "ARENEON_NATIVE_LEDGER=$ARENEON_NATIVE_LEDGER" >> "$GITHUB_ENV"
+      - name: the training loop on one inference service equals a fresh process for each generation (play, train, kill, resume)
+        # `loop run --native-wave --native-workers 2`: three generations with the real learner between them on one service and its Rust workers,
+        # against the same run with a process per generation, a run killed and started again, and a run whose service is killed; and six generations of a pair
+        # that reads the opponent sheet, half of them open games, until the audit is sampled. No skip (ARENEON_REQUIRE_NINJASK=1).
+        timeout-minutes: 45
+        env:
+          ARENEON_REQUIRE_NINJASK: "1"
+        run: |
+          set -euo pipefail
+          export ARENEON_NINJASK_PYTHON=python3
+          export ARENEON_NINJASK_DATA="$PWD/.tmp/ninjask/data"
+          export ARENEON_NINJASK_PYTHONPATH="$PWD/.tmp/ninjask/python"
+          export ARENEON_LOOP_PY_PATH="$PWD/.tmp/loop-py/python"
+          export ARENEON_WAVE_HOST_PYTHON="$PWD/.venv/bin/python"
+          export ARENEON_WAVE_WORKER="$PWD/.tmp/loop-py/bin/areneon-wave-worker"
+          pnpm exec vitest run packages/team-dataset/test/native-service-loop.python.test.ts --coverage.enabled=false
       - name: a tiny pair's part of the native campaign, stopped and started again, and its ledger (docs/native-pair-campaign.md)
         # The rule's marks are replaced by tiny ones in this checkout while it runs; no battle of a real campaign's pair is played. It is the last step.
         run: |
