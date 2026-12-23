@@ -258,7 +258,7 @@ describe("the backend behind the probe's interface", () => {
     expect(nativeCase(context, withHistory)).toBeNull();
     const withAbility = structuredClone(query("damage")) as ParsedMechanicsQuery;
     (withAbility.query as { defender: { ability?: string } }).defender.ability = "levitate";
-    expect(nativeCase(context, withAbility)).toBeNull();
+    expect(nativeCase(context, withAbility)?.query).toMatchObject({ defender: { ability: "levitate" } });
   });
 });
 
