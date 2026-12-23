@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import signal
@@ -861,3 +862,17 @@ def test_the_installed_programs_are_checked_before_anything_plays(
     assert main(run(config, tmp_path / "s", 1, *flags)) != 0
     assert "was built for engine commit" in capsys.readouterr().err
     assert built == []
+
+
+def test_only_the_battle_engine_is_held_to_the_game_workers_build(
+    monkeypatch: pytest.MonkeyPatch, install: list[tuple[str, Any]]
+) -> None:
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", ON_CPU)
+    raw = tiny_config().raw
+    raw["generation"]["backends"] = [
+        {"kind": "battle-native", "backend_commit": "a" * 40},
+        {"kind": "probe-native", "backend_commit": "b" * 40},
+    ]
+    given = argparse.Namespace(switch_native_profile=False, native_workers=3)
+    module._check_service(given, raw, None)
+    assert install == [("a" * 40, False)]

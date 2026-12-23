@@ -1157,6 +1157,8 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
         sheet_flags(raw, command, Path(SHEET_CONFIG))  # refuses what the play would only find out
         # A run without a native backend is refused for that, in its own words.
         for backend in raw["generation"].get("backends", []):
+            if backend["kind"] != "battle-native":
+                continue  # the probe for the damage numbers is no game worker
             on_gpu = not _on_cpu(json.dumps(command))
             commit = backend["backend_commit"]
             check_worker_build(worker_program(command), commit, required=on_gpu)
