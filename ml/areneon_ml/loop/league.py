@@ -72,13 +72,14 @@ class LeagueRunRecord:
     regimes: tuple[int, int] | None = None
     #: ``native`` (ADR-032, E31.1), only for a run with a native battle backend: the counts as read.
     native: dict[str, int] | None = None
-    #: Games skipped for a reader capacity refusal (0 when none): neither played nor forfeited.
+    #: Games skipped for a capacity of the reader or the encoder (0 when none): neither played nor
+    #: forfeited.
     reader_capacity_skips: int = 0
     #: Games skipped because the native engine refused a candidate it had listed as legal.
     refused_choice_skips: int = 0
 
 
-#: The counts of the native games neither played nor forfeited, one for each cause.
+#: The counts of the games neither played nor forfeited, one for each cause.
 SKIP_COUNTS = ("reader_capacity_skips", "refused_choice_skips")
 
 
@@ -161,10 +162,8 @@ def _check_native(raw: dict[str, Any], config: RunConfig) -> dict[str, int] | No
     n: dict[str, int] = raw["native"]
     if n["native_games"] + n["routed_games"] != raw["games"]:
         raise LeagueRecordError("native_games + routed_games must equal games")
-    if raw.get("reader_capacity_skips", 0) > n["native_games"]:
-        raise LeagueRecordError("reader_capacity_skips cannot exceed native_games")
-    if _skips(raw) > n["native_games"]:
-        raise LeagueRecordError("the skipped games cannot exceed native_games")
+    if raw.get("refused_choice_skips", 0) > n["native_games"]:
+        raise LeagueRecordError("refused_choice_skips cannot exceed native_games")
     if n["shadow_games"] > n["native_games"]:
         raise LeagueRecordError("shadow_games cannot exceed native_games")
     if n["divergences"] > n["shadow_games"]:

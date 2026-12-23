@@ -499,7 +499,10 @@ class Session:
                 raise EncodingError(NOT_FINITE)
         except (EncodingError, UnsupportedCandidate, GameDataError) as error:
             self._reset()
-            return _refusal_record(position, type(error).__name__, str(error), None)
+            # The committed records hold the class: every kind of EncodingError has one name.
+            encoding = isinstance(error, EncodingError)
+            name = EncodingError.__name__ if encoding else type(error).__name__
+            return _refusal_record(position, name, str(error), None)
         except Exception:
             self._reset()
             return _refusal_record(position, "Unsupported", CRASH, None)

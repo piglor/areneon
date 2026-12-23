@@ -490,7 +490,10 @@ a flipped digest voids the attempt, a sampled audit checks exactly the sampled g
 The rule for a native attempt is to fail closed: any refusal of the reader on a game's channel ends the attempt and no generation is committed. One class is
 handled differently, because a single game with more than the reader can hold (a Pokemon that has shown more distinct moves than the reducer's per-Pokemon capacity)
 would otherwise void the whole generation. When the reader refuses a game with the class `CapacityOverflow` (matched on the typed refusal, never on its text), the
-worker skips that game and counts it:
+worker skips that game and counts it. The network encoder's own limits (`max_moves`, `max_team`) are treated the same way.
+
+A game played on Showdown is skipped for that second reason too: the policy worker marks its refusal with `cause: "encoder_capacity"`, the game is
+written to the log (`game N (seed) skipped: reader_capacity: ...`) and counted in `reader_capacity_skips`. Every other fault of a Showdown game ends the generation.
 
 One other defect is handled the same way: the native engine refuses, as invalid, a candidate its own list offered as legal. The game cannot go on, because the engine
 is the authority and there is no other answer to give for it, but the games beside it are not touched. Its cause word is `refused_choice` and it has a counter of its
@@ -505,12 +508,12 @@ For both causes:
   `{"kind":"skipped","skipped":{"cause":"reader_capacity","plan_index":N}}` (or `"refused_choice"`). The `done` line's `games` counts records plus skips, and its `stats` carry
   `reader_capacity_skips` and `refused_choice_skips`, each when there is at least one.
 - Skipping is an opt-in of the host (`Host::skipping`); the worker opts in, the Python binding does not, so the legacy Python wave path still fails closed.
-- The cap, shared by the two causes, is one skipped game in a hundred of the attempt's plan, rounded up, and at least one (`skip_cap`: 1 game for up to 100 games, 2 for 101 to 200, and so on).
+- The cap, shared by the two causes and by both engines, is one skipped game in a hundred of the attempt's plan, rounded up, and at least one (`skip_cap`: 1 game for up to 100 games, 2 for 101 to 200, and so on).
   One game is the smallest skip that can matter at any size; beyond one in a hundred the refusals are no longer an outlier and the attempt fails closed as before
   (`N games were skipped, over the cap of M`). The TypeScript host and `playNative` hold the same cap.
 - Any other refusal class of the reader (an unknown id, an unknown line, a malformed field) still voids the attempt.
 - In the generation's files the skipped game keeps its row in `generation.json` with `outcome: "skipped"`, no winner, 0 turns and no Episode, and for a
-  refused choice `skip_cause: "refused_choice"` (a skipped row without it met the reader's capacity). The
+  refused choice `skip_cause: "refused_choice"` (a skipped row without it met the capacity of the reader or the encoder). The
   `league-run.json` record gains the optional `reader_capacity_skips` and `refused_choice_skips` (each at least 1, written only when a game was skipped for it, so every other record keeps its bytes). The
-  counts then read `played + forfeits + reader_capacity_skips + refused_choice_skips = games`, and the skips together cannot exceed `native.native_games`. The inspector and the progress
+  counts then read `played + forfeits + reader_capacity_skips + refused_choice_skips = games`, and `refused_choice_skips` cannot exceed `native.native_games`. The inspector and the progress
   report list a skipped game as neither played nor forfeited.
