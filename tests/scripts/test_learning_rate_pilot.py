@@ -536,9 +536,6 @@ def test_a_loop_that_ends_is_started_again_until_it_brings_nothing(
     loop.stops_after = 0
     with pytest.raises(lp.Refused, match="3 starts brought no generation"):
         play.play(RISING)
-    loop.code = lp.CONFIG_REFUSED
-    with pytest.raises(lp.Refused, match="refused its config"):
-        play.play(RISING)
     play.pool.shutdown()
 
 

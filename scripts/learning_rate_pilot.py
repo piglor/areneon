@@ -51,8 +51,6 @@ SEEDED = ("init_preview", "init_battle", "learner")
 MICRO_BATCH = 256
 #: Starts in a row without a new generation before the pilot gives up.
 STARTS = 3
-#: The loop refused its own config: another start would say the same.
-CONFIG_REFUSED = 3
 #: The health check's exit codes that come with a report: no alarm, or an alarm.
 CHECKED = (0, 1)
 #: Games of one pair of teams, one from each seat; a pair's score is 0 to 4 half-games.
@@ -495,8 +493,7 @@ class Session:
                     f"{run.key}: {STARTS} starts brought no generation. {self._tail(folder)}"
                 )
             before = newest
-            if self._train(run, run_dir) == CONFIG_REFUSED:
-                raise Refused(f"{run.key}: the loop refused its config. {self._tail(folder)}")
+            self._train(run, run_dir)
 
     def _config(self, run: Run) -> dict[str, Any]:
         config = run_config(self.stage.root, self.stage.declaration, run)
@@ -520,8 +517,8 @@ class Session:
     def _tail(self, folder: Path) -> str:
         return (folder / "loop.log").read_text(errors="replace")[-1200:]
 
-    def _train(self, run: Run, run_dir: Path) -> int:
-        """One start of the loop, watched; its exit code, or 0 when it was ended because the run is out."""
+    def _train(self, run: Run, run_dir: Path) -> None:
+        """One start of the loop, watched: until it ends by itself, the run is out or the time is up."""
         step = loop_step(self.stage, run)
         before = len(self.rows(run))
         with run_dir.with_name("loop.log").open("a") as log:
@@ -536,14 +533,13 @@ class Session:
             try:
                 while child.poll() is None:
                     if self._look(run, run_dir, alive=True) and self.out(run) is not None:
-                        return 0
+                        return
                     self._expect(run, run_dir, before)
                     if self.clock() > self.deadline:
                         raise Refused(
                             f"the time limit was reached in {run.key}. Run all again goes on from here"
                         )
                     self.sleep(POLL_SECONDS)
-                return int(child.returncode)
             finally:
                 end(child)
 
