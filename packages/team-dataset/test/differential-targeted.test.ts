@@ -121,12 +121,15 @@ describe("the targeted battles", () => {
   });
 
   it("are played until a combination is reached often enough, or its battles run out", () => {
-    const [n, yes, no] = [10, { reached: true, fired: false }, { reached: false, fired: false }];
+    const [n, every, yes, no] = [10, Array.from({ length: 10 }, () => Infinity), { reached: true, fired: false }, { reached: false, fired: false }];
     const played = (...of: (typeof yes | undefined)[]): Tried[] => of.map((targeted, k) => ({ index: 3 + k * n, ...(targeted === undefined ? {} : { targeted }) }));
-    expect(nextTry(n, 3, [], 1000)).toBe(3);
-    expect(nextTry(n, 3, played(yes, no, yes, yes, undefined, yes), 1000)).toBe(63);
-    expect(nextTry(n, 3, played(yes, no, yes, yes, undefined, yes, yes), 1000)).toBeUndefined();
-    expect(nextTry(n, 3, played(no, no), 23)).toBeUndefined();
+    expect(nextTry(every, 3, [], 1000)).toBe(3);
+    expect(nextTry(every, 3, played(yes, no, yes, yes, undefined, yes), 1000)).toBe(63);
+    expect(nextTry(every, 3, played(yes, no, yes, yes, undefined, yes, yes), 1000)).toBeUndefined();
+    expect(nextTry(every, 3, played(no, no), 23)).toBeUndefined();
+    // Where every target is immune no draw helps, so it gets no more battles than the others need.
+    expect(nextTry(every.map(() => MIN_REACHED), 3, played(no, no, no, no), 1000)).toBe(43);
+    expect(nextTry(every.map(() => MIN_REACHED), 3, played(no, no, no, no, no), 1000)).toBeUndefined();
   });
 
   it("are counted per combination, and one reached too rarely is named", () => {

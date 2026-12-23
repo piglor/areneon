@@ -436,10 +436,13 @@ export interface Tried {
   targeted?: Reached;
 }
 
-/** The next battle of combination `at` of `n`, after the ones played (in their order), in a corpus that ends at `battles`: none when it is reached often enough or has no battle left. */
-export function nextTry(n: number, at: number, played: readonly Tried[], battles: number): number | undefined {
-  if (played.filter((b) => b.targeted?.reached === true).length >= MIN_REACHED) return undefined;
-  const index = at + played.length * n;
+/** The most battles each combination gets: no limit but the corpus's own, and no more than the wanted ones where every target is immune, which no draw can change. */
+export const triesOf = (pool: TargetedPool): number[] => pool.possible.map((p) => (p.immune === undefined ? Infinity : MIN_REACHED));
+
+/** The next battle of combination `at` of the ones `tries` lists, after the ones played (in their order), in a corpus that ends at `battles`: none when it is reached often enough or has no battle left. */
+export function nextTry(tries: readonly number[], at: number, played: readonly Tried[], battles: number): number | undefined {
+  if (played.filter((b) => b.targeted?.reached === true).length >= MIN_REACHED || played.length >= (tries[at] as number)) return undefined;
+  const index = at + played.length * tries.length;
   return index < battles ? index : undefined;
 }
 
@@ -457,14 +460,15 @@ export interface TargetedCoverage {
 
 /** Holds the battles to the corpus: every combination was played in order, exactly until it was reached often enough or its battles ran out. A missing shard file shows here. */
 export function targetedCoverage(pool: TargetedPool, tried: readonly Tried[], battles: number, reasons: Readonly<Record<string, string>> = {}): TargetedCoverage {
-  const n = pool.possible.length;
+  const tries = triesOf(pool);
+  const n = tries.length;
   const per = pool.possible.map((): Tried[] => []);
   for (const b of [...tried].sort((x, y) => x.index - y.index)) {
     const at = b.index % n;
-    if (nextTry(n, at, per[at] as Tried[], battles) !== b.index) throw new Error(`targeted battle ${b.index} is not the next one of its combination`);
+    if (nextTry(tries, at, per[at] as Tried[], battles) !== b.index) throw new Error(`targeted battle ${b.index} is not the next one of its combination`);
     (per[at] as Tried[]).push(b);
   }
-  const missing = per.flatMap((of, at) => nextTry(n, at, of, battles) ?? []);
+  const missing = per.flatMap((of, at) => nextTry(tries, at, of, battles) ?? []);
   if (missing.length > 0) throw new Error(`the targeted shards lack battles: ${missing.length} of ${n} combinations are not played to their end (first: battle ${missing[0]})`);
   const rows = per.map((of, at): TargetedCoverage["rows"][number] => {
     const { combination } = pool.possible[at] as TargetedPool["possible"][number];

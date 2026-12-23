@@ -39,10 +39,10 @@ import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, s
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
-import { assertTargetedEnough, loadTargetedReasons, megaNeeds, nextTry, type Reached, readReached, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec } from "./differential-targeted.ts";
+import { assertTargetedEnough, loadTargetedReasons, megaNeeds, nextTry, type Reached, readReached, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec, triesOf } from "./differential-targeted.ts";
 import { loadTargetedList, targetedListHash } from "./differential-targeted-list.ts";
 import { openFormatOfPair, PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
-import { auditHashes, battleVerifier, type ExpectedBattle, targetedCorpus, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
+import { auditHashes, battleVerifier, type ExpectedBattle, targetedCorpus, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, QUEUED_SWITCH_OFFERED, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
 import { shownSpecies } from "../../public-state/src/index.ts";
 
 const FORMAT = ACTIVE_FORMAT;
@@ -151,12 +151,12 @@ function assertUnplayableShape(line: UnplayableBattle, at: number): void {
     claim === null ||
     !Object.keys(c).every((k) => ["phase", "engine_error", "forfeit", "turn", "request_seq"].includes(k)) ||
     c.phase !== "record" ||
-    (c.engine_error !== UNPLAYABLE_ENGINE_ERROR && c.engine_error !== PAIR_ACTOR_FORFEIT) ||
+    ![UNPLAYABLE_ENGINE_ERROR, QUEUED_SWITCH_OFFERED, PAIR_ACTOR_FORFEIT].includes(c.engine_error as string) ||
     (c.engine_error === PAIR_ACTOR_FORFEIT ? !forfeitOk(c.forfeit) : c.forfeit !== undefined) ||
     !ok(c.turn) ||
     !ok(c.request_seq)
   )
-    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR}, or ${PAIR_ACTOR_FORFEIT} with its forfeit; integer turn and request_seq only)`);
+    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR} or ${QUEUED_SWITCH_OFFERED}, or ${PAIR_ACTOR_FORFEIT} with its forfeit; integer turn and request_seq only)`);
 }
 
 export interface ShardPorts {
@@ -173,21 +173,21 @@ export interface ShardPorts {
   source: CampaignSource;
   /** The shown-species table the source names (`shown_species`); absent when it names none. */
   shown?: ShownTable;
-  /** A targeted corpus: how many combinations it has. Each is played until it is reached often enough, so the shards share out combinations and not battles. */
-  combinations?: number;
+  /** A targeted corpus: the most battles of each of its combinations. Each is played until it is reached often enough, so the shards share out combinations and not battles. */
+  tries?: readonly number[];
   log?(line: string): void;
 }
 
 /** The indices a shard has left to play. It reads `lines` again after every battle: what a targeted battle reached decides whether its combination gets another. */
-function* leftToPlay([k, s]: [number, number], battles: number, from: number, combinations: number | undefined, lines: ReadonlyMap<number, CampaignLine>): Generator<number> {
-  if (combinations === undefined) {
+function* leftToPlay([k, s]: [number, number], battles: number, from: number, tries: readonly number[] | undefined, lines: ReadonlyMap<number, CampaignLine>): Generator<number> {
+  if (tries === undefined) {
     // The first index of this shard at or after `from`: an extension of a corpus plays only the battles it adds, and the ledger (`campaignLedger`) takes the old and the new lines together.
     for (let index = k + Math.max(0, Math.ceil((from - k) / s)) * s; index < battles; index += s) if (!lines.has(index)) yield index;
     return;
   }
-  for (let at = k; at < combinations; at += s) {
+  for (let at = k; at < tries.length; at += s) {
     const played: CampaignLine[] = [];
-    for (let index = nextTry(combinations, at, played, battles); index !== undefined; index = nextTry(combinations, at, played, battles)) {
+    for (let index = nextTry(tries, at, played, battles); index !== undefined; index = nextTry(tries, at, played, battles)) {
       if (!lines.has(index)) yield index;
       played.push(lines.get(index) as CampaignLine);
     }
@@ -199,17 +199,17 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
   const [k, s] = shard;
   if (!Number.isSafeInteger(from) || from < 0 || from > battles) throw new CampaignError(`the first battle ${from} is not an integer from 0 to the ${battles} battles`);
   const mine = jcs(ports.source as unknown as Json);
-  const { combinations } = ports;
-  if (combinations !== undefined && from !== 0) throw new CampaignError("the targeted battles start at the first one");
+  const { tries } = ports;
+  if (tries !== undefined && from !== 0) throw new CampaignError("the targeted battles start at the first one");
   const done = new Map<number, CampaignLine>();
   for (const b of readShard(out, true)) {
     if (jcs(b.source as unknown as Json) !== mine) throw new CampaignError(`${out} holds a battle of another corpus (fork commit, pool, format, turn cap or shown-species table differ): not resumed`);
-    if ((combinations === undefined ? b.index : b.index % combinations) % s !== k || b.index >= battles) throw new CampaignError(`${out} holds battle ${b.index}, which is not of shard ${k}/${s} of ${battles} battles`);
+    if ((tries === undefined ? b.index : b.index % tries.length) % s !== k || b.index >= battles) throw new CampaignError(`${out} holds battle ${b.index}, which is not of shard ${k}/${s} of ${battles} battles`);
     if (b.index < from) throw new CampaignError(`${out} holds battle ${b.index}, which is below the first battle ${from}`);
     done.set(b.index, b);
   }
   let written = 0;
-  for (const index of leftToPlay(shard, battles, from, combinations, done)) {
+  for (const index of leftToPlay(shard, battles, from, tries, done)) {
     let recorded: Awaited<ReturnType<ShardPorts["record"]>>;
     try {
       recorded = await ports.record(index);
@@ -518,7 +518,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     const natural = nativeOf(engine, values, repoRoot, seams, "natural");
     const forced = nativeOf(engine, values, repoRoot, seams, "forced");
     try {
-      return { written: await runShard({ record: targeted.record, progress: targeted.progress, natural, forced, classes, source: targeted.source, shown, combinations: targeted.drawn.possible.length, log }, [k, s], battles, values.out, count("from", values.from, 0)) };
+      return { written: await runShard({ record: targeted.record, progress: targeted.progress, natural, forced, classes, source: targeted.source, shown, tries: triesOf(targeted.drawn), log }, [k, s], battles, values.out, count("from", values.from, 0)) };
     } finally {
       natural.close();
       forced.close();
