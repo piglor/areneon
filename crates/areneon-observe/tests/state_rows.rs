@@ -71,8 +71,8 @@ fn texts(list: &Value) -> Vec<String> {
 /// The queries of one file under `set`, each with the builders' rows and the block the reference read.
 fn queries(set: &str, file: &Value, wanted: &[Value]) -> Vec<OwnedQuery> {
     let battle = read(&root().join(file["file"].as_str().unwrap()));
-    let seat = file["seat"].as_str().unwrap();
-    let lines = texts(&battle["channels"][seat]["lines"]);
+    let player = file["seat"].as_str().unwrap();
+    let lines = texts(&battle["channels"][player]["lines"]);
     let candidates: BTreeMap<u64, Vec<String>> = file["requests"]
         .as_array()
         .unwrap()
@@ -89,8 +89,8 @@ fn queries(set: &str, file: &Value, wanted: &[Value]) -> Vec<OwnedQuery> {
             assert_eq!(want[0].as_u64(), Some(index));
             let block = &want[2];
             OwnedQuery {
-                player: seat.to_owned(),
-                team: battle["teams"][seat].as_array().unwrap().clone(),
+                player: player.to_owned(),
+                team: battle["teams"][player].as_array().unwrap().clone(),
                 kind: "battle".to_owned(),
                 log: lines[..=usize::try_from(index).unwrap()].to_vec(),
                 candidates: candidates[&index]
