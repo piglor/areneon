@@ -270,8 +270,8 @@ describe("whether a battle reached its combination", () => {
 
 // The players of these battles know both teams and what the battle is for. They exist to compare two engines, so no code that trains,
 // evaluates or serves a policy may reach them.
-const NAMES = /\b(targetedSpec|targetedPool|targetedActor|sourceActor|sourceSet|equalActor|equalLeads)\b|["'][^"']*\/differential-(targeted|changed-source|equal-pairs)(\.ts)?["']/;
-const ALLOWED = new Set(["packages/team-dataset/src/differential-changed-source.ts", "packages/team-dataset/src/differential-equal-pairs.ts", "packages/team-dataset/src/differential-targeted-list.ts", "packages/team-dataset/src/differential-targeted.ts", "packages/team-dataset/src/native-campaign-cli.ts", "packages/team-dataset/src/native-campaign.ts"]);
+const NAMES = /\b(targetedSpec|targetedPool|targetedActor|sourceActor|sourceSet|equalActor|equalLeads|fallenActor|fallenPlan)\b|["'][^"']*\/differential-(targeted|changed-source|equal-pairs|fallen)(\.ts)?["']/;
+const ALLOWED = new Set(["packages/team-dataset/src/differential-changed-source.ts", "packages/team-dataset/src/differential-equal-pairs.ts", "packages/team-dataset/src/differential-fallen.ts", "packages/team-dataset/src/differential-targeted-list.ts", "packages/team-dataset/src/differential-targeted.ts", "packages/team-dataset/src/native-campaign-cli.ts", "packages/team-dataset/src/native-campaign.ts"]);
 const SKIP = new Set(["node_modules", "dist", "vendor", "fixtures", "test", "tests", "coverage", "private-data", "docs", "__pycache__", "target"]);
 
 const scan = (file: string, text: string): string[] => (NAMES.test(text) && !ALLOWED.has(file) ? [file] : []);
@@ -296,6 +296,7 @@ describe("the actor that knows both teams", () => {
     expect(readFileSync(join(ROOT, "packages/team-dataset/src/native-campaign.ts"), "utf8")).toContain('import type { Reached } from "./differential-targeted.ts"');
     expect(scan("packages/showdown-bridge/src/generation-session.ts", "targetedSpec(e, s, p, 1, 2);")).toHaveLength(1);
     expect(scan("packages/team-dataset/src/loop-pool.ts", 'import { x } from "./differential-targeted.ts";')).toHaveLength(1);
+    expect(scan("packages/team-dataset/src/loop-pool.ts", 'import { x } from "./differential-fallen.ts";')).toHaveLength(1);
     expect(scan("packages/team-dataset/src/loop-pool.ts", 'import { x } from "./differential-battle.ts";')).toEqual([]);
   });
 });

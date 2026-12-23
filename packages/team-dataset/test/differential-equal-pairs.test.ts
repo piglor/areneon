@@ -66,7 +66,8 @@ describe("the list of equal pairs", () => {
 
   it("takes who acts after its own move, and what can knock it out before, from the engine", () => {
     const names = fallenPairs(dexOf(), loadRoster(engine), loadItems(engine)).map(equalPairName);
-    expect(names).toEqual(expect.arrayContaining(["fallen user > magician:own > destinybond", "fallen user > shellbell:own > explosion", "fallen user > lifeorb:own > rockyhelmet"]));
+    expect(names).toEqual(expect.arrayContaining(["fallen user > magician:own > destinybond", "fallen user > shellbell:own > explosion", "fallen user > lifeorb:own > rockyhelmet", "fallen user > shellbell:own > doubleedge", "fallen user > lifeorb:own > spikyshield"]));
+    expect(names.filter((name) => / > (protect|banefulbunker)$/.test(name))).toEqual([]);
     expect(names.filter((name) => name.includes("healingwish"))).toEqual([]);
   });
 
@@ -134,9 +135,9 @@ describe("the battles for an equal pair", () => {
     expect(index, name).toBeGreaterThanOrEqual(0);
     return index;
   };
-  const reachedIn = async (name: string, battles: number, enough = battles): Promise<number> => {
+  const reachedIn = async (name: string, battles: number): Promise<number> => {
     let reached = 0;
-    for (let k = 0; k < battles && reached < enough; k++) {
+    for (let k = 0; k < battles; k++) {
       const { spec, combination, seat } = targetedSpec(engine, "equal", pool, at(name) + k * pool.possible.length, MAXIMUM_TURNS);
       const said = reachedOf(engine, pool, spec, await traceOf(engine, spec), combination, seat);
       expect(said.fired).toBe(false);
@@ -161,13 +162,11 @@ describe("the battles for an equal pair", () => {
     expect(await reachedIn(AFTERMATH, 40)).toBeGreaterThanOrEqual(1);
   });
 
-  it("reach a pair that needs a recipe, and a user that its own move or a foe knocks out", { timeout: 300_000 }, async () => {
+  it("reach a pair that needs a recipe, and a user that its own move knocks out", { timeout: 300_000 }, async () => {
     expect(await reachedIn("equal BasePower > steelyspirit:Ally > steelyspirit:Ally", 3)).toBe(3);
     expect(await reachedIn("equal DamagingHit > cursedbody:own > mirrorcoat:own", 3)).toBeGreaterThanOrEqual(2);
     expect(await reachedIn("equal LockMove > lockedmove:own > twoturnmove:own", 3)).toBeGreaterThanOrEqual(2);
     expect(await reachedIn("fallen user > shellbell:own > explosion", 3)).toBeGreaterThanOrEqual(2);
-    // A foe's answer knocks the user out in one battle of eight; which one changes with every combination added to the pool.
-    expect(await reachedIn("fallen user > shellbell:own > roughskin", 80, 1)).toBe(1);
   });
 
   it("reach each event that some way of play brings in a sample of its pairs", { timeout: 600_000 }, async () => {

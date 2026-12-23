@@ -12,6 +12,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Json, sha256Jcs } from "@areneon/differential";
 import { buildable, readSourceReached, type Roster, sourceActor, type SourceChange, sourceChangeName, sourceChanges, sourceParts, type SourceParts, sourceSet } from "./differential-changed-source.ts";
+import { fallenActor, fallenPlan } from "./differential-fallen.ts";
 import { type EqualPair, type EqualParts, entriesOf, equalActor, equalLeads, equalPairName, equalParts, readEqualPair, recipeActor, recipeSets, type Standing, STANDINGS, withCauses } from "./differential-equal-pairs.ts";
 import { loadItems, loadRoster, type TargetedList } from "./differential-targeted-list.ts";
 
@@ -421,9 +422,7 @@ function equalSpec(engine: Engine, pool: TargetedPool, drawn: { combination: Com
   const seat: Seat = Math.floor(nth / STANDINGS.length) % 2 === 0 ? "p1" : "p2";
   const other: Seat = seat === "p1" ? "p2" : "p1";
   const focus = { side: place(2) === 0 ? ("p1" as const) : ("p2" as const), slot: place(2) };
-  // The user and the foe that answers stand first. The user's ally keeps out of it, for the user itself has to make the last hit.
-  const hits = (of: Seat) => (move: string, slot: number): boolean => (of === other || slot === 0) && move !== "" && pool.dex.moves.get(move).category !== "Status";
-  const free = (of: Seat, first?: Parameters<typeof equalActor>[4]): Actor => equalActor(pair, of, focus, drawer((streams.baseline_seed ^ (of === "p1" ? 0 : 0x9e3779b9)) >>> 0), first, pair.fallen === "foe" ? hits(of) : undefined);
+  const free = (of: Seat, first?: Parameters<typeof equalActor>[4]): Actor => equalActor(pair, of, focus, drawer((streams.baseline_seed ^ (of === "p1" ? 0 : 0x9e3779b9)) >>> 0), first);
   const specOf = (teams: Record<Seat, Member[]>, actors: Record<Seat, Actor>): { spec: TraceSpec; combination: Combination; seat: Seat } => {
     const sets = (team: Member[]): PokemonSet[] => team.map((m) => structuredClone(m.set));
     return { spec: { battle_id: `targeted/${index}`, format_id: ACTIVE_FORMAT, seed: streams.seed, teams: { p1: sets(teams.p1), p2: sets(teams.p2) }, actors, max_turns: Math.min(maxTurns, EQUAL_TURNS) }, combination: drawn.combination, seat };
@@ -439,6 +438,15 @@ function equalSpec(engine: Engine, pool: TargetedPool, drawn: { combination: Com
       throw new Error(`no valid team holds the sets of a recipe: ${combinationName(drawn.combination)}`);
     });
     return specOf({ p1: teams[0] as Member[], p2: teams[1] as Member[] }, { p1: recipeActor(recipe, "p1", free("p1")), p2: recipeActor(recipe, "p2", free("p2")) });
+  }
+  for (let k = 0; k < TRIES; k++) {
+    if (pair.fallen !== "foe" && pair.fallen !== "recoil") break;
+    const plan = fallenPlan(pool.dex, drawn.equal, pair, draw);
+    if (plan === undefined) continue;
+    const { user, ally, foe, partner } = plan.leads;
+    const [mine, theirs] = [[user, ally], [foe, partner]].map((two) => filled(engine, pool, two.map((set) => memberOf(pool.dex, set)), draw));
+    if (mine === undefined || theirs === undefined) continue;
+    return specOf({ [seat]: mine, [other]: theirs } as Record<Seat, Member[]>, { [seat]: fallenActor(plan, "mine", free(seat)), [other]: fallenActor(plan, "theirs", free(other)) } as Record<Seat, Actor>);
   }
   for (let k = 0; k < TRIES; k++) {
     const leads = equalLeads(pool.dex, drawn.equal, pair, standing(nth + Math.floor(k / STANDING_TRIES)), draw);

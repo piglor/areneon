@@ -1610,6 +1610,141 @@
       },
       {
         "a": "magician:own",
+        "b": "bravebird",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "ability": "magician"
+        },
+        "from_b": {
+          "move": "bravebird"
+        }
+      },
+      {
+        "a": "magician:own",
+        "b": "doubleedge",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "ability": "magician"
+        },
+        "from_b": {
+          "move": "doubleedge"
+        }
+      },
+      {
+        "a": "magician:own",
+        "b": "flareblitz",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "ability": "magician"
+        },
+        "from_b": {
+          "move": "flareblitz"
+        }
+      },
+      {
+        "a": "magician:own",
+        "b": "headsmash",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "ability": "magician"
+        },
+        "from_b": {
+          "move": "headsmash"
+        }
+      },
+      {
+        "a": "magician:own",
+        "b": "lightofruin",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "ability": "magician"
+        },
+        "from_b": {
+          "move": "lightofruin"
+        }
+      },
+      {
+        "a": "magician:own",
+        "b": "volttackle",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "ability": "magician"
+        },
+        "from_b": {
+          "move": "volttackle"
+        }
+      },
+      {
+        "a": "magician:own",
+        "b": "wavecrash",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "ability": "magician"
+        },
+        "from_b": {
+          "move": "wavecrash"
+        }
+      },
+      {
+        "a": "magician:own",
+        "b": "wildcharge",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "ability": "magician"
+        },
+        "from_b": {
+          "move": "wildcharge"
+        }
+      },
+      {
+        "a": "magician:own",
+        "b": "woodhammer",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "ability": "magician"
+        },
+        "from_b": {
+          "move": "woodhammer"
+        }
+      },
+      {
+        "a": "magician:own",
         "b": "destinybond",
         "cause": {
           "item": "sitrusberry"
@@ -1621,6 +1756,21 @@
         },
         "from_b": {
           "move": "destinybond"
+        }
+      },
+      {
+        "a": "magician:own",
+        "b": "spikyshield",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "foe",
+        "from_a": {
+          "ability": "magician"
+        },
+        "from_b": {
+          "move": "spikyshield"
         }
       },
       {
@@ -1745,6 +1895,141 @@
       },
       {
         "a": "lifeorb:own",
+        "b": "bravebird",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "lifeorb"
+        },
+        "from_b": {
+          "move": "bravebird"
+        }
+      },
+      {
+        "a": "lifeorb:own",
+        "b": "doubleedge",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "lifeorb"
+        },
+        "from_b": {
+          "move": "doubleedge"
+        }
+      },
+      {
+        "a": "lifeorb:own",
+        "b": "flareblitz",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "lifeorb"
+        },
+        "from_b": {
+          "move": "flareblitz"
+        }
+      },
+      {
+        "a": "lifeorb:own",
+        "b": "headsmash",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "lifeorb"
+        },
+        "from_b": {
+          "move": "headsmash"
+        }
+      },
+      {
+        "a": "lifeorb:own",
+        "b": "lightofruin",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "lifeorb"
+        },
+        "from_b": {
+          "move": "lightofruin"
+        }
+      },
+      {
+        "a": "lifeorb:own",
+        "b": "volttackle",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "lifeorb"
+        },
+        "from_b": {
+          "move": "volttackle"
+        }
+      },
+      {
+        "a": "lifeorb:own",
+        "b": "wavecrash",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "lifeorb"
+        },
+        "from_b": {
+          "move": "wavecrash"
+        }
+      },
+      {
+        "a": "lifeorb:own",
+        "b": "wildcharge",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "lifeorb"
+        },
+        "from_b": {
+          "move": "wildcharge"
+        }
+      },
+      {
+        "a": "lifeorb:own",
+        "b": "woodhammer",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "lifeorb"
+        },
+        "from_b": {
+          "move": "woodhammer"
+        }
+      },
+      {
+        "a": "lifeorb:own",
         "b": "destinybond",
         "cause": {
           "item": "sitrusberry"
@@ -1756,6 +2041,21 @@
         },
         "from_b": {
           "move": "destinybond"
+        }
+      },
+      {
+        "a": "lifeorb:own",
+        "b": "spikyshield",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "foe",
+        "from_a": {
+          "item": "lifeorb"
+        },
+        "from_b": {
+          "move": "spikyshield"
         }
       },
       {
@@ -1880,6 +2180,141 @@
       },
       {
         "a": "shellbell:own",
+        "b": "bravebird",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "shellbell"
+        },
+        "from_b": {
+          "move": "bravebird"
+        }
+      },
+      {
+        "a": "shellbell:own",
+        "b": "doubleedge",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "shellbell"
+        },
+        "from_b": {
+          "move": "doubleedge"
+        }
+      },
+      {
+        "a": "shellbell:own",
+        "b": "flareblitz",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "shellbell"
+        },
+        "from_b": {
+          "move": "flareblitz"
+        }
+      },
+      {
+        "a": "shellbell:own",
+        "b": "headsmash",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "shellbell"
+        },
+        "from_b": {
+          "move": "headsmash"
+        }
+      },
+      {
+        "a": "shellbell:own",
+        "b": "lightofruin",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "shellbell"
+        },
+        "from_b": {
+          "move": "lightofruin"
+        }
+      },
+      {
+        "a": "shellbell:own",
+        "b": "volttackle",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "shellbell"
+        },
+        "from_b": {
+          "move": "volttackle"
+        }
+      },
+      {
+        "a": "shellbell:own",
+        "b": "wavecrash",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "shellbell"
+        },
+        "from_b": {
+          "move": "wavecrash"
+        }
+      },
+      {
+        "a": "shellbell:own",
+        "b": "wildcharge",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "shellbell"
+        },
+        "from_b": {
+          "move": "wildcharge"
+        }
+      },
+      {
+        "a": "shellbell:own",
+        "b": "woodhammer",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "recoil",
+        "from_a": {
+          "item": "shellbell"
+        },
+        "from_b": {
+          "move": "woodhammer"
+        }
+      },
+      {
+        "a": "shellbell:own",
         "b": "destinybond",
         "cause": {
           "item": "sitrusberry"
@@ -1891,6 +2326,21 @@
         },
         "from_b": {
           "move": "destinybond"
+        }
+      },
+      {
+        "a": "shellbell:own",
+        "b": "spikyshield",
+        "cause": {
+          "item": "sitrusberry"
+        },
+        "event": "AfterMoveSecondarySelf",
+        "fallen": "foe",
+        "from_a": {
+          "item": "shellbell"
+        },
+        "from_b": {
+          "move": "spikyshield"
         }
       },
       {

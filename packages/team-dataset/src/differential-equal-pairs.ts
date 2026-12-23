@@ -17,6 +17,7 @@ import { join } from "node:path";
 import type { BattleTrace } from "@areneon/differential/battle";
 import { type Actor, type Engine, type PokemonSet, randomBelow } from "@areneon/showdown-bridge";
 import type { Roster, SourceDex, SourceMove } from "./differential-changed-source.ts";
+import { fallenParts } from "./differential-fallen.ts";
 
 export const EQUAL_RECIPES_FILE = join(import.meta.dirname, "../../../config/differential/equal-handler-recipes.v2.json");
 export const EQUAL_PAIRS_FILE = join(import.meta.dirname, "../../../config/differential/equal-handler-pairs.v2.json");
@@ -38,8 +39,8 @@ export interface EqualPair {
   cause?: Bringer;
   /** The battle that brings the two together, where drawn leads do not. */
   recipe?: Recipe;
-  /** The holder of `a` is knocked out by its own move (`own`: it learns the move itself) or by what a foe answers with. */
-  fallen?: "own" | "foe";
+  /** The holder of `a` is knocked out by its own move (`own`: it learns the move itself), by that move's recoil, or by what a foe answers with. */
+  fallen?: "own" | "recoil" | "foe";
 }
 /** A Pokemon of a recipe; what it does not say is plain. */
 export type RecipeSet = Pick<PokemonSet, "species" | "ability" | "moves"> & Partial<Pick<PokemonSet, "item" | "nature" | "gender" | "evs">>;
@@ -111,7 +112,7 @@ const AFTER_OWN_MOVE = "AfterMoveSecondarySelf";
 
 /**
  * Every ability and item that acts after its holder's own move, with everything that can have knocked the holder out by then: its own move,
- * Destiny Bond, or an ability or item of a foe that hurts whoever hits it. One Pokemon of each side holds an item that could be taken.
+ * its recoil, Destiny Bond, a shield, or an ability or item of a foe that hurts whoever hits it. One Pokemon of each side holds an item that could be taken.
  */
 export function fallenPairs(dex: SourceDex, roster: readonly Roster[], items: readonly string[]): EqualPair[] {
   const known = (of: string[]): string[] => [...new Set(of)].sort();
@@ -119,9 +120,11 @@ export function fallenPairs(dex: SourceDex, roster: readonly Roster[], items: re
   const acts = (effect: unknown): boolean => typeof (effect as Record<string, unknown>)[`on${AFTER_OWN_MOVE}`] === "function";
   const hurts = (effect: unknown): boolean => /\bdamage\(/.test(String((effect as Record<string, unknown>)["onDamagingHit"]));
   const holders: Bringer[] = [...abilities.filter((id) => acts(dex.abilities.get(id))).map((ability) => ({ ability })), ...items.filter((id) => acts(dex.items.get(id))).map((item) => ({ item }))];
-  const ways: [Bringer, "own" | "foe"][] = [
+  const shields = (id: string): boolean => (dex.moves.get(id) as PairMove).stallingMove === true && /\bdamage\(/.test(codeOf((dex.moves.get(id) as unknown as { condition?: unknown }).condition));
+  const ways: [Bringer, "own" | "recoil" | "foe"][] = [
     ...moves.filter((id) => (dex.moves.get(id) as PairMove).selfdestruct !== undefined && dex.moves.get(id).category !== "Status").map((move): [Bringer, "own"] => [{ move }, "own"]),
-    ...moves.filter((id) => id === "destinybond").map((move): [Bringer, "foe"] => [{ move }, "foe"]),
+    ...moves.filter((id) => (dex.moves.get(id) as PairMove).recoil !== undefined).map((move): [Bringer, "recoil"] => [{ move }, "recoil"]),
+    ...moves.filter((id) => id === "destinybond" || shields(id)).map((move): [Bringer, "foe"] => [{ move }, "foe"]),
     ...abilities.filter((id) => hurts(dex.abilities.get(id))).map((ability): [Bringer, "foe"] => [{ ability }, "foe"]),
     ...items.filter((id) => hurts(dex.items.get(id))).map((item): [Bringer, "foe"] => [{ item }, "foe"]),
   ];
@@ -242,6 +245,7 @@ const LEAD_TRIES = 300;
 
 /** The species that can bring each handler of a pair; undefined when the format has none for one of them, or none two of one Speed. */
 export function equalParts(dex: SourceDex, entries: readonly Entry[], pair: EqualPair): EqualParts | undefined {
+  if (pair.fallen === "foe" || pair.fallen === "recoil") return fallenParts(dex, entries, pair);
   const able = ({ ability, item, move }: Bringer): Entry[] =>
     entries.filter((e) => (ability === undefined || e.roster.abilities.includes(ability)) && (move === undefined || e.roster.moves.includes(move)) && (item === undefined || e.stone === ""));
   const [a, b] = [able(pair.from_a), able(pair.from_b)];
@@ -374,18 +378,14 @@ export function recipeActor(recipe: Recipe, own: "p1" | "p2", after: Actor): Act
   };
 }
 
-/** Less than a bringing move at its place has, more than any other move. */
-const HUNT = 6;
-
 /** One turn in this many is free for a change of the Pokemon, from the third on; without one no entry hazard would ever meet anybody. */
 const SWITCH = 5;
 
 /**
  * The player of one side: Mega Evolution at once, then half of the time the move that brings a handler, half of the time any move, at any
  * target. The bringing moves of both sides aim at one place (`focus`: the side it belongs to, and the slot), so that two conditions can meet on one Pokemon.
- * `hits` are the attacks a slot makes on the foe opposite the first place, before all else: both sides wear each other down where a holder has to fall.
  */
-export function equalActor(pair: EqualPair, own: "p1" | "p2", focus: { side: "p1" | "p2"; slot: number }, draw: (n: number) => number, first?: { move: string; slot: number; target: string }, hits?: (move: string, slot: number) => boolean): Actor {
+export function equalActor(pair: EqualPair, own: "p1" | "p2", focus: { side: "p1" | "p2"; slot: number }, draw: (n: number) => number, first?: { move: string; slot: number; target: string }): Actor {
   const bringing = [pair.from_a.move, pair.from_b.move, pair.cause?.move].filter((m) => m !== undefined);
   const at = focus.side === own ? `-${focus.slot + 1}` : String(focus.slot + 1);
   let turn = 0;
@@ -407,7 +407,7 @@ export function equalActor(pair: EqualPair, own: "p1" | "p2", focus: { side: "p1
       const id = body.active?.[slot]?.moves[Number(nth) - 1]?.id ?? "";
       if (turn === 1 && first?.slot === slot && first.move === id && first.target === target) return 30;
       const brings = bringing.includes(id) ? (/^-?\d$/.test(target) ? (target === at ? 9 : 2) : 9) : 0;
-      return 1 + (action.endsWith(" mega") ? 20 : 0) + (bring[slot] === true && brings > 0 ? brings : Number(nth) === wanted[slot] ? 5 : 0) + (target === "1" && hits?.(id, slot) === true ? HUNT : 0);
+      return 1 + (action.endsWith(" mega") ? 20 : 0) + (bring[slot] === true && brings > 0 ? brings : Number(nth) === wanted[slot] ? 5 : 0);
     };
     const scored = all.map((choice) => ({ choice, sum: choice.split(", ").reduce((sum, action, slot) => sum + points(action, slot), 0) }));
     const best = Math.max(...scored.map((s) => s.sum));
@@ -427,6 +427,7 @@ interface Listener {
   index?: number;
 }
 interface Fallen {
+  hp?: number;
   fainted?: boolean;
   ability?: string;
   item?: string;
@@ -435,6 +436,7 @@ interface WatchedBattle {
   findEventHandlers(target: unknown, event: string, source?: unknown): Listener[];
   fieldEvent(event: string, targets?: unknown): unknown;
   speedSort(list: unknown[], comparator?: unknown): void;
+  faintQueue: { target: unknown; effect?: { id?: string } | null }[];
   runEvent(event: string, target?: unknown, source?: unknown, by?: { id?: string } | string | null, ...rest: unknown[]): unknown;
   effect?: { id?: string };
   activeMove?: { id?: string } | null;
@@ -460,6 +462,12 @@ export function bothCollected(list: readonly Listener[], pair: EqualPair): boole
   return list.some((x) => named(x, pair.a) && list.some((y) => y !== x && named(y, pair.b) && same(x, y)));
 }
 
+/** Destiny Bond and Final Gambit take a Pokemon without a name for it. */
+const UNNAMED = "";
+const idOfEffect = (effect: { id?: string } | string | null | undefined): string => (typeof effect === "string" ? effect : (effect?.id ?? UNNAMED));
+/** Whether the user fell in the way of the pair: by the name that the engine has for it. */
+const felledBy = (pair: EqualPair, name: string): boolean => name === (pair.fallen === "recoil" ? "recoil" : ["destinybond", "finalgambit"].includes(idOf(pair.from_b)) ? UNNAMED : idOf(pair.from_b));
+
 /** Plays the battle of a trace again and tells whether its pair was ever collected. Only this one battle object is watched; the engine's classes stay as they are. */
 export function readEqualPair(engine: Engine, trace: BattleTrace, pair: EqualPair): boolean {
   const Battle = (engine.sim as unknown as { Battle: new (options: Record<string, unknown>) => WatchedBattle }).Battle;
@@ -467,15 +475,19 @@ export function readEqualPair(engine: Engine, trace: BattleTrace, pair: EqualPai
   const battle = new Battle({ formatid: trace.format_id, seed: trace.seed, p1: { name: "p1", team: structuredClone(trace.teams.p1) } });
   const { findEventHandlers, fieldEvent, speedSort, runEvent } = battle;
   let field: string | undefined;
+  /** What took each Pokemon that fell. */
+  const felled = new Map<unknown, string>();
   const cause = pair.cause === undefined ? undefined : idOf(pair.cause);
   let by: string | undefined;
   /** Whether the event that is run now comes from the cause: it is named as its source, it is what runs, or it is the move in use. */
   const caused = (self: WatchedBattle): boolean => cause === undefined || [by, self.effect?.id, self.activeMove?.id].includes(cause);
   battle.runEvent = function (this: WatchedBattle, event, target, source, from, ...rest) {
     if (pair.fallen !== undefined && event === pair.event) {
-      const { fainted, ability, item } = target as Fallen;
-      met ||= fainted === true && [ability, item].includes(idOf(pair.from_a));
+      const { hp, ability, item } = target as Fallen;
+      const fell = hp === 0 ? (felled.get(target) ?? idOfEffect(battle.faintQueue.find((f) => f.target === target)?.effect)) : undefined;
+      met ||= fell !== undefined && [ability, item].includes(idOf(pair.from_a)) && felledBy(pair, fell);
     }
+    if (event === "Faint") felled.set(target, idOfEffect(from));
     const before = by;
     by = typeof from === "string" ? from : from?.id;
     try {
