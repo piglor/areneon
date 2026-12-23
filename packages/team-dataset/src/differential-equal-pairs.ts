@@ -484,7 +484,9 @@ export function readEqualPair(engine: Engine, trace: BattleTrace, pair: EqualPai
   battle.runEvent = function (this: WatchedBattle, event, target, source, from, ...rest) {
     if (pair.fallen !== undefined && event === pair.event) {
       const { hp, ability, item } = target as Fallen;
-      const fell = hp === 0 ? (felled.get(target) ?? idOfEffect(battle.faintQueue.find((f) => f.target === target)?.effect)) : undefined;
+      // A fall that the engine has not gone through yet comes first: one that was revived has an older one on record.
+      const open = battle.faintQueue.find((f) => f.target === target);
+      const fell = hp !== 0 ? undefined : open === undefined ? felled.get(target) : idOfEffect(open.effect);
       met ||= fell !== undefined && [ability, item].includes(idOf(pair.from_a)) && felledBy(pair, fell);
     }
     if (event === "Faint") felled.set(target, idOfEffect(from));
