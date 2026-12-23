@@ -23,6 +23,7 @@ from typing import Any
 from areneon_contracts.contracts import jcs
 from areneon_ml.loop import pair_campaign
 from areneon_ml.loop.native_check_rule import RULE_FILE
+from areneon_ml.regulation import engine_data_path
 
 ROOT = Path(__file__).resolve().parents[3]
 PYTHON = sys.executable
@@ -82,7 +83,7 @@ def main(work: Path) -> int:
     config, run_dir = work / "config.json", work / "run"
     call(node, "--input-type=module", "-e", CONFIG, str(config), cwd=ROOT / "packages/team-dataset")
     raw = json.loads(config.read_text())
-    table = ROOT / "fixtures/showdown" / raw["format_id"] / "engine-data.json"
+    table = engine_data_path(raw["format_id"])
     common = ("--engine-data", str(table), "--node", node)
     call(PYTHON, "-m", "areneon_ml.loop", "run", "--config", str(config), "--run-dir",
          str(run_dir), "--generations", "1", *common, "--worker-python", PYTHON)  # fmt: skip

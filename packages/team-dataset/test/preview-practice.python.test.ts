@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeFormatSample, pairFeatureSetup, type PolicyQueryInput, policyId, readTrainingExample, readTrainingRunConfig } from "@areneon/showdown-bridge";
+import { activeFormatSample, engineDataPath, pairFeatureSetup, type PolicyQueryInput, policyId, readTrainingExample, readTrainingRunConfig } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { readEpisode } from "../../showdown-bridge/src/episode-io.ts";
@@ -23,7 +23,7 @@ import { engine, FORMAT } from "./support.ts";
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
 const SOURCES = join(ROOT, "packages/team-dataset/src/preview-practice");
-const DATA = join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json");
+const DATA = engineDataPath(FORMAT);
 
 type RawConfig = Record<string, unknown> & { model: { encoder: { options?: unknown } } };
 const rawConfig = (): RawConfig => activeFormatSample(JSON.parse(readFileSync(join(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"), "utf8"))) as RawConfig;
@@ -104,7 +104,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const dataset_hash = verifiedDatasetHash(engine, join(DATASETS, "fixtures-v1"), FORMAT);
     const small = smallDesign();
     design = { ...small, showdown_commit: engine.commit, halves: small.halves.map((h) => ({ ...h, dataset_hash })), pair: { ...pair, sample_policy_id: policyId(pair, "sample", {}, hash), encoder_version: preview.encoder_version } };
-    files = { run_dir: dir, datasets_dir: DATASETS, python: PYTHON };
+    files = { run_dir: dir, datasets_dir: DATASETS, python: PYTHON, engine_data: DATA };
     setup = openSetup(design, files);
     await setup.start();
     teams = (await answer(setup, { kind: "teams", matchup: 0 })) as MatchupTeams;

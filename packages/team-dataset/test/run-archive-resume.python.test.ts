@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { InMemoryObjectStore } from "@areneon/object-store";
-import { ACTIVE_FORMAT, generationName } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, engineDataPath, generationName } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { indexesPrefix, openRun, runArchiveLayout, sha256Of } from "../src/run-archive.ts";
 import { pullRun } from "../src/run-archive-pull.ts";
@@ -24,7 +24,7 @@ import { engine } from "./support.ts";
 
 const ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
-const DATA = join(ROOT, "fixtures/showdown", ACTIVE_FORMAT, "engine-data.json");
+const DATA = engineDataPath(ACTIVE_FORMAT);
 /** Names the processes of one run, wherever they went: it is in the environment of every one. */
 const MARK = "ARENEON_DRILL_MARK";
 const env = { ...(process.env.SHOWDOWN_DIR ? { SHOWDOWN_DIR: process.env.SHOWDOWN_DIR } : {}) };

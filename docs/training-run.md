@@ -92,6 +92,11 @@ policy worker stays on CPU torch from the root environment, unless the run's con
 `generation.inference.device: cuda` (section 11), which starts the play workers from
 the GPU environment instead.
 
+`--engine-data` names the engine-derived table of the run's format, and each format has the version
+`config/regulation/engine-data.json` gives it: `engine-data-2.json` for `gen9championsvgc2026regmd`,
+`engine-data.json` for `gen9championsvgc2026regmc` (the commands below use that one). An older table than the
+format's is refused, and the message names the file to give.
+
 ```bash
 ml/gpu-env/.venv/bin/python -m areneon_ml.loop run --config my-run.json \
   --run-dir .tmp/runs/my-run --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
