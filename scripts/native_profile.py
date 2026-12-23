@@ -550,6 +550,7 @@ def lineage_step(
             str(generations),
             "--backend-ledger",
             str(ledger),
+            "--unaudited-experiment",
             "--worker-python",
             str(root / ".venv/bin/python"),
             "--node",

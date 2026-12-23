@@ -27,6 +27,13 @@ export interface PinFacts {
   decisions: { id: string; digest: string; revive: boolean }[];
 }
 
+type Recorded = typeof bridge.withRecordedSwitches;
+/**
+ * An older pin's checkout has no such export: there the request is listed as it stands. The corpora hold no own switch that
+ * waits at a forced switch, so both checkouts list alike; if one ever does, the two pins' digests differ and the check says so.
+ */
+const recorded = (bridge as { withRecordedSwitches?: Recorded }).withRecordedSwitches ?? (((request) => request) as Recorded);
+
 const sha256 = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
 
 /** The corpora of a repository root: the committed battle directories and the two single-battle revival fixtures. */
@@ -71,7 +78,7 @@ export function collectFacts(engine: Engine, runConfig: unknown, format: string,
           if (!line.startsWith("|request|")) return;
           const decoded = bridge.decodeRequest(line.slice("|request|".length));
           if (decoded.phase === "wait") return;
-          const candidates = bridge.enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+          const candidates = bridge.enumerateCandidates(recorded(decoded, lines, i)).candidates.map(({ choice, pending }) => ({ choice, pending }));
           const channel = bridge.playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
           const features = bridge.buildFeatures(engine, configs, channel, team, candidates, memo, set) as { feature_set: string; rows: unknown };
           const digest = sha256(bridge.jcs({ feature_set: features.feature_set, rows: features.rows } as never));

@@ -13,6 +13,7 @@ export {
   enumerateCandidates,
   EnumerationError,
 } from "./choices.ts";
+export { CANDIDATE_RULE, decisionWaiting, episodeWaiting, type OwnChoice, turnChoiceKnown, waitingSlots, withoutTurnChoice, withRecordedSwitches, withTakenSlots, withTurnChoice, withWaitingSwitches } from "./waiting-switches.ts";
 export {
   type ChoiceJudge,
   CloneJudge,
@@ -111,11 +112,15 @@ export {
   NativeRecordError,
   nativeEpisodeSource,
   nativeSeatEpisodes,
+  NATIVE_CANDIDATE_RULE,
   type NativeForfeit,
   type NativeGameRecord,
   type NativePool,
   type NativeSkip,
+  SKIP_CAUSES,
   SKIP_READER_CAPACITY,
+  SKIP_REFUSED_CHOICE,
+  type SkipCause,
   skipCap,
 } from "./native-episode.ts";
 export { NativeAuditError, type NativeAttemptResult, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
@@ -183,6 +188,7 @@ export {
   type DecodedRequest,
   decodeRequest,
   type JsonObject,
+  type ListedRequest,
   type ParsedRequest,
   parseRequest,
   RequestDecodeError,

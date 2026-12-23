@@ -1,3 +1,4 @@
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { enumerateCandidates, loadEngine, loadRulesSnapshot, resolveFormat, teamHash } from "@areneon/showdown-bridge";
@@ -848,7 +849,7 @@ describe("reconnectEvidence", () => {
       // The held choice is in the bot's own notation, and is one of the request's candidates.
       expect(evidence?.choice === undefined).toBe(recording.drop?.when !== "after_choice");
       if (evidence?.choice !== undefined) {
-        expect(enumerateCandidates(evidence.resent).candidates.map((c) => c.choice)).toContain(evidence.choice);
+        expect(enumerateCandidates(withoutTurnChoice(evidence.resent)).candidates.map((c) => c.choice)).toContain(evidence.choice);
       }
     }
   });

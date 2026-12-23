@@ -1,3 +1,4 @@
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { ajvFor } from "@areneon/schema/ajv";
@@ -122,7 +123,7 @@ function play(battle: SimBattle, pick: (set: LegalChoiceSet) => string, maxTurns
       seq[side.id] = (seq[side.id] ?? 0) + 1;
       const judge = new CloneJudge(engine, battle, side.id);
       const set = legalChoiceSet({
-        request: { ...decoded, request_seq: seq[side.id] as number },
+        request: withoutTurnChoice({ ...decoded, request_seq: seq[side.id] as number }),
         showdown_commit: engine.commit,
         judge,
       });
@@ -210,7 +211,7 @@ describe("the engine accepts every non-pending candidate", () => {
     const decoded = decodeSide(battle);
     const judge = new CloneJudge(engine, battle, "p1");
     const set = legalChoiceSet({
-      request: { ...decoded, request_seq: 2 },
+      request: withoutTurnChoice({ ...decoded, request_seq: 2 }),
       showdown_commit: engine.commit,
       judge,
     });
@@ -300,13 +301,13 @@ describe("legalChoiceSet", () => {
   });
   const run = (judge: ChoiceJudge | null): LegalChoiceSet =>
     legalChoiceSet({
-      request: preview(),
+      request: withoutTurnChoice(preview()),
       showdown_commit: engine.commit,
       judge,
     });
 
   it("carries the server's rqid when the request has one, never otherwise", () => {
-    const withRqid = legalChoiceSet({ request: { ...preview(), rqid: 7 }, showdown_commit: engine.commit, judge: null });
+    const withRqid = legalChoiceSet({ request: withoutTurnChoice({ ...preview(), rqid: 7 }), showdown_commit: engine.commit, judge: null });
     expect(withRqid.rqid).toBe(7);
     expectContract(withRqid);
     expect(run(null)).not.toHaveProperty("rqid");
@@ -339,7 +340,7 @@ describe("legalChoiceSet", () => {
     const hashes: string[] = [];
     const request = preview();
     legalChoiceSet({
-      request,
+      request: withoutTurnChoice(request),
       showdown_commit: engine.commit,
       judge: {
         judge: (hash, choices) => (
@@ -370,7 +371,7 @@ describe("legalChoiceSet", () => {
       },
     };
     const set = legalChoiceSet({
-      request: { ...decoded, request_seq: 2 },
+      request: withoutTurnChoice({ ...decoded, request_seq: 2 }),
       showdown_commit: engine.commit,
       judge,
     });

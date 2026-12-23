@@ -1,3 +1,4 @@
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { describe, expect, it } from "vitest";
 import { type ChoiceCase, loadCorpus } from "../src/choice-corpus.ts";
 import {
@@ -440,7 +441,7 @@ describe("judgeSubmission (the SubmissionJudge)", () => {
 });
 
 function record0(): RequestRecord {
-  return { phase: "move", player: "p1", request_hash: "0".repeat(64), request: {}, request_seq: 1 };
+  return withoutTurnChoice({ phase: "move", player: "p1", request_hash: "0".repeat(64), request: {}, request_seq: 1 });
 }
 function legal0(): LegalChoiceSet {
   return {

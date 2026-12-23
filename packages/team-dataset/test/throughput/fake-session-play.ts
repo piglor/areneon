@@ -27,11 +27,11 @@ const phase = (text: string): void => {
 };
 phase(`${JSON.stringify({ cpu_ms: 7, phase: "start", process: "fake", wall_ms: 9 })}\nnot a phase line\n`);
 console.log(JSON.stringify({ kind: "session", format: "generation-session/1" }));
-// FAKE_CHILDREN=dir starts two children that outlive a careless kill: a plain one, and one in a process group of its own that stays in this session (job control); their pids go in dir.
+// FAKE_CHILDREN=dir starts two children that outlive a careless kill: a plain one, and one in a process group of its own that stays in this session (job control, which bash has without a terminal and dash has not); their pids go in dir.
 if (process.env.FAKE_CHILDREN !== undefined) {
   const dir = process.env.FAKE_CHILDREN;
   appendFileSync(`${dir}/plain`, String(spawn("sleep", ["60"], { stdio: "ignore" }).pid));
-  spawn("sh", ["-c", `set -m; sleep 60 & echo $! > ${dir}/grouped; wait`], { stdio: "ignore" });
+  spawn("bash", ["-c", `set -m; sleep 60 & echo $! > ${dir}/grouped; wait`], { stdio: "ignore" });
 }
 if (process.env.FAKE_CLOSE !== undefined) process.stdout.end();
 const burn = (ms: number): void => {

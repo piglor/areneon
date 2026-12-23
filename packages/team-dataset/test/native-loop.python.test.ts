@@ -68,7 +68,8 @@ describe.skipIf(!ready && !REQUIRED)("the native backend through the real loop",
     "-I", "-m", "areneon_ml.loop", "run", "--config", config, "--run-dir", runDir, "--engine-data", DATA,
     "--generations", String(generations), "--node", process.execPath, "--worker-python", PYTHON, ...extra,
   ];
-  const withLedger = ["--backend-ledger", LEDGER];
+  // The path without the wave: no tensor audit compares its games.
+  const withLedger = ["--backend-ledger", LEDGER, "--unaudited-experiment"];
   const run = (config: string, runDir: string, ...extra: string[]): RunSummary => JSON.parse(execFileSync(PYTHON, args(config, runDir, GENERATIONS, ...extra), { encoding: "utf8", env: process.env, maxBuffer: 1 << 26 })) as RunSummary;
   const manifest = (runDir: string, g: number) => json<{ training_set_hash: string | null; checkpoints: Record<string, string> }>(runDir, "generations", gen(g), "manifest.json");
   const games = (runDir: string, g: number): GameRow[] => json<{ games: GameRow[] }>(runDir, "generations", gen(g), "generation.json").games;

@@ -51,7 +51,8 @@ REFUSALS = {
     "probe_not_served": "the run config names a native probe, which native play does not serve yet",
     "native_play_slow": "the run config names a native engine, but the start has neither"
     " --native-profile nor --native-wave, so the run would play on the slow path; give"
-    " --native-profile config/native-play/<name>.json, or --allow-slow-native to want it so",
+    " --native-profile config/native-play/<name>.json, or to want it so --allow-slow-native"
+    " and, among the run's own options, --unaudited-experiment",
     "native_profile_missing": "--native-wave without --native-profile plays with settings no speed"
     " test describes; give --native-profile config/native-play/<name>.json, or"
     " --unmeasured-native-settings to type them by hand",
@@ -225,7 +226,7 @@ def _host_codes(start: Start, raw: Mapping[str, Any]) -> list[str]:
 
 def _native_play_codes(start: Start, raw: Mapping[str, Any], names: Sequence[str]) -> list[str]:
     """What keeps a native run from the fast play. The run command itself takes a start on the
-    slow path without a word, and only the time of its games shows it."""
+    slow path with ``--unaudited-experiment``, which says nothing about its speed."""
     backends = raw.get("generation", {}).get("backends", [])
     if all(b.get("kind") == "probe-native" for b in backends) or "--native-profile" in names:
         return []
