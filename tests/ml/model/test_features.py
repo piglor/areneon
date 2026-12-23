@@ -40,6 +40,7 @@ from areneon_ml.model.gamedata import NONE, RESERVED
 from areneon_ml.model.network import ConfigError, ModelConfig, init_network
 from areneon_ml.model.options import (
     CANDIDATE_FEATURES,
+    OPPONENT_SHEET,
     FeatureSetOption,
     OptionError,
     feature_set,
@@ -100,7 +101,7 @@ def test_the_option_reads_an_object_with_a_supported_set_and_a_hash() -> None:
         1,
         {"feature_set": "probe-damage/1"},
         {**SET, "extra": 1},
-        {**SET, "feature_set": "probe-damage/4"},
+        {**SET, "feature_set": "probe-damage/9"},
         {**SET, "feature_set_hash": "A" * 64},
         {**SET, "feature_set_hash": "0" * 63},
     ):
@@ -408,3 +409,16 @@ def test_the_fainted_foe_is_found_in_the_engine_s_numbering() -> None:
     no_first = rows_without(down, lambda r: r["target"] != 1)
     with pytest.raises(EncodingError, match="no candidate_features row"):
         ENCODE.encode(no_first)
+
+
+def test_the_corrected_sets_have_the_first_sets_rows_and_the_sheet_one_needs_the_sheet() -> None:
+    """``/4`` and the sheet set are read as ``/1``: the same columns, no array beside the rows."""
+    for name in ("probe-damage/4", "probe-damage-sheet/1"):
+        assert rows_of.array_names(name) == ()
+        assert not rows_of.reads_outcomes(name)
+    sheet_rows = {**SET, "feature_set": "probe-damage-sheet/1"}
+    block = {"feature_set": "opponent-sheet/1", "feature_set_hash": "d" * 64}
+    assert read_options("encoder", {CANDIDATE_FEATURES: {**SET, "feature_set": "probe-damage/4"}})
+    assert read_options("encoder", {CANDIDATE_FEATURES: sheet_rows, OPPONENT_SHEET: block})
+    with pytest.raises(OptionError, match="needs the opponent_sheet encoder option"):
+        read_options("encoder", {CANDIDATE_FEATURES: sheet_rows})

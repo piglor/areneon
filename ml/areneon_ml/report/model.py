@@ -55,6 +55,8 @@ from areneon_ml.loop.private_refusals import ByOpponentClass, by_opponent_class
 from areneon_ml.loop.records import family_label
 from areneon_ml.loop.sheet_counts import SheetCounts, read_sheet_counts
 from areneon_ml.loop.sheet_counts import total as sheet_total
+from areneon_ml.loop.state_rows import StateRows
+from areneon_ml.loop.state_rows import total as state_rows_total
 from areneon_ml.progress.ablation import ablation_summary
 from areneon_ml.progress.gap import play_mode_gap
 from areneon_ml.progress.modes import match_extra, match_stem
@@ -213,6 +215,9 @@ class GenerationFacts:
     #: ``synthetic``), summed; None unless a game row carries the split (a pool with a private
     #: component). Numbers only (``loop/private_refusals``).
     sheet_by_opponent: ByOpponentClass | None = None
+    #: The games' damage rows and those without a number by cause, summed; None for a feature set
+    #: that does not count them (``loop/state_rows``).
+    state_rows: StateRows | None = None
 
 
 @dataclass(frozen=True)
@@ -544,6 +549,12 @@ def _sheet_total(games: Sequence[Any]) -> SheetCounts | None:
     return sheet_total(found) if found else None
 
 
+def state_rows_of(games: Sequence[Any]) -> StateRows | None:
+    """The rows' ``feature_state`` summed; None when no row carries one."""
+    found = [g.state_rows for g in games if g.state_rows is not None]
+    return state_rows_total(found) if found else None
+
+
 def by_opponent_of(games: Sequence[Any]) -> ByOpponentClass | None:
     """The rows' ``sheet_by_opponent`` summed per class; None when no row carries one."""
     found = [g.sheet_by_opponent for g in games if g.sheet_by_opponent is not None]
@@ -606,6 +617,7 @@ def _played_generation(
         train,
         sheet=_sheet_total(file.games),
         sheet_by_opponent=by_opponent_of(file.games),
+        state_rows=state_rows_of(file.games),
     )
 
 
