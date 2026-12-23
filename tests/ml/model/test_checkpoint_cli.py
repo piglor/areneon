@@ -23,11 +23,12 @@ from areneon_ml.checkpoint.binding import (
 from areneon_ml.checkpoint.files import checkpoint_bytes, load_checkpoint
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.network import init_network
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
-from .support import FORMAT_DIR, TINY_MODEL, game
+from .support import TINY_MODEL, game
 from .test_provenance import RECORDS, SOURCES, h
 
-ENGINE_DATA = str(FORMAT_DIR / "engine-data.json")
+ENGINE_DATA = str(engine_data_path(ACTIVE_FORMAT))
 
 
 @pytest.fixture

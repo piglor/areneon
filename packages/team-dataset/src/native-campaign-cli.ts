@@ -24,12 +24,11 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { admissionHash, admissionLines, FRESH_BATTLES, type Json, jcs, sha256Jcs } from "@areneon/differential";
 import { type BattleBackend, battleCorpusSummary, type BattleCorpus, type BattleTrace, addBattles, type ShownTable } from "@areneon/differential/battle";
 import { DEFAULT_NATIVE_THREADS, type Judge, NATIVE_BATTLE_FORMAT, nativeBattleBackend, nativeServerCommand } from "@areneon/native-engine-bridge";
-import { type BeliefFeaturesFactory, type Engine, committedBattles, engineDataHash, type GenerationTeamPool, teamHash, frozenPairClient, loadEngine, pairFeatureSetup, pairSheetSetup, PINNED_NINJASK_COMMIT, readEngineDataAny, readTrainingRunConfig, type SheetBuilder } from "@areneon/showdown-bridge";
+import { type BeliefFeaturesFactory, committedBattles, type Engine, engineDataHash, engineDataPath, type GenerationTeamPool, teamHash, frozenPairClient, loadEngine, pairFeatureSetup, pairSheetSetup, PINNED_NINJASK_COMMIT, readEngineDataAny, readTrainingRunConfig, type SheetBuilder } from "@areneon/showdown-bridge";
 import { createBeliefFeatures } from "./belief-features.ts";
 import { buildRecordProblem } from "./native-build-record.ts";
 import { armPoolDetail, parsePoolSpec, PoolSpecError } from "./native-engine-arm-cli.ts";
@@ -480,7 +479,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const identityFile = values["pair-identity"];
   if (identityFile !== undefined && pairDir !== undefined) throw new CampaignUsageError("--pair-identity or --pair-run-dir, not both");
   if (pairDir === undefined && (values["pair-generation"] !== undefined || values["pair-member"] !== undefined || values["pair-python"] !== undefined)) throw new CampaignUsageError("--pair-generation, --pair-member and --pair-python go with --pair-run-dir");
-  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] ?? null, values["pair-python"] as string, values["pair-engine-data"] ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json"), values["encoder-rebind-dir"]);
+  const pair = identityFile !== undefined ? readPairIdentityFile(identityFile) : pairDir === undefined ? undefined : readPairIdentity(pairDir, count("pair-generation", values["pair-generation"], 0), values["pair-member"] ?? null, values["pair-python"] as string, values["pair-engine-data"] ?? engineDataPath(FORMAT), values["encoder-rebind-dir"]);
   const mixes: readonly FreshMix[] | undefined = pair === undefined ? undefined : PAIR_MIXES;
   // A pair that reads the opponent sheet plays half of its battles with open sheets, as its run trains on both kinds.
   const openFormat = pair === undefined ? undefined : openFormatOfPair(pair);
@@ -617,7 +616,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
  * reads the opponent sheet gets blocks of exactly the source its run config names, built from each seat's own channel; `blocks` counts those of the battle begun last.
  */
 export async function pairWorker(engine: Engine, runDir: string, python: string, engineData: string | undefined, pair: PairIdentity, rebindDir?: string, belief: BeliefFeaturesFactory = (context) => createBeliefFeatures(context)): Promise<{ blocks(): BlockCounts | undefined; actors(known: Parameters<typeof pairActorFactory>[0]["known_synthetic"]): ReturnType<typeof pairActorFactory>; beginGame(): Promise<void>; close(): Promise<void> }> {
-  const dataFile = engineData ?? join(dirname(fileURLToPath(import.meta.url)), "../../../fixtures/showdown", FORMAT, "engine-data.json");
+  const dataFile = engineData ?? engineDataPath(FORMAT);
   const config = readTrainingRunConfig(JSON.parse(readFileSync(join(runDir, "run-config.json"), "utf8")));
   const setup = pairFeatureSetup(engine, config, undefined, undefined, rebindDir);
   const sheet = pairSheetSetup(engine, config, belief);
