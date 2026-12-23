@@ -114,6 +114,18 @@ class SheetBlocks(BaseModel):
     ms: Count
 
 
+class DeviceMemory(BaseModel):
+    """
+    Written only for a CUDA learner by a driver that records it: the memory of the learner's device at the end of the training phase, before the learner gives its cache back. in_use counts every process on the device (the learner, and an inference service that stays resident between generations), so with peak_accelerator_reserved_bytes it says how much the other processes held; total is what the device has. A diagnostic outside every hash.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+    )
+    in_use: Count
+    total: Count
+
+
 class TensorAudit(BaseModel):
     """
     The tensor audit of this generation's natively played games (ADR-032 section 5.4): the writers rebuilt each audited decision's tensors from the written Episode and compared digests with the ones recorded at play time. mode is full (every decision; the first clean generations) or sampled; checked counts the decisions compared, mismatched those whose digest differed (a mismatch fails the attempt, so a committed generation records 0), and ms is the writers' wall-clock time spent auditing, reported apart because it is play cost. A generation whose every game was played on Showdown has the record too, with checked 0. A diagnostic outside every hash.
@@ -288,3 +300,4 @@ class RunMetrics(BaseModel):
     """
     tensor_audit: TensorAudit | MISSING = MISSING
     sheet_blocks: SheetBlocks | MISSING = MISSING
+    device_memory_at_end: DeviceMemory | MISSING = MISSING
