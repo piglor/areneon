@@ -431,6 +431,7 @@ signal.signal(signal.SIGTERM, clean_up)
 if (run.parent / "stubborn").exists():
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 print("the run speaks", flush=True)
+assert "--allow-slow-native" not in words
 helper = subprocess.Popen(["sleep", "300"], env={})  # as a play worker: without the mark
 detached = subprocess.Popen(["sleep", "300"], start_new_session=True)  # as a service
 run.mkdir(exist_ok=True)
@@ -952,3 +953,22 @@ def test_a_signal_to_the_watchdog_ends_it() -> None:
     with pytest.raises(SystemExit) as caught:
         watchdog._raise_exit(signal.SIGTERM, None)
     assert caught.value.code == 143
+
+
+def test_a_native_run_needs_the_fast_play_or_the_word_that_it_may_be_slow(
+    host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(host / "config.json", CONFIG)
+    installed = json.loads((host / INSTALLED).read_text())
+    native = {"ledger_hash": CONFIG["generation"]["backends"][0]["admission_hash"], "files": {}}
+    write(host / INSTALLED, installed | {"native": native})
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_REFUSED
+    assert start(host, "--check-only") == watchdog.EXIT_REFUSED
+    said = capsys.readouterr().err
+    assert said.count("refused: native_play_slow") == 2
+    assert "--native-profile" in said
+    assert "--allow-slow-native" in said
+    assert not (host / "run").exists()
+    # The word is the watchdog's own: the run command does not know it.
+    assert start(host, "--allow-slow-native", "--forfeit-at", "0") == 0
+    assert (host / "run/generations/g000003").is_dir()
