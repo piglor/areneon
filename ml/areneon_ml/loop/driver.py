@@ -76,6 +76,7 @@ from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_host import bind_host
 from areneon_ml.loop.native_profile import ProfileError, bind_profile
 from areneon_ml.loop.native_run import (
+    DEFAULT_WRITERS,
     HISTORY,
     LEDGER_DELTA,
     NativeRequest,
@@ -132,6 +133,10 @@ _CHECK_WORDS = {
 
 class LoopError(ValueError):
     """The loop cannot continue: a file or hash disagrees, or the simulator side failed."""
+
+
+class LearnerMemoryError(LoopError):
+    """The learner did not fit on the GPU; the generation is not committed."""
 
 
 @dataclass(frozen=True)
@@ -648,7 +653,10 @@ class Loop:
         if self.device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(self.device)
         with timing.phase("train"):
-            report = learner.train(found, labels, teacher)
+            try:
+                report = learner.train(found, labels, teacher)
+            except torch.cuda.OutOfMemoryError as error:
+                raise LearnerMemoryError(self._memory_words()) from error
         if self.device.type == "cuda":
             timing.peak_memory = int(torch.cuda.max_memory_allocated(self.device))
             timing.peak_reserved = int(torch.cuda.max_memory_reserved(self.device))
@@ -693,6 +701,22 @@ class Loop:
         if found is None or passed is None:
             return found
         return tuple({**simulator, "own_model_check": passed} for simulator in found)
+
+    def _memory_words(self) -> str:
+        """What the operator can do about a learner that did not fit on the GPU."""
+        mib = 1 << 20
+        free, total = torch.cuda.mem_get_info(self.device)
+        words = (
+            f"the learner ran out of GPU memory: {torch.cuda.memory_allocated(self.device) // mib} "
+            f"MiB were its own, {free // mib} of {total // mib} MiB are free. Nothing of the "
+            "generation is committed; a resume plays it again."
+        )
+        if self.native is not None and self.native.workers is not None:
+            words += (
+                " The run's inference service stays on the same GPU while the learner trains: "
+                "give it fewer game slots (--slots), or a new run's learner a smaller minibatch."
+            )
+        return words
 
     # -- native generations (N7 S7f) -----------------------------------------
 
@@ -792,6 +816,8 @@ class Loop:
             self.native.workers,
             self.native.threads,
             None if self.native.profile is None else self.native.profile.service_slots,
+            standing.get("writers", DEFAULT_WRITERS),
+            "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
         )
 
     def _say_checkout_changed(self, when: str) -> None:

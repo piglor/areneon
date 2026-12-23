@@ -1433,7 +1433,7 @@ deadline, that both engines still agree when its own model plays. Experiment arm
    ```
 
 The earliest generation, the deadline, the number of steps and the battles that may be used are in
-`config/differential/native-check-rule.v1.json`.
+`config/differential/native-check-rule.v2.json`.
 
 - **A pass** is written into the records of the native generations that follow. A result counts only for this run's own
   engine, Showdown commit, starting ledger and model. A broken, short or missing result counts as none.
@@ -1523,6 +1523,16 @@ Export the service's command first, a JSON list with the program and its fixed a
 ```bash
 export ARENEON_WAVE_SERVICE_COMMAND='["env","PYTHONPATH=<repo>/ml:<repo>/packages/schema/python:<repo>/.tmp/loop-py/python","<repo>/ml/gpu-env/.venv/bin/python","-m","areneon_ml.native_play.service","--worker-bin","<repo>/.tmp/loop-py/bin/areneon-wave-worker","--dex","<repo>/.tmp/ninjask/data/format/<format>.json","--root","<repo>","--engine-data","<repo>/fixtures/showdown/<format>/engine-data.json","--damage-aware-config","<repo>/.tmp/mc/damage-aware.json"]'
 ```
+
+For a run whose encoder reads the opponent sheet, the run writes `native/sheet-config.json` itself and adds it to the
+command (`--sheet-config`). A run with `sheet_regimes` also needs the open format's export: the run takes `<open format>.json`
+from the directory of `--dex` (`--open-dex` names another), and refuses to start without it.
+
+Before anything plays, the run checks what the command names: the game worker must be the build of the run's engine commit
+(`build.json` in its install; `scripts/fetch-native-module.sh` writes it), and unless the command gives `--device cpu`, its Python
+must have a torch with CUDA that finds the GPU. A worker built by hand has no such record and plays only with `--device cpu`.
+The memory guard also counts what the generation starts beside its game processes: the service (4 GB) and its game workers (1 GB each),
+and for each writer a sheet thread (0.5 GB, for a pair that reads the sheet) and an audit process (0.25 GB). These are estimates.
 
 The profile's `--slots` is added; a command that names another number is refused. Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
 command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's
@@ -1760,9 +1770,11 @@ node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
-  --generations N --backend-ledger .tmp/native-ledger.jsonl \
+  --generations N --backend-ledger .tmp/native-ledger.jsonl --unaudited-experiment \
   --worker-python .venv/bin/python --node node   # the flags the end-to-end test passes
 ```
+
+This command is for an experiment. It plays without `--native-wave`, so no tensor audit compares what the policy saw in its native games with the reference encoder, and no pair of the run may be adopted; without `--unaudited-experiment` the loop refuses it. A training run plays with `--native-wave` ("Native games on one inference service"), which audits every generation. A run that reads `candidate_features` cannot use it, because no wave host builds them: leave the option out, or play the run on Showdown.
 
 Trust model of `fetch-native-module.sh`: it accepts the artifact of a `workflow_dispatch` run of any branch whose head SHA equals the requested commit, so for a commit that is not on main, that commit's own `native-module.yml` built the module (its code ran in CI and produced what lands in `.tmp/ninjask` and `.tmp/loop-py`). Fetch only commits you trust: your own reviewed branches or main. The script warns on stderr when the commit is not an ancestor of `origin/main`. An older commit whose workflow predates the input-less `native-module.yml` cannot be built this way. The installer sets mode 0755 on `ninjask-probe` and on `areneon-wave-worker` (the artifact zip drops mode bits).
 

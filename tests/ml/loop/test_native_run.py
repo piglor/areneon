@@ -8,14 +8,17 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
+import torch
 from areneon_contracts.backend_event import GENESIS, line_hash
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_ml.loop import layout
 from areneon_ml.loop.backend_events import EVENT_LOG, STAGED, read_run_log
+from areneon_ml.loop.driver import LearnerMemoryError
 from areneon_ml.loop.metrics import metrics_path
 from areneon_ml.loop.native_run import (
     HISTORY,
@@ -405,3 +408,25 @@ def test_the_run_metrics_carry_the_summarys_audit_and_sheet_blocks(tmp_path: Pat
     assert "tensor_audit" not in plain
     assert "sheet_blocks" not in plain
     assert native_diagnostics(None) == (None, None)
+
+
+@pytest.mark.parametrize("workers", [None, 3])
+def test_a_learner_without_enough_gpu_memory_says_what_else_is_on_the_gpu(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, workers: int | None
+) -> None:
+    made = loop(tmp_path, NativePlayer())
+    made.native = replace(made.native, workers=workers, per_generation=workers is None)
+    mib = 1 << 20
+    monkeypatch.setattr(torch.cuda, "mem_get_info", lambda _device: (512 * mib, 22_528 * mib))
+    monkeypatch.setattr(torch.cuda, "memory_allocated", lambda _device: 9_000 * mib)
+
+    def full(*_: Any) -> None:
+        raise torch.cuda.OutOfMemoryError("CUDA out of memory")
+
+    monkeypatch.setattr("areneon_ml.learner.trainer.Learner.train", full)
+    with pytest.raises(LearnerMemoryError) as refused:
+        made.run(1)
+    said = str(refused.value)
+    assert "9000 MiB were its own, 512 of 22528 MiB are free" in said
+    assert ("inference service stays on the same GPU" in said) is (workers is not None)
+    assert not layout.generation_dir(tmp_path, 1).exists()
