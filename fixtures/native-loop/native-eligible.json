@@ -45,7 +45,48 @@
    "refusals": []
   },
   {
-   "name": "probe-damage/2 is eligible",
+   "name": "probe-damage/4 is eligible",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_features": {
+        "feature_set": "probe-damage/4",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    }
+   },
+   "refusals": []
+  },
+  {
+   "name": "probe-damage-sheet/1 is eligible",
+   "config": {
+    "generation": {},
+    "model": {
+     "encoder": {
+      "options": {
+       "candidate_features": {
+        "feature_set": "probe-damage-sheet/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       },
+       "opponent_sheet": {
+        "feature_set": "opponent-sheet/1",
+        "feature_set_hash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+       }
+      }
+     }
+    },
+    "sheet_regimes": {
+     "open": {}
+    }
+   },
+   "refusals": []
+  },
+  {
+   "name": "probe-damage/2 is not served",
    "config": {
     "generation": {},
     "model": {
@@ -59,10 +100,12 @@
      }
     }
    },
-   "refusals": []
+   "refusals": [
+    "the candidate feature set is not served natively (ADR-032 section 7)"
+   ]
   },
   {
-   "name": "probe-outcome/1 is eligible",
+   "name": "probe-outcome/1 is not served",
    "config": {
     "generation": {},
     "model": {
@@ -76,7 +119,9 @@
      }
     }
    },
-   "refusals": []
+   "refusals": [
+    "the candidate feature set is not served natively (ADR-032 section 7)"
+   ]
   },
   {
    "name": "the belief feature set is refused",

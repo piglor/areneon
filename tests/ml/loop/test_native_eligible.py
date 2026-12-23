@@ -29,7 +29,7 @@ def test_the_refusals_are_the_shared_cases(case: dict[str, Any]) -> None:
 
 
 def test_the_native_feature_sets_are_those_of_the_typescript_twin() -> None:
-    assert NATIVE_FEATURE_SETS == ("probe-damage/1", "probe-damage/2", "probe-outcome/1")
+    assert NATIVE_FEATURE_SETS == ("probe-damage/1", "probe-damage/4", "probe-damage-sheet/1")
 
 
 def test_a_config_that_is_not_an_object_has_nothing_to_refuse() -> None:
