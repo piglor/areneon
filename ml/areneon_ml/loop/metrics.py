@@ -99,6 +99,9 @@ class Peaks:
     tensor_audit: dict[str, Any] | None = None
     #: The ``sheet_blocks`` value of its committed attempt when the encoder reads opponent sheets.
     sheet_blocks: dict[str, Any] | None = None
+    #: The ``device_memory`` value of a CUDA learner: what every process on its device held at the
+    #: end of the training phase, and what the device has.
+    device: dict[str, int] | None = None
 
 
 def build_metrics(
@@ -146,6 +149,8 @@ def build_metrics(
         record["tensor_audit"] = peaks.tensor_audit
     if peaks.sheet_blocks is not None:
         record["sheet_blocks"] = peaks.sheet_blocks
+    if peaks.device is not None and config.device == "cuda":
+        record["device_memory"] = peaks.device
     validate("run-metrics", record)
     return record
 
@@ -217,6 +222,8 @@ def read_run_metrics(raw: object, config: RunConfig, generation: int) -> dict[st
             )
         if raw["peak_accelerator_reserved_bytes"] < raw["peak_accelerator_memory_bytes"]:
             raise MetricsError("the allocator cannot have reserved less than the tensors used")
+    if "device_memory" in raw:
+        check_device_memory(raw)
     _check_diagnostics(raw, config)
     return raw
 
@@ -239,6 +246,16 @@ def check_sheet_blocks(found: dict[str, Any]) -> None:
     """No more blocks are built again than decisions were played with one."""
     if found["recomputed"] > found["decisions"]:
         raise MetricsError("no more sheet blocks can be recomputed than decisions had one")
+
+
+def check_device_memory(raw: dict[str, Any]) -> None:
+    """The device's figures belong to a CUDA learner. ``in_use`` may be below the learner's peak:
+    the allocator can give memory back during the phase."""
+    found = raw["device_memory"]
+    if raw["device"] == "cpu":
+        raise MetricsError("device memory is recorded for a CUDA learner only")
+    if found["in_use"] > found["total"]:
+        raise MetricsError("the device cannot hold more than it has")
 
 
 def check_tensor_audit(found: dict[str, Any]) -> None:

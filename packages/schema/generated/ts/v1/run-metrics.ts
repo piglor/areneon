@@ -48,6 +48,7 @@ export interface RunMetrics {
   threads: number;
   tensor_audit?: TensorAudit;
   sheet_blocks?: SheetBlocks;
+  device_memory?: DeviceMemory;
 }
 /**
  * Wall-clock milliseconds per phase of the generation, 0 for a phase the generation does not have. play: the simulator side (its battles and its own files). load: reading the generation's files and encoding the trajectories. train: the learner's epochs. write: the driver's own files (train report, learner state, records, team set) and the checkpoint store. seal: fsync of the partial directory, the manifest and the commit rename.
@@ -241,4 +242,14 @@ export interface SheetBlocks {
   decisions: Count;
   recomputed: Count;
   ms: Count;
+}
+/**
+ * Written only for a CUDA learner by a driver that records it: the memory of the learner's device at the end of the training phase, before the learner gives its cache back. in_use counts every process on the device (the learner, and an inference service that stays resident between generations), so with peak_accelerator_reserved_bytes it says how much the other processes held; total is what the device has. A diagnostic outside every hash.
+ *
+ * This interface was referenced by `RunMetrics`'s JSON-Schema
+ * via the `definition` "DeviceMemory".
+ */
+export interface DeviceMemory {
+  in_use: Count;
+  total: Count;
 }

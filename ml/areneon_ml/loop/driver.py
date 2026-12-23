@@ -238,6 +238,8 @@ class Timing:
         #: (``native_diagnostics``).
         self.tensor_audit: dict[str, Any] | None = None
         self.sheet_blocks: dict[str, Any] | None = None
+        #: What the learner's device held at the end of the training phase, every process counted.
+        self.device_memory: dict[str, int] | None = None
 
     @contextmanager
     def phase(self, name: str) -> Iterator[None]:
@@ -649,6 +651,10 @@ class Loop:
         if self.device.type == "cuda":
             timing.peak_memory = int(torch.cuda.max_memory_allocated(self.device))
             timing.peak_reserved = int(torch.cuda.max_memory_reserved(self.device))
+            # Read while the learner still holds its cache: a resident inference service shares
+            # the device, and the two must fit together.
+            free, total = torch.cuda.mem_get_info(self.device)
+            timing.device_memory = {"in_use": int(total - free), "total": int(total)}
             # The tensors of a generation are on the CPU and only a minibatch is on the device:
             # give the allocator's cache back, so the next phase and any other process on the
             # device start from what is in use (#1069). It changes no value.
@@ -1077,6 +1083,7 @@ class Loop:
                     timing.inference_device,
                     timing.tensor_audit,
                     timing.sheet_blocks,
+                    timing.device_memory,
                 ),
             ),
         )
