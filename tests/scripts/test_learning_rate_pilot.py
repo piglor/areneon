@@ -176,7 +176,8 @@ def test_a_generation_that_cannot_be_checked_is_not_passed(
 
 def record(outcomes: list[dict[str, Any]], match: str = "actor-rule-argmax") -> dict[str, Any]:
     rows = [{"match_id": match, "game": i, "outcome": o} for i, o in enumerate(outcomes)]
-    return {"games": [{"match_id": "another", "game": 0, "outcome": {}}, *rows]}
+    totals = [{"match_id": m, "turns_total": t} for m, t in (("another", 1), (match, 45))]
+    return {"matches": totals, "games": [{"match_id": "another", "game": 0, "outcome": {}}, *rows]}
 
 
 def won(by: str) -> dict[str, Any]:
@@ -194,12 +195,16 @@ def test_a_match_is_read_pair_by_pair(stage: lp.Stage, monkeypatch: pytest.Monke
         (out / "progress.json").write_text(json.dumps(record(outcomes)))
 
     calls = fake_run(monkeypatch, 0, do=write)
-    assert lp.evaluate(stage, run_dir, 2, 6) == [3, 0, 4]
+    assert lp.evaluate(stage, run_dir, 2, 6) == {
+        "pairs": [3, 0, 4],
+        "ends": {"wins": 2, "losses": 1, "ties": 1, "forfeits": 1, "forfeits_of_opponent": 1},
+        "mean_turns": 7.5,
+    }
     assert calls[0][:3] == ["nice", "-n", "19"]
     assert calls[0][calls[0].index("--evaluation-key") + 1] == "learning-rate-pilot"
     assert calls[0][calls[0].index("--only-match") + 1] == "actor-rule-argmax"
     with pytest.raises(lp.Refused, match="does not have the 8 games"):
-        lp.pair_scores(record(outcomes), "actor-rule-argmax", 8)
+        lp.played_match(record(outcomes), "actor-rule-argmax", 8)
 
 
 def test_a_match_that_fails_is_said(stage: lp.Stage, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -359,6 +364,11 @@ SCORES = {
 }
 
 
+def match_of(pairs: list[int]) -> dict[str, Any]:
+    """A match with these pair scores, as the driver stores it."""
+    return {"pairs": pairs, "ends": dict.fromkeys(lp.ENDS, 0), "mean_turns": 9.5}
+
+
 def session(
     stage: lp.Stage, loop: Loop, alarm: tuple[str, int] | None = None, **change: Any
 ) -> lp.Session:
@@ -366,10 +376,10 @@ def session(
         variant = run_dir.parent.name.split("-")[2]
         return report(alarm="state_spread" if alarm == (variant, generation) else None)
 
-    def match(_: lp.Stage, run_dir: Path, generation: int, games: int) -> list[int]:
+    def match(_: lp.Stage, run_dir: Path, generation: int, games: int) -> dict[str, Any]:
         pairs = SCORES[run_dir.parent.name.split("-")[2], generation]
         assert len(pairs) * 2 == games
-        return pairs
+        return match_of(pairs)
 
     given: dict[str, Any] = {"deadline": 1e9, "clock": lambda: 0.0, "sleep": lambda _: None}
     store = st.Store(stage.root / "drive")
@@ -401,6 +411,8 @@ def test_a_session_plays_one_run_and_gives_its_block(stage: lp.Stage, loop: Loop
         "1": [1, 1],
         "3": [2, 2, 2, 1],
     }
+    assert found["scores"]["1"]["ends"].keys() == set(lp.ENDS)
+    assert found["scores"]["1"]["mean_turns"] == 9.5
     assert found["hours"] == pytest.approx(0.1)
     assert len(found["generations"]) == 3
     assert "verdict" not in found
@@ -455,7 +467,7 @@ def test_what_is_known_of_other_weights_is_forgotten(stage: lp.Stage, loop: Loop
     with pytest.raises(lp.Refused):
         first.play(STEADY)
     first.pool.shutdown()
-    assert first.scores(STEADY).keys() == {1}
+    assert first.matches(STEADY).keys() == {1}
     shutil.rmtree(stage.root / lp.FILES)
     first.keeper.forget(STEADY)
     loop.weights = "v"
@@ -463,7 +475,7 @@ def test_what_is_known_of_other_weights_is_forgotten(stage: lp.Stage, loop: Loop
     second.play(STEADY)
     second.wait()
     assert [row["checkpoints"]["battle"] for row in second.rows(STEADY)] == ["b-v1", "b-v2", "b-v3"]
-    assert second.scores(STEADY).keys() == {1, 3}
+    assert second.matches(STEADY).keys() == {1, 3}
 
 
 # One generation of 100 s is left after generation 2, then a match of 8 games at 1.1 s, with a quarter on top.
@@ -501,7 +513,7 @@ def test_a_run_that_fits_or_can_go_on_elsewhere_is_only_told_the_time(
 def test_a_generation_waits_for_its_times_while_the_loop_runs(tmp_path: Path) -> None:
     run_dir = tmp_path / "r/run"
     stage = lp.Stage(tmp_path, SMALL, None, 4)  # type: ignore[arg-type]
-    play = session(stage, None, match=lambda *_: [1, 1])  # type: ignore[arg-type]
+    play = session(stage, None, match=lambda *_: match_of([1, 1]))  # type: ignore[arg-type]
     play.check = lambda *_: report()
     for g in range(3):
         commit(run_dir, g)
@@ -531,7 +543,7 @@ def test_a_loop_that_ends_is_started_again_until_it_brings_nothing(
 
 
 def test_a_match_that_fails_stops_the_pilot(stage: lp.Stage, loop: Loop) -> None:
-    def fails(*_: object) -> list[int]:
+    def fails(*_: object) -> dict[str, Any]:
         raise lp.Refused("the match failed")
 
     play = session(stage, loop, match=fails)
@@ -559,11 +571,11 @@ def test_a_smoke_plays_every_step_beside_the_pilot_and_judges_no_network(
     loop.stage = small
     seen: list[int] = []
 
-    def match(_: lp.Stage, run_dir: Path, generation: int, games: int) -> list[int]:
+    def match(_: lp.Stage, run_dir: Path, generation: int, games: int) -> dict[str, Any]:
         config = json.loads(run_dir.with_name("config.json").read_text())
         seen.append(config["generation"]["games"])
         assert config["learner"]["device"] == "cpu"
-        return [2, 3, 2, 3][: games // 2]
+        return match_of([2, 3, 2, 3][: games // 2])
 
     play = session(small, loop, alarm=("steady", 1), match=match)
     found = played(play, STEADY)
@@ -641,7 +653,7 @@ def test_within_the_noise_the_declared_fallback_is_taken() -> None:
 
 
 def test_two_seeds_are_pooled_and_the_leader_leads_in_both() -> None:
-    clear = {"steady": scores(15, 20), "rising": scores(15, 38)}
+    clear = {"steady": scores(15, 20), "rising": scores(15, 33)}
     other = {"steady": scores(15, 25), "rising": scores(15, 23)}
     assert lp.verdict(DECLARED, IN, [clear, clear])["winner"] == "rising"
     found = lp.verdict(DECLARED, IN, [clear, other])
@@ -657,6 +669,34 @@ def test_a_winner_that_stopped_learning_does_not_start_the_experiment() -> None:
     assert (alone["winner"], alone["start"]) == ("rising", False)
 
 
+def test_near_the_top_the_early_match_decides() -> None:
+    # 87.5% at generation 20; at generation 10 the steady rate is clearly ahead.
+    seed = {"steady": scores(28, 30), "rising": scores(15, 35)}
+    found = lp.verdict(DECLARED, IN, [seed])
+    assert (found["winner"], found["judged_at"]) == ("steady", 10)
+    assert found["why"].startswith("generation 20 is too close to the top to separate; it leads")
+    even = {"steady": scores(20, 35), "rising": scores(20, 36)}
+    found = lp.verdict(DECLARED, IN, [even])
+    assert (found["winner"], found["judged_at"], found["start"]) == ("steady", 10, True)
+    assert "no difference beyond the noise at generation 10" in found["why"]
+
+
+def test_near_the_top_twice_there_is_no_winner_by_strength() -> None:
+    seed = {"steady": scores(35, 35), "rising": scores(30, 38)}
+    found = lp.verdict(DECLARED, IN, [seed])
+    assert (found["winner"], found["start"]) == ("steady", True)
+    assert "which has no alarm" in found["why"]
+    assert "lead" not in found
+    # With an alarm the steady rate is out, and it is not taken.
+    alone = lp.verdict(DECLARED, IN | {"steady": "collapse"}, [{"rising": scores(30, 38)}])
+    assert alone["winner"] == "rising"
+
+
+def test_at_85_percent_generation_20_still_decides() -> None:
+    seed = {"steady": scores(20, 34), "rising": scores(20, 34)}
+    assert lp.verdict(DECLARED, IN, [seed])["judged_at"] == 20
+
+
 def test_both_out_is_no_winner() -> None:
     both = lp.verdict(DECLARED, {"steady": "a", "rising": "b"}, [])
     assert (both["winner"], both["start"]) == (None, False)
@@ -667,7 +707,7 @@ def test_both_out_is_no_winner() -> None:
 
 
 def block(variant: str, late: int = 20, seed: int = 6101, **change: Any) -> dict[str, Any]:
-    pairs = {str(g): {"pairs": p} for g, p in scores(15, late, pairs=500).items()}
+    pairs = {str(g): match_of(p) for g, p in scores(15, late, pairs=500).items()}
     return {
         "format": lp.FORMAT,
         "pins": PINS,
@@ -720,12 +760,36 @@ def test_a_run_that_is_out_needs_no_matches() -> None:
         ({"format": "another"}, "no block of the pilot"),
         ({"variant": "steady"}, "exactly once"),
         ({"seed": 6201}, "exactly once"),
-        ({"scores": {"20": {"pairs": [1, 2]}}}, "not the declared ones"),
+        ({"scores": {"20": match_of([1, 2])}}, "not the declared ones"),
     ],
 )
 def test_blocks_that_do_not_belong_together_are_refused(other: dict[str, Any], why: str) -> None:
     with pytest.raises(lp.Refused, match=why):
         lp.compare(ROOT, [block("steady"), block("rising", 30) | other])
+
+
+@pytest.mark.parametrize(
+    ("ends", "why"),
+    [
+        ({"forfeits": 6, "forfeits_of_opponent": 4}, None),
+        ({"forfeits": 6, "forfeits_of_opponent": 5}, "11 forfeits in 1000 games at generation 10"),
+        ({"ties": 100}, None),
+        ({"ties": 101}, "101 ties in 1000 games at generation 10"),
+    ],
+)
+def test_too_many_forfeits_or_ties_make_it_invalid(ends: dict[str, int], why: str | None) -> None:
+    rising = block("rising", 30)
+    rising["scores"]["10"]["ends"] |= ends
+    found = lp.compare(ROOT, [block("steady"), rising])
+    assert found["matches"]["rising 6101"]["10"]["ends"].items() >= ends.items()
+    if why is None:
+        assert found["verdict"]["winner"] == "rising"
+    else:
+        assert found["verdict"] == {
+            "winner": None,
+            "start": False,
+            "why": f"invalid: rising 6101: {why}",
+        }
 
 
 def test_blocks_of_an_older_declaration_are_refused() -> None:

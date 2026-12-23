@@ -21,5 +21,7 @@
     "games": { "10": 1000, "20": 1000 }
   },
   "standard_errors": 2,
+  "near_top_ppm": 850000,
+  "invalid_above": { "forfeits_ppm": 10000, "ties_ppm": 100000 },
   "stops": { "clip_ppm": 600000, "kl_ppm": 200000, "generations_in_a_row": 3 }
 }
