@@ -2,25 +2,47 @@ name: native-service-loop
 
 # The training loop on one inference service, for real on the pinned engine (packages/team-dataset/test/native-service-loop.python.test.ts):
 # `loop run --native-wave` plays, trains and commits generations on one service and its Rust workers. One job builds the engine's module, the
-# Python extension and the worker; the parts run beside each other on what it built. Only for changes to the loop, the service, the worker or the engine.
+# Python extension and the worker; the parts run beside each other on what it built. Only for changes to what such a run is made
+# of: the loop, learner, service, worker and engine, the bridge and contracts between them, and what this workflow itself uses.
 on:
   pull_request:
     paths:
+      - .github/actions/pnpm-install/**
+      - .github/actions/showdown/**
       - .github/workflows/native-service-loop.yml
       - config/backends/**
+      - config/native/**
+      - config/native-play/**
+      - config/regulation/**
       - crates/areneon-loop/**
       - crates/areneon-loop-ninjask/**
       - crates/areneon-loop-py/**
       - crates/areneon-observe/**
       - crates/areneon-observe-core/**
+      - ml/areneon_ml/checkpoint/**
+      - ml/areneon_ml/device.py
+      - ml/areneon_ml/learner/**
       - ml/areneon_ml/loop/**
+      - ml/areneon_ml/model/**
       - ml/areneon_ml/native_play/**
+      - ml/areneon_ml/reducer/**
+      - ml/areneon_ml/regulation.py
+      - ml/areneon_ml/worker/**
+      - packages/differential/src/**
       - packages/native-engine-bridge/src/**
+      - packages/public-state/src/**
+      - packages/schema/contracts/**
       - packages/showdown-bridge/scripts/play-generation.ts
-      - packages/showdown-bridge/src/generation-cli.ts
-      - packages/showdown-bridge/src/generation-session.ts
+      - packages/showdown-bridge/src/**
+      - packages/team-dataset/scripts/native-campaign-ledger-asset.ts
+      - packages/team-dataset/scripts/play-generation.ts
+      - packages/team-dataset/src/belief-features.ts
+      - packages/team-dataset/src/differential-*.ts
+      - packages/team-dataset/src/loop-pool.ts
       - packages/team-dataset/src/native-*.ts
       - packages/team-dataset/src/opponent-sheet-source.ts
+      - packages/team-dataset/src/search-worlds.ts
+      - packages/team-dataset/src/sheet-*.ts
       - packages/team-dataset/test/native-service-loop.python.test.ts
       - vendor/ninjask
       - vendor/pokemon-showdown
