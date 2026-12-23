@@ -10,7 +10,7 @@ corpus's actor mix do not allow. The TS twin of the routing rules is ``checkRout
 
 A run whose games read the damage feature rows also names the native probe's ledger (a
 ``probe-native`` entry). That ledger is a committed file of this repository, found by its hash and
-held to the same rules.
+held to the same rules, and it must be of the battle ledger's engine commit.
 """
 
 from __future__ import annotations
@@ -90,10 +90,17 @@ def check_probe_ledger(config: Any, showdown_commit: str, directory: Path = BACK
         entry["backend_commit"],
     ):
         raise LoopError("probe ledger: it is for another backend version than the run declares")
+    battle = _entry(config)
+    if battle is None or battle["backend_commit"] != entry["backend_commit"]:
+        raise LoopError("probe ledger: it is of another engine commit than the run's battle ledger")
 
 
 def load_backend_ledger(
-    config: Any, path: Path, showdown_commit: str, text: str | None = None
+    config: Any,
+    path: Path,
+    showdown_commit: str,
+    text: str | None = None,
+    directory: Path = BACKENDS,
 ) -> dict[str, Any]:
     """Read the root ledger (the lines form) of a run and check the run's declaration against it.
 
@@ -103,7 +110,7 @@ def load_backend_ledger(
     routing = routing_of(config)
     if entry is None or routing is None:
         raise LoopError("the run config declares no native battle backend")
-    check_probe_ledger(config, showdown_commit)
+    check_probe_ledger(config, showdown_commit, directory)
     try:
         ledger, ledger_hash = read_backend_admission_lines_hashed(
             path.read_text(encoding="utf-8") if text is None else text, showdown_commit

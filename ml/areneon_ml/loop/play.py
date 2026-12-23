@@ -30,6 +30,7 @@ from areneon_ml.loop import memory_guard as guard
 from areneon_ml.loop.native_run import SUMMARY_DIR, NativeRequest
 from areneon_ml.loop.native_service import (
     PlayFiles,
+    features_file,
     native_environment,
     native_flags,
     service_command,
@@ -42,6 +43,8 @@ if TYPE_CHECKING:  # play_session imports this module; it is imported where it i
 
 #: The sheet belief of the run's inference service, in the run's ``native/``.
 SHEET_CONFIG = "sheet-config.json"
+#: The damage rows of the run's inference service, in ``<run-dir>.play/``.
+FEATURES_CONFIG = "features-config.json"
 
 
 class PlayError(RuntimeError):
@@ -410,7 +413,8 @@ class NodePlayer:
 
     def _environment(self, native: NativeRequest | None) -> dict[str, str] | None:
         sheet = self._sheet(native)
-        files = PlayFiles(self.config_path, self.engine_data, self.worker_python, sheet)
+        features = self._features(native)
+        files = PlayFiles(self.config_path, self.engine_data, self.worker_python, sheet, features)
         return native_environment(native, files, os.environ)
 
     def _sheet(self, native: NativeRequest | None) -> dict[str, str]:
@@ -429,6 +433,25 @@ class NodePlayer:
                 *("--out", str(out)),
             )
         return flags
+
+    def _features(self, native: NativeRequest | None) -> Mapping[str, str]:
+        """The damage rows' argument of a run on the inference service, with the file it names. It
+        holds this machine's paths, so it lies beside the run directory, which is archived."""
+        if native is None or native.workers is None:
+            return {}
+        out = self.run_dir.with_name(f"{self.run_dir.name}.play") / FEATURES_CONFIG
+        config = json.loads(self.config_path.read_text(encoding="utf-8"))
+        wanted = features_file(config, service_command(os.environ, native.slots), out)
+        if wanted is None:
+            return {}
+        out.parent.mkdir(exist_ok=True)
+        self._run(
+            "packages/team-dataset/scripts/native-features-config.ts",
+            *("--config", str(self.config_path)),
+            *("--ninjask-data", str(wanted.exports)),
+            *("--out", str(out)),
+        )
+        return wanted.flags
 
     def _note(self, out: str) -> None:
         """Keep what the play script reported about its processes (never an input to a file)."""

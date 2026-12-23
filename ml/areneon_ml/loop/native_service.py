@@ -46,6 +46,25 @@ class PlayFiles:
     #: What the inference service needs for a run whose pair reads the opponent sheet
     #: (``sheet_flags``), beside what its command names.
     sheet: Mapping[str, str] = field(default_factory=dict)
+    #: What it needs for a run whose pair reads damage rows (``features_flags``).
+    features: Mapping[str, str] = field(default_factory=dict)
+
+
+def _named(command: Sequence[str], flag: str) -> str | None:
+    """What the command gives for ``flag``, or None."""
+    for item, following in itertools.pairwise([*command, ""]):
+        if item == flag:
+            return following
+        if item.startswith(f"{flag}="):
+            return item.partition("=")[2]
+    return None
+
+
+def _dex(command: Sequence[str]) -> Path:
+    dex = _named(command, "--dex")
+    if dex is None:
+        raise ServiceCommandError(f"{SERVICE_COMMAND} names no --dex, the format's export")
+    return Path(dex)
 
 
 def sheet_flags(config: Mapping[str, Any], command: Sequence[str], sheet: Path) -> dict[str, str]:
@@ -53,25 +72,13 @@ def sheet_flags(config: Mapping[str, Any], command: Sequence[str], sheet: Path) 
     the file the play side writes) for an encoder that reads ``opponent_sheet``, and the open
     format's export, which lies beside the closed one's, for a run with ``sheet_regimes``. One
     the command names itself is left as it is: the service checks it against the run."""
-
-    def named(flag: str) -> str | None:
-        for item, following in itertools.pairwise([*command, ""]):
-            if item == flag:
-                return following
-            if item.startswith(f"{flag}="):
-                return item.partition("=")[2]
-        return None
-
     found: dict[str, str] = {}
     options = config["model"]["encoder"].get("options") or {}
-    if "opponent_sheet" in options and named("--sheet-config") is None:
+    if "opponent_sheet" in options and _named(command, "--sheet-config") is None:
         found["--sheet-config"] = str(sheet)
     regimes = config.get("sheet_regimes")
-    if regimes is not None and named("--open-dex") is None:
-        dex = named("--dex")
-        if dex is None:
-            raise ServiceCommandError(f"{SERVICE_COMMAND} names no --dex, the format's export")
-        opened = Path(dex).with_name(f"{regimes['open_format']}.json")
+    if regimes is not None and _named(command, "--open-dex") is None:
+        opened = _dex(command).with_name(f"{regimes['open_format']}.json")
         if not opened.is_file():
             raise ServiceCommandError(
                 f"the run plays open-sheet games too, and {opened.name} is not beside the --dex of "
@@ -79,6 +86,33 @@ def sheet_flags(config: Mapping[str, Any], command: Sequence[str], sheet: Path) 
             )
         found["--open-dex"] = str(opened)
     return found
+
+
+@dataclass(frozen=True)
+class FeaturesFile:
+    """What the play side writes the damage rows' configuration from."""
+
+    #: The directory `make ninjask` writes the format exports under.
+    exports: Path
+    flags: Mapping[str, str]
+
+
+def features_file(
+    config: Mapping[str, Any], command: Sequence[str], out: Path
+) -> FeaturesFile | None:
+    """The configuration of the damage rows (``out``, the file the play side writes) for an encoder
+    that reads ``candidate_features``. None: the run has none, or its command names its own, which
+    the play holds to the run."""
+    options = config["model"]["encoder"].get("options") or {}
+    if "candidate_features" not in options or _named(command, "--features-config") is not None:
+        return None
+    exports = _dex(command).parent
+    if exports.name != "format":
+        raise ServiceCommandError(
+            f"the --dex of {SERVICE_COMMAND} is not in a directory named format, as `make ninjask` "
+            "writes it: name the damage rows' configuration with --features-config"
+        )
+    return FeaturesFile(exports.parent, {"--features-config": str(out)})
 
 
 def service_command(env: Mapping[str, str], slots: int | None = None) -> list[str]:
@@ -200,7 +234,7 @@ def native_environment(
         found["RAYON_NUM_THREADS"] = found["ARENEON_NATIVE_THREADS"] = str(native.threads)
     if native.workers is not None:
         # The one place that builds the run's service command.
-        added = [part for flag in files.sheet.items() for part in flag]
+        added = [part for flag in {**files.sheet, **files.features}.items() for part in flag]
         found[SERVICE_COMMAND] = _json([*service_command(env, native.slots), *added])
     return found
 

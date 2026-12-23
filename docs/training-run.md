@@ -1524,6 +1524,13 @@ For a run whose encoder reads the opponent sheet, the run writes `native/sheet-c
 command (`--sheet-config`). A run with `sheet_regimes` also needs the open format's export: the run takes `<open format>.json`
 from the directory of `--dex` (`--open-dex` names another), and refuses to start without it.
 
+For a run whose encoder reads damage rows (`candidate_features`), the run writes `<run-dir>.play/features-config.json` and adds it
+to the command (`--features-config`). It takes the format's exports from the directory of `--dex`, which must be the `format`
+directory `make ninjask` wrote. The file holds this machine's paths, so it lies beside the run directory and is not archived. The
+run's config must name a committed probe ledger (a `probe-native` entry in `generation.backends`), or the run is refused.
+To choose the number of Showdown probe processes of each game worker, write the file yourself
+(`native-features-config.ts --pinned-processes N`) and name it in the command.
+
 Before anything plays, the run checks what the command names: the game worker must be the build of the run's engine commit
 (`build.json` in its install; `scripts/fetch-native-module.sh` writes it), and unless the command gives `--device cpu`, its Python
 must have a torch with CUDA that finds the GPU. A worker built by hand has no such record and plays only with `--device cpu`.
@@ -1750,7 +1757,7 @@ The native backend plays training generations only (ADR-031); evaluation, progre
   "admission_hash": "<admissionHash(ledger)>", "routing_format": 2, "tier": "full" } ] }
 ```
 
-A second entry may name the native mechanics probe and its ledger: `{ "kind": "probe-native", "backend_format": …, "backend_commit": …, "admission_hash": … }`, after the battle entry and only for a config with the `candidate_features` encoder option. The probe answers the queries its ledger admits; every other query goes to Showdown. Native play does not serve it yet, so a run that names one is refused at the start.
+A second entry may name the native mechanics probe and its ledger: `{ "kind": "probe-native", "backend_format": …, "backend_commit": …, "admission_hash": … }`, after the battle entry and only for a config with the `candidate_features` encoder option. The probe answers the queries its ledger admits; every other query goes to Showdown. The ledger must be a committed file under `config/backends` and of the same engine commit as the run's battle ledger, or the run is refused at the start.
 
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)

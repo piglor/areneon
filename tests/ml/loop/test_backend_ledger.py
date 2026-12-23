@@ -8,7 +8,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from areneon_contracts.backend_admission import admission_hash, backend_admission_lines
+from areneon_contracts.backend_admission import (
+    admission_hash,
+    backend_admission_lines,
+    fresh_seed,
+)
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.loop.backend_ledger import (
     check_probe_ledger,
@@ -18,6 +22,7 @@ from areneon_ml.loop.backend_ledger import (
     routing_of,
 )
 from areneon_ml.loop.driver import LoopError
+from areneon_ml.loop.native_eligible import native_wave_refusals
 from areneon_ml.regulation import active_format_sample
 
 from tests.contracts.test_backend_admission_scale import big_ledger
@@ -143,6 +148,44 @@ def test_a_run_that_names_a_probe_is_held_to_that_committed_ledger(
     commit(probe, version)
     with pytest.raises(LoopError, match="another backend version"):
         check_probe_ledger(version, pin, committed)
+
+
+def test_a_run_on_damage_rows_starts_with_the_probe_ledger_of_its_own_engine_only(
+    tmp_path: Path,
+) -> None:
+    """The start checks of a native run with open and closed sheets that reads damage rows."""
+    led = ledger()
+    committed = tmp_path / "backends"
+    committed.mkdir()
+
+    def run(probe: dict[str, Any]) -> Any:
+        raw = with_probe(led, probe).raw
+        raw["model"]["encoder"]["options"] = {
+            "candidate_features": {
+                "feature_set": "probe-damage-sheet/1",
+                "feature_set_hash": "c" * 64,
+            },
+            "opponent_sheet": {"feature_set": "opponent-sheet/1", "feature_set_hash": "d" * 64},
+        }
+        sample = json.loads(
+            (SAMPLES / "training-run-config/valid/sheet-regimes.json").read_text(encoding="utf-8")
+        )
+        raw["sheet_regimes"] = sample["sheet_regimes"] | {"closed_sheet_source": "belief"}
+        name = f"{raw['format_id']}.native-probe.admission.x-{admission_hash(probe)[:12]}.jsonl"
+        (committed / name).write_text(backend_admission_lines(probe))
+        return read_run_config(raw)
+
+    path = write(tmp_path, led)
+    own = run(probe_ledger())
+    assert native_wave_refusals(own.raw) == []
+    assert load_backend_ledger(own, path, PIN, directory=committed) == led
+    # A committed and valid ledger that the run declares truthfully, but of another engine commit.
+    older = probe_ledger()
+    older["backend"]["backend_commit"] = "9" * 40
+    fresh = next(c for c in older["corpora"] if c["kind"] == "fresh")
+    fresh["seed"] = fresh_seed("9" * 40, older["backend"]["backend_format"])
+    with pytest.raises(LoopError, match="another engine commit than the run's battle ledger"):
+        load_backend_ledger(run(older), path, PIN, directory=committed)
 
 
 def write(tmp_path: Path, led: dict[str, Any]) -> Path:

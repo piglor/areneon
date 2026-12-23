@@ -19,6 +19,7 @@ from areneon_ml.loop.native_service import (
     SERVICE_COMMAND,
     PlayFiles,
     ServiceCommandError,
+    features_file,
     native_environment,
     native_flags,
     profiled_flags,
@@ -208,15 +209,21 @@ def test_an_open_format_that_was_not_exported_is_refused(tmp_path: Path) -> None
         sheet_flags(sheet_config(True), [*GOOD, "--dex", str(tmp_path / "c.json")], Path("s"))
 
 
-def test_the_play_writes_the_sheet_file_and_starts_the_service_with_it(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def writing_node(tmp_path: Path) -> Path:
+    """A stand-in for Node that writes its own arguments into the file it was asked for."""
     node = tmp_path / "node"
     node.write_text(
         f"#!{sys.executable}\nimport json, sys\n"
         "open(sys.argv[-1], 'w').write(json.dumps(sys.argv[1:]))\n"
     )
     node.chmod(0o755)
+    return node
+
+
+def test_the_play_writes_the_sheet_file_and_starts_the_service_with_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    node = writing_node(tmp_path)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
     made = replace(player(), node=str(node), run_dir=run_dir)
@@ -242,3 +249,58 @@ def test_the_play_writes_the_sheet_file_and_starts_the_service_with_it(
     node.write_text("#!/bin/sh\necho 'the run names another opponent sheet source' >&2\nexit 1\n")
     with pytest.raises(PlayError, match="another opponent sheet source"):
         service(native(workers=3))
+
+
+# -- a run whose pair reads damage rows --------------------------------------------------------
+
+
+def rows_config() -> dict[str, Any]:
+    raw = sheet_config(False)
+    raw["model"]["encoder"]["options"]["candidate_features"] = {
+        "feature_set": "probe-damage-sheet/1",
+        "feature_set_hash": "a" * 64,
+    }
+    return raw
+
+
+def test_the_damage_rows_configuration_is_found_from_the_command() -> None:
+    command, out = [*GOOD, "--dex", "/data/format/closed.json"], Path("f.json")
+    assert features_file(sheet_config(False), command, out) is None
+    assert features_file(tiny_config().raw, command, out) is None
+    wanted = features_file(rows_config(), command, out)
+    assert wanted is not None
+    assert (wanted.exports, wanted.flags) == (Path("/data"), {"--features-config": "f.json"})
+    # What the command names itself is left as it is.
+    assert features_file(rows_config(), [*command, "--features-config=mine.json"], out) is None
+    with pytest.raises(ServiceCommandError, match="names no --dex"):
+        features_file(rows_config(), GOOD, out)
+    with pytest.raises(ServiceCommandError, match="not in a directory named format"):
+        features_file(rows_config(), [*GOOD, "--dex", "/data/closed.json"], out)
+
+
+def test_the_play_writes_the_damage_rows_file_beside_the_run_directory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    made = replace(player(), node=str(writing_node(tmp_path)), run_dir=run_dir)
+    command = [*GOOD, "--dex", "/data/format/closed.json"]
+    monkeypatch.setenv(SERVICE_COMMAND, json.dumps(command))
+    Path(RUN["config"]).write_text(json.dumps(rows_config()))
+    environment = made._environment(native(workers=3)) or {}
+    # The file holds this machine's paths, and the archive refuses those: it is not in the run.
+    out = tmp_path / "run.play" / "features-config.json"
+    sheet = run_dir / "native" / "sheet-config.json"
+    assert json.loads(environment[SERVICE_COMMAND]) == [
+        *command,
+        *("--sheet-config", str(sheet)),
+        *("--features-config", str(out)),
+    ]
+    assert json.loads(out.read_text()) == [
+        "/repo/packages/team-dataset/scripts/native-features-config.ts",
+        *("--config", RUN["config"]),
+        *("--ninjask-data", "/data"),
+        *("--out", str(out)),
+    ]
+    assert [p.name for p in run_dir.rglob("*") if p.is_file()] == ["sheet-config.json"]
+    assert made._features(native()) == {}  # a run without workers starts no service
