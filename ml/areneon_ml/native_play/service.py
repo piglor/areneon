@@ -84,6 +84,10 @@ WORKER_STDIO_BASE = 3  # the driver's pipes for worker i are the service's fds 3
 IDLE_SECONDS = 1.0
 STOP_GRACE_SECONDS = 5.0  # terminate, wait this long, then kill
 MIN_MIXED_ROWS = 2
+#: How every worker plays a generation with open and closed team sheets: one regime after the other
+#: (``apart``, also when it is unset) or both at the same time. The games are the same either way.
+REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
+REGIMES = ("apart", "together")
 ENCODER_CONFIG_FILE = "encoder-config.json"
 CROSS_CHECKS = 200  # placements of the cross-worker R-inv variant at start
 RELOAD_FULL_EVERY = 25  # the reload gate runs the full R-inv at the first reload and every 25th
@@ -1084,6 +1088,11 @@ def worker_arguments(args: argparse.Namespace, encoder_config: Path, root: str) 
         out += ["--slots", str(args.slots)]
     if args.regime is not None:
         out += ["--regime", args.regime]
+    regimes = os.environ.get(REGIMES_ENV, "")
+    if regimes not in ("", *REGIMES):
+        raise ServiceError(f"{REGIMES_ENV} is one of {', '.join(REGIMES)}")
+    if regimes:
+        out += ["--regimes", regimes]
     if args.damage_aware_config is not None:
         out += ["--damage-aware-config", args.damage_aware_config]
     if args.control:  # a run-lifetime service: a worker serves one request line per generation

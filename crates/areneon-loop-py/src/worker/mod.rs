@@ -120,6 +120,9 @@ pub struct Args {
     /// One request per process, or many.
     pub requests: RequestMode,
     pub regime: String,
+    /// Whether the closed and the open games of a request are played at the same time, or one regime after the other. The
+    /// games are the same; together takes fewer calls of the policy and more memory.
+    pub regimes_together: bool,
     pub damage_aware_config: Option<String>,
     /// The ring client's arguments, exactly when the policy is [`PolicyKind::Ring`].
     pub ring: Option<RingArgs>,
@@ -186,6 +189,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         "slots",
         "requests",
         "regime",
+        "regimes",
         "damage-aware-config",
         "ring-fd",
         "ring-req-fd",
@@ -240,6 +244,11 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
     if !matches!(regime, "closed" | "open") {
         return Err(usage("--regime is closed or open"));
     }
+    let regimes_together = match found.get("regimes").copied().unwrap_or("apart") {
+        "apart" => false,
+        "together" => true,
+        _ => return Err(usage("--regimes is apart or together")),
+    };
     let requests = match found.get("requests").copied().unwrap_or("single") {
         "single" => RequestMode::Single,
         "session" => RequestMode::Session,
@@ -257,6 +266,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         slots: number("slots")?.unwrap_or(DEFAULT_SLOTS),
         requests,
         regime: regime.to_owned(),
+        regimes_together,
         damage_aware_config: found.get("damage-aware-config").map(|v| (*v).to_owned()),
         ring,
     })
@@ -549,17 +559,30 @@ fn play_on(
     )?;
     if !any_open {
         let group = make_group(request, args, (&args.dex, &args.regime), damage, None)?;
-        return play_groups(vec![group], request, policy, send);
+        let (records, report) = play_groups(vec![group], request, policy, send)?;
+        return Ok(end_lines(records, Some(&report)));
     }
     // An open-sheet entry is played on the open format's export, recorded and validated as open: the entries of each
-    // regime are one host of their own. The hosts play at the same time, on the same threads and the same policy.
+    // regime are one host of their own. The hosts play one after the other, or at the same time on the same threads; the
+    // policy is the same, and the attempt reports their sum.
     let (open, closed): (Vec<Entry>, Vec<Entry>) =
         request.entries.iter().cloned().partition(|e| e.open);
-    let pool = Arc::new(
-        worker_pool(request.threads)
-            .map_err(|_| failure("the threads of the engine cannot be started"))?,
-    );
-    let mut groups = Vec::new();
+    let pool = if args.regimes_together {
+        let threads = worker_pool(request.threads)
+            .map_err(|_| failure("the threads of the engine cannot be started"))?;
+        Some(Arc::new(threads))
+    } else {
+        None
+    };
+    let mut records = 0;
+    let mut total: Option<Report> = None;
+    let mut play_now = |groups: Vec<Group>| -> Result<(), Fail> {
+        let (found, report) = play_groups(groups, request, policy, send)?;
+        records += found;
+        total = Some(sum_reports(total.take(), report));
+        Ok(())
+    };
+    let mut waiting = Vec::new();
     for (entries, is_open) in [(closed, false), (open, true)] {
         if entries.is_empty() {
             continue;
@@ -581,15 +604,30 @@ fn play_on(
             (args.dex.as_str(), args.regime.as_str())
         };
         let group_damage = damage_aware_config(&sub, args)?;
-        groups.push(make_group(
-            &sub,
-            args,
-            regime,
-            group_damage,
-            Some(pool.clone()),
-        )?);
+        let group = make_group(&sub, args, regime, group_damage, pool.clone())?;
+        if args.regimes_together {
+            waiting.push(group);
+        } else {
+            play_now(vec![group])?;
+        }
     }
-    play_groups(groups, request, policy, send)
+    if !waiting.is_empty() {
+        play_now(waiting)?;
+    }
+    Ok(end_lines(records, total.as_ref()))
+}
+
+/// The report of two plays: the sum of their counters, and what each says of its games.
+fn sum_reports(total: Option<Report>, more: Report) -> Report {
+    let Some(mut sum) = total else {
+        return more;
+    };
+    add_counts(&mut sum.stats, &more.stats);
+    add_counts(&mut sum.stages, &more.stages);
+    sum.seats.extend(more.seats);
+    sum.skipped.extend(more.skipped);
+    sum.forfeits.extend(more.forfeits);
+    sum
 }
 
 /// Add the whole-number counters of `more` to those of `total`, by name (a name `total` lacks is added).
@@ -661,15 +699,15 @@ fn make_group(
     Ok((host, RecordCheck::new(request)))
 }
 
-/// Play the groups at the same time: their checked records go to `send`, and the lines that end the wave are returned, with
-/// the sum of the groups' counters. The policy's replay counter is read as a difference, so the counters are this play's;
+/// Play the groups at the same time: their checked records go to `send`; how many there were and the sum of the groups'
+/// counters are returned. The policy's replay counter is read as a difference, so the counters are this play's;
 /// the forward passes are shared, so they count once, with the first group's.
 fn play_groups(
     groups: Vec<Group>,
     request: &WaveRequest,
     policy: &mut dyn PolicyPort,
     send: &mut SendRecord<'_>,
-) -> Result<Vec<String>, Fail> {
+) -> Result<(usize, Report), Fail> {
     let (mut hosts, mut checks): (Vec<_>, Vec<_>) = groups.into_iter().unzip();
     let replays_before = policy.replays();
     let played = driver::play(
@@ -705,19 +743,10 @@ fn play_groups(
             skipped: found.skipped,
             forfeits: found.forfeits,
         };
-        total = Some(match total {
-            None => report,
-            Some(mut sum) => {
-                add_counts(&mut sum.stats, &report.stats);
-                add_counts(&mut sum.stages, &report.stages);
-                sum.seats.extend(report.seats);
-                sum.skipped.extend(report.skipped);
-                sum.forfeits.extend(report.forfeits);
-                sum
-            }
-        });
+        total = Some(sum_reports(total, report));
     }
-    Ok(end_lines(records, total.as_ref()))
+    let report = total.ok_or_else(|| failure("a play has at least one group"))?;
+    Ok((records, report))
 }
 
 /// Write one event and flush it; whether the output took it.
@@ -938,6 +967,15 @@ mod tests {
             refused(&["--slots", "x"])
                 .to_string()
                 .contains("whole numbers")
+        );
+        assert!(!a.regimes_together);
+        let together = |value| parse_args(&argv(&["--regimes", value])).map(|a| a.regimes_together);
+        assert_eq!(together("together"), Ok(true));
+        assert_eq!(together("apart"), Ok(false));
+        assert!(
+            refused(&["--regimes", "mixed"])
+                .to_string()
+                .contains("apart or together")
         );
         assert!(
             refused(&["--regime", "half"])
