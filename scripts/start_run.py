@@ -26,13 +26,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
 
+from areneon_ml.loop.native_service import SERVICE_MODULE
+
 from scripts import run_host
 
 ROOT = Path(__file__).resolve().parent.parent
 #: Which version of the engine-data table each format uses; a checkout without the record has version 1 of each.
 TABLES = "config/regulation/engine-data.json"
 WATCHDOG = ("-m", "areneon_ml.loop.watchdog")
-SERVICE = "areneon_ml.native_play.service"
 
 
 class Refused(Exception):
@@ -78,10 +79,17 @@ def service_command(root: Path, python: Path, format_id: str, table: Path) -> li
         "--engine-data": table,
     }
     named = [word for flag, path in files.items() for word in (flag, str(path))]
-    return ["env", f"PYTHONPATH={':'.join(map(str, paths))}", str(python), "-m", SERVICE, *named]
+    return [
+        "env",
+        f"PYTHONPATH={':'.join(map(str, paths))}",
+        str(python),
+        "-m",
+        SERVICE_MODULE,
+        *named,
+    ]
 
 
-def command(root: Path, config: Path, native_play: str | None, rest: Sequence[str]) -> Command:
+def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) -> Command:
     """The watchdog's command line and environment for this run config on this machine."""
     host = read(root / run_host.STATE / run_host.INSTALLED, "the record of the run-host setup")
     raw = read(config, "the run config")
@@ -94,14 +102,14 @@ def command(root: Path, config: Path, native_play: str | None, rest: Sequence[st
     argv = [str(learner), *WATCHDOG, "--config", str(config), "--engine-data", str(table)]
     argv += ["--worker-python", str(shipped), "--node", f"{host['node_bin']}/node"]
     if not generation.get("backends"):
-        if native_play is not None:
+        if profile is not None:
             raise Refused("--native-play is for a run whose config names a native engine")
         return Command([*argv, *rest], env)
     if host.get("native") is None:
         raise Refused("the run config names a native engine, and this machine was set up without")
-    if native_play is None:
+    if profile is None:
         raise Refused("a run with a native engine needs --native-play NAME (config/native-play/)")
-    settings = root / "config/native-play" / f"{native_play}.json"
+    settings = root / "config/native-play" / f"{profile}.json"
     if not settings.is_file():
         raise Refused("--native-play names no file of config/native-play/")
     if any(b.get("actor") == "damage-aware" for b in generation.get("baseline_games", [])):
@@ -138,13 +146,15 @@ def main(
     parser.add_argument("--config", type=Path, required=True, help="the run config")
     parser.add_argument("--limits", type=Path, help="the watchdog's limits file")
     parser.add_argument("--run-dir", type=Path, help="where the run is")
-    parser.add_argument("--native-play", help="a file of config/native-play/, without .json")
+    parser.add_argument(
+        "--native-play", dest="profile", help="a file of config/native-play/, without .json"
+    )
     args, rest = parser.parse_known_args(argv)
     # The watchdog starts in the checkout; these are named from where this command is given.
     paths = {"--limits": args.limits, "--run-dir": args.run_dir}
     named = [w for flag, path in paths.items() if path for w in (flag, str(path.resolve()))]
     try:
-        found = command(root, args.config.resolve(), args.native_play, [*named, *rest])
+        found = command(root, args.config.resolve(), args.profile, [*named, *rest])
     except Refused as exc:
         print(f"start-run: refused: {exc}", file=sys.stderr)
         return 2

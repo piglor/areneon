@@ -10,7 +10,8 @@ names:
 3. ``systemd`` only: the account's service manager is restarted, as at a reboot (a runner cannot
    reboot itself), and the service comes back without a login;
 4. the run reaches its last generation, the supervisor ends, and no process is left;
-5. the results go to a stand-in bucket that refuses deletes, ``release`` lets the machine go, and a
+5. the collapse check of ``docs/checkpoint-health.md`` can be made on the run's networks;
+6. the results go to a stand-in bucket that refuses deletes, ``release`` lets the machine go, and a
    slim pull elsewhere gives back the same records.
 
 No GPU, no native engine and no credential: the bucket is a directory. It is for a machine that
@@ -90,7 +91,8 @@ def write_files() -> None:
         **{"format": "run-limits/1", "run_key": KEY, "max_hours": 1},
         **{"max_generations": GENERATIONS, "calibration_generation": GENERATIONS},
         **{"calibration_seconds": 600, "calibration_permille": 1300, "clip_ppm": 1000000},
-        **{"kl_ppm": 1000000, "forfeit_ppm": 1000000, "collapse_generations": [GENERATIONS]},
+        # Never reached: a tiny network after a few games may well be flat (see `health`).
+        **{"kl_ppm": 1000000, "forfeit_ppm": 1000000, "collapse_generations": [GENERATIONS + 1]},
         **{"disk_used_permille": 990, "max_unpushed_generations": GENERATIONS + 1},
         **{"plateau_every": GENERATIONS + 1, "plateau_games": 2, "plateau_score_ppm": 1},
         "plateau_results": 1,
@@ -235,6 +237,17 @@ def kills(supervisor: Loop | Systemd) -> None:
         raise SystemExit("rehearsal: the watchdog stopped the run")
 
 
+def health() -> None:
+    """The collapse check can be made on this machine; what it says of so small a network is no
+    verdict on the machine, so an alarm (1) passes and a check that cannot be made (2) does not."""
+    argv = [".venv/bin/python", "-m", "areneon_ml.inspector.checkpoint_health"]
+    argv += ["--run-dir", str(RUN), "--generation", str(GENERATIONS)]
+    done = subprocess.run(argv, check=False, capture_output=True, text=True)
+    if done.returncode not in (0, 1) or not done.stdout.startswith(f"generation {GENERATIONS} "):
+        raise SystemExit(f"rehearsal: the collapse check could not be made: {done.stderr}")
+    say(f"the collapse check was made:\n{done.stdout}")
+
+
 def results() -> None:
     stand_in = {
         "STAND_IN_BUCKET": str(FILES / "bucket"),
@@ -272,6 +285,7 @@ def main() -> int:
     args = parser.parse_args()
     write_files()
     kills(Loop() if args.supervisor == "loop" else Systemd())
+    health()
     results()
     return 0
 
