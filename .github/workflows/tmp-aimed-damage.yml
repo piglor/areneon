@@ -79,17 +79,101 @@ jobs:
           done
           bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
           node --max-old-space-size=6000 spike-aim/aimspeed.mjs spike-aim/universe-speed_order.json out/speed.json > out/speed.log 2>&1 || bad=1
+          node --max-old-space-size=6000 spike-aim/aimstart.mjs out/start.json > out/start.log 2>&1 || bad=1
           grep -h "^END" out/*.log || true
-          test "$bad" = 0 && test "$(grep -h "^END" out/*.log | grep -c "DIFFERENCES 0 ")" = 5
+          test "$bad" = 0 && test "$(grep -h "^END" out/*.log | grep -c "DIFFERENCES 0 ")" = 6
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: aimed-damage
           path: out
           retention-days: 30
+  wide:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    runs-on: ubuntu-22.04
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - run: corepack enable && COREPACK_ENABLE_DOWNLOAD_PROMPT=0 pnpm --version
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12.9"
+      - id: pnpm-store
+        shell: bash
+        run: echo "path=$(pnpm store path --silent)" >> "$GITHUB_OUTPUT"
+      - name: the pnpm store, restored only (CI on main saves it)
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.pnpm-store.outputs.path }}
+          key: pnpm-store-${{ runner.os }}-${{ hashFiles('.nvmrc', 'pnpm-lock.yaml') }}
+          restore-keys: pnpm-store-${{ runner.os }}-
+      - run: pnpm install --frozen-lockfile
+      - id: showdown-pin
+        shell: bash
+        run: echo "sha=$(git rev-parse HEAD:vendor/pokemon-showdown)" >> "$GITHUB_OUTPUT"
+      - name: the pinned Showdown build, restored only (CI on main saves it)
+        id: showdown
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            vendor/pokemon-showdown/dist
+            vendor/pokemon-showdown/node_modules
+          key: showdown-${{ runner.os }}-${{ hashFiles('.nvmrc', 'Makefile') }}-${{ steps.showdown-pin.outputs.sha }}
+      - if: steps.showdown.outputs.cache-hit != 'true'
+        run: make showdown
+      - name: the Showdown build is for the pinned commit
+        run: test -f vendor/pokemon-showdown/dist/sim/index.js
+      - id: run
+        run: |
+          echo "id=$(jq -er '.module_run | tostring | select(test("^[0-9]+$"))' spike-aim/run.json)" >> "$GITHUB_OUTPUT"
+          echo "name=native-module-$(git ls-tree HEAD vendor/ninjask | cut -d' ' -f3 | cut -c1-8)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ steps.run.outputs.name }}
+          path: ${{ runner.temp }}/native
+          run-id: ${{ steps.run.outputs.id }}
+          github-token: ${{ github.token }}
+      - name: the native module of the fork commit this branch names
+        run: |
+          set -euo pipefail
+          (cd "$RUNNER_TEMP/native" && sha256sum -c SHA256SUMS --quiet)
+          mkdir -p .tmp && mv "$RUNNER_TEMP/native/ninjask" .tmp/ninjask
+          chmod +x .tmp/ninjask/target/release/ninjask-probe
+          test "$(jq -r .fork_commit .tmp/ninjask/SOURCE.json)" = "$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)"
+      - name: queries drawn evenly over the rare states, four processes
+        env:
+          PART: ${{ matrix.part }}
+        run: |
+          set -uo pipefail
+          mkdir -p out
+          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=14000 COUNT=500000 SEED=even-search-1
+          pids=()
+          for k in 0 1 2 3; do
+            n=$((PART * 4 + k))
+            node --max-old-space-size=3000 spike-aim/aimwide.mjs $n 12 out/wide-$n.json > out/wide-$n.log 2>&1 & pids+=($!)
+          done
+          bad=0; for p in "${pids[@]}"; do wait "$p" || bad=1; done
+          grep -h "^END\|DIFF" out/*.log || true
+          test "$bad" = 0 && test "$(grep -h "^END" out/*.log | grep -c "DIFFERENCES 0 ")" = 4
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: wide-${{ matrix.part }}
+          path: out
+          retention-days: 30
   battles:
     needs: aim
-    if: ${{ !cancelled() }}
+    if: ${{ false }}
     runs-on: ubuntu-22.04
     timeout-minutes: 350
     steps:
