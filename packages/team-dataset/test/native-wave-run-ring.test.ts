@@ -229,7 +229,8 @@ describe("runRingHost", () => {
   });
 
   it("carries the service's stderr tail in the error when the service writes a traceback and exits 1", async () => {
-    const m = made("traceback-die-at-1");
+    // The service writes its traceback a moment after its control channel ends. The drain is long, so the test waits for stderr to close, not for a margin of time.
+    const m = made("traceback-die-at-1", 3, { stderr_drain_ms: 60_000 });
     const error = await codeOf(m.host.begin({ generation: 1, ...pair(1) }));
     expect(error.code).toBe("service_died");
     expect(error.message).toContain("RuntimeError: CUDA out of memory");
