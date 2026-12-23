@@ -1,4 +1,4 @@
-// Start-up phase marks of a Node process, the twin of `ml/areneon_ml/phase_log.py`: when `ARENEON_PHASE_LOG` names a file, a phase appends one
+// Phase marks of a Node process, the twin of `ml/areneon_ml/phase_log.py`: when `ARENEON_PHASE_LOG` names a file, a phase appends one
 // JSON line `{"cpu_ms","phase","process","wall_ms"}` to it (whole milliseconds, durations only, never a clock reading). The M-C window's launcher
 // assigns each line to the generation in which it appeared and reports the cold generation's lines with the run. Off when the variable is unset or
 // empty: no clock is read and nothing is written, and nothing the process computes depends on it either way. CPU is the whole process's
@@ -40,6 +40,32 @@ export function phased<T>(processName: string, phase: string, fn: () => T, env: 
     return fn();
   } finally {
     recordPhase(processName, phase, cpuMs() - cpu, performance.now() - wall, env);
+  }
+}
+
+/**
+ * Start phase `phase` of `processName`; the call it returns ends it and writes the line, once. For work that is awaited, where phases may overlap: each line's
+ * CPU is then the whole process's while the phase lasted. A no-op when the log is off.
+ */
+export function startPhase(processName: string, phase: string, env: NodeJS.ProcessEnv = process.env): () => void {
+  if (pathOf(env) === undefined) return () => undefined;
+  const cpu = cpuMs();
+  const wall = performance.now();
+  let ended = false;
+  return () => {
+    if (ended) return;
+    ended = true;
+    recordPhase(processName, phase, cpuMs() - cpu, performance.now() - wall, env);
+  };
+}
+
+/** Run the awaited `fn` as phase `phase` of `processName` (the line is written even when it throws). */
+export async function phasedAsync<T>(processName: string, phase: string, fn: () => Promise<T>, env: NodeJS.ProcessEnv = process.env): Promise<T> {
+  const end = startPhase(processName, phase, env);
+  try {
+    return await fn();
+  } finally {
+    end();
   }
 }
 
