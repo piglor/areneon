@@ -429,11 +429,10 @@ export function campaignLedger(input: CampaignLedgerInput): CampaignResult {
 
 /**
  * The targeted battles as a regression corpus of the ledger: a difference revokes its entities, and no equal step of them ever admits one.
- * The lines must be battles 0 to `battles - 1` of the corpus `verify` holds them to. An unplayable battle is checked like a fresh one and left out.
+ * That no battle is missing is `targetedCoverage`'s to say; `verify` holds each line to the corpus. An unplayable battle is checked like a fresh one and left out.
  */
-export function targetedCorpus(input: { fork_commit: string; pool_hash: string; list_sha256: string; lines: readonly CampaignLine[]; battles: number; classes: InteractionClasses; verify: (b: CampaignBattle) => void; verifyUnplayable: (b: UnplayableBattle) => void }): { corpus: BattleCorpus; compared: CampaignBattle[] } {
+export function targetedCorpus(input: { fork_commit: string; pool_hash: string; list_sha256: string; reasons_sha256: string; lines: readonly CampaignLine[]; classes: InteractionClasses; verify: (b: CampaignBattle) => void; verifyUnplayable: (b: UnplayableBattle) => void }): { corpus: BattleCorpus; compared: CampaignBattle[] } {
   const sorted = [...input.lines].sort((a, b) => a.index - b.index);
-  if (sorted.length !== input.battles || sorted.some((b, i) => b.index !== i)) throw new CampaignError(`the targeted shards do not hold battles 0 to ${input.battles - 1} without a gap`);
   const compared: CampaignBattle[] = [];
   for (const b of sorted) {
     if (isUnplayable(b)) {
@@ -445,7 +444,7 @@ export function targetedCorpus(input: { fork_commit: string; pool_hash: string; 
     compared.push(b);
   }
   if (compared.length === 0) throw new CampaignError("the targeted shards hold no compared battle");
-  const corpus = newBattleCorpus({ id: "regression-targeted-battles", kind: "regression", seed: campaignSeed({ backend_commit: input.fork_commit }), pool: sha256Jcs({ list_sha256: input.list_sha256, pool_hash: input.pool_hash }), battles: compared.length }, input.classes);
+  const corpus = newBattleCorpus({ id: "regression-targeted-battles", kind: "regression", seed: campaignSeed({ backend_commit: input.fork_commit }), pool: sha256Jcs({ list_sha256: input.list_sha256, pool_hash: input.pool_hash, reasons_sha256: input.reasons_sha256 }), battles: compared.length }, input.classes);
   for (const b of compared) addCampaignBattle(corpus, b);
   return { corpus, compared };
 }

@@ -188,48 +188,75 @@ describe("the commands over a stand-in backend", () => {
 
 describe("the targeted battles of a campaign", () => {
   const stand = () => Object.assign(showdownBattleBackend(engine), { close: () => undefined });
-  const seams = { native: stand as never, regression_limit: 1 };
+  const seams = { native: stand as never, regression_limit: 1, targeted_limit: 2 };
   const run = (...argv: string[]): Promise<unknown> => runCampaign(argv, ROOT, undefined, seams);
   const common = ["--fork-commit", COMMIT, "--max-turns", "15"];
+  const CAP = "80";
   const d = tmp();
-  const [fresh, targeted] = [join(d, "s.jsonl"), join(d, "t.jsonl")];
+  const [fresh, one, two] = [join(d, "s.jsonl"), join(d, "t0.jsonl"), join(d, "t1.jsonl")];
+  const targeted = `${one},${two}`;
+  const linesOf = (): CampaignBattle[] => [one, two].flatMap((f) => readShard(f) as CampaignBattle[]);
   beforeAll(async () => {
     await run("shard", ...common, "--shard", "0/1", "--battles", "2", "--out", fresh);
-    await run("shard", "--targeted", ...common, "--shard", "0/1", "--battles", "3", "--out", targeted);
+    await run("shard", "--targeted", ...common, "--shard", "0/2", "--battles", CAP, "--out", one);
+    await run("shard", "--targeted", ...common, "--shard", "1/2", "--battles", CAP, "--out", two);
   }, 300_000);
 
   it("are a corpus of their own: each line names the list and says what it reached, and the fresh lines are as they were", () => {
-    const lines = readShard(targeted) as CampaignBattle[];
-    expect(lines.map((b) => b.battle_id)).toEqual(["targeted/0", "targeted/1", "targeted/2"]);
+    const lines = linesOf();
+    // Each shard plays its combination (every second battle) until the fifth that reached it, and no further.
+    for (const [at, file] of [one, two].entries()) {
+      const own = readShard(file) as CampaignBattle[];
+      expect(own.map((b) => b.battle_id)).toEqual(own.map((_, k) => `targeted/${at + 2 * k}`));
+      expect(own.filter((b) => b.targeted?.reached)).toHaveLength(5);
+      expect(own.at(-1)?.targeted?.reached).toBe(true);
+    }
     for (const b of lines) {
-      expect(b.source.targeted).toEqual({ format: "targeted-battles/1", list_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      expect(b.source.targeted).toEqual({ format: "targeted-battles/2", list_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
       expect(b.targeted).toEqual({ reached: expect.any(Boolean), fired: expect.any(Boolean) });
     }
     for (const b of readShard(fresh)) expect(Object.keys(b.source)).not.toContain("targeted");
   });
 
+  it("a shard goes on where it stopped, with the same battles", async () => {
+    const cut = join(d, "cut.jsonl");
+    const text = readFileSync(one, "utf8");
+    writeFileSync(cut, `${text.split("\n").slice(0, 3).join("\n")}\n`);
+    const shard = (out: string, k = "0/2", ...more: string[]) => run("shard", "--targeted", ...common, "--shard", k, "--battles", CAP, "--out", out, ...more);
+    await shard(cut);
+    const seeds = (file: string) => (readShard(file) as CampaignBattle[]).map((b) => [b.index, b.seed, b.targeted]);
+    expect(seeds(cut)).toEqual(seeds(one));
+    expect(await shard(cut)).toEqual({ written: 0 });
+    await expect(shard(cut, "1/2")).rejects.toThrow("not of shard 1/2");
+    await expect(shard(cut, "0/2", "--from", "2")).rejects.toThrow("start at the first one");
+  }, 300_000);
+
   it("coverage reports them alone, per combination", async () => {
-    const summary = (await run("coverage", ...common, "--shards", targeted, "--battles", "3", "--out", join(d, "c.json"))) as { battles: number; differences: number; combinations: number };
-    expect([summary.battles, summary.differences]).toEqual([3, 0]);
+    const summary = (await run("coverage", ...common, "--shards", targeted, "--battles", CAP, "--out", join(d, "c.json"))) as { battles: number; differences: number; combinations: number };
+    expect([summary.battles, summary.differences]).toEqual([linesOf().length, 0]);
     const { coverage } = JSON.parse(readFileSync(join(d, "c.json"), "utf8")) as { coverage: { rows: [string, number, number, number][] } };
     expect(coverage.rows).toHaveLength(summary.combinations);
-    expect(coverage.rows.reduce((n, r) => n + r[1], 0)).toBe(3);
+    expect(coverage.rows.reduce((n, r) => n + r[1], 0)).toBe(linesOf().length);
   }, 120_000);
 
   it("the ledger takes them as regression battles, and its fresh corpus is the same with and without them", async () => {
     const ledger = (name: string, ...more: string[]): Promise<unknown> => run("ledger", ...common, "--shards", fresh, "--battles", "2", "--out", join(d, `${name}.jsonl`), "--report", join(d, `${name}.json`), "--fork-dir", FORK.dir, ...more);
     await ledger("without");
-    await ledger("with", "--targeted-shards", targeted, "--targeted-battles", "3");
+    await ledger("with", "--targeted-shards", targeted, "--targeted-battles", CAP);
     const read = (name: string) => readAdmissionLines(readFileSync(join(d, `${name}.jsonl`), "utf8"), { showdown_commit: engine.commit });
     const [without, withThem] = [read("without"), read("with")];
-    expect(withThem.corpora.map((c) => [c.id.startsWith("regression-targeted"), c.kind, c.battles])).toEqual(expect.arrayContaining([[true, "regression", 3]]));
+    expect(withThem.corpora.map((c) => [c.id.startsWith("regression-targeted"), c.kind, c.battles])).toEqual(expect.arrayContaining([[true, "regression", linesOf().length]]));
     expect(withThem.corpora.find((c) => c.kind === "fresh")).toEqual(without.corpora[0]);
     const report = JSON.parse(readFileSync(join(d, "with.json"), "utf8")) as { targeted: { battles: number } };
-    expect(report.targeted.battles).toBe(3);
+    expect(report.targeted.battles).toBe(linesOf().length);
     expect((JSON.parse(readFileSync(join(d, "without.json"), "utf8")) as { targeted: null }).targeted).toBeNull();
-    await expect(ledger("gap", "--targeted-shards", targeted, "--targeted-battles", "4")).rejects.toThrow("without a gap");
+    await expect(ledger("gap", "--targeted-shards", one, "--targeted-battles", CAP)).rejects.toThrow("1 of 2 combinations are not played to their end");
+    // Three battles hold both combinations, but not five times each.
+    const few = join(d, "few.jsonl");
+    writeFileSync(few, `${linesOf().filter((b) => b.index < 3).map((b) => JSON.stringify(b)).join("\n")}\n`);
+    await expect(ledger("few", "--targeted-shards", few, "--targeted-battles", "3")).rejects.toThrow("at least 10 are needed");
     await expect(ledger("half", "--targeted-shards", targeted)).rejects.toThrow("go together");
-    await expect(ledger("fresh", "--targeted-shards", fresh, "--targeted-battles", "2")).rejects.toThrow("another corpus");
+    await expect(ledger("fresh", "--targeted-shards", fresh, "--targeted-battles", "2")).rejects.toThrow("at least 10 are needed");
   }, 300_000);
 
   it("a scripted corpus that could admit gets no ledger without them, and they go with no pair", async () => {
@@ -239,8 +266,8 @@ describe("the targeted battles of a campaign", () => {
   }, 120_000);
 
   it("a line that does not say what it reached is refused, and an unplayable one is left out only when it was recorded again", () => {
-    const lines = readShard(targeted) as CampaignBattle[];
-    const base = { fork_commit: COMMIT, pool_hash: "a".repeat(64), list_sha256: "b".repeat(64), battles: 3, classes: loadInteractionClasses(), verify: () => undefined, verifyUnplayable: () => undefined };
+    const lines = linesOf().slice(0, 3);
+    const base = { fork_commit: COMMIT, pool_hash: "a".repeat(64), list_sha256: "b".repeat(64), reasons_sha256: "c".repeat(64), classes: loadInteractionClasses(), verify: () => undefined, verifyUnplayable: () => undefined };
     const source = (lines[0] as CampaignBattle).source;
     const dead = (index: number) => ({ source, index, unplayable: { phase: "record" as const, engine_error: UNPLAYABLE_ENGINE_ERROR as typeof UNPLAYABLE_ENGINE_ERROR } });
     expect(targetedCorpus({ ...base, lines: [dead(0), ...lines.slice(1)] }).corpus.battles).toBe(2);

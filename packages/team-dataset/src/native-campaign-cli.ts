@@ -9,8 +9,10 @@
 //          the level-2 ledger (tier by the corpus: provisional, or full at 200,000 battles with the classes, audits and a learned pair) from the shards in battle order (the same bytes whatever shards the battles came from), after
 //          holding every line to the corpus (source, seed and teams recomputed from the draw), the committed battles as a regression
 //          corpus (natural-seed), and a counts report with the f estimate (in-sample). With --targeted-shards T.jsonl,... --targeted-battles M the
-//          targeted battles are one more regression corpus; a scripted corpus of 20,000 battles or more is refused without them.
+//          targeted battles are one more regression corpus; a scripted corpus of 20,000 battles or more is refused without them, and any ledger
+//          is refused when a combination was reached fewer than five times and neither the engine nor the reviewed file says why.
 //   shard --targeted ... the same command for the targeted battles: battle i is made for combination i mod N of config/differential/targeted-interactions.v1.json.
+//          Shard K/S holds the combinations K, K+S, ...; each is played until five of its battles reached it, or its battles below --battles run out.
 //   coverage --fork-commit SHA --shards T.jsonl,... --battles M --out COVERAGE.json
 //          the targeted battles alone: their differences, and per combination how many battles were drawn, reached it, and saw the reactor act between two hits.
 //
@@ -37,7 +39,7 @@ import { type BlockCounts, inRange, loadNativeCheckRule, type NativeCheckRule, s
 import { filterRefused, type NativeRefusal, type RefusedSummary, refusalsOf } from "./native-campaign-refusal.ts";
 import { freshSpec, loadInteractionClasses, newBattleCorpus, poolHash, traceOf } from "./differential-battle.ts";
 import { type FreshMix } from "./differential-battle.ts";
-import { megaNeeds, type Reached, readReached, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec } from "./differential-targeted.ts";
+import { assertTargetedEnough, loadTargetedReasons, megaNeeds, nextTry, type Reached, readReached, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec } from "./differential-targeted.ts";
 import { loadTargetedList, targetedListHash } from "./differential-targeted-list.ts";
 import { openFormatOfPair, PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
 import { auditHashes, battleVerifier, type ExpectedBattle, targetedCorpus, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
@@ -88,7 +90,7 @@ const OPTIONS = {
   "feature-rebind-dir": { type: "string" },
   // Where the approved encoder rebind records are read from for the pair's identity (default config/identity; a test points it at a temporary directory).
   "encoder-rebind-dir": { type: "string" },
-  // The targeted battles (`differential-targeted.ts`): a shard of them, or for the ledger step their shard files and how many there are.
+  // The targeted battles (`differential-targeted.ts`): a shard of them, or for the ledger step their shard files and the --battles they were played with.
   targeted: { type: "boolean" },
   "targeted-shards": { type: "string" },
   "targeted-battles": { type: "string" },
@@ -171,7 +173,25 @@ export interface ShardPorts {
   source: CampaignSource;
   /** The shown-species table the source names (`shown_species`); absent when it names none. */
   shown?: ShownTable;
+  /** A targeted corpus: how many combinations it has. Each is played until it is reached often enough, so the shards share out combinations and not battles. */
+  combinations?: number;
   log?(line: string): void;
+}
+
+/** The indices a shard has left to play. It reads `lines` again after every battle: what a targeted battle reached decides whether its combination gets another. */
+function* leftToPlay([k, s]: [number, number], battles: number, from: number, combinations: number | undefined, lines: ReadonlyMap<number, CampaignLine>): Generator<number> {
+  if (combinations === undefined) {
+    // The first index of this shard at or after `from`: an extension of a corpus plays only the battles it adds, and the ledger (`campaignLedger`) takes the old and the new lines together.
+    for (let index = k + Math.max(0, Math.ceil((from - k) / s)) * s; index < battles; index += s) if (!lines.has(index)) yield index;
+    return;
+  }
+  for (let at = k; at < combinations; at += s) {
+    const played: CampaignLine[] = [];
+    for (let index = nextTry(combinations, at, played, battles); index !== undefined; index = nextTry(combinations, at, played, battles)) {
+      if (!lines.has(index)) yield index;
+      played.push(lines.get(index) as CampaignLine);
+    }
+  }
 }
 
 /** Compare battles `k, k + s, ...` below `battles`, appending a line per battle to `out`; battles already there are kept, if they are this corpus's and this shard's. */
@@ -179,17 +199,17 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
   const [k, s] = shard;
   if (!Number.isSafeInteger(from) || from < 0 || from > battles) throw new CampaignError(`the first battle ${from} is not an integer from 0 to the ${battles} battles`);
   const mine = jcs(ports.source as unknown as Json);
-  const done = new Set<number>();
+  const { combinations } = ports;
+  if (combinations !== undefined && from !== 0) throw new CampaignError("the targeted battles start at the first one");
+  const done = new Map<number, CampaignLine>();
   for (const b of readShard(out, true)) {
     if (jcs(b.source as unknown as Json) !== mine) throw new CampaignError(`${out} holds a battle of another corpus (fork commit, pool, format, turn cap or shown-species table differ): not resumed`);
-    if (b.index % s !== k || b.index >= battles) throw new CampaignError(`${out} holds battle ${b.index}, which is not of shard ${k}/${s} of ${battles} battles`);
+    if ((combinations === undefined ? b.index : b.index % combinations) % s !== k || b.index >= battles) throw new CampaignError(`${out} holds battle ${b.index}, which is not of shard ${k}/${s} of ${battles} battles`);
     if (b.index < from) throw new CampaignError(`${out} holds battle ${b.index}, which is below the first battle ${from}`);
-    done.add(b.index);
+    done.set(b.index, b);
   }
   let written = 0;
-  // The first index of this shard at or after `from`: an extension of a corpus plays only the battles it adds, and the ledger (`campaignLedger`) takes the old and the new lines together.
-  for (let index = k + Math.max(0, Math.ceil((from - k) / s)) * s; index < battles; index += s) {
-    if (done.has(index)) continue;
+  for (const index of leftToPlay(shard, battles, from, combinations, done)) {
     let recorded: Awaited<ReturnType<ShardPorts["record"]>>;
     try {
       recorded = await ports.record(index);
@@ -201,6 +221,7 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
       const { turn, request_seq } = ports.progress?.() ?? {};
       const line: UnplayableBattle = { source: { ...ports.source }, index, unplayable: { phase: "record", engine_error, ...(claim.forfeit === undefined ? {} : { forfeit: claim.forfeit }), ...(turn === undefined ? {} : { turn }), ...(request_seq === undefined ? {} : { request_seq }) } };
       appendFileSync(out, `${JSON.stringify(line)}\n`);
+      done.set(index, line);
       written += 1;
       ports.log?.(`shard ${k}/${s} battle ${index}: unplayable (${engine_error})`);
       continue;
@@ -211,6 +232,7 @@ export async function runShard(ports: ShardPorts, shard: [number, number], battl
     if (engines === undefined) throw new CampaignError("an open-sheet battle needs the engines of the open-sheet format");
     const battle = campaignBattle(ports.source, index, trace, ports.classes, engines.natural, engines.forced, ms, ports.shown, blocks, targeted);
     appendFileSync(out, `${JSON.stringify(battle)}\n`);
+    done.set(index, battle);
     written += 1;
     ports.log?.(`shard ${k}/${s} battle ${index}: ${battle.difference === null ? "equal" : `${battle.difference.mode} ${battle.difference.kind} at step ${battle.difference.step}`}`);
   }
@@ -288,9 +310,10 @@ function recorderOf(engine: Engine, seed: string, pool: ReturnType<typeof armPoo
 }
 
 /** The targeted battles of a campaign: their corpus, what they are drawn from, and the recorder of one. */
-function targetedOf(engine: Engine, fresh: CampaignSource, pool: GenerationTeamPool, maxTurns: number) {
+function targetedOf(engine: Engine, fresh: CampaignSource, pool: GenerationTeamPool, maxTurns: number, limit: number | undefined) {
   const list = loadTargetedList(engine);
-  const drawn = targetedPool(engine, list, pool);
+  const whole = targetedPool(engine, list, pool);
+  const drawn = limit === undefined ? whole : { ...whole, possible: whole.possible.slice(0, limit) };
   const seed = campaignSeed({ backend_commit: fresh.fork_commit });
   const source: CampaignSource = { ...fresh, targeted: { format: TARGETED_FORMAT, list_sha256: targetedListHash(list) } };
   let last: { turn?: number; request_seq?: number } = {};
@@ -305,15 +328,16 @@ function targetedOf(engine: Engine, fresh: CampaignSource, pool: GenerationTeamP
     const { spec } = targetedSpec(engine, seed, drawn, index, maxTurns);
     return { seed: spec.seed, format_id: spec.format_id, team_hashes: { p1: teamHash(spec.teams.p1), p2: teamHash(spec.teams.p2) } };
   };
-  return { source, drawn, record, progress: () => last, expected };
+  return { source, drawn, reasons: loadTargetedReasons(list), record, progress: () => last, expected };
 }
 
 export type ClosableBackend = BattleBackend & { close(): void; judge?: Judge };
 
-/** Test seams: the native backends (default: the real ones over the Python server), how many committed battles the regression corpus takes, and the fork's build record. */
+/** Test seams: the native backends (default: the real ones over the Python server), how many committed battles the regression corpus takes, how many combinations the targeted battles have, and the fork's build record. */
 export interface CampaignSeams {
   native?: (engine: Engine, mode: "natural" | "forced", judge: Judge, format: string) => ClosableBackend;
   regression_limit?: number;
+  targeted_limit?: number;
   /**
    * The engine's verdict on each team (a stand-in for asking the native engine). Absent: the native engine is asked; with `native` given and no
    * `refusals`, a stand-in backend is taken to refuse nothing and is not asked.
@@ -471,13 +495,16 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair, draws: rule.scripted_draws, ...(openFormat === undefined ? {} : { open_format: openFormat }), ...(tests === undefined ? {} : { pair_tests_sha256: sha256Jcs(tests as unknown as Json) }) } }) };
   /** The targeted battles in `files`, held to their corpus; an unplayable one is recorded again. */
   const targetedFrom = async (files: string, wanted: number) => {
-    const targeted = targetedOf(engine, source, pool, maxTurns);
+    const targeted = targetedOf(engine, source, pool, maxTurns, seams.targeted_limit);
     const lines = files.split(",").flatMap((file) => readShard(file));
+    // Before anything slow: no battle is missing, whatever shard file it was in.
+    const coverage = targetedCoverage(targeted.drawn, lines.map((b) => ({ index: b.index, ...(isUnplayable(b) || b.targeted === undefined ? {} : { targeted: b.targeted }) })), wanted, targeted.reasons.reasons);
+    const reasons_sha256 = targeted.reasons.sha256;
+    if (mode === "ledger") assertTargetedEnough(coverage, wanted);
     const reRecorded = await reRecordAll(lines, wanted, targeted.record);
-    const { corpus, compared } = targetedCorpus({ fork_commit: fork, pool_hash: source.pool_hash, list_sha256: (targeted.source.targeted as { list_sha256: string }).list_sha256, lines, battles: wanted, classes, verify: battleVerifier(targeted.source, pool, targeted.expected), verifyUnplayable: unplayableVerifier(targeted.source, reRecorded) });
-    const coverage = targetedCoverage(targeted.drawn, compared);
+    const { corpus } = targetedCorpus({ fork_commit: fork, pool_hash: source.pool_hash, list_sha256: (targeted.source.targeted as { list_sha256: string }).list_sha256, reasons_sha256, lines, classes, verify: battleVerifier(targeted.source, pool, targeted.expected), verifyUnplayable: unplayableVerifier(targeted.source, reRecorded) });
     const { rows, impossible, short, ...counts } = coverage;
-    const summary = { ...(targeted.source.targeted as object), battles: corpus.battles, steps: corpus.steps, differences: corpus.differences.length, first_differences: corpus.differences.slice(0, 20), unplayable_battles: unplayableBattles(lines, wanted), ...counts, short: short.length, impossible: impossible.length, coverage_sha256: sha256Jcs(coverage as unknown as Json) };
+    const summary = { ...(targeted.source.targeted as object), battles: corpus.battles, steps: corpus.steps, differences: corpus.differences.length, first_differences: corpus.differences.slice(0, 20), unplayable_battles: unplayableBattles(lines, wanted), ...counts, short: short.length, short_without_reason: short.filter((s) => s.reason === undefined).length, reasons_sha256, impossible: impossible.length, coverage_sha256: sha256Jcs(coverage as unknown as Json) };
     return { corpus, coverage: { ...counts, short, impossible, rows }, summary };
   };
   if (mode === "coverage") {
@@ -487,11 +514,11 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   }
   if (mode === "shard" && targetedOnly) {
     const [k, s] = (values.shard as string).split("/").map(Number) as [number, number];
-    const targeted = targetedOf(engine, source, pool, maxTurns);
+    const targeted = targetedOf(engine, source, pool, maxTurns, seams.targeted_limit);
     const natural = nativeOf(engine, values, repoRoot, seams, "natural");
     const forced = nativeOf(engine, values, repoRoot, seams, "forced");
     try {
-      return { written: await runShard({ record: targeted.record, progress: targeted.progress, natural, forced, classes, source: targeted.source, shown, log }, [k, s], battles, values.out, count("from", values.from, 0)) };
+      return { written: await runShard({ record: targeted.record, progress: targeted.progress, natural, forced, classes, source: targeted.source, shown, combinations: targeted.drawn.possible.length, log }, [k, s], battles, values.out, count("from", values.from, 0)) };
     } finally {
       natural.close();
       forced.close();

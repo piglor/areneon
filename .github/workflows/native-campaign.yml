@@ -45,11 +45,11 @@ on:
         default: "6"
         type: string
       count:
-        description: Battle and targeted - the corpus's battle count (the real run is 200000); probe and kernel - the fresh run's --size (the real run is 240000)
+        description: Battle - the corpus's battle count (the real run is 200000); targeted - the most battles it may play (see targeted_count); probe and kernel - the fresh run's --size (the real run is 240000)
         required: true
         type: string
       targeted_count:
-        description: Battle without a pair - the targeted battles played beside the corpus; 0 plays none, and a corpus of 20000 battles or more then gets no ledger
+        description: Battle without a pair - the most targeted battles played beside the corpus (each combination stops once it is reached 5 times; the real run is 400000 and plays about 60000); 0 plays none, and a corpus of 20000 battles or more then gets no ledger
         required: false
         default: "0"
         type: string
@@ -356,7 +356,7 @@ jobs:
             pair_args=(--pair-identity "$RUNNER_TEMP/pair-identity.json" --pair-tests "$RUNNER_TEMP/pair-tests.json")
           fi
           free -g | head -2
-          # Battles k, k+S, ... of the targeted corpus of $2 battles, into $3.
+          # The targeted battles of the combinations k, k+S, ..., of a corpus of at most $2 battles, into $3.
           targeted_shard() {
             /usr/bin/time -f "targeted shard $1 maxrss_kb=%M elapsed_s=%e" -a -o "logs/time-$1.txt" \
               node packages/team-dataset/scripts/native-campaign.ts shard --targeted --fork-commit "$fork" --shard "$1/$S" --battles "$2" \

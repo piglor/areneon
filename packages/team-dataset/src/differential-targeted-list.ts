@@ -1,7 +1,7 @@
 // The lists behind the targeted battles of the native campaign: which moves, abilities and items of the format can make one hit of a
 // move differ from the next. Everything is read from the pinned engine's own data and handlers, for what the format's team vocabulary
-// holds; nothing is named here. An ability or item with a handler around a hit is kept unless every such handler is shown to compute
-// a number only (`numberOnly`): what cannot be decided is kept, and everything left out is listed with its reason.
+// holds; nothing is named here. An ability or item with a handler that a hit brings is kept unless every such handler is
+// seen to give the same answer at every hit (`sameAtEveryHit`): what cannot be decided is kept, and everything left out is listed with its reason.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Json, jcs, sha256Jcs } from "@areneon/differential";
@@ -34,6 +34,13 @@ export interface TargetedList {
   /** Of the reactors, the abilities that change the attacker's ability, and those that change the weather or the terrain. */
   ability_changers: string[];
   field_changers: string[];
+  /** Of the reactors, the ones that answer a change of the weather or the terrain, or read them when they are hit. */
+  field_reactors: { abilities: string[]; items: string[] };
+  /** Abilities that do something when they begin or end: a hit brings that by giving one to another Pokemon or taking it away. */
+  begin_end_abilities: string[];
+  /** Of the reactors, the abilities that act on what their holder eats, and the items that are eaten. */
+  eat_abilities: string[];
+  berries: string[];
   /** Moves that put something up which a hit meets: a condition of a side, a substitute, a weather or a terrain. */
   barriers: string[];
   field_moves: string[];
@@ -61,14 +68,25 @@ interface RawDex {
   formats: { get(id: string): { exists: boolean; mod: string } };
   moves: { get(id: string): RawMove };
   abilities: { get(id: string): RawEntity };
-  items: { get(id: string): RawEntity & { megaStone?: Record<string, string> } };
+  items: { get(id: string): RawEntity & { isBerry?: boolean; megaStone?: Record<string, string> } };
   species: { get(name: string): { abilities: Record<string, string> } };
 }
 
-/** The engine's events around a hit, as they reach the Pokemon that is hit (also through its side's and the field's prefixes). */
-const HIT_EVENT = /^on(Any|Foe|Ally|Side)?(DamagingHit|Hit|TryHit|TryPrimaryHit|Damage|AfterMoveSecondary|AfterSubDamage|EmergencyExit|Update|Eat|TryEatItem|AfterBoost|AfterEachBoost|TryBoost|ChangeBoost|CriticalHit|Effectiveness|SourceModifyDamage|SetStatus|AfterSetStatus|UseItem|AfterUseItem|TakeItem)$/;
+/**
+ * The engine's events that a hit, or what a hit starts (a berry eaten, a boost, a new weather or terrain), brings to the Pokemon that is hit
+ * and to the ones beside it; and the values each hit asks of them.
+ */
+const HIT_EVENT = /^on(Any|Foe|Ally|Side)?(DamagingHit|Hit|TryHit|TryHitSide|TryPrimaryHit|Damage|AfterMoveSecondary|AfterSubDamage|EmergencyExit|Update|Eat|EatItem|TryEatItem|AfterBoost|AfterEachBoost|TryBoost|ChangeBoost|CriticalHit|Effectiveness|SourceModifyDamage|SetStatus|AfterSetStatus|TryAddVolatile|UseItem|AfterUseItem|TakeItem|TryHeal|TerrainChange|WeatherChange|PseudoWeatherChange)$|^on(SourceTryHeal|SourceBasePower|SourceModifyAtk|SourceModifySpA|ModifyDef|ModifySpD|ModifyWeight|ModifySecondaries|ModifyAccuracy|WeatherModifyDamage|Immunity|Any(Accuracy|BasePower|ModifyBoost|ModifyDamage))$/;
+/** The events of a change of the weather or the terrain, which a hit can start. */
+const FIELD_EVENT = /^on(Any)?(TerrainChange|WeatherChange|PseudoWeatherChange)$/;
 /** The events around an attacker's own move. */
 const USER_EVENT = /^on(ModifyMove|ModifyType|PrepareHit|BasePower|ModifyAtk|ModifySpA|ModifyDamage|ModifySTAB|ModifyCritRatio|SourceModifySecondaries|SourceModifyAccuracy|SourceDamagingHit|AfterMoveSecondarySelf)$/;
+/** More of the attacker's side: asked for the holder's (or its ally's) own move, and no ability a hit takes away has one of them alone. */
+const OWN_MOVE_EVENT = /^on(AllyBasePower|HitProtect|SourceTryPrimaryHit|ModifyPriority|FractionalPriority|SourceAfterFaint)$/;
+/** An ability's own beginning and end: a hit brings them when it gives the ability to another Pokemon or takes it away. */
+const BEGIN_END_EVENT = /^on(Start|SwitchIn|End)$/;
+/** Before a move's first hit, after its last, or away from any move. */
+const OTHER_EVENT = /^on(Any|Ally|Foe)?(AfterMega|AfterMove|AfterTerastallization|SwitchIn|BeforeSwitchIn|SwitchOut|DragOut|Faint|Residual|Weather|DeductPP|DisableMove|Flinch|TryMove|Invulnerability|RedirectTarget|MaybeTrapPokemon|TrapPokemon|ModifySpe|Use)$/;
 
 const functions = (entity: Record<string, unknown>, event: RegExp): [string, Handler][] =>
   Object.keys(entity)
@@ -76,15 +94,27 @@ const functions = (entity: Record<string, unknown>, event: RegExp): [string, Han
     .sort()
     .map((k) => [k, entity[k] as Handler]);
 
-/** The calls a handler that only computes a number may make: they read, or they multiply the event's own value. */
-const READING_CALLS = new Set(["chainModify", "debug", "hasType", "hasAbility", "hasItem", "getMoveHitData", "includes", "isGrounded", "effectiveWeather", "isWeather", "isTerrain", "isAlly", "isSemiInvulnerable", "getTypes", "getWeight", "ignoringAbility", "ignoringItem", "startsWith", "endsWith", "clampIntRange", "floor", "trunc", "max", "min", "runEffectiveness", "runImmunity", "getEffectiveness", "hasFlag"]);
+/** Every handler of an entity, its condition's included, by event. One of an event this file does not know is an error: nothing is left out unseen. */
+function handlersOf(entity: RawEntity): [string, Handler][] {
+  const all = [...functions(entity, /^on/), ...functions(entity.condition ?? {}, /^on/)];
+  for (const [event] of all) {
+    if (![HIT_EVENT, USER_EVENT, OWN_MOVE_EVENT, BEGIN_END_EVENT, OTHER_EVENT].some((known) => known.test(event))) throw new Error(`${entity.id} has a handler of an event that is not sorted yet: ${event}`);
+  }
+  return all;
+}
+
+/** The calls a handler that gives the same answer at every hit may make: they compute, or read what no hit changes. */
+const READING_CALLS = new Set(["chainModify", "debug", "includes", "isAlly", "startsWith", "endsWith", "clampIntRange", "floor", "trunc", "max", "min", "hasFlag"]);
 const KEYWORDS = new Set(["if", "for", "while", "switch", "return", "function", "typeof"]);
 
-/** What a hit itself changes: a number read from one of these can differ at the next hit (Multiscale's at full HP). */
+/** What a hit itself changes: an answer read from one of these can differ at the next hit (Multiscale's at full HP). */
 const CHANGED_BY_A_HIT = /\.(hp|maxhp|status|boosts|item|volatiles|terrain|weather|\w*State)\b/;
 
-/** Whether the handler's code can only give back a number that is the same at every hit: every call in it reads or multiplies, it assigns to nothing but its own variables, and it reads nothing a hit changes. */
-export function numberOnly(handler: Handler): boolean {
+/**
+ * Whether the handler gives the same answer (a number, or yes or no) at every hit, as far as its text shows: every call in it is one of
+ * `READING_CALLS`, it assigns to nothing but its own variables, and it reads nothing a hit changes. A reading of the text, not a proof; in doubt it says no.
+ */
+export function sameAtEveryHit(handler: Handler): boolean {
   const code = handler.toString();
   const body = code.slice(code.indexOf("{") + 1).replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`[^`]*`/g, '""');
   const calls = [...body.matchAll(/([A-Za-z_$][\w$]*)\s*\(/g)].map((m) => m[1] as string).filter((name) => !KEYWORDS.has(name));
@@ -94,6 +124,9 @@ export function numberOnly(handler: Handler): boolean {
 }
 
 const calls = (entity: RawEntity, event: RegExp, names: RegExp): boolean => functions(entity, event).some(([, f]) => names.test(f.toString()));
+
+/** Whether a new weather or terrain changes what the entity does to a hit. */
+const readsField = (entity: RawEntity): boolean => functions(entity, FIELD_EVENT).length > 0 || calls(entity, HIT_EVENT, /isWeather\(|isTerrain\(|effectiveWeather\(|\.(weather|terrain)\b/);
 
 /** The lists, derived from the engine. */
 export function deriveTargetedList(engine: Engine): TargetedList {
@@ -113,9 +146,11 @@ export function deriveTargetedList(engine: Engine): TargetedList {
   const left_out: TargetedList["left_out"] = [];
   const keep = (kind: "ability" | "item", ids: string[], get: (i: string) => RawEntity): string[] =>
     ids.filter((i) => {
-      const handlers = functions(get(i), HIT_EVENT);
-      if (handlers.length === 0) left_out.push({ id: i, kind, reason: "no handler around a hit" });
-      else if (handlers.every(([, f]) => numberOnly(f))) left_out.push({ id: i, kind, reason: `computes the same number at every hit (${handlers.map(([k]) => k).join(", ")})` });
+      const all = handlersOf(get(i));
+      const handlers = all.filter(([k]) => HIT_EVENT.test(k));
+      if (all.length === 0) left_out.push({ id: i, kind, reason: "no handler at all" });
+      else if (handlers.length === 0) left_out.push({ id: i, kind, reason: `no handler that a hit on its holder brings (it has ${[...new Set(all.map(([k]) => k))].join(", ")})` });
+      else if (handlers.every(([, f]) => sameAtEveryHit(f))) left_out.push({ id: i, kind, reason: `gives the same answer at every hit (${handlers.map(([k]) => k).join(", ")})` });
       else return true;
       return false;
     });
@@ -135,6 +170,10 @@ export function deriveTargetedList(engine: Engine): TargetedList {
     reactors,
     ability_changers: reactors.abilities.filter((a) => calls(ability(a), HIT_EVENT, /setAbility\(|skillSwap\(/)),
     field_changers: reactors.abilities.filter((a) => calls(ability(a), HIT_EVENT, /setWeather\(|setTerrain\(/)),
+    field_reactors: { abilities: reactors.abilities.filter((a) => readsField(ability(a))), items: reactors.items.filter((i) => readsField(dex.items.get(i))) },
+    begin_end_abilities: abilities.filter((a) => functions(ability(a), BEGIN_END_EVENT).length > 0),
+    eat_abilities: reactors.abilities.filter((a) => functions(ability(a), /^on(TryEatItem|EatItem)$/).length > 0),
+    berries: reactors.items.filter((i) => dex.items.get(i).isBerry === true),
     barriers: moves.filter((m) => move(m).category === "Status" && (move(m).volatileStatus === "substitute" || (move(m).sideCondition !== undefined && functions(move(m).condition ?? {}, /^on(Any|Side)?(ModifyDamage|SetStatus|TryAddVolatile|TryBoost)$/).length > 0))),
     field_moves: moves.filter((m) => move(m).weather !== undefined || move(m).terrain !== undefined),
     left_out,

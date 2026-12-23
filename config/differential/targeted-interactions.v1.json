@@ -15,6 +15,80 @@
     "shedtail",
     "substitute"
   ],
+  "begin_end_abilities": [
+    "anticipation",
+    "cloudnine",
+    "commander",
+    "costar",
+    "curiousmedicine",
+    "download",
+    "drizzle",
+    "drought",
+    "electricsurge",
+    "fairyaura",
+    "forecast",
+    "forewarn",
+    "frisk",
+    "gluttony",
+    "grassysurge",
+    "hospitality",
+    "illusion",
+    "imposter",
+    "intimidate",
+    "klutz",
+    "mimicry",
+    "moldbreaker",
+    "opportunist",
+    "pressure",
+    "psychicsurge",
+    "sandstream",
+    "screencleaner",
+    "slowstart",
+    "snowwarning",
+    "specialorder",
+    "supersweetsyrup",
+    "supremeoverlord",
+    "trace",
+    "unburden",
+    "unnerve",
+    "zerotohero"
+  ],
+  "berries": [
+    "aspearberry",
+    "babiriberry",
+    "chartiberry",
+    "cheriberry",
+    "chestoberry",
+    "chilanberry",
+    "chopleberry",
+    "cobaberry",
+    "colburberry",
+    "habanberry",
+    "kasibberry",
+    "kebiaberry",
+    "leppaberry",
+    "lumberry",
+    "occaberry",
+    "oranberry",
+    "passhoberry",
+    "payapaberry",
+    "pechaberry",
+    "persimberry",
+    "rawstberry",
+    "rindoberry",
+    "roseliberry",
+    "shucaberry",
+    "sitrusberry",
+    "tangaberry",
+    "wacanberry",
+    "yacheberry"
+  ],
+  "eat_abilities": [
+    "berserk",
+    "cheekpouch",
+    "cudchew",
+    "ripen"
+  ],
   "field_changers": [
     "sandspit",
     "seedsower"
@@ -30,1397 +104,1298 @@
     "snowscape",
     "sunnyday"
   ],
+  "field_reactors": {
+    "abilities": [
+      "forecast",
+      "grasspelt",
+      "leafguard",
+      "mimicry",
+      "sandveil",
+      "snowcloak"
+    ],
+    "items": [
+      "electricseed",
+      "grassyseed",
+      "mistyseed",
+      "psychicseed"
+    ]
+  },
   "format_id": "gen9championsvgc2026regmd",
   "left_out": [
     {
       "id": "adaptability",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifySTAB)"
     },
     {
       "id": "aerilate",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onModifyType)"
     },
     {
       "id": "analytic",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "anticipation",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "armortail",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "aromaveil",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onFoeTryMove)"
     },
     {
       "id": "auraguard",
       "kind": "ability",
-      "reason": "computes the same number at every hit (onSourceModifyDamage)"
+      "reason": "gives the same answer at every hit (onSourceModifyDamage)"
     },
     {
       "id": "battlearmor",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "battlebond",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove, onSourceAfterFaint)"
     },
     {
       "id": "blaze",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "cheekpouch",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
     },
     {
       "id": "chlorophyll",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifySpe)"
     },
     {
       "id": "cloudnine",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onEnd, onStart, onSwitchIn)"
     },
     {
       "id": "compoundeyes",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSourceModifyAccuracy)"
     },
     {
       "id": "corrosion",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "costar",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "cudchew",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "curiousmedicine",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "damp",
       "kind": "ability",
-      "reason": "computes the same number at every hit (onAnyDamage)"
+      "reason": "gives the same answer at every hit (onAnyDamage)"
     },
     {
       "id": "download",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "dragonize",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onModifyType)"
     },
     {
       "id": "dragonsmaw",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
     },
     {
       "id": "drizzle",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "drought",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "earlybird",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "eelevate",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSourceAfterFaint)"
     },
     {
       "id": "electricsurge",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "fairyaura",
-      "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "filter",
-      "kind": "ability",
-      "reason": "computes the same number at every hit (onSourceModifyDamage)"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "firemane",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
     },
     {
       "id": "fluffy",
       "kind": "ability",
-      "reason": "computes the same number at every hit (onSourceModifyDamage)"
-    },
-    {
-      "id": "forecast",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onSourceModifyDamage)"
     },
     {
       "id": "forewarn",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "friendguard",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "frisk",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "furcoat",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onModifyDef)"
     },
     {
       "id": "galewings",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "grasspelt",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyPriority)"
     },
     {
       "id": "grassysurge",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "guts",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk)"
     },
     {
       "id": "harvest",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "healer",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "heatproof",
       "kind": "ability",
-      "reason": "computes the same number at every hit (onDamage)"
+      "reason": "gives the same answer at every hit (onDamage, onSourceModifyAtk, onSourceModifySpA)"
     },
     {
       "id": "heavymetal",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onModifyWeight)"
     },
     {
       "id": "hospitality",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "hugepower",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk)"
     },
     {
       "id": "hungerswitch",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "hustle",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onSourceModifyAccuracy)"
     },
     {
       "id": "hydration",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "icebody",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onImmunity)"
     },
     {
       "id": "imposter",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSwitchIn)"
     },
     {
       "id": "infiltrator",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
     },
     {
       "id": "intimidate",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "ironfist",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "klutz",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "levitate",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "libero",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onPrepareHit)"
     },
     {
       "id": "lightmetal",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "liquidooze",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onModifyWeight)"
     },
     {
       "id": "liquidvoice",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyType)"
     },
     {
       "id": "longreach",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
     },
     {
       "id": "magician",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "marvelscale",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onAfterMoveSecondarySelf)"
     },
     {
       "id": "megalauncher",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "megasol",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "merciless",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "mimicry",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyCritRatio)"
     },
     {
       "id": "minus",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifySpA)"
     },
     {
       "id": "moldbreaker",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove, onStart)"
     },
     {
       "id": "moody",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "moxie",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSourceAfterFaint)"
     },
     {
       "id": "naturalcure",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "noguard",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSwitchOut)"
     },
     {
       "id": "overgrow",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
     },
     {
       "id": "parentalbond",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onPrepareHit, onSourceModifySecondaries)"
     },
     {
       "id": "pickup",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "piercingdrill",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onHitProtect)"
     },
     {
       "id": "pixilate",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onModifyType)"
     },
     {
       "id": "plus",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifySpA)"
     },
     {
       "id": "poisontouch",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSourceDamagingHit)"
     },
     {
       "id": "prankster",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyPriority)"
     },
     {
       "id": "pressure",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onDeductPP, onStart)"
     },
     {
       "id": "protean",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onPrepareHit)"
     },
     {
       "id": "psychicsurge",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "punkrock",
       "kind": "ability",
-      "reason": "computes the same number at every hit (onSourceModifyDamage)"
+      "reason": "gives the same answer at every hit (onSourceModifyDamage)"
     },
     {
       "id": "purepower",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk)"
     },
     {
       "id": "queenlymajesty",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onFoeTryMove)"
     },
     {
       "id": "quickdraw",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onFractionalPriority)"
     },
     {
       "id": "quickfeet",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifySpe)"
     },
     {
       "id": "raindish",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onWeather)"
     },
     {
       "id": "receiver",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onAllyFaint)"
     },
     {
       "id": "reckless",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "refrigerate",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onModifyType)"
     },
     {
       "id": "regenerator",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSwitchOut)"
     },
     {
       "id": "rivalry",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "runaway",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onMaybeTrapPokemon, onTrapPokemon)"
     },
     {
       "id": "sandforce",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onImmunity)"
     },
     {
       "id": "sandrush",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onImmunity)"
     },
     {
       "id": "sandstream",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "sandveil",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "screencleaner",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "shadowtag",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onFoeMaybeTrapPokemon, onFoeTrapPokemon)"
     },
     {
       "id": "sharpness",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "shedskin",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "sheerforce",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onModifyMove)"
     },
     {
       "id": "shellarmor",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "shielddust",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "skilllink",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
     },
     {
       "id": "slowstart",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onEnd, onModifyAtk, onModifySpe, onResidual, onStart)"
     },
     {
       "id": "slushrush",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifySpe)"
     },
     {
       "id": "sniper",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "snowcloak",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyDamage)"
     },
     {
       "id": "snowwarning",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "solarpower",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "solidrock",
-      "kind": "ability",
-      "reason": "computes the same number at every hit (onSourceModifyDamage)"
+      "reason": "no handler that a hit on its holder brings (it has onModifySpA, onWeather)"
     },
     {
       "id": "specialorder",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "speedboost",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "stakeout",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
     },
     {
       "id": "stall",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "stalwart",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
     },
     {
       "id": "stancechange",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
     },
     {
       "id": "steadfast",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onFlinch)"
     },
     {
       "id": "steelyspirit",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onAllyBasePower)"
     },
     {
       "id": "stench",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
     },
     {
       "id": "strongjaw",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "suctioncups",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onDragOut)"
     },
     {
       "id": "superluck",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyCritRatio)"
     },
     {
       "id": "supersweetsyrup",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart)"
     },
     {
       "id": "supremeoverlord",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower, onEnd, onStart)"
     },
     {
       "id": "surgesurfer",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifySpe)"
     },
     {
       "id": "swarm",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
     },
     {
       "id": "swiftswim",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "tangledfeet",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifySpe)"
     },
     {
       "id": "technician",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "thickfat",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onSourceModifyAtk, onSourceModifySpA)"
     },
     {
       "id": "torrent",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
     },
     {
       "id": "toughclaws",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "toxicboost",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "transistor",
       "kind": "ability",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "unaware",
-      "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
     },
     {
       "id": "unseenfist",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onHitProtect)"
     },
     {
       "id": "zerotohero",
       "kind": "ability",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSwitchIn, onSwitchOut)"
     },
     {
       "id": "abomasite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "absolite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "absolitez",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "aerodactylite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "aggronite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "alakazite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "altarianite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "ampharosite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "assaultvest",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onModifySpD)"
     },
     {
       "id": "audinite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "banettite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "barbaracite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "baxcalibrite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "beedrillite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "bigroot",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onTryHeal)"
     },
     {
       "id": "bindingband",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "blackbelt",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "blackglasses",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "blastoisinite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "blazikenite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "brightpowder",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onModifyAccuracy)"
     },
     {
       "id": "cameruptite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "chandelurite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "charcoal",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "charizarditex",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "charizarditey",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "chesnaughtite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "chimechite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "choiceband",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifyMove, onStart)"
     },
     {
       "id": "choicescarf",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove, onModifySpe, onStart)"
     },
     {
       "id": "choicespecs",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove, onModifySpA, onStart)"
     },
     {
       "id": "clefablite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "crabominite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "damprock",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "delphoxite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "dragalgite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "dragonfang",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "dragoninite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "drampanite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "eelektrossite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
-    },
-    {
-      "id": "electricseed",
-      "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "emboarite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "excadrite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "expertbelt",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyDamage)"
     },
     {
       "id": "fairyfeather",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "falinksite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "feraligite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "flameorb",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "froslassite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "galladite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "garchompite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "garchompitez",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "gardevoirite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "gengarite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "glalitite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "glimmoranite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "golisopite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "golurkite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
-    },
-    {
-      "id": "grassyseed",
-      "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "greninjite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "gyaradosite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "hardstone",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "hawluchanite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "heatranite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "heatrock",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "heracronite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "houndoominite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "icyrock",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "kangaskhanite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "kingsrock",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyMove)"
     },
     {
       "id": "latiasite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "latiosite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "leek",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyCritRatio)"
     },
     {
       "id": "leftovers",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "lifeorb",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onAfterMoveSecondarySelf, onModifyDamage)"
     },
     {
       "id": "lightball",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyAtk, onModifySpA)"
     },
     {
       "id": "lightclay",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "lopunnite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "lucarionite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "lucarionitez",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "magnet",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "malamarite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "manectite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "mawilite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "medichamite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "meganiumite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "metagrossite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "metalcoat",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "metronome",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onStart, onModifyDamage, onTryMove)"
     },
     {
       "id": "miracleseed",
       "kind": "item",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "mistyseed",
-      "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "muscleband",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "mysticwater",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "nevermeltice",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "normalgem",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSourceTryPrimaryHit)"
     },
     {
       "id": "pidgeotite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "pinsirite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "poisonbarb",
       "kind": "item",
-      "reason": "no handler around a hit"
-    },
-    {
-      "id": "psychicseed",
-      "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "pyroarite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "quickclaw",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onFractionalPriority)"
     },
     {
       "id": "raichunitex",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "raichunitey",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "sablenite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "salamencite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "sceptilite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "scizorite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "scolipite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "scopelens",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onModifyCritRatio)"
     },
     {
       "id": "scovillainite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "scraftinite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "sharpbeak",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "sharpedonite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "shedshell",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onMaybeTrapPokemon, onTrapPokemon)"
     },
     {
       "id": "shellbell",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onAfterMoveSecondarySelf)"
     },
     {
       "id": "silkscarf",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "silverpowder",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "skarmorite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "slowbronite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "smoothrock",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "softsand",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "spelltag",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "staraptite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "starminite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "steelixite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "swampertite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "terrainextender",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler at all"
     },
     {
       "id": "toxicorb",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onResidual)"
     },
     {
       "id": "twistedspoon",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "tyranitarite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "venusaurite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "victreebelite",
       "kind": "item",
-      "reason": "computes the same number at every hit (onTakeItem)"
+      "reason": "gives the same answer at every hit (onTakeItem)"
     },
     {
       "id": "whiteherb",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onAnyAfterMega, onAnyAfterMove, onAnySwitchIn, onResidual, onStart, onUse)"
     },
     {
       "id": "widelens",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSourceModifyAccuracy)"
     },
     {
       "id": "wiseglasses",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onBasePower)"
     },
     {
       "id": "zoomlens",
       "kind": "item",
-      "reason": "no handler around a hit"
+      "reason": "no handler that a hit on its holder brings (it has onSourceModifyAccuracy)"
     }
   ],
   "multi_hit": [
@@ -1517,14 +1492,17 @@
     "abilities": [
       "aftermath",
       "angerpoint",
+      "aromaveil",
       "berserk",
       "bigpecks",
       "bulletproof",
+      "cheekpouch",
       "clearbody",
       "colorchange",
       "commander",
       "competitive",
       "contrary",
+      "cudchew",
       "cursedbody",
       "cutecharm",
       "defiant",
@@ -1534,12 +1512,17 @@
       "effectspore",
       "electromorphosis",
       "emergencyexit",
+      "fairyaura",
+      "filter",
       "flamebody",
       "flashfire",
       "flowerveil",
+      "forecast",
+      "friendguard",
       "gluttony",
       "goodasgold",
       "gooey",
+      "grasspelt",
       "guarddog",
       "hypercutter",
       "illuminate",
@@ -1553,13 +1536,18 @@
       "leafguard",
       "lightningrod",
       "limber",
+      "liquidooze",
       "magicbounce",
       "magicguard",
       "magmaarmor",
+      "marvelscale",
+      "megasol",
+      "mimicry",
       "mirrorarmor",
       "motordrive",
       "multiscale",
       "mummy",
+      "noguard",
       "oblivious",
       "opportunist",
       "overcoat",
@@ -1573,9 +1561,13 @@
       "rockhead",
       "roughskin",
       "sandspit",
+      "sandveil",
       "sapsipper",
       "scrappy",
       "seedsower",
+      "shielddust",
+      "snowcloak",
+      "solidrock",
       "soundproof",
       "spicyspray",
       "stamina",
@@ -1586,10 +1578,12 @@
       "sweetveil",
       "symbiosis",
       "synchronize",
+      "tangledfeet",
       "telepathy",
       "thermalexchange",
       "toxicdebris",
       "trace",
+      "unaware",
       "unburden",
       "unnerve",
       "vitalspirit",
@@ -1615,9 +1609,11 @@
       "cobaberry",
       "colburberry",
       "ejectbutton",
+      "electricseed",
       "floettite",
       "focusband",
       "focussash",
+      "grassyseed",
       "habanberry",
       "ironball",
       "kasibberry",
@@ -1627,12 +1623,14 @@
       "mentalherb",
       "meowsticite",
       "mirrorherb",
+      "mistyseed",
       "occaberry",
       "oranberry",
       "passhoberry",
       "payapaberry",
       "pechaberry",
       "persimberry",
+      "psychicseed",
       "rawstberry",
       "redcard",
       "rindoberry",

@@ -1,29 +1,38 @@
 // The targeted battles of the native campaign: each is built to reach one combination of a move that hits more than once and something a
-// hit can change (`config/differential/targeted-interactions.v1.json`). Battle `i` takes combination `i mod N`. Both teams are put together
+// hit can change (`config/differential/targeted-interactions.v1.json`). Battle `i` takes combination `i mod N`, and a combination is played until
+// `MIN_REACHED` of its battles have reached it: one that is reached rarely gets more battles, and the others no more than they need. Both teams are put together
 // from whole sets of the campaign's own pool, so no set is edited and the engine's validator judges every team. Both players are scripted by
 // an actor that knows both teams and what the battle is for: it exists for this comparison of two engines and is no opponent, no baseline and
 // no training partner (`differential-targeted.test.ts` scans the sources for its name).
 import type { BattleTrace, Seat } from "@areneon/differential/battle";
 import { type Actor, ACTIVE_FORMAT, type Engine, type GenerationTeamPool, leagueGameStreams, type PokemonSet, randomBelow, type TraceSpec } from "@areneon/showdown-bridge";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { type Json, sha256Jcs } from "@areneon/differential";
 import type { TargetedList } from "./differential-targeted-list.ts";
 
 /** Bump when the draw or the actor changes: another version's battles are of another corpus. */
-export const TARGETED_FORMAT = "targeted-battles/1";
+export const TARGETED_FORMAT = "targeted-battles/2";
 
 export type Reactor = { ability: string } | { item: string };
 /**
  * One interaction. The mover is a move, an ability that gives any move its second hit, or both; `swap` is the move by which the mover gets
- * that ability from its ally. `barrier` is a move the reactor's side plays first.
+ * that ability from its ally. `barrier` is a move the reactor's side plays first. `held` is an item the reactor's holder has as well, and
+ * `beside` an ability or item of its ally: what answers a new weather or terrain.
  */
 export interface Combination {
   mover: { move?: string; ability?: string; swap?: string };
   hits: "one" | "many";
   reactor?: Reactor;
   barrier?: string;
+  held?: string;
+  beside?: Reactor;
 }
 
+const reactorName = (r: Reactor): string => ("ability" in r ? `ability:${r.ability}` : `item:${r.item}`);
+
 export const combinationName = (c: Combination): string =>
-  [[c.mover.move, c.mover.ability, c.mover.swap].filter((x) => x !== undefined).join("+"), c.reactor === undefined ? undefined : "ability" in c.reactor ? `ability:${c.reactor.ability}` : `item:${c.reactor.item}`, c.barrier].filter((x) => x !== undefined).join(" > ");
+  [[c.mover.move, c.mover.ability, c.mover.swap].filter((x) => x !== undefined).join("+"), c.reactor && reactorName(c.reactor), c.held && `held item:${c.held}`, c.beside && `beside ${reactorName(c.beside)}`, c.barrier].filter((x) => x !== undefined).join(" > ");
 
 /** Every combination of the list, in a fixed order. */
 export function combinations(list: TargetedList): Combination[] {
@@ -50,6 +59,18 @@ export function combinations(list: TargetedList): Combination[] {
   }
   for (const ability of list.once_per_move_abilities) {
     for (const move of list.multi_hit) for (const reactor of changers) for (const barrier of list.barriers) out.push({ mover: { move, ability }, hits: "one", reactor, barrier });
+  }
+  // What a new weather or terrain does to who answers it: the Pokemon that was hit, by its item, and its ally.
+  const answers: Reactor[] = [...list.field_reactors.abilities.map((ability) => ({ ability })), ...list.field_reactors.items.map((item) => ({ item }))];
+  for (const mover of [...list.second_hit_abilities.map((ability) => ({ ability })), ...list.multi_hit.map((move) => ({ move }))]) {
+    for (const reactor of field) {
+      for (const held of list.field_reactors.items) out.push({ mover, hits: "one", reactor, held });
+      for (const beside of answers) out.push({ mover, hits: "one", reactor, beside });
+    }
+  }
+  // An ability that acts when it begins or ends, given away or lost between two hits.
+  for (const ability of list.begin_end_abilities.filter((a) => !list.user_abilities.includes(a))) {
+    for (const move of list.multi_hit) for (const reactor of changers) out.push({ mover: { move, ability }, hits: "one", reactor });
   }
   for (const move of list.spread) for (const reactor of reactors) out.push({ mover: { move }, hits: "many", reactor });
   return out;
@@ -98,11 +119,12 @@ interface Parts {
   ally?: Member[];
   reactor: Member[];
   setter?: Member[];
+  beside?: Member[];
 }
 
 /** What the campaign's targeted battles are drawn from: the combinations the pool can form, and by name the ones it cannot. */
 export interface TargetedPool {
-  possible: { combination: Combination; parts: Parts }[];
+  possible: { combination: Combination; parts: Parts; immune?: string }[];
   impossible: string[];
   members: Member[][];
   /** The sets that take a second place no combination asks for: they can wait beside the battle's own two. */
@@ -146,10 +168,11 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
   };
   const withMove = (move: string): Member[] => having(`move:${move}`, (m) => m.moves.includes(move));
   const withAbility = (ability: string): Member[] => having(`ability:${ability}`, (m) => m.ability === ability);
+  const holding = (reactor: Reactor): Member[] => ("ability" in reactor ? withAbility(reactor.ability) : having(`item:${reactor.item}`, (m) => m.item === reactor.item));
   const possible: TargetedPool["possible"] = [];
   const impossible: string[] = [];
   for (const combination of combinations(list)) {
-    const { mover, reactor, barrier } = combination;
+    const { mover, reactor, barrier, held, beside } = combination;
     const parts: Parts = {
       mover:
         mover.swap !== undefined
@@ -159,8 +182,10 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
             : mover.ability === undefined
               ? withMove(mover.move)
               : withAbility(mover.ability).filter((m) => m.moves.includes(mover.move as string)),
-      reactor: reactor === undefined ? all : "ability" in reactor ? withAbility(reactor.ability) : having(`item:${reactor.item}`, (m) => m.item === reactor.item),
+      reactor: reactor === undefined ? all : holding(reactor),
     };
+    if (held !== undefined) parts.reactor = parts.reactor.filter((m) => m.item === held);
+    if (beside !== undefined) parts.beside = holding(beside);
     if (mover.swap !== undefined) parts.ally = withAbility(mover.ability as string);
     if (barrier !== undefined) {
       // A substitute is its maker's own; a condition of a side can be put up by the partner.
@@ -169,11 +194,13 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
     }
     // Of the sets that fit, the ones the interaction can really be played with: not immune to the move, and with something to do while they wait.
     const move = mover.move === undefined ? undefined : dex.moves.get(mover.move);
-    if (move !== undefined) parts.reactor = prefer(parts.reactor, (m) => dex.getImmunity(move.type, { types: m.types }));
+    const struck = (m: Member): boolean => move === undefined || dex.getImmunity(move.type, { types: m.types });
+    parts.reactor = prefer(parts.reactor, struck);
+    if (reactor !== undefined && "ability" in reactor && list.eat_abilities.includes(reactor.ability)) parts.reactor = prefer(parts.reactor, (m) => list.berries.includes(m.item));
     parts.reactor = prefer(parts.reactor, (m) => m.waits);
     if (parts.ally !== undefined) parts.ally = prefer(parts.ally, (m) => m.guards);
     if (Object.values(parts).some((list) => (list as Member[]).length === 0)) impossible.push(combinationName(combination));
-    else possible.push({ combination, parts });
+    else possible.push({ combination, parts, ...(parts.reactor.some(struck) ? {} : { immune: `every set that can be hit is immune to ${(move as { type: string }).type}` }) });
   }
   return { possible, impossible, members, partners: having("partner", (m) => m.guards && m.waits), dex };
 }
@@ -234,7 +261,7 @@ function targetedActor(dex: RawDex, combination: Combination, side: Side, moving
   const idle = (member: Member | undefined, move: string): number => {
     const m = dex.moves.get(move);
     // Who waits must not knock anybody out. The reactor, and for a spread move its partner too, must be hit: no protection and no substitute.
-    const struck = !moving && (member === side.first || combination.hits === "many");
+    const struck = !moving && (member === side.first || combination.hits === "many" || combination.beside !== undefined);
     if (m.category !== "Status") return 1;
     if (m.stallingMove === true || m.volatileStatus === "substitute") return struck ? 0 : 4;
     return 3;
@@ -286,7 +313,7 @@ export function targetedSpec(engine: Engine, seed: string, pool: TargetedPool, i
   const { combination, parts } = pool.possible[index % pool.possible.length] as TargetedPool["possible"][number];
   const streams = leagueGameStreams(`${seed}/${TARGETED_FORMAT}`, 1, index);
   const moving = teamOf(engine, pool, parts.mover, parts.ally ?? pool.partners, drawer(streams.team_draws.p1));
-  const reacting = teamOf(engine, pool, parts.reactor, parts.setter ?? pool.partners, drawer(streams.team_draws.p2));
+  const reacting = teamOf(engine, pool, parts.reactor, parts.setter ?? parts.beside ?? pool.partners, drawer(streams.team_draws.p2));
   const seat: Seat = Math.floor(index / pool.possible.length) % 2 === 0 ? "p1" : "p2";
   const other: Seat = seat === "p1" ? "p2" : "p1";
   const by = <T>(mine: T, theirs: T): Record<Seat, T> => (seat === "p1" ? { p1: mine, p2: theirs } : { p1: theirs, p2: mine });
@@ -305,26 +332,37 @@ export function targetedSpec(engine: Engine, seed: string, pool: TargetedPool, i
   };
 }
 
-/** Whether a battle reached its combination, and whether the reactor showed itself between two hits of the move. */
+/** Whether a battle reached its combination, and whether the reactor (or what answers it) showed itself between two hits of the move. */
 export interface Reached {
   reached: boolean;
   fired: boolean;
 }
 
+/** Which of a battle's wanted sets need their Mega Evolution for the ability the combination names. */
+export interface MegaNeeds {
+  mover: boolean;
+  ally: boolean;
+  reactor: boolean;
+  beside: boolean;
+}
+
 const toId = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** Whether a field of a public line is this ability or item. A Pokemon's own name (its ident, or an `[of]`) never counts. */
+const names = (field: string, id: string): boolean => toId(field.replace(/^\[from\] ?/, "").replace(/^(ability|item): ?/, "")) === id;
 
 /**
  * Read from the public lines. Reached: the mover's move struck the reactor's holder twice in one use (a spread move: the holder and
  * another), with every Mega Evolution done that the abilities need and the barrier up. Fired: between the first and the last strike of that
- * use there is a line that names the reactor.
+ * use a line says that the reactor, or what answers its weather or terrain, acted; a combination without a reactor has nothing that could.
  */
-export function readReached(trace: BattleTrace, combination: Combination, seat: Seat, mega: { mover: boolean; ally: boolean; reactor: boolean }): Reached {
+export function readReached(trace: BattleTrace, combination: Combination, seat: Seat, mega: MegaNeeds): Reached {
   const other: Seat = seat === "p1" ? "p2" : "p1";
   const leads = new Map<string, string>();
   const evolved = new Set<string>();
   const up = new Set<string>();
-  const { mover, reactor, barrier } = combination;
-  const named = reactor === undefined ? barrier : "ability" in reactor ? reactor.ability : reactor.item;
+  const { mover, reactor, barrier, held, beside } = combination;
+  const shows = beside ?? (held === undefined ? reactor : { item: held });
+  const named = shows === undefined ? undefined : "ability" in shows ? shows.ability : shows.item;
   const out: Reached = { reached: false, fired: false };
   let use: { strikes: string[]; between: boolean; named: boolean } | undefined;
   let swapped = false;
@@ -344,7 +382,7 @@ export function readReached(trace: BattleTrace, combination: Combination, seat: 
       const move = toId(what);
       if (user !== undefined && ident === user && move === mover.swap) swapped = true;
       const right = user !== undefined && ident === user && (mover.move === undefined || move === mover.move) && (mover.swap === undefined || swapped);
-      const ready = (!mega.mover || isUp(user)) && (!mega.ally || isUp(leads.get(`${seat}b`))) && (!mega.reactor || isUp(holder)) && (barrier === undefined || up.has(barrier));
+      const ready = (!mega.mover || isUp(user)) && (!mega.ally || isUp(leads.get(`${seat}b`))) && (!mega.reactor || isUp(holder)) && (!mega.beside || isUp(leads.get(`${other}b`))) && (barrier === undefined || up.has(barrier));
       use = right && ready ? { strikes: [], between: false, named: false } : undefined;
       continue;
     }
@@ -353,12 +391,13 @@ export function readReached(trace: BattleTrace, combination: Combination, seat: 
     if (strike) {
       use.strikes.push(ident);
       const own = use.strikes.filter((s) => s === holder).length;
-      if (combination.hits === "one" ? own >= 2 : own >= 1 && new Set(use.strikes).size >= 2) {
+      // A move whose two hits fall on two Pokemon still shows the ally what the first one started.
+      if (combination.hits === "one" ? own >= 2 || (beside !== undefined && own >= 1 && use.strikes.length >= 2) : own >= 1 && new Set(use.strikes).size >= 2) {
         out.reached = true;
         if (use.between) out.fired = true;
       }
       if (use.named) use.between = true;
-    } else if (named !== undefined && use.strikes.length > 0 && toId(line).includes(named)) {
+    } else if (named !== undefined && use.strikes.length > 0 && [what, ...rest].some((field) => names(field, named))) {
       use.named = true;
       use.between = true;
     }
@@ -366,40 +405,88 @@ export function readReached(trace: BattleTrace, combination: Combination, seat: 
   return out;
 }
 
-/** The battles that must reach a combination before it counts as covered. */
+/** The battles that must reach a combination before it counts as covered; it is played no further then. */
 export const MIN_REACHED = 5;
 
-/** What a run of targeted battles covered: a row per combination (name, battles drawn for it, reached, fired), and the names that fell short. */
+/** Why a combination may be reached fewer than `MIN_REACHED` times, found by looking at its battles: a reviewed file, hashed into the corpus's identity in a ledger. */
+export const TARGETED_REASONS_FILE = join(import.meta.dirname, "../../../config/differential/targeted-reasons.v1.json");
+
+/** The reviewed reasons by combination name; one for a combination the list does not have, or without a text, is an error. */
+export function loadTargetedReasons(list: TargetedList, file: string = TARGETED_REASONS_FILE): { reasons: Record<string, string>; sha256: string } {
+  const read = JSON.parse(readFileSync(file, "utf8")) as { schema_version: 1; reasons: Record<string, string> };
+  const known = new Set(combinations(list).map(combinationName));
+  for (const [name, reason] of Object.entries(read.reasons)) {
+    if (!known.has(name)) throw new Error(`the targeted reasons name a combination the list does not have: ${name}`);
+    if (typeof reason !== "string" || reason.trim() === "") throw new Error(`the targeted reasons give no reason for ${name}`);
+  }
+  return { reasons: read.reasons, sha256: sha256Jcs(read as unknown as Json) };
+}
+
+/** Refuses a set of targeted battles that is too small to back a ledger: too few battles for every combination, or a combination reached too rarely with no reason. */
+export function assertTargetedEnough(coverage: TargetedCoverage, battles: number): void {
+  const least = coverage.combinations * coverage.min_reached;
+  if (battles < least) throw new Error(`${battles} targeted battles cannot reach ${coverage.combinations} combinations ${coverage.min_reached} times: at least ${least} are needed`);
+  const open = coverage.short.filter((s) => s.reason === undefined);
+  if (open.length > 0) throw new Error(`${open.length} combinations are reached fewer than ${coverage.min_reached} times and have no reason: ${open.slice(0, 5).map((s) => `${s.name} (${s.reached})`).join("; ")}`);
+}
+
+/** One battle of a combination, as the count reads it: an unplayable one has no `targeted`, reached nothing and still takes its place. */
+export interface Tried {
+  index: number;
+  targeted?: Reached;
+}
+
+/** The next battle of combination `at` of `n`, after the ones played (in their order), in a corpus that ends at `battles`: none when it is reached often enough or has no battle left. */
+export function nextTry(n: number, at: number, played: readonly Tried[], battles: number): number | undefined {
+  if (played.filter((b) => b.targeted?.reached === true).length >= MIN_REACHED) return undefined;
+  const index = at + played.length * n;
+  return index < battles ? index : undefined;
+}
+
+/** What a run of targeted battles covered: a row per combination (name, battles played for it, reached, and fired, null without a reactor), and the names that fell short. */
 export interface TargetedCoverage {
   combinations: number;
   covered: number;
   min_reached: number;
-  short: { name: string; reached: number }[];
+  /** The combinations reached too rarely, each with the reviewed reason if there is one. */
+  short: { name: string; reached: number; reason?: string }[];
   /** Combinations no two teams of the pool's sets can form. */
   impossible: string[];
-  rows: [string, number, number, number][];
+  rows: [string, number, number, number | null][];
 }
 
-export function targetedCoverage(pool: TargetedPool, battles: readonly { index: number; targeted?: Reached }[]): TargetedCoverage {
-  const rows = pool.possible.map(({ combination }): [string, number, number, number] => [combinationName(combination), 0, 0, 0]);
-  for (const b of battles) {
-    const row = rows[b.index % rows.length] as [string, number, number, number];
-    row[1] += 1;
-    if (b.targeted?.reached === true) row[2] += 1;
-    if (b.targeted?.fired === true) row[3] += 1;
+/** Holds the battles to the corpus: every combination was played in order, exactly until it was reached often enough or its battles ran out. A missing shard file shows here. */
+export function targetedCoverage(pool: TargetedPool, tried: readonly Tried[], battles: number, reasons: Readonly<Record<string, string>> = {}): TargetedCoverage {
+  const n = pool.possible.length;
+  const per = pool.possible.map((): Tried[] => []);
+  for (const b of [...tried].sort((x, y) => x.index - y.index)) {
+    const at = b.index % n;
+    if (nextTry(n, at, per[at] as Tried[], battles) !== b.index) throw new Error(`targeted battle ${b.index} is not the next one of its combination`);
+    (per[at] as Tried[]).push(b);
   }
-  const short = rows.filter((r) => r[2] < MIN_REACHED).map(([name, , reached]) => ({ name, reached }));
-  return { combinations: rows.length, covered: rows.length - short.length, min_reached: MIN_REACHED, short, impossible: pool.impossible, rows };
+  const missing = per.flatMap((of, at) => nextTry(n, at, of, battles) ?? []);
+  if (missing.length > 0) throw new Error(`the targeted shards lack battles: ${missing.length} of ${n} combinations are not played to their end (first: battle ${missing[0]})`);
+  const rows = per.map((of, at): TargetedCoverage["rows"][number] => {
+    const { combination } = pool.possible[at] as TargetedPool["possible"][number];
+    const of_kind = (kind: keyof Reached): number => of.filter((b) => b.targeted?.[kind] === true).length;
+    return [combinationName(combination), of.length, of_kind("reached"), combination.reactor === undefined ? null : of_kind("fired")];
+  });
+  const short = rows.flatMap(([name, , reached], at) => {
+    const reason = pool.possible[at]?.immune ?? reasons[name];
+    return reached >= MIN_REACHED ? [] : [{ name, reached, ...(reason === undefined ? {} : { reason }) }];
+  });
+  return { combinations: n, covered: n - short.length, min_reached: MIN_REACHED, short, impossible: pool.impossible, rows };
 }
 
 /** Whether each wanted set of a combination needs its Mega Evolution for the ability the combination names. */
-export function megaNeeds(pool: TargetedPool, spec: TraceSpec, combination: Combination, seat: Seat): { mover: boolean; ally: boolean; reactor: boolean } {
+export function megaNeeds(pool: TargetedPool, spec: TraceSpec, combination: Combination, seat: Seat): MegaNeeds {
   const other: Seat = seat === "p1" ? "p2" : "p1";
   const stone = (set: PokemonSet | undefined): boolean => set !== undefined && pool.dex.items.get(set.item).megaStone?.[pool.dex.species.get(set.species).name] !== undefined;
-  const { mover, reactor } = combination;
+  const { mover, reactor, beside } = combination;
   return {
     mover: mover.ability !== undefined && mover.swap === undefined && stone(spec.teams[seat][0]),
     ally: mover.swap !== undefined && stone(spec.teams[seat][1]),
     reactor: reactor !== undefined && "ability" in reactor && stone(spec.teams[other][0]),
+    beside: beside !== undefined && "ability" in beside && stone(spec.teams[other][1]),
   };
 }
