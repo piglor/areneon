@@ -89,6 +89,7 @@ PROFILED_FLAGS = frozenset(
         "--engine-data",
         "--damage-aware-config",
         "--sheet-config",
+        "--features-config",
         "--rinv-cache",
         "--slots",
     }
