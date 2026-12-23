@@ -15,6 +15,7 @@ import { evaluationSamples } from "./evaluation-samples.ts";
 import { type EngineData, engineDataHash, exportEngineData, exportEngineDataV2 } from "./engine-data.ts";
 import type { Engine } from "./engine.ts";
 import { episodeFromRecord } from "./episode-io.ts";
+import type { Episode } from "./episode.ts";
 import { LEAGUE_SEED_DERIVATION } from "./league-seed.ts";
 import { damageAwareSamples } from "./damage-aware-samples.ts";
 import { usagePriorSamples } from "./usage-prior-samples.ts";
@@ -53,6 +54,7 @@ import { readTeamVocabulary, teamVocabularyHash } from "./team-vocabulary.ts";
 import { evaluationRunManifest, loadTrainingSet } from "./training-loader.ts";
 import { runConfigHash, type TrainingRunConfig } from "./training-run-config.ts";
 import type { RequestRecord } from "./runner.ts";
+import { CANDIDATE_RULE } from "./waiting-switches.ts";
 
 export const SAMPLES_DIR = fileURLToPath(new URL("../../../fixtures/contracts", import.meta.url));
 export const SAMPLE_HASHES = "hashes.json";
@@ -116,6 +118,16 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
   const classed = { opponent_team_data_class: "synthetic" } as const;
   const collected = (collection: unknown) =>
     mutated(episode, (e) => ((e.provenance as Record<string, unknown>).collection = collection));
+  const ruled = (value: unknown, candidate_rule: string) => mutated(value as Episode, (e) => ((e.provenance as Record<string, unknown>).candidate_rule = candidate_rule));
+  // The golden battle with p1's answers to its move requests rewritten to a switch whose slot shows none: it still waits at the
+  // next forced switch, so the rule changes that list. A sample of the record's shape, not of a battle the engine would play.
+  const waitingEpisode = ruled(
+    mutated(episode, (e) => {
+      const moves = new Set(record.requests.p1.filter((r) => r.phase === "move").map((r) => r.request_seq));
+      for (const d of e.decisions as Episode["decisions"]) if (moves.has(d.identity.request_seq)) d.choice = "switch 3, switch 4";
+    }),
+    CANDIDATE_RULE,
+  );
   const identity = { request_seq: turn.request_seq, request_hash: turn.request_hash };
 
   const leagueEpisode = await episodeFromRecord(record, "p1", {
@@ -1333,6 +1345,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "episode/p1": episode,
     "episode/league": leagueEpisode,
     "episode/evaluation-sealed": sealedEpisode,
+    "episode/own-waiting-switch": waitingEpisode,
   };
   // Schema-valid, refused by readEpisode (the sparring rule and the class rule).
   // No valid sparring sample exists: it must be private, and the data-class
@@ -1676,6 +1689,8 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
     "training-set/unsorted-episodes": { ...training.set, episode_hashes: [hashB, hashA] },
     "training-set/duplicate-manifests": { ...training.set, evaluation_manifest_hashes: [hashA, hashA] },
     "episode/sparring-synthetic": collected({ kind: "sparring", session_id: "sparring-session-1" }),
+    // The rule named on an Episode whose lists it does not change.
+    "episode/candidate-rule-unneeded": ruled(episode, CANDIDATE_RULE),
     "episode/class-below-opponent": collected({ ...league, opponent_team_data_class: "private" }),
     // A private run's league Episode (ADR-015 erratum E1, #1062) whose opponent's team is private, kept synthetic-labelled: the
     // class may rise above its teams (a floor) but never fall below them. The private loader's tests flip the label in code.
@@ -2207,6 +2222,7 @@ export async function contractSamples(engine: Engine): Promise<Record<string, un
       elapsed_ms: 3,
       deadline_outcome: "late",
     },
+    "episode/candidate-rule-unknown": ruled(waitingEpisode, "own-waiting-switches/2"),
     "episode/omniscient-log": { ...episode, omniscient_log: [] },
     "episode/collection-no-run-id": collected({ ...classed, kind: "league", seed: record.seed, opponent_policy_id: "first-legal@golden" }),
     "episode/collection-league-sealed": collected({ ...league, ...classed, sealed: false }),

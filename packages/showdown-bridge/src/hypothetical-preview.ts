@@ -37,6 +37,7 @@ import { InvalidTeamError, type Player } from "./runner.ts";
 import { cloneWorld, type Outcome, playChoices, playerView, type TurnBattle } from "./search-turn.ts";
 import type { DataClass } from "./team-class.ts";
 import { validateTeam } from "./teams.ts";
+import { withTurnChoice } from "./waiting-switches.ts";
 
 /** Bumped when the hypothetical battle is started, cut or observed differently for the same input (part of the solver's identity, ADR-029 section 4). */
 export const HYPOTHETICAL_BATTLE_FORMAT = 1;
@@ -116,6 +117,8 @@ export interface HypotheticalCandidate {
 interface ChannelText {
   lines: readonly string[];
   data_class: DataClass;
+  /** The seat's own hypothetical answer to its last move request, whose switch can still wait at a forced switch. */
+  turn_choice: string | undefined;
 }
 interface ObservationText {
   observation: Observation;
@@ -126,9 +129,9 @@ interface ObservationText {
 const channelTexts = new WeakMap<object, ChannelText>();
 const observationTexts = new WeakMap<object, ObservationText>();
 
-function brandChannel(player: Player, lines: readonly string[], data_class: DataClass): HypotheticalChannel {
+function brandChannel(player: Player, lines: readonly string[], data_class: DataClass, turn_choice?: string): HypotheticalChannel {
   const channel = Object.freeze({ player }) as unknown as HypotheticalChannel;
-  channelTexts.set(channel, { lines: Object.freeze([...lines]), data_class });
+  channelTexts.set(channel, { lines: Object.freeze([...lines]), data_class, turn_choice });
   return channel;
 }
 
@@ -139,10 +142,10 @@ function textOf(channel: HypotheticalChannel): ChannelText {
 }
 
 function decodedRequest(channel: HypotheticalChannel): DecodedRequest {
-  const { lines } = textOf(channel);
+  const { lines, turn_choice } = textOf(channel);
   const last = lines.findLast((line) => line.startsWith(REQUEST));
   if (last === undefined) throw new HypotheticalError("the hypothetical channel holds no request");
-  return decodeRequest(last.slice(REQUEST.length));
+  return withTurnChoice(decodeRequest(last.slice(REQUEST.length)), lines, turn_choice);
 }
 
 const brandRequest = ({ player, phase, request_hash }: DecodedRequest): HypotheticalRequest =>
@@ -346,6 +349,8 @@ export function startHypothetical(input: HypotheticalStartInput): HypotheticalPr
       const ownAll = [...ownLines];
       const foeAll = [...lines[foe]];
       let moves = 0;
+      // Each seat's own answer to its last move request; a seat's channel carries its own only.
+      const turnChoice: Partial<Record<Player, string>> = {};
       for (let step = 0; ; step += 1) {
         ownAll.push(...turn.lines);
         foeAll.push(...(turn.foe?.lines ?? []));
@@ -356,12 +361,14 @@ export function startHypothetical(input: HypotheticalStartInput): HypotheticalPr
         if (ownRequest.phase === "move" && moves >= turns) {
           return { kind: "request", channel: brandChannel(seat, ownAll, data_class), request: brandRequest(ownRequest) };
         }
-        if (step >= max_steps) return { kind: "request", channel: brandChannel(seat, ownAll, data_class), request: brandRequest(ownRequest), capped: true };
+        if (step >= max_steps) return { kind: "request", channel: brandChannel(seat, ownAll, data_class, turnChoice[seat]), request: brandRequest(ownRequest), capped: true };
         const foeRequest = turn.foe?.request == null ? null : decodeRequest(turn.foe.request);
         const answer = async (player: Player, request: DecodedRequest | null, all: string[]): Promise<string | null> => {
           if (request === null || request.phase === "wait") return null;
-          const channel = brandChannel(player, all, data_class);
-          return choose(await observationFor(channel), brandRequest(request), player);
+          const channel = brandChannel(player, all, data_class, turnChoice[player]);
+          const choice = await choose(await observationFor(channel), brandRequest(request), player);
+          if (request.phase === "move") turnChoice[player] = choice;
+          return choice;
         };
         const ownChoice = await answer(seat, ownRequest, ownAll);
         const foeChoice = await answer(foe, foeRequest, foeAll);

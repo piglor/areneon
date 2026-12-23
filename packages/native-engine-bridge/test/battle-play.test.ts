@@ -46,6 +46,22 @@ describe("a game played on a battle backend", () => {
     expect(report?.sample).toEqual(["game-1"]);
   }, 120_000);
 
+  it("asks a seat whose own switch still waits only for what the engine accepts", async () => {
+    const r = JSON.parse(readFileSync(fileURLToPath(new URL("../../../fixtures/waiting-switch/targeted-17975.json", import.meta.url)), "utf8")) as { format: string; seed: string; teams: { p1: string; p2: string }; choices: { player: "p1" | "p2"; choice: string }[] };
+    const offered: (readonly string[])[] = [];
+    const scripted = (player: "p1" | "p2"): Actor => {
+      const left = r.choices.filter((c) => c.player === player);
+      return (request) => {
+        if (request.waiting_switches !== undefined) offered.push(request.legal?.choices ?? []);
+        return (left.shift() as { choice: string }).choice;
+      };
+    };
+    const unpack = (team: string): PokemonSet[] => engine.sim.Teams.unpack(team) as PokemonSet[];
+    const played = await playBackendGame({ engine, backend: backend(), battle_id: "game-5", format_id: r.format, seed: r.seed, teams: { p1: unpack(r.teams.p1), p2: unpack(r.teams.p2) }, actors: { p1: scripted("p1"), p2: scripted("p2") }, plan_index: 5, team_indices: { p1: 0, p2: 1 }, attempt: 1, ledger_hash: "a".repeat(64), max_turns: 300 });
+    expect(played.record?.winner).toBe("p2");
+    expect(offered).toEqual([["pass, switch 3"]]);
+  }, 120_000);
+
   it("ends a game past the turn cap with a tie, as the runner does", async () => {
     const stall: Actor = (request) => (request.legal?.choices.find((c) => c.startsWith("move")) ?? request.legal?.choices[0]) as string;
     const seed = "sodium,0000000000000000000000000000000b";

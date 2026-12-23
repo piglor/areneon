@@ -35,7 +35,7 @@ export function auditModeOf(env: NodeJS.ProcessEnv = process.env): AuditSetting 
   return { mode: "sampled", stride: Number(stride) };
 }
 
-export interface AuditQuery extends AuditExtras {
+export interface AuditQuery extends Omit<AuditExtras, "waiting_switches"> {
   observation: { kind: Observation["kind"]; player: Observation["player"]; log: string[]; team: { team: unknown[] } };
   candidates: { choice: string; pending: boolean }[];
 }
@@ -46,12 +46,12 @@ const REQUEST = "|request|";
  * The seat's own view of a decision, as the audit encodes it: its channel, its team, the candidates of the request its channel ends in and what else the encoder reads:
  * the opponent sheet block recomputed from the same view (never an oracle's: the type has no such kind) and the feature rows the decision was played with.
  */
-export function auditQuery(observation: Observation, { opponent_sheet, candidate_features }: AuditExtras = {}): AuditQuery {
+export function auditQuery(observation: Observation, { opponent_sheet, candidate_features, waiting_switches }: AuditExtras = {}): AuditQuery {
   const last = observation.log[observation.log.length - 1] as string;
   if (!last.startsWith(REQUEST)) throw new AuditPortError("the audit observation's channel does not end in a request");
   let candidates: AuditQuery["candidates"];
   try {
-    candidates = enumerateCandidates(decodeRequestShared(last.slice(REQUEST.length))).candidates.map(({ choice, pending }) => ({ choice, pending }));
+    candidates = enumerateCandidates({ ...decodeRequestShared(last.slice(REQUEST.length)), ...(waiting_switches === undefined ? {} : { waiting_switches }) }).candidates.map(({ choice, pending }) => ({ choice, pending }));
   } catch {
     throw new AuditPortError("the candidates of the audit observation's request cannot be enumerated");
   }

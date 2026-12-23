@@ -18,6 +18,11 @@ export interface DecodedRequest {
   /** Preview only: Pokémon brought and how many must be chosen. */
   preview?: { teamSize: number; maxChosenTeamSize: number };
   request: JsonObject;
+  /**
+   * Forced switch only: the team slots (from 1) that the player's own waiting switches take. The request does not say
+   * them; `withWaitingSwitches` finds them in the player's own channel and choices. Absent when there are none.
+   */
+  waiting_switches?: readonly number[];
 }
 
 /** A request validated and decoded, not yet hashed (`decodeRequest` adds `request_hash`). */
