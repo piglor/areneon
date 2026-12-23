@@ -123,7 +123,7 @@ describeProgress("the progress evaluation with the preview solver, a second data
     expect(tree(otherDir).map((f) => [f, readFileSync(join(otherDir, f), "utf8")])).toEqual(before);
   }, 900_000);
 
-  it("plays a run made for the version 2 engine-data table against a version 1 run with --versus-engine-data, byte-identical on rerun, refused without it (#1306)", () => {
+  it("plays a run against another run with --versus-engine-data, byte-identical on rerun, and records that table's hash; a version 1 table is refused for this format (#1306)", () => {
     const otherDir = join(fx.dir, "v2-run");
     const tiny = activeFormatSample(json<{ seeds: Record<string, unknown>; model: { encoder: object } }>(ROOT, "fixtures/contracts/v1/training-run-config/valid/tiny.json"));
     const otherConfig = join(fx.dir, "v2-config.json");
@@ -131,11 +131,14 @@ describeProgress("the progress evaluation with the preview solver, a second data
     writeFileSync(otherConfig, JSON.stringify({ ...tiny, model, seeds: { ...tiny.seeds, run_key: "v2-table-run", init_preview: 31, init_battle: 32 }, team_dataset: { path: SOURCE, dataset_hash: verifiedDatasetHash(engine, SOURCE, FORMAT) } }));
     loop("run", "--config", otherConfig, "--run-dir", otherDir, "--engine-data", DATA2, "--generations", "1", "--node", process.execPath, "--worker-python", PYTHON);
     const flagsFor = (out: string, ...more: string[]): string[] => ["progress", "--run-dir", fx.runDir, "--engine-data", DATA, "--games", "4", "--record-games", "2", "--generation", "1", "--versus-run-dir", otherDir, "--versus-generation", "1", "--run-games", "4", "--progress-dir", out, "--node", process.execPath, "--worker-python", PYTHON, ...more];
-    // Without the option the other run's worker is given the evaluated run's table and its checkpoints are refused.
-    const refused = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", ...flagsFor(join(fx.dir, "t0.progress"))], { encoding: "utf8", env, cwd: ROOT });
-    expect(refused.status).not.toBe(0);
-    expect(refused.stderr).toMatch(/engine.data|encoder.version|handshake/i);
-    expect(existsSync(join(fx.dir, "t0.progress", gen(1)))).toBe(false);
+    // Both runs read the table the format needs (version 2), so the other run's worker is given the evaluated
+    // run's table and needs no option. A version 1 table is refused for this format, so no pair of runs differs
+    // in its table here; the option is checked for what it records, and for its refusals below.
+    const same = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", ...flagsFor(join(fx.dir, "t0.progress"))], { encoding: "utf8", env, cwd: ROOT });
+    expect(same.status, same.stderr).toBe(0);
+    const old = spawnSync(PYTHON, ["-I", "-m", "areneon_ml.loop", "run", "--config", otherConfig, "--run-dir", join(fx.dir, "v1-run"), "--engine-data", join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json"), "--generations", "1", "--node", process.execPath, "--worker-python", PYTHON], { encoding: "utf8", env, cwd: ROOT });
+    expect(old.status).not.toBe(0);
+    expect(old.stderr).toMatch(/engine-data table is version 1/);
     const a = join(fx.dir, "t1.progress");
     const printed = JSON.parse(execFileSync(PYTHON, ["-I", "-m", "areneon_ml.loop", ...flagsFor(a, "--versus-engine-data", DATA2)], { encoding: "utf8", env, cwd: ROOT })) as { generations: { matches: { match_id: string }[] }[] };
     expect((printed.generations[0] as { matches: { match_id: string }[] }).matches.map((m) => m.match_id)).toEqual(expect.arrayContaining(["run-argmax", "run-sample"]));

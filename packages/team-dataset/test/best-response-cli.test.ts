@@ -3,7 +3,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ACTIVE_FORMAT, BEST_RESPONSE_FILE, parseLeaf, runBestResponseCli, UsageError } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, BEST_RESPONSE_FILE, engineDataPath, parseLeaf, runBestResponseCli, UsageError } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { verifiedDatasetHash } from "../src/dataset-hash.ts";
 import { DATASETS_DIR } from "../src/fixtures.ts";
@@ -105,7 +105,7 @@ describe("runBestResponseCli", () => {
     const ok = join(dir, "features-ok.json");
     writeFileSync(ok, JSON.stringify(config));
     const engineData = join(dir, "engine-data.json");
-    writeFileSync(engineData, readFileSync(join(ROOT, "fixtures/showdown", FORMAT, "engine-data.json"), "utf8"));
+    writeFileSync(engineData, readFileSync(engineDataPath(FORMAT), "utf8"));
     // The worker cannot start (no such interpreter): the command got as far as building the client with the pair's statement.
     await expect(run(base(ok, { "worker-python": "/nonexistent/python", "engine-data": engineData }))).rejects.not.toThrow(UsageError);
   });

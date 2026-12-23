@@ -15,9 +15,10 @@ import type { Action, BattleTrace, Draw, MaskEntry, Request, Step } from "@arene
 import { CloneJudge, legalChoiceSet } from "./choice-judge.ts";
 import { enumerateCandidates } from "./choices.ts";
 import type { Engine, PokemonSet, SimBattle } from "./engine.ts";
-import { decodeRequest, type DecodedRequest } from "./request.ts";
+import { decodeRequest, type ListedRequest } from "./request.ts";
 import { type Actor, type BattleRecord, type HiddenVerdicts, runBattle } from "./runner.ts";
 import type { RulesSnapshot } from "./rules.ts";
+import { type OwnChoice, withWaitingSwitches } from "./waiting-switches.ts";
 
 export type { Action, BattleTrace, Draw, MaskEntry, PokemonSet, Request, Step };
 
@@ -211,7 +212,7 @@ export function stateHash(battle: any): string {
 }
 
 /** The mask of one request: every candidate in canonical order, non-pending ones legal, pending ones with the engine's hidden verdict. */
-export function maskOf(request: DecodedRequest, verdicts: readonly { choice: string; legal: boolean }[]): MaskEntry[] {
+export function maskOf(request: ListedRequest, verdicts: readonly { choice: string; legal: boolean }[]): MaskEntry[] {
   const byChoice = new Map(verdicts.map((v) => [v.choice, v.legal]));
   return enumerateCandidates(request).candidates.map(({ choice, pending }) => {
     if (!pending) return { choice, verdict: "legal" as const };
@@ -221,17 +222,25 @@ export function maskOf(request: DecodedRequest, verdicts: readonly { choice: str
   });
 }
 
+/** One seat's own channel and own choices so far. */
+export interface OwnSoFar {
+  lines: string[];
+  choices: OwnChoice[];
+}
+export const ownSoFar = (): Record<Seat, OwnSoFar> => ({ p1: { lines: [], choices: [] }, p2: { lines: [], choices: [] } });
+
 /**
  * The requests of a step as the battle stands after it: each request's identity and, unless it is a wait request or the battle
  * has ended, the mask of its candidates judged by the engine's `CloneJudge` on this battle (pending ones with their hidden
  * verdict). Judging at the step's end makes the mask a function of the battle, never of when a runner's player loop got to it
- * (a request the runner's turn cap overtook is judged here and unjudged there). `seqs` is advanced.
+ * (a request the runner's turn cap overtook is judged here and unjudged there). `seqs` is advanced. `own` holds each seat's own
+ * channel up to the step's end and its choices so far: a forced switch's list leaves out what the seat's own waiting switch takes.
  */
-export function stepRequests(engine: Engine, battle: SimBattle, bodies: Record<Seat, readonly string[]>, seqs: Record<Seat, number>): Record<Seat, Request[]> {
+export function stepRequests(engine: Engine, battle: SimBattle, bodies: Record<Seat, readonly string[]>, seqs: Record<Seat, number>, own: Record<Seat, OwnSoFar>): Record<Seat, Request[]> {
   const out: Record<Seat, Request[]> = { p1: [], p2: [] };
   for (const seat of SEATS) {
     for (const body of bodies[seat]) {
-      const decoded = decodeRequest(body);
+      const decoded = withWaitingSwitches(decodeRequest(body), own[seat].lines, own[seat].choices);
       const request = { ...decoded, request_seq: (seqs[seat] += 1) };
       if (decoded.phase === "wait" || battle.ended) {
         out[seat].push({ request_seq: request.request_seq, request_hash: decoded.request_hash });
@@ -314,6 +323,9 @@ export async function recordBattleTrace(engine: Engine, spec: TraceSpec, options
   const wrap = options.source ?? recordingSource;
   const writes: Write[] = [];
   const seqs: Record<Seat, number> = { p1: 0, p2: 0 };
+  const own = ownSoFar();
+  // The writes whose lines `own` holds already.
+  let kept = 0;
   let current = newWrite();
   let steps = 0;
   const Traced = tracedStreamClass(engine, {
@@ -326,7 +338,9 @@ export async function recordBattleTrace(engine: Engine, spec: TraceSpec, options
       }
       current.ended = battle.ended === true;
       if (closes(current, writes.length === 0)) {
-        current.requests = stepRequests(engine, battle, current.bodies, seqs);
+        for (const seat of SEATS) own[seat].lines.push(...writes.slice(kept).flatMap((w) => w.channels[seat]), ...current.channels[seat]);
+        kept = writes.length + 1;
+        current.requests = stepRequests(engine, battle, current.bodies, seqs, own);
         current.state = stateHash(battle);
         options.onStep?.(steps, battle);
         options.onProgress?.({ turn: battle.turn, request_seq: Math.max(seqs.p1, seqs.p2) });
@@ -335,7 +349,10 @@ export async function recordBattleTrace(engine: Engine, spec: TraceSpec, options
       writes.push(current);
     },
     line(type, message) {
-      if (type === "p1" || type === "p2") current.actions.push({ kind: "choice", seat: type, choice: message });
+      if (type === "p1" || type === "p2") {
+        current.actions.push({ kind: "choice", seat: type, choice: message });
+        own[type].choices.push({ request_seq: seqs[type], choice: message });
+      }
       else if (type === "forcetie") current.actions.push({ kind: "command", command: "forcetie" });
       else if (type !== "start" && type !== "player") current.unsupported = true;
     },

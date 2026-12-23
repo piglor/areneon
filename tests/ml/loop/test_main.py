@@ -24,13 +24,13 @@ from areneon_ml.loop.native_install import NativeInstallError
 from areneon_ml.loop.native_profile import Machine, read_profile
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayError
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 
 from tests.ml.learner.support import edited_config, tiny_config
 from tests.ml.loop.support import FakePlayer
 from tests.ml.loop.test_population import FakePopulationPlayer, population_config
-from tests.ml.model.support import FORMAT_DIR
 
-DATA = FORMAT_DIR / "engine-data.json"
+DATA = engine_data_path(ACTIVE_FORMAT)
 ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -100,7 +100,7 @@ def test_run_prints_one_canonical_line_and_builds_the_node_player_from_its_flags
     assert kwargs["run_dir"] == (tmp_path / "r").resolve()
     assert kwargs["config_path"] == (tmp_path / "r").resolve() / "run-config.json"
     assert kwargs["engine_data"] == DATA.resolve()
-    assert kwargs["encoder_version"].startswith("enc1:")
+    assert kwargs["encoder_version"].startswith("enc3:")
     assert kwargs["play_script"] == "packages/showdown-bridge/scripts/play-generation.ts"
     assert (kwargs["policy_workers"], kwargs["game_processes"]) == (1, 1)
 
@@ -433,7 +433,7 @@ def backend_config(tmp_path: Path) -> tuple[Path, Path]:
         (samples / "backend-admission/valid/battle-step-provisional.json").read_text()
     )
     # the contract sample names the frozen sample engine; the run checks the live pin
-    engine_data = json.loads((FORMAT_DIR / "engine-data.json").read_text())
+    engine_data = json.loads((engine_data_path(ACTIVE_FORMAT)).read_text())
     ledger["showdown_commit"] = engine_data["showdown_commit"]
     raw = tiny_config().raw
     raw["generation"]["backends"] = [

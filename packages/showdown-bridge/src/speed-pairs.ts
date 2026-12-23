@@ -133,6 +133,7 @@ export function extractPairs(frames: readonly PublicFrame[], ctx: PairContext): 
           for (let i = started + 1; i < later; i += 1) if (signature((frames[i] as PublicFrame).state, own.index, foe.index) !== before) return "changed_state";
           const [mine, theirs] = [state.own.roster[own.index] as PublicMon, state.opponent.roster[foe.index] as PublicMon];
           for (const m of [mine, theirs]) {
+            // As in `damage-hits.ts`: the shared reader keeps a numbered Stockpile volatile after it ended, so such a Pokemon stays refused.
             if (m.volatiles.length > 0 || m.temp_species !== null || m.ability_suppressed || m.phantom === true) return "volatile";
           }
           if ([theirs.item_received, theirs.ability_received, theirs.item_lost].some(Boolean)) return "changed_mon";

@@ -38,11 +38,14 @@ pub struct Request {
 }
 
 /// What the engine said to one submitted choice.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Picked {
     /// The player-alone `[Unavailable choice] ...` text of a refused pending candidate: the decision
     /// stays pending with a new request (`request_seq` + 1).
     pub refused: Option<String>,
+    /// The engine refused a candidate its own list did not call pending: a defect of the list. The choice was not taken
+    /// and the game cannot go on.
+    pub invalid: bool,
 }
 
 /// How a finished game ended.
@@ -110,7 +113,7 @@ pub trait Engine: Send + 'static {
     /// Submit candidate indices; one answer per pick, in order. The battles advance in parallel.
     ///
     /// # Errors
-    /// An index out of range, a slot without a battle, or a choice the engine calls invalid (a defect).
+    /// An index out of range or a slot without a battle. A choice the engine calls invalid is an answer ([`Picked::invalid`]).
     fn choose(&mut self, picks: &[(Slot, Player, usize)]) -> Result<Vec<Picked>, EngineError>;
 
     /// The result of a finished game, `None` while it runs.
