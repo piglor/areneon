@@ -4,7 +4,7 @@ import type { InMemoryObjectStore } from "@areneon/object-store";
 import { jcs, type Json } from "@areneon/showdown-bridge";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUCKET, ENV_TOKEN } from "../../object-store/test/support.ts";
-import { PAIR_ACTOR_FORFEIT, QUEUED_SWITCH_OFFERED, UNPLAYABLE_ENGINE_ERROR } from "../src/native-campaign.ts";
+import { PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR } from "../src/native-campaign.ts";
 import { assertPairHealthReport, readPairCampaignState } from "../src/pair-campaign-files.ts";
 import { evaluationKey, openRun, RunArchiveError, sha256Of, walk } from "../src/run-archive.ts";
 import { runArchiveCli } from "../src/run-archive-cli.ts";
@@ -376,13 +376,12 @@ describe("storing the battle campaign of a run's pair", () => {
   });
 
   it("knows the campaign's fixed words, and accepts the optional parts of a line in every form", async () => {
-    expect([UNPLAYABLE_ENGINE_ERROR, PAIR_ACTOR_FORFEIT, QUEUED_SWITCH_OFFERED]).toEqual(["choices-done-after-request", "pair-actor-forfeit", "queued-switch-offered"]);
+    expect([UNPLAYABLE_ENGINE_ERROR, PAIR_ACTOR_FORFEIT]).toEqual(["choices-done-after-request", "pair-actor-forfeit"]);
     const forfeited = changed(UNPLAYABLE, { unplayable: { phase: "record", engine_error: PAIR_ACTOR_FORFEIT, forfeit: { player: "p2", request_seq: 4, cause: "crash", detail: "no candidate features: no_block" } } });
     const different = changed(BATTLE, { difference: { mode: "forced", kind: "refusal", step: 1, seat: "p1", where: "the backend refused the step" } });
     const { format_id: _format, blocks: _blocks, ...plain } = BATTLE;
     const bare = changed(plain, { source: { fork_commit: SOURCE.fork_commit, pool_hash: SOURCE.pool_hash, format_id: SOURCE.format_id, max_turns: 100, actor_mix: { mixes: ["pair"], pair: IDENTITY } } });
-    const offered = changed(UNPLAYABLE, { unplayable: { phase: "record", engine_error: QUEUED_SWITCH_OFFERED } });
-    campaign({ "shards/shard-0.jsonl": lines(BATTLE, forfeited, offered, different), "shards/shard-1.jsonl": lines(bare), "shards/shard-3.jsonl": lines(changed(BATTLE, { source: changed(SOURCE, { actor_mix: changed(SOURCE.actor_mix as Rec, { draws: "pair-campaign" }) }) })), "shards/shard-2.jsonl": "", "pair-tests.json": JSON.stringify({ format: "pair-tests/1", policy_id: IDENTITY.policy_id }) });
+    campaign({ "shards/shard-0.jsonl": lines(BATTLE, forfeited, different), "shards/shard-1.jsonl": lines(bare), "shards/shard-3.jsonl": lines(changed(BATTLE, { source: changed(SOURCE, { actor_mix: changed(SOURCE.actor_mix as Rec, { draws: "pair-campaign" }) }) })), "shards/shard-2.jsonl": "", "pair-tests.json": JSON.stringify({ format: "pair-tests/1", policy_id: IDENTITY.policy_id }) });
     expect(await code()).toBe("none");
   });
 });

@@ -16,9 +16,7 @@ import {
   type HypotheticalTurn,
   hypotheticalCandidates,
   loadEngine,
-  NATIVE_CANDIDATE_RULE,
   type NativeGameRecord,
-  NativeRecordError,
   nativeSeatEpisodes,
   type Player,
   type PokemonSet,
@@ -120,8 +118,7 @@ describe("battle 17975 as Episodes", () => {
     const pool = { teams: [played.p1, played.p2], known_synthetic: known } as unknown as TrainingPool;
     const convert = (options?: Parameters<typeof nativeSeatEpisodes>[5]) => nativeSeatEpisodes(native, pool, "run", { p1: "a@test", p2: "b@test" }, record.manifest, options);
     await expect(convert({ candidate_rule: null })).rejects.toMatchObject({ code: "older_candidate_list" });
-    if (NATIVE_CANDIDATE_RULE === null) await expect(convert()).rejects.toThrow(NativeRecordError);
-    const [p1, p2] = await convert({ candidate_rule: CANDIDATE_RULE });
+    const [p1, p2] = await convert();
     expect(p1?.provenance.candidate_rule).toBe(CANDIDATE_RULE);
     expect(p2?.provenance).not.toHaveProperty("candidate_rule");
   });

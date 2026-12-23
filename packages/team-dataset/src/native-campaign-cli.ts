@@ -42,7 +42,7 @@ import { type FreshMix } from "./differential-battle.ts";
 import { assertTargetedEnough, loadTargetedReasons, nextTry, type Reached, reachedOf, TARGETED_FORMAT, targetedCoverage, targetedPool, targetedSpec, triesOf } from "./differential-targeted.ts";
 import { loadTargetedList, targetedListHash } from "./differential-targeted-list.ts";
 import { openFormatOfPair, PAIR_MIXES, pairActorFactory, type PairIdentity, readPairIdentity, readPairIdentityFile } from "./native-campaign-pair.ts";
-import { auditHashes, battleVerifier, type ExpectedBattle, targetedCorpus, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, QUEUED_SWITCH_OFFERED, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
+import { auditHashes, battleVerifier, type ExpectedBattle, targetedCorpus, type CampaignBattle, campaignBattle, CampaignError, type CampaignLine, type CampaignSource, campaignLedger, campaignSeed, shownSpeciesHash, isUnplayable, ledgerCounts, pairBlocks, reRecordAll, PAIR_ACTOR_FORFEIT, UNPLAYABLE_ENGINE_ERROR, unplayableBattles, unplayableClaim, unplayableVerifier, type UnplayableBattle } from "./native-campaign.ts";
 import { shownSpecies } from "../../public-state/src/index.ts";
 
 const FORMAT = ACTIVE_FORMAT;
@@ -151,12 +151,12 @@ function assertUnplayableShape(line: UnplayableBattle, at: number): void {
     claim === null ||
     !Object.keys(c).every((k) => ["phase", "engine_error", "forfeit", "turn", "request_seq"].includes(k)) ||
     c.phase !== "record" ||
-    ![UNPLAYABLE_ENGINE_ERROR, QUEUED_SWITCH_OFFERED, PAIR_ACTOR_FORFEIT].includes(c.engine_error as string) ||
+    ![UNPLAYABLE_ENGINE_ERROR, PAIR_ACTOR_FORFEIT].includes(c.engine_error as string) ||
     (c.engine_error === PAIR_ACTOR_FORFEIT ? !forfeitOk(c.forfeit) : c.forfeit !== undefined) ||
     !ok(c.turn) ||
     !ok(c.request_seq)
   )
-    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR} or ${QUEUED_SWITCH_OFFERED}, or ${PAIR_ACTOR_FORFEIT} with its forfeit; integer turn and request_seq only)`);
+    throw new CampaignError(`line ${at} of a shard file is not an unplayable-battle line (phase record, engine_error ${UNPLAYABLE_ENGINE_ERROR}, or ${PAIR_ACTOR_FORFEIT} with its forfeit; integer turn and request_seq only)`);
 }
 
 export interface ShardPorts {
@@ -652,11 +652,11 @@ export async function pairWorker(engine: Engine, runDir: string, python: string,
 }
 
 /**
- * The committed battles (random, unavailable, singles, search-fidelity) recorded on the pin and compared natural-seed: debugging evidence, never admission.
+ * The committed battles (random, unavailable, singles, search-fidelity, scripted) recorded on the pin and compared natural-seed: debugging evidence, never admission.
  * A battle with a team the native engine refuses is left out and counted (`refused`), as the fresh corpus's pool leaves such teams out.
  */
 async function regressionCorpus(engine: Engine, values: Values, repoRoot: string, seams: CampaignSeams, classes: ReturnType<typeof loadInteractionClasses>): Promise<{ corpus: BattleCorpus; refused: number }> {
-  const specs = committedBattles(["random", "unavailable", "singles", "search-fidelity"]).slice(0, seams.regression_limit);
+  const specs = committedBattles(["random", "unavailable", "singles", "search-fidelity", "scripted"]).slice(0, seams.regression_limit);
   const backend = nativeOf(engine, values, repoRoot, seams, "natural");
   try {
     const all: BattleTrace[] = [];
