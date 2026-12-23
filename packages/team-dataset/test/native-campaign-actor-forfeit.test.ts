@@ -98,9 +98,22 @@ describe("the ledger with an actor-forfeit battle", () => {
   });
 });
 
-describe("a shard with a battle whose list of choices offers what the engine refuses", () => {
-  it("ends: that is a defect of the list, and no unplayable battle", async () => {
-    const refused = [{ choice: "pass, switch 4", legal: false as const, error: "Can't switch: The Pokémon in slot 4 can only switch in once" }];
-    await expect(runShard(ports(throwsAt(0, new EnumeratorDefectError(refused))), [0, 1], 1, join(tmp(), "s.jsonl"))).rejects.toThrow("enumerated choice");
+describe("a shard with a battle whose waiting switch our list of choices offers a second time", () => {
+  const taken = (choice: string, error = "Can't switch: The Pokémon in slot 4 can only switch in once"): { choice: string; legal: false; error: string } => ({ choice, legal: false, error });
+  it("writes an unplayable line, reads it back, and the ledger's re-recording must fail the same way", async () => {
+    const out = join(tmp(), "s.jsonl");
+    const error = new EnumeratorDefectError([taken("pass, switch 4")]);
+    expect(await runShard(ports(throwsAt(0, error)), [0, 1], 2, out)).toBe(2);
+    const [first, second] = readShard(out);
+    expect(first).toEqual({ source, index: 0, unplayable: { phase: "record", engine_error: "queued-switch-offered" } });
+    expect(second?.index).toBe(1);
+    await expect(reRecordUnplayable(first as UnplayableBattle, throwsAt(0, error))).resolves.toBeUndefined();
+    await expect(reRecordUnplayable(first as UnplayableBattle, throwsAt(0, forfeitError()))).rejects.toThrow("does not reproduce the claim");
+    await expect(reRecordUnplayable(first as UnplayableBattle, real)).rejects.toThrow("does not crash");
+  }, 120_000);
+  it("is a crash for every other refused choice (negative control)", async () => {
+    for (const refused of [[taken("switch 4, switch 4")], [taken("pass, switch 4", "Can't switch: You can't switch to a fainted Pokémon")], [taken("pass, switch 4"), taken("move 1, pass", "Can't move")], []]) {
+      await expect(runShard(ports(throwsAt(0, new EnumeratorDefectError(refused))), [0, 1], 1, join(tmp(), "s.jsonl"))).rejects.toThrow("enumerated choice");
+    }
   });
 });

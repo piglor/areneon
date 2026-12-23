@@ -4,11 +4,12 @@
 //
 // Player perspective only: what the port sends is the seat's own channel up to the request, its own team and the candidates of that request, built here
 // field by field. Nothing else of the observation (its identity, manifest, decision context) and nothing of the opponent's team, the seed or the other
-// seat's channel is ever put on the wire, whatever the observation object carries. A child that cannot start, exits, says something unreadable or refuses a
+// seat's channel is ever put on the wire, whatever the observation object carries. A child that cannot start, exits, hangs (`native-helper-limits.ts`: it is killed), says something unreadable or refuses a
 // query is an `AuditPortError` naming the rule that broke, never a message of the child's stderr.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { type AuditExtras, decodeRequestShared, enumerateCandidates, type Observation, withTakenSlots } from "@areneon/showdown-bridge";
+import { type HelperLimits, limitName, loadHelperLimits, watchLimit } from "./native-helper-limits.ts";
 
 export class AuditPortError extends Error {
   override name = "AuditPortError";
@@ -63,19 +64,23 @@ export interface ProcessDigestPortOptions {
   args?: readonly string[];
   env?: NodeJS.ProcessEnv;
   cwd?: string;
+  /** What the process may take to say ready and to answer (default the reviewed record). */
+  limits?: Pick<HelperLimits, "audit_start_ms" | "audit_answer_ms">;
 }
 
 interface Session {
   child: ChildProcess;
   /** Settles when the child has exited (or could not start). */
   ended: Promise<string>;
-  next(): Promise<string>;
+  /** The next line; a child that takes longer than the limit of this `kind` is killed. */
+  next(kind: "audit_start_ms" | "audit_answer_ms"): Promise<string>;
 }
 
 const ignore = (): void => undefined;
 
 /** The digest port over a child process, started at the first query and kept for the generation; `close` ends it. */
 export function processDigestPort(options: ProcessDigestPortOptions): DigestPort {
+  const limits = options.limits ?? loadHelperLimits();
   let session: Session | undefined;
   let counter = 0;
   let queue: Promise<unknown> = Promise.resolve();
@@ -100,14 +105,26 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
     const opened: Session = {
       child,
       ended,
-      async next() {
-        const { done, value } = await lines.next();
-        if (done === true) throw new AuditPortError(await ended);
-        return value as string;
+      async next(kind) {
+        let late: string | undefined;
+        const stopClock = watchLimit(limits[kind], () => {
+          late = `the audit digest process hangs: it passed ${limitName(kind, limits[kind])}`;
+          child.kill("SIGKILL"); // which ends its lines
+        });
+        try {
+          const { done, value } = await lines.next();
+          if (done === true) {
+            const why = await ended;
+            throw new AuditPortError(late ?? why);
+          }
+          return value as string;
+        } finally {
+          stopClock();
+        }
       },
     };
     session = opened;
-    const ready = await opened.next();
+    const ready = await opened.next("audit_start_ms");
     let said: { kind?: unknown } | null;
     try {
       said = JSON.parse(ready) as { kind?: unknown } | null;
@@ -123,7 +140,7 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
     const open = session ?? (await start());
     const id = ++counter;
     open.child.stdin?.write(`${JSON.stringify({ id, query })}\n`);
-    const line = await open.next();
+    const line = await open.next("audit_answer_ms");
     let reply: { id?: unknown; digest?: unknown; error?: unknown };
     try {
       reply = JSON.parse(line) as typeof reply;
