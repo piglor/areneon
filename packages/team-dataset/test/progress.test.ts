@@ -173,15 +173,15 @@ describe("playProgress", () => {
     }
   }, 120_000);
 
-  it("plays one named match alone, with the games the whole evaluation plays in it", async () => {
+  it.each(["actor-rule-argmax", "random-legal-sample"])("plays %s alone, with the games the whole evaluation plays in it", async (only_match) => {
     const whole = await playProgress(options({ client: actorClient() }));
     const client = actorClient();
-    const { record, game_records } = await playProgress(options({ client, only_match: "actor-rule-argmax" }));
-    expect(record.matches).toEqual(whole.record.matches.filter((m) => m.match_id === "actor-rule-argmax"));
-    expect(record.games).toEqual(whole.record.games.filter((row) => row.match_id === "actor-rule-argmax"));
+    const { record, game_records } = await playProgress(options({ client, only_match }));
+    expect(record.matches).toEqual(whole.record.matches.filter((m) => m.match_id === only_match));
+    expect(record.games).toEqual(whole.record.games.filter((row) => row.match_id === only_match));
     expect(record.plan).toEqual(whole.record.plan);
-    expect([...game_records.keys()]).toEqual(["actor-rule-argmax-0.json"]);
-    expect(client.modes).toEqual(new Set(["argmax"]));
+    expect([...game_records.keys()]).toEqual([`${only_match}-0.json`]);
+    expect(client.modes).toEqual(new Set([only_match.split("-").at(-1)]));
     expect(() => readProgressEvaluationRecordV2(JSON.parse(jcs(record as unknown as Json)))).not.toThrow();
   }, 120_000);
 

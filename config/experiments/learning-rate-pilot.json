@@ -14,12 +14,19 @@
   },
   "fallback": "steady",
   "rule": [
-    "A setting is out when a network has an alarm or a limit of `stops` is passed; if both are out there is no winner.",
+    "A setting is out when the same network has an alarm of the collapse check in `alarms_in_a_row` generations in a row, or has one at the last generation; when a network's numbers are not finite, at once; or when a limit of `stops` is passed. If both settings are out there is no winner.",
     "More forfeits or ties than `invalid_above` in a match of a setting that is still in: no verdict.",
     "A lead of `standard_errors` at the last evaluation wins, whatever the scores are. With two seeds the leader also has to lead in each of them, so that one lucky seed does not decide.",
     "Without such a lead, and with a setting above `near_top_ppm` there, the earlier evaluation decides in the same way.",
     "If a setting is above `near_top_ppm` at the earlier evaluation too, or no lead is found, the fallback is taken.",
     "The experiment starts with the winner only if it gained by `standard_errors` between the evaluations, or is above `near_top_ppm` at the last one."
+  ],
+  "changes_before_the_first_game": [
+    {
+      "date": "2026-12-23",
+      "what": "One alarm of the collapse check no longer puts a setting out: the same network needs one in two generations in a row, or one at the last generation. Numbers that are not finite still end a run at once.",
+      "why": "No figure is known for the value's standard deviation of a full-size network in its first generations from scratch at the rates of this pilot, so one alarm there could be noise. In the collapse seen at ten times the starting rate, the Preview network did not recover in the next generation, so waiting for a second alarm loses one generation."
+    }
   ],
   "seeds": [6101, 6201],
   "evaluation": {
@@ -31,5 +38,5 @@
   "standard_errors": 2,
   "near_top_ppm": 850000,
   "invalid_above": { "forfeits_ppm": 10000, "ties_ppm": 100000 },
-  "stops": { "clip_ppm": 600000, "kl_ppm": 200000, "generations_in_a_row": 3 }
+  "stops": { "clip_ppm": 600000, "kl_ppm": 200000, "generations_in_a_row": 3, "alarms_in_a_row": 2 }
 }
