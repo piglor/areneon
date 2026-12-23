@@ -2134,6 +2134,8 @@ Each run leaves one file in `.tmp/mc/out/<run id>/`:
 - `generation-void.json`: the run's id and the reason it has no measurement. The reason names the rule that broke (not idle before the run, a session that died or took too long, an unreadable generation, a shadow difference, a CPU total that does not agree, a process left behind). When the session's output did not close after its processes were ended, the reason also says so and lists the session pids still present: look for them with `ps`.
 - `generation-cost-run.json`: the full-audit cost run's record (reported apart in the verdict).
 
+If `mc-generations.ts` itself is ended (Ctrl-C, a kill, a crash), it does not end the play session it started: on a machine of your own, look for processes that are left (`ps -eo pid,sid,args | grep -E 'play-generation|native_play|wave-worker'`, and `nvidia-smi`) and end them before the next run.
+
 The exit code of `mc-generations.ts` is 0 for a record, 1 for a void run and 2 when a rule refused it before anything started (a usage error, a checkpoint or config rule; nothing is written).
 
 **A void run.** A void window gives no verdict, so a void run is run again, alone, with the same command and the same `--run-id` (the loop above does it once). Running an id again replaces whatever record that id left, a good one included, so never repeat an id whose `generation-run.json` you want to keep. The guard runs first, so wait until the host is idle again. If the reason names a leftover process, end it by its pid and check with the preflight. A run that is void twice for the same reason is a finding to journal, not something to retry.
