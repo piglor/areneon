@@ -410,8 +410,8 @@ fn a_row_never_depends_on_who_answered() {
     assert!(compared > 0 && native > 0 && pinned > 0 && mixed > 0);
 }
 
-/// The sets of the state on the field, in closed and open games: the reference's rows, whoever answers. The pinned probe answers a query
-/// that declares an ability even where the ledger admits everything, because the native one does not read that field.
+/// The sets of the state on the field, in closed and open games: the reference's rows, whoever answers. A ledger that admits
+/// everything leaves nothing to the pinned probe, a query that declares an ability included.
 #[test]
 fn the_sets_of_the_state_on_the_field_never_depend_on_who_answered() {
     let Some(files) = reference_in("ARENEON_FIELD_STATE_REF") else {
@@ -419,7 +419,7 @@ fn the_sets_of_the_state_on_the_field_never_depend_on_who_answered() {
     };
     for set in ["probe-damage/4", "probe-damage-sheet/1"] {
         for regime in ["closed", "open"] {
-            let (mut compared, mut native, mut declared, mut pinned, mut mixed) = (0, 0, 0, 0, 0);
+            let (mut compared, mut native, mut left, mut pinned, mut mixed) = (0, 0, 0, 0, 0);
             for (name, file) in files.iter().filter(|(_, f)| f["team_sheets"] == regime) {
                 let answers = answers(file);
                 for ledger in [Ledger::Empty, Ledger::Half, Ledger::Full] {
@@ -451,16 +451,16 @@ fn the_sets_of_the_state_on_the_field_never_depend_on_who_answered() {
                         }
                         Ledger::Full => {
                             native += counts.native;
-                            declared += counts.unadmitted;
+                            left += counts.unadmitted;
                         }
                     }
                 }
             }
             println!(
-                "{set}, {regime} games, in play: {compared} requests; {pinned} queries all pinned; {mixed} seats mixed; {native} native beside {declared} that declare an ability"
+                "{set}, {regime} games, in play: {compared} requests; {pinned} queries all pinned; {mixed} seats mixed; {native} native, {left} left to the pinned one"
             );
             assert!(compared > 0 && pinned > 0 && mixed > 0 && native > 0);
-            assert!(declared < native);
+            assert_eq!(left, 0);
         }
     }
 }

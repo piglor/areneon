@@ -25,13 +25,17 @@ use crate::native_port::{
 
 fn combatant(fighter: &Fighter) -> Value {
     let [atk, def, spa, spd, spe] = fighter.boosts;
-    json!({
+    let mut out = json!({
         "set": fighter.paste,
         "boosts": {"atk": atk, "def": def, "spa": spa, "spd": spd, "spe": spe},
         "status": fighter.status,
         "hp": fighter.hp,
         "mega": fighter.mega,
-    })
+    });
+    if let Some(ability) = &fighter.ability {
+        out["ability"] = json!(ability);
+    }
+    out
 }
 
 fn state(field: &Field) -> Value {
@@ -65,6 +69,7 @@ fn fighter_of(value: &Value) -> Option<Fighter> {
             boost("spe")?,
         ],
         mega: value["mega"].as_bool()?,
+        ability: value["ability"].as_str().map(str::to_string),
     })
 }
 
@@ -121,9 +126,13 @@ fn read_query(value: &Value) -> Option<ProbeQuery> {
         }),
         "speed_order" => {
             let (sides, actions) = (value["sides"].as_array()?, value["actions"].as_array()?);
+            // an ability in force is a damage query's alone
+            let fighter = |side: usize| {
+                fighter_of(sides.get(side)?.as_array()?.first()?).filter(|f| f.ability.is_none())
+            };
             Some(ProbeQuery::Speed {
-                own: fighter_of(sides.first()?.as_array()?.first()?)?,
-                foe: fighter_of(sides.get(1)?.as_array()?.first()?)?,
+                own: fighter(0)?,
+                foe: fighter(1)?,
                 own_move: actions.first()?["move"].as_str()?.to_string(),
                 own_mega: actions.first()?["mega"].as_bool()?,
                 foe_move: actions.get(1)?["move"].as_str()?.to_string(),
@@ -427,6 +436,7 @@ mod tests {
             status: Some("par".to_string()),
             boosts: [1, 0, -1, 0, 2],
             mega: true,
+            ability: None,
         }
     }
 
@@ -513,15 +523,27 @@ mod tests {
             field: field(),
         });
         assert!(query_from_value(&known).is_some());
-        // wherever it stands: on a Pokemon (an ability received in battle), on a side, on the field, on the query
-        for at in [
-            "/attacker",
-            "/defender",
-            "/attacker/boosts",
-            "/state",
-            "/state/sides/1",
-            "",
-        ] {
+        // an ability received in battle is a member of a Pokemon in a damage query, and only there
+        for at in ["/attacker", "/defender"] {
+            let mut query = known.clone();
+            query.pointer_mut(at).unwrap()["ability"] = json!("levitate");
+            let read = query_from_value(&query).expect("a declared ability");
+            assert_eq!(query_value(&read), query, "{at}");
+            query.pointer_mut(at).unwrap()["ability"] = Value::Null;
+            assert_eq!(query_from_value(&query), None, "{at}");
+        }
+        let mut order = query_value(&ProbeQuery::Speed {
+            own: fighter("A"),
+            foe: fighter("B"),
+            own_move: "m".to_string(),
+            own_mega: false,
+            foe_move: "n".to_string(),
+            field: field(),
+        });
+        assert!(query_from_value(&order).is_some());
+        order["sides"][1][0]["ability"] = json!("levitate");
+        assert_eq!(query_from_value(&order), None);
+        for at in ["/attacker/boosts", "/state", "/state/sides/1", ""] {
             let mut query = known.clone();
             query.pointer_mut(at).unwrap()["ability"] = json!("levitate");
             assert_eq!(query_from_value(&query), None, "{at}");
