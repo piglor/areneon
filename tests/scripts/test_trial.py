@@ -62,6 +62,7 @@ def test_both_runs_are_whole_configs_that_differ_only_in_the_sheets(root: Path) 
         read_run_config(config)
         generation = config["generation"]
         assert generation["games"] == 1536
+        assert config["model"]["encoder"]["max_moves"] == 9
         assert [b["games"] for b in generation["baseline_games"]] == [384, 384]
         assert config["team_dataset"]["path"] == ".tmp/trial/train-md-v1"
         assert tr.PLACEHOLDER not in json.dumps(config)

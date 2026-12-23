@@ -42,6 +42,8 @@ PLACEHOLDER = "0" * 64
 #: The first generation also carries the start, so the second is the one that is timed.
 TIMED = 2
 RUNS_PER_ARM = 2
+#: The most moves one Pokemon can show: four of a disguised one, four of the one it looks like, and Struggle.
+MAX_MOVES = 9
 #: The settings file of the native engine, and the learner's micro-batch on a card with 24 GB or more.
 NATIVE_PLAY, MICRO_BATCH = "colab-l4-v3", 256
 #: USD an hour of the machine the trial is planned for, read on 2026-12-23.
@@ -111,6 +113,7 @@ def run_config(
     config["generation"] = scaled(template, games) | {"backends": engines}
     dataset = f"{FILES}/train-md-v1"
     config["team_dataset"] = {"path": dataset, "dataset_hash": native_profile.DATASET_HASH}
+    config["model"]["encoder"]["max_moves"] = MAX_MOVES
     options = config["model"]["encoder"]["options"]
     if run_key == CONTROL:
         del options["opponent_sheet"], config["sheet_regimes"]
