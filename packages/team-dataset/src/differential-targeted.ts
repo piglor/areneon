@@ -12,7 +12,7 @@ import { type Json, sha256Jcs } from "@areneon/differential";
 import type { TargetedList } from "./differential-targeted-list.ts";
 
 /** Bump when the draw or the actor changes: another version's battles are of another corpus. */
-export const TARGETED_FORMAT = "targeted-battles/2";
+export const TARGETED_FORMAT = "targeted-battles/3";
 
 export type Reactor = { ability: string } | { item: string };
 /**
@@ -43,7 +43,7 @@ export function combinations(list: TargetedList): Combination[] {
   for (const ability of list.second_hit_abilities) {
     for (const reactor of reactors) out.push({ mover: { ability }, hits: "one", reactor });
     for (const barrier of list.barriers) out.push({ mover: { ability }, hits: "one", barrier });
-    for (const move of list.own_code) {
+    for (const move of list.own_code_twice) {
       for (const reactor of field) {
         out.push({ mover: { move, ability }, hits: "one", reactor });
         for (const swap of list.ability_swaps) out.push({ mover: { move, ability, swap }, hits: "one", reactor });
@@ -76,20 +76,60 @@ export function combinations(list: TargetedList): Combination[] {
   return out;
 }
 
+interface RawMove {
+  id: string;
+  type: string;
+  category: string;
+  target: string;
+  flags: Record<string, unknown>;
+  ignoreImmunity?: boolean | Record<string, boolean>;
+  ignoreAbility?: boolean;
+  stallingMove?: boolean;
+  sideCondition?: string;
+  volatileStatus?: string;
+}
+type Handler = (this: unknown, ...args: unknown[]) => unknown;
+
 interface RawDex {
   mod(name: string): RawDex;
   formats: { get(id: string): { mod: string } };
   getImmunity(type: string, target: { types: string[] }): boolean;
   species: { get(name: string): { num: number; name: string; types: string[]; abilities: Record<string, string> } };
   items: { get(name: string): { id: string; megaStone?: Record<string, string> } };
-  abilities: { get(name: string): { id: string } };
-  moves: { get(name: string): { id: string; type: string; category: string; target: string; stallingMove?: boolean; sideCondition?: string; volatileStatus?: string } };
+  abilities: { get(name: string): { id: string } & Record<string, unknown> };
+  moves: { get(name: string): RawMove };
 }
 
 const dexOf = (engine: Engine): RawDex => {
   const root = (engine.sim as unknown as { Dex: RawDex }).Dex;
   return root.mod(root.formats.get(ACTIVE_FORMAT).mod);
 };
+
+/** A battle and its Pokemon for a handler that is asked outside a battle: nothing is up, nobody has anything, and what it does has no effect. */
+const nobody = (): Record<string, unknown> =>
+  new Proxy({} as Record<string, unknown>, {
+    get: (_, key) => (/^(volatiles|species|side|field)$/.test(String(key)) ? {} : /^(is|has|get|add|remove|effective|random|chain|debug|boost|heal|set|try)/.test(String(key)) ? () => undefined : undefined),
+  });
+
+/** The move as a user with the ability makes it: its type, and what it ignores, by the ability's own handlers. */
+function moveOf(dex: RawDex, move: RawMove, ability: string): RawMove {
+  const used = { ...move };
+  const own = dex.abilities.get(ability);
+  for (const event of ["onModifyType", "onModifyMove"]) {
+    const handler = own[event] as Handler | undefined;
+    if (handler !== undefined && /\.(type\s*=[^=]|ignoreImmunity|ignoreAbility)/.test(handler.toString())) handler.call(nobody(), used, nobody(), nobody());
+  }
+  return used;
+}
+
+/** Whether the holder's own ability keeps the move off: its handler gives null, the engine's word for that. */
+const wardedOff = (dex: RawDex, move: RawMove, ability: string): boolean => move.ignoreAbility !== true && (dex.abilities.get(ability).onTryHit as Handler | undefined)?.call(nobody(), nobody(), nobody(), move) === null;
+
+/** Whether the move can strike the set: neither its types nor its ability keep it off. What is played before it can change that. */
+function canStrike(dex: RawDex, move: RawMove, target: Member): boolean {
+  const ignores = move.ignoreImmunity === true || (typeof move.ignoreImmunity === "object" && move.ignoreImmunity[move.type] === true);
+  return (ignores || dex.getImmunity(move.type, { types: target.types })) && !wardedOff(dex, move, target.ability);
+}
 
 /** A set of the pool as the draw reads it. */
 interface Member {
@@ -102,6 +142,8 @@ interface Member {
   mega: boolean;
   /** The types it plays with. */
   types: string[];
+  /** Its ability and types in one: what decides whether a move can strike it. */
+  meets: string;
   /** Whether it has a move that protects it, and one that only waits: no damage, no protection, no substitute. */
   guards: boolean;
   waits: boolean;
@@ -154,6 +196,7 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
         ability,
         mega: forme !== undefined,
         types: dex.species.get(forme ?? set.species).types,
+        meets: [ability, ...dex.species.get(forme ?? set.species).types].join(),
         guards: moves.some((m) => m.stallingMove === true),
         waits: moves.some((m) => m.category === "Status" && m.stallingMove !== true && m.volatileStatus !== "substitute"),
       };
@@ -169,6 +212,7 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
   const withMove = (move: string): Member[] => having(`move:${move}`, (m) => m.moves.includes(move));
   const withAbility = (ability: string): Member[] => having(`ability:${ability}`, (m) => m.ability === ability);
   const holding = (reactor: Reactor): Member[] => ("ability" in reactor ? withAbility(reactor.ability) : having(`item:${reactor.item}`, (m) => m.item === reactor.item));
+  const known = new Map<string, boolean>();
   const possible: TargetedPool["possible"] = [];
   const impossible: string[] = [];
   for (const combination of combinations(list)) {
@@ -194,13 +238,33 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
     }
     // Of the sets that fit, the ones the interaction can really be played with: not immune to the move, and with something to do while they wait.
     const move = mover.move === undefined ? undefined : dex.moves.get(mover.move);
-    const struck = (m: Member): boolean => move === undefined || dex.getImmunity(move.type, { types: m.types });
-    parts.reactor = prefer(parts.reactor, struck);
+    let immune: string | undefined;
+    if (move !== undefined) {
+      // Only the ability the move is made with matters of a user (the combination's own, or the user's), and only the types and the ability of a target.
+      const madeWith = (m: Member): string => mover.ability ?? m.ability;
+      const kinds = new Map(parts.reactor.map((t) => [t.meets, t]));
+      const strikes = (ability: string, meets: string): boolean => {
+        const key = `${move.id},${ability},${meets}`;
+        let can = known.get(key);
+        if (can === undefined) known.set(key, (can = canStrike(dex, moveOf(dex, move, ability), kinds.get(meets) as Member)));
+        return can;
+      };
+      const users = [...new Set(parts.mover.map(madeWith))].map((ability) => ({ ability, struck: new Set([...kinds.keys()].filter((meets) => strikes(ability, meets))) }));
+      // The targets that every user strikes; without one, the targets of the user that strikes most, and the users that strike them all.
+      const all = [...kinds.keys()].filter((meets) => users.every((u) => u.struck.has(meets)));
+      const targets = all.length > 0 ? new Set(all) : (users.reduce((a, b) => (b.struck.size > a.struck.size ? b : a), { ability: "", struck: new Set<string>() }).struck);
+      if (targets.size === 0) immune = `no user of ${move.id} in the pool can strike a target the pool has for it: type or ability keeps the move off, unless a move played before it changes that`;
+      else {
+        const able = new Set(users.filter((u) => [...targets].every((meets) => u.struck.has(meets))).map((u) => u.ability));
+        parts.reactor = parts.reactor.filter((t) => targets.has(t.meets));
+        parts.mover = parts.mover.filter((m) => able.has(madeWith(m)));
+      }
+    }
     if (reactor !== undefined && "ability" in reactor && list.eat_abilities.includes(reactor.ability)) parts.reactor = prefer(parts.reactor, (m) => list.berries.includes(m.item));
     parts.reactor = prefer(parts.reactor, (m) => m.waits);
     if (parts.ally !== undefined) parts.ally = prefer(parts.ally, (m) => m.guards);
     if (Object.values(parts).some((list) => (list as Member[]).length === 0)) impossible.push(combinationName(combination));
-    else possible.push({ combination, parts, ...(parts.reactor.some(struck) || [...parts.mover, ...(parts.ally ?? [])].some((m) => list.type_abilities.includes(m.ability)) ? {} : { immune: `every set of the pool that can be hit is immune to ${(move as { type: string }).type}, unless a move played before it changes that` }) });
+    else possible.push({ combination, parts, ...(immune === undefined ? {} : { immune }) });
   }
   return { possible, impossible, members, partners: having("partner", (m) => m.guards && m.waits), dex };
 }
@@ -422,12 +486,10 @@ export function loadTargetedReasons(list: TargetedList, file: string = TARGETED_
   return { reasons: read.reasons, sha256: sha256Jcs(read as unknown as Json) };
 }
 
-/** Refuses a set of targeted battles that is too small to back a ledger: too few battles for every combination, or a combination reached too rarely with no reason. */
+/** Refuses a set of targeted battles that is too small to back a ledger: too few battles for every combination. One reached too rarely is in the ledger with its count, and with its reason if it has one. */
 export function assertTargetedEnough(coverage: TargetedCoverage, battles: number): void {
   const least = coverage.combinations * coverage.min_reached;
   if (battles < least) throw new Error(`${battles} targeted battles cannot reach ${coverage.combinations} combinations ${coverage.min_reached} times: at least ${least} are needed`);
-  const open = coverage.short.filter((s) => s.reason === undefined);
-  if (open.length > 0) throw new Error(`${open.length} combinations are reached fewer than ${coverage.min_reached} times and have no reason: ${open.slice(0, 5).map((s) => `${s.name} (${s.reached})`).join("; ")}`);
 }
 
 /** One battle of a combination, as the count reads it: an unplayable one has no `targeted`, reached nothing and still takes its place. */

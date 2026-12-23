@@ -212,7 +212,7 @@ describe("the targeted battles of a campaign", () => {
       expect(own.at(-1)?.targeted?.reached).toBe(true);
     }
     for (const b of lines) {
-      expect(b.source.targeted).toEqual({ format: "targeted-battles/2", list_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
+      expect(b.source.targeted).toEqual({ format: "targeted-battles/3", list_sha256: expect.stringMatching(/^[0-9a-f]{64}$/) });
       expect(b.targeted).toEqual({ reached: expect.any(Boolean), fired: expect.any(Boolean) });
     }
     for (const b of readShard(fresh)) expect(Object.keys(b.source)).not.toContain("targeted");

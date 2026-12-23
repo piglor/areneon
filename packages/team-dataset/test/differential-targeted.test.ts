@@ -43,9 +43,18 @@ describe("the list of what a hit can change", () => {
     expect(list.begin_end_abilities).toEqual(expect.arrayContaining(["drizzle", "intimidate"]));
   });
 
+  it("leaves out the moves that can show nothing: no second hit from the ability, or its user gone behind its own barrier", () => {
+    const moves = new Map(list.left_out.filter((x) => x.kind === "move").map((x) => [x.id, x.reason]));
+    expect(moves.get("shedtail")).toContain("takes its user off the field");
+    for (const id of ["solarbeam", "mistyexplosion", "blizzard"]) expect(moves.get(id)).toBe("gets no second hit from parentalbond while two targets stand");
+    expect(list.own_code.filter((m) => !list.own_code_twice.includes(m) && !moves.has(m))).toEqual([]);
+    expect(list.own_code_twice).toEqual(expect.arrayContaining(["terrainpulse", "weatherball"]));
+    expect(list.barriers).not.toContain("shedtail");
+  });
+
   it("says no handler only of an entity that has none, and names the ones of the others", () => {
     const dex = (engine.sim as unknown as { Dex: { mod(n: string): Record<"abilities" | "items", { get(id: string): Record<string, unknown> }> } }).Dex.mod("champions");
-    for (const { id, kind, reason } of list.left_out) {
+    for (const { id, kind, reason } of list.left_out.filter((x) => x.kind !== "move")) {
       const entity = dex[kind === "ability" ? "abilities" : "items"].get(id);
       const own = Object.keys(entity).filter((k) => k.startsWith("on") && typeof entity[k] === "function");
       expect(reason === "no handler at all", id).toBe(own.length === 0);
@@ -89,20 +98,22 @@ describe("the targeted battles", () => {
     expect(names).toEqual(expect.arrayContaining(["terrainpulse+parentalbond > ability:seedsower", "weatherball+parentalbond+skillswap > ability:sandspit", "dualwingbeat+infiltrator > ability:mummy > reflect", "earthquake > item:rockyhelmet", "dualwingbeat > ability:seedsower > held item:grassyseed", "parentalbond > ability:seedsower > beside ability:mimicry", "tripleaxel+drizzle > ability:wanderingspirit"]));
   });
 
-  it("know from the engine where every target is immune, and which abilities pass that", () => {
-    expect(list.type_abilities).toEqual(expect.arrayContaining(["aerilate", "pixilate", "scrappy"]));
-    expect(list.type_abilities).not.toContain("infiltrator");
+  it("know from the engine's handlers which users can strike which targets, and draw only those", () => {
+    const dex = (engine.sim as unknown as { Dex: { moves: { get(id: string): { type: string } } } }).Dex;
+    const passes = new Set(["aerilate", "dragonize", "galvanize", "liquidvoice", "mindseye", "moldbreaker", "normalize", "pixilate", "refrigerate", "scrappy", "teravolt", "turboblaze"]);
     const immune = pool.possible.filter((p) => p.immune !== undefined);
     expect(immune.length).toBeGreaterThan(0);
-    for (const { combination, parts } of immune) {
-      const type = (engine.sim as unknown as { Dex: { moves: { get(id: string): { type: string } } } }).Dex.moves.get(combination.mover.move as string).type;
-      expect(parts.mover.some((m) => list.type_abilities.includes(m.ability)), combinationName(combination)).toBe(false);
-      expect(parts.reactor.some((m) => pool.dex.getImmunity(type, { types: m.types })), combinationName(combination)).toBe(false);
-    }
-    // The same combination with a user that passes the immunity is not called immune.
-    const passing = pool.possible.filter((p) => p.immune === undefined && p.parts.mover.some((m) => list.type_abilities.includes(m.ability)));
-    expect(passing.length).toBeGreaterThan(0);
     expect(triesOf(pool).filter((n) => n === MIN_REACHED)).toHaveLength(immune.length);
+    const typed = (p: TargetedPool["possible"][number]): boolean => p.parts.reactor.some((m) => pool.dex.getImmunity(dex.moves.get(p.combination.mover.move as string).type, { types: m.types }));
+    const absorbs = (ability: string, type: string): boolean => ({ Water: ["dryskin", "stormdrain", "waterabsorb"], Electric: ["lightningrod", "motordrive", "voltabsorb"], Fire: ["flashfire"], Ground: ["eartheater"], Grass: ["sapsipper"] })[type]?.includes(ability) === true;
+    const warded = (p: TargetedPool["possible"][number]): boolean => p.parts.reactor.every((m) => absorbs(m.ability, dex.moves.get(p.combination.mover.move as string).type));
+    // Immune: by type, or by the holder's ability.
+    expect(immune.some((p) => !typed(p))).toBe(true);
+    expect(immune.some((p) => typed(p) && warded(p))).toBe(true);
+    // A pair that type or ability would keep apart is drawn only with a user whose own ability passes that.
+    const passing = pool.possible.filter((p) => p.immune === undefined && p.combination.mover.move !== undefined && (!typed(p) || warded(p)));
+    expect(passing.length).toBeGreaterThan(0);
+    for (const { combination, parts } of passing) for (const m of parts.mover) expect(passes.has(combination.mover.ability ?? m.ability), `${combinationName(combination)}: ${m.ability}`).toBe(true);
   });
 
   it("are a function of the seed and the index, on valid teams of whole pool sets, with the sides changing places", () => {
@@ -159,10 +170,10 @@ describe("the targeted battles", () => {
     expect(found.rows).toEqual([[first, 5, 5, 5], [second, 5, 1, 0]]);
     expect([found.combinations, found.covered, found.short]).toEqual([2, 1, [{ name: second, reached: 1 }]]);
     expect(n).toBeGreaterThan(2);
-    // The refusals of a ledger: too few battles whatever they reached, and a combination reached too rarely without a reason.
+    // A ledger refuses too few battles whatever they reached. A combination reached too rarely is listed with its count and does not stop it.
     expect(() => assertTargetedEnough(found, 9)).toThrow("at least 10 are needed");
-    expect(() => assertTargetedEnough(found, 10)).toThrow(`1 combinations are reached fewer than 5 times and have no reason: ${second} (1)`);
-    expect(() => assertTargetedEnough(targetedCoverage(two, [...rarely, ...often], 10, { [second]: "seen: it faints" }), 10)).not.toThrow();
+    expect(() => assertTargetedEnough(found, 10)).not.toThrow();
+    expect(targetedCoverage(two, [...rarely, ...often], 10, { [second]: "seen: it faints" }).short).toEqual([{ name: second, reached: 1, reason: "seen: it faints" }]);
     const immune = { ...two, possible: two.possible.map((p) => ({ ...p, immune: "every set that can be hit is immune to Ground" })) };
     expect(targetedCoverage(immune, [...rarely, ...often], 10).short).toEqual([{ name: second, reached: 1, reason: "every set that can be hit is immune to Ground" }]);
     // The battles of a shard file that is not there, one left out, one played twice and one too many.

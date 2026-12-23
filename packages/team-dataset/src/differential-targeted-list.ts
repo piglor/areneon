@@ -23,14 +23,14 @@ export interface TargetedList {
   second_hit_abilities: string[];
   /** Damaging moves with code of their own that sets or reads the move's values: what is fixed for the whole move, and what each hit asks. */
   own_code: string[];
+  /** Of those, the moves to which each ability of `second_hit_abilities` gives its second hit. */
+  own_code_twice: string[];
   /** Moves by which two Pokemon exchange their abilities. */
   ability_swaps: string[];
   /** Abilities that change something for the attacker's own move. */
   user_abilities: string[];
   /** Of those, the ones that act once per move, before its hits. */
   once_per_move_abilities: string[];
-  /** Abilities by which a move hits what its own type cannot: they change its type or its immunities. */
-  type_abilities: string[];
   /** Abilities and items that change the state when their holder is hit or touched. */
   reactors: { abilities: string[]; items: string[] };
   /** Of the reactors, the abilities that change the attacker's ability, and those that change the weather or the terrain. */
@@ -46,8 +46,8 @@ export interface TargetedList {
   /** Moves that put something up which a hit meets: a condition of a side, a substitute, a weather or a terrain. */
   barriers: string[];
   field_moves: string[];
-  /** Every ability and item of the format that is no reactor, and why. */
-  left_out: { id: string; kind: "ability" | "item"; reason: string }[];
+  /** Every ability and item of the format that is no reactor, and every move that fits one of the lists above but can show nothing there, and why. */
+  left_out: { id: string; kind: "ability" | "item" | "move"; reason: string }[];
 }
 
 type Handler = (...args: unknown[]) => unknown;
@@ -64,6 +64,7 @@ interface RawMove extends RawEntity {
   terrain?: string;
   sideCondition?: string;
   volatileStatus?: string;
+  selfSwitch?: unknown;
 }
 interface RawDex {
   mod(name: string): RawDex;
@@ -158,18 +159,39 @@ export function deriveTargetedList(engine: Engine): TargetedList {
     });
   const ability = (a: string): RawEntity => dex.abilities.get(a);
   const reactors = { abilities: keep("ability", abilities, ability), items: keep("item", items, (i) => dex.items.get(i)) };
+  const spread = damaging.filter((m) => ["allAdjacent", "allAdjacentFoes"].includes(move(m).target));
+  const second_hit_abilities = abilities.filter((a) => calls(ability(a), /^onPrepareHit$/, /\.multihit\s*=/));
+  const own_code = damaging.filter((m) => ["onModifyMove", "onModifyType", "basePowerCallback", "onBasePower"].some((k) => typeof move(m)[k] === "function"));
+  /** Asks the ability's own handler, with the move as a double battle has it: a spread move strikes two. */
+  const twice = (a: string, m: string): boolean => {
+    const used = { ...move(m), flags: move(m).flags, spreadHit: spread.includes(m) };
+    (ability(a).onPrepareHit as Handler)({}, {}, used);
+    return used.multihit !== undefined;
+  };
+  const own_code_twice = own_code.filter((m) => {
+    if (move(m).multihit !== undefined || second_hit_abilities.every((a) => twice(a, m))) return true;
+    left_out.push({ id: m, kind: "move", reason: `gets no second hit from ${second_hit_abilities.filter((a) => !twice(a, m)).join(", ")} while two targets stand` });
+    return false;
+  });
+  const barriers = moves
+    .filter((m) => move(m).category === "Status" && (move(m).volatileStatus === "substitute" || (move(m).sideCondition !== undefined && functions(move(m).condition ?? {}, /^on(Any|Side)?(ModifyDamage|SetStatus|TryAddVolatile|TryBoost)$/).length > 0)))
+    .filter((m) => {
+      if (move(m).selfSwitch === undefined) return true;
+      left_out.push({ id: m, kind: "move", reason: "puts something up and takes its user off the field, so the one to be hit never stands behind it" });
+      return false;
+    });
   return {
     schema_version: 1,
     showdown_commit: engine.commit,
     format_id: ACTIVE_FORMAT,
     multi_hit: damaging.filter((m) => move(m).multihit !== undefined),
-    spread: damaging.filter((m) => ["allAdjacent", "allAdjacentFoes"].includes(move(m).target)),
-    second_hit_abilities: abilities.filter((a) => calls(ability(a), /^onPrepareHit$/, /\.multihit\s*=/)),
-    own_code: damaging.filter((m) => ["onModifyMove", "onModifyType", "basePowerCallback", "onBasePower"].some((k) => typeof move(m)[k] === "function")),
+    spread,
+    second_hit_abilities,
+    own_code,
+    own_code_twice,
     ability_swaps: moves.filter((m) => move(m).category === "Status" && calls(move(m), /^onHit$/, /skillSwap\(/)),
     user_abilities: abilities.filter((a) => functions(ability(a), USER_EVENT).length > 0),
     once_per_move_abilities: abilities.filter((a) => functions(ability(a), /^on(ModifyMove|ModifyType|PrepareHit)$/).length > 0),
-    type_abilities: abilities.filter((a) => functions(ability(a), /^onModifyType$/).length > 0 || calls(ability(a), /^onModifyMove$/, /\.ignoreImmunity\b/)),
     reactors,
     ability_changers: reactors.abilities.filter((a) => calls(ability(a), HIT_EVENT, /setAbility\(|skillSwap\(/)),
     field_changers: reactors.abilities.filter((a) => calls(ability(a), HIT_EVENT, /setWeather\(|setTerrain\(/)),
@@ -177,7 +199,7 @@ export function deriveTargetedList(engine: Engine): TargetedList {
     begin_end_abilities: abilities.filter((a) => functions(ability(a), BEGIN_END_EVENT).length > 0),
     eat_abilities: reactors.abilities.filter((a) => functions(ability(a), /^on(TryEatItem|EatItem)$/).length > 0),
     berries: reactors.items.filter((i) => dex.items.get(i).isBerry === true),
-    barriers: moves.filter((m) => move(m).category === "Status" && (move(m).volatileStatus === "substitute" || (move(m).sideCondition !== undefined && functions(move(m).condition ?? {}, /^on(Any|Side)?(ModifyDamage|SetStatus|TryAddVolatile|TryBoost)$/).length > 0))),
+    barriers,
     field_moves: moves.filter((m) => move(m).weather !== undefined || move(m).terrain !== undefined),
     left_out,
   };

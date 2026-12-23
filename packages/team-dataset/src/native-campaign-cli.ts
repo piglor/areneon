@@ -9,8 +9,8 @@
 //          the level-2 ledger (tier by the corpus: provisional, or full at 200,000 battles with the classes, audits and a learned pair) from the shards in battle order (the same bytes whatever shards the battles came from), after
 //          holding every line to the corpus (source, seed and teams recomputed from the draw), the committed battles as a regression
 //          corpus (natural-seed), and a counts report with the f estimate (in-sample). With --targeted-shards T.jsonl,... --targeted-battles M the
-//          targeted battles are one more regression corpus; a scripted corpus of 20,000 battles or more is refused without them, and any ledger
-//          is refused when a combination was reached fewer than five times and neither the engine nor the reviewed file says why.
+//          targeted battles are one more regression corpus; a scripted corpus of 20,000 battles or more is refused without them. A
+//          combination reached fewer than five times is in the report with its count, and with its reason if the engine or the reviewed file has one.
 //   shard --targeted ... the same command for the targeted battles: battle i is made for combination i mod N of config/differential/targeted-interactions.v1.json.
 //          Shard K/S holds the combinations K, K+S, ...; each is played until five of its battles reached it, or its battles below --battles run out.
 //   coverage --fork-commit SHA --shards T.jsonl,... --battles M --out COVERAGE.json

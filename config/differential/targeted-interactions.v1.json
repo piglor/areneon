@@ -12,7 +12,6 @@
     "lightscreen",
     "reflect",
     "safeguard",
-    "shedtail",
     "substitute"
   ],
   "begin_end_abilities": [
@@ -1396,6 +1395,46 @@
       "id": "zoomlens",
       "kind": "item",
       "reason": "no handler that a hit on its holder brings (it has onSourceModifyAccuracy)"
+    },
+    {
+      "id": "blizzard",
+      "kind": "move",
+      "reason": "gets no second hit from parentalbond while two targets stand"
+    },
+    {
+      "id": "dragonenergy",
+      "kind": "move",
+      "reason": "gets no second hit from parentalbond while two targets stand"
+    },
+    {
+      "id": "eruption",
+      "kind": "move",
+      "reason": "gets no second hit from parentalbond while two targets stand"
+    },
+    {
+      "id": "mistyexplosion",
+      "kind": "move",
+      "reason": "gets no second hit from parentalbond while two targets stand"
+    },
+    {
+      "id": "solarbeam",
+      "kind": "move",
+      "reason": "gets no second hit from parentalbond while two targets stand"
+    },
+    {
+      "id": "solarblade",
+      "kind": "move",
+      "reason": "gets no second hit from parentalbond while two targets stand"
+    },
+    {
+      "id": "waterspout",
+      "kind": "move",
+      "reason": "gets no second hit from parentalbond while two targets stand"
+    },
+    {
+      "id": "shedtail",
+      "kind": "move",
+      "reason": "puts something up and takes its user off the field, so the one to be hit never stands behind it"
     }
   ],
   "multi_hit": [
@@ -1486,6 +1525,51 @@
     "venoshock",
     "watershuriken",
     "waterspout",
+    "weatherball"
+  ],
+  "own_code_twice": [
+    "acrobatics",
+    "assurance",
+    "aurawheel",
+    "avalanche",
+    "barbbarrage",
+    "beatup",
+    "crushgrip",
+    "electroball",
+    "expandingforce",
+    "facade",
+    "ficklebeam",
+    "flail",
+    "grassknot",
+    "gravapple",
+    "gyroball",
+    "hardpress",
+    "heatcrash",
+    "heavyslam",
+    "hex",
+    "hurricane",
+    "infernalparade",
+    "knockoff",
+    "lashout",
+    "lastrespects",
+    "lowkick",
+    "payback",
+    "powertrip",
+    "ragefist",
+    "ragingbull",
+    "reversal",
+    "risingvoltage",
+    "round",
+    "shellsidearm",
+    "spitup",
+    "stompingtantrum",
+    "storedpower",
+    "temperflare",
+    "terrainpulse",
+    "thunder",
+    "tripleaxel",
+    "venoshock",
+    "watershuriken",
     "weatherball"
   ],
   "reactors": {
@@ -1686,14 +1770,6 @@
     "strugglebug",
     "surf",
     "waterspout"
-  ],
-  "type_abilities": [
-    "aerilate",
-    "dragonize",
-    "liquidvoice",
-    "pixilate",
-    "refrigerate",
-    "scrappy"
   ],
   "user_abilities": [
     "adaptability",
