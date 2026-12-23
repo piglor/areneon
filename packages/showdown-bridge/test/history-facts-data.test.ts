@@ -6,6 +6,7 @@ import { loadEngine } from "../src/engine.ts";
 import { GOLDEN_DIR, GOLDEN_FORMAT } from "../src/golden.ts";
 import { DEFAULT_SHOWDOWN_DIR } from "../src/engine.ts";
 import {
+  compareCode,
   directEndItems,
   eatenBerries,
   eatTags,
@@ -24,6 +25,8 @@ import {
   lastItemClearers,
   nullCantReasons,
   protectBreakers,
+  protocolStarts,
+  volatileOverwrites,
   readHistoryFactsData,
   slotConditions,
   stallCounter,
@@ -156,5 +159,69 @@ describe("the hit-loop and field-activation data", () => {
     const withDice = { ...table, items: [...(table.items ?? []), { id: "loadeddice" }] };
     expect(() => hitLoopMoves(DEFAULT_SHOWDOWN_DIR, withDice)).toThrow(/loadeddice.*multiaccuracy/);
     expect(() => hitLoopMoves(DEFAULT_SHOWDOWN_DIR, table)).not.toThrow();
+  });
+});
+
+describe("the data readers refuse a source that has lost what they read, and the export leaves out what a format lacks", () => {
+  const dirs: string[] = [];
+  afterAll(() => dirs.forEach((d) => rmSync(d, { recursive: true, force: true })));
+  /** A copy of the engine's move, item and ability data with `edit` applied to one of them. */
+  const without = (file: string, edit: (text: string) => string): string => {
+    const dir = mkdtempSync(join(tmpdir(), "history-source-"));
+    dirs.push(dir);
+    mkdirSync(join(dir, "data"), { recursive: true });
+    for (const f of ["moves.ts", "items.ts", "abilities.ts"]) {
+      const text = readFileSync(join(DEFAULT_SHOWDOWN_DIR, "data", f), "utf8");
+      writeFileSync(join(dir, "data", f), f === file ? edit(text) : text);
+    }
+    return dir;
+  };
+  const inBlock = (text: string, id: string, from: string, to: string): string => {
+    const at = text.indexOf(`\n\t${id}: {`);
+    expect(at).toBeGreaterThan(-1);
+    const end = at + 3000;
+    const changed = text.slice(at, end).replace(from, to);
+    expect(changed).not.toBe(text.slice(at, end));
+    return text.slice(0, at) + changed + text.slice(end);
+  };
+
+  it("a multiaccuracy move with no fixed hit count, and a source without such moves", () => {
+    expect(() => hitLoopMoves(without("moves.ts", (t) => inBlock(t, "populationbomb", "multihit: 10,", "multihit: [1, 10],")), table)).toThrow(/populationbomb has no fixed hit count/);
+    expect(() => hitLoopMoves(without("moves.ts", (t) => t.replaceAll("multiaccuracy: true,", "multiaccuracy: false,")), table)).toThrow(/no smartTarget or multiaccuracy move/);
+  });
+
+  it("a field condition with no fixed duration, and a source without a -fieldactivate condition", () => {
+    expect(() => fieldActivations(without("moves.ts", (t) => inBlock(t, "fairylock", "duration: 2,", "duration: two,")), table)).toThrow(/fairylock has no fixed duration/);
+    expect(() => fieldActivations(without("moves.ts", (t) => t.replaceAll("this.add('-fieldactivate'", "this.add('-fieldother'")), table)).toThrow(/no -fieldactivate field condition/);
+  });
+
+  it("the protocol starts: a source that lost the type messages or Supreme Overlord's count", () => {
+    expect(protocolStarts(DEFAULT_SHOWDOWN_DIR)).toEqual(["fallen", "typeadd", "typechange"]);
+    expect(() => protocolStarts(without("moves.ts", (t) => t.replaceAll("'typechange'", "'typechg'")))).toThrow(/no '-start' of typechange/);
+    expect(() => protocolStarts(without("abilities.ts", (t) => t.replaceAll("`fallen${fallen}`", "`fell${fallen}`")))).toThrow(/fallenN/);
+  });
+
+  it("the order of the hashed lists is the code-unit order, whatever the locale", () => {
+    expect([compareCode("a", "b"), compareCode("b", "a"), compareCode("a", "a")]).toEqual([-1, 1, 0]);
+    expect(compareCode("Z", "a")).toBe(-1);
+    expect(compareCode("10", "9")).toBe(-1);
+  });
+
+  it("the move table is sorted by the ids, and a source without a copying move is refused", () => {
+    const moves = volatileOverwrites(DEFAULT_SHOWDOWN_DIR, table);
+    expect(moves.map((m) => m.move)).toEqual(moves.map((m) => m.move).sort());
+    expect(() => volatileOverwrites(without("moves.ts", (t) => t.replaceAll("source.removeVolatile(volatile)", "source.drop(volatile)")), table)).toThrow(/no move that removes and copies volatiles/);
+  });
+
+  it("the export keeps the optional lists a format has, and leaves them out when it has none", () => {
+    const data = goldenHistoryFactsData();
+    const full = exportHistoryFactsData("c", GOLDEN_FORMAT, data);
+    for (const key of ["smart_target_moves", "multiaccuracy_moves", "protocol_starts", "volatile_overwrites", "field_activations"] as const) expect(full[key]).toBeDefined();
+    const { external_action_sources: _a, smart_target_moves: _b, multiaccuracy_moves: _c, protocol_starts: _d, volatile_overwrites: _e, field_activations: _f, ...required } = data;
+    const bare = exportHistoryFactsData("c", GOLDEN_FORMAT, required);
+    for (const key of ["smart_target_moves", "multiaccuracy_moves", "protocol_starts", "volatile_overwrites", "field_activations"] as const) expect(bare[key]).toBeUndefined();
+    expect(bare.external_action_sources).toEqual([]);
+    const empty = exportHistoryFactsData("c", GOLDEN_FORMAT, { ...data, smart_target_moves: [], multiaccuracy_moves: [], protocol_starts: [], volatile_overwrites: [], field_activations: [] });
+    for (const key of ["smart_target_moves", "multiaccuracy_moves", "protocol_starts", "volatile_overwrites", "field_activations"] as const) expect(empty[key]).toBeUndefined();
   });
 });
