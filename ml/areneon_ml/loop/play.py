@@ -259,6 +259,16 @@ class NodePlayer:
             raise PlayError(f"{script} failed (exit {child.returncode}): {stderr[-_STDERR_TAIL:]}")
         return stdout
 
+    def _native_starts(self, native: NativeRequest) -> guard.NativePlay:
+        """What this generation's play starts: a session that is up has its service and its sheet
+        threads already, and the audit's processes are new ones in every generation."""
+        up = self.slot.session is not None
+        return guard.NativePlay(
+            None if up else native.workers,
+            native.writers if native.sheet and not up else 0,
+            native.writers if native.wave else 0,
+        )
+
     def _guard(self, members: int, native: NativeRequest | None = None) -> None:
         if not self.memory_guard:
             return
@@ -270,10 +280,7 @@ class NodePlayer:
                 metrics_dir=self.run_dir / "metrics",
                 meminfo=self.meminfo,
                 gpu_workers=self._cuda_workers(),
-                # A session that is up has its service running.
-                service_workers=(
-                    None if native is None or self.slot.session is not None else native.workers
-                ),
+                native=None if native is None else self._native_starts(native),
             )
         except guard.MemoryGuardError as exc:
             raise PlayError(str(exc)) from None

@@ -33,7 +33,8 @@ from areneon_ml.loop.native_profile import (
     service_record,
     speed_environment,
 )
-from areneon_ml.loop.native_run import NativeRun
+from areneon_ml.loop.native_run import NativeRequest, NativeRun
+from areneon_ml.loop.play import PlayRequest
 
 from tests.ml.loop.support import Killed, make_loop
 from tests.ml.loop.test_native_run import NativePlayer
@@ -86,12 +87,30 @@ def test_the_colab_profiles_differ_in_their_threads_and_the_newer_ones_name_the_
 
 
 @pytest.mark.parametrize("writers", [None, 4])
-def test_the_play_is_told_the_profiles_writers(tmp_path: Path, writers: int | None) -> None:
+def test_the_play_is_told_the_profiles_writers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writers: int | None
+) -> None:
     player = NativePlayer()
+    asked: list[NativeRequest | None] = []
+    play = player.play
+
+    def seen(request: PlayRequest) -> None:
+        asked.append(request.native)
+        play(request)
+
+    monkeypatch.setattr(player, "play", seen)
     made = make_loop(tmp_path, player=player)
     made.native = NativeRun({}, {}, wave=True, workers=3, profile=replace(ONE, writers=writers))
     made.run(1)
     assert player.states[0].get("writers") == writers
+    # For the memory guard: the play script's default is 2, and this pair reads no sheet.
+    assert asked[0] is not None
+    assert (asked[0].writers, asked[0].sheet) == (writers or 2, False)
+    sheet = {"feature_set": "opponent-sheet/1", "feature_set_hash": "b" * 64}
+    made.config.raw["model"]["encoder"]["options"] = {"opponent_sheet": sheet}
+    reading = made._native_request(2, "a" * 64, 1)
+    assert reading is not None
+    assert reading.sheet is True
 
 
 def test_a_whole_number_is_read_as_the_launcher_reads_it() -> None:

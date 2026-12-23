@@ -46,11 +46,44 @@ DRIVER_RESERVE_BYTES = 4 * GIB
 #: game slots. A machine that is refused for them can pass ``--no-memory-guard``.
 SERVICE_BYTES = 4 * GIB
 SERVICE_WORKER_BYTES = 1 * GIB
+#: What each writer of finished native games has beside it: a thread that rebuilds the opponent
+#: sheet blocks, and a process that audits the tensors. Seen once each on one machine, so estimates.
+SHEET_THREAD_BYTES = GIB // 2
+AUDIT_PROCESS_BYTES = GIB // 4
 MEMINFO = Path("/proc/meminfo")
 
 
 class MemoryGuardError(RuntimeError):
     """The requested game processes do not fit the memory available."""
+
+
+@dataclass(frozen=True)
+class NativePlay:
+    """What the coming play of a native generation starts beside its game processes. What a
+    running session holds already is in what the machine no longer has available."""
+
+    #: The game workers of an inference service, or None: no service is started.
+    service_workers: int | None = None
+    sheet_threads: int = 0
+    audit_processes: int = 0
+
+    @property
+    def parts(self) -> dict[str, int]:
+        """The estimated bytes of each part that is started, by its name in a message."""
+        found = {}
+        if self.service_workers is not None:
+            found[f"the inference service and its {self.service_workers} game workers"] = (
+                SERVICE_BYTES + SERVICE_WORKER_BYTES * self.service_workers
+            )
+        if self.sheet_threads > 0:
+            found[f"{self.sheet_threads} opponent sheet threads"] = (
+                SHEET_THREAD_BYTES * self.sheet_threads
+            )
+        if self.audit_processes > 0:
+            found[f"{self.audit_processes} audit processes"] = (
+                AUDIT_PROCESS_BYTES * self.audit_processes
+            )
+        return found
 
 
 @dataclass(frozen=True)
@@ -136,13 +169,8 @@ def estimate(
     return Estimate(game + worker * policy_workers * effective, peaks is not None)
 
 
-def service_bytes(workers: int | None) -> int:
-    """What the inference service and its game workers will take; 0 without one."""
-    return 0 if workers is None else SERVICE_BYTES + SERVICE_WORKER_BYTES * workers
-
-
-def largest_fit(available: int, per_process: int, service: int = 0) -> int:
-    return max(0, (available - DRIVER_RESERVE_BYTES - service) // per_process)
+def largest_fit(available: int, per_process: int, beside: int = 0) -> int:
+    return max(0, (available - DRIVER_RESERVE_BYTES - beside) // per_process)
 
 
 def check(  # noqa: PLR0913
@@ -153,27 +181,23 @@ def check(  # noqa: PLR0913
     metrics_dir: Path,
     meminfo: Path = MEMINFO,
     gpu_workers: bool = False,
-    service_workers: int | None = None,
+    native: NativePlay | None = None,
 ) -> None:
     """Raise :class:`MemoryGuardError` when ``game_processes`` do not fit; else return.
 
-    ``service_workers``: the game workers of an inference service that is about to start. One that
-    is running already is in what the machine no longer has available."""
+    ``native``: what a natively played generation starts beside the game processes."""
     available = available_bytes(meminfo)
     if available is None:
         return  # no /proc/meminfo (not Linux): nothing to compare with
     found = estimate(metrics_dir, policy_workers, members, game_processes, gpu_workers)
-    service = service_bytes(service_workers)
-    fit = largest_fit(available, found.per_process_bytes, service)
+    parts = {} if native is None else native.parts
+    fit = largest_fit(available, found.per_process_bytes, sum(parts.values()))
     if game_processes <= fit:
         return
     source = "measured in the last generation" if found.learned else "default"
     kind = "CUDA policy workers" if gpu_workers else "policy workers"
-    beside = (
-        ""
-        if service == 0
-        else f" and an estimated {service >> 20} MB for the inference service and its "
-        f"{service_workers} game workers"
+    beside = "".join(
+        f" and an estimated {size >> 20} MB for {name}" for name, size in parts.items()
     )
     raise MemoryGuardError(
         f"memory guard: {game_processes} game processes x {found.per_process_bytes >> 20} MB "

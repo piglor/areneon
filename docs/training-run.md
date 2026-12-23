@@ -1527,7 +1527,8 @@ from the directory of `--dex` (`--open-dex` names another), and refuses to start
 Before anything plays, the run checks what the command names: the game worker must be the build of the run's engine commit
 (`build.json` in its install; `scripts/fetch-native-module.sh` writes it), and unless the command gives `--device cpu`, its Python
 must have a torch with CUDA that finds the GPU. A worker built by hand has no such record and plays only with `--device cpu`.
-The memory guard also counts the service and its workers before they start (an estimate of 4 GB and 1 GB each, not a measurement).
+The memory guard also counts what the generation starts beside its game processes: the service (4 GB) and its game workers (1 GB each),
+and for each writer a sheet thread (0.5 GB, for a pair that reads the sheet) and an audit process (0.25 GB). These are estimates.
 
 The profile's `--slots` is added; a command that names another number is refused. Leave the checkpoints out (`--preview`, `--battle`, `--seeded-config`): the run adds each generation's own, and refuses a
 command that names one. Use absolute paths, or start the run in the directory they are relative to. The tensor audit's

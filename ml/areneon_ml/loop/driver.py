@@ -75,6 +75,7 @@ from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_host import bind_host
 from areneon_ml.loop.native_profile import ProfileError, bind_profile
 from areneon_ml.loop.native_run import (
+    DEFAULT_WRITERS,
     HISTORY,
     LEDGER_DELTA,
     NativeRequest,
@@ -806,6 +807,8 @@ class Loop:
             self.native.workers,
             self.native.threads,
             None if self.native.profile is None else self.native.profile.service_slots,
+            standing.get("writers", DEFAULT_WRITERS),
+            "opponent_sheet" in self.config.raw["model"]["encoder"].get("options", {}),
         )
 
     def _say_checkout_changed(self, when: str) -> None:

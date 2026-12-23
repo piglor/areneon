@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import sys
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
 import pytest
 from areneon_ml.loop import memory_guard as guard
-from areneon_ml.loop.native_run import NativeRequest
+from areneon_ml.loop.native_run import DEFAULT_WRITERS, NativeRequest
 from areneon_ml.loop.play import (
     MemberPair,
     NodePlayer,
@@ -382,12 +383,15 @@ def test_a_cuda_run_is_guarded_with_the_cuda_estimate_and_its_rollback_with_the_
     assert out.exists()
 
 
-def test_a_service_about_to_start_is_counted_as_an_estimate(tmp_path: Path) -> None:
+def test_what_a_native_play_starts_is_counted_as_an_estimate(tmp_path: Path) -> None:
     per_process = guard.estimate(tmp_path, 1, 1).per_process_bytes
-    room = guard.DRIVER_RESERVE_BYTES + guard.service_bytes(3) + 2 * per_process
+    native = guard.NativePlay(3, 2, 2)
+    beside = sum(native.parts.values())
+    assert beside == 7 * guard.GIB + guard.GIB + guard.GIB // 2
+    room = guard.DRIVER_RESERVE_BYTES + beside + 2 * per_process
     meminfo = tmp_path / "meminfo"
 
-    def guarded(available: int, workers: int | None) -> None:
+    def guarded(available: int, native: guard.NativePlay | None) -> None:
         meminfo.write_text(f"MemAvailable: {available >> 10} kB\n")
         guard.check(
             game_processes=2,
@@ -395,24 +399,26 @@ def test_a_service_about_to_start_is_counted_as_an_estimate(tmp_path: Path) -> N
             members=1,
             metrics_dir=tmp_path,
             meminfo=meminfo,
-            service_workers=workers,
+            native=native,
         )
 
-    guarded(room + 1024, 3)
-    guarded(room - guard.service_bytes(3) + 1024, None)
+    guarded(room + 1024, native)
+    for nothing in (None, guard.NativePlay()):
+        guarded(room - beside + 1024, nothing)
     with pytest.raises(guard.MemoryGuardError) as refused:
-        guarded(room - (1 << 20), 3)
-    assert "an estimated 7168 MB for the inference service and its 3 game workers" in str(
-        refused.value
-    )
-    assert "largest --game-processes that fits is 1" in str(refused.value)
+        guarded(room - (1 << 20), native)
+    said = str(refused.value)
+    assert "an estimated 7168 MB for the inference service and its 3 game workers" in said
+    assert "1024 MB for 2 opponent sheet threads" in said
+    assert "512 MB for 2 audit processes" in said
+    assert "largest --game-processes that fits is 1" in said
 
 
-def test_the_play_counts_the_service_until_its_session_is_up(
+def test_the_play_counts_what_its_session_does_not_hold_yet(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    seen: list[int | None] = []
-    monkeypatch.setattr(guard, "check", lambda **given: seen.append(given["service_workers"]))
+    seen: list[guard.NativePlay | None] = []
+    monkeypatch.setattr(guard, "check", lambda **given: seen.append(given["native"]))
     player = NodePlayer(
         repo=tmp_path,
         node="node",
@@ -422,9 +428,24 @@ def test_the_play_counts_the_service_until_its_session_is_up(
         engine_data=tmp_path,
         encoder_version="",
     )
-    native = NativeRequest(tmp_path, tmp_path, "policy:x", wave=True, workers=3)
+    native = NativeRequest(
+        tmp_path, tmp_path, "policy:x", wave=True, workers=3, writers=4, sheet=True
+    )
     player._guard(1, native)
+    player._guard(1, replace(native, sheet=False))
+    player._guard(1, NativeRequest(tmp_path, tmp_path, "policy:x"))
     player._guard(1)
     player.slot.session = cast("Any", object())
-    player._guard(1, native)
-    assert seen == [3, None, None]
+    player._guard(1, native)  # the audit's processes start anew in every generation
+    assert seen == [
+        guard.NativePlay(3, 4, 4),
+        guard.NativePlay(3, 0, 4),
+        guard.NativePlay(),
+        None,
+        guard.NativePlay(None, 0, 4),
+    ]
+
+
+def test_the_default_number_of_writers_is_the_play_scripts() -> None:
+    script = Path(__file__).parents[3] / "packages/team-dataset/src/native-run.ts"
+    assert f"state.writers ?? {DEFAULT_WRITERS};" in script.read_text(encoding="utf-8")
