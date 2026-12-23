@@ -202,6 +202,9 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
     if (Object.values(parts).some((list) => (list as Member[]).length === 0)) impossible.push(combinationName(combination));
     else possible.push({ combination, parts, ...(parts.reactor.some(struck) || [...parts.mover, ...(parts.ally ?? [])].some((m) => list.type_abilities.includes(m.ability)) ? {} : { immune: `every set of the pool that can be hit is immune to ${(move as { type: string }).type}, unless a move played before it changes that` }) });
   }
+  // TRIAL ONLY, never to be merged: the combinations this trial plays.
+  const asked = new Set(JSON.parse(readFileSync(join(import.meta.dirname, "trial-names.json"), "utf8")) as string[]);
+  possible.splice(0, possible.length, ...possible.filter((p) => asked.has(combinationName(p.combination))));
   return { possible, impossible, members, partners: having("partner", (m) => m.guards && m.waits), dex };
 }
 
