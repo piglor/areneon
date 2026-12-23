@@ -6,10 +6,13 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 from areneon_ml.learner.config import read_run_config
+from areneon_ml.loop import backend_ledger
+from areneon_ml.loop.driver import LoopError
 from areneon_ml.loop.run_limits import read_limits
 
 from scripts import native_profile, run_host, start_run
@@ -245,3 +248,15 @@ def test_the_trials_page_leaves_only_the_address_open() -> None:
 def test_the_dataset_is_the_public_synthetic_one() -> None:
     template = json.loads((ROOT / tr.TEMPLATE).read_text())
     assert template["team_dataset"]["dataset_hash"] == native_profile.DATASET_HASH
+
+
+@pytest.mark.parametrize("key", [tr.SHEET, tr.CONTROL])
+def test_the_loop_takes_the_probe_ledger_a_trial_config_names(root: Path, key: str) -> None:
+    raw = prepared(root)[key]
+    commit = ledger_form()[1]["showdown_commit"]
+    backend_ledger.check_probe_ledger(SimpleNamespace(raw=raw), commit)
+    probe = raw["generation"]["backends"][1]
+    assert probe["kind"] == "probe-native"
+    probe["admission_hash"] = "0" * 64
+    with pytest.raises(LoopError, match="probe ledger"):
+        backend_ledger.check_probe_ledger(SimpleNamespace(raw=raw), commit)
