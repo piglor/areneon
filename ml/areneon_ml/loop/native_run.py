@@ -53,7 +53,8 @@ class NativeRun:
     journaled_heads: Path | None = None
     #: The generation's native games are played by the batched wave loop (``--native-wave``,
     #: ADR-032 section 7) and the routed Showdown processes budgeted beside it (``--native-routed``,
-    #: None: the play script's default). Operational: neither enters a hash.
+    #: None: the play script's default). Neither enters a game or a stream; without the wave there
+    #: is no tensor audit, so the records of such a generation name no tier.
     wave: bool = False
     routed: int | None = None
     #: Continue the run with another native host than the one it is held to

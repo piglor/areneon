@@ -144,6 +144,8 @@ def test_independent_prints_c6(provenance: tuple[Path, Path]) -> None:
     assert code == 0
     assert out == {
         "basis": "exported-binding",
+        "adoption": None,  # this export came without an answer
+        "adoption_evidence": False,
         "independent": False,
         "shared_checkpoints": [],
         "shared_sources": [h("bc")],
