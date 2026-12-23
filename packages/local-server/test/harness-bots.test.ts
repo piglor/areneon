@@ -195,7 +195,7 @@ describe("recordHarnessBattle's check of the planned reconnect", () => {
       if (role === "sparring") o.onLog?.({ event: "logged_in", name: o.name });
       const seat = seatOf(role);
       // What the bot was offered at each request of the committed battle.
-      const decisions = fixture.channels[seat].flatMap((line) => {
+      const decisions = fixture.channels[seat].flatMap(({ lines }) => lines).flatMap((line) => {
         const request = line.startsWith("|request|{") ? decodeRequest(line.slice("|request|".length)) : undefined;
         if (request === undefined || request.phase === "wait") return [];
         const { choices, pending } = legalChoiceSet({ request: withoutTurnChoice({ ...request, request_seq: 1 }), showdown_commit: engine.commit, judge: null });
