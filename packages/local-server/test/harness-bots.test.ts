@@ -1,5 +1,5 @@
 import type { A2BotOptions, A2SessionResult } from "@areneon/bot-client";
-import { loadEngine, loadRulesSnapshot } from "@areneon/showdown-bridge";
+import { decodeRequest, legalChoiceSet, loadEngine, loadRulesSnapshot, withoutTurnChoice } from "@areneon/showdown-bridge";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // playBotVsBot's refusals, with runA2Bot replaced: no server runs here.
@@ -194,11 +194,18 @@ describe("recordHarnessBattle's check of the planned reconnect", () => {
       const role = o.challenge === undefined ? "sparring" : "challenger";
       if (role === "sparring") o.onLog?.({ event: "logged_in", name: o.name });
       const seat = seatOf(role);
+      // What the bot was offered at each request of the committed battle.
+      const decisions = fixture.channels[seat].flatMap(({ lines }) => lines).flatMap((line) => {
+        const request = line.startsWith("|request|{") ? decodeRequest(line.slice("|request|".length)) : undefined;
+        if (request === undefined || request.phase === "wait") return [];
+        const { choices, pending } = legalChoiceSet({ request: withoutTurnChoice({ ...request, request_seq: 1 }), showdown_commit: engine.commit, judge: null });
+        return [{ request_hash: request.request_hash, legal: { choices, pending } }];
+      });
       for (const frames of fixture.frames[seat]) {
         next = frames;
         (await (o.connect as NonNullable<typeof o.connect>)(o.url)).onFrame(() => {});
       }
-      return { battles: [{ room: fixture.room, player: seat, channels: fixture.channels[seat], result: "win" }] } as unknown as A2SessionResult;
+      return { battles: [{ room: fixture.room, player: seat, channels: fixture.channels[seat], decisions, result: "win" }] } as unknown as A2SessionResult;
     });
     const dir = tempDir("bots-log");
     const day = join(dir, "logs", "2026-10", FIXTURE_FORMAT, "2026-10-19");
