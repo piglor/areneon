@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "template": "config/training/colab-speed-test-inputs.json",
+  "games": 768,
+  "generations": 20,
+  "max_moves": 9,
+  "variants": {
+    "steady": { "epochs": 4, "learning_rate_micro": 30 },
+    "rising": {
+      "epochs": 2,
+      "learning_rate_micro": 30,
+      "learning_rate_schedule": { "kind": "linear", "final_micro": 150, "generations": 10 }
+    }
+  },
+  "fallback": "steady",
+  "seeds": [6101, 6201],
+  "evaluation": {
+    "teams": "config/evaluation/rate-pilot-teams.json",
+    "key": "learning-rate-pilot",
+    "match": "actor-rule-argmax",
+    "games": { "10": 500, "20": 1000 }
+  },
+  "standard_errors": 2,
+  "stops": { "clip_ppm": 600000, "kl_ppm": 200000, "generations_in_a_row": 3 }
+}
