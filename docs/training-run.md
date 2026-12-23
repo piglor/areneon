@@ -2073,15 +2073,15 @@ The host-core time counts the service process (role `wave_service`), every worke
 
 The damage-aware baseline plays natively: the wave path routes `damage-aware@v3` games to the native host (`native_actors` of `playNativeGeneration`, set by `native-run.ts`; every other path keeps the router's default actors), `native-wave-request.ts` maps `damage-aware@v3` to seat code 3 (MC-DA, #665), and the wave host takes the seat's configuration, which names the admission record, with `--damage-aware-config` (it refuses a plan that seats the damage-aware without one). The host command above carries it; write the file once, after step 1.3 (the pins and the paths are written out, the file is local):
 
-The seat's configuration carries `form_table`, so a declared Mega Evolution is named by the engine's forme table and answered natively where the ledger admits its entities (#1687, lands with PR #717; without the key every Mega query goes to the pinned probe). The admission record must have been made with `--forms` (the `native-seat-admission` workflow does), because the record binds the table's SHA-256 and the seat refuses a record whose table differs.
+The seat's configuration carries `form_table`, so a declared Mega Evolution is named by the engine's forme table and answered natively where the ledger admits its entities (#1687); a configuration without the key is refused, because every Mega query would go to the pinned probe. The admission record must have been made with `--forms` (the `native-seat-admission` workflow does), because the record binds the table's SHA-256 and the seat refuses a record whose table differs.
 
 ```bash
 SEAT=$(jq -r .record.backend.backend_commit .tmp/mc/seat-record.json)
 jq -n --arg root "$PWD" --arg backend "$SEAT" --arg probe "$(jq -r .fork_commit .tmp/ninjask/build.json)" --arg sd "$(git rev-parse HEAD:vendor/pokemon-showdown)" \
   --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.a2eddd7d-7ab82d7a.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
   '{root:$root, backend_commit:$backend, probe_commit:$probe, showdown_commit:$sd, probe_bin:($root+"/.tmp/ninjask/target/release/ninjask-probe"),
-    probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmc.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmc.json"),
-    ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmc/form-table.json"),
+    probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmd.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmd.json"),
+    ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmd/form-table.json"),
     pinned:{program:"node",args:[($root+"/packages/showdown-bridge/scripts/probe-service.ts")]},
     legality:{program:"node",args:[($root+"/packages/showdown-bridge/scripts/legality-service.ts")]}}' > .tmp/mc/damage-aware.json
 ```

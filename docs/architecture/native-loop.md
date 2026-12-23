@@ -264,7 +264,7 @@ below has run; the routing flip is the data entry `native_actors` of `route-plan
   (a `NativeProbe`) drives the fork's `ninjask-probe` over named pipes (sets registered by number, a watchdog per request, a death
   budget of three restarts, every start failure or timeout an abstention, never a guess); `LedgerAdmission` reads the committed
   native-probe ledger for the vendored fork's commit and `Routed` sends a query to the process only where it admits every entity of
-  the query (a declared Mega is named by the engine's forme table, `LedgerAdmission::with_form_table`, config key `form_table`, and admitted when the ledger admits its entities; with no table, or a stone or species the table lacks, it stays with the pinned probe). Everything else goes to the pinned TypeScript probe,
+  the query (a declared Mega is named by the engine's forme table, `LedgerAdmission::with_form_table`, config key `form_table`, which a run must set, and admitted when the ledger admits its entities; with a stone or species the table lacks, it stays with the pinned probe). Everything else goes to the pinned TypeScript probe,
   `packages/showdown-bridge/scripts/probe-service.ts` behind `wire::LineTransport` (one JSON line in, one out). The seat with the
   real probe equals the TypeScript actor's choices, nine counts and per-decision `probe_keys` on the committed games and on a fresh
   smoke (`tests/damage_aware_native.rs`, the `ninjask` CI job). `ShadowedSeat` is the ADR-031 shadow hook: a deterministic sample of
