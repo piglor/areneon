@@ -90,6 +90,9 @@ export interface BaselineReport {
 export const PROGRESS_MODES = ["argmax", "sample"] as const;
 export type ProgressMode = (typeof PROGRESS_MODES)[number];
 
+/** The ordinary matches one of which `only_match` may name: a scripted opponent in one play mode, as `actor-rule-argmax`. */
+export const PROGRESS_MATCHES: readonly string[] = PROGRESS_BASELINES.flatMap((baseline) => PROGRESS_MODES.map((mode) => `${baseline.actor}-${mode}`));
+
 /**
  * An extra play mode (ADR-023 section 1, #1044): a sample at a declared temperature and/or probability threshold, played beside
  * argmax and plain sample against the scripted baselines and, head to head, another run's pair, BOTH SIDES in the mode. The
@@ -266,6 +269,11 @@ export interface ProgressOptions {
     mode: ProgressMode;
     play?: PlaySettings;
   };
+  /**
+   * Play this one of `PROGRESS_MATCHES` and nothing else (absent: all of them, as always). Its games are the ones the whole evaluation
+   * plays in that match: the plan does not depend on which matches are played.
+   */
+  only_match?: string;
   pool: ProgressPool;
   /** Games per baseline and previous match: even, two per pair; refused above twice the number of disjoint pairs. */
   games: number;
@@ -473,6 +481,12 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
   if (ablation !== undefined) {
     if (anchors.length > 0 || options.previous !== undefined || versus !== undefined) throw new ProgressError("the Preview ablation is played alone: no anchors, no previous-generation matches and no other run");
     if (!Number.isSafeInteger(ablation.generation.generation) || ablation.generation.generation < 0 || ablation.generation.generation >= generation) throw new ProgressError("the ablation's Preview must come from an earlier generation");
+  }
+  const only = options.only_match;
+  if (only !== undefined) {
+    if (!PROGRESS_MATCHES.includes(only)) throw new ProgressError(`--only-match must be one of ${PROGRESS_MATCHES.join(", ")}`);
+    const more = [ablation, versus, options.previous, options.search, options.preview_solve, options.damage_aware, options.open_format, options.oracle_sheet];
+    if (more.some((asked) => asked !== undefined) || anchors.length > 0 || (options.extra_modes ?? []).length > 0) throw new ProgressError("--only-match plays that match alone: no option that adds or changes matches");
   }
   // The eval-dataset option (ADR-020 E-17.1): a pool of another dataset than the run's own is named in the record; the
   // run's own dataset (when its config names one) stays `dataset_hash`, and the option never names the run's own.
@@ -701,6 +715,7 @@ export async function playProgress(options: ProgressOptions): Promise<ProgressRe
     for (const { mode, extra, open, oracle } of runs) {
       const formatId = open ? (openFormat as string) : config.format_id;
       const match_id = `${open ? OPEN_PREFIX : ""}${oracle ? ORACLE_PREFIX : ""}${candidateKind.prefix}${baseline.id}-${mode}${extra === undefined ? "" : matchSuffix(extra.play)}`;
+      if (only !== undefined && match_id !== only) continue;
       const policy_id = extra?.policy_id ?? candidateKind.policy_ids[mode];
       const opponent_policy = baseline.policies(mode, extra);
       const matchRows: Row[] = [];

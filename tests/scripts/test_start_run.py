@@ -13,12 +13,13 @@ from typing import Any
 
 import pytest
 from areneon_ml.loop import native_service, watchdog
+from areneon_ml.regulation import ACTIVE_FORMAT
 
 from scripts import run_host, run_status
 from scripts import start_run as sr
 
 ROOT = Path(__file__).resolve().parents[2]
-FORMAT = "gen9championsvgc2026regmd"
+FORMAT = ACTIVE_FORMAT
 NATIVE: dict[str, Any] = {
     "format_id": FORMAT,
     "generation": {
@@ -257,3 +258,13 @@ def test_the_unit_is_the_last_part_of_the_control_group() -> None:
     there = "0::/user.slice/user-1.slice/user@1.service/app.slice/areneon-run.service\n"
     assert sr.unit_name(there) == "areneon-run"
     assert sr.unit_name("0::/user.slice/user-1.slice/session-3.scope\n") is None
+
+
+def test_it_needs_nothing_installed_and_names_the_loops_own_service() -> None:
+    """The pilot's notebook imports it before the project is installed."""
+    code = "import sys; sys.path.insert(0, '.'); from scripts import learning_rate_pilot, start_run"
+    code += "; print('areneon_ml' in sys.modules)"
+    asked = [sys.executable, "-I", "-S", "-c", code]
+    done = subprocess.run(asked, cwd=ROOT, capture_output=True, text=True, check=True)
+    assert done.stdout.strip() == "False"
+    assert run_host.SERVICE_MODULE == native_service.SERVICE_MODULE

@@ -173,6 +173,23 @@ describe("playProgress", () => {
     }
   }, 120_000);
 
+  it.each(["actor-rule-argmax", "random-legal-sample"])("plays %s alone, with the games the whole evaluation plays in it", async (only_match) => {
+    const whole = await playProgress(options({ client: actorClient() }));
+    const client = actorClient();
+    const { record, game_records } = await playProgress(options({ client, only_match }));
+    expect(record.matches).toEqual(whole.record.matches.filter((m) => m.match_id === only_match));
+    expect(record.games).toEqual(whole.record.games.filter((row) => row.match_id === only_match));
+    expect(record.plan).toEqual(whole.record.plan);
+    expect([...game_records.keys()]).toEqual([`${only_match}-0.json`]);
+    expect(client.modes).toEqual(new Set([only_match.split("-").at(-1)]));
+    expect(() => readProgressEvaluationRecordV2(JSON.parse(jcs(record as unknown as Json)))).not.toThrow();
+  }, 120_000);
+
+  it("refuses an unknown match, and one match beside an option that adds others", async () => {
+    await expect(playProgress(options({ only_match: "previous-argmax" }))).rejects.toThrow(/--only-match must be one of actor-rule-argmax, actor-rule-sample, random-legal-argmax, random-legal-sample/);
+    await expect(playProgress(options({ only_match: "actor-rule-argmax", damage_aware: { setup: damageAwareSetup(engine, FORMAT), match_budget_ms: 1 } }))).rejects.toThrow(/plays that match alone/);
+  });
+
   describe("against the damage-aware baseline (ADR-018 slice 4)", () => {
     const setup = damageAwareSetup(engine, FORMAT);
     const damage = (change: Partial<NonNullable<ProgressOptions["damage_aware"]>> = {}): NonNullable<ProgressOptions["damage_aware"]> => ({ setup, match_budget_ms: 600_000, ...change });
