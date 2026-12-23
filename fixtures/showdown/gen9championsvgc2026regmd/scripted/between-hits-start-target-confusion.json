@@ -1,0 +1,384 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: generated teams and choices",
+  "id": "between-hits-start-target-confusion",
+  "what": "Something changes between two hits of Dynamic Punch, and the later hit meets it: start target side confusion.",
+  "seed": "sodium,000000000000000000000000000004f2",
+  "max_turns": 1,
+  "teams": {
+    "p1": [
+      {
+        "name": "Kangaskhan",
+        "species": "Kangaskhan",
+        "item": "Kangaskhanite",
+        "ability": "Scrappy",
+        "moves": [
+          "Dynamic Punch",
+          "Disable",
+          "Sandstorm"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 10,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Purifying Salt",
+        "moves": [
+          "Rain Dance",
+          "Gravity",
+          "Helping Hand"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Gluttony",
+        "moves": [
+          "Protect",
+          "Yawn"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Inner Focus",
+        "moves": [
+          "Protect",
+          "Swagger"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "",
+        "ability": "Competitive",
+        "moves": [
+          "Protect",
+          "Helping Hand"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Venusaur",
+        "species": "Venusaur",
+        "item": "",
+        "ability": "Chlorophyll",
+        "moves": [
+          "Protect",
+          "Poison Powder"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ],
+    "p2": [
+      {
+        "name": "Tauros",
+        "species": "Tauros-Paldea-Combat",
+        "item": "",
+        "ability": "Cud Chew",
+        "moves": [
+          "Rest",
+          "Bulk Up",
+          "Curse"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 14,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Samurott",
+        "species": "Samurott",
+        "item": "",
+        "ability": "Shell Armor",
+        "moves": [
+          "Screech",
+          "Soak",
+          "Rain Dance"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Gluttony",
+        "moves": [
+          "Protect",
+          "Rest"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Clear Body",
+        "moves": [
+          "Protect",
+          "Iron Defense"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Inner Focus",
+        "moves": [
+          "Protect",
+          "Charm"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "",
+        "ability": "Competitive",
+        "moves": [
+          "Protect",
+          "Helping Hand"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 32
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1234",
+      "move 1 1 mega, move 3 -1"
+    ],
+    "p2": [
+      "team 1234",
+      "move 1, move 2 -1"
+    ]
+  },
+  "shows": [
+    "|move|p1a: Kangaskhan|Dynamic Punch|p2a: Tauros",
+    "|-damage|p2a: Tauros|59/100",
+    "|-start|p2a: Tauros|confusion",
+    "|-damage|p2a: Tauros|49/100",
+    "|-hitcount|p2a: Tauros|2"
+  ]
+}

@@ -1,0 +1,390 @@
+{
+  "schema_version": 1,
+  "data_class": "synthetic",
+  "provenance": "synthetic: hand-written teams and choices",
+  "id": "immunity-order-confusion",
+  "what": "Dedenne is underground with Magnet Rise, two equal Immunity handlers: the confusion of a No Guard Dynamic Punch asks for them and draws their order.",
+  "seed": "sodium,00050005000500050005000500050005",
+  "max_turns": 3,
+  "teams": {
+    "p1": [
+      {
+        "name": "Dedenne",
+        "species": "Dedenne",
+        "item": "",
+        "ability": "Cheek Pouch",
+        "moves": [
+          "Magnet Rise",
+          "Dig"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Inner Focus",
+        "moves": [
+          "Protect",
+          "Moonlight",
+          "Snarl"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Thick Fat",
+        "moves": [
+          "Protect",
+          "Rest"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Purifying Salt",
+        "moves": [
+          "Protect",
+          "Recover"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "",
+        "ability": "Marvel Scale",
+        "moves": [
+          "Protect",
+          "Recover"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Clefable",
+        "species": "Clefable",
+        "item": "",
+        "ability": "Unaware",
+        "moves": [
+          "Protect",
+          "Moonlight"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ],
+    "p2": [
+      {
+        "name": "Milotic",
+        "species": "Milotic",
+        "item": "",
+        "ability": "Marvel Scale",
+        "moves": [
+          "Recover",
+          "Protect"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 20
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Machamp",
+        "species": "Machamp",
+        "item": "",
+        "ability": "No Guard",
+        "moves": [
+          "Throat Chop",
+          "Dynamic Punch"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Snorlax",
+        "species": "Snorlax",
+        "item": "",
+        "ability": "Thick Fat",
+        "moves": [
+          "Protect",
+          "Rest"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Garganacl",
+        "species": "Garganacl",
+        "item": "",
+        "ability": "Purifying Salt",
+        "moves": [
+          "Protect",
+          "Recover"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Umbreon",
+        "species": "Umbreon",
+        "item": "",
+        "ability": "Synchronize",
+        "moves": [
+          "Protect",
+          "Moonlight"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      },
+      {
+        "name": "Clefable",
+        "species": "Clefable",
+        "item": "",
+        "ability": "Unaware",
+        "moves": [
+          "Protect",
+          "Moonlight"
+        ],
+        "nature": "Hardy",
+        "gender": "",
+        "evs": {
+          "hp": 32,
+          "atk": 0,
+          "def": 0,
+          "spa": 0,
+          "spd": 0,
+          "spe": 0
+        },
+        "ivs": {
+          "hp": 31,
+          "atk": 31,
+          "def": 31,
+          "spa": 31,
+          "spd": 31,
+          "spe": 31
+        },
+        "level": 50
+      }
+    ]
+  },
+  "choices": {
+    "p1": [
+      "team 1234",
+      "move 1, move 1",
+      "move 2 1, move 1",
+      "move 1, move 3"
+    ],
+    "p2": [
+      "team 1234",
+      "move 1, move 2 2",
+      "move 1, move 2 1",
+      "move 1, move 1 2"
+    ]
+  },
+  "shows": [
+    "|move|p1b: Umbreon|Protect||[still]",
+    "|-fail|p1b: Umbreon",
+    "|move|p1a: Dedenne|Dig||[still]",
+    "|-prepare|p1a: Dedenne|Dig",
+    "|move|p2a: Milotic|Recover||[still]",
+    "|-fail|p2a: Milotic|heal",
+    "|move|p2b: Machamp|Dynamic Punch|p1a: Dedenne",
+    "|-resisted|p1a: Dedenne|1",
+    "|-damage|p1a: Dedenne|120/174",
+    "|-start|p1a: Dedenne|confusion"
+  ]
+}

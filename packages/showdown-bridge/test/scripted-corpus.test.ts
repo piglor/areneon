@@ -40,6 +40,28 @@ describe("the scripted battles", () => {
     expect(at, "the lines are not in the battle one after the other").toBeGreaterThanOrEqual(0);
   });
 
+  // What the first hit of a move changes, the second hit meets: a value an engine reads once instead of at every hit shows only here.
+  describe("something that changes between two hits of one move", () => {
+    const between = files.filter((f) => f.id.startsWith("between-hits-"));
+    const HIT = /^\|(-damage\|p2a: [^|]+\|[^|]+$|-(activate|end)\|p2a: [^|]+\|(move: )?Substitute)/;
+    const CHANGE = /^\|(-damage\|[^|]+\|[^|]+\|\[from\]|-end\||-(heal|status|curestatus|boost|unboost|setboost|start|activate|ability|enditem|fieldstart|sidestart)\|)/;
+
+    it.each(between.map((f) => [f.id, f] as const))("%s: the change lies between two hits of the move", (_id, file) => {
+      expect(file.shows[0]).toMatch(/^\|move\|p1a: /);
+      const hits = file.shows.flatMap((l, i) => (HIT.test(l) ? [i] : []));
+      const found = hits.slice(1).some((later, i) => {
+        const first = hits[i] as number;
+        return /^\|-end\|p2a: [^|]+\|Substitute/.test(file.shows[first] as string) || file.shows.slice(first + 1, later).some((l) => CHANGE.test(l));
+      });
+      expect(found).toBe(true);
+    });
+
+    it("there is a battle for the types, ability, item, status, stats, HP, field and Substitute", () => {
+      const ids = new Set(between.map((f) => f.id.slice("between-hits-".length)));
+      for (const id of ["mimicry", "mummy", "air-balloon", "status-target-par", "stamina", "sitrus-berry", "seed-sower", "substitute-broken"]) expect(ids).toContain(id);
+    });
+  });
+
   // A contact reaction can take the user's last HP in the middle of its move. What the engine runs for the user after that is where an
   // engine goes wrong, so every such effect of the pool has a battle; the list is read from the engine, so a new effect asks for one.
   describe("a user knocked out by the Pokemon it touches", () => {
