@@ -244,7 +244,7 @@ describe("blocks the belief refused", () => {
 
   it("have a rule that is read closed", () => {
     const rule = loadNativeCheckRule();
-    for (const raw of [null, 1, {}, { ...rule, schema_version: 2 }, { ...rule, more: 1 }, { ...rule, check_1: undefined }, { ...rule, check_2: { ...rule.check_2, more: 1 } }, { ...rule, pair_tests: null }]) expect(() => readNativeCheckRule(raw)).toThrow(NativeCheckRuleError);
+    for (const raw of [null, 1, {}, { ...rule, schema_version: 1 }, { ...rule, more: 1 }, { ...rule, check_1: undefined }, { ...rule, check_2: { ...rule.check_2, more: 1 } }, { ...rule, pair_tests: null }]) expect(() => readNativeCheckRule(raw)).toThrow(NativeCheckRuleError);
     for (const ppm of [-1, 0.5, 1_000_001, "1"]) expect(() => readNativeCheckRule({ ...rule, max_refused_block_ppm: ppm })).toThrow("not a whole number in its range");
     expect(() => readNativeCheckRule({ ...rule, check_1: { ...rule.check_1, min_battles: 1.5 } })).toThrow("check_1.min_battles is not a whole number");
   });
