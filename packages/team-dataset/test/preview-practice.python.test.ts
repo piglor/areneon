@@ -104,7 +104,7 @@ describe.skipIf(!existsSync(PYTHON) && process.env.ARENEON_REQUIRE_PYTHON_WORKER
     const dataset_hash = verifiedDatasetHash(engine, join(DATASETS, "fixtures-v1"), FORMAT);
     const small = smallDesign();
     design = { ...small, showdown_commit: engine.commit, halves: small.halves.map((h) => ({ ...h, dataset_hash })), pair: { ...pair, sample_policy_id: policyId(pair, "sample", {}, hash), encoder_version: preview.encoder_version } };
-    files = { run_dir: dir, datasets_dir: DATASETS, python: PYTHON, engine_data: DATA };
+    files = { run_dir: dir, datasets_dir: DATASETS, python: PYTHON };
     setup = openSetup(design, files);
     await setup.start();
     teams = (await answer(setup, { kind: "teams", matchup: 0 })) as MatchupTeams;
