@@ -9,7 +9,7 @@ and nothing is downloaded but the repo commit and the pinned Python packages.
 ## The default: the run we mean to train
 
 `PROFILE = "production"` measures the network of the M-D plan under the training settings of the committed run config
-`config/training/colab-speed-test.json`: two fresh networks, learning rate 30 micro, no anchor and no teacher examples.
+`config/training/colab-speed-test-inputs.json`: two fresh networks, learning rate 30 micro, no anchor and no teacher examples.
 
 | Case | What it answers |
 | --- | --- |
@@ -86,7 +86,7 @@ stays 256.
 5. When it ends, copy the block between `=== RESULT JSON BEGIN ===` and `=== RESULT JSON END ===` and send it back with the
    unit balance before and after.
 
-The first cell pins the commit under test (`4d024ad787b2ca9658cbd262ae893ab1fdc3531a`) and holds the settings. `SMOKE_ONLY = True` stops
+The first cell pins the commit under test (`87ae6a90ef1e4b5827c004079434b6d6c50b983c`) and holds the settings. `SMOKE_ONLY = True` stops
 after the check with a tiny network. `BUDGET_MINUTES` (default 60) stops new cases from starting; skipped ones are listed
 under `not_run`.
 
