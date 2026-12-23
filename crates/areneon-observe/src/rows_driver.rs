@@ -307,6 +307,22 @@ pub struct Refusal {
     pub message: String,
 }
 
+impl Refusal {
+    /// The code of the reference's `FeatureBuildError`, for a refusal of the request that is one: the seat then forfeits with it.
+    /// Any other refusal is a defect, which stops the reference's run.
+    #[must_use]
+    pub fn build_code(&self) -> Option<&'static str> {
+        [
+            "reader_flagged",
+            "reader_gap",
+            "assumed_set",
+            "probe_refused",
+        ]
+        .into_iter()
+        .find(|code| build_error(code) == *self)
+    }
+}
+
 fn refusal(class: &str, message: &str) -> Refusal {
     Refusal {
         class: class.to_owned(),

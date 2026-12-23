@@ -173,6 +173,13 @@ jobs:
       - run: uv run mypy
       - name: generated pydantic models (ADR-008)
         run: uv run --locked python scripts/contract_models.py
+      - name: every notebook pins a commit of main
+        # The history of main without its files: the checkout above is shallow. The last file asks the pinned commit for the functions it calls.
+        env:
+          NOTEBOOK_PINS_REQUIRED: "1"
+        run: |
+          git fetch -q --unshallow --no-recurse-submodules --filter=blob:none origin +refs/heads/main:refs/remotes/origin/main
+          uv run pytest --no-cov -q -k "pin" tests/scripts/test_notebook_pins.py tests/scripts/test_learner_production_notebook.py
 
   # The pytest suite in PYTHON_SHARDS parallel jobs (scripts/ci_shard.py: a deterministic split balanced by the measured seconds of
   # scripts/ci_pytest_weights.json, by file and by heavy item). A shard writes raw coverage, its junit file (the input of

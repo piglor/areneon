@@ -238,6 +238,9 @@ and exploiter seats are still refused.
 The run's `metrics/g<NNNNNN>.json` has the resident-set peaks of the driver, the largest game
 process and the largest policy worker (`peak_rss_bytes`, Linux, optional) and the peak reserved
 accelerator memory (`peak_accelerator_reserved_bytes`, optional), so a run reports what it used.
+`device_memory_at_end` (a CUDA learner only) is the memory in use on the learner's device at the end of training, every
+process counted, and the device's total. With `--native-workers` the inference service stays on the device while the
+learner trains: what it holds is about `in_use` less the peak reserved memory, and `in_use` must stay well under `total`.
 The driver's figure is the process's high-water mark so far, not the generation's.
 
 ## 4. Look at a generation: the progress evaluation
@@ -1398,6 +1401,91 @@ generations (`engine`; `wave-host` with `--native-wave`; `service` with `--nativ
 `service-per-generation` when `--per-generation-process` is given too), and a resume that asks for another one is refused. To
 change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
 
+**To move a run off the native engine, or back,** stop the driver, run one command and start the driver again:
+
+```bash
+.venv/bin/python -m areneon_ml.loop switch-backend --run-dir RUN --to showdown
+.venv/bin/python -m areneon_ml.loop switch-backend --run-dir RUN --to native --journal NUMBER
+```
+
+The next generation, and every later one, is played in that mode; what is already committed stays as it is. The command
+refuses while a driver is running, and when the run already plays that way. Anybody may switch to Showdown.
+**Back to native is the owner's decision:** `--journal` is the number of the journal note that holds it. The number is
+kept in `backend-events.jsonl` so that the note can be found. It does not prove who ran the command, and an automated agent
+runs it only on the owner's own words. It is refused after the check with the run's own model found a difference, and
+while that check is overdue and has not passed.
+
+**The check with the run's own model.** A run that starts from a fresh network on the native engine has to show, by a
+deadline, that both engines still agree when its own model plays. Experiment arms and runs with a warm start need no such check.
+
+1. When the generation that plays is committed, say which battles it plays, before it plays them:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop declare-check --run-dir RUN --generation 30 --first-index 400000 --last-index 423999 \
+     --campaign-commit COMMIT --team-dataset-hash HASH
+   ```
+
+2. Run the campaign with exactly that checkpoint and those battles, on synthetic teams.
+3. Stop the driver, record the campaign's result file, and start the driver again:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop record-check --run-dir RUN --result RESULT.json
+   ```
+
+The earliest generation, the deadline, the number of steps and the battles that may be used are in
+`config/differential/native-check-rule.v1.json`.
+
+- **A pass** is written into the records of the native generations that follow. A result counts only for this run's own
+  engine, Showdown commit, starting ledger and model. A broken, short or missing result counts as none.
+- **No pass by the deadline:** the run goes on, but on Showdown, and says so. After a late pass, the owner switches back with
+  `switch-backend --to native --journal NUMBER`.
+- **A difference,** even in an unfinished campaign or after a pass: the run stays on Showdown for good.
+- **Too few steps:** the campaign may add battles above its declared last index, up to the rule's limit. A new try
+  after that needs a new declaration with battles nobody has seen.
+- **A campaign that gave no result file** (it crashed, was stopped or never started) has to be explained, or no pair of the
+  run can be adopted: `drop-check --run-dir RUN --first-index 400000 --why crashed --last-index 407311 --journal NUMBER`.
+  `--last-index` is the last battle that was played, added ones included (leave it out with `--why never-started`); the next
+  range starts above it. `--journal` is the journal note that says what happened. **Nobody can check either of them:** they are
+  the operator's word, kept so that it can be read later.
+- **Do not edit or delete `native/own-model-check.json`.** The event log names its hash after every change. A run whose file is
+  missing or different does not start and cannot be adopted: put the file back from a copy of the run directory.
+
+**Before you adopt a pair,** ask whether the engine that played its games allows it:
+
+```bash
+.venv/bin/python -m areneon_ml.loop adoptable --run-dir RUN --generation 60
+```
+
+It reads the run and writes nothing. It refuses, with every reason, when
+
+- a tainted generation that nobody cleared is among the pair's ancestors;
+- they were played natively below the full tier, or their records do not name the engine;
+- a native generation up to the pair has no tensor audit, or its summary (`native/g<N>.json`) is gone: every generation played
+  without `--native-wave`, for example;
+- a run from a fresh network has no passed check with its own model, or that check found a difference;
+- battles were declared for that check and nobody recorded what became of them.
+
+A pair from a warm start of the Battle network alone, played natively, is always refused: its Preview network started fresh, so
+it needs that check, but a run with a warm start has none to declare.
+
+It does not say how strong the pair is.
+
+The answer also holds `event_log_head`, the position and hash of the last line of the run's event log. Keep it with your notes:
+if somebody cut the last lines off the log and removed the state file with them, the shorter log would still be a valid chain, and
+only comparing it with an earlier head shows that lines are gone.
+
+`loop provenance` asks the same question before it exports a run with natively played games, and puts the answer into
+the export (`adoption.json`). With `--not-for-adoption` it exports the run all the same, and marks the export. `--mark-refused`
+does that only when the answer is no, and warns: a tool that copies runs of any kind uses it. Neither helps when a
+whole line of `backend-events.jsonl` is wrong or the chain is broken: the run cannot be exported until the log is repaired. A torn last
+line, which a crash leaves, is only a warning. A log that lacks events the newest generation still holds is a reason against adoption.
+`areneon_ml.checkpoint classify` and `independent` print the answer, and `adoption_evidence: false` for a marked export and for
+one that carries no answer; for a run that never played natively, ask with `--run-dir`.
+
+**Whatever you add that adopts, exports or publishes a checkpoint calls `adoptable()`** (`ml/areneon_ml/loop/adoption.py`) and
+stops when it refuses. A backup of a run's results never asks: it must not fail. But whatever restores a checkpoint from
+such a backup to use or publish it has to ask.
+
 ### Native games on one inference service (`--native-profile FILE`)
 
 `loop run ... --native-profile config/native-play/<name>.json` plays the native games on one inference service and its Rust
@@ -1644,6 +1732,13 @@ operational (no record or hash changes) and training, resume and `provenance` ne
 ## 13. Native generations: failures and their events
 
 A run whose config declares `generation.backends` plays its generations through the attempt machine (ADR-032). A generation that does not commit (attempts exhausted, a failed discard, a canary halt) still leaves the events it wrote (ledger revocations, taints, a mode change to Showdown): the play script writes them to its `--native-summary` file (`aborted: true`, atomically: temporary file, fsync, rename) before it exits non-zero, and the driver appends them to the run log under the run lock. A resume appends any that a crash kept out of the log (`recover_aborted`); a summary file it cannot read is refused and left in place, never deleted. If the Node process dies before it writes the summary, the events are lost and a retry replays the same plan. `--journaled-heads FILE` (a JSON list of `{seq, hash}` chain heads the owner journaled outside the run) is required once the run log holds an owner `clear`, and is refused for a run that declares no backend.
+
+**A damage row that differs from Showdown's.** Each native generation computes the damage rows of a sample of its games again on Showdown. If one differs, the attempt is thrown away and the run plays on Showdown, which is much slower, until the owner decides. Every earlier generation that played natively is marked as well.
+
+- The watchdog prints a `WARNING` with the generation, the time, the reason and the marked generations. The run report has the same sentence at the top.
+- A pair that learned from a marked generation can't be adopted: `python -m areneon_ml.loop adoptable --run-dir RUN --generation N` refuses it. `loop provenance` refuses the run as well, unless you ask for an export that is marked as no evidence for adoption (`--not-for-adoption` or `--mark-refused`). Pulling the run from the archive works, warns, and marks its export in the same way.
+- **Known limit:** the mark is an event in `backend-events.jsonl`, and the halted generation keeps a copy once it has committed. If somebody deletes the log after the halt and before that commit, the mark can be lost. Only a log head that was written down outside the run (`event_log_head`, `--journaled-heads`) shows that events are missing.
+- Only the owner may lift the mark, with a `clear` event after the cause is known. **No command writes that event yet**, so today a mark stays: `switch-backend` changes only where the run plays.
 
 ### Running a native run (the owner's M-A command)
 
@@ -2049,6 +2144,8 @@ Each run leaves one file in `.tmp/mc/out/<run id>/`:
 - `generation-run.json`: the run's measurements, one record per generation (games, native games, decisions, CPU and wall time of the process tree, shadow and audit counts), the teardown and the start-up breakdown (`startup`). This is what the verdict reads.
 - `generation-void.json`: the run's id and the reason it has no measurement. The reason names the rule that broke (not idle before the run, a session that died or took too long, an unreadable generation, a shadow difference, a CPU total that does not agree, a process left behind). When the session's output did not close after its processes were ended, the reason also says so and lists the session pids still present: look for them with `ps`.
 - `generation-cost-run.json`: the full-audit cost run's record (reported apart in the verdict).
+
+If `mc-generations.ts` itself is ended (Ctrl-C, a kill, a crash), it does not end the play session it started: on a machine of your own, look for processes that are left (`ps -eo pid,sid,args | grep -E 'play-generation|native_play|wave-worker'`, and `nvidia-smi`) and end them before the next run.
 
 The exit code of `mc-generations.ts` is 0 for a record, 1 for a void run and 2 when a rule refused it before anything started (a usage error, a checkpoint or config rule; nothing is written).
 

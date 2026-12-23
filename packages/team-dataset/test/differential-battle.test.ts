@@ -1,5 +1,5 @@
 // The battle-level differential's gates (ADR-030 groundwork G2, ADR-028 section 5, #1462), the parts that join the core and the
-// engine side. Gate 1: every committed battle (golden, random-play corpus, unavailable/, the singles) recorded on the unmodified
+// engine side. Gate 1: every committed battle (golden, random-play corpus, unavailable/, the singles, scripted/) recorded on the unmodified
 // engine and replayed on a fresh engine object with its draws forced gives no difference at any step of either seat (the
 // search-fidelity corpus is `differential-battle-targeted.test.ts`). Gate 2: broken backends, each caught with the right kind,
 // step and seat. Gate 4 in small: a fresh corpus on generator teams across the three mixes, zero differences, with entity and
@@ -46,7 +46,7 @@ const replayEngine = loadEngine(process.env.SHOWDOWN_DIR || undefined);
 const traces: BattleTrace[] = [];
 const byCorpus = new Map<string, BattleTrace[]>();
 beforeAll(async () => {
-  for (const { corpus, spec } of committedBattles(["golden", "random", "unavailable", "singles"])) {
+  for (const { corpus, spec } of committedBattles(["golden", "random", "unavailable", "singles", "scripted"])) {
     const trace = await traceOf(engine, spec);
     traces.push(trace);
     byCorpus.set(corpus, [...(byCorpus.get(corpus) ?? []), trace]);
@@ -57,7 +57,7 @@ const run = (backend: BattleBackend, list: readonly BattleTrace[] = traces): Bat
 
 describe("gate 1: every committed battle replays with its draws forced, with no difference", () => {
   it("records every corpus and compares every step of both seats equal", () => {
-    expect(new Set(byCorpus.keys())).toEqual(new Set(["golden", "random", "unavailable", "baton-pass", "baton-pass-volatiles", "fling", "illusion", "revival", "side-guard"]));
+    expect(new Set(byCorpus.keys())).toEqual(new Set(["golden", "random", "unavailable", "baton-pass", "baton-pass-volatiles", "fling", "illusion", "revival", "side-guard", "scripted"]));
     const corpus = run(battleBackend(replayEngine));
     const summary = battleCorpusSummary(corpus) as Record<string, unknown>;
     expect(corpus.differences).toEqual([]);

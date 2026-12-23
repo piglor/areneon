@@ -431,6 +431,7 @@ signal.signal(signal.SIGTERM, clean_up)
 if (run.parent / "stubborn").exists():
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
 print("the run speaks", flush=True)
+assert "--allow-slow-native" not in words
 helper = subprocess.Popen(["sleep", "300"], env={})  # as a play worker: without the mark
 detached = subprocess.Popen(["sleep", "300"], start_new_session=True)  # as a service
 run.mkdir(exist_ok=True)
@@ -492,6 +493,8 @@ def test_a_stopped_run_cleans_up_and_is_not_started_again(
     assert start(host, "--forfeit-at", "2") == watchdog.EXIT_STOPPED
     assert time.monotonic() - began < 30
     assert (host / "run/cleaned").exists()
+    pids = json.loads((host / "run/pids.json").read_text())
+    wait_until(lambda: not any(map(alive, pids)))  # its worker and its detached service as well
     record = json.loads((host / "run.watch/stop.json").read_text())
     assert (record["cause"], record["generation"]) == ("forfeits", 2)
     assert start(host, "--forfeit-at", "0") == watchdog.EXIT_REFUSED
@@ -896,6 +899,19 @@ def test_a_second_watchdog_is_refused_and_touches_nothing(
     assert all(map(alive, json.loads((host / "run/pids.json").read_text())))
 
 
+def test_what_a_killed_run_started_is_ended_by_its_watchdog(
+    host: Path, outside: subprocess.Popen[bytes]
+) -> None:
+    pids = json.loads((host / "run/pids.json").read_text())
+    assert all(map(alive, pids))
+    os.kill(pids[0], signal.SIGKILL)
+    wait_until(lambda: outside.poll() is not None)
+    assert outside.returncode == 128 + signal.SIGKILL
+    wait_until(lambda: not any(map(alive, pids)))
+    assert not (host / "run/cleaned").exists()  # it had no time to end them itself
+    assert not (host / "run.watch" / watchdog.STOP).exists()  # no limit was reached: start again
+
+
 def test_a_run_ends_when_only_its_watchdog_is_killed_and_a_new_start_goes_on(
     host: Path, outside: subprocess.Popen[bytes]
 ) -> None:
@@ -952,3 +968,22 @@ def test_a_signal_to_the_watchdog_ends_it() -> None:
     with pytest.raises(SystemExit) as caught:
         watchdog._raise_exit(signal.SIGTERM, None)
     assert caught.value.code == 143
+
+
+def test_a_native_run_needs_the_fast_play_or_the_word_that_it_may_be_slow(
+    host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write(host / "config.json", CONFIG)
+    installed = json.loads((host / INSTALLED).read_text())
+    native = {"ledger_hash": CONFIG["generation"]["backends"][0]["admission_hash"], "files": {}}
+    write(host / INSTALLED, installed | {"native": native})
+    assert start(host, "--forfeit-at", "0") == watchdog.EXIT_REFUSED
+    assert start(host, "--check-only") == watchdog.EXIT_REFUSED
+    said = capsys.readouterr().err
+    assert said.count("refused: native_play_slow") == 2
+    assert "--native-profile" in said
+    assert "--allow-slow-native" in said
+    assert not (host / "run").exists()
+    # The word is the watchdog's own: the run command does not know it.
+    assert start(host, "--allow-slow-native", "--forfeit-at", "0") == 0
+    assert (host / "run/generations/g000003").is_dir()
