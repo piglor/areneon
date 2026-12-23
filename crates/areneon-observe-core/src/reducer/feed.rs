@@ -3136,9 +3136,10 @@ mod tests {
                     .map(|id| format!("|-start|p2a: O|{id}")),
             );
             assert_cap(&v, &input, Field::Derived);
-            // revealed moves (8)
-            let input = lines((1..=9).map(|n| format!("|move|p2a: O|m{n:02}|p1a: P0")));
+            // revealed moves (16)
+            let input = lines((1..=17).map(|n| format!("|move|p2a: O|m{n:02}|p1a: P0")));
             assert_cap(&v, &input, Field::Moves);
+            assert!(fails(&v, &input[..16]).is_none());
             // types of a type change (4)
             let input = lines(["|-start|p2a: O|typechange|fire/grass/ice/rock/water".to_owned()]);
             assert_cap(&v, &input, Field::Volatiles);
