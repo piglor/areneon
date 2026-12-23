@@ -103,6 +103,11 @@ class EncodingError(ValueError):
     """The observation or a candidate cannot be encoded; nothing is guessed."""
 
 
+class EncoderCapacityError(EncodingError):
+    """The state holds more than the encoder has places for (``max_moves``, ``max_team``): an
+    unusual game, not a broken query, so a generation may leave that one game out."""
+
+
 @dataclass(frozen=True)
 class EncoderConfig:
     """Feature widths and scales: configuration, part of ``encoder_version``."""
@@ -917,8 +922,9 @@ class Encoder:
         shown = mon.moves_own if own and mon.moves_own is not None else mon.moves_revealed
         pad = NONE if own else UNKNOWN
         if len(shown) > self.config.max_moves:
-            # The reducer bounds a list at four slots plus Struggle; truncating would hide moves.
-            raise EncodingError(f"a Pokémon shows {len(shown)} moves, more than max_moves")
+            # An Illusion user adds its moves to the Pokémon it is shown as; truncating would hide
+            # moves.
+            raise EncoderCapacityError(f"a Pokémon shows {len(shown)} moves, more than max_moves")
         moves = [game.moves.lookup(m) for m in shown]
         moves += [pad] * (self.config.max_moves - len(moves))
         if mon.gender not in GENDERS:
@@ -1621,7 +1627,7 @@ class Encoder:
         if any(
             sum(not m.phantom for _, m in side) > self.config.max_team for side in (own, opponent)
         ):
-            raise EncodingError("a side has more Pokémon than max_team")
+            raise EncoderCapacityError("a side has more Pokémon than max_team")
         field_cat, field_num = field_features
         rows = [*own, *opponent]
         none = [NONE] * SLOTS  # a token with no speed row (a foe, or no foe at that location)

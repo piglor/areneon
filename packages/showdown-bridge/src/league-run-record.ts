@@ -73,7 +73,7 @@ function checkRegimes(record: LeagueRunRecord): void {
   if (new Set(manifests.map((m) => `${m.showdown_commit}/${m.regulation}`)).size > 1) throw new LeagueRunRecordError("game_manifests must share one engine commit and regulation");
 }
 
-/** The native games neither played nor forfeited, whatever the cause. */
+/** The games neither played nor forfeited, whatever the cause. */
 const skipsOf = (record: LeagueRunRecord): number => (record.reader_capacity_skips ?? 0) + (record.refused_choice_skips ?? 0);
 
 /** The native counts (ADR-032, E31.1): the games split exactly, and each sub-count is bounded by the one it is drawn from. */
@@ -81,8 +81,7 @@ function checkNative(record: LeagueRunRecord): void {
   const n = record.native;
   if (n === undefined) return;
   if (n.native_games + n.routed_games !== record.games) throw new LeagueRunRecordError("native_games + routed_games must equal games");
-  if ((record.reader_capacity_skips ?? 0) > n.native_games) throw new LeagueRunRecordError("reader_capacity_skips cannot exceed native_games");
-  if (skipsOf(record) > n.native_games) throw new LeagueRunRecordError("the skipped games cannot exceed native_games");
+  if ((record.refused_choice_skips ?? 0) > n.native_games) throw new LeagueRunRecordError("refused_choice_skips cannot exceed native_games");
   if (n.shadow_games > n.native_games) throw new LeagueRunRecordError("shadow_games cannot exceed native_games");
   if (n.divergences > n.shadow_games) throw new LeagueRunRecordError("divergences cannot exceed shadow_games");
   if (n.unadmitted_pair_games > n.native_games) throw new LeagueRunRecordError("unadmitted_pair_games cannot exceed native_games");
@@ -231,7 +230,7 @@ export async function buildLeagueRunRecord(facts: LeagueRunFacts): Promise<Leagu
     played,
     forfeits,
     ...(forfeits > 0 ? { forfeit_causes } : {}),
-    // Present only when a native game was skipped for that cause, so every other run writes the bytes it always did.
+    // Present only when a game was skipped for that cause, so every other run writes the bytes it always did.
     ...(skipped > 0 ? { reader_capacity_skips: skipped } : {}),
     ...(refused > 0 ? { refused_choice_skips: refused } : {}),
     episodes: 2 * played,

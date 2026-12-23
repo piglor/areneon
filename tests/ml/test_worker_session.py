@@ -21,7 +21,7 @@ import pytest
 from areneon_contracts.contracts import jcs
 from areneon_ml import stopwatch
 from areneon_ml.checkpoint.files import checkpoint_bytes, write_checkpoint
-from areneon_ml.model.encoder import encoder_version
+from areneon_ml.model.encoder import Encoder, EncoderCapacityError, encoder_version
 from areneon_ml.model.network import init_network
 from areneon_ml.model.options import REGISTRY, OptionSpec
 from areneon_ml.worker.__main__ import EXIT_CHECKPOINT, build, main
@@ -194,12 +194,25 @@ def test_a_candidate_the_encoder_cannot_back_is_unsupported_not_invalid(tmp_path
     assert "move the request lacks" in answer["detail"]
 
 
+def test_a_state_the_encoder_has_no_place_for_is_marked_by_its_cause(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def full(*_: object, **__: object) -> None:
+        raise EncoderCapacityError("a Pokémon shows 9 moves, more than max_moves")
+
+    monkeypatch.setattr(Encoder, "encode", full)
+    answer = reply_to(tmp_path, battle_query())
+    assert (answer["error"], answer["cause"]) == ("invalid_query", "encoder_capacity")
+    assert answer["detail"] == "EncodingError: a Pokémon shows 9 moves, more than max_moves"
+
+
 def test_an_observation_the_reducer_refuses_is_an_invalid_query(tmp_path: Path) -> None:
     query = battle_query()
     query["observation"]["log"].insert(-1, "|nosuchline|SECRET-FIELD")
     answer = reply_to(tmp_path, query)
     assert answer["error"] == "invalid_query"
     assert answer["detail"].startswith("UnknownLineError: no rule for line type")
+    assert "cause" not in answer
     assert "SECRET-FIELD" not in answer["detail"]
 
 
