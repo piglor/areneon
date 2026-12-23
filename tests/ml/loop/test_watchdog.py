@@ -985,5 +985,19 @@ def test_a_native_run_needs_the_fast_play_or_the_word_that_it_may_be_slow(
     assert "--allow-slow-native" in said
     assert not (host / "run").exists()
     # The word is the watchdog's own: the run command does not know it.
-    assert start(host, "--allow-slow-native", "--forfeit-at", "0") == 0
+    assert start(host, "--allow-slow-native", "--check-only") == watchdog.EXIT_REFUSED
+    assert "refused: native_unaudited" in capsys.readouterr().err
+    allowed = ("--allow-slow-native", "--unaudited-experiment", "yes")
+    assert start(host, *allowed, "--forfeit-at", "0") == 0
     assert (host / "run/generations/g000003").is_dir()
+
+
+def test_a_run_without_the_memory_guard_needs_the_watchdogs_own_word(
+    host: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert start(host, "--no-memory-guard", "--check-only") == watchdog.EXIT_REFUSED
+    said = capsys.readouterr().err
+    assert "refused: memory_guard_off" in said
+    assert "--allow-no-memory-guard" in said
+    assert start(host, "--no-memory-guard", "--allow-no-memory-guard", "--check-only") == 0
+    assert start(host, "--check-only") == 0
