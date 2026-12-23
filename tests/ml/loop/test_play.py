@@ -39,6 +39,7 @@ def player(tmp_path: Path, manifest: str, play: str, node: str = sys.executable)
         config_path=tmp_path / "run" / "run-config.json",
         engine_data=tmp_path / "data.json",
         encoder_version="enc1:x",
+        memory_guard=False,  # nothing real is played: the free memory of this machine is no matter
     )
 
 

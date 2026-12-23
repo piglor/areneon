@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import signal
@@ -19,6 +20,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.__main__ import EXIT_PLAY, EXIT_REFUSED, main
 from areneon_ml.loop.audit_schedule import ProgramFiles
 from areneon_ml.loop.driver import Loop, LoopError
+from areneon_ml.loop.native_install import NativeInstallError
 from areneon_ml.loop.native_profile import Machine, read_profile
 from areneon_ml.loop.native_run import NativeRun
 from areneon_ml.loop.play import PlayError
@@ -37,6 +39,21 @@ def config_file(tmp_path: Path) -> Path:
     path = tmp_path / "config.json"
     path.write_text(json.dumps(tiny_config().raw))
     return path
+
+
+@pytest.fixture(autouse=True)
+def install(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, Any]]:
+    """The checks of the installed native programs, recorded: the commands here name none."""
+    asked: list[tuple[str, Any]] = []
+    monkeypatch.setattr(
+        module,
+        "check_worker_build",
+        lambda _path, commit, *, required: asked.append((commit, required)),
+    )
+    monkeypatch.setattr(
+        module, "check_service_python", lambda command: asked.append(("python", command[0]))
+    )
+    return asked
 
 
 def fake_node(
@@ -437,6 +454,9 @@ def backend_config(tmp_path: Path) -> tuple[Path, Path]:
     return config, path
 
 
+UNAUDITED = "--unaudited-experiment"
+
+
 def test_a_run_with_a_native_backend_needs_its_ledger_and_checks_it(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -446,7 +466,7 @@ def test_a_run_with_a_native_backend_needs_its_ledger_and_checks_it(
     assert "--backend-ledger" in capsys.readouterr().err
     assert built == []
     ledger.write_text(ledger.read_text() + "\n")  # a blank line is not an admission line
-    assert main(run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger))) != 0
+    assert main(run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger), UNAUDITED)) != 0
     assert "backend ledger" in capsys.readouterr().err
     assert built == []
 
@@ -467,8 +487,29 @@ def test_a_run_with_its_ledger_starts(tmp_path: Path, monkeypatch: pytest.Monkey
     config, ledger = backend_config(tmp_path)
     # the fake player writes records of the tiny config, so the run ends there;
     # the check passed once the player was built
-    main(run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger)))
+    main(run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger), UNAUDITED))
     assert len(built) == 1
+
+
+def test_a_native_run_without_a_tensor_audit_is_refused_unless_it_is_an_experiment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    with_ledger = ("--backend-ledger", str(ledger))
+    assert main(run(config, tmp_path / "r", 1, *with_ledger)) != 0
+    assert "needs --native-wave" in capsys.readouterr().err
+    assert main(run(config, tmp_path / "r", 1, *with_ledger, "--native-wave", UNAUDITED)) != 0
+    assert "without --native-wave" in capsys.readouterr().err
+    assert built == []
+    assert main(run(config, tmp_path / "r", 0, *with_ledger)) == 0  # it plays nothing
+
+
+def test_the_experiment_flag_is_refused_for_a_run_that_plays_on_showdown(
+    tmp_path: Path, config_file: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(run(config_file, tmp_path / "r", 1, UNAUDITED)) != 0
+    assert "is for a run with a native battle backend" in capsys.readouterr().err
 
 
 def test_a_ledger_for_a_run_without_a_backend_is_refused(
@@ -493,7 +534,7 @@ def test_an_engine_data_file_without_a_pin_is_refused_not_a_key_error(
     table.pop("showdown_commit")
     bad = tmp_path / "engine-data.json"
     bad.write_text(json.dumps(table))
-    args = run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger))
+    args = run(config, tmp_path / "r", 1, "--backend-ledger", str(ledger), UNAUDITED)
     args[args.index("--engine-data") + 1] = str(bad)
     assert main(args) != 0
     assert "showdown_commit" in capsys.readouterr().err
@@ -790,3 +831,48 @@ def test_a_sigterm_handler_of_the_callers_is_kept_and_so_are_other_threads() -> 
         assert seen == [signal.SIG_DFL]
     finally:
         signal.signal(signal.SIGTERM, before)
+
+
+@pytest.mark.parametrize(
+    "case", [(ON_CPU, [False]), (SERVICE, [True, "python"])], ids=["cpu", "gpu"]
+)
+def test_the_installed_programs_are_checked_before_anything_plays(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    install: list[tuple[str, Any]],
+    case: tuple[str, list[Any]],
+) -> None:
+    command, asked = case
+    built = fake_node(monkeypatch)
+    config, ledger = backend_config(tmp_path)
+    commit = json.loads(config.read_text())["generation"]["backends"][0]["backend_commit"]
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", command)
+    flags = ["--backend-ledger", str(ledger), "--native-wave", "--native-workers", "3"]
+    flags.append("--unmeasured-native-settings")
+    main(run(config, tmp_path / "r", 1, *flags))
+    assert install[0] == (commit, asked[0])
+    assert [name for name, _ in install[1:]] == asked[1:]
+
+    def refuse(*_: Any, **__: Any) -> None:
+        raise NativeInstallError("the game worker was built for engine commit 00000000")
+
+    monkeypatch.setattr(module, "check_worker_build", refuse)
+    built.clear()
+    assert main(run(config, tmp_path / "s", 1, *flags)) != 0
+    assert "was built for engine commit" in capsys.readouterr().err
+    assert built == []
+
+
+def test_only_the_battle_engine_is_held_to_the_game_workers_build(
+    monkeypatch: pytest.MonkeyPatch, install: list[tuple[str, Any]]
+) -> None:
+    monkeypatch.setenv("ARENEON_WAVE_SERVICE_COMMAND", ON_CPU)
+    raw = tiny_config().raw
+    raw["generation"]["backends"] = [
+        {"kind": "battle-native", "backend_commit": "a" * 40},
+        {"kind": "probe-native", "backend_commit": "b" * 40},
+    ]
+    given = argparse.Namespace(switch_native_profile=False, native_workers=3)
+    module._check_service(given, raw, None)
+    assert install == [("a" * 40, False)]

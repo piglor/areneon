@@ -79,6 +79,10 @@ class NativeRun:
     start: Start | None = None
 
 
+#: The writers of finished games when nothing names another number, as in the play script.
+DEFAULT_WRITERS = 2
+
+
 @dataclass(frozen=True)
 class NativeRequest:
     """What one generation's play call is given: the standing file the Node side reads, where it
@@ -93,6 +97,10 @@ class NativeRequest:
     threads: int | None = None
     #: The game slots of each worker, from the run's profile (None: the service command's).
     slots: int | None = None
+    #: How many finished games are written at once, and whether the pair reads the opponent sheet:
+    #: only for the memory they take, the play reads both from its own inputs.
+    writers: int = DEFAULT_WRITERS
+    sheet: bool = False
 
 
 def committed_history(run_dir: Path, generations: list[int]) -> list[dict[str, Any]]:

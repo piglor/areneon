@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import hashlib
 import json
+import pwd
 import sys
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -24,13 +26,15 @@ from areneon_ml.loop.native_profile import (
     check_seat_shadow,
     kept_text,
     machine_differences,
+    machine_user,
     parse_profile,
     read_machine,
     read_profile,
     service_record,
     speed_environment,
 )
-from areneon_ml.loop.native_run import NativeRun
+from areneon_ml.loop.native_run import NativeRequest, NativeRun
+from areneon_ml.loop.play import PlayRequest
 
 from tests.ml.loop.support import Killed, make_loop
 from tests.ml.loop.test_native_run import NativePlayer
@@ -83,12 +87,30 @@ def test_the_colab_profiles_differ_in_their_threads_and_the_newer_ones_name_the_
 
 
 @pytest.mark.parametrize("writers", [None, 4])
-def test_the_play_is_told_the_profiles_writers(tmp_path: Path, writers: int | None) -> None:
+def test_the_play_is_told_the_profiles_writers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writers: int | None
+) -> None:
     player = NativePlayer()
+    asked: list[NativeRequest | None] = []
+    play = player.play
+
+    def seen(request: PlayRequest) -> None:
+        asked.append(request.native)
+        play(request)
+
+    monkeypatch.setattr(player, "play", seen)
     made = make_loop(tmp_path, player=player)
     made.native = NativeRun({}, {}, wave=True, workers=3, profile=replace(ONE, writers=writers))
     made.run(1)
     assert player.states[0].get("writers") == writers
+    # For the memory guard: the play script's default is 2, and this pair reads no sheet.
+    assert asked[0] is not None
+    assert (asked[0].writers, asked[0].sheet) == (writers or 2, False)
+    sheet = {"feature_set": "opponent-sheet/1", "feature_set_hash": "b" * 64}
+    made.config.raw["model"]["encoder"]["options"] = {"opponent_sheet": sheet}
+    reading = made._native_request(2, "a" * 64, 1)
+    assert reading is not None
+    assert reading.sheet is True
 
 
 def test_a_whole_number_is_read_as_the_launcher_reads_it() -> None:
@@ -130,7 +152,21 @@ def test_the_variables_that_change_speed_are_kept_and_no_others() -> None:
 def test_the_record_keeps_no_users_name() -> None:
     texts = json.loads((ROOT / "fixtures/native-loop/kept-text-cases.json").read_text())
     for case in texts["cases"]:
-        assert kept_text(case["given"], Path(texts["root"])) == case["kept"], case["given"]
+        user = case.get("user", texts["user"])
+        kept = kept_text(case["given"], Path(texts["root"]), (user["home"], user["name"]))
+        assert kept == case["kept"], case["given"]
+
+
+def test_the_machines_own_user_is_the_one_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HOME", "/data/ada")
+    monkeypatch.setattr(pwd, "getpwuid", lambda _uid: SimpleNamespace(pw_name="ada"))
+    assert kept_text("/data/ada/x /scratch/ada/x", ROOT) == "~/x /scratch/<user>/x"
+
+    def unknown(_uid: int) -> None:
+        raise KeyError
+
+    monkeypatch.setattr(pwd, "getpwuid", unknown)
+    assert machine_user() == ("/data/ada", "")
 
 
 def test_the_record_keeps_the_service_and_what_its_files_held(tmp_path: Path) -> None:
@@ -142,6 +178,8 @@ def test_the_record_keeps_the_service_and_what_its_files_held(tmp_path: Path) ->
     assert kept.command[1] == "PYTHONPATH=ml"
     assert kept.command[-4:] == ("dex.json", "--root", ".", "--slots=512")
     assert kept.files == {"interpreter": None, "--dex": hashlib.sha256(b"{}").hexdigest()}
+    relative = [*head, "areneon_ml.native_play.service", "--dex", "dex.json"]
+    assert service_record(relative, tmp_path).files == kept.files
 
 
 def test_a_file_that_is_no_profile_is_refused(tmp_path: Path) -> None:

@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import os
+import pwd
 import re
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -208,17 +209,48 @@ def read_machine(query: Sequence[str] = _SMI) -> Machine:
 
 #: A home directory of anybody, with whatever stands before it (a drive, a mount).
 _HOME = re.compile(
-    r"(?:/[^/:\s\"'=,]+)*(?:[A-Za-z]:)?[/\\](?:home|Users)[/\\]"
+    r"(?:/[^/:\s\"'=,]+)*(?:(?<![A-Za-z0-9])[A-Za-z]:)?[/\\](?:home|Users)[/\\]"
     r"(?:[^/\\:\"'=,\s]+(?: [^/\\:\"'=,\s-][^/\\:\"'=,\s]*(?=[/\\]))*)"
 )
 
 
-def kept_text(text: str, root: Path) -> str:
-    """Text for the record, without a user's name in its paths: one in the repository is relative
-    to it, one in a home directory begins with ``~`` (``kept-text-cases.json``)."""
+def machine_user() -> tuple[str, str]:
+    """This user's home directory and name, each empty where the machine has none."""
+    try:
+        name = pwd.getpwuid(os.getuid()).pw_name
+    except KeyError:
+        name = ""
+    return os.path.expanduser("~"), name
+
+
+#: An absolute path, or one below the ``~`` that took a home directory's place.
+_ABSOLUTE = re.compile(r"(?<![A-Za-z0-9_.~/\\-])(?:[A-Za-z]:|~)?[/\\][^\s:\"'=,]*")
+#: The system's own directories: what stands in them is named by the system, not after a user.
+_SYSTEM = re.compile(r"(?:[A-Za-z]:)?/(?:usr|bin|sbin|lib|lib64|opt|etc)(?:/|$)")
+
+
+def kept_text(text: str, root: Path, user: tuple[str, str] | None = None) -> str:
+    """Text for the record, without a user's name: a path in the repository is relative to it, one
+    in a home directory begins with ``~``, and a directory or file named as ``user`` (a home
+    directory and a name, by default this machine's) is ``<user>`` in any other absolute path
+    outside the system's directories (``kept-text-cases.json``)."""
+    home, name = machine_user() if user is None else user
     here = rf"(?<![\w.~/-]){re.escape(str(root))}"
     text = re.sub(rf"{here}/(?=[^\s:/])", "", text)
-    return _HOME.sub("~", re.sub(rf"{here}/?(?=$|[\s:])", ".", text))
+    text = re.sub(rf"{here}/?(?=$|[\s:])", ".", text)
+    home = home.rstrip("/")
+    if home not in ("", "~") and _SYSTEM.fullmatch(home) is None:
+        own = rf"(?<![A-Za-z0-9_.~/-]){re.escape(home)}(?=$|[/\\:\s\"'=,])"
+        text = re.sub(own, "~", text)
+    text = _HOME.sub("~", text)
+    if name in ("", "root"):  # no person's name
+        return text
+    segment = re.compile(rf"(?<=[/\\]){re.escape(name)}(?=$|[/\\])")
+
+    def named(path: re.Match[str]) -> str:
+        return path[0] if _SYSTEM.match(path[0]) else segment.sub("<user>", path[0])
+
+    return _ABSOLUTE.sub(named, text)
 
 
 def speed_environment(env: Mapping[str, str], root: Path) -> dict[str, str]:
@@ -240,14 +272,14 @@ class ServiceRecord:
 
 
 def service_record(command: Sequence[str], root: Path) -> ServiceRecord:
-    """``command``: one that ``profiled_flags`` accepts."""
+    """``command``: one that ``profiled_flags`` accepts; its relative paths are from ``root``."""
     named = {"interpreter": command[command.index("-m") - 1]}
     flags = profiled_flags(command).items()
     named.update({flag: path for flag, path in flags if flag not in _NO_CONTENTS})
     return ServiceRecord(
         tuple(kept_text(item, root) for item in command),
         {
-            flag: layout.sha256_file(Path(path)) if Path(path).is_file() else None
+            flag: layout.sha256_file(root / path) if (root / path).is_file() else None
             for flag, path in named.items()
         },
     )
