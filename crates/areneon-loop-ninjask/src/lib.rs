@@ -151,16 +151,13 @@ impl Engine for NinjaskEngine {
             .map(|(slot, seat, i)| (*slot, seat.index(), *i))
             .collect();
         let answers = self.batch.choose_candidates(&list).map_err(err)?;
-        answers
+        Ok(answers
             .into_iter()
-            .map(|(how, _ended)| match how {
-                Chosen::Accepted => Ok(Picked { refused: None }),
-                Chosen::Refused => Ok(Picked {
-                    refused: Some(UNAVAILABLE.to_owned()),
-                }),
-                Chosen::Invalid => Err(err("the engine refused a candidate as invalid")),
+            .map(|(how, _ended)| Picked {
+                refused: matches!(how, Chosen::Refused).then(|| UNAVAILABLE.to_owned()),
+                invalid: matches!(how, Chosen::Invalid),
             })
-            .collect()
+            .collect())
     }
 
     fn outcome(&self, slot: Slot) -> Option<Outcome> {
@@ -374,6 +371,7 @@ impl Engine for IndexedEngine {
             .into_iter()
             .map(|r| Picked {
                 refused: r.refused.then(|| UNAVAILABLE.to_owned()),
+                invalid: false,
             })
             .collect())
     }
