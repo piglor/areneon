@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import torch
 from areneon_contracts.contracts import ContractError
-from areneon_ml.loop import layout
+from areneon_ml.loop import driver, layout
 from areneon_ml.loop.driver import Loop
 from areneon_ml.loop.metrics import (
     Counts,
@@ -111,10 +111,16 @@ def test_a_run_killed_before_the_commit_writes_no_record_for_it(tmp_path: Path) 
     assert not metrics_path(tmp_path, 1).exists()
 
 
+@pytest.mark.parametrize("answers", [True, False])
 def test_the_cuda_peak_is_read_around_the_train_phase(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, answers: bool
 ) -> None:
     calls: list[str] = []
+
+    def info(device: object) -> tuple[int, int]:
+        if not answers:
+            raise RuntimeError("the driver does not answer")
+        return 40, 100
 
     def reset(device: object) -> None:
         calls.append("reset")
@@ -134,6 +140,15 @@ def test_the_cuda_peak_is_read_around_the_train_phase(
     monkeypatch.setattr(torch.cuda, "max_memory_allocated", peak)
     monkeypatch.setattr(torch.cuda, "max_memory_reserved", reserved)
     monkeypatch.setattr(torch.cuda, "empty_cache", release)
+    monkeypatch.setattr(torch.cuda, "mem_get_info", info)
+    seen: list[Peaks] = []
+    real = build_metrics
+
+    def keep(*args: Any) -> dict[str, Any]:
+        seen.append(args[-1])
+        return real(*args)
+
+    monkeypatch.setattr(driver, "build_metrics", keep)
     loops: list[Loop] = []
 
     def to_cuda(generation: int, stage: str) -> None:
@@ -145,6 +160,10 @@ def test_the_cuda_peak_is_read_around_the_train_phase(
     loops[0].run(1)
     # The cache is given back after the peaks are read, once per trained generation (#1069).
     assert calls == ["reset", "peak", "reserved", "empty_cache"]
+    # Everything on the device counts, not the learner's share of it alone. A driver that cannot
+    # say leaves the field out: the generation is committed and the cache given back all the same.
+    assert seen[-1].device == ({"in_use": 60, "total": 100} if answers else None)
+    assert layout.generation_dir(tmp_path, 1).is_dir()
 
 
 def test_build_metrics_on_a_cuda_config_keeps_the_peak() -> None:
@@ -239,6 +258,22 @@ def test_the_reader_refuses_reserved_memory_that_cannot_be() -> None:
         read_run_metrics({**cpu, "peak_rss_bytes": {"driver": -1}}, tiny_config(), 1)
     with pytest.raises(MetricsError, match="run-metrics"):
         read_run_metrics({**cpu, "peak_rss_bytes": {"other": 1}}, tiny_config(), 1)
+
+
+def test_the_devices_memory_is_recorded_for_a_cuda_learner() -> None:
+    config = edited_config(lambda raw: raw["learner"].update(device="cuda", threads=2))
+    found = {"in_use": 9_000, "total": 16_000}
+    record = build_metrics(config, 3, {}, Counts(), Peaks(5_000, 8_000, device=found))
+    assert record["device_memory_at_end"] == found
+    assert read_run_metrics(record, config, 3) == record
+    lower = {**record, "device_memory_at_end": {"in_use": 4_999, "total": 16_000}}
+    assert read_run_metrics(lower, config, 3) == lower  # the allocator gave some back before
+    with pytest.raises(MetricsError, match="cannot hold more than it has"):
+        read_run_metrics({**record, "device_memory_at_end": {"in_use": 9, "total": 8}}, config, 3)
+    cpu = build_metrics(tiny_config(), 1, {}, Counts(), Peaks(device=found))
+    assert "device_memory_at_end" not in cpu
+    with pytest.raises(MetricsError, match="device memory is recorded for a CUDA learner only"):
+        read_run_metrics({**cpu, "device_memory_at_end": found}, tiny_config(), 1)
 
 
 def test_the_driver_records_the_resident_sets_the_simulator_side_reports(tmp_path: Path) -> None:
