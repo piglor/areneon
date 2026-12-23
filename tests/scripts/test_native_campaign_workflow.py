@@ -64,6 +64,7 @@ def plan(env: dict[str, str]) -> subprocess.CompletedProcess[str]:
         "SHARDS": "8",
         "GROUPS_IN": "6",
         "COUNT": "1000",
+        "TARGETED": "0",
         "LEDGER_SIZE": "100",
         "FEATURE_SETS": "probe-damage/2,probe-outcome/1",
         "COMMIT": "",
@@ -200,6 +201,41 @@ def test_a_pair_keeps_the_multiple_of_four_rule() -> None:
     result = plan(env)
     assert result.returncode != 0
     assert "multiple of 4" in result.stderr
+
+
+@needs_tools
+def test_the_targeted_battles_run_alone_or_beside_a_battle_campaign_without_a_pair() -> None:
+    env = {"SHARDS": "6", "GROUPS_IN": "2"}
+    alone = plan(env | {"CAMPAIGN": "targeted"})
+    assert alone.returncode == 0, alone.stderr
+    assert matrix_of(alone) == list(range(6))
+    beside = plan(env | {"CAMPAIGN": "battle", "TARGETED": "50"})
+    assert beside.returncode == 0, beside.stderr
+    paired = {"CAMPAIGN": "battle", "SHARDS": "4", "PAIR": json.dumps(pair()), "TARGETED": "50"}
+    for refused in ({"CAMPAIGN": "probe", "TARGETED": "50"}, {"TARGETED": "x"}, paired):
+        result = plan(env | refused)
+        assert result.returncode != 0
+        assert "targeted_count" in result.stderr
+
+
+@needs_tools
+@pytest.mark.parametrize(("differences", "passes"), [(0, True), (1, False), (None, False)])
+def test_a_targeted_run_fails_on_a_difference(
+    differences: int | None, passes: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CAMPAIGN", "targeted")
+    report = {} if differences is None else {"differences": differences}
+    assert (report_check(report, tmp_path).returncode == 0) is passes
+
+
+def test_the_ledger_takes_every_targeted_shard() -> None:
+    shard = step("shard", "the shards of this group")
+    ledger = step("ledger", "the ledger from the shards")
+    for s in (shard, ledger):
+        assert s["env"]["TARGETED"] == "${{ inputs.targeted_count }}"
+    assert "shard --targeted" in shard["run"]
+    assert "--targeted-shards" in ledger["run"]
+    assert re.search(r'\[\[ -s "targeted/targeted-\$k.jsonl" \]\] \|\| \{.*exit 1', ledger["run"])
 
 
 def test_the_shard_run_passes_the_pair_identity_only_when_a_pair_is_given() -> None:
