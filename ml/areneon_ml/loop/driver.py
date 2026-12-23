@@ -135,6 +135,10 @@ class LoopError(ValueError):
     """The loop cannot continue: a file or hash disagrees, or the simulator side failed."""
 
 
+class ConfigRefusedError(LoopError):
+    """The run cannot be run as asked: another try with the same config changes nothing."""
+
+
 class LearnerMemoryError(LoopError):
     """The learner did not fit on the GPU; the generation is not committed."""
 
@@ -275,7 +279,7 @@ class Loop:
         if config.population:
             # ADR-021: a population is run by ``PopulationLoop`` (loop/population.py); running it
             # as a single lineage would be a different run.
-            raise LoopError(
+            raise ConfigRefusedError(
                 "population: this driver runs a single lineage; "
                 "a population config is run by PopulationLoop"
             )
@@ -334,7 +338,7 @@ class Loop:
         if path.exists():
             stored = layout.read_json(path)
             if sha256_hex(jcs(stored)) != self.config.hash:
-                raise LoopError("this run directory belongs to another TrainingRunConfig")
+                raise ConfigRefusedError("this run directory belongs to another TrainingRunConfig")
         else:
             layout.write_atomic(path, jcs(self.config.raw) + b"\n")
 
@@ -374,9 +378,9 @@ class Loop:
     def run(self, generations: int) -> RunResult:
         """Continue the run until ``generations`` are committed; returns what this call did."""
         if generations < 0:
-            raise LoopError("the number of generations cannot be negative")
+            raise ConfigRefusedError("the number of generations cannot be negative")
         if self._cuda_graphs and self.learner_micro_batch is None:
-            raise LoopError(
+            raise ConfigRefusedError(
                 "cuda_graphs needs --learner-micro-batch: the graphs capture micro-batch steps"
             )
         with layout.run_lock(self.run_dir):
