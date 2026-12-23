@@ -160,6 +160,27 @@ pub enum PolicyKind {
     Ring,
 }
 
+/// The names [`parse_args`] takes.
+const KNOWN_ARGUMENTS: [&str; 17] = [
+    "dex",
+    "open-dex",
+    "root",
+    "encoder-config",
+    "policy",
+    "rows",
+    "slots",
+    "requests",
+    "regime",
+    "regimes",
+    "damage-aware-config",
+    "ring-fd",
+    "ring-req-fd",
+    "ring-done-fd",
+    "service-pid",
+    "encoder-version",
+    "environment",
+];
+
 /// The arguments of the command line (`--name value` pairs).
 ///
 /// # Errors
@@ -179,26 +200,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
             return Err(usage("an argument is given once"));
         }
     }
-    let known = [
-        "dex",
-        "open-dex",
-        "root",
-        "encoder-config",
-        "policy",
-        "rows",
-        "slots",
-        "requests",
-        "regime",
-        "regimes",
-        "damage-aware-config",
-        "ring-fd",
-        "ring-req-fd",
-        "ring-done-fd",
-        "service-pid",
-        "encoder-version",
-        "environment",
-    ];
-    if found.keys().any(|k| !known.contains(k)) {
+    if found.keys().any(|k| !KNOWN_ARGUMENTS.contains(k)) {
         return Err(usage("an argument is not one this worker takes"));
     }
     let need = |key: &str| {
