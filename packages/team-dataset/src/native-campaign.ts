@@ -75,6 +75,8 @@ export interface ActorMixRecord {
   pair?: PairIdentity;
   /** The format half of the pair's battles are played in with open team sheets. Absent: every battle is a closed one, and the line is today's bytes. */
   open_format?: string;
+  /** The word that sets the scripted battles' draws apart (`scripted_draws` of the rule). Absent in the corpora before it: they drew as a scripted corpus does. */
+  draws?: string;
   /** The SHA-256 (canonical JSON) of the pair's passed tests the campaign was started on. Absent: these battles are the ones the pair is tested on. */
   pair_tests_sha256?: string;
 }
@@ -224,7 +226,7 @@ export function campaignBattle(source: CampaignSource, index: number, trace: Bat
 
 /** The seed and the teams battle `index` of a corpus must have, recomputed from the corpus's identity (`freshSpec` is the one draw). */
 export function expectedBattle(source: CampaignSource, pool: GenerationTeamPool, index: number): { seed: string; format_id: string; team_hashes: Record<Seat, string> } {
-  const spec = freshSpec(campaignSeed({ backend_commit: source.fork_commit }), pool, index, source.format_id, source.max_turns, source.actor_mix === undefined ? undefined : (source.actor_mix.mixes as FreshMix[]), undefined, source.actor_mix?.open_format);
+  const spec = freshSpec(campaignSeed({ backend_commit: source.fork_commit }), pool, index, source.format_id, source.max_turns, source.actor_mix === undefined ? undefined : (source.actor_mix.mixes as FreshMix[]), undefined, source.actor_mix?.open_format, source.actor_mix?.draws);
   return { seed: spec.seed, format_id: spec.format_id, team_hashes: { p1: teamHash(spec.teams.p1), p2: teamHash(spec.teams.p2) } };
 }
 

@@ -1,5 +1,6 @@
 {
-  "schema_version": 1,
+  "schema_version": 2,
+  "scripted_draws": "pair-campaign",
   "max_refused_block_ppm": 10000,
   "check_1": {
     "min_battles": 200000,
