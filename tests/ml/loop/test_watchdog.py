@@ -493,6 +493,8 @@ def test_a_stopped_run_cleans_up_and_is_not_started_again(
     assert start(host, "--forfeit-at", "2") == watchdog.EXIT_STOPPED
     assert time.monotonic() - began < 30
     assert (host / "run/cleaned").exists()
+    pids = json.loads((host / "run/pids.json").read_text())
+    wait_until(lambda: not any(map(alive, pids)))  # its worker and its detached service as well
     record = json.loads((host / "run.watch/stop.json").read_text())
     assert (record["cause"], record["generation"]) == ("forfeits", 2)
     assert start(host, "--forfeit-at", "0") == watchdog.EXIT_REFUSED
@@ -895,6 +897,19 @@ def test_a_second_watchdog_is_refused_and_touches_nothing(
         assert "watchdog_running" in capsys.readouterr().err
     assert outside.poll() is None
     assert all(map(alive, json.loads((host / "run/pids.json").read_text())))
+
+
+def test_what_a_killed_run_started_is_ended_by_its_watchdog(
+    host: Path, outside: subprocess.Popen[bytes]
+) -> None:
+    pids = json.loads((host / "run/pids.json").read_text())
+    assert all(map(alive, pids))
+    os.kill(pids[0], signal.SIGKILL)
+    wait_until(lambda: outside.poll() is not None)
+    assert outside.returncode == 128 + signal.SIGKILL
+    wait_until(lambda: not any(map(alive, pids)))
+    assert not (host / "run/cleaned").exists()  # it had no time to end them itself
+    assert not (host / "run.watch" / watchdog.STOP).exists()  # no limit was reached: start again
 
 
 def test_a_run_ends_when_only_its_watchdog_is_killed_and_a_new_start_goes_on(
