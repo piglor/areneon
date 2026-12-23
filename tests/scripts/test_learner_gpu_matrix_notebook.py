@@ -13,6 +13,7 @@ import pytest
 
 from scripts import learner_benchmark_matrix as matrix
 from scripts import learner_production_benchmark as lp
+from tests.ml.model.support import FORMAT_DIR
 
 ROOT = matrix.ROOT
 NOTEBOOK = ROOT / "notebooks" / "learner-gpu-matrix.ipynb"
@@ -312,7 +313,8 @@ def test_the_result_names_the_engine_table_the_benchmark_really_opens() -> None:
     assert pattern is not None
     opened = re.findall(pattern[1], inspect.getsource(lp.build_inputs))
     assert len(opened) == 1, "the notebook would stop: it cannot tell which table is read"
-    assert "schema_version" in json.loads((lp.FORMAT_DIR / opened[0]).read_text())
+    assert lp.__dict__["FORMAT_DIR"] == FORMAT_DIR, "the notebook reads it under this name"
+    assert "schema_version" in json.loads((FORMAT_DIR / opened[0]).read_text())
     assert 'summary["environment"]["engine_table"] = engine_table' in "\n".join(
         source for _, source in _all_code()
     )
