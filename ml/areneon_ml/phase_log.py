@@ -30,6 +30,10 @@ def _path(env: Mapping[str, str] | None) -> str | None:
     return value or None
 
 
+def enabled(env: Mapping[str, str] | None = None) -> bool:
+    return _path(env) is not None
+
+
 def record(
     process: str, phase: str, cpu_ms: int, wall_ms: int, env: Mapping[str, str] | None = None
 ) -> None:
