@@ -5,7 +5,7 @@ the project is installed. It builds on `scripts/speed_test.py` (the machine, the
 directory). What is played and how it is judged stands in `config/experiments/learning-rate-pilot.json`, before the start:
 
 * two variants of the experiment's control arm, which differ only in the learning rate and the epochs;
-* after every generation the check for a collapsed network, and what the experiment's own limits would stop a run for;
+* after every generation the check for a collapsed network, and the experiment's limits for the clip fraction and the KL;
 * matches against a scripted player at two generations, on the same teams and seats for every run, beside the training;
 * one session plays one run and gives one block; `compare` takes the blocks and applies the rule;
 * if the owner switches it on, after every generation a packed copy of what the run needs to go on in another session.
@@ -305,7 +305,10 @@ def facts_of(run_dir: Path, generation: int, report: Mapping[str, Any]) -> dict[
 
 
 def ruled_out(stops: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> str | None:
-    """Why a run is out: a collapsed network, or what the experiment's own limits would stop it for."""
+    """Why a run is out: a collapsed network, or the experiment's limits for the clip fraction and the KL, three generations in a row.
+
+    Stricter than the experiment in one point: a number that is not finite counts as above the limit.
+    """
     for row in rows:
         if row["alarms"]:
             return f"collapse at generation {row['generation']} ({', '.join(row['alarms'])})"
@@ -313,7 +316,7 @@ def ruled_out(stops: Mapping[str, Any], rows: Sequence[Mapping[str, Any]]) -> st
     if len(last) < stops["generations_in_a_row"]:
         return None
     for name, limit in (("clip", stops["clip_ppm"]), ("kl", stops["kl_ppm"])):
-        # A number that is not finite is stored as null: above every limit.
+        # A number that is not finite is stored as null.
         if all(
             row[f"battle_{name}"] is None or row[f"battle_{name}"] * 1_000_000 > limit
             for row in last
@@ -770,6 +773,7 @@ LIMITS = (
     "The question is which of the two rates the sheet experiment can use, not how strong its policy will be.",
     "The experiment's runs may have more games in a generation: then more optimiser steps, and a higher KL and clip fraction, than here.",
     "The errors cover the choice of games and not the luck of a run: two runs with the same settings can differ by some points.",
+    "The two settings trained on different games, drawn in the same way. Only the evaluation played the same teams, seats and seeds for both.",
     "Only the control arm was played. The experiment also has the sheet arm, with the opponent's sheet as an input and open games.",
     "No damage rows were read here. The experiment's runs read them.",
 )
