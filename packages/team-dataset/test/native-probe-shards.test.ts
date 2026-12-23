@@ -12,7 +12,7 @@ let files = 0;
 /** A shard holding `battles`, each with its queries (named by a number) and its end; a battle given as `open` has no end yet. */
 function shard(battles: readonly [battle: number, queries: number, open?: "open"][]): string {
   const path = join(directory, `shard-${files++}.jsonl`);
-  const lines = battles.flatMap(([battle, queries, open]) => [...Array.from({ length: queries }, (_, n) => ({ battle, query: n })), ...(open === undefined ? [{ battle, done: true, queries }] : [])]);
+  const lines = battles.flatMap(([battle, queries, open]) => [...Array.from({ length: queries }, (_, n) => ({ battle, query: n })), ...(open === undefined ? [{ battle, done: true, queries, lines: queries, ability: 0 }] : [])]);
   writeFileSync(path, lines.map((line) => `${JSON.stringify(line)}\n`).join(""));
   return path;
 }
@@ -54,9 +54,32 @@ describe("the shards of a campaign as one stream", () => {
     expect(() => words(mergedShards([shard([[2, 1], [1, 1], [3, 1]])], () => undefined))).toThrow("rising order");
   });
 
+  it("refuse a battle that lost a query line or holds one twice", () => {
+    const whole = [{ battle: 0, query: 0 }, { battle: 0, query: 1 }, { battle: 0, query: 2 }, { battle: 0, done: true, queries: 5, lines: 3, ability: 2 }].map((line) => JSON.stringify(line));
+    const read = (lines: readonly string[]) => {
+      const path = join(directory, `shard-${files++}.jsonl`);
+      writeFileSync(path, `${lines.join("\n")}\n`);
+      return words(mergedShards([path], () => undefined));
+    };
+    // Two of the five queries were the pinned probe's alone: they never had a line.
+    expect(read(whole)).toHaveLength(4);
+    expect(() => read(whole.toSpliced(1, 1))).toThrow("battle 0 has 2 query lines, and its end names 3");
+    expect(() => read(whole.toSpliced(1, 0, whole[1] as string))).toThrow("battle 0 has 4 query lines, and its end names 3");
+    expect(() => read([...whole.slice(0, 3), ...whole.slice(3), ...whole.slice(3)])).not.toThrow(); // nothing behind the last end is read
+  });
+
+  it("refuse an end without its counts before any query is read, past the common end too", () => {
+    for (const lost of ["queries", "lines", "ability"]) {
+      const end = Object.fromEntries(Object.entries({ battle: 1, done: true, queries: 1, lines: 1, ability: 0 }).filter(([name]) => name !== lost));
+      const path = join(directory, `shard-${files++}.jsonl`);
+      writeFileSync(path, `${JSON.stringify({ battle: 1, query: 0 })}\n${JSON.stringify(end)}\n`);
+      expect(() => mergedShards([shard([[0, 1]]), path], () => undefined).next()).toThrow("the end of battle 1 does not name its counts");
+    }
+  });
+
   it("take a query whose text looks like an end for what it is", () => {
     const path = join(directory, "odd.jsonl");
-    writeFileSync(path, `${JSON.stringify({ battle: 0, query: { note: { done: true } } })}\n${JSON.stringify({ battle: 0, done: true })}\n\n`);
+    writeFileSync(path, `${JSON.stringify({ battle: 0, query: { note: { done: true } } })}\n${JSON.stringify({ battle: 0, done: true, queries: 1, lines: 1, ability: 0 })}\n\n`);
     const ends: ShardLine[] = [];
     expect([...mergedShards([path], (end) => ends.push(end))]).toHaveLength(2);
     expect(ends).toHaveLength(1);

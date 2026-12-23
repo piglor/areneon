@@ -108,6 +108,7 @@ if (mode === "regression") {
     const sheets = freshSheets(spec.seed, featureSets, index);
     const battle = await freshBattle(h, pool, index, undefined, sheets);
     let issued = 0;
+    let written = 0;
     let mine = 0;
     let ability = 0;
     const oracle = remembering(probeBackend(engine, { config: h.configs.oracle, snapshot: h.configs.snapshot }));
@@ -123,11 +124,12 @@ if (mode === "regression") {
         continue;
       }
       writeSync(fd, `${JSON.stringify({ battle: index, query, oracle: recordOracle(oracle.run([query])[0] as Settled) })}\n`);
+      written++;
       if (known.names(query).length > 0) continue;
       covered++;
       mine++;
     }
-    writeSync(fd, `${JSON.stringify({ battle: index, done: true, ...shardTag(spec), queries: issued, covered: mine, ability })}\n`);
+    writeSync(fd, `${JSON.stringify({ battle: index, done: true, ...shardTag(spec), queries: issued, lines: written, covered: mine, ability })}\n`);
     console.error(`shard ${k}/${s} battle ${index}: ${covered} covered`);
   }
   closeSync(fd);
