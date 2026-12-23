@@ -41,6 +41,8 @@ training = st.train(
     ),
 )
 print("TRAINING", json.dumps(training), flush=True)
+for f in sorted(stage.ctx.run_dir.glob("load-split-*.txt")):
+    print("LOADSPLIT", f.name, f.read_text(), flush=True)
 for f in sorted((stage.ctx.run_dir / "metrics").glob("g*.json")):
     m = json.loads(f.read_text())
     print(
@@ -177,7 +179,17 @@ def play(name, side):
     }
     warm_facts(out, done)
     print("RUN", json.dumps(out), flush=True)
+    for n, summary in kept.items():
+        print("HOST", name, n, json.dumps(find(summary)), flush=True)
     return out, dict(files)
+
+
+def find(value):
+    """Every host_stats and stages block of a summary."""
+    if isinstance(value, dict):
+        own = {k: value[k] for k in ("host_stats", "stages") if k in value}
+        return [own] * bool(own) + [x for v in value.values() for x in find(v)]
+    return [x for v in value for x in find(v)] if isinstance(value, list) else []
 
 
 def warm_facts(out, done):
@@ -234,11 +246,11 @@ class Threads:
 
 
 runs = []
-for workers, writers in ((1, 1), (3, 2)):
+for workers, writers in ((3, 2),):
     stage.plan["native_workers"] = workers
     stage.ctx.plan.write_text(json.dumps(stage.plan))
     os.environ["TRIAL_WRITERS"] = str(writers)
-    for n, side in enumerate(("before", "after", "after", "before")):
+    for n, side in enumerate(("before", "after")):
         threads = Threads()
         out, found = play(f"w{workers}-{side}-{n}", side)
         shown = threads.end(sum(g["decisions"] for g in out["generations"]) if out else 1)

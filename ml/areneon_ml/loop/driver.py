@@ -649,8 +649,10 @@ class Loop:
                 if pending is not None:
                     pending.join()
             if self.profile:
+                split = stopwatch.take()  # THROWAWAY: a native play reports no profile
+                (self.run_dir / f"load-split-{generation}.txt").write_text(repr(split))
                 timing.profile = profile_record(
-                    dict(getattr(self.player, "last_profile", None) or {}), stopwatch.take()
+                    dict(getattr(self.player, "last_profile", None) or {}), split
                 )
         finally:
             if self.profile:
