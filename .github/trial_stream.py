@@ -8,7 +8,7 @@ generations before, after, after, before. `before` has the packages/*/src of com
 phase times, the CPU, the peak memory, and the SHA-256 of every file of every generation.
 """
 
-import hashlib, json, os, pathlib, shutil, subprocess, sys, threading, time
+import dataclasses, hashlib, json, os, pathlib, shutil, subprocess, sys, threading, time
 
 T0 = time.monotonic()
 notebook, commit, module, before, before_worker = sys.argv[1:]
@@ -32,7 +32,12 @@ for entry in config["generation"]["baseline_games"]:
     entry["games"] = 64
 config["seeds"]["run_key"] = "trial-stream-384"
 stage = st.make_stage(root, "stream", config, st.smoke_plan(ns["plan"]), ns["installed"], cpu=True)
-training = st.train(stage, 4)
+# the guard's estimate is that of a real network on a GPU; this one is tiny, on the CPU of a machine that is thrown away
+training = st.train(
+    stage,
+    4,
+    lambda step: np.run_step(dataclasses.replace(step, argv=(*step.argv, "--no-memory-guard"))),
+)
 print("TRAINING", json.dumps(training), flush=True)
 print("weights ready after", round((time.monotonic() - T0) / 60, 1), "minutes", flush=True)
 
