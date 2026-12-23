@@ -19,7 +19,8 @@ const classes = { classes: [{ id: "speed" }, { id: "redirection" }] } as unknown
 const AUDITS = ["1", "2", "3"];
 /** 16 battles of 5 steps: 4 of the pair (2 open), so 20 pair steps and 60 scripted ones; every step shows both classes. */
 const RULE: NativeCheckRule = {
-  schema_version: 1,
+  schema_version: 2,
+  scripted_draws: "own",
   max_refused_block_ppm: 10_000,
   check_1: { min_battles: 16, min_pair_battles: 4, min_pair_steps: 20, min_scripted_steps: 60, min_class_steps: 80, min_pair_class_steps: 20, audits: 3, max_differences: 0 },
   check_2: { min_steps: 1, min_class_steps: 1, max_extra_steps: 1, max_differences: 0, min_generation: 1, deadline_generation: 2 },
@@ -144,13 +145,19 @@ describe("a campaign held to the rule", () => {
 describe("the committed rule", () => {
   it("holds the accepted marks", () => {
     expect(loadNativeCheckRule()).toEqual({
-      schema_version: 1,
+      schema_version: 2,
+      scripted_draws: "pair-campaign",
       max_refused_block_ppm: 10_000,
       check_1: { min_battles: 200_000, min_pair_battles: 50_000, min_pair_steps: 500_000, min_scripted_steps: 2_600_000, min_class_steps: 200, min_pair_class_steps: 200, audits: 3, max_differences: 0 },
       check_2: { min_steps: 250_000, min_class_steps: 200, max_extra_steps: 100_000, max_differences: 0, min_generation: 30, deadline_generation: 50 },
       pair_tests: { t2_games: 400, t2_score_lower_bound_above_ppm: 600_000, t3_steps_per_group: 30_000, t3_min_distance_ppm: 200_000, t3_scripted_distance_below_ppm: 100_000 },
       battle_ranges: { check_1: { first: 0, last: 399_999 }, check_2: { first: 400_000, last: 899_999 }, pair_tests: { first: 900_000, last: 999_999 } },
     });
+  });
+
+  it("names the scripted players' own draws by a word", () => {
+    const rule = loadNativeCheckRule();
+    for (const scripted_draws of [undefined, 1, "", "Two words", "a/b"]) expect(() => readNativeCheckRule({ ...rule, scripted_draws })).toThrow("scripted_draws is not a word");
   });
 
   it("sets the second check's generation before its deadline", () => {

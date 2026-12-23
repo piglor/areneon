@@ -88,8 +88,10 @@ Everything in `<run-dir>.campaign/` is to be saved except `logs/` and `.lock`. N
 300 MB.
 
 The ledger step takes these files together with the scripted battles. It needs `files.json` for that, takes only a campaign that
-passed, and refuses a file the list does not name. Keep `campaign.json` beside `files.json`: it must say the same. The scripted battles must be played with the same `pair-identity.json`
-and `pair-tests.json`:
+passed, and refuses a file the list does not name. Keep `campaign.json` beside `files.json`: it must say the same.
+These checks are against mistakes. The files are not signed, so they do not stop somebody who changes them on purpose.
+
+The scripted battles must be played with the same `pair-identity.json` and `pair-tests.json`:
 
 ```bash
 node packages/team-dataset/scripts/native-campaign.ts ledger ... --pair-campaign files.json \
