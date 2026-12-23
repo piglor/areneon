@@ -58,9 +58,11 @@ fn rule(phase: &'static str, message: &str) -> AttemptFailed {
     }
 }
 
-/// A finished attempt: the host's records in the order taken, and the work done.
+/// What takes each record as soon as its game has ended, in the order the games end; an error fails the attempt.
+pub type TakeRecord<'a> = dyn FnMut(NativeGameRecord) -> Result<(), String> + 'a;
+
+/// A finished attempt: what the host dropped, and the work done. Its records went to the caller as their games ended.
 pub struct Played {
-    pub records: Vec<NativeGameRecord>,
     /// The games the host skipped, by plan index (none unless the host skips them).
     pub skipped: Vec<Skip>,
     /// The games a seat forfeited to a refusal of the feature builder, in plan order.
@@ -164,7 +166,9 @@ fn retired_from_the_start(error: &HostError) -> bool {
     )
 }
 
-/// Play the host's whole plan, answering every parked row through `policy` (which tempers with `temperature_ppm`).
+/// Play the host's whole plan, answering every parked row through `policy` (which tempers with `temperature_ppm`), and
+/// hand each record to `take` when its game has ended. An attempt that fails later has handed over records too: they
+/// count only once this returns.
 ///
 /// # Errors
 /// [`AttemptFailed`]: the attempt is over and nothing is committed.
@@ -172,6 +176,7 @@ pub fn play<E: Engine>(
     host: &mut Host<E>,
     policy: &mut dyn PolicyPort,
     temperature_ppm: u32,
+    take: &mut TakeRecord<'_>,
 ) -> Result<Played, AttemptFailed> {
     // a host that encodes no rows (a test double's) has no buffers
     let first = match host.row_tensors(0) {
@@ -181,7 +186,12 @@ pub fn play<E: Engine>(
     };
     policy.ready(&first).map_err(failed("ready"))?;
     let mut retired = [false; HALVES];
-    let mut records = Vec::new();
+    let mut hand_over = |records: Vec<NativeGameRecord>| {
+        records
+            .into_iter()
+            .try_for_each(&mut *take)
+            .map_err(failed("records"))
+    };
     let mut rows = 0;
     let mut policy_ns = 0;
     for (half, done) in retired.iter_mut().enumerate() {
@@ -199,7 +209,7 @@ pub fn play<E: Engine>(
             continue;
         }
         let waited = host.wait(half).map_err(failed("wait"))?;
-        records.extend(host.take_records());
+        hand_over(host.take_records())?;
         if waited.rows == 0 {
             retired[half] = !host.advance(half).map_err(failed("advance"))?;
             continue;
@@ -207,9 +217,8 @@ pub fn play<E: Engine>(
         rows += answer(host, policy, half, temperature_ppm, &waited, &mut policy_ns)?;
         host.apply(half).map_err(failed("apply"))?;
     }
-    records.extend(host.take_records());
+    hand_over(host.take_records())?;
     Ok(Played {
-        records,
         skipped: host.skipped(),
         forfeits: host.forfeits(),
         rows,
@@ -264,8 +273,14 @@ mod tests {
         Host::new(pool, &cfg, plan(games), slots, FakeEngine::new).unwrap()
     }
 
-    fn lines(played: &Played) -> Vec<String> {
-        played.records.iter().map(|r| r.to_json().jcs()).collect()
+    /// The play's counters and the lines of its records in the order they came.
+    fn played(host: &mut Host<FakeEngine>, policy: &mut FakePolicy) -> (Played, Vec<String>) {
+        let mut lines = Vec::new();
+        let done = play(host, policy, 1_000_000, &mut |record| {
+            lines.push(record.to_json().jcs());
+            Ok(())
+        });
+        (done.unwrap(), lines)
     }
 
     #[test]
@@ -273,11 +288,11 @@ mod tests {
         let mut runs = Vec::new();
         for _ in 0..2 {
             let mut policy = FakePolicy::new(&DEFAULT_BUCKETS);
-            let played = play(&mut host(6, 4), &mut policy, 1_000_000).unwrap();
-            assert_eq!(played.records.len(), 6);
-            assert!(played.rows > 0);
+            let (done, lines) = played(&mut host(6, 4), &mut policy);
+            assert_eq!(lines.len(), 6);
+            assert!(done.rows > 0);
             assert!(policy.replays() > 0);
-            runs.push(lines(&played));
+            runs.push(lines);
         }
         assert_eq!(runs[0], runs[1]);
     }
@@ -285,8 +300,47 @@ mod tests {
     #[test]
     fn a_single_slot_leaves_the_second_half_wave_retired_from_the_start() {
         let mut policy = FakePolicy::new(&DEFAULT_BUCKETS);
-        let played = play(&mut host(2, 1), &mut policy, 1_000_000).unwrap();
-        assert_eq!(played.records.len(), 2);
+        assert_eq!(played(&mut host(2, 1), &mut policy).1.len(), 2);
+    }
+
+    /// The fake policy, counting its calls where a test can read them during the play.
+    struct Counting(FakePolicy, std::rc::Rc<std::cell::Cell<u32>>);
+
+    impl PolicyPort for Counting {
+        fn environment(&mut self) -> Result<areneon_loop::json::Json, PortError> {
+            self.0.environment()
+        }
+        fn infer(&mut self, batch: &mut Batch<'_>) -> Result<(), PortError> {
+            self.1.set(self.1.get() + 1);
+            self.0.infer(batch)
+        }
+        fn replays(&self) -> u64 {
+            self.0.replays()
+        }
+    }
+
+    #[test]
+    fn a_record_is_handed_over_while_other_games_are_still_to_be_played() {
+        let calls = std::rc::Rc::new(std::cell::Cell::new(0));
+        let mut policy = Counting(FakePolicy::new(&DEFAULT_BUCKETS), calls.clone());
+        // one slot: the second game starts when the first one has ended
+        let mut at = Vec::new();
+        let done = play(&mut host(2, 1), &mut policy, 1_000_000, &mut |_| {
+            at.push(calls.get());
+            Ok(())
+        });
+        assert!(done.is_ok() && policy.replays() > 0 && policy.environment().is_ok());
+        assert!(at[0] < at[1] && at[1] <= calls.get(), "{at:?}");
+    }
+
+    #[test]
+    fn a_record_that_is_not_taken_fails_the_attempt() {
+        let mut policy = FakePolicy::new(&DEFAULT_BUCKETS);
+        let refused = play(&mut host(2, 2), &mut policy, 1_000_000, &mut |_| {
+            Err("a rule".to_owned())
+        });
+        let error = refused.err().unwrap();
+        assert_eq!((error.phase, error.message.as_str()), ("records", "a rule"));
     }
 
     struct Scripted(fn(usize, &mut [f32]) -> Result<(), PortError>);
@@ -304,7 +358,12 @@ mod tests {
     }
 
     fn refusal(play_with: fn(usize, &mut [f32]) -> Result<(), PortError>) -> AttemptFailed {
-        match play(&mut host(2, 2), &mut Scripted(play_with), 500_000) {
+        match play(
+            &mut host(2, 2),
+            &mut Scripted(play_with),
+            500_000,
+            &mut |_| Ok(()),
+        ) {
             Err(e) => e,
             Ok(_) => panic!("the attempt should fail"),
         }

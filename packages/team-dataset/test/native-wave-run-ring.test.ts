@@ -69,6 +69,12 @@ const events = async (host: { wave: { play(request: WaveRequest): AsyncIterable<
   for await (const event of host.wave.play(wave)) got.push(event);
   return got;
 };
+/** The records come as their games end: put in plan order, with `done` last, two waves compare byte for byte. */
+const inPlanOrder = (got: WaveEvent[]): WaveEvent[] => {
+  const at = (event: WaveEvent): number => (event.kind === "record" ? event.record.plan_index : Number.MAX_SAFE_INTEGER);
+  expect(got[got.length - 1]?.kind).toBe("done");
+  return [...got].sort((a, b) => at(a) - at(b));
+};
 const alive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
@@ -149,19 +155,41 @@ describe("runRingHost", () => {
     expect(phases[1]?.wall_ms as number).toBeGreaterThanOrEqual(phases[0]?.wall_ms as number);
   });
 
+  it("hands on a record while its worker still plays, and says done last", async () => {
+    const m = made("slow-tail");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    const at: { kind: string; ms: number }[] = [];
+    for await (const event of m.host.wave.play(request(6))) at.push({ kind: event.kind, ms: performance.now() });
+    expect(at.map((event) => event.kind)).toEqual(["record", "record", "record", "record", "record", "record", "done"]);
+    expect((at[6]?.ms as number) - (at[0]?.ms as number)).toBeGreaterThan(300);
+  });
+
+  it("lets the workers finish when the caller stops reading, so the next wave has only its own records", async () => {
+    const m = made("slow-tail");
+    await m.host.begin({ generation: 1, ...pair(1) });
+    for await (const event of m.host.wave.play(request(6))) {
+      expect(event.kind).toBe("record");
+      break;
+    }
+    await m.host.begin({ generation: 2, ...pair(2) });
+    const got = await events(m.host, request(6, 2));
+    expect(got.map((event) => (event.kind === "record" ? event.record.plan_index : event.kind)).sort()).toEqual([0, 1, 2, 3, 4, 5, "done"]);
+    expect(JSON.stringify(got)).not.toContain('"fake_generation":1');
+  });
+
   it("plays generations 2 and 3 on the one service as a service started for each generation plays them: the same records, byte for byte", async () => {
     const persistent = made("ok");
     const got: Record<number, WaveEvent[]> = {};
     for (const generation of [1, 2, 3]) {
       await persistent.host.begin({ generation, ...pair(generation) });
-      got[generation] = await events(persistent.host, request(7, generation));
+      got[generation] = inPlanOrder(await events(persistent.host, request(7, generation)));
     }
     for (const generation of [2, 3]) {
       const dir = scratch();
       const fresh = ringWaveHost({ command: process.execPath, args: [SCRIPT, "--preview", pair(generation).preview, "--battle", pair(generation).battle], workers: 3, env: { ...process.env, MODE: "ok", ARGV_LOG: join(dir, "a") } });
       const reference: WaveEvent[] = [];
       for await (const event of fresh.play(request(7, generation))) reference.push(event);
-      expect(JSON.stringify(got[generation])).toBe(JSON.stringify(reference));
+      expect(JSON.stringify(got[generation])).toBe(JSON.stringify(inPlanOrder(reference)));
       expect(JSON.stringify(got[generation])).toContain(digest("battle", pair(generation).battle).slice(0, 8)); // the records were played with the reloaded weights
     }
     expect(JSON.stringify(got[3])).not.toContain(digest("battle", pair(2).battle));
@@ -284,7 +312,8 @@ describe("runRingHost", () => {
     const got: WaveEvent[] = [];
     const error = await codeOf((async () => { for await (const event of m.host.wave.play(request(6, 2))) got.push(event); })());
     expect(error.code).toBe("worker_died");
-    expect(got).toEqual([]);
+    // Records of the failed wave may have been handed on, but never its done line: the caller discards them.
+    expect(got.every((event) => event.kind === "record")).toBe(true);
     await gone(m);
     expect((await codeOf(m.host.begin({ generation: 3, ...pair(3) }))).code).toBe("worker_died");
   });

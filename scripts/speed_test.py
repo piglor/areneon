@@ -538,6 +538,8 @@ class PhaseWatch:
         self._thread = threading.Thread(target=self._poll, daemon=True)
         self._gpu: subprocess.Popen[bytes] | None = None
         self.spans: list[Span] = []
+        #: Lines of the log that could not be read. They are left out: a lost line ends no measurement.
+        self.bad_lines = 0
         self.gpu: list[tuple[float, int]] = []
 
     def __enter__(self) -> PhaseWatch:
@@ -573,8 +575,15 @@ class PhaseWatch:
         self._read += len(whole)
         now = time.time()
         for line in whole.splitlines():
-            row = json.loads(line)
-            self.spans.append(Span(row["process"], row["phase"], now - row["wall_ms"] / 1000, now))
+            try:
+                row = json.loads(line)
+                span = Span(
+                    str(row["process"]), str(row["phase"]), now - row["wall_ms"] / 1000, now
+                )
+            except (ValueError, KeyError, TypeError):
+                self.bad_lines += 1
+                continue
+            self.spans.append(span)
 
     def generations(self, of: tuple[str, str]) -> list[dict[str, dict[str, Any]]]:
         return phases_by_generation(self.spans, self.gpu, of)
@@ -734,6 +743,7 @@ def train(
     return learner_facts(stage.ctx.run_dir) | {
         "phases": [g for g in watch.generations(LOOP_PHASES) if "play" in g],
         "play_phases": watch.generations(PLAY_PHASES),
+        "bad_phase_lines": watch.bad_lines,
     }
 
 
@@ -893,6 +903,7 @@ def run_arm(
         "arm": arm,
         "sheets": sheets,
         "phases": watch.generations(PLAY_PHASES),
+        "bad_phase_lines": watch.bad_lines,
         "steal_permille": round((stolen1 - stolen0) * 1000 / max(1, total1 - total0)),
     }
     if (out / "native-profile.json").is_file():
@@ -1307,6 +1318,7 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
         "native_threads": thread_figures(store),
         "native_timers": native_timers(by_arm[NATIVE]),
         "native_phases": native_phases(by_arm[NATIVE]),
+        "bad_phase_lines": sum(run.get("bad_phase_lines", 0) for run in by_arm[NATIVE]),
         "native_profile": profile_facts(by_arm[NATIVE]),
         "generation_fields": list(GENERATION_FIELDS),
         "runs": [
