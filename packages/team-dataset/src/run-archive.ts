@@ -116,9 +116,9 @@ export const ZSTD_LEVEL = 3;
 const RUN_KEY = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const HASH = /^[0-9a-f]{64}$/;
 const WATCH_NAME = /^[0-9]{6}\.json$/;
-/** The roots beside a run whose evaluations are kept: `<run>.progress`, `<run>.progress-<word>` and `<run>.plateau`. */
-export const EVALUATION_ROOT = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau)$/;
-const EVALUATION_NAME = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau)-[0-9]{6}\.json$/;
+/** The roots beside a run whose evaluations are kept: `<run>.progress`, `<run>.progress-<word>`, `<run>.plateau` and `<run>.campaign`. */
+export const EVALUATION_ROOT = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau|campaign)$/;
+const EVALUATION_NAME = /^(?:progress(?:-[a-z0-9]{1,32})?|plateau|campaign)-[0-9]{6}\.json$/;
 const INDEX_NAME = /^g[0-9]{6}\.json$/;
 
 export const resultsPrefix = (runKey: string): string => {

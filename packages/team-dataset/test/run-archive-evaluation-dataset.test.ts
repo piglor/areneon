@@ -47,7 +47,7 @@ it("refuses a dataset of the private class that is sound in every other way, and
   };
   const push = (dir: string): Promise<number> =>
     runArchiveCli(["push-evaluations", "--run-dir", run, "--bucket", BUCKET, "--evaluation-dataset", dir], {
-      env: ENV_TOKEN, openStore: () => store, deleteIsDenied: () => Promise.resolve(true), provenance: unwanted, sheetConfig: unwanted, alive: unwanted, sleep: unwanted,
+      env: ENV_TOKEN, openStore: () => store, deleteIsDenied: () => Promise.resolve(true), provenance: unwanted, sheetConfig: unwanted, alive: unwanted, syntheticTeams: unwanted, sleep: unwanted,
       syntheticDataset: (at) => verifiedDatasetHash(engine, at, ACTIVE_FORMAT), out: (line) => said.push(line), err: (line) => said.push(line),
     });
   for (const [name, manifestClass, teamClass] of [["manifest", "private", "synthetic"], ["team", "synthetic", "private"], ["both", "private", "private"], ["other", "real", "real"]] as const) {

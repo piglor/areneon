@@ -9,9 +9,11 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type ObjectStore, ObjectStoreError } from "@areneon/object-store";
+import { campaignCanGoOn } from "@areneon/showdown-bridge";
 import { type ArchivedRun, newestGeneration, RunArchiveError } from "./run-archive.ts";
-import { evaluationRoots, pushEvaluation, unknownBeside } from "./run-archive-evaluation.ts";
-import { pushCommitted, readPushState } from "./run-archive-push.ts";
+import { CAMPAIGN, type CampaignPorts, campaignState } from "./run-archive-campaign.ts";
+import { evaluationPath, evaluationRoots, pushEvaluation, unknownBeside } from "./run-archive-evaluation.ts";
+import { lockFile, pushCommitted, readPushState } from "./run-archive-push.ts";
 import { watchDir, WatchLog } from "./run-archive-watch.ts";
 
 export interface ReleaseInput {
@@ -23,6 +25,7 @@ export interface ReleaseInput {
   readonly alive: (pid: number) => boolean;
   /** The hashes of the evaluation datasets that were verified as synthetic. */
   readonly verified: readonly string[];
+  readonly campaign: CampaignPorts;
   readonly say: (line: string) => void;
 }
 
@@ -47,10 +50,24 @@ function unusable(error: ObjectStoreError): ObjectStore {
   return { putIfAbsent: refuse, get: refuse, head: refuse, list: refuse, overwriteCurrent: refuse };
 }
 
+export interface ReleaseVerdict {
+  /** What would be lost with the machine, in words for its owner. */
+  readonly losses: readonly string[];
+  /** A battle campaign that could still go on: as far as it is in the bucket, or lost because it was cut off without its list. Null: none. */
+  readonly unfinishedCampaign: "stored" | "lost" | null;
+}
+
 /** What would be lost with the machine, in words for its owner; empty when it may go. Refused while the run is going. */
-export async function releaseLosses(input: ReleaseInput): Promise<string[]> {
+export async function releaseLosses(input: ReleaseInput): Promise<ReleaseVerdict> {
   const { run, alive } = input;
   if (processes(run).some(alive)) throw new RunArchiveError("run_going");
+  const campaign = evaluationRoots(run.dir).includes(CAMPAIGN) ? evaluationPath(run.dir, CAMPAIGN) : null;
+  if (campaign !== null) {
+    const unlock = lockFile(join(campaign, ".lock"));
+    if (unlock === null) throw new RunArchiveError("evaluation_running");
+    unlock();
+  }
+  const state = campaign === null ? "passed" : campaignState(campaign);
   const store = input.unusable === null ? input.store : unusable(input.unusable);
   const { say } = input;
   const stopFile = join(watchDir(run.dir), "stop.json");
@@ -78,13 +95,14 @@ export async function releaseLosses(input: ReleaseInput): Promise<string[]> {
   if (newest !== null && confirmed < newest) losses.push(`${confirmed + 1 === newest ? `generation ${newest}` : `generations ${confirmed + 1} to ${newest}`}${why}`);
   else if (why !== "") losses.push(`the generations up to ${confirmed}: they were stored, but it cannot be seen that they still are${why}`);
   for (const root of evaluationRoots(run.dir)) {
+    if (root === CAMPAIGN && state === null) continue; // said below, and given up apart
     try {
-      await pushEvaluation(store, run, root, input.verified);
+      await pushEvaluation(store, run, root, input.verified, undefined, input.campaign);
       say(`the evaluation results in ${root} are in the bucket`);
     } catch (error) {
       losses.push(`the evaluation results in ${root} (${reason(error)})`);
     }
   }
   for (const name of unknownBeside(run.dir)) say(`not stored: the directory ${name} beside the run; nothing here knows it, and it goes with the machine`);
-  return losses;
+  return { losses, unfinishedCampaign: state === null ? "lost" : campaignCanGoOn({ state }) ? "stored" : null };
 }
