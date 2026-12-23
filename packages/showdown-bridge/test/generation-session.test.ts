@@ -9,10 +9,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { engineDataHash, readEngineDataAny } from "../src/engine-data.ts";
+import { engineDataHash, engineDataPath, readEngineDataAny } from "../src/engine-data.ts";
 import { type GenerationRequest, openGenerationRun, runGenerationCli, ServiceLifetimeError, UsageError } from "../src/generation-cli.ts";
 import { GENERATION_SESSION_FORMAT, parseSessionLine, runSession, SessionRequestError } from "../src/generation-session.ts";
-import { GOLDEN_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { trainingTeamPool } from "../src/league-generation.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { SERVED_WEIGHTS_FILE, servedWeights } from "../src/served-weights.ts";
@@ -24,7 +24,7 @@ const SHARD = fileURLToPath(new URL("./session-shard-script.ts", import.meta.url
 const HANGS = fileURLToPath(new URL("./close-hangs-script.ts", import.meta.url));
 const SIGNAL = fileURLToPath(new URL("./session-signal-script.ts", import.meta.url));
 const ORPHAN = fileURLToPath(new URL("./session-orphan-script.ts", import.meta.url));
-const DATA = join(GOLDEN_DIR, "engine-data.json");
+const DATA = engineDataPath(GOLDEN_FORMAT);
 
 let dir: string;
 let A: string;

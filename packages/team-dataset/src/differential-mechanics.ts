@@ -33,6 +33,7 @@ import {
   driveSync,
   type Engine,
   enumerateCandidates,
+  withRecordedSwitches,
   FEATURE_SET_OUTCOME,
   type FeatureConfigs,
   FeatureBuildError,
@@ -156,7 +157,7 @@ export function collectQueries(engine: Engine, configs: HarnessConfigs, battles:
         if (!line.startsWith(REQUEST)) return;
         const decoded = decodeRequest(line.slice(REQUEST.length));
         if (decoded.phase === "wait") return;
-        const candidates = enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+        const candidates = enumerateCandidates(withRecordedSwitches(decoded, lines, i)).candidates.map(({ choice, pending }) => ({ choice, pending }));
         const channel = playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
         DIFFERENTIAL_FEATURE_SETS.forEach((set, k) => {
           builds += 1;

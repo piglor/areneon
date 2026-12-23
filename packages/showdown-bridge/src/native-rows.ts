@@ -15,6 +15,7 @@ import { writePlayRows } from "./feature-recompute.ts";
 import { NativeRecordError, type NativeGameRecord } from "./native-episode.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import type { Player } from "./runner.ts";
+import { episodeWaiting } from "./waiting-switches.ts";
 
 /** The rows of one seat's decisions by request number; a decision without rows (a pair with no feature set) is left out. */
 export function nativePlayRows(record: NativeGameRecord, player: Player): Map<number, AnyCandidateFeatures> {
@@ -51,6 +52,8 @@ export interface AuditExtras {
   opponent_sheet?: AuditSheet;
   /** The feature rows the decision was played with, from the record: the digest shows they are what the network was fed, not that they are right. */
   candidate_features?: AnyCandidateFeatures;
+  /** The slots the seat's own waiting switches take at this decision: its candidates leave them out. */
+  waiting_switches?: readonly number[];
 }
 
 /** The writers' recomputation of a decision's tensor digest, over the seat's observation and what else the encoder reads. */
@@ -101,11 +104,12 @@ export async function auditNativeTensors(
   // A recorded decision the Episode has no observation for was never compared: a full audit would pass without it, so the record is refused.
   const observed = new Set(observations.map((o) => o.identity.request_seq));
   for (const seq of recorded.keys()) if (!observed.has(seq)) throw new NativeRecordError("bad_decision");
+  const waiting = episodeWaiting(episode);
   const mismatched: number[] = [];
   for (const [index, observation] of observations.entries()) {
     const seq = observation.identity.request_seq;
-    const [opponent_sheet, candidate_features] = [sheets?.[index], rows.get(seq)];
-    const extras: AuditExtras = { ...(opponent_sheet === undefined ? {} : { opponent_sheet }), ...(candidate_features === undefined ? {} : { candidate_features }) };
+    const [opponent_sheet, candidate_features, waiting_switches] = [sheets?.[index], rows.get(seq), waiting.get(seq)];
+    const extras: AuditExtras = { ...(opponent_sheet === undefined ? {} : { opponent_sheet }), ...(candidate_features === undefined ? {} : { candidate_features }), ...(waiting_switches === undefined ? {} : { waiting_switches }) };
     if (recorded.get(seq) !== (await digest(observation, extras))) mismatched.push(seq);
   }
   return { checked: observations.length, mismatched };

@@ -38,7 +38,9 @@ use crate::plan::{PlanEntry, SeatKind};
 use crate::policy::{Observer, Policy};
 use crate::record::{Forfeit, NativeGameRecord};
 use crate::sampler::Player;
-use crate::wave::{AttemptError, Config, Half, Handle, RecordMode, Stats, infer_half, skip_cap};
+use crate::wave::{
+    AttemptError, Config, Half, Handle, RecordMode, Skip, Stats, infer_half, skip_cap,
+};
 
 /// The methods the extension may export, in the order of the host's loop. A source scan of this file requires
 /// the public methods of [`Host`] to be exactly these.
@@ -220,8 +222,8 @@ pub struct Host<E: Engine> {
     halves: [Phase<E>; 2],
     buffers: [PageBuffer; 2],
     records: Vec<NativeGameRecord>,
-    /// The plan indices of the games skipped for a reader capacity refusal.
-    skipped: Vec<u32>,
+    /// The games skipped.
+    skipped: Vec<Skip>,
     /// The games a seat forfeited.
     forfeits: Vec<Forfeit>,
     observer: Arc<dyn Observer>,
@@ -281,8 +283,8 @@ impl<E: Engine> Host<E> {
         })
     }
 
-    /// Let the attempt skip a game whose reader refuses a line for capacity: the game has no record and no rows, the
-    /// next game of the plan takes its slot and [`Host::skipped`] names it. The skips are held to [`skip_cap`] of the
+    /// Let the attempt skip a game whose reader refuses a line for capacity, or whose engine refuses a candidate it listed as
+    /// legal: the game has no record and no rows, the next game of the plan takes its slot and [`Host::skipped`] names it. The skips are held to [`skip_cap`] of the
     /// plan's games; one more fails the attempt, and any other reader refusal still does. Call it before the first
     /// `advance`.
     #[must_use]
@@ -290,7 +292,7 @@ impl<E: Engine> Host<E> {
         self.skip_cap = skip_cap(self.plan.len());
         for phase in &mut self.halves {
             if let Phase::Idle(half) = phase {
-                half.allow_reader_skips();
+                half.allow_skips();
             }
         }
         self
@@ -305,9 +307,9 @@ impl<E: Engine> Host<E> {
         forfeits
     }
 
-    /// The plan indices of the games skipped so far, ascending.
+    /// The games skipped so far, by plan index.
     #[must_use]
-    pub fn skipped(&self) -> Vec<u32> {
+    pub fn skipped(&self) -> Vec<Skip> {
         let mut skipped = self.skipped.clone();
         skipped.sort_unstable();
         skipped

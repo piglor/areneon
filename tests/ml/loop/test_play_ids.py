@@ -18,13 +18,13 @@ from areneon_ml.loop.driver import Frozen
 from areneon_ml.loop.records import features_hash, policy_id
 from areneon_ml.model.encoder import encoder_version
 from areneon_ml.model.gamedata import GameData
-from areneon_ml.regulation import active_format_sample
+from areneon_ml.regulation import ACTIVE_FORMAT, active_format_sample, engine_data_path
 
-from tests.ml.model.support import FORMAT_DIR, sample
+from tests.ml.model.support import sample
 
 PREVIEW = "1" * 64
 BATTLE = "2" * 64
-ENGINE_DATA = FORMAT_DIR / "engine-data.json"
+ENGINE_DATA = engine_data_path(ACTIVE_FORMAT)
 
 
 def run(

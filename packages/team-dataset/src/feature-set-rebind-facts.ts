@@ -5,7 +5,6 @@
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import * as bridge from "@areneon/showdown-bridge";
 import type { Engine, FeatureConfigs, Player, PokemonSet, RandomBattleFile, TrainingRunConfig } from "@areneon/showdown-bridge";
 
@@ -27,6 +26,13 @@ export interface PinFacts {
   corpus_digest: string;
   decisions: { id: string; digest: string; revive: boolean }[];
 }
+
+type Recorded = typeof bridge.withRecordedSwitches;
+/**
+ * An older pin's checkout has no such export: there the request is listed as it stands. The corpora hold no own switch that
+ * waits at a forced switch, so both checkouts list alike; if one ever does, the two pins' digests differ and the check says so.
+ */
+const recorded = (bridge as { withRecordedSwitches?: Recorded }).withRecordedSwitches ?? (((request) => request) as Recorded);
 
 const sha256 = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
 
@@ -72,7 +78,7 @@ export function collectFacts(engine: Engine, runConfig: unknown, format: string,
           if (!line.startsWith("|request|")) return;
           const decoded = bridge.decodeRequest(line.slice("|request|".length));
           if (decoded.phase === "wait") return;
-          const candidates = bridge.enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+          const candidates = bridge.enumerateCandidates(recorded(decoded, lines, i)).candidates.map(({ choice, pending }) => ({ choice, pending }));
           const channel = bridge.playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
           const features = bridge.buildFeatures(engine, configs, channel, team, candidates, memo, set) as { feature_set: string; rows: unknown };
           const digest = sha256(bridge.jcs({ feature_set: features.feature_set, rows: features.rows } as never));
@@ -85,7 +91,7 @@ export function collectFacts(engine: Engine, runConfig: unknown, format: string,
   return {
     schema_version: 1,
     showdown_commit: engine.commit,
-    engine_data_hash: bridge.engineDataHash(bridge.readEngineDataAny(JSON.parse(readFileSync(fileURLToPath(new URL(`../../../fixtures/showdown/${format}/engine-data.json`, import.meta.url)), "utf8")))),
+    engine_data_hash: bridge.engineDataHash(bridge.readEngineDataAny(JSON.parse(readFileSync(bridge.engineDataPath(format), "utf8")))),
     feature_set: set,
     named_hash: named.feature_set_hash,
     computed_hash: computed,

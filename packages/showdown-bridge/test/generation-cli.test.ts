@@ -8,8 +8,8 @@ import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { exitWhenParentDies, poolLine, vouchTo } from "../src/parent-link.ts";
 import { combinedLoad, combineUsage, featuresDirOf, forwardedFlags, seamArgs, interimPoolSource, MAX_COMBINED_LOAD, optionalFlag, readShardFile, runGenerationCli, runManifestCli, startShard, UsageError, writeShardFile } from "../src/generation-cli.ts";
-import { GOLDEN_DIR, GOLDEN_FORMAT } from "../src/golden.ts";
-import { loadEngine, readTrainingRunConfig } from "../src/index.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
+import { engineDataPath, loadEngine, readTrainingRunConfig } from "../src/index.ts";
 import { runConfigHash } from "../src/training-run-config.ts";
 import { type PlayedEntry, trainingTeamPool } from "../src/league-generation.ts";
 import { resetProfile } from "../src/profile.ts";
@@ -19,7 +19,7 @@ import { populationConfig } from "./population-support.ts";
 import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 import { activeFormatSample } from "../src/active-sample.ts";
 
-const DATA = join(GOLDEN_DIR, "engine-data.json");
+const DATA = engineDataPath(GOLDEN_FORMAT);
 const tiny = activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8"))) as Record<string, unknown>;
 
 let dir: string;

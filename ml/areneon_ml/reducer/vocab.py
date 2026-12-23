@@ -167,6 +167,19 @@ _HISTORY_KEYS = frozenset(
 )
 
 
+# Present only when the format has such moves (a table of a format without them keeps its bytes).
+_HISTORY_OPTIONAL_KEYS = frozenset(
+    {
+        "smart_target_moves",
+        "multiaccuracy_moves",
+        "field_activations",
+        "protocol_starts",
+        "volatile_overwrites",
+        "field_removals",
+    }
+)
+
+
 def read_history_facts(
     commit: str, format_id: str, data_dir: Path | None = None
 ) -> dict[str, Any] | None:
@@ -179,7 +192,11 @@ def read_history_facts(
     if not path.is_file():
         return None
     data = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(data, dict) or set(data) != _HISTORY_KEYS or data["schema_version"] != 1:
+    if (
+        not isinstance(data, dict)
+        or set(data) - _HISTORY_OPTIONAL_KEYS != _HISTORY_KEYS
+        or data["schema_version"] != 1
+    ):
         raise VocabularyError(f"{path.name} is not a history-facts table")
     body = {k: v for k, v in data.items() if k != "history_facts_data_hash"}
     if sha256_hex(jcs(body)) != data["history_facts_data_hash"]:
@@ -340,6 +357,11 @@ class Vocabulary:
         resolves only against that kind's vocabulary or the conditions."""
         if self.conditions is not None:
             self.resolve_volatile(found, kind)
+
+    @staticmethod
+    def without_derived(found: str) -> str:
+        """The id without its derived number or stat suffix (`stockpile2` is `stockpile`)."""
+        return _DERIVED_SUFFIX.sub("", found)
 
     def resolve_volatile(self, found: str, kind: str | None = None) -> str:
         """The vocabulary id a volatile resolves to (see `volatile`): the id itself, or the id

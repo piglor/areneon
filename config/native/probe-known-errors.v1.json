@@ -1,0 +1,20 @@
+{
+  "format": "native-probe-known-errors/1",
+  "backend_commit": "44618a3a21ed46dcc7521776bbd85cf89bc3012e",
+  "errors": [
+    {
+      "entity": "item:focusband",
+      "showdown": "unsupported random_effect",
+      "native": "computed",
+      "reason": "A move that hurts its user when it fails (Axe Kick, High Jump Kick, Supercell Slam) asks the user's Focus Band, which draws at random. The native probe does not run that step and answers 0.",
+      "found_in": "Actions run 51142875819"
+    },
+    {
+      "entity": "species:kangaskhanmega",
+      "showdown": "computed",
+      "native": "unsupported query_kind",
+      "reason": "Psychic Terrain stops Fake Out before the damage step, so it deals 0. The native probe looks at Parental Bond's second hit first and gives no number.",
+      "found_in": "Actions run 51142875819"
+    }
+  ]
+}

@@ -1,6 +1,8 @@
 import type { DecisionContext } from "@areneon/schema/types/v1/decision-context.ts";
 import {
+  CANDIDATE_RULE,
   continueChannel,
+  decisionWaiting,
   type CollectionInput,
   type DataClass,
   type Engine,
@@ -23,7 +25,8 @@ export class A2EpisodeError extends Error {
   /**
    * Set for a refusal that is a deliberate policy and not a defect of the record:
    * `rejoin_without_timer_snapshot`, a decision first made after a reconnect with
-   * no timer snapshot (ADR-008 E1b). The battle is kept as a record and an incident.
+   * no timer snapshot (ADR-008 E1b); `own_switch_unknown`, a forced switch whose
+   * own turn choice this process did not know. The battle is kept as a record and an incident.
    */
   readonly code: A2EpisodeRefusal | undefined;
 
@@ -33,7 +36,7 @@ export class A2EpisodeError extends Error {
   }
 }
 
-export type A2EpisodeRefusal = "rejoin_without_timer_snapshot";
+export type A2EpisodeRefusal = "rejoin_without_timer_snapshot" | "own_switch_unknown";
 
 export interface A2EpisodeOptions {
   /** The bot's own team as it brought it; its class is proven by `stampTeam`. */
@@ -218,6 +221,7 @@ function joinedChannel(channels: readonly PlayerChannel[]): PlayerChannel {
  *
  * It fails closed (`A2EpisodeError`) on a battle that did not finish, ended on
  * a fatal error, forfeited its Open Team Sheets decline, was classed a defect,
+ * offered a Pokémon its own unknown waiting switch takes (`own_switch_unknown`),
  * had a server auto-choose, or has a decision without a timer snapshot (a
  * request the bot first decided on a rejoin, whose snapshot went to the old
  * connection, is one). A battle that spans several connections is written as
@@ -243,6 +247,7 @@ export async function a2Episode(record: A2BattleRecord, options: A2EpisodeOption
   if (record.result === "unfinished") throw new A2EpisodeError("the battle did not finish");
   if (record.ots !== "confirmed" || record.ots_failure !== null) throw new A2EpisodeError("the Open Team Sheets decline was not confirmed");
   if (record.defect) throw new A2EpisodeError("the battle had a defect: the engine refused a non-pending candidate");
+  if (record.own_switch_unknown === true) throw new A2EpisodeError("a forced switch was offered a Pokémon the bot's own waiting switch takes: the turn's own choice was not known", "own_switch_unknown");
   if (record.server_auto_chooses.length > 0) throw new A2EpisodeError("the server auto-chose for the bot");
   if (record.player === null) throw new A2EpisodeError("the battle has no player seat");
   const { player } = record;
@@ -261,13 +266,14 @@ export async function a2Episode(record: A2BattleRecord, options: A2EpisodeOption
     ? new Set([...known_synthetic, teamHash(played.team)])
     : known_synthetic;
   const decisions = record.decisions.map((decision, i) => decisionOf(decision, record.decisions[i + 1], options));
+  const candidate_rule = decisionWaiting({ player, channel: channel.lines, decisions }).size === 0 ? {} : { candidate_rule: CANDIDATE_RULE };
   const rival = player === "p1" ? "p2" : "p1";
   return await readEpisode(
     {
       schema_version: 1,
       data_class,
       rights: rightsFor(data_class),
-      provenance: { runtime: "A2", behaviour_policy_id, manifest, collection: stored },
+      provenance: { runtime: "A2", behaviour_policy_id, manifest, collection: stored, ...candidate_rule },
       player,
       team: played,
       channel: channel.lines,

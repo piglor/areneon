@@ -24,9 +24,9 @@ from areneon_ml.progress.run import (
     ProgressRequest,
     RunPair,
 )
+from areneon_ml.regulation import ACTIVE_FORMAT, engine_data_path
 from areneon_ml.report.situational import SituationalError
 
-from tests.ml.model.support import FORMAT_DIR
 from tests.ml.progress.support import (
     FakeProgressPlayer,
     committed_manifest,
@@ -34,7 +34,7 @@ from tests.ml.progress.support import (
     make_run,
 )
 
-DATA = FORMAT_DIR / "engine-data.json"
+DATA = engine_data_path(ACTIVE_FORMAT)
 
 
 @pytest.fixture(scope="module")
@@ -116,7 +116,7 @@ def test_one_generation_prints_one_canonical_line_and_builds_the_player_from_its
     assert kwargs["run_dir"] == run.resolve()
     assert kwargs["config_path"] == run.resolve() / "run-config.json"
     assert kwargs["engine_data"] == DATA.resolve()
-    assert kwargs["encoder_version"].startswith("enc1:")
+    assert kwargs["encoder_version"].startswith("enc3:")
     assert (tmp_path / "p" / "g000001" / "progress.json").is_file()
 
 
