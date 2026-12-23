@@ -1005,59 +1005,59 @@
       "files": [
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/baton-pass-p1.json",
-          "sha256": "22ac83993cd7fce5cad1fb6be6354582d1b41c8dff61c2d82b79a23b9cdc1585"
+          "sha256": "5a430462ac3625f0f0bcaa4b8214089c16532d29ed5dd8e92c26ff084204e768"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/baton-pass-p2.json",
-          "sha256": "7fb4c2b22cdc73308303587f4a1cb41218b8fdc4785e1583e2c4966cac261f33"
+          "sha256": "140c43d2f43e73f27250e173c21dc45062f42079c517a6f66edd0d19c9b879a4"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/baton-pass-volatiles-p1.json",
-          "sha256": "e8d47196c20bb75b851d9a1b6aace6941daa4976dbf46cb7447c89637a57009a"
+          "sha256": "3a03404d92e24f55e930367529e866975570df7e6cc83e1bcf9744bb1354a493"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/baton-pass-volatiles-p2.json",
-          "sha256": "38646ab4c5746af7554ee81bdbc1c3d341f8c9d90deeb3728d807b632dc48db4"
+          "sha256": "29d48d3e4e7a3dea416df06903ab1724ec464cc7fd9fac6fc4642650dc9ab8fe"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/fling-p1.json",
-          "sha256": "b6d3c0ed77fb9e89ba09449760d67d0014a06eb59e33c3f5abce696c320d24df"
+          "sha256": "ad1307df035af4bf9ebd73afeaace3a8ef40424ff7f15101291d2dd60c7a96d6"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/fling-p2.json",
-          "sha256": "fdf60f472df86fd877e0d13097722fff71c00c3a84a6ca1b62684b5e968be63d"
+          "sha256": "141e605fcf73bba3fac52c276f522a7a583f760329393245e8cfc8be697810e5"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/illusion-p1.json",
-          "sha256": "5c692c4108b9115f7d559c75519ee8f80e1ffaef427fb7ce4d077f209dd0b765"
+          "sha256": "67b5e29ed7d351a1e7ad6670fc70df13cdf526941ade6c225d753d4043b3b72b"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/illusion-p2.json",
-          "sha256": "cce3506f012c71ecd80bd0f77f5487666b1c16a4508bef30bcb6dfd18a0d37f7"
+          "sha256": "09a64c2ca357245fa0238e9a6fe6268f784d07729e3b13ef143c5b504640c513"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/p1.json",
-          "sha256": "200810db552cfba997b2584c652bd73d168bdb67cbad04fbb251a62fad1e359c"
+          "sha256": "89ad4247f1dd2f8772ecab2b26ab3a6eef1c689641627e80c9c1e5e7c52ad933"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/p2.json",
-          "sha256": "d4518c86fb6f0afe4d2a1e6a329201afdd84ba27f9a4feefcd4e7f496a1d1d8d"
+          "sha256": "7c6d440e3f11354e57ef53a911268d4d80461263bbadb613f170dc579695f2ad"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/unavailable-b00-p1.json",
-          "sha256": "bc1f5a7571278ca103c7601cf0b33a62177e4793537580680185bc0f3ad8d3b0"
+          "sha256": "9d1e94162ab3db48d778a87046996b042ab409b46ab7859cfeda4c1122e1320b"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/unavailable-b00-p2.json",
-          "sha256": "a2aba99760cc83594639997f77ad582a0991ec06dfede5bd01ab28c803897b8e"
+          "sha256": "5796df3a31d7ce1cc491b3e459660104452ece6fa19cb4745bac56c5fbb497cf"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/unavailable-b01-p1.json",
-          "sha256": "7c5c957bf0caa42b0362272aca110ae311aea91c32754c50ecd7639577aad8c8"
+          "sha256": "55dbc387536a58605a3877c47dd9cdf6753adacd1b19c904566472aee1651625"
         },
         {
           "path": "fixtures/showdown/gen9championsvgc2026regmd/reduced/unavailable-b01-p2.json",
-          "sha256": "97440d6f9f37be3d6c60f60448ce25602944b760a9f3ab60d8fea35e06dee8d6"
+          "sha256": "647fd118dcb72cd73e3b8bc0f317962e316eed986ce128978939c3d8038e6e0b"
         }
       ],
       "kind": "golden-reduced",
@@ -1085,11 +1085,11 @@
     }
   ],
   "crate_trees": {
-    "areneon-observe": "a006e1ad87d25aa2b40b03c7e681fce6f90a82fc",
-    "areneon-observe-core": "77886221f61d1613a285dec0bb27a5f800d610b7"
+    "areneon-observe": "f9e201c46c4880c6ab1c2a42d42287fde1fb81a6",
+    "areneon-observe-core": "52a561bb1726597cda8d585d41feaf69b9e32db5"
   },
   "encoder_versions": {
-    "harness-default": "enc1:1a4b3016fbc502aba3b4e2528ad9168f6e98110750dcddb657aac8e5501b6cb6"
+    "harness-default": "enc3:184ccad77493d7927f7e726f5017f809fe1486c921a257e9ee7b301d1137190f"
   },
   "feature_sets": [
     "probe-damage/1",

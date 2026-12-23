@@ -4,12 +4,13 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { GOLDEN_DIR } from "../src/golden.ts";
+import { GOLDEN_FORMAT } from "../src/golden.ts";
 import { loadEngine } from "../src/engine.ts";
 import { readTrainingRunConfig } from "../src/training-run-config.ts";
 import { SAMPLES_DIR } from "../src/samples.ts";
 import { writeCheckpoint } from "./checkpoint-store.ts";
 import { activeFormatSample } from "../src/active-sample.ts";
+import { engineDataPath } from "../src/engine-data.ts";
 
 /** The options each stubbed worker client was made with (the handshake statement is among them). */
 /** How many times a stubbed worker client was started. */
@@ -56,7 +57,7 @@ describe("the single-lineage flow of play-generation, in process", () => {
   const file = join(dir, "tiny.json");
   writeFileSync(file, JSON.stringify(activeFormatSample(JSON.parse(readFileSync(join(SAMPLES_DIR, "v1/training-run-config/valid/tiny.json"), "utf8")))));
   readTrainingRunConfig(JSON.parse(readFileSync(file, "utf8")));
-  const base = (out: string): string[] => ["--config", file, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", PREVIEW, "--battle", BATTLE, "--run-dir", dir, "--engine-data", join(GOLDEN_DIR, "engine-data.json"), "--encoder-version", "enc1:x", "--worker-python", "none", "--out", out];
+  const base = (out: string): string[] => ["--config", file, "--generation", "1", "--policy-id", `policy:${"a".repeat(64)}`, "--preview", PREVIEW, "--battle", BATTLE, "--run-dir", dir, "--engine-data", engineDataPath(GOLDEN_FORMAT), "--encoder-version", "enc1:x", "--worker-python", "none", "--out", out];
   const source = (engine: Parameters<typeof trainingTeamPool>[0]) => trainingTeamPool(engine);
 
   it("plays a generation, writes it and prints the summary and the peak memory", async () => {

@@ -101,7 +101,6 @@ _NO_STATE: dict[str, tuple[int, int | None]] = {
     "-hitcount": (2, 2),
     "-singlemove": (2, 2),
     "-singleturn": (2, 2),
-    "-fieldactivate": (1, 1),
     "-ohko": (0, 0),
     "-zbroken": (1, 1),
 }
@@ -287,8 +286,13 @@ class _Reducer:
         # The (player, move id) of the side-condition stalling moves (Quick Guard, Wide Guard) whose
         # `-singleturn` was printed this turn: the condition is up for the rest of the turn (#1281).
         self._guards: set[tuple[str, str]] = set()
+        self._activations: dict[str, int] = {}
         if vocab.history_data is not None:
             self.state.history = HistoryTracker(player, dict(vocab.history_data))
+            self._activations = {
+                str(a["id"]): int(a["duration"])
+                for a in vocab.history_data.get("field_activations", ())
+            }
         for pokemon_set in team:
             self.state.own.roster.append(self._own_mon(pokemon_set))
         names = [mon.name for mon in self.state.own.roster]
@@ -339,6 +343,7 @@ class _Reducer:
             "-weather": self._weather,
             "-fieldstart": self._fieldstart,
             "-fieldend": self._fieldend,
+            "-fieldactivate": self._fieldactivate,
             "-sidestart": self._sidestart,
             "-sideend": self._sideend,
             "-swapsideconditions": self._swapsideconditions,
@@ -653,8 +658,10 @@ class _Reducer:
         _arity(line, 1, 1)
         self._require_stall_outcome(line)
         self.state.turn = _integer(line.args[0], line)
+        self._expire_activations(0)
         self._actions, self._actor = 0, None
         self._guards.clear()
+        self._end_guards()
         for side in (self.state.own, self.state.opponent):
             for mon in side.roster:
                 recent = mon.recent
@@ -697,6 +704,13 @@ class _Reducer:
             return
         raise MalformedLineError("a stalling move with no -singleturn or -fail", line.raw)
 
+    def _end_guards(self) -> None:
+        """The turn's residual ends the side-wide guards (the engine prints no line for it)."""
+        for side in (self.state.own, self.state.opponent):
+            for guard in self.vocab.ally_side_moves & (self.vocab.stall_moves or frozenset()):
+                side.conditions.pop(guard, None)
+                side.condition_started.pop(guard, None)
+
     def _stall_succeeded(self, mon: PokemonState) -> None:
         recent = mon.recent
         kept = recent.stall_turn is not None and recent.stall_turn >= self.state.turn - 1
@@ -715,11 +729,18 @@ class _Reducer:
             self._acted(self._mon(line.args[0], line))
         elif line.kind == "upkeep":
             self._actor = None
+            self._expire_activations(1)
+            self._end_guards()
         elif line.kind == "-singleturn":
             side, _, _ = self._ref(line.args[0], line)
             shown = to_id(line.args[1].removeprefix("move: "))
             if shown in self.vocab.ally_side_moves:
                 self._guards.add((side.player, shown))
+                # The engine's side holds the condition until the turn's residual: a request in
+                # the middle of the turn (a forced switch) sees it.
+                if shown in (self.vocab.stall_moves or ()):
+                    side.conditions[shown] = 1
+                    side.condition_started.setdefault(shown, self.state.turn)
             if self._stalling is not None and self._mon(line.args[0], line) is self._stalling:
                 self._stall_succeeded(self._stalling)
                 self._stalling = None
@@ -1454,6 +1475,26 @@ class _Reducer:
             self.state.field_conditions.add(found)
             self.state.field_started.setdefault(found, self.state.turn)
 
+    def _fieldactivate(self, line: _Line) -> None:
+        """A field condition the engine announces only as `-fieldactivate` (Fairy Lock: no
+        `-fieldstart`, no `-fieldend`): it is up from this turn and the engine ends it after its
+        fixed duration (`field_activations` of the history-facts data), so the turn line ends it."""
+        _arity(line, 1, 1)
+        found = to_id(line.args[0].removeprefix("move: "))
+        if line.args[0].startswith("move: ") and found in self._activations:
+            self.state.field_conditions.add(found)
+            self.state.field_started.setdefault(found, self.state.turn)
+
+    def _expire_activations(self, early: int) -> None:
+        """End the activated conditions whose duration has run out. The engine counts a condition
+        down in the residual phase, before `|upkeep`, so an end-of-turn request already sees it
+        gone (`early` is 1 at that line); the turn line is the fallback for a log without one."""
+        for name, duration in self._activations.items():
+            began = self.state.field_started.get(name)
+            if began is not None and self.state.turn - began >= duration - early:
+                self.state.field_conditions.discard(name)
+                del self.state.field_started[name]
+
     def _fieldend(self, line: _Line) -> None:
         _, found = self._field_effect(line)
         if found in self.vocab.terrains:
@@ -1537,6 +1578,13 @@ class _Reducer:
         mon.volatiles.discard(found)
         if kind != "ability":
             self._track_derived(mon, found, start=False)
+            if self.vocab.conditions is not None:
+                # The engine has one volatile (`stockpile`) the lines print as `stockpile1`,
+                # `stockpile2` and end as `-end|Stockpile`: the numbered forms end with it.
+                base = self.vocab.resolve_volatile(found)
+                mon.volatiles -= {
+                    held for held in mon.volatiles if self.vocab.without_derived(held) == base
+                }
         if found == "typechange":  # Mimicry: `-end|POKEMON|typechange|[silent]`
             mon.types = None
 

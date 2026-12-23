@@ -555,7 +555,14 @@ def tiny_pair(
 
 
 def engine_data(code: Path, design: Mapping[str, Any]) -> Path:
-    return code / "fixtures/showdown" / str(design["format_id"]) / "engine-data.json"
+    """The table of the design's format, in the version the checkout's record gives the format.
+    An older checkout has no such record: its tables are version 1."""
+    fmt = str(design["format_id"])
+    record = code / "config/regulation/engine-data.json"
+    version = read_json(record)["versions"].get(fmt) if record.is_file() else 1
+    if version not in base.ENGINE_DATA_FILES:
+        raise base.Refused("the record names no engine-data version for the design's format")
+    return code / "fixtures/showdown" / fmt / base.ENGINE_DATA_FILES[version]
 
 
 def dataset_hash(
