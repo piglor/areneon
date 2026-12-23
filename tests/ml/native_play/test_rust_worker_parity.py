@@ -202,8 +202,15 @@ def test_the_rust_worker_equals_the_python_host_on_the_fake_policy(
         tmp_path, request(tmp_path / "rs" / "inference-env.json", games, seats), encoder_text, rows
     )
     assert code == 0, err
-    assert [e for e in rs if e["kind"] == "record"] == [e for e in py if e["kind"] == "record"]
-    assert len(rs) == games + 1
+    # The worker writes a game's one record when the game ends, the Python host all of them by plan
+    # index. A record holds every line of its game in order: equal records are equal games.
+    assert [e["kind"] for e in rs] == ["record"] * games + ["done"]
+    ended = [e["record"]["plan_index"] for e in rs[:-1]]
+    wanted = {e["record"]["plan_index"]: e for e in py[:-1]}
+    assert len(wanted) == games
+    assert sorted(ended) == sorted(wanted), "a game is missing, or came twice"
+    for event in rs[:-1]:
+        assert event == wanted[event["record"]["plan_index"]]
     assert rs[-1]["games"] == py[-1]["games"] == games
     assert rs[-1]["stats"] == py[-1]["stats"]
     assert rs[-1]["stats"]["policy_rows"] > 0
