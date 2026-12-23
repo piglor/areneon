@@ -46,6 +46,8 @@ GPU_ENV = "ml/gpu-env"
 TRIAL_GAMES = 2304
 STATE = ".tmp/run-host"
 INSTALLED = "installed.json"
+#: The inference service of a native run, as `areneon_ml/loop/native_service.py` has it: this script cannot import that.
+SERVICE_MODULE = "areneon_ml.native_play.service"
 MODULE = ".tmp/ninjask"
 LEDGER = ".tmp/native-ledger.jsonl"
 MIB = 1 << 20

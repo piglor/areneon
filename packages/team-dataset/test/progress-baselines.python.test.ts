@@ -41,6 +41,18 @@ describeProgress("the progress evaluation with the damage-aware, open-sheet and 
     expect(refused.stderr).toMatch(/needs --damage-aware/);
   }, 900_000);
 
+  it("plays one match alone with --only-match through the Python command: the games the whole evaluation plays in it", () => {
+    const whole = join(fx.dir, "whole.progress");
+    const alone = join(fx.dir, "alone.progress");
+    progress(whole, "--generation", "1");
+    progress(alone, "--generation", "1", "--only-match", "actor-rule-argmax");
+    const name = join(gen(1), "games", "actor-rule-argmax-0.json");
+    expect(readFileSync(join(alone, name), "utf8")).toBe(readFileSync(join(whole, name), "utf8"));
+    const [all, one] = [whole, alone].map((root) => readProgressEvaluationRecordV2(json<ProgressEvaluationRecordV2>(root, gen(1), "progress.json"))) as [ProgressEvaluationRecordV2, ProgressEvaluationRecordV2];
+    expect(one.matches).toEqual(all.matches.filter((m) => m.match_id === "actor-rule-argmax"));
+    expect(one.games).toEqual(all.games.filter((row) => row.match_id === "actor-rule-argmax"));
+  }, 900_000);
+
   it("plays the open-sheet twins with --team-sheets open through the Python command: both manifests, a closed-versus-open row, byte-identical on rerun, never pooled (ADR-027 section 5a)", () => {
     const a = join(fx.dir, "oa.progress");
     const b = join(fx.dir, "ob.progress");
