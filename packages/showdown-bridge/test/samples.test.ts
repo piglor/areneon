@@ -355,6 +355,7 @@ describe("the shared contract sample corpus (ADR-008 §2)", () => {
       "v1/league-run-record/reader-invalid/native-sum-without-games.json",
       "v1/league-run-record/reader-invalid/native-unadmitted-exceeds-native.json",
       "v1/league-run-record/reader-invalid/opponents-do-not-sum.json",
+      "v1/league-run-record/reader-invalid/refused-skips-do-not-sum.json",
       "v1/league-run-record/reader-invalid/regimes-do-not-sum.json",
       "v1/league-run-record/reader-invalid/regimes-without-manifests.json",
       "v1/league-run-record/reader-invalid/skips-do-not-sum.json",

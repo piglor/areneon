@@ -309,6 +309,26 @@ def test_a_game_row_names_the_engine_that_played_it() -> None:
             readers.read_generation(generation, 1)
 
 
+def test_a_skipped_row_names_a_refused_choice_and_nothing_else() -> None:
+    skipped = {"outcome": "skipped", "winner": None, "turns": 0, "engine": "native"}
+    generation = load("generation.json")
+    generation["games"][0].update(skipped)
+    assert readers.skip_counts(readers.read_generation(generation, 1).games) == (1, 0)
+    generation["games"][0]["skip_cause"] = "refused_choice"
+    read = readers.read_generation(generation, 1)
+    assert read.games[0].skip_cause == "refused_choice"
+    assert readers.skip_counts(read.games) == (0, 1)
+    for change in (
+        {**skipped, "skip_cause": "reader_capacity"},
+        {**skipped, "skip_cause": None},
+        {"skip_cause": "refused_choice"},  # a game that was played
+    ):
+        broken = load("generation.json")
+        broken["games"][0].update(change)
+        with pytest.raises(InspectError, match="skip_cause"):
+            readers.read_generation(broken, 1)
+
+
 def test_a_skipped_row_is_read_and_holds_no_winner_and_no_turns() -> None:
     """A native game skipped for a reader capacity refusal: neither played nor forfeited."""
     generation = load("generation.json")

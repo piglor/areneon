@@ -115,7 +115,10 @@ export {
   type NativeGameRecord,
   type NativePool,
   type NativeSkip,
+  SKIP_CAUSES,
   SKIP_READER_CAPACITY,
+  SKIP_REFUSED_CHOICE,
+  type SkipCause,
   skipCap,
 } from "./native-episode.ts";
 export { NativeAuditError, type NativeAttemptResult, type WrittenSeat, type NativeWriterFs, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";

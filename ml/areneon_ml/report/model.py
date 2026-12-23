@@ -40,6 +40,7 @@ from areneon_ml.inspector.readers import (
     read_generation,
     read_plan,
     refuse_population,
+    skip_counts,
 )
 from areneon_ml.learner.config import RunConfig
 from areneon_ml.loop import layout
@@ -574,9 +575,10 @@ def _played_generation(
         if row.seed != entry.seed:
             raise ReportError(f"g{number:06d} game {row.game}: the seed differs between files")
     played = sum(1 for g in file.games if g.outcome == "played")
-    skipped = sum(1 for g in file.games if g.outcome == "skipped")
-    forfeits = len(file.games) - played - skipped
-    found = (file.forfeits, record.played, record.forfeits, record.reader_capacity_skips)
+    skipped = skip_counts(file.games)
+    forfeits = len(file.games) - played - sum(skipped)
+    counted = (record.reader_capacity_skips, record.refused_choice_skips)
+    found = (file.forfeits, record.played, record.forfeits, counted)
     if (*found, record.games) != (forfeits, played, forfeits, skipped, len(file.games)):
         raise ReportError(f"g{number:06d}: the game counts of its files differ")
     if record.episodes != len(file.episode_hashes):
