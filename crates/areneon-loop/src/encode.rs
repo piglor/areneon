@@ -13,8 +13,8 @@
 //!   `areneon-observe`, held equal to the Python `Encoder` by the encoder-view gate; `tests/rows_gate.rs` holds this
 //!   path (incremental feed, arena layout) equal to a fresh Python run in CI.
 //! * **Fail closed.** An option set outside the native predicate ([`EncodeError::Options`], from the encoder's own
-//!   refusal) and `candidate_features` ([`EncodeError::Features`]: the `probe-outcome/1` rows arrive with the probe
-//!   service, step L4b) are refused when the [`RowEncoder`] is built. A line the validator or the reader refuses, a
+//!   refusal) and every feature set with more than the damage rows ([`EncodeError::Features`]: this arena has no
+//!   tensors for them) are refused when the [`RowEncoder`] is built. A line the validator or the reader refuses, a
 //!   request the encoder cannot read and an arena that is too small fail the attempt.
 //! * **Layout.** The state tensors have a fixed stride per row ordinal (`mon_*` hold [`MAX_ROWS`] token rows of
 //!   which the first `mon_rows` are written, the rest zero); the candidate tensors are ragged, a row's candidates
@@ -42,6 +42,7 @@ use areneon_observe::history_driver::Record;
 use areneon_observe::player_view::Regime;
 use areneon_observe::query_digest::{Data, DigestError, Tensor, query_digest};
 use areneon_observe::reducer_driver::{feed_line, make_reducer};
+use areneon_observe_core::encoder::options::FeatureSetId;
 use areneon_observe_core::encoder::sha256::first4;
 use areneon_observe_core::encoder::sheet::Sheet;
 use areneon_observe_core::encoder::{
@@ -77,8 +78,7 @@ pub enum EncodeError {
     Data(String),
     /// The encoder options are outside the native predicate (the encoder's own refusal).
     Options(String),
-    /// `candidate_features` is set: the feature rows come with the probe service (step L4b), so no feature set is
-    /// served yet. Carries the set's id.
+    /// The `candidate_features` set is not one the arena has tensors for. Carries the set's id.
     Features(&'static str),
     /// The seat is not `p1` or `p2`.
     Seat(String),
@@ -617,7 +617,7 @@ impl RowEncoder {
     /// widest the half could need).
     ///
     /// # Errors
-    /// The data cannot be loaded, `config` sets `candidate_features` ([`EncodeError::Features`]) or an option the
+    /// The data cannot be loaded, `config` names a feature set the arena has no tensors for ([`EncodeError::Features`]) or an option the
     /// native encoder refuses ([`EncodeError::Options`]).
     pub fn load(
         root: &Path,
@@ -626,7 +626,10 @@ impl RowEncoder {
         regime: Regime,
         candidate_budget: usize,
     ) -> Result<Self, EncodeError> {
-        if let Some(set) = &config.options.candidate_features {
+        // the rows alone have a tensor here: not the arrays of the wider sets, nor the belief's rows, which no builder here makes
+        if let Some(set) = &config.options.candidate_features
+            && (set.id.reads_arrays() || set.id == FeatureSetId::DamageBelief1)
+        {
             return Err(EncodeError::Features(set.id.name()));
         }
         let shared = statics(root, config)?;
@@ -784,6 +787,8 @@ pub struct RowOut<'o> {
     pub cand_tok: &'o mut [i64],
     pub team_tok: &'o mut [i64],
     pub pending: &'o mut [f32],
+    /// The numbers of the candidate slots; empty without a feature set.
+    pub cand_num: &'o mut [f32],
 }
 
 impl RowOut<'_> {
@@ -797,6 +802,7 @@ impl RowOut<'_> {
         self.cand_tok.fill(0);
         self.team_tok.fill(0);
         self.pending.fill(0.0);
+        self.cand_num.fill(0.0);
     }
 }
 
@@ -869,6 +875,8 @@ pub struct RowArena {
     cand_tok: Vec<i64>,
     team_tok: Vec<i64>,
     pending: Vec<f32>,
+    /// Empty without a feature set, and then no tensor of the arena.
+    cand_num: Vec<f32>,
 }
 
 impl RowArena {
@@ -890,6 +898,7 @@ impl RowArena {
             cand_tok: vec![0; candidates * SLOTS * layout.cand_tok],
             team_tok: vec![0; candidates * picks],
             pending: vec![0.0; candidates],
+            cand_num: vec![0.0; candidates * SLOTS * layout.cand_num],
         }
     }
 
@@ -925,7 +934,7 @@ impl RowArena {
             stride,
             per,
         };
-        vec![
+        let mut tensors = vec![
             int("mon_cat", &self.mon_cat, MAX_ROWS * l.mon_cat, Per::Row),
             float("mon_num", &self.mon_num, MAX_ROWS * l.mon_num, Per::Row),
             int("field_cat", &self.field_cat, l.field_cat, Per::Row),
@@ -944,7 +953,17 @@ impl RowArena {
             ),
             int("team_tok", &self.team_tok, self.picks, Per::Candidate),
             float("pending", &self.pending, 1, Per::Candidate),
-        ]
+        ];
+        // the one tensor a feature set adds, last: an arena without one is the arena it was
+        if l.cand_num > 0 {
+            tensors.push(float(
+                "cand_num",
+                &self.cand_num,
+                SLOTS * l.cand_num,
+                Per::Candidate,
+            ));
+        }
+        tensors
     }
 
     /// The row's slices, cleared. A row is written whole each time it is parked.
@@ -974,6 +993,7 @@ impl RowArena {
         }
         let (mc, mn) = (MAX_ROWS * l.mon_cat, MAX_ROWS * l.mon_num);
         let (cc, ct) = (SLOTS * l.cand_cat, SLOTS * l.cand_tok);
+        let cn = SLOTS * l.cand_num;
         Ok(RowOut {
             mon_cat: part(&mut self.mon_cat, "mon_cat", ordinal * mc, mc)?,
             mon_num: part(&mut self.mon_num, "mon_num", ordinal * mn, mn)?,
@@ -998,6 +1018,7 @@ impl RowArena {
                 candidates * self.picks,
             )?,
             pending: part(&mut self.pending, "pending", offset, candidates)?,
+            cand_num: part(&mut self.cand_num, "cand_num", offset * cn, candidates * cn)?,
         })
     }
 
@@ -1023,6 +1044,8 @@ impl RowArena {
         let mut cand_tok = carve(&mut self.cand_tok, "cand_tok", per(ct))?.into_iter();
         let mut team_tok = carve(&mut self.team_tok, "team_tok", per(picks))?.into_iter();
         let mut pending = carve(&mut self.pending, "pending", per(1))?.into_iter();
+        let mut cand_num =
+            carve(&mut self.cand_num, "cand_num", per(SLOTS * l.cand_num))?.into_iter();
         let mut out = Vec::with_capacity(candidates.len());
         while let (
             Some(mon_cat),
@@ -1033,6 +1056,7 @@ impl RowArena {
             Some(cand_tok),
             Some(team_tok),
             Some(pending),
+            Some(cand_num),
         ) = (
             mon_cat.next(),
             mon_num.next(),
@@ -1042,6 +1066,7 @@ impl RowArena {
             cand_tok.next(),
             team_tok.next(),
             pending.next(),
+            cand_num.next(),
         ) {
             out.push(RowOut {
                 mon_cat,
@@ -1052,6 +1077,7 @@ impl RowArena {
                 cand_tok,
                 team_tok,
                 pending,
+                cand_num,
             });
         }
         Ok(out)
@@ -1093,6 +1119,12 @@ impl RowArena {
                 rows * l.mon_num,
             )?,
             pending: held(&self.pending, "pending", offset, n)?,
+            cand_num: held(
+                &self.cand_num,
+                "cand_num",
+                offset * SLOTS * l.cand_num,
+                n * SLOTS * l.cand_num,
+            )?,
             team_tok: held(
                 &self.team_tok,
                 "team_tok",
@@ -1114,6 +1146,7 @@ struct RowTensors<'a> {
     mon_num: &'a [f32],
     pending: &'a [f32],
     team_tok: &'a [i64],
+    cand_num: &'a [f32],
 }
 
 /// The whole-query digest of `row` over its own tensors.
@@ -1132,7 +1165,8 @@ fn digest_row(
     let mon_num = [rows, l.mon_num];
     let pending = [n];
     let team_tok = [n, picks];
-    let tensors = [
+    let cand_num = [n, SLOTS, l.cand_num];
+    let mut tensors = vec![
         Tensor {
             name: "cand_cat",
             shape: &cand_cat,
@@ -1174,6 +1208,13 @@ fn digest_row(
             data: Data::I64(held_row.team_tok),
         },
     ];
+    if l.cand_num > 0 {
+        tensors.push(Tensor {
+            name: "cand_num",
+            shape: &cand_num,
+            data: Data::F32(held_row.cand_num),
+        });
+    }
     query_digest(&tensors).map_err(|error: DigestError| EncodeError::Digest(error.to_string()))
 }
 
@@ -1839,16 +1880,36 @@ impl SeatRows {
         self.encode_into(encoder, kind, candidates, out, ordinal, offset)
     }
 
-    /// [`SeatRows::encode`] into the slices of one row ([`RowArena::slices`] or [`RowArena::split`]), which is
-    /// cleared first. Reads the seat, writes only `out`: rows of different seats may be encoded from several threads.
+    /// [`SeatRows::encode_with`] of a query that carries no feature rows.
     ///
     /// # Errors
-    /// The request is unreadable, the encoder refuses or the digest does not exist.
+    /// As [`SeatRows::encode_with`].
     pub fn encode_into(
         &self,
         encoder: &RowEncoder,
         kind: &str,
         candidates: &[EncCandidate<'_>],
+        out: RowOut<'_>,
+        ordinal: usize,
+        offset: usize,
+    ) -> Result<Encoded, EncodeError> {
+        self.encode_with(encoder, kind, candidates, None, out, ordinal, offset)
+    }
+
+    /// [`SeatRows::encode`] into the slices of one row ([`RowArena::slices`] or [`RowArena::split`]), which is
+    /// cleared first. Reads the seat, writes only `out`: rows of different seats may be encoded from several threads.
+    /// `features` is the query's `candidate_features` object ([`crate::features`]), which a move request of an encoder with a
+    /// feature set needs and any other query must not carry: the encoder refuses either.
+    ///
+    /// # Errors
+    /// The request is unreadable, the encoder refuses or the digest does not exist.
+    #[allow(clippy::too_many_arguments)]
+    pub fn encode_with(
+        &self,
+        encoder: &RowEncoder,
+        kind: &str,
+        candidates: &[EncCandidate<'_>],
+        features: Option<&Value>,
         mut out: RowOut<'_>,
         ordinal: usize,
         offset: usize,
@@ -1894,6 +1955,15 @@ impl SeatRows {
                 ..sheet
             }
         });
+        let rows = features
+            .map(areneon_observe::feature_rows::parse)
+            .transpose()
+            .map_err(|_| {
+                EncodeError::Request("the feature rows are not of the contract's closed shape")
+            })?;
+        let rows = rows
+            .as_ref()
+            .map(areneon_observe::feature_rows::Parsed::features);
         let (state, sides) = self.reducer.view();
         let input = Input {
             state,
@@ -1901,8 +1971,8 @@ impl SeatRows {
             request: Some(&request),
             kind,
             candidates,
-            features_sent: false,
-            features: None,
+            features_sent: features.is_some(),
+            features: rows.as_ref(),
             sheet_sent: sheet.is_some(),
             sheet: sheet.as_ref(),
             value_only: false,
@@ -1919,7 +1989,7 @@ impl SeatRows {
                 cand_tok: &mut *out.cand_tok,
                 team_tok: &mut *out.team_tok,
                 pending: &mut *out.pending,
-                cand_num: &mut [],
+                cand_num: &mut *out.cand_num,
                 thr_idx: &mut [],
                 thr_cat: &mut [],
                 thr_num: &mut [],
@@ -1957,6 +2027,7 @@ impl SeatRows {
                 0,
                 n * encoder.config().max_picks,
             )?,
+            cand_num: held(&*out.cand_num, "cand_num", 0, n * SLOTS * l.cand_num)?,
         };
         Ok(Encoded {
             digest: digest_row(l, encoder.config().max_picks, &row, &tensors)?,
