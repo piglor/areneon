@@ -10,7 +10,7 @@ may play.
 | T2, strength | against its own generation 0, in sampled play, the one-sided 95% lower bound of its score is above the mark |
 | T3, not random | how often it uses each move differs from random-legal play by at least the mark, while the scripted players stay below theirs among themselves |
 
-The marks, the number of games and the steps per group are in `config/differential/native-check-rule.v1.json`
+The marks, the number of games and the steps per group are in `config/differential/native-check-rule.v2.json`
 (`pair_tests`). They are not options of the command.
 
 ## Running it
@@ -36,7 +36,8 @@ python -m areneon_ml.loop.pair_tests --run-dir $RUN --generation $G --engine-dat
 
 The campaign's own arguments (the native engine, the team pool) are in `docs/architecture/native-battle.md`. `--battles` is the
 index after the last battle, so the command above plays 12,000. A battle's seed and teams follow from its index: the test range
-is apart from the campaign's, so no battle the pair is judged on is one of the campaign. A learned pair's battles are shorter
+is apart from the campaign's, so no battle the pair is judged on is one of the campaign. The scripted players of a pair's campaign
+also draw seeds and teams of their own (`scripted_draws` of the rule), so none of their battles is one of a scripted campaign. A learned pair's battles are shorter
 than scripted ones: 12,000 battles give it 3,000, about 30,000 steps. If a group has fewer steps than asked, the result says how
 many it has, and T3 is not passed; play more of the range.
 

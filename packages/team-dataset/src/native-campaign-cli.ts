@@ -236,7 +236,13 @@ function testsOf(rule: NativeCheckRule, values: Values, pair: PairIdentity | und
  */
 function assertCampaignPassed(values: Values, shards: readonly string[], tests: readonly string[], source: CampaignSource): void {
   const mixes = source.actor_mix?.mixes ?? [];
-  const pairs = shards.filter((file) => readShard(file).some((b) => mixes[b.index % mixes.length] === "pair"));
+  const asked = source.actor_mix?.pair !== undefined;
+  const pairs = shards.filter((file) => {
+    const lines = readShard(file);
+    // A line that does not say who played cannot be told from a scripted battle, so it is refused here and never passes as one.
+    if (lines.some((b) => (b.source.actor_mix?.pair !== undefined) !== asked)) throw new CampaignError(asked ? "a shard holds a battle that names no pair: it is of another corpus" : "a shard holds a battle of a pair's campaign: it is of another corpus");
+    return lines.some((b) => mixes[b.index % mixes.length] === "pair");
+  });
   const list = values["pair-campaign"];
   if (list === undefined) {
     if (pairs.length > 0) throw new CampaignUsageError("a ledger with battles of a pair needs the list of the pair's campaign: give --pair-campaign (docs/native-pair-campaign.md)");
@@ -257,14 +263,14 @@ function assertCampaignPassed(values: Values, shards: readonly string[], tests: 
 }
 
 /** The recorder of the fresh corpus's battles (a shard's, and the ledger's re-recording): the pinned engine's trace of battle `index`, and how far the last recording got. */
-function recorderOf(engine: Engine, seed: string, pool: ReturnType<typeof armPoolDetail>["pool"], maxTurns: number, mixes: readonly FreshMix[] | undefined, worker: Awaited<ReturnType<typeof pairWorker>> | undefined, openFormat: string | undefined): { record: ShardPorts["record"]; progress: NonNullable<ShardPorts["progress"]> } {
+function recorderOf(engine: Engine, seed: string, pool: ReturnType<typeof armPoolDetail>["pool"], maxTurns: number, mixes: readonly FreshMix[] | undefined, worker: Awaited<ReturnType<typeof pairWorker>> | undefined, openFormat: string | undefined, draws: string | undefined): { record: ShardPorts["record"]; progress: NonNullable<ShardPorts["progress"]> } {
   let last: { turn?: number; request_seq?: number } = {};
   const record = async (index: number): Promise<{ trace: BattleTrace; ms: number; blocks?: BlockCounts }> => {
     last = {};
     const t0 = performance.now();
     const pair = mixes?.[index % mixes.length] === "pair";
     if (pair) await worker?.beginGame();
-    const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, maxTurns, mixes, worker?.actors(pool.known_synthetic), openFormat), { onProgress: (p) => void (last = p) });
+    const trace = await traceOf(engine, freshSpec(seed, pool, index, FORMAT, maxTurns, mixes, worker?.actors(pool.known_synthetic), openFormat, draws), { onProgress: (p) => void (last = p) });
     const blocks = pair ? worker?.blocks() : undefined;
     return { trace, ms: performance.now() - t0, ...(blocks === undefined ? {} : { blocks }) };
   };
@@ -419,13 +425,14 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
   // A pair that reads the opponent sheet plays half of its battles with open sheets, as its run trains on both kinds.
   const openFormat = pair === undefined ? undefined : openFormatOfPair(pair);
   const rule = loadNativeCheckRule();
+  const draws = pair === undefined ? undefined : rule.scripted_draws;
   const tests = testsOf(rule, values, pair, mode === "shard" ? count("from", values.from, 0) : 0, battles);
   const [t1, t2, t3] = [values["pair-tests-health"], values["pair-tests-evaluation"], values["pair-tests-shards"]?.split(",")];
   if ((t1 ?? t2 ?? t3) !== undefined && (mode === "shard" || tests === undefined)) throw new CampaignUsageError("--pair-tests-health, --pair-tests-evaluation and --pair-tests-shards go with the ledger step's --pair-tests");
   const testSources = mode === "shard" || tests === undefined ? undefined : checkPairTestSources(tests, { ...(t1 === undefined ? {} : { t1 }), ...(t2 === undefined ? {} : { t2 }), ...(t3 === undefined ? {} : { t3 }) });
   // The engine's shown-species table: a hidden forme (Greninja-Bond, printed as Greninja) exercises the set's species, so its evidence counts.
   const shown: ShownTable = { shown_as: shownSpecies(FORMAT) };
-  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair, ...(openFormat === undefined ? {} : { open_format: openFormat }), ...(tests === undefined ? {} : { pair_tests_sha256: sha256Jcs(tests as unknown as Json) }) } }) };
+  const source: CampaignSource = { fork_commit: fork, pool_hash: poolHash(pool), format_id: FORMAT, max_turns: maxTurns, shown_species: shownSpeciesHash(shown), ...(refused === undefined ? {} : { refused }), ...(pair === undefined ? {} : { actor_mix: { mixes: [...(mixes as readonly string[])], pair, draws: rule.scripted_draws, ...(openFormat === undefined ? {} : { open_format: openFormat }), ...(tests === undefined ? {} : { pair_tests_sha256: sha256Jcs(tests as unknown as Json) }) } }) };
   if (mode === "shard") {
     const parts = (values.shard ?? "").split("/").map(Number);
     const [k, s] = parts as [number, number];
@@ -440,7 +447,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
       worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"], seams.belief);
-      const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker, openFormat);
+      const { record, progress } = recorderOf(engine, seed, pool, maxTurns, mixes, worker, openFormat, draws);
       const written = await runShard({ record, progress, natural, forced, ...(open === undefined ? {} : { open }), classes, source, shown, log }, [k, s], battles, values.out, count("from", values.from, 0));
       // Over every line of the shard, the ones an earlier process wrote included. A shard above the limit says so and is no evidence: the ledger refuses such battles.
       const blocks = pairBlocks(rule, source, readShard(values.out));
@@ -469,7 +476,7 @@ export async function runCampaign(argv: readonly string[], repoRoot: string, log
     let worker: Awaited<ReturnType<typeof pairWorker>> | undefined;
     try {
       worker = pair === undefined || pairDir === undefined ? undefined : await pairWorker(engine, pairDir as string, values["pair-python"] as string, values["pair-engine-data"], pair, values["feature-rebind-dir"], seams.belief);
-      reRecorded = await reRecordAll(fresh, battles, recorderOf(engine, campaignSeed({ backend_commit: fork }), pool, maxTurns, mixes, worker, openFormat).record);
+      reRecorded = await reRecordAll(fresh, battles, recorderOf(engine, campaignSeed({ backend_commit: fork }), pool, maxTurns, mixes, worker, openFormat, draws).record);
     } finally {
       await worker?.close();
     }

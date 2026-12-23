@@ -69,6 +69,18 @@ def _drop_torn_tail(path: Path) -> None:
         os.fsync(handle.fileno())
 
 
+def cut_torn_line(run_dir: Path) -> None:
+    """At the start of whatever goes on with a run: drop the line a crash tore in the run log.
+
+    An append drops it too, but a run that has nothing to append would read the torn log first.
+    Needs the run lock.
+    """
+    assert_run_lock_held(run_dir)
+    path = run_dir / EVENT_LOG
+    if path.exists():
+        _drop_torn_tail(path)
+
+
 def read_run_log(run_dir: Path) -> list[dict[str, Any]]:
     """The run's events (none before the first), every line and the chain checked."""
     path = run_dir / EVENT_LOG

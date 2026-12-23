@@ -1398,6 +1398,90 @@ generations (`engine`; `wave-host` with `--native-wave`; `service` with `--nativ
 `service-per-generation` when `--per-generation-process` is given too), and a resume that asks for another one is refused. To
 change it on purpose, add `--switch-play-host`; the file then also names the first generation of the new host.
 
+**To move a run off the native engine, or back,** stop the driver, run one command and start the driver again:
+
+```bash
+.venv/bin/python -m areneon_ml.loop switch-backend --run-dir RUN --to showdown
+.venv/bin/python -m areneon_ml.loop switch-backend --run-dir RUN --to native --journal NUMBER
+```
+
+The next generation, and every later one, is played in that mode; what is already committed stays as it is. The command
+refuses while a driver is running, and when the run already plays that way. Anybody may switch to Showdown.
+**Back to native is the owner's decision:** `--journal` is the number of the journal note that holds it. The number is
+kept in `backend-events.jsonl` so that the note can be found. It does not prove who ran the command, and an automated agent
+runs it only on the owner's own words. It is refused after the check with the run's own model found a difference, and
+while that check is overdue and has not passed.
+
+**The check with the run's own model.** A run that starts from a fresh network on the native engine has to show, by a
+deadline, that both engines still agree when its own model plays. Experiment arms and runs with a warm start need no such check.
+
+1. When the generation that plays is committed, say which battles it plays, before it plays them:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop declare-check --run-dir RUN --generation 30 --first-index 400000 --last-index 423999 \
+     --campaign-commit COMMIT --team-dataset-hash HASH
+   ```
+
+2. Run the campaign with exactly that checkpoint and those battles, on synthetic teams.
+3. Stop the driver, record the campaign's result file, and start the driver again:
+
+   ```bash
+   .venv/bin/python -m areneon_ml.loop record-check --run-dir RUN --result RESULT.json
+   ```
+
+The earliest generation, the deadline, the number of steps and the battles that may be used are in
+`config/differential/native-check-rule.v1.json`.
+
+- **A pass** is written into the records of the native generations that follow. A result counts only for this run's own
+  engine, Showdown commit, starting ledger and model. A broken, short or missing result counts as none.
+- **No pass by the deadline:** the run goes on, but on Showdown, and says so. After a late pass, the owner switches back with
+  `switch-backend --to native --journal NUMBER`.
+- **A difference,** even in an unfinished campaign or after a pass: the run stays on Showdown for good.
+- **Too few steps:** the campaign may add battles above its declared last index, up to the rule's limit. A new try
+  after that needs a new declaration with battles nobody has seen.
+- **A campaign that gave no result file** (it crashed, was stopped or never started) has to be explained, or no pair of the
+  run can be adopted: `drop-check --run-dir RUN --first-index 400000 --why crashed --last-index 407311 --journal NUMBER`.
+  `--last-index` is the last battle that was played, added ones included (leave it out with `--why never-started`); the next
+  range starts above it. `--journal` is the journal note that says what happened. **Nobody can check either of them:** they are
+  the operator's word, kept so that it can be read later.
+- **Do not edit or delete `native/own-model-check.json`.** The event log names its hash after every change. A run whose file is
+  missing or different does not start and cannot be adopted: put the file back from a copy of the run directory.
+
+**Before you adopt a pair,** ask whether the engine that played its games allows it:
+
+```bash
+.venv/bin/python -m areneon_ml.loop adoptable --run-dir RUN --generation 60
+```
+
+It reads the run and writes nothing. It refuses, with every reason, when
+
+- a tainted generation that nobody cleared is among the pair's ancestors;
+- they were played natively below the full tier, or their records do not name the engine;
+- a native generation up to the pair has no tensor audit, or its summary (`native/g<N>.json`) is gone: every generation played
+  without `--native-wave`, for example;
+- a run from a fresh network has no passed check with its own model, or that check found a difference;
+- battles were declared for that check and nobody recorded what became of them.
+
+A pair from a warm start of the Battle network alone, played natively, is always refused: its Preview network started fresh, so
+it needs that check, but a run with a warm start has none to declare.
+
+It does not say how strong the pair is.
+
+The answer also holds `event_log_head`, the position and hash of the last line of the run's event log. Keep it with your notes:
+if somebody cut the last lines off the log and removed the state file with them, the shorter log would still be a valid chain, and
+only comparing it with an earlier head shows that lines are gone.
+
+`loop provenance` asks the same question before it exports a run with natively played games, and puts the answer into
+the export (`adoption.json`). With `--not-for-adoption` it exports the run all the same, and marks the export. `--mark-refused`
+does that only when the answer is no, and warns: a tool that copies runs of any kind uses it. Neither helps when
+`backend-events.jsonl` is damaged, a cut last line included: the run cannot be exported until the log is repaired.
+`areneon_ml.checkpoint classify` and `independent` print the answer, and `adoption_evidence: false` for a marked export and for
+one that carries no answer; for a run that never played natively, ask with `--run-dir`.
+
+**Whatever you add that adopts, exports or publishes a checkpoint calls `adoptable()`** (`ml/areneon_ml/loop/adoption.py`) and
+stops when it refuses. A backup of a run's results never asks: it must not fail. But whatever restores a checkpoint from
+such a backup to use or publish it has to ask.
+
 ### Native games on one inference service (`--native-profile FILE`)
 
 `loop run ... --native-profile config/native-play/<name>.json` plays the native games on one inference service and its Rust
