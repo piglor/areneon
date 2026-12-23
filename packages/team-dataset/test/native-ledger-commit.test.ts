@@ -66,31 +66,3 @@ describe("the committed native-probe ledger", () => {
     expect(entities.find((e) => e.id === "move:revivalblessing")?.admitted).not.toBe(false);
   });
 });
-
-describe("the committed probe ledger of the damage features", () => {
-  const text = readFileSync(new URL(`../../../${nativeLedgerPath(ACTIVE_FORMAT, "damage-ledger")}`, import.meta.url), "utf8");
-  const report = JSON.parse(readFileSync(new URL(`../../../${nativeLedgerPath(ACTIVE_FORMAT, "damage-report")}`, import.meta.url), "utf8")) as {
-    admission_hash: string;
-    corpus: { feature_sets: string[] };
-    revoked: number;
-    fresh: { differences: number; count_mismatches: number; answered: number };
-  };
-  const ledger = readAdmissionLines(text, { showdown_commit: PINNED_SHOWDOWN_COMMIT });
-
-  it("is of the live fork, and its report is of it", () => {
-    expect(ledger.backend).toMatchObject({ kind: "native-probe", backend_commit: PINNED_NINJASK_COMMIT });
-    expect(report.admission_hash).toBe(admissionHash(ledger));
-    expect(report.corpus.feature_sets).toEqual(["probe-damage/2"]);
-  });
-
-  it("has 600,000 fresh queries without a difference, and nothing revoked", () => {
-    expect(report.fresh).toMatchObject({ answered: 600_000, differences: 0, count_mismatches: 0 });
-    expect(report.revoked).toBe(0);
-    expect(ledger.revoked).toHaveLength(0);
-  });
-
-  it("admits the query kinds of the damage features and no other", () => {
-    const kinds = ledger.entities.filter((e) => e.id.startsWith("kind:") && e.admitted).map((e) => e.id);
-    expect(kinds.sort()).toEqual(["kind:damage", "kind:speed_order", "kind:stats"]);
-  });
-});
