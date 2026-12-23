@@ -37,7 +37,7 @@ import { decodeRequest, RequestDecodeError } from "./request.ts";
 import { decodeRequestShared } from "./request-shared.ts";
 import type { SyntheticTeamHashes } from "./team-class.ts";
 import { sheetRegimeOf } from "./team-sheet-binding.ts";
-import { episodeWaiting } from "./waiting-switches.ts";
+import { episodeWaiting, withTakenSlots } from "./waiting-switches.ts";
 
 export type { EvaluationRunManifest, TrainingExample, TrainingSet };
 
@@ -265,8 +265,6 @@ const sha256Text = (text: string): Promise<string> => nodeSha256(new TextEncoder
 const outcomeOf = ({ player, result }: Episode): NonNullable<TrainingExample["outcome"]> =>
   result.winner === null ? "tie" : result.winner === player ? "win" : "loss";
 
-const waitingField = (waiting: readonly number[] | undefined): { waiting_switches?: readonly number[] } => (waiting === undefined ? {} : { waiting_switches: waiting });
-
 /**
  * One decision as a learner-ready TrainingExample. The candidates are
  * `enumerateCandidates` on the observation's own request (the `|request|`
@@ -283,7 +281,7 @@ export function trainingExample(
   const line = observation.log.at(-1) as string;
   let candidates;
   try {
-    candidates = enumerateCandidates({ ...decodeRequestShared(line.slice("|request|".length)), ...waitingField(waiting) }).candidates;
+    candidates = enumerateCandidates(withTakenSlots(decodeRequestShared(line.slice("|request|".length)), waiting)).candidates;
   } catch (error) {
     if (!(error instanceof EnumerationError || error instanceof RequestDecodeError)) throw error;
     throw new TrainingLoaderError(`the request of ${episode_hash} #${observation.identity.request_seq} has no candidates: ${error.message}`, { cause: error });
@@ -402,7 +400,7 @@ function featuresOf(
 ): NonNullable<TrainingExample["candidate_features"]> {
   const line = observation.log.at(-1) as string;
   try {
-    const candidates = enumerateCandidates({ ...decodeRequest(line.slice("|request|".length)), ...waitingField(waiting) }).candidates;
+    const candidates = enumerateCandidates(withTakenSlots(decodeRequest(line.slice("|request|".length)), waiting)).candidates;
     const channel = playerChannel({ schema_version: 1, data_class: observation.data_class, player: observation.player, lines: observation.log }, sheetRegimeOf(episode.provenance.manifest.showdown_commit, episode.provenance.manifest.format_id));
     return buildFeatures(engine, configs, channel, episode.team.team, candidates, memo);
   } catch (error) {

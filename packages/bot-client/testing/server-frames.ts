@@ -1,3 +1,4 @@
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
@@ -106,7 +107,7 @@ export async function captureFrames(engine: Engine): Promise<FrameFixtures> {
   const choose = (player: Player, raw: string, seq: number): string => {
     const decoded = decodeRequest(raw);
     const legal = legalChoiceSet({
-      request: { ...decoded, request_seq: seq },
+      request: withoutTurnChoice({ ...decoded, request_seq: seq }),
       showdown_commit: engine.commit,
       judge: null,
     });

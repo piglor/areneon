@@ -1,3 +1,4 @@
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Actor, type BattleRecord, decodeRequest, legalChoiceSet, type LegalChoiceSet, loadEngine, loadRulesSnapshot, type Player, type PokemonSet, resolveFormat, runBattle, stampTeam, type StampedTeam, teamHash, validateTeam } from "@areneon/showdown-bridge";
@@ -183,7 +184,7 @@ describe("a forced switch while the bot's own switch waits", () => {
 
 describe("the refusal of a Pokémon that already switches in", () => {
   const request = () => ({ ...decodeRequest((record.channels.p1.filter((line) => line.startsWith(REQUEST))[FORCED] as string).slice(REQUEST.length)), request_seq: 1 });
-  const at = (own_turn_unknown?: true) => ({ request_seq: 1, legal: legalChoiceSet({ request: request(), showdown_commit: engine.commit, judge: null }), ...(own_turn_unknown === undefined ? {} : { own_turn_unknown }) });
+  const at = (own_turn_unknown?: true) => ({ request_seq: 1, legal: legalChoiceSet({ request: withoutTurnChoice(request()), showdown_commit: engine.commit, judge: null }), ...(own_turn_unknown === undefined ? {} : { own_turn_unknown }) });
   const input = { error: TAKEN.slice("|error|".length), submission: { request_seq: 1, choice: "pass, switch 4" }, mode: "harness" as const };
 
   it("is a defect where the bot knows its own turn choice, and for any other refusal", () => {

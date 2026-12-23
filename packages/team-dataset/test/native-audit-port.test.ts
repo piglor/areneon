@@ -1,5 +1,6 @@
 // The tensor audit's digest port of the wave path (ADR-032 section 5.4): the child process behind it, the query it sends (the seat's own channel, own team
 // and candidates, never anything of the opponent) and the audit it feeds (a clean record has no mismatch, a flipped digest voids the attempt).
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -36,7 +37,7 @@ describe("the audit query", () => {
     expect(query.observation.log).toEqual(battle.log);
     expect(query.observation.team).toEqual({ team: battle.team.team });
     const last = battle.log[battle.log.length - 1] as string;
-    expect(query.candidates).toEqual(enumerateCandidates(decodeRequest(last.slice("|request|".length))).candidates.map(({ choice, pending }) => ({ choice, pending })));
+    expect(query.candidates).toEqual(enumerateCandidates(withoutTurnChoice(decodeRequest(last.slice("|request|".length)))).candidates.map(({ choice, pending }) => ({ choice, pending })));
     expect(JSON.stringify(query)).not.toMatch(/opponent|foe|seed|manifest/);
   });
 

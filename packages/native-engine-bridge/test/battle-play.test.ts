@@ -1,6 +1,7 @@
 // One training game played on a battle-step backend (N7 S7f). The pinned engine as the backend is the stand-in: a game it hosts
 // through `playBackendGame` must equal the game `runBattle` plays with the same seed, teams and actors, line for line, and its
 // spill must be a record the Episode source reads. The real native module is exercised by `native-host.test.ts`.
+import { withoutTurnChoice } from "@areneon/showdown-bridge";
 import { runShadow } from "../src/index.ts";
 import { teamEntities } from "@areneon/differential/battle";
 import { classes, ledgerOf } from "./shadow-support.ts";
@@ -135,7 +136,7 @@ describe("a game played on a battle backend", () => {
     let out = started.result.output;
     for (const seat of ["p1", "p2"] as const) {
       const line = [...out.channels[seat]].reverse().find((l) => l.startsWith("|request|")) as string;
-      const choice = enumerateCandidates(decodeRequest(line.slice(9))).candidates[0]?.choice as string;
+      const choice = enumerateCandidates(withoutTurnChoice(decodeRequest(line.slice(9)))).candidates[0]?.choice as string;
       const settled = real.step([{ handle: started.result.handle, actions: [{ kind: "choice", seat, choice }], draws: [] }])[0];
       if (settled?.ok !== true) throw new Error("no step");
       out = { ...settled.result, channels: { p1: [...out.channels.p1, ...settled.result.channels.p1], p2: [...out.channels.p2, ...settled.result.channels.p2] } };
@@ -146,7 +147,7 @@ describe("a game played on a battle backend", () => {
       for (const a of body.active) a.maybeTrapped = true;
       const text = JSON.stringify(body);
       const decoded = decodeRequest(text);
-      const mask = enumerateCandidates(decoded).candidates.map((c) => ({ choice: c.choice, verdict: c.pending ? ("pending_legal" as const) : ("legal" as const) }));
+      const mask = enumerateCandidates(withoutTurnChoice(decoded)).candidates.map((c) => ({ choice: c.choice, verdict: c.pending ? ("pending_legal" as const) : ("legal" as const) }));
       expect(mask.some((m) => m.verdict !== "legal")).toBe(true);
       return { line: `|request|${text}`, request: { request_seq: seq, request_hash: decoded.request_hash, mask } };
     };

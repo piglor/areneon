@@ -1,8 +1,10 @@
 // What reads a list again, or makes one outside the runner, agrees with the runner about the own switch that still waits.
+import { withoutTurnChoice } from "../src/waiting-switches.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  type Actor,
   type BattleRecord,
   CANDIDATE_RULE,
   decodeRequest,
@@ -29,6 +31,7 @@ import {
   teamHash,
   type TrainingPool,
   turnChoiceKnown,
+  withRecordedSwitches,
   withTurnChoice,
   withWaitingSwitches,
 } from "../src/index.ts";
@@ -217,7 +220,7 @@ describe("the search", () => {
     const { battle, last } = world({ ...r, choices: [...r.choices, { player: "p1", choice: "move 1 1, switch 3" }, { player: "p2", choice: "move 1 1, move 1 1" }] });
     const clone = cloneWorld(engine, JSON.stringify(battle.toJSON()), "sodium,00000000000000000000000000000000");
     playChoices(clone, "p2", { own: last.p2, foe: last.p1 });
-    const open = enumerateCandidates(decodeRequest(JSON.stringify(activeRequest(clone, "p1")))).candidates.map((c) => c.choice);
+    const open = enumerateCandidates(withoutTurnChoice(decodeRequest(JSON.stringify(activeRequest(clone, "p1"))))).candidates.map((c) => c.choice);
     expect(open).toEqual(["pass, switch 3", "pass, switch 4"]);
     expect(foeSwitchChoice(clone, "p2", { lines: [], foe: "move 1, move 1" })).toBe("pass, switch 3");
     expect(foeSwitchChoice(clone, "p2", { lines: [], foe: "switch 3, move 1" })).toBe("pass, switch 4");
@@ -292,4 +295,48 @@ describe("the own turn choice", () => {
     expect(withWaitingSwitches(move, [], [])).toBe(move);
     expect(withWaitingSwitches(forced, [MOVE, FORCED], [])).toBe(forced);
   });
+});
+
+describe("a recording that keeps no choices", () => {
+  it("shows which own switch waited, as the choices do", async () => {
+    const r = recording("both-sides") as Recording & { turns: Record<Player, string>[] };
+    const seen = { waiting: 0, none: 0 };
+    for (const turn of r.turns) {
+      const actor = (player: Player): Actor => {
+        const left = [...r.choices.filter((c) => c.player === player).map((c) => c.choice), turn[player]];
+        return (request) => left.shift() ?? (request.legal?.choices[0] as string);
+      };
+      const record = await runBattle({ engine, formatId: r.format, seed: r.seed, teams: teamsOf(r), actors: { p1: actor("p1"), p2: actor("p2") }, maxTurns: 6 });
+      for (const player of ["p1", "p2"] as const) {
+        const lines = record.channels[player];
+        const at = lines.flatMap((line, i) => (line.startsWith("|request|") ? [i] : []));
+        for (const request of record.requests[player]) {
+          const line = at[request.request_seq - 1] as number;
+          const decoded = decodeRequest((lines[line] as string).slice("|request|".length));
+          expect(withRecordedSwitches(decoded, lines, line).waiting_switches).toEqual(request.waiting_switches);
+          if (request.phase === "forceSwitch") seen[request.waiting_switches === undefined ? "none" : "waiting"] += 1;
+        }
+      }
+    }
+    expect(seen.waiting).toBe(3);
+    expect(seen.none).toBeGreaterThan(3);
+  }, 120_000);
+
+  it("finds nothing when the recording ends at the forced switch", async () => {
+    const r = recording("targeted-17975");
+    const script = scripted(r);
+    const record = await runBattle({ engine, formatId: r.format, seed: r.seed, teams: teamsOf(r), actors: { p1: script("p1"), p2: script("p2") } });
+    const waited = record.requests.p1.find((q) => q.waiting_switches !== undefined) as (typeof record.requests.p1)[number];
+    const lines = record.channels.p1;
+    const at = lines.flatMap((line, i) => (line.startsWith("|request|") ? [i] : []))[waited.request_seq - 1] as number;
+    const decoded = decodeRequest((lines[at] as string).slice("|request|".length));
+    expect(withRecordedSwitches(decoded, lines, at).waiting_switches).toEqual(waited.waiting_switches);
+    expect(withRecordedSwitches(decoded, lines.slice(0, at + 1), at)).not.toHaveProperty("waiting_switches");
+    const next = lines.findIndex((line, i) => i > at && line.startsWith("|request|") && !line.includes('"wait":true'));
+    const renamed = lines.map((line, i) => (i === next ? line.replaceAll('"ident":"p1: ', '"ident":"p1: Other ') : line));
+    expect(() => withRecordedSwitches(decoded, renamed, at)).toThrow("not of a benched");
+    const entered = lines.findIndex((line, i) => i > at && line.startsWith("|switch|p1a: "));
+    expect(entered).toBeGreaterThan(at);
+    expect(withRecordedSwitches(decoded, lines.slice(0, entered + 1), at)).not.toHaveProperty("waiting_switches");
+  }, 60_000);
 });

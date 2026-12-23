@@ -13,7 +13,7 @@ export {
   enumerateCandidates,
   EnumerationError,
 } from "./choices.ts";
-export { CANDIDATE_RULE, decisionWaiting, episodeWaiting, type OwnChoice, turnChoiceKnown, waitingSlots, withTurnChoice, withWaitingSwitches } from "./waiting-switches.ts";
+export { CANDIDATE_RULE, decisionWaiting, episodeWaiting, type OwnChoice, turnChoiceKnown, waitingSlots, withoutTurnChoice, withRecordedSwitches, withTakenSlots, withTurnChoice, withWaitingSwitches } from "./waiting-switches.ts";
 export {
   type ChoiceJudge,
   CloneJudge,
@@ -187,6 +187,7 @@ export {
   type DecodedRequest,
   decodeRequest,
   type JsonObject,
+  type ListedRequest,
   type ParsedRequest,
   parseRequest,
   RequestDecodeError,

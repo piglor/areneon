@@ -72,7 +72,7 @@ export function collectFacts(engine: Engine, runConfig: unknown, format: string,
           if (!line.startsWith("|request|")) return;
           const decoded = bridge.decodeRequest(line.slice("|request|".length));
           if (decoded.phase === "wait") return;
-          const candidates = bridge.enumerateCandidates(decoded).candidates.map(({ choice, pending }) => ({ choice, pending }));
+          const candidates = bridge.enumerateCandidates(bridge.withRecordedSwitches(decoded, lines, i)).candidates.map(({ choice, pending }) => ({ choice, pending }));
           const channel = bridge.playerChannel({ schema_version: 1, data_class: "synthetic", player, lines: lines.slice(0, i + 1) });
           const features = bridge.buildFeatures(engine, configs, channel, team, candidates, memo, set) as { feature_set: string; rows: unknown };
           const digest = sha256(bridge.jcs({ feature_set: features.feature_set, rows: features.rows } as never));

@@ -10,7 +10,7 @@
 
 import { ACTIVE_SLOTS } from "./choices.ts";
 import type { Episode } from "./episode.ts";
-import type { DecodedRequest } from "./request.ts";
+import { type DecodedRequest, type ListedRequest, RequestDecodeError } from "./request.ts";
 
 /**
  * The candidate rule an Episode names (`provenance.candidate_rule`) when it changed a list of one of the Episode's own
@@ -79,23 +79,59 @@ export function waitingByRequest(player: string, lines: readonly string[], choic
   return out;
 }
 
-const withSlots = <T extends DecodedRequest>(request: T, waiting: readonly number[] | undefined): T =>
-  waiting === undefined || waiting.length === 0 ? request : { ...request, waiting_switches: waiting };
+/** `request` with the slots found for it elsewhere (`episodeWaiting`); none or `undefined`: nothing waits. */
+export const withTakenSlots = <T extends DecodedRequest>(request: T, waiting: readonly number[] | undefined): T & ListedRequest =>
+  (waiting === undefined || waiting.length === 0 ? request : { ...request, waiting_switches: waiting }) as T & ListedRequest;
+
+/**
+ * `request` as it stands, for a caller to which the player's own turn choice does not matter: say why at the call. At a forced
+ * switch the list may offer a Pokémon that an own waiting switch takes, so never use it where a battle is played.
+ */
+export const withoutTurnChoice = <T extends DecodedRequest>(request: T): T & ListedRequest => withTakenSlots(request, undefined);
 
 /**
  * `request` with the slots its player's own waiting switches take (`waiting_switches`), which `enumerateCandidates`
  * leaves out; `request` itself when none waits. `lines` is the own channel, which ends at the request.
  */
-export function withWaitingSwitches<T extends DecodedRequest>(request: T, lines: readonly string[], choices: readonly OwnChoice[]): T {
-  if (request.phase !== "forceSwitch") return request;
+export function withWaitingSwitches<T extends DecodedRequest>(request: T, lines: readonly string[], choices: readonly OwnChoice[]): T & ListedRequest {
+  if (request.phase !== "forceSwitch") return withTakenSlots(request, undefined);
   const asked = lines.filter((line) => line.startsWith(REQUEST)).length;
-  return withSlots(request, waitingByRequest(request.player, lines, choices).get(asked));
+  return withTakenSlots(request, waitingByRequest(request.player, lines, choices).get(asked));
 }
 
 /** `withWaitingSwitches` for a caller that holds the player's answer to the turn's move request; `undefined`: it is not known. */
-export function withTurnChoice<T extends DecodedRequest>(request: T, lines: readonly string[], choice: string | undefined): T {
-  return request.phase !== "forceSwitch" || choice === undefined ? request : withSlots(request, waitingSlots(request.player, lines, choice));
+export function withTurnChoice<T extends DecodedRequest>(request: T, lines: readonly string[], choice: string | undefined): T & ListedRequest {
+  return withTakenSlots(request, request.phase !== "forceSwitch" || choice === undefined ? undefined : waitingSlots(request.player, lines, choice));
 }
+
+/**
+ * `withWaitingSwitches` for a finished battle of which only the player's own channel is kept, not the choices: the switch
+ * that waited at the request on line `at` is the one the channel shows later in the same turn, before a move or another own
+ * request. For tools that read recordings only: a player in a battle has no later lines.
+ */
+export function withRecordedSwitches<T extends DecodedRequest>(request: T, lines: readonly string[], at: number): T & ListedRequest {
+  if (request.phase !== "forceSwitch") return withTakenSlots(request, undefined);
+  const forced = request.request.forceSwitch as readonly boolean[];
+  const bench = idents(request.request);
+  const rest = lines.slice(at + 1);
+  const next = rest.findIndex((line) => line.startsWith(REQUEST) && !line.includes('"wait":true'));
+  const after = next < 0 ? rest : rest.slice(0, next);
+  const moves = after.findIndex((line) => line.startsWith("|move|") || line.startsWith("|turn|"));
+  const phase = moves < 0 ? after : after.slice(0, moves);
+  const taken = forced.flatMap((must, slot) => {
+    if (must || !phase.some((line) => line.startsWith(`|switch|${request.player}${"ab"[slot] as string}: `))) return [];
+    // The next request names the Pokémon itself (a `|switch|` line may show an Illusion); without one the battle ended there.
+    if (next < 0) return [];
+    const found = bench.indexOf(idents(JSON.parse((rest[next] as string).slice(REQUEST.length)) as DecodedRequest["request"])[slot] as string) + 1;
+    if (found <= ACTIVE_SLOTS) throw new RequestDecodeError("the recording shows an own switch that waited, but not of a benched Pokémon");
+    return [found];
+  });
+  return withTakenSlots(request, taken);
+}
+
+/** The Pokémon of a request in team order, each by its name and details. */
+const idents = (request: DecodedRequest["request"]): string[] =>
+  (request.side as { pokemon: { ident: string; details: string }[] }).pokemon.map((mon) => `${mon.ident}|${mon.details}`);
 
 /** The slots taken at each decision of an Episode, by request number: none when it does not name the rule (its lists are the older ones). */
 export const episodeWaiting = (episode: Pick<Episode, "player" | "channel" | "decisions" | "provenance">): Map<number, number[]> =>

@@ -29,7 +29,7 @@ import { observe, playerChannel } from "./player-channel.ts";
 import type { Observation } from "./observation.ts";
 import type { EvaluateQueryInput, Evaluation } from "./policy-protocol.ts";
 import type { EvaluationClient, PolicyClient } from "./policy-worker.ts";
-import { type DecodedRequest, decodeRequest } from "./request.ts";
+import { type DecodedRequest, type ListedRequest, decodeRequest } from "./request.ts";
 import type { RequestPhase } from "./request.ts";
 import { sha256Hex } from "./rules.ts";
 import type { RulesSnapshot } from "./rules.ts";
@@ -141,7 +141,7 @@ function textOf(channel: HypotheticalChannel): ChannelText {
   return text;
 }
 
-function decodedRequest(channel: HypotheticalChannel): DecodedRequest {
+function decodedRequest(channel: HypotheticalChannel): ListedRequest {
   const { lines, turn_choice } = textOf(channel);
   const last = lines.findLast((line) => line.startsWith(REQUEST));
   if (last === undefined) throw new HypotheticalError("the hypothetical channel holds no request");
