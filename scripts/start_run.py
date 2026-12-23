@@ -1,0 +1,167 @@
+"""Start a training run on a machine `scripts/setup-run-host.sh` has set up (standard library only).
+
+  .venv/bin/python -m scripts.start_run --config FILE --native-play NAME <options of the watchdog and of the run>
+
+It fills in what the machine and the run config already say, and then becomes the watchdog
+(`python -m areneon_ml.loop.watchdog`), so its process number, its signals and its exit codes are the watchdog's:
+
+* the interpreters, Node, the native module, the battle ledger and the engine-data table of the run's format;
+* for a run with a native engine, the inference service's command (`ARENEON_WAVE_SERVICE_COMMAND`) and the settings file
+  `config/native-play/NAME.json`.
+
+A start by hand, a systemd service and a container's restart loop give the same line, and need nothing in their
+environment. The command it starts is printed first. Exit code 2: the start is refused here (never tried again).
+"""
+
+# ruff: noqa: E501  (rule messages read better unwrapped)
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shlex
+import sys
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, NoReturn
+
+from areneon_ml.loop.native_service import SERVICE_MODULE
+
+from scripts import run_host
+
+ROOT = Path(__file__).resolve().parent.parent
+#: Which version of the engine-data table each format uses; a checkout without the record has version 1 of each.
+TABLES = "config/regulation/engine-data.json"
+WATCHDOG = ("-m", "areneon_ml.loop.watchdog")
+
+
+class Refused(Exception):
+    """A start this machine or this config does not allow; the message states the rule."""
+
+
+@dataclass(frozen=True)
+class Command:
+    argv: list[str]
+    #: What is set on top of the environment the start has.
+    env: dict[str, str]
+
+
+def read(path: Path, what: str) -> dict[str, Any]:
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        raise Refused(f"{what} cannot be read") from None
+    if not isinstance(value, dict):
+        raise Refused(f"{what} is not a JSON object")
+    return value
+
+
+def engine_data(root: Path, format_id: str) -> Path:
+    """The engine-data table of a format, in the version the record names."""
+    version = 1
+    if (root / TABLES).exists():
+        version = read(root / TABLES, TABLES).get("versions", {}).get(format_id)
+        if version is None:
+            raise Refused(f"{TABLES} names no table for the run's format")
+    name = "engine-data.json" if version == 1 else f"engine-data-{version}.json"
+    return root / "fixtures/showdown" / format_id / name
+
+
+def service_command(root: Path, python: Path, format_id: str, table: Path) -> list[str]:
+    """The inference service's program and files. The run adds what follows from its config (its checkpoints, the
+    sheets', the damage rows' and the open format's files)."""
+    paths = (root / "ml", root / "packages/schema/python", root / ".tmp/loop-py/python")
+    files = {
+        "--worker-bin": root / ".tmp/loop-py/bin/areneon-wave-worker",
+        "--dex": root / run_host.MODULE / "data/format" / f"{format_id}.json",
+        "--root": root,
+        "--engine-data": table,
+    }
+    named = [word for flag, path in files.items() for word in (flag, str(path))]
+    return [
+        "env",
+        f"PYTHONPATH={':'.join(map(str, paths))}",
+        str(python),
+        "-m",
+        SERVICE_MODULE,
+        *named,
+    ]
+
+
+def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) -> Command:
+    """The watchdog's command line and environment for this run config on this machine."""
+    host = read(root / run_host.STATE / run_host.INSTALLED, "the record of the run-host setup")
+    raw = read(config, "the run config")
+    format_id = str(raw.get("format_id"))
+    generation = raw.get("generation", {})
+    table = engine_data(root, format_id)
+    shipped = root / ".venv/bin/python"
+    learner = root / run_host.GPU_ENV / ".venv/bin/python" if "gpu_torch" in host else shipped
+    env = {"PATH": f"{host['node_bin']}:{os.environ.get('PATH', '/usr/bin:/bin')}"}
+    argv = [str(learner), *WATCHDOG, "--config", str(config), "--engine-data", str(table)]
+    argv += ["--worker-python", str(shipped), "--node", f"{host['node_bin']}/node"]
+    if not generation.get("backends"):
+        if profile is not None:
+            raise Refused("--native-play is for a run whose config names a native engine")
+        return Command([*argv, *rest], env)
+    if host.get("native") is None:
+        raise Refused("the run config names a native engine, and this machine was set up without")
+    if profile is None:
+        raise Refused("a run with a native engine needs --native-play NAME (config/native-play/)")
+    settings = root / "config/native-play" / f"{profile}.json"
+    if not settings.is_file():
+        raise Refused("--native-play names no file of config/native-play/")
+    if any(b.get("actor") == "damage-aware" for b in generation.get("baseline_games", [])):
+        raise Refused("a damage-aware opponent needs a seat record this setup does not install")
+    module = root / run_host.MODULE
+    env |= {
+        "ARENEON_NINJASK_PYTHON": str(shipped),
+        "ARENEON_NINJASK_DATA": str(module / "data"),
+        "ARENEON_NINJASK_PYTHONPATH": str(module / "python"),
+        "ARENEON_WAVE_SERVICE_COMMAND": json.dumps(
+            service_command(root, learner, format_id, table)
+        ),
+    }
+    argv += ["--backend-ledger", str(root / run_host.LEDGER)]
+    argv += ["--native-profile", str(settings.relative_to(root))]
+    return Command([*argv, *rest], env)
+
+
+def become(argv: Sequence[str], env: Mapping[str, str]) -> NoReturn:
+    os.execve(argv[0], list(argv), dict(env))
+
+
+def main(
+    argv: Sequence[str] | None = None,
+    *,
+    root: Path = ROOT,
+    start: Callable[[Sequence[str], Mapping[str, str]], int] = become,
+) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m scripts.start_run",
+        epilog="Every other option goes to the watchdog, and from there to the run.",
+        allow_abbrev=False,
+    )
+    parser.add_argument("--config", type=Path, required=True, help="the run config")
+    parser.add_argument("--limits", type=Path, help="the watchdog's limits file")
+    parser.add_argument("--run-dir", type=Path, help="where the run is")
+    parser.add_argument(
+        "--native-play", dest="profile", help="a file of config/native-play/, without .json"
+    )
+    args, rest = parser.parse_known_args(argv)
+    # The watchdog starts in the checkout; these are named from where this command is given.
+    paths = {"--limits": args.limits, "--run-dir": args.run_dir}
+    named = [w for flag, path in paths.items() if path for w in (flag, str(path.resolve()))]
+    try:
+        found = command(root, args.config.resolve(), args.profile, [*named, *rest])
+    except Refused as exc:
+        print(f"start-run: refused: {exc}", file=sys.stderr)
+        return 2
+    print(f"start-run: {shlex.join(found.argv)}", file=sys.stderr, flush=True)
+    os.chdir(root)
+    return start(found.argv, {**os.environ, **found.env})
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

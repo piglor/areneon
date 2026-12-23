@@ -23,6 +23,16 @@ for tool in git curl tar sha256sum; do
   command -v "$tool" >/dev/null || die tool_missing "install $tool first (Ubuntu: apt-get install -y git curl make xz-utils)"
 done
 
+# The driver first, before anything is downloaded: a rented machine with the wrong image is given back in its first minute.
+# `scripts/run_host.py` checks it again against the locked torch; a test holds this number to that lock.
+cuda_needed=13.0
+if [[ " ${rest[*]} " != *" --without-gpu "* ]]; then
+  header=$(nvidia-smi 2>/dev/null) || die gpu_missing "nvidia-smi does not work here: give the machine back and rent one with an NVIDIA GPU and its driver installed"
+  cuda=$(sed -nE 's/.*CUDA (UMD )?Version: *([0-9]+\.[0-9]+).*/\2/p' <<<"$header" | head -n 1)
+  [[ -n "$cuda" && "$(printf '%s\n' "$cuda_needed" "$cuda" | sort -V | head -n 1)" == "$cuda_needed" ]] ||
+    die driver_old "this machine's NVIDIA driver is too old (it runs CUDA ${cuda:-?}, training needs $cuda_needed): give the machine back and rent one whose image has driver 580 or newer"
+fi
+
 repo="${RUN_HOST_REPO_URL:-https://github.com/piglor/areneon}"
 if [[ ! -e "$dir" ]]; then
   # Made beside its place and moved there when it is whole, so an interrupted start leaves no half checkout under --dir.

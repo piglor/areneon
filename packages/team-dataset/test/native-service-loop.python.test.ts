@@ -8,14 +8,13 @@
 //
 // Needs what `native-wave-e2e.test.ts` needs, with the built worker (`ARENEON_WAVE_WORKER`). The workflow
 // `native-service-loop.yml` sets them and requires them (ARENEON_REQUIRE_NINJASK=1); elsewhere the suite is skipped.
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { admissionHash, readAdmissionLines, readBackendEventLog } from "@areneon/differential";
-import { setMode } from "@areneon/native-engine-bridge";
-import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, engineDataPath, goldenTeamVocabulary, jcs, type Json, loadEngine, resolveFormat } from "@areneon/showdown-bridge";
+import { admissionHash, readAdmissionLines } from "@areneon/differential";
+import { ACTIVE_FORMAT, ACTIVE_OPEN_FORMAT, activeFormatSample, engineDataPath, goldenTeamVocabulary, loadEngine, resolveFormat } from "@areneon/showdown-bridge";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { HAVE_NATIVE, REQUIRED } from "../../native-engine-bridge/test/support.ts";
 import { SAMPLES_DIR } from "../../showdown-bridge/src/samples.ts";
@@ -136,6 +135,12 @@ describe.skipIf(!available)("the training loop on one inference service for the 
       .flatMap((file) => file.toString("utf8").split("\n"))
       .filter((line) => line.includes('"reload_gate"'))
       .map((line) => JSON.parse(line) as { generation: number; gate: string; passed: boolean; pid: number });
+  /** The service processes of a run, in order: each one records once that its environment was checked. */
+  const serviceStarts = (runDir: string): number[] =>
+    [...filesOf(`${runDir}-cache`).values()]
+      .flatMap((file) => file.toString("utf8").split("\n"))
+      .filter((line) => line.includes('"kind":"rinv_cache"'))
+      .map((line) => (JSON.parse(line) as { pid: number }).pid);
   const gates = (runDir: string): string[] =>
     gateEvents(runDir)
       .map((event) => `${event.generation} ${event.gate}${event.passed ? "" : " failed"}`);
@@ -214,6 +219,7 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     expect(gates(persistent)).toEqual(["1 full", "2 probe", "3 probe"]);
     // One process gave all three: the service outlived the learner's phases between them.
     expect(new Set(gateEvents(persistent).map((event) => event.pid)).size).toBe(1);
+    expect(serviceStarts(persistent)).toHaveLength(1);
     expect(json(persistent, "native", "host.json")).toEqual({ format: "native-host/1", hosts: [{ from_generation: 1, host: "service" }] });
   });
 
@@ -221,6 +227,9 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     const fresh = join(dir, "fresh");
     await run(fresh, "--per-generation-process");
     sameRun(fresh);
+    // It is a comparison only if this run did play with a service of its own for each generation.
+    expect(json(fresh, "native", "host.json")).toEqual({ format: "native-host/1", hosts: [{ from_generation: 1, host: "service-per-generation" }] });
+    expect(new Set(serviceStarts(fresh)).size).toBe(GENERATIONS);
     expect(json<{ battle: object }>(fresh, "generations", gen(1), "served-weights.json").battle).not.toHaveProperty("served_weights_digest");
   }, 1_800_000);
 
@@ -259,11 +268,10 @@ describe.skipIf(!available)("the training loop on one inference service for the 
     const moved = join(dir, "moved");
     const first = await start(moved, [], service, 1).ended;
     expect(first.code, first.stderr).toBe(0);
-    // What the operator's switch leaves in the run's event log.
-    const log = join(moved, "backend-events.jsonl");
-    const events = existsSync(log) ? readBackendEventLog(readFileSync(log, "utf8")) : [];
-    const switched = setMode({ events } as never, { at: Math.max(0, ...events.map((event) => event.at)), generation: 1, attempt: 1 }, "showdown", "operator_off").events;
-    writeFileSync(log, switched.map((event) => `${jcs(event as unknown as Json)}\n`).join(""));
+    // The operator's own command. The way back to native is never tried here: it is the owner's decision.
+    const switched = spawnSync(python as string, ["-I", "-m", "areneon_ml.loop", "switch-backend", "--run-dir", moved, "--to", "showdown"], { cwd: ROOT, encoding: "utf8" });
+    expect(switched.status, switched.stderr).toBe(0);
+    expect(JSON.parse(switched.stdout)).toMatchObject({ backend_mode: "showdown", from_generation: 2 });
     await run(moved);
     const nativeGames = [1, 2, 3].map((g) => json<{ native: { native_games: number } }>(moved, "generations", gen(g), "league-run.json").native.native_games);
     expect(nativeGames[0]).toBeGreaterThan(0);
