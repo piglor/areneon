@@ -23,7 +23,7 @@ from __future__ import annotations
 import shutil
 import sys
 import time
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -52,6 +52,7 @@ from areneon_ml.loop.backend_events import (
     append_committed,
     assert_run_lock_held,
     cut_torn_line,
+    known_events,
     read_run_log,
     reconcile_run,
     stage_events,
@@ -1156,15 +1157,18 @@ def _population_inputs(
         raise LoopError(f"population: {exc}") from exc
 
 
-def _lineage_records(run_dir: Path, newest: int) -> list[CheckpointRecord]:
-    """The records of a single lineage's committed generations."""
+def _lineage_paths(run_dir: Path, newest: int) -> list[Path]:
+    """The record files of a single lineage's committed generations."""
     return [
-        read_record(
-            layout.read_json(layout.generation_dir(run_dir, g) / "records" / f"{role}.json")
-        )
+        layout.generation_dir(run_dir, g) / "records" / f"{role}.json"
         for g in range(newest + 1)
         for role in ROLES
     ]
+
+
+def _lineage_records(run_dir: Path, newest: int) -> list[CheckpointRecord]:
+    """The records of a single lineage's committed generations."""
+    return [read_record(layout.read_json(path)) for path in _lineage_paths(run_dir, newest)]
 
 
 def provenance_inputs(
@@ -1193,16 +1197,33 @@ def provenance_graph(run_dir: Path) -> ProvenanceGraph:
         raise LoopError("the run directory holds no committed generation")
     if "members" in newest.manifest:
         found, registry = _population_inputs(run_dir, newest)
-        return ProvenanceGraph([record for record, _ in found], registry)
-    records = _lineage_records(run_dir, newest.generation)
-    tainted = {
-        checkpoint
-        for generation in uncleared_taints(read_run_log(run_dir))
-        for checkpoint in layout.read_json(
-            layout.generation_dir(run_dir, generation) / layout.MANIFEST
-        )["checkpoints"].values()
-    }
-    return ProvenanceGraph(records, sources_registry(run_dir), tainted)
+        return ProvenanceGraph(
+            [record for record, _ in found], registry, _tainted_checkpoints(run_dir, found)
+        )
+    held = [
+        (read_record(layout.read_json(path)), path)
+        for path in _lineage_paths(run_dir, newest.generation)
+    ]
+    return ProvenanceGraph(
+        [record for record, _ in held],
+        sources_registry(run_dir),
+        _tainted_checkpoints(run_dir, held),
+    )
+
+
+def _tainted_checkpoints(
+    run_dir: Path, held: Iterable[tuple[CheckpointRecord, Path]]
+) -> frozenset[str]:
+    """The checkpoints trained on the games of a tainted, uncleared generation of the run: those
+    whose record is in that generation's directory."""
+    folders = [
+        layout.generation_dir(run_dir, g) for g in uncleared_taints(known_events(run_dir).events)
+    ]
+    return frozenset(
+        record.checkpoint_id
+        for record, path in held
+        if any(path.is_relative_to(folder) for folder in folders)
+    )
 
 
 def native_generations(run_dir: Path, newest: int) -> dict[int, bool]:

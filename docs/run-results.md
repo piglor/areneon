@@ -140,7 +140,8 @@ the run config against the hash the indexes name, the sheet configuration (made 
 the loop's own `provenance` export (`--python` names the Python that has `areneon_ml`, default `.venv/bin/python`). Run
 it from a checkout at the run's commit. A run whose newest pair may not be adopted (`loop adoptable` says why) comes back
 all the same: the command warns, and the export in `<out>.pull/` is marked as no evidence for adoption. A run whose
-`backend-events.jsonl` is damaged does not come back (`provenance_failed`) until the log is repaired. The directory appears only when all of it passed. It
+`backend-events.jsonl` holds a wrong line or a broken chain does not come back (`provenance_failed`) until the log is repaired; a torn
+last line is only a warning. The directory appears only when all of it passed. It
 may not exist before, and neither may `<out>.pull`, `<out>.push` or `<out>.watch` from an earlier pull: `output_exists`
 names the one that is in the way. Beside it, `<out>.pull/` holds
 the provenance export and `receipt.json`, which names every object that was checked.
