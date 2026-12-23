@@ -5,6 +5,7 @@
 //! so a regulation switch changes one record and no source file. The record is embedded at build time; one that is
 //! not exactly the expected shape is a typed refusal, never a guess.
 
+use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
 use serde_json::Value;
@@ -125,26 +126,46 @@ const ENGINE_DATA_RECORD: &str = include_str!("../../../config/regulation/engine
 /// The record's repository path, named in every error.
 const ENGINE_DATA_RECORD_PATH: &str = "config/regulation/engine-data.json";
 
-/// The version of the engine-data table a format plays with, from the text of the record the TypeScript bridge and the
-/// Python package read too.
+/// The version of each format, from the text of the record the TypeScript bridge and the Python package read too.
 ///
 /// # Errors
-/// The text is not the record's shape, or it does not name the format.
-fn engine_data_version(text: &str, format: &str) -> Result<u64, String> {
+/// The text is not the record's shape, or any of its formats or versions is malformed.
+fn parse_engine_data_versions(text: &str) -> Result<BTreeMap<String, u64>, String> {
     let refuse = |rule: &str| format!("{ENGINE_DATA_RECORD_PATH}: {rule}");
     let value: Value =
         serde_json::from_str(text).map_err(|_| refuse("the engine-data versions are not JSON"))?;
-    let record = value
+    value
         .as_object()
         .filter(|o| o.len() == 2 && o.get("schema_version").and_then(Value::as_i64) == Some(1))
         .and_then(|o| o.get("versions"))
         .and_then(Value::as_object)
-        .ok_or_else(|| refuse("the engine-data versions are not the record's shape"))?;
-    record
+        .ok_or_else(|| refuse("the engine-data versions are not the record's shape"))?
+        .iter()
+        .map(|(format, version)| {
+            version
+                .as_u64()
+                .filter(|version| is_format_id(format) && (1..=2).contains(version))
+                .map(|version| (format.clone(), version))
+                .ok_or_else(|| {
+                    refuse("the engine-data versions name a format or a version wrongly")
+                })
+        })
+        .collect()
+}
+
+/// The version of the engine-data table a format plays with.
+///
+/// # Errors
+/// The text is not the record's shape, or it does not name the format.
+fn engine_data_version(text: &str, format: &str) -> Result<u64, String> {
+    parse_engine_data_versions(text)?
         .get(format)
-        .and_then(Value::as_u64)
-        .filter(|version| (1..=2).contains(version))
-        .ok_or_else(|| refuse("the record names no engine-data version for this format"))
+        .copied()
+        .ok_or_else(|| {
+            format!(
+                "{ENGINE_DATA_RECORD_PATH}: the record names no engine-data version for this format"
+            )
+        })
 }
 
 /// The active format's engine-data table, relative to the repository root: the one place that decides the file.
@@ -208,6 +229,30 @@ mod tests {
         assert_eq!(on_disk, ENGINE_DATA_RECORD);
     }
 
+    /// The cases the TypeScript and Python readers are held to: a wrong entry of any format refuses the whole record.
+    #[test]
+    fn the_shared_cases_of_versions_are_read_and_refused() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../fixtures/regulation/engine-data-version-cases.json");
+        let cases: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let texts = |name: &str| -> Vec<String> {
+            let list = cases[name].as_array().unwrap();
+            assert!(!list.is_empty());
+            list.iter()
+                .map(|text| text.as_str().unwrap().to_owned())
+                .collect()
+        };
+        for text in texts("accepted") {
+            let versions: Value = serde_json::from_str(&text).unwrap();
+            let read = parse_engine_data_versions(&text).unwrap();
+            assert_eq!(serde_json::to_value(read).unwrap(), versions["versions"]);
+        }
+        for text in texts("refused") {
+            let refused = parse_engine_data_versions(&text).unwrap_err();
+            assert!(refused.starts_with(ENGINE_DATA_RECORD_PATH), "{refused}");
+        }
+    }
+
     #[test]
     fn a_doctored_engine_data_record_is_refused() {
         let good = r#"{"schema_version":1,"versions":{"a":1,"b":2}}"#;
@@ -221,6 +266,7 @@ mod tests {
             (r#"{"schema_version":1,"versions":{"a":1},"x":1}"#, "a"),
             (r#"{"schema_version":1,"versions":{"a":3}}"#, "a"),
             (r#"{"schema_version":1,"versions":{"a":"2"}}"#, "a"),
+            (r#"{"schema_version":1,"versions":{"a":1,"b":3}}"#, "a"),
             (good, "c"),
         ] {
             let refused = engine_data_version(text, format).unwrap_err();
