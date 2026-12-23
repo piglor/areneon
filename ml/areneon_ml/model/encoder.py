@@ -40,6 +40,7 @@ from areneon_ml.model.candidates import (
     EVENTS,
     SLOTS,
     ParsedChoice,
+    SlotAction,
     UnsupportedCandidate,
     parse_choice,
 )
@@ -789,6 +790,41 @@ class _Probe:
     foes: list[tuple[list[int], list[int], list[float]]] = field(default_factory=list)
 
 
+#: One slot's part of a candidate: its category, token and number columns.
+_Part = tuple[list[int], list[int], list[float]]
+
+
+class _Candidates:
+    """The candidates of one query: each distinct slot part once, and where each candidate has it.
+
+    A turn's candidates are pairs of slot actions, so a few parts make up many candidates. A part
+    is a function of the slot, the action's text and the query alone, so it is worked out for the
+    first candidate that holds it. One object serves one query: nothing outlives it.
+    """
+
+    def __init__(self) -> None:
+        self._at: dict[tuple[int, str | None], int] = {}
+        self.parts: list[_Part] = []
+        self.rows: list[int] = []  # SLOTS per candidate: positions in ``parts``
+        self.teams: list[list[int]] = []
+        self.pending: list[float] = []
+
+    def find(self, slot: int, text: str | None) -> int | None:
+        """The position of a part that an earlier candidate held, or None. The text None is the
+        empty part of a team order: no choice has it, so no turn's candidate finds it."""
+        return self._at.get((slot, text))
+
+    def add(self, slot: int, text: str | None, part: _Part) -> None:
+        self.parts.append(part)
+        self._at[(slot, text)] = len(self.parts) - 1
+
+    def column(self, which: int, dtype: torch.dtype, width: int) -> torch.Tensor:
+        """One of the three kinds of column of every candidate, [N, SLOTS, ``width``]."""
+        table = torch.tensor([part[which] for part in self.parts], dtype=dtype)
+        rows = torch.tensor(self.rows, dtype=torch.int64)
+        return table.index_select(0, rows).reshape(len(self.pending), SLOTS, width)
+
+
 class Encoder:
     """Observation + candidates to ``EncodedQuery``: pure and deterministic."""
 
@@ -800,6 +836,7 @@ class Encoder:
         self._exact_index = (
             {name: i for i, name in enumerate(exact_ids(game))} if _exact(config) else {}
         )
+        self._matchup_width = len(_matchup_columns(config))
         self.version = encoder_version(game, self.config)
 
     # -- public --------------------------------------------------------------
@@ -872,14 +909,14 @@ class Encoder:
         request = self._request(state, last_request)
         if value_only:  # no rows, sheet or probe arrays are read (the check above); no candidates
             return self._assemble(
-                observation["kind"], state, field_features, [], None, None, hist=hist
+                observation["kind"], state, field_features, _Candidates(), None, None, hist=hist
             )
         rows = self._rows(query)
         sheet = self._sheet_columns(query, state)
         probe = self._probe(query, request, state) if _reads_arrays(self.config) else None
-        candidates = [
-            self._candidate(c, request, wanted, state, rows, probe) for c in query["candidates"]
-        ]
+        candidates = _Candidates()
+        for candidate in query["candidates"]:
+            self._candidate(candidates, candidate, request, wanted, state, rows, probe)
         if probe is not None and set(probe.blocks) != probe.used:
             raise EncodingError("the outcomes name a move part no candidate has")
         return self._assemble(
@@ -1469,69 +1506,92 @@ class Encoder:
         token = request.order[ally]
         return -1 if state.own.roster[token].fainted else token
 
-    def _candidate(  # noqa: PLR0912, PLR0913, PLR0917
+    def _candidate(  # noqa: PLR0913, PLR0917
         self,
+        found: _Candidates,
         candidate: Mapping[str, Any],
         request: _Request,
         kind: str,
         state: BattleState,
         rows: dict[rows_of.RowKey, rows_of.Row] | None = None,
         probe: _Probe | None = None,
-    ) -> tuple[list[list[int]], list[list[int]], list[int], float, list[list[float]]]:
-        parsed: ParsedChoice = parse_choice(candidate["choice"])
-        if (parsed.kind == "team") != (kind == "preview"):
-            raise EncodingError(f"a {parsed.kind} candidate in a {kind} query")
+    ) -> None:
+        """Add one candidate to ``found``; its parts are worked out in slot order, so the first
+        part that cannot be encoded is the one refused."""
+        choice = candidate["choice"]
+        texts: Sequence[str | None] = choice.split(", ")
+        # Two parts that earlier candidates held were parsed, and are of this query's kind.
+        known = [found.find(slot, text) for slot, text in enumerate(texts)]
+        team = [-1] * self.config.max_picks
+        if len(known) != SLOTS or None in known:
+            parsed: ParsedChoice = parse_choice(choice)
+            if (parsed.kind == "team") != (kind == "preview"):
+                raise EncodingError(f"a {parsed.kind} candidate in a {kind} query")
+            if parsed.kind == "team":
+                if len(parsed.team) > self.config.max_picks:
+                    raise UnsupportedCandidate("a team order picks more Pokémon than max_picks")
+                for place, position in enumerate(parsed.team):
+                    team[place] = self._token(request, position)
+                texts, actions = [None] * SLOTS, (SlotAction("pass"),) * SLOTS
+            else:
+                actions = parsed.slots
+            for slot, (text, action) in enumerate(zip(texts, actions, strict=True)):
+                if found.find(slot, text) is None:
+                    found.add(slot, text, self._part(slot, action, request, state, rows, probe))
+            known = [found.find(slot, text) for slot, text in enumerate(texts)]
+        found.rows += [at for at in known if at is not None]
+        found.teams.append(team)
+        found.pending.append(1.0 if candidate["pending"] else 0.0)
+
+    def _part(  # noqa: PLR0913, PLR0917
+        self,
+        slot: int,
+        action: SlotAction,
+        request: _Request,
+        state: BattleState,
+        rows: dict[rows_of.RowKey, rows_of.Row] | None,
+        probe: _Probe | None,
+    ) -> _Part:
+        """The columns of one slot's action."""
         config = self.config
-        cat = [[0] * len(self.layout.cand_cat) for _ in range(SLOTS)]
-        tok = [[-1] * len(self.layout.cand_tok) for _ in range(SLOTS)]
+        cat = [0] * len(self.layout.cand_cat)
+        tok = [-1] * len(self.layout.cand_tok)
+        num = [0.0] * len(self.layout.cand_num)
         targeted = len(self.layout.cand_tok) > BASE_CAND_TOKENS
-        num: list[list[float]] = [[0.0] * len(self.layout.cand_num) for _ in range(SLOTS)]
-        team = [-1] * config.max_picks
-        matchup = len(_matchup_columns(config))
-        if parsed.kind == "team":
-            if len(parsed.team) > config.max_picks:
-                raise UnsupportedCandidate("a team order picks more Pokémon than max_picks")
-            for place, position in enumerate(parsed.team):
-                team[place] = self._token(request, position)
-        else:
-            for slot, action in enumerate(parsed.slots):
-                if action.kind == "pass":
-                    continue
-                cat[slot][0] = 1 if action.kind == "move" else 2
-                tok[slot][0] = self._token(request, slot + 1)
-                assert action.index is not None  # a move or switch always has its index
-                if action.kind == "switch":
-                    tok[slot][1] = self._token(request, action.index)
-                    if probe is not None:  # the switch-in's token holds its threats and speeds
-                        self._need_speeds(probe, action.index - 1, False)
-                    continue
-                moves = request.moves[slot] if slot < len(request.moves) else []
-                if action.index > min(len(moves), config.max_moves):
-                    raise UnsupportedCandidate("a candidate names a move the request lacks")
-                cat[slot][1] = moves[action.index - 1]
-                cat[slot][2] = action.index
-                cat[slot][3] = 0 if action.target is None else TARGET_OFFSET + action.target
-                cat[slot][4] = 0 if action.event is None else 1 + EVENTS.index(action.event)
-                if targeted:
-                    tok[slot][BASE_CAND_TOKENS] = self._target_token(
-                        action.target, request, slot, state
-                    )
-                if matchup:
-                    cat[slot][BASE_CAND_COLUMNS : BASE_CAND_COLUMNS + matchup] = self._matchup(
-                        cat[slot][1], tok[slot][0], request, slot, state
-                    )
-                if rows is not None:
-                    kinds, num[slot] = self._feature_part(rows, request, slot, action, state)
-                    start = BASE_CAND_COLUMNS + matchup
-                    cat[slot][start : start + SLOTS] = kinds
-                    if probe is not None:
-                        self._probe_part(probe, slot, action, cat[slot], num[slot], start + SLOTS)
-                        if self.layout.outcome:
-                            at = start + SLOTS + 1 + SLOTS  # after the priority columns
-                            self._outcome_part(
-                                probe, state, slot, action, tok[slot][0], cat[slot], num[slot], at
-                            )
-        return cat, tok, team, 1.0 if candidate["pending"] else 0.0, num
+        matchup = self._matchup_width
+        if action.kind == "pass":
+            return cat, tok, num
+        cat[0] = 1 if action.kind == "move" else 2
+        tok[0] = self._token(request, slot + 1)
+        assert action.index is not None  # a move or switch always has its index
+        if action.kind == "switch":
+            tok[1] = self._token(request, action.index)
+            if probe is not None:  # the switch-in's token holds its threats and speeds
+                self._need_speeds(probe, action.index - 1, False)
+            return cat, tok, num
+        moves = request.moves[slot] if slot < len(request.moves) else []
+        if action.index > min(len(moves), config.max_moves):
+            raise UnsupportedCandidate("a candidate names a move the request lacks")
+        cat[1] = moves[action.index - 1]
+        cat[2] = action.index
+        cat[3] = 0 if action.target is None else TARGET_OFFSET + action.target
+        cat[4] = 0 if action.event is None else 1 + EVENTS.index(action.event)
+        if targeted:
+            tok[BASE_CAND_TOKENS] = self._target_token(action.target, request, slot, state)
+        if matchup:
+            cat[BASE_CAND_COLUMNS : BASE_CAND_COLUMNS + matchup] = self._matchup(
+                cat[1], tok[0], request, slot, state
+            )
+        if rows is not None:
+            kinds, num = self._feature_part(rows, request, slot, action, state)
+            start = BASE_CAND_COLUMNS + matchup
+            cat[start : start + SLOTS] = kinds
+            if probe is not None:
+                self._probe_part(probe, slot, action, cat, num, start + SLOTS)
+                if self.layout.outcome:
+                    at = start + SLOTS + 1 + SLOTS  # after the priority columns
+                    self._outcome_part(probe, state, slot, action, tok[0], cat, num, at)
+        return cat, tok, num
 
     def _probe_part(  # noqa: PLR0913, PLR0917
         self, probe: _Probe, slot: int, action: Any, cat: list[int], num: list[float], at: int
@@ -1613,9 +1673,7 @@ class Encoder:
         kind: str,
         state: BattleState,
         field_features: tuple[list[int], list[float]],
-        candidates: list[
-            tuple[list[list[int]], list[list[int]], list[int], float, list[list[float]]]
-        ],
+        candidates: _Candidates,
         probe: _Probe | None = None,
         sheet: list[tuple[list[int], list[float]]] | None = None,
         hist: history_of.HistoryView | None = None,
@@ -1640,7 +1698,6 @@ class Encoder:
             ]
         except history_of.HistoryError as exc:
             raise EncodingError(str(exc)) from exc
-        n = len(candidates)
         return EncodedQuery(
             kind=kind,
             n_own=len(own),
@@ -1665,20 +1722,14 @@ class Encoder:
             ),
             field_cat=torch.tensor(field_cat, dtype=torch.int64),
             field_num=torch.tensor(field_num, dtype=torch.float32),
-            cand_cat=torch.tensor([c[0] for c in candidates], dtype=torch.int64).reshape(
-                n, SLOTS, len(self.layout.cand_cat)
+            cand_cat=candidates.column(0, torch.int64, len(self.layout.cand_cat)),
+            cand_tok=candidates.column(1, torch.int64, len(self.layout.cand_tok)),
+            team_tok=torch.tensor(candidates.teams, dtype=torch.int64).reshape(
+                len(candidates.teams), self.config.max_picks
             ),
-            cand_tok=torch.tensor([c[1] for c in candidates], dtype=torch.int64).reshape(
-                n, SLOTS, len(self.layout.cand_tok)
-            ),
-            team_tok=torch.tensor([c[2] for c in candidates], dtype=torch.int64).reshape(
-                n, self.config.max_picks
-            ),
-            pending=torch.tensor([c[3] for c in candidates], dtype=torch.float32),
+            pending=torch.tensor(candidates.pending, dtype=torch.float32),
             cand_num=(
-                torch.tensor([c[4] for c in candidates], dtype=torch.float32).reshape(
-                    n, SLOTS, len(self.layout.cand_num)
-                )
+                candidates.column(2, torch.float32, len(self.layout.cand_num))
                 if self.layout.cand_num
                 else None
             ),
