@@ -60,6 +60,7 @@ from .support import (
     observation,
     request_points,
     sample,
+    version_1_game,
 )
 from .test_encoder import PAIRS, kind_of, pair_query, same
 from .test_options import TODAY_ENCODER_VERSION
@@ -72,7 +73,7 @@ def game2() -> GameData:
 
 @cache
 def game1() -> GameData:
-    return GameData.from_table(json.loads((FORMAT_DIR / "engine-data.json").read_text()))
+    return version_1_game()
 
 
 ON = replace(TINY_ENCODER, options=read_options("encoder", {EXACT_VOLATILES: True}))
@@ -98,7 +99,7 @@ def field_col(prefix: str, name: str) -> int:
 
 
 def test_with_the_option_absent_everything_is_today_s() -> None:
-    assert encoder_version(game1(), TINY_ENCODER) == TODAY_ENCODER_VERSION
+    assert encoder_version(game2(), TINY_ENCODER) == TODAY_ENCODER_VERSION
     assert Layout.of(TINY_ENCODER, game2()) == Layout.of(TINY_ENCODER)
     assert "options" not in TINY_ENCODER.as_dict()
     assert "exact_volatiles" not in json.dumps(Layout.of(TINY_ENCODER).as_dict())
@@ -437,7 +438,7 @@ def test_the_checkpoint_is_format_two_and_loads_only_under_the_option() -> None:
 
 # -- golden values -----------------------------------------------------------------------
 # Pinned like the encoder's: if one fails, the features changed. Review the diff, then re-pin.
-GOLDEN_VERSION = "enc1:4a9d793394a021b0a626f6da1701ff39156d1d88c93b719f1b194873f45af632"
+GOLDEN_VERSION = "enc3:4f5d34b9d8ca46dc2f61c7fef4349d915d28c533db03ee42df1e43d44afec6d0"
 GOLDEN_BATTLE = "5bf376947b1a07b7cb3260d5531fcad720aa876356c6d1361355a1ab3014e659"
 GOLDEN_PLAYED = "cf869e74924e7c11969b982341dec73de48cc1c2691f9422fdf070b6e4a81491"
 

@@ -8,16 +8,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
-import { GOLDEN_DIR } from "../../src/golden.ts";
+import { GOLDEN_FORMAT } from "../../src/golden.ts";
 import { loadEngine } from "../../src/engine.ts";
 import { featureSetup } from "../../src/league-generation.ts";
 import { SAMPLES_DIR } from "../../src/samples.ts";
 import { readTrainingRunConfig } from "../../src/training-run-config.ts";
 import { activeFormatSample } from "../../src/active-sample.ts";
+import { engineDataPath } from "../../src/engine-data.ts";
 
 const ROOT = fileURLToPath(new URL("../../../../", import.meta.url));
 const PYTHON = join(ROOT, ".venv/bin/python");
-const DATA = join(GOLDEN_DIR, "engine-data.json");
+const DATA = engineDataPath(GOLDEN_FORMAT);
 const env = { ...(process.env.SHOWDOWN_DIR ? { SHOWDOWN_DIR: process.env.SHOWDOWN_DIR } : {}) };
 
 interface Summary {

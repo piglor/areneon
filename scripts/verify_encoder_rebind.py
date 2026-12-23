@@ -70,6 +70,9 @@ OLD_FORMAT = "history-facts/2"
 #: The facts format the cut moved to. The audit measures the working tree against the old cut, so it
 #: holds only while the tree runs this format; the record it wrote is a historical one after that.
 NEW_FORMAT = "history-facts/3"
+# The record was made under encoder format 1: its versions are stated under it, whatever the
+# current `ENCODER_FORMAT` is (the record belongs to the older code, see the architecture doc).
+RECORD_ENCODER_FORMAT = 1
 TABLES = ("engine-data", "engine-data-2")
 SIDE_TABLES = HISTORY_DIR / f"reducer-data.{OLD_COMMIT[:8]}"
 SIDE_FILES = tuple(
@@ -521,8 +524,8 @@ def measure(
         if old_encoder.layout.as_dict() != new_encoder.layout.as_dict():
             result.data_fields_differing.append(f"layout of {spec.name}")
         result.versions[spec.name] = (
-            encoder_version(old_data, spec.config, OLD_FORMAT),
-            encoder_version(new_data, spec.config),
+            encoder_version(old_data, spec.config, OLD_FORMAT, RECORD_ENCODER_FORMAT),
+            encoder_version(new_data, spec.config, NEW_FORMAT, RECORD_ENCODER_FORMAT),
         )
         part: dict[str, Any] = {"jobs": 0, "records": 0, "digests": {}}
         result.parts[spec.name] = part

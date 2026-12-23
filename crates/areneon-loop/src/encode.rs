@@ -211,6 +211,36 @@ fn leak_history(h: &HistoryData<'_>) -> &'static HistoryData<'static> {
         protect_breaker_moves: leak_list(h.protect_breaker_moves),
         volatile_not_copied: leak_list(h.volatile_not_copied),
         shed_tail_copies: leak_list(h.shed_tail_copies),
+        smart_target_moves: leak_list(h.smart_target_moves),
+        multiaccuracy_moves: Box::leak(
+            h.multiaccuracy_moves
+                .iter()
+                .map(|(m, n)| (leak_str(m), *n))
+                .collect::<Vec<(&'static str, i64)>>()
+                .into_boxed_slice(),
+        ),
+        field_activations: Box::leak(
+            h.field_activations
+                .iter()
+                .map(|(m, n)| (leak_str(m), *n))
+                .collect::<Vec<(&'static str, i64)>>()
+                .into_boxed_slice(),
+        ),
+        protocol_starts: leak_list(h.protocol_starts),
+        volatile_overwrites: Box::leak(
+            h.volatile_overwrites
+                .iter()
+                .map(|(m, ids)| (leak_str(m), leak_list(ids)))
+                .collect::<Vec<(&'static str, &'static [&'static str])>>()
+                .into_boxed_slice(),
+        ),
+        field_removals: Box::leak(
+            h.field_removals
+                .iter()
+                .map(|(m, ids)| (leak_str(m), leak_list(ids)))
+                .collect::<Vec<(&'static str, &'static [&'static str])>>()
+                .into_boxed_slice(),
+        ),
     }))
 }
 

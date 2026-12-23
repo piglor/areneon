@@ -4,9 +4,8 @@ import { type Engine, exportFormTable, type ParsedMechanicsQuery, queryFacts, ty
 
 export interface SheetsProfile {
   battles: number;
-  /** Distinct queries the builders issued, the declared-ability ones among them (the native probe never answers those). */
+  /** Distinct queries the builders issued, answered by the native probe or not. */
   issued: number;
-  declared_ability: number;
   /** The queries the ledger took, and those of them the pinned probe refused (the native refusal must be the same). */
   taken: number;
   refused: number;
@@ -21,7 +20,7 @@ export interface SheetsProfile {
 
 export interface CorpusProfile {
   report: Record<TeamSheets, SheetsProfile>;
-  battle(sheets: TeamSheets, issued: number, declaredAbility: number): void;
+  battle(sheets: TeamSheets, issued: number): void;
   query(sheets: TeamSheets, query: ParsedMechanicsQuery, answered: boolean): void;
 }
 
@@ -30,18 +29,17 @@ export function newProfile(engine: Engine, formatId: string): CorpusProfile {
   const toId = (name: string): string => name.toLowerCase().replace(/[^a-z0-9]+/g, "");
   const forms = Object.values(exportFormTable(engine, formatId).battle_formes).flat().map(toId).sort();
   const empty = (): SheetsProfile => ({
-    ...{ battles: 0, issued: 0, declared_ability: 0, taken: 0, refused: 0, mega_defenders: 0, defenders_with_status: 0, defender_items: 0, defender_abilities: 0 },
+    ...{ battles: 0, issued: 0, taken: 0, refused: 0, mega_defenders: 0, defenders_with_status: 0, defender_items: 0, defender_abilities: 0 },
     forms: Object.fromEntries(forms.map((form) => [form, { attacker: 0, defender: 0 }])),
   });
   const report = { closed: empty(), open: empty() };
   const seen = { closed: { items: new Set<string>(), abilities: new Set<string>() }, open: { items: new Set<string>(), abilities: new Set<string>() } };
   return {
     report,
-    battle(sheets, issued, declaredAbility) {
+    battle(sheets, issued) {
       const p = report[sheets];
       p.battles++;
       p.issued += issued;
-      p.declared_ability += declaredAbility;
     },
     query(sheets, query, answered) {
       const p = report[sheets];

@@ -32,6 +32,7 @@ export {
   type EngineData,
   EngineDataError,
   engineDataHash,
+  engineDataPath,
   engineDataSummary,
   exportEngineData,
   readEngineData,
