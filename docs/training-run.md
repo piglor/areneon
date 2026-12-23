@@ -283,6 +283,10 @@ and skips it.
   policy input, never training data (the training loader refuses it), and it
   stays under the progress root.
 
+**One match alone.** `--only-match actor-rule-argmax` plays that match and nothing else, in a quarter of the time; the other
+names are `actor-rule-sample`, `random-legal-argmax` and `random-legal-sample`. Its games are the ones the whole evaluation plays in
+that match. It is refused beside an option that adds or changes matches, and needs a `--progress-dir` of its own.
+
 **What is played.** Four matches per generation: `random-legal@v1` and
 `actor-rule@v1`, each against the pair in sample mode (temperature 1, as in
 training) and in argmax mode. With `--previous-matches`, from generation 1 on,

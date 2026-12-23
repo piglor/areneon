@@ -26,8 +26,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
 
-from areneon_ml.loop.native_service import SERVICE_MODULE
-
 from scripts import run_host
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -84,7 +82,7 @@ def service_command(root: Path, python: Path, format_id: str, table: Path) -> li
         f"PYTHONPATH={':'.join(map(str, paths))}",
         str(python),
         "-m",
-        SERVICE_MODULE,
+        run_host.SERVICE_MODULE,
         *named,
     ]
 
