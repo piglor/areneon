@@ -38,9 +38,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 150
     env:
-      AFTER: 30bd43698ee44286607c0a376eccdf0d3052540a  # the module of the change
-      BEFORE: da610e90ab21762218411fabb43254517eb48d36  # its parent
-      BEFORE_MODULE: 97342b252f36ddb716ed8ed6e4350bf6c9366ba0  # the same crates as BEFORE
+      AFTER: f85b2c50f9556d0ae183fbd1d8087422dc825abd  # closed and open games together
+      BEFORE: 9178c09a1798b2f28df671636c8e9641f63c8a4c  # records sent as games end
+      BEFORE_MODULE: 30bd43698ee44286607c0a376eccdf0d3052540a  # the same crates as BEFORE
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

@@ -36,9 +36,19 @@ stage = st.make_stage(root, "stream", config, st.smoke_plan(ns["plan"]), ns["ins
 training = st.train(
     stage,
     4,
-    lambda step: np.run_step(dataclasses.replace(step, argv=(*step.argv, "--no-memory-guard"))),
+    lambda step: np.run_step(
+        dataclasses.replace(step, argv=(*step.argv, "--no-memory-guard", "--profile"))
+    ),
 )
 print("TRAINING", json.dumps(training), flush=True)
+for f in sorted((stage.ctx.run_dir / "metrics").glob("g*.json")):
+    m = json.loads(f.read_text())
+    print(
+        "PROFILE",
+        f.name,
+        json.dumps({k: m.get(k) for k in ("phase_ms", "counts", "profile")}),
+        flush=True,
+    )
 print("weights ready after", round((time.monotonic() - T0) / 60, 1), "minutes", flush=True)
 
 worker = root / ".tmp/loop-py/bin/areneon-wave-worker"
@@ -234,49 +244,10 @@ for workers, writers in ((1, 1), (3, 2)):
         shown = threads.end(sum(g["decisions"] for g in out["generations"]) if out else 1)
         print("THREADS", f"w{workers}-{side}-{n}", json.dumps(shown), flush=True)
         runs.append((out, found))
-tasks = root / ".tmp/trial-tasks"
-tasks.mkdir()
-os.environ["TRIAL_TASKS"] = str(tasks)
-play("tasks", "stats")
-del os.environ["TRIAL_TASKS"]
 assert all(found for _, found in runs), "a run was void"
 reference = runs[0][1]
 for out, found in runs:
     differ = sorted(n for n in reference.keys() | found.keys() if reference.get(n) != found.get(n))
     print(
         "COMPARED", out["run"], len(found), "files,", len(differ), "differ", differ[:12], flush=True
-    )
-script = "packages/team-dataset/scripts/trial-rebuild.ts"
-node = {**os.environ, **stage.ctx.env}
-for variant in ("", "table", "compare", "table,compare", "", "table", "compare", "table,compare"):
-    subprocess.run(["node", script, str(tasks), variant], cwd=root, env=node, check=True)
-subprocess.run(
-    ["node", script, str(tasks), ""], cwd=root, env={**node, "TRIAL_COUNT": "1"}, check=True
-)
-profiles = root / ".tmp/trial-profile"
-argv = ["node", "--cpu-prof", f"--cpu-prof-dir={profiles}", script, str(tasks), "table,compare"]
-subprocess.run(argv, cwd=root, env=node, check=True)
-profile = json.loads(next(profiles.glob("*.cpuprofile")).read_text())
-nodes = {n["id"]: n for n in profile["nodes"]}
-parent = {c: n["id"] for n in profile["nodes"] for c in n.get("children", [])}
-name = lambda n: (
-    n["callFrame"]["functionName"]
-    + " "
-    + n["callFrame"]["url"].rsplit("/", 1)[-1]
-    + ":"
-    + str(n["callFrame"]["lineNumber"])
-)
-whole, own = {}, {}
-for node, dt in zip(profile["samples"], profile["timeDeltas"]):
-    own[name(nodes[node])] = own.get(name(nodes[node]), 0) + dt / 1000
-    seen, at = set(), node
-    while at is not None:
-        seen.add(name(nodes[at]))
-        at = parent.get(at)
-    for n in seen:
-        whole[n] = whole.get(n, 0) + dt / 1000
-for label, table in (("INCLUSIVE", whole), ("SELF", own)):
-    print(
-        label,
-        json.dumps({k: round(v) for k, v in sorted(table.items(), key=lambda kv: -kv[1])[:110]}),
     )
