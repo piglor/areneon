@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join, relative } from "node:path";
-import { type Engine, goldenTeamVocabulary, nativeLedgerPath, resolveFormat, type TrainingRunConfig } from "@areneon/showdown-bridge";
+import { battleBackendOf, type Engine, goldenTeamVocabulary, nativeLedgerPath, resolveFormat, type TrainingRunConfig } from "@areneon/showdown-bridge";
 import { readerSha256 } from "../../public-state/src/index.ts";
 import { createBeliefFeatures } from "./belief-features.ts";
 import { REPO_ROOT } from "./fixtures.ts";
@@ -47,7 +47,7 @@ export function nativeSheetConfig(engine: Engine, config: TrainingRunConfig): Na
   };
   const bytes = (path: string): Buffer => readFileSync(join(REPO_ROOT, path));
   const { header } = JSON.parse(bytes(paths.routing_ledger).toString("utf8").split("\n", 1)[0] as string) as { header: { admission_hash: string } };
-  if (config.generation.backends?.[0]?.admission_hash !== header.admission_hash) throw new NativeSheetConfigError("the run's native backend is not the one the live routing ledger admits");
+  if (battleBackendOf(config)?.admission_hash !== header.admission_hash) throw new NativeSheetConfigError("the run's native backend is not the one the live routing ledger admits");
   const { shown_species: _beside, ...members } = paths;
   return { ...members, features_hash, sha256: Object.fromEntries(FILES.map((file) => [file, createHash("sha256").update(bytes(paths[file])).digest("hex")])) as NativeSheetConfig["sha256"] };
 }

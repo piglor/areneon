@@ -82,6 +82,7 @@ def test_a_missing_key_or_file_is_refused(tmp_path: Path) -> None:
 
 # ---- the start ----
 
+PROBE = {"kind": "probe-native", "admission_hash": "3" * 64}
 CONFIG: dict[str, Any] = {
     "seeds": {"run_key": "a-run"},
     "lineage_id": "public-main",
@@ -165,6 +166,7 @@ def test_each_broken_start_has_its_own_code(
         ({"team_dataset": None}, ("dataset_missing",)),
         ({"team_dataset": {"path": "other"}}, ("dataset_missing",)),
         ({"generation": {"backends": [{"admission_hash": "2" * 64}]}}, ("ledger_other",)),
+        ({"generation": {"backends": [{"admission_hash": LEDGER}, PROBE]}}, ("probe_not_served",)),
     ],
 )
 def test_a_config_that_is_not_the_declared_public_run_is_refused(

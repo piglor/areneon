@@ -26,7 +26,7 @@ if score == "hang":
     time.sleep(60)
 if score is None:
     sys.exit(3)
-args = dict(zip(sys.argv[2::2], sys.argv[3::2]))
+args = dict(zip(sys.argv[3::2], sys.argv[4::2]))
 sample = {"match_id": f"anchor-g{args['--anchors']}-sample", "score_ppm": score}
 other = {"match_id": f"anchor-g{args['--anchors']}-argmax", "score_ppm": 1}
 print(json.dumps({"generations": [{"matches": [other, sample]}]}))
@@ -63,13 +63,20 @@ def test_the_newest_pair_plays_its_own_earlier_pair_at_every_fifth_generation(
     assert play(plateau, 5, 600_000) is None
     args = json.loads((plateau.folder / "args.json").read_text())
     assert args[0] == "progress"
-    named = dict(zip(args[1:-3:2], args[2:-3:2], strict=True))
+    assert args[1] == "--allow-pruned"
+    named = dict(zip(args[2:-3:2], args[3:-3:2], strict=True))
     assert (named["--generation"], named["--anchors"], named["--anchor-games"]) == ("5", "0", "200")
     assert args[-3:] == ["--engine-data", "data.json", "--node=node24"]
     assert plateau.results == [(5, 600_000)]
     assert plateau.notes == ["generation 5: scores 60.0% against generation 0"]
     assert plateau.step(9) is None
     assert plateau.playing is None
+
+
+def test_a_match_is_always_played_with_the_teams_of_the_run() -> None:
+    """Another team dataset is never handed on, so the record is of the run's own teams."""
+    other = ["--eval-dataset-dir", "x", "--eval-dataset-hash=y", "--node", "node24"]
+    assert shared_options(other) == ["--node", "node24"]
 
 
 def test_only_results_in_a_row_under_the_limit_stop_the_run(plateau: Plateau) -> None:

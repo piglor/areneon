@@ -133,6 +133,33 @@ impl OwnedPublicData {
         };
         f(&data)
     }
+
+    /// The borrowed form for the life of the process: for readers that live as long as their game. Made once per run.
+    #[must_use]
+    pub fn leaked(&self) -> &'static PublicData<'static> {
+        let own: &'static Self = Box::leak(Box::new(self.clone()));
+        let list = |of: &'static [String]| -> &'static [&'static str] {
+            Box::leak(
+                of.iter()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>()
+                    .into_boxed_slice(),
+            )
+        };
+        let species: Vec<(&'static str, &'static str)> = own
+            .species
+            .iter()
+            .map(|(id, base)| (id.as_str(), base.as_str()))
+            .collect();
+        Box::leak(Box::new(PublicData {
+            species: Box::leak(species.into_boxed_slice()),
+            terrains: list(&own.terrains),
+            volatile_copy: own.copy.as_ref().map(|(not_copied, shed)| VolatileCopy {
+                not_copied: list(not_copied),
+                shed_tail_copies: list(shed),
+            }),
+        }))
+    }
 }
 
 /// JavaScript truthiness of a parsed JSON value (`undefined` is `None`).

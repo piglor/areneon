@@ -37,6 +37,8 @@ export const HOMES = /^packages\/native-engine-bridge\/|^ml\/areneon_ml\/native_
 export const ALLOWED_USERS = new Set([
   // The training play script (N7 S7 wires it here; named now so the scan never needs loosening).
   "packages/team-dataset/scripts/play-generation.ts",
+  // What a difference in the check with the run's own model revokes: the loop's driver asks for it. It reads two files, resumes the standing and prints.
+  "packages/team-dataset/src/own-model-check.ts",
   // The admission and measurement tools of the backend (see isolation.test.ts).
   "packages/team-dataset/src/native-campaign.ts",
   "packages/team-dataset/src/native-campaign-cli.ts",
@@ -59,6 +61,12 @@ export const ALLOWED_USERS = new Set([
   "ml/areneon_ml/loop/native_run.py",
   // The record of which host plays a run's native generations: it reads the driver's own settings (NativeRun) and writes one file, and imports no engine.
   "ml/areneon_ml/loop/native_host.py",
+  // The operator's switch between native and Showdown play: it reads the run's config and appends one event to its log, and imports no engine.
+  "ml/areneon_ml/loop/switch_backend.py",
+  // The check of the engine with the run's own model: its declaration, its result and its deadline. It reads the run's config and records, and imports no engine.
+  "ml/areneon_ml/loop/own_model_check.py",
+  // May a pair be adopted: it reads the kept summaries for the tensor audit and imports no engine.
+  "ml/areneon_ml/loop/adoption.py",
   // How the driver starts the play session of a run on the inference service: it checks that the service command names the service's module and passes it on, and imports no engine.
   "ml/areneon_ml/loop/native_service.py",
   // The schedule of the tensor audit: it reads the committed generations' records and imports no engine.

@@ -306,7 +306,7 @@ _SIMULATOR_OPTIONAL = ("routing_format", "tier")
 
 
 def native_simulators(
-    config: RunConfig, counts: Mapping[str, int] | None
+    config: RunConfig, counts: Mapping[str, int] | None, *, audited: bool = True
 ) -> tuple[dict[str, Any], ...] | None:
     """The simulators beside the pinned Showdown that played a generation's training games
     (ADR-031 section 4), for the records of the pair it trained.
@@ -314,12 +314,17 @@ def native_simulators(
     ``counts``: the ``native`` block of its league-run record. A generation all of whose games
     were routed to Showdown names none, like its ``training_set_hashes`` name no earlier set: what
     came before is read from the ancestry.
+
+    ``audited``: whether the play had a tensor audit. Without one the simulator names no tier,
+    which every reader takes as no proof of the full one: such a pair starts no lineage and is
+    not adopted.
     """
     if counts is None or counts["native_games"] == 0:
         return None
+    optional = _SIMULATOR_OPTIONAL if audited else ("routing_format",)
     return tuple(
         {key: entry[key] for key in _SIMULATOR}
-        | {key: entry[key] for key in _SIMULATOR_OPTIONAL if key in entry}
+        | {key: entry[key] for key in optional if key in entry}
         for entry in config.raw["generation"]["backends"]
         if entry["kind"] == "battle-native"
     )

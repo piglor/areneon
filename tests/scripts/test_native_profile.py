@@ -64,7 +64,9 @@ def test_a_runtime_with_fewer_than_eight_vcpus_is_refused() -> None:
     ("smi", "index"),
     [
         ("CUDA Version: 13.0", "cu130"),
-        ("| NVIDIA-SMI 570 Driver Version: 570.1  CUDA Version: 12.8 |", "cu128"),
+        ("| NVIDIA-SMI 570 Driver Version: 570.1  CUDA Version: 12.8 |", "cu126"),
+        ("CUDA Version: 12.9", "cu126"),
+        ("| NVIDIA-SMI 610.1  KMD Version: 610.1  CUDA UMD Version: 13.3 |", "cu130"),
         ("CUDA Version: 12.7", "cu126"),
         ("CUDA Version: 12.6", "cu126"),
         ("CUDA Version: 14.2", "cu130"),

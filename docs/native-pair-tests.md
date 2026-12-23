@@ -17,6 +17,8 @@ The marks, the number of games and the steps per group are in `config/differenti
 
 The command plays no game. It reads what two other commands leave.
 
+`docs/native-pair-campaign.md` has one command that does all of this, and then plays the pair's part of the campaign.
+
 ```bash
 RUN=<run directory>; G=<generation>; ED=<engine-data table the run was trained with>
 
@@ -51,7 +53,7 @@ the command writes beside `--out` as `pair-tests.health.json`; `t2.record_sha256
 `t3.shards_sha256` are the shards. **Keep these files, and give them to the ledger step:**
 
 ```bash
-node packages/team-dataset/scripts/native-campaign.ts ledger ... --pair-tests pair-tests.json \
+node packages/team-dataset/scripts/native-campaign.ts ledger ... --pair-campaign files.json --pair-tests pair-tests.json \
   --pair-tests-health pair-tests.health.json --pair-tests-evaluation progress.json --pair-tests-shards t3.jsonl
 ```
 
