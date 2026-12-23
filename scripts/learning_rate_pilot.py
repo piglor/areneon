@@ -589,7 +589,7 @@ class Session:
             sum(row["seconds"] for row in self.rows(run)) for run in self.runs() if self.rows(run)
         ]
         # A quarter more: the time between the generations and the last matches are not in it.
-        return self.clock() + 1.25 * runs * max(took) <= self.deadline
+        return bool(self.clock() + 1.25 * runs * max(took) <= self.deadline)
 
 
 def end(child: Any, kill: Callable[[int, int], None] = os.killpg, patience: float = 60) -> None:

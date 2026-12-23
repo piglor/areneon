@@ -43,7 +43,7 @@ Two short runs, two generations each, on the machine you mean to rent for the re
 the training teams are public and synthetic, and only small records go home. **The weights stay on the machine and are deleted
 with it.** If you want to keep them, copy them home with `scp` before you destroy the machine; never put them into a Release.
 
-Nothing below has to be filled in, except the address of your machine in the last command. The runs have 2,304 games per generation and need
+Nothing below has to be filled in, except the learning rate and the address of your machine in the last command. The runs have 2,304 games per generation and need
 a GPU with 24 GB or more.
 
 - [ ] **[owner]** Rent the machine and set the provider's own limit on runtime or spending to the most the trial may take. Log in by
@@ -51,11 +51,12 @@ a GPU with 24 GB or more.
 - [ ] Set it up, about half an hour: paste the block that `--ready` printed (above). If it refuses the machine, give the machine back
   now.
 - [ ] Make the two runs' files. `trial-sheet` reads the opponent's sheet, and plays open and closed games from the start: a real
-  run plays its closed games only later, and they are the slower ones. `trial-control` plays closed games only:
+  run plays its closed games only later, and they are the slower ones. `trial-control` plays closed games only. `<NAME>` is the
+  learning rate that won the pilot, `steady` or `rising` (`config/experiments/learning-rate-pilot.json`):
 
   ```bash
   cd ~/areneon
-  .venv/bin/python -m scripts.trial prepare
+  .venv/bin/python -m scripts.trial prepare --learning-rate <NAME>
   { lscpu; uptime; nvidia-smi; } > .tmp/trial/machine.txt
   ```
 
@@ -181,7 +182,7 @@ bucket until you decide.
 
   ```bash
   .venv/bin/python -m scripts.sheet_experiment write --ledger <first 12 digits of the ledger's hash> \
-    --games <GAMES> --generations <GENERATIONS> --seeds <A> <B> --trial-result result.json
+    --games <GAMES> --generations <GENERATIONS> --seeds <A> <B> --trial-result result.json --learning-rate <NAME>
   ```
 
   Under `.tmp/sheet-experiment/` there are then, for each run, `<run_key>.json` and `limits-<run_key>.json`: two arms, `sheet` and

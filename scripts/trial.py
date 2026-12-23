@@ -1,6 +1,6 @@
 """The files and the answer of the trial before a paid experiment (docs/rented-run.md, "The trial").
 
-  .venv/bin/python -m scripts.trial prepare
+  .venv/bin/python -m scripts.trial prepare --learning-rate steady
   .venv/bin/python -m scripts.trial start trial-sheet
   .venv/bin/python -m scripts.trial result
 
@@ -30,7 +30,7 @@ from typing import Any
 
 from areneon_contracts.backend_admission import read_backend_admission_lines_hashed
 
-from scripts import native_profile, run_host, start_run
+from scripts import learning_rate_pilot, native_profile, run_host, start_run
 
 ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE = "config/training/colab-speed-test-inputs.json"
@@ -172,11 +172,13 @@ def prepare(
     games: int,
     hours: int,
     *,
+    learning_rate: str,
     rows: bool = True,
     fetch: Callable[[Path, str], Path] = native_profile.fetch_dataset,
     run: Callable[..., str] = native_profile.shell,
 ) -> list[Path]:
     template = json.loads((root / TEMPLATE).read_text(encoding="utf-8"))
+    template["ppo"] |= learning_rate_pilot.rate(root, learning_rate)
     found = backends(root, rows)
     configs = {key: run_config(template, key, games, found, rows=rows) for key in ROWS}
     out = root / FILES
@@ -279,6 +281,9 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     first = commands.add_parser("prepare", help="write the two runs' files")
     first.add_argument("--games", type=_count, default=run_host.TRIAL_GAMES, help="of a generation")
     first.add_argument("--hours", type=_count, default=1, help="the most one run may take")
+    first.add_argument(
+        "--learning-rate", required=True, help="the winner of the learning-rate pilot, by its name"
+    )
     first.add_argument("--without-damage-rows", action="store_true")
     begin = commands.add_parser("start", help="become the watchdog of one of the two runs")
     begin.add_argument("run", choices=tuple(ROWS))
@@ -297,7 +302,14 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
         return start_run.main(start_words(args.run, args.learner_micro_batch), root=root)
     try:
         if args.command == "prepare":
-            for path in prepare(root, args.games, args.hours, rows=not args.without_damage_rows):
+            paths = prepare(
+                root,
+                args.games,
+                args.hours,
+                learning_rate=args.learning_rate,
+                rows=not args.without_damage_rows,
+            )
+            for path in paths:
                 print(path.relative_to(root))
             return 0
         found = result(

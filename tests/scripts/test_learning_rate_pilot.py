@@ -1,0 +1,610 @@
+"""scripts/learning_rate_pilot.py: two runs that differ only in the rate, and a verdict by the rule fixed before."""
+
+# ruff: noqa: E501
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import signal
+import subprocess
+from collections.abc import Callable
+from concurrent.futures import Future
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from areneon_ml.learner.config import read_run_config
+from areneon_ml.loop import layout
+
+from scripts import learning_rate_pilot as lp
+from scripts import native_profile as base
+from scripts import speed_test as st
+
+ROOT = Path(__file__).resolve().parents[2]
+DECLARED = st.read_json(ROOT / lp.DECLARATION)
+STEADY, RISING = lp.Run("steady", 6101), lp.Run("rising", 6101)
+#: A small pilot with the declared rule: three generations, matches at the first and the last.
+SMALL = DECLARED | {
+    "generations": 3,
+    "evaluation": DECLARED["evaluation"] | {"games": {"1": 4, "3": 8}},
+}
+
+
+# ---- what is played ----
+
+
+def test_the_variants_differ_only_in_the_rate_and_the_epochs() -> None:
+    steady, rising = (lp.run_config(ROOT, DECLARED, run) for run in (STEADY, RISING))
+    assert [c["seeds"].pop("run_key") for c in (steady, rising)] == [STEADY.key, RISING.key]
+    ppo = [c.pop("ppo") for c in (steady, rising)]
+    assert steady == rising
+    assert steady["seeds"] == {"init_preview": 6101, "init_battle": 6102, "learner": 6103}
+    changed = {k for k in ppo[0] | ppo[1] if ppo[0].get(k) != ppo[1].get(k)}
+    assert changed == {"epochs", "learning_rate_schedule"}
+
+
+def test_the_runs_are_the_experiments_control_arm_without_damage_rows() -> None:
+    config = lp.run_config(ROOT, DECLARED, RISING)
+    assert "sheet_regimes" not in config
+    assert set(config["model"]["encoder"]["options"]) == {
+        "candidate_matchup",
+        "recent_history",
+        "history_facts",
+    }
+    assert config["model"]["encoder"]["max_moves"] == 9
+    assert config["experiment_arm"] is True
+    read = read_run_config(config)  # the loop's own reader takes it
+    assert read.ppo.epochs == 2
+
+
+def test_another_size_than_the_templates_is_refused() -> None:
+    with pytest.raises(lp.Refused, match="not the template's"):
+        lp.run_config(ROOT, DECLARED | {"games": 2304}, STEADY)
+
+
+def test_a_rate_is_taken_by_its_name() -> None:
+    assert lp.rate(ROOT, "steady") == {"epochs": 4, "learning_rate_micro": 30}
+    with pytest.raises(lp.Refused, match="rising, steady"):
+        lp.rate(ROOT, "fast")
+
+
+def test_the_seeds_are_not_the_experiments() -> None:
+    used = {seed + i for seed in DECLARED["seeds"] for i in range(len(lp.SEEDED))}
+    assert len(used) == 6
+    assert not used & set(range(5101, 5204))
+
+
+def test_the_evaluation_teams_are_a_set_of_their_own() -> None:
+    own = st.read_json(ROOT / DECLARED["evaluation"]["teams"])
+    final = st.read_json(ROOT / "config/evaluation/sheet-policy-teams.json")
+    assert len(own["sets"]) == 1
+    for key in ("dataset_id", "generation_seed", "assignment_seed", "dataset_hash"):
+        assert own["sets"][0][key] not in {one[key] for one in final["sets"]}
+    assert own | {"sets": []} == final | {"sets": []}
+    assert own["usable_teams_min"] >= max(DECLARED["evaluation"]["games"].values())
+
+
+# ---- the command lines ----
+
+
+@pytest.fixture
+def stage(tmp_path: Path) -> lp.Stage:
+    for name in ("config", "fixtures"):
+        (tmp_path / name).symlink_to(ROOT / name)
+    installed = st.Installed(Path("/node/bin"), tmp_path / "ledger.jsonl", tmp_path / "seat.json")
+    return lp.Stage(tmp_path, SMALL, installed, vcpus=12)
+
+
+def test_the_loop_is_started_as_a_run_of_the_experiment(stage: lp.Stage) -> None:
+    step = lp.loop_step(stage, STEADY)
+    words = " ".join(step.argv)
+    assert "--unaudited-experiment" not in words
+    assert "--native-wave" in words
+    assert f"--native-profile {stage.root / st.NATIVE_PROFILE}" in words
+    assert "--learner-micro-batch 256" in words
+    assert "--generations 3 " in words
+    assert "--load-processes 4" in words
+    service = json.loads(step.env["ARENEON_WAVE_SERVICE_COMMAND"])
+    assert "areneon_ml.native_play.service" in service
+    assert "--device" not in service
+
+
+def test_without_a_gpu_the_loop_gets_the_small_service(stage: lp.Stage) -> None:
+    small = lp.Stage(stage.root, SMALL, stage.installed, vcpus=4, cpu=True, smoke=True)
+    step = lp.loop_step(small, STEADY)
+    assert "--native-profile" not in step.argv
+    assert "--learner-micro-batch" not in step.argv
+    assert step.argv[step.argv.index("--native-workers") + 1] == "3"
+    service = json.loads(step.env["ARENEON_WAVE_SERVICE_COMMAND"])
+    assert service[-len(st.CPU_SERVICE) :] == list(st.CPU_SERVICE)
+
+
+def test_the_teams_are_made_once(stage: lp.Stage) -> None:
+    steps: list[base.Step] = []
+
+    def run(step: base.Step) -> str:
+        steps.append(step)
+        return ""
+
+    (stage.root / lp.FILES).mkdir(parents=True)
+    lp.make_teams(stage, run)
+    lp.make_teams(stage, run)
+    assert len(steps) == 1
+    assert steps[0].argv[-1] == "config/evaluation/rate-pilot-teams.json"
+    assert stage.teams == stage.root / lp.FILES / "teams/eval-rate-pilot"
+
+
+def fake_run(
+    monkeypatch: pytest.MonkeyPatch, code: int, out: str = "", do: Callable[[], None] | None = None
+) -> list[list[str]]:
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> SimpleNamespace:
+        calls.append(argv)
+        if do is not None:
+            do()
+        return SimpleNamespace(returncode=code, stdout=out, stderr="the reason")
+
+    monkeypatch.setattr(subprocess, "run", run)
+    return calls
+
+
+@pytest.mark.parametrize("code", [0, 1])
+def test_the_health_check_reports_with_and_without_an_alarm(
+    stage: lp.Stage, monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    calls = fake_run(monkeypatch, code, '{"roles": {}}')
+    assert lp.health(stage, Path("/run"), 4) == {"roles": {}}
+    assert calls[0][calls[0].index("--generation") + 1] == "4"
+
+
+def test_a_generation_that_cannot_be_checked_is_not_passed(
+    stage: lp.Stage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_run(monkeypatch, 2)
+    with pytest.raises(lp.Refused, match="could not be checked: the reason"):
+        lp.health(stage, Path("/run"), 4)
+
+
+def record(outcomes: list[dict[str, Any]], match: str = "actor-rule-argmax") -> dict[str, Any]:
+    rows = [{"match_id": match, "game": i, "outcome": o} for i, o in enumerate(outcomes)]
+    return {"games": [{"match_id": "another", "game": 0, "outcome": {}}, *rows]}
+
+
+def won(by: str) -> dict[str, Any]:
+    return {"kind": "played", "winner": by}
+
+
+def test_a_match_is_read_pair_by_pair(stage: lp.Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_dir = stage.root / "r/run"
+    lost, given = ({"kind": "forfeit", "loser": who} for who in ("candidate", "opponent"))
+    outcomes = [won("candidate"), won("tie"), won("opponent"), lost, given, won("candidate")]
+
+    def write() -> None:
+        out = stage.root / "r/progress-g2/g000002"
+        out.mkdir(parents=True)
+        (out / "progress.json").write_text(json.dumps(record(outcomes)))
+
+    calls = fake_run(monkeypatch, 0, do=write)
+    assert lp.evaluate(stage, run_dir, 2, 6) == [3, 0, 4]
+    assert calls[0][:3] == ["nice", "-n", "19"]
+    assert calls[0][calls[0].index("--evaluation-key") + 1] == "learning-rate-pilot"
+    with pytest.raises(lp.Refused, match="does not have the 8 games"):
+        lp.pair_scores(record(outcomes), "actor-rule-argmax", 8)
+
+
+def test_a_match_that_fails_is_said(stage: lp.Stage, monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_run(monkeypatch, 1)
+    with pytest.raises(lp.Refused, match="match of generation 2 failed: the reason"):
+        lp.evaluate(stage, stage.root / "r/run", 2, 6)
+
+
+# ---- a run directory ----
+
+
+def commit(run_dir: Path, generation: int, weights: str = "w") -> None:
+    """One generation as the loop leaves it."""
+    where = run_dir / "generations" / f"g{generation:06d}"
+    (where / "episodes").mkdir(parents=True)
+    name = f"{weights}{generation}"
+    (where / "manifest.json").write_text(
+        json.dumps({"checkpoints": {"preview": f"p-{name}", "battle": f"b-{name}"}})
+    )
+    for file in ("stream.jsonl", f"learner-{generation}.safetensors", "episodes/1.json"):
+        (where / file).write_text(name)
+    role = {"approx_kl": 0.01, "clip_fraction": 0.1}
+    (where / "train-report.json").write_text(json.dumps({"preview": role, "battle": role}))
+    for folder in ("checkpoints", "metrics"):
+        (run_dir / folder).mkdir(exist_ok=True)
+    for part in ("p", "b"):
+        (run_dir / "checkpoints" / f"{part}-{name}.safetensors").write_text(name)
+    (run_dir / "metrics" / f"g{generation:06d}.json").write_text(
+        json.dumps({"phase_ms": {"play": 90_000, "train": 30_500}})
+    )
+    (run_dir / ".lock").touch()
+
+
+def report(spread: float = 0.1, alarm: str | None = None) -> dict[str, Any]:
+    alarms = [] if alarm is None else [{"check": alarm, "message": "m"}]
+    battle = {"state_spread": 0.2, "value_sd": 0.05, "alarms": []}
+    return {
+        "roles": {"preview": battle | {"state_spread": spread, "alarms": alarms}, "battle": battle}
+    }
+
+
+def test_the_bulky_files_are_the_ones_the_loop_calls_prunable() -> None:
+    for name in ("stream.jsonl", "learner-12.safetensors", "episodes/a/b.json", "plan.json"):
+        assert (lp.BULKY.fullmatch(name) is not None) == layout.prunable(name)
+
+
+def test_a_copy_holds_what_the_run_needs_to_go_on(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    for g in range(4):
+        commit(run_dir, g)
+    partial = run_dir / "generations/.g000004.partial"
+    partial.mkdir()
+    (partial / "plan.json").touch()
+    names = {str(p.relative_to(run_dir)) for p in lp.wanted(run_dir, {1, 3})}
+    streams = {n for n in names if n.endswith("stream.jsonl")}
+    assert streams == {f"generations/g00000{g}/stream.jsonl" for g in (1, 3)}
+    assert {n for n in names if n.endswith("train-report.json")} == {
+        f"generations/g00000{g}/train-report.json" for g in range(4)
+    }
+    stored = {n for n in names if n.startswith("checkpoints/")}
+    assert stored == {f"checkpoints/{r}-w{g}.safetensors" for r in "pb" for g in (0, 1, 3)}
+    assert ".lock" not in names
+    assert not any("partial" in n for n in names)
+
+
+@pytest.fixture
+def keeper(tmp_path: Path) -> lp.Keeper:
+    return lp.Keeper(st.Store(tmp_path / "drive"))
+
+
+def test_the_newest_whole_copy_comes_back(tmp_path: Path, keeper: lp.Keeper) -> None:
+    run_dir = tmp_path / "a/run"
+    for g in range(3):
+        commit(run_dir, g)
+        assert keeper.save(STEADY, run_dir, ()) == g
+    assert len(list(keeper.store.directory.glob("*.tar.gz"))) == 2
+    back = tmp_path / "b/run"
+    back.parent.mkdir()
+    assert keeper.restore(STEADY, back) == 2
+    assert lp.committed(back) == [0, 1, 2]
+    # Generation 2 is in the slot generation 0 was in; when it is torn, generation 1 is still there.
+    keeper._packed(STEADY, 0).write_bytes(b"torn")
+    older = tmp_path / "c/run"
+    older.parent.mkdir()
+    assert keeper.restore(STEADY, older) == 1
+    assert keeper.restore(RISING, tmp_path / "d") is None
+    keeper.forget(STEADY)
+    assert list(keeper.store.directory.iterdir()) == []
+
+
+def test_a_generation_finished_while_packing_is_packed_too(
+    tmp_path: Path, keeper: lp.Keeper, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    run_dir = tmp_path / "a/run"
+    commit(run_dir, 0)
+    real = lp.wanted
+
+    def slow(where: Path, whole: Any) -> list[Path]:
+        found = real(where, whole)
+        if lp.committed(where) == [0]:
+            commit(where, 1)
+        return found
+
+    monkeypatch.setattr(lp, "wanted", slow)
+    assert keeper.save(STEADY, run_dir, ()) == 1
+
+
+# ---- playing ----
+
+
+class Loop:
+    """Stands in for the training loop: every look at it finishes one more generation."""
+
+    def __init__(self, stage: lp.Stage) -> None:
+        self.stage = stage
+        self.starts: list[str] = []
+        self.weights = "w"
+        #: Generations a start makes before it ends by itself, and how it ends.
+        self.stops_after: int | None = None
+        self.code = 0
+
+    def __call__(self, argv: list[str], **_: Any) -> Any:
+        config = Path(argv[argv.index("--config") + 1])
+        run_dir = Path(argv[argv.index("--run-dir") + 1])
+        key = json.loads(config.read_text())["seeds"]["run_key"]
+        self.starts.append(key)
+        child = SimpleNamespace(returncode=None, pid=0, made=0, wait=lambda **_: None)
+
+        def poll() -> int | None:
+            done = lp.committed(run_dir)
+            target = self.stage.declaration["generations"]
+            if (done and done[-1] == target) or child.made == self.stops_after:
+                child.returncode = self.code
+                return self.code
+            commit(run_dir, len(done), self.weights)
+            child.made += 1
+            return None
+
+        child.poll = poll
+        return child
+
+
+@pytest.fixture
+def loop(stage: lp.Stage, monkeypatch: pytest.MonkeyPatch) -> Loop:
+    monkeypatch.setattr(lp, "end", lambda _child: None)
+    return Loop(stage)
+
+
+#: Each run's pair scores by generation: the rising rate is the better one and both learn.
+SCORES = {
+    ("steady", 1): [1, 1],
+    ("steady", 3): [2, 2, 2, 1],
+    ("rising", 1): [2, 1],
+    ("rising", 3): [4, 3, 4, 3],
+}
+
+
+def session(
+    stage: lp.Stage, loop: Loop, alarm: tuple[str, int] | None = None, **change: Any
+) -> lp.Session:
+    def check(_: lp.Stage, run_dir: Path, generation: int) -> dict[str, Any]:
+        variant = run_dir.parent.name.split("-")[2]
+        return report(alarm="state_spread" if alarm == (variant, generation) else None)
+
+    def match(_: lp.Stage, run_dir: Path, generation: int, games: int) -> list[int]:
+        pairs = SCORES[run_dir.parent.name.split("-")[2], generation]
+        assert len(pairs) * 2 == games
+        return pairs
+
+    given: dict[str, Any] = {"deadline": 1e9, "clock": lambda: 0.0, "sleep": lambda _: None}
+    store = st.Store(stage.root / "drive")
+    given |= {"popen": loop, "check": check, "match": match} | change
+    return lp.Session(stage, store, **given)
+
+
+def test_a_whole_pilot_gives_a_verdict_and_leaves_no_weights(stage: lp.Stage, loop: Loop) -> None:
+    play = session(stage, loop)
+    play.play_all(second_seed=False)
+    assert loop.starts == [STEADY.key, RISING.key]
+    assert lp.complete(play)
+    result = lp.summarise(play, "c" * 40)
+    assert result["verdict"]["winner"] == "rising"
+    assert result["verdict"]["start"] is True
+    assert result["verdict"]["seeds"] == 1
+    assert [run["finished"] for run in result["runs"]] == [True, True]
+    assert len(result["runs"][0]["generations"]) == 3
+    assert result["runs"][0]["hours"] == pytest.approx(0.1)
+    assert not list((stage.root / "drive").glob("copy-*"))
+    assert not stage.folder(STEADY).exists()
+    json.dumps(result)
+    # Run all again plays nothing.
+    again = session(stage, loop)
+    again.play_all(second_seed=False)
+    assert len(loop.starts) == 2
+    assert lp.summarise(again, "c" * 40) == result
+
+
+def test_a_collapsed_network_ends_its_run_at_once(stage: lp.Stage, loop: Loop) -> None:
+    play = session(stage, loop, alarm=("steady", 2))
+    play.play_all(second_seed=True)
+    result = lp.summarise(play, "c" * 40)
+    steady, rising = result["runs"]
+    assert steady["out"] == "collapse at generation 2 (preview: state_spread)"
+    assert len(steady["generations"]) == 2
+    assert rising["out"] is None
+    assert result["verdict"]["winner"] == "rising"
+    assert result["verdict"]["why"].startswith("the other variant is out")
+    assert len(loop.starts) == 2, "no second seed for a comparison that is over"
+
+
+def test_a_lost_machine_costs_one_generation(stage: lp.Stage, loop: Loop) -> None:
+    now = iter([0.0, 0.0, 99.0])
+    first = session(stage, loop, deadline=10.0, clock=lambda: next(now))
+    with pytest.raises(lp.Refused, match="time limit was reached in rate-pilot-steady-6101"):
+        first.play_all(second_seed=False)
+    first.pool.shutdown()
+    assert len(first.rows(STEADY)) == 2
+    assert not lp.complete(first)
+    unfinished = lp.summarise(first, "c" * 40)
+    assert unfinished["verdict"]["winner"] is None
+    shutil.rmtree(stage.root / lp.FILES)  # another machine
+    second = session(stage, loop)
+    second.play_all(second_seed=False)
+    assert len(second.rows(STEADY)) == 3
+    assert lp.complete(second)
+
+
+def test_what_is_known_of_other_weights_is_forgotten(stage: lp.Stage, loop: Loop) -> None:
+    """The records of a generation reached Drive and its copy did not: it is played again, with other weights."""
+    now = iter([0.0, 0.0, 99.0])
+    first = session(stage, loop, deadline=10.0, clock=lambda: next(now))
+    with pytest.raises(lp.Refused):
+        first.play(STEADY)
+    first.pool.shutdown()
+    assert first.scores(STEADY).keys() == {1}
+    shutil.rmtree(stage.root / lp.FILES)
+    first.keeper.forget(STEADY)
+    loop.weights = "v"
+    second = session(stage, loop)
+    second.play(STEADY)
+    second.wait()
+    assert [row["checkpoints"]["battle"] for row in second.rows(STEADY)] == ["b-v1", "b-v2", "b-v3"]
+    assert second.scores(STEADY).keys() == {1, 3}
+
+
+def test_a_loop_that_ends_is_started_again_until_it_brings_nothing(
+    stage: lp.Stage, loop: Loop
+) -> None:
+    loop.stops_after, loop.code = 1, 5
+    play = session(stage, loop)
+    play.play(STEADY)
+    assert len(loop.starts) == 4, "generation 0 and three more, one a start"
+    loop.stops_after = 0
+    with pytest.raises(lp.Refused, match="3 starts brought no generation"):
+        play.play(RISING)
+    loop.code = lp.CONFIG_REFUSED
+    with pytest.raises(lp.Refused, match="refused its config"):
+        play.play(RISING)
+    play.pool.shutdown()
+
+
+def test_a_match_that_fails_stops_the_pilot(stage: lp.Stage, loop: Loop) -> None:
+    def fails(*_: object) -> list[int]:
+        raise lp.Refused("the match failed")
+
+    play = session(stage, loop, match=fails)
+    with pytest.raises(lp.Refused, match="the match failed"):
+        play.play_all(second_seed=False)
+    assert not lp.complete(play)
+
+
+def test_a_match_that_outlasts_the_session_is_played_by_the_next(
+    stage: lp.Stage, loop: Loop
+) -> None:
+    play = session(stage, loop)
+    play.asked[STEADY.key, 1] = Future()
+    play.clock = lambda: 2e9
+    with pytest.raises(lp.Refused, match="during a match"):
+        play.wait()
+
+
+def test_the_second_seed_is_played_when_it_is_wanted_and_fits(stage: lp.Stage, loop: Loop) -> None:
+    session(stage, loop).play_all(second_seed=True)
+    assert loop.starts == [
+        STEADY.key,
+        RISING.key,
+        "rate-pilot-steady-6201",
+        "rate-pilot-rising-6201",
+    ]
+    assert lp.summarise(session(stage, loop), "c" * 40)["verdict"]["seeds"] == 2
+
+
+def test_the_second_seed_is_left_out_when_it_would_not_fit(stage: lp.Stage, loop: Loop) -> None:
+    # Each run took 360 s: two more with a quarter on top are 900 s.
+    session(stage, loop, deadline=899.0).play_all(second_seed=True)
+    assert len(loop.starts) == 2
+    session(stage, loop, deadline=900.0).play_all(second_seed=True)
+    assert len(loop.starts) == 4
+
+
+def test_a_smoke_plays_every_step_and_judges_no_network(stage: lp.Stage, loop: Loop) -> None:
+    declared = lp.smoke(SMALL)
+    loop.stage = small = lp.Stage(stage.root, declared, stage.installed, 4, cpu=True, smoke=True)
+    seen: list[int] = []
+
+    def match(_: lp.Stage, run_dir: Path, generation: int, games: int) -> list[int]:
+        config = json.loads(run_dir.with_name("config.json").read_text())
+        seen.append(config["generation"]["games"])
+        assert config["learner"]["device"] == "cpu"
+        return [2, 3, 2, 3][: games // 2]
+
+    play = session(small, loop, alarm=("steady", 1), match=match)
+    play.play_all(second_seed=True)
+    assert lp.complete(play)
+    assert loop.starts == [STEADY.key, RISING.key]
+    assert seen == [64] * 4
+
+
+def test_a_start_is_asked_to_end_and_then_killed() -> None:
+    sent: list[int] = []
+    waits = iter([subprocess.TimeoutExpired("loop", 1), None, None])
+
+    def wait(**_: object) -> None:
+        if (found := next(waits)) is not None:
+            raise found
+
+    lp.end(SimpleNamespace(pid=7, wait=wait), lambda _pid, sig: sent.append(sig))
+    assert sent == [signal.SIGTERM, signal.SIGKILL]
+
+    def gone(_pid: int, _sig: int) -> None:
+        raise ProcessLookupError
+
+    lp.end(SimpleNamespace(pid=7, wait=lambda **_: None), gone)
+
+
+# ---- the rule ----
+
+
+def rows(**change: Any) -> list[dict[str, Any]]:
+    one = {"alarms": [], "battle_clip": 0.1, "battle_kl": 0.01}
+    return [one | {"generation": g} | change for g in (1, 2, 3)]
+
+
+def test_a_run_is_out_for_what_the_experiments_limits_stop() -> None:
+    stops = DECLARED["stops"]
+    assert lp.ruled_out(stops, rows()) is None
+    assert lp.ruled_out(stops, []) is None
+    assert lp.ruled_out(stops, rows(battle_kl=0.2)) is None, "at the limit is not above it"
+    assert (
+        lp.ruled_out(stops, rows(battle_kl=0.21))
+        == "battle kl above its limit at generations 1 to 3"
+    )
+    assert "battle clip" in str(lp.ruled_out(stops, rows(battle_clip=None)))
+    assert lp.ruled_out(stops, rows(battle_clip=0.9)[:2]) is None, "three in a row"
+
+
+def scores(early: int, late: int, pairs: int = 40) -> dict[int, list[int]]:
+    """Pair scores around a mean, in tenths of a half-game, with some spread."""
+    values = {10: early, 20: late}
+    return {
+        g: [min(4, v // 10 + (k % 10 < v % 10)) for k in range(pairs // 2 if g == 10 else pairs)]
+        for g, v in values.items()
+    }
+
+
+IN = {"steady": None, "rising": None}
+
+
+def test_a_lead_beyond_the_noise_wins() -> None:
+    found = lp.verdict(DECLARED, IN, [{"steady": scores(15, 20), "rising": scores(15, 30)}])
+    assert (found["winner"], found["start"]) == ("rising", True)
+    assert found["lead"] == pytest.approx(0.25)
+    found = lp.verdict(DECLARED, IN, [{"steady": scores(15, 30), "rising": scores(15, 20)}])
+    assert found["winner"] == "steady"
+    assert "leads" in found["why"]
+
+
+def test_within_the_noise_the_declared_fallback_is_taken() -> None:
+    better = scores(15, 30)
+    better[20][0] += 1
+    found = lp.verdict(DECLARED, IN, [{"steady": scores(15, 30), "rising": better}])
+    assert (found["winner"], found["ahead"]) == ("steady", "rising")
+    assert "no difference beyond the noise" in found["why"]
+    same = {"steady": scores(15, 30), "rising": scores(15, 30)}
+    assert lp.verdict(DECLARED, IN, [same])["winner"] == "steady"
+
+
+def test_two_seeds_are_pooled_and_the_leader_leads_in_both() -> None:
+    clear = {"steady": scores(15, 20), "rising": scores(15, 38)}
+    other = {"steady": scores(15, 25), "rising": scores(15, 23)}
+    assert lp.verdict(DECLARED, IN, [clear, clear])["winner"] == "rising"
+    found = lp.verdict(DECLARED, IN, [clear, other])
+    assert found["lead"] >= 2 * found["lead_error"]
+    assert found["winner"] == "steady"
+
+
+def test_a_winner_that_stopped_learning_does_not_start_the_experiment() -> None:
+    found = lp.verdict(DECLARED, IN, [{"steady": scores(20, 20), "rising": scores(30, 30)}])
+    assert (found["winner"], found["start"]) == ("rising", False)
+    assert found["why"].endswith("learns too slowly or has stopped; do not start E1 on this")
+    alone = lp.verdict(DECLARED, IN | {"steady": "collapse"}, [{"rising": scores(30, 20)}])
+    assert (alone["winner"], alone["start"]) == ("rising", False)
+
+
+def test_both_out_or_nothing_finished_is_no_winner() -> None:
+    both = lp.verdict(DECLARED, {"steady": "a", "rising": "b"}, [])
+    assert (both["winner"], both["start"]) == (None, False)
+    assert "rate of its own" in both["why"]
+    assert "not finished" in lp.verdict(DECLARED, IN, [])["why"]
+
+
+def test_the_result_says_what_the_experiment_has_more() -> None:
+    text = " ".join(lp.LIMITS)
+    for word in ("more games", "luck of a run", "sheet arm", "damage rows"):
+        assert re.search(word, text)

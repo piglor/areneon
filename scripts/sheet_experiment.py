@@ -1,6 +1,6 @@
 """The four runs of the sheet experiment: does a policy that reads the opponent's sheet play closed games better?
 
-  .venv/bin/python -m scripts.sheet_experiment write --ledger HEX12 --games 2304 --generations 40 --seeds A B --trial-result FILE
+  .venv/bin/python -m scripts.sheet_experiment write --ledger HEX12 --games 2304 --generations 40 --seeds A B --trial-result FILE --learning-rate NAME
   .venv/bin/python -m scripts.sheet_experiment report
 
 Two arms with two seeds each, all from fresh networks on the public synthetic training teams. The sheet arm reads the
@@ -34,7 +34,7 @@ from typing import Any
 from areneon_ml.learner.config import read_run_config
 from areneon_ml.model.encoder import ENCODER_FORMAT
 
-from scripts import native_profile, run_host, run_status, start_run, trial
+from scripts import learning_rate_pilot, native_profile, run_host, run_status, start_run, trial
 
 ROOT = Path(__file__).resolve().parent.parent
 FILES = ".tmp/sheet-experiment"
@@ -67,7 +67,13 @@ RULE = "a run stopped for one of these causes ends the comparison of all four ru
 UNTESTED = {
     "source": trial.TEMPLATE,
     "note": "taken over from the speed test's config, the same in all four runs; not a tested choice",
-    "values": ["network", "opponents and their shares", "max_turns", "excluded_abilities", "ppo"],
+    "values": [
+        "network",
+        "opponents and their shares",
+        "max_turns",
+        "excluded_abilities",
+        "the rest of ppo",
+    ],
 }
 #: What the experiment is declared with: the encoder's format and the version of the engine-data table.
 VERSIONS = {"encoder_format": 3, "engine_data": 2}
@@ -176,6 +182,7 @@ def write(
     generations: int,
     seeds: Sequence[int],
     trial_result: Path,
+    learning_rate: str,
     judged: int | None = None,
     open_only: int | None = None,
     name: str = NAME,
@@ -184,6 +191,10 @@ def write(
 ) -> dict[str, Any]:
     """Write the four configs; the declaration."""
     template = json.loads((root / trial.TEMPLATE).read_text(encoding="utf-8"))
+    try:
+        template["ppo"] |= learning_rate_pilot.rate(root, learning_rate)
+    except learning_rate_pilot.Refused as exc:
+        raise Refused(str(exc)) from None
     teams = json.loads((root / TEAMS).read_text(encoding="utf-8"))
     judged, open_only = schedule(generations, judged, open_only)
     timed = start_run.read(trial_result, "--trial-result")
@@ -236,6 +247,7 @@ def write(
         "predicted_seconds_per_generation": each,
         "max_hours": {key: bound["max_hours"] for key, bound in bounds.items()},
         "stop_rule": {"causes": list(UNSOUND), "rule": RULE},
+        "learning_rate": {"name": learning_rate, "source": learning_rate_pilot.DECLARATION},
         "untested": UNTESTED,
         **found,
         "training_dataset_hash": native_profile.DATASET_HASH,
@@ -309,6 +321,9 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
     make.add_argument(
         "--open-only", type=int, help="the sheet arm's first generations; given likewise"
     )
+    make.add_argument(
+        "--learning-rate", required=True, help="the winner of the learning-rate pilot, by its name"
+    )
     make.add_argument("--name", default=NAME, help="of the experiment; another when it is repeated")
     told = commands.add_parser("report", help="whether the comparison still holds")
     told.add_argument("--runs", type=Path, default=Path(".tmp/runs"))
@@ -330,6 +345,7 @@ def main(argv: Sequence[str] | None = None, *, root: Path = ROOT) -> int:
             trial_result=args.trial_result.resolve(),
             judged=args.judged_generation,
             open_only=args.open_only,
+            learning_rate=args.learning_rate,
             name=args.name,
         )
     except (

@@ -17,8 +17,13 @@ from scripts import sheet_experiment as se
 from tests.scripts.test_trial import ledger_form
 
 ROOT = Path(__file__).resolve().parents[2]
-CHOICE: dict[str, Any] = {"games": 768, "generations": 40, "seeds": (1, 11)}
-WORDS = ["--games", "768", "--generations", "40", "--seeds", "1", "11"]
+CHOICE: dict[str, Any] = {
+    "games": 768,
+    "generations": 40,
+    "seeds": (1, 11),
+    "learning_rate": "rising",
+}
+WORDS = ["--games", "768", "--generations", "40", "--seeds", "1", "11", "--learning-rate", "rising"]
 TIMED = {
     "runs": {
         trial.SHEET: {"seconds": 900, "games": 2304},
@@ -294,7 +299,8 @@ def test_the_command_prints_the_declaration_or_why_not(
 
 
 @pytest.mark.parametrize(
-    "left_out", ["--games", "--generations", "--seeds", "--ledger", "--trial-result"]
+    "left_out",
+    ["--games", "--generations", "--seeds", "--ledger", "--trial-result", "--learning-rate"],
 )
 def test_what_is_open_has_no_default(left_out: str) -> None:
     words = ["write", "--ledger", "0" * 12, "--trial-result", "x", *WORDS]
@@ -303,3 +309,13 @@ def test_what_is_open_has_no_default(left_out: str) -> None:
     with pytest.raises(SystemExit) as caught:
         se.main(words)
     assert caught.value.code == 2
+
+
+def test_the_runs_learn_at_the_rate_that_won_the_pilot(root: Path) -> None:
+    configs, said = written(root)
+    assert said["learning_rate"]["name"] == "rising"
+    for config in configs.values():
+        assert config["ppo"]["epochs"] == 2
+        assert config["ppo"]["learning_rate_schedule"]["final_micro"] == 150
+    with pytest.raises(se.Refused, match="learning rate is one of"):
+        written(root, learning_rate="fast", name="again")

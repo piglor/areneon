@@ -51,8 +51,13 @@ def fetch(dest: Path, _repo: str) -> Path:
 
 
 def prepared(root: Path, *, rows: bool = True) -> dict[str, dict[str, Any]]:
-    paths = tr.prepare(root, 2304, 1, rows=rows, fetch=fetch, run=fill)
+    paths = tr.prepare(root, 2304, 1, learning_rate="rising", rows=rows, fetch=fetch, run=fill)
     return {path.stem: json.loads(path.read_text()) for path in paths}
+
+
+def test_both_runs_learn_at_the_rate_that_won_the_pilot(root: Path) -> None:
+    for config in prepared(root).values():
+        assert config["ppo"]["learning_rate_schedule"]["final_micro"] == 150
 
 
 def test_both_runs_are_whole_configs_that_differ_only_in_the_sheets(root: Path) -> None:
@@ -115,7 +120,7 @@ def test_a_machine_without_the_native_engine_is_refused(
     root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     (root / run_host.STATE / run_host.INSTALLED).write_text('{"native": null}')
-    assert tr.main(["prepare", "--games", "2304"], root=root) == 1
+    assert tr.main(["prepare", "--games", "2304", "--learning-rate", "steady"], root=root) == 1
     assert "set up without the native engine" in capsys.readouterr().err
 
 
@@ -126,7 +131,7 @@ def test_prepare_prints_the_configs(
         return lambda *args, **options: prepare(*args, **options, **more)
 
     monkeypatch.setattr(tr, "prepare", stand_in(fetch=fetch, run=fill))
-    assert tr.main(["prepare", "--games", "2304"], root=root) == 0
+    assert tr.main(["prepare", "--games", "2304", "--learning-rate", "steady"], root=root) == 0
     assert capsys.readouterr().out.split() == [
         ".tmp/trial/trial-sheet.json",
         ".tmp/trial/trial-control.json",
@@ -205,10 +210,16 @@ def test_a_wrong_price_or_size_is_refused(words: list[str]) -> None:
     assert caught.value.code == 2
 
 
+def test_a_trial_names_its_learning_rate() -> None:
+    with pytest.raises(SystemExit) as caught:
+        tr.main(["prepare"])
+    assert caught.value.code == 2
+
+
 @pytest.mark.parametrize("words", [["--games", "0"], ["--hours", "0"], ["--hours", "-1"]])
 def test_a_trial_has_games_and_hours(words: list[str]) -> None:
     with pytest.raises(SystemExit) as caught:
-        tr.main(["prepare", *words])
+        tr.main(["prepare", "--learning-rate", "steady", *words])
     assert caught.value.code == 2
 
 
@@ -236,10 +247,10 @@ def test_start_gives_the_prepared_files_and_the_fixed_settings(
     assert root / options["--run-dir"] == root / ".tmp/runs" / key
 
 
-def test_the_trials_page_leaves_only_the_address_open() -> None:
+def test_the_trials_page_leaves_only_the_rate_and_the_address_open() -> None:
     page = (ROOT / "docs/rented-run.md").read_text()
     trial = page.split("## The trial\n", 1)[1].split("\n## 1. ", 1)[0]
-    assert re.findall(r"<[^>\n]*>", trial) == ["<address>"]
+    assert set(re.findall(r"<[A-Za-z]+>", trial)) == {"<NAME>", "<address>"}
 
 
 def test_the_dataset_is_the_public_synthetic_one() -> None:
