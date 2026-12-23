@@ -1,0 +1,226 @@
+{
+ "answered": {
+  "bucket": 0,
+  "candidates": 2,
+  "done_seq": 1,
+  "half": 0,
+  "mon_rows": 2,
+  "n_own": 1,
+  "probabilities": [
+   0.25,
+   0.75
+  ],
+  "req_seq": 1,
+  "role": 0,
+  "row": 0
+ },
+ "buckets": [
+  {
+   "max_candidates": 2,
+   "rows": 3
+  },
+  {
+   "max_candidates": 4,
+   "rows": 2
+  }
+ ],
+ "control_offset": 768,
+ "encoder_digest": "7c8c2167d9b2af7d960a9fc088aab76de651f87b45ba2fee49a0b490dfc08d71",
+ "file_size": 11840,
+ "halves": 2,
+ "layout_hash": "4bd492599c64e6addd5c745681567e6b75b4e4404eed7674e7b07c481063f14f",
+ "max_picks": 2,
+ "max_rows": 3,
+ "ring_format": 2,
+ "sections": [
+  {
+   "bucket": 0,
+   "control_offset": 832,
+   "half": 0,
+   "max_candidates": 2,
+   "meta_offset": 1344,
+   "probs_offset": 2560,
+   "role": 0,
+   "rows": 3,
+   "size": 1280,
+   "tensor_offsets": [
+    1408,
+    1600,
+    1664,
+    1728,
+    1792,
+    1920,
+    2112,
+    2240,
+    2304
+   ]
+  },
+  {
+   "bucket": 1,
+   "control_offset": 896,
+   "half": 0,
+   "max_candidates": 4,
+   "meta_offset": 2624,
+   "probs_offset": 3904,
+   "role": 0,
+   "rows": 2,
+   "size": 1344,
+   "tensor_offsets": [
+    2688,
+    2816,
+    2880,
+    2944,
+    3008,
+    3136,
+    3392,
+    3520,
+    3584
+   ]
+  },
+  {
+   "bucket": 0,
+   "control_offset": 960,
+   "half": 0,
+   "max_candidates": 2,
+   "meta_offset": 3968,
+   "probs_offset": 5184,
+   "role": 1,
+   "rows": 3,
+   "size": 1280,
+   "tensor_offsets": [
+    4032,
+    4224,
+    4288,
+    4352,
+    4416,
+    4544,
+    4736,
+    4864,
+    4928
+   ]
+  },
+  {
+   "bucket": 1,
+   "control_offset": 1024,
+   "half": 0,
+   "max_candidates": 4,
+   "meta_offset": 5248,
+   "probs_offset": 6528,
+   "role": 1,
+   "rows": 2,
+   "size": 1344,
+   "tensor_offsets": [
+    5312,
+    5440,
+    5504,
+    5568,
+    5632,
+    5760,
+    6016,
+    6144,
+    6208
+   ]
+  },
+  {
+   "bucket": 0,
+   "control_offset": 1088,
+   "half": 1,
+   "max_candidates": 2,
+   "meta_offset": 6592,
+   "probs_offset": 7808,
+   "role": 0,
+   "rows": 3,
+   "size": 1280,
+   "tensor_offsets": [
+    6656,
+    6848,
+    6912,
+    6976,
+    7040,
+    7168,
+    7360,
+    7488,
+    7552
+   ]
+  },
+  {
+   "bucket": 1,
+   "control_offset": 1152,
+   "half": 1,
+   "max_candidates": 4,
+   "meta_offset": 7872,
+   "probs_offset": 9152,
+   "role": 0,
+   "rows": 2,
+   "size": 1344,
+   "tensor_offsets": [
+    7936,
+    8064,
+    8128,
+    8192,
+    8256,
+    8384,
+    8640,
+    8768,
+    8832
+   ]
+  },
+  {
+   "bucket": 0,
+   "control_offset": 1216,
+   "half": 1,
+   "max_candidates": 2,
+   "meta_offset": 9216,
+   "probs_offset": 10432,
+   "role": 1,
+   "rows": 3,
+   "size": 1280,
+   "tensor_offsets": [
+    9280,
+    9472,
+    9536,
+    9600,
+    9664,
+    9792,
+    9984,
+    10112,
+    10176
+   ]
+  },
+  {
+   "bucket": 1,
+   "control_offset": 1280,
+   "half": 1,
+   "max_candidates": 4,
+   "meta_offset": 10496,
+   "probs_offset": 11776,
+   "role": 1,
+   "rows": 2,
+   "size": 1344,
+   "tensor_offsets": [
+    10560,
+    10688,
+    10752,
+    10816,
+    10880,
+    11008,
+    11264,
+    11392,
+    11456
+   ]
+  }
+ ],
+ "sha256": "129eeadcd151ea9cdd65b1ec77ec4d054c82690da9774f72b8e03cb6ace6c0cf",
+ "slots": 2,
+ "strides": [
+  6,
+  3,
+  2,
+  1,
+  2,
+  4,
+  2,
+  1,
+  10
+ ]
+}

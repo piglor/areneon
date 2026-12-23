@@ -43,8 +43,15 @@ describe("the audit query", () => {
   it("carries the opponent sheet block it is given, and has no such key without one", () => {
     const battle = observations.find((o) => o.kind === "battle") as Observation;
     const block = { source: { kind: "revealed-only", hash: "a".repeat(64) }, slots: [] } as never;
-    expect(auditQuery(battle, block)).toEqual({ ...auditQuery(battle), opponent_sheet: block });
+    expect(auditQuery(battle, { opponent_sheet: block })).toEqual({ ...auditQuery(battle), opponent_sheet: block });
     expect(Object.keys(auditQuery(battle)).sort()).toEqual(["candidates", "observation"]);
+  });
+
+  it("carries the feature rows the decision was played with, and has no such key without them", () => {
+    const battle = observations.find((o) => o.kind === "battle") as Observation;
+    const rows = { feature_set: "probe-damage/1", feature_set_hash: "b".repeat(64), rows: [] } as never;
+    expect(auditQuery(battle, { candidate_features: rows })).toEqual({ ...auditQuery(battle), candidate_features: rows });
+    expect(Object.keys(auditQuery(battle, {})).sort()).toEqual(["candidates", "observation"]);
   });
 
   it("builds the committed shared queries the Python service digests (fixtures/native-loop/audit-queries.json)", () => {

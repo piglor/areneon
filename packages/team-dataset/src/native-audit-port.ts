@@ -8,7 +8,7 @@
 // query is an `AuditPortError` naming the rule that broke, never a message of the child's stderr.
 import { type ChildProcess, spawn } from "node:child_process";
 import { createInterface } from "node:readline";
-import { type AuditSheet, decodeRequestShared, enumerateCandidates, type Observation } from "@areneon/showdown-bridge";
+import { type AuditExtras, decodeRequestShared, enumerateCandidates, type Observation } from "@areneon/showdown-bridge";
 
 export class AuditPortError extends Error {
   override name = "AuditPortError";
@@ -16,7 +16,7 @@ export class AuditPortError extends Error {
 
 /** The recomputation of an audited decision's tensor digest, and the end of the process behind it. */
 export interface DigestPort {
-  digest(observation: Observation, opponent_sheet?: AuditSheet): Promise<string>;
+  digest(observation: Observation, extras?: AuditExtras): Promise<string>;
   close(): Promise<void>;
 }
 
@@ -35,17 +35,18 @@ export function auditModeOf(env: NodeJS.ProcessEnv = process.env): AuditSetting 
   return { mode: "sampled", stride: Number(stride) };
 }
 
-export interface AuditQuery {
+export interface AuditQuery extends AuditExtras {
   observation: { kind: Observation["kind"]; player: Observation["player"]; log: string[]; team: { team: unknown[] } };
   candidates: { choice: string; pending: boolean }[];
-  /** Only for an encoder that reads it: the block recomputed from the same view (never an oracle's: the type has no such kind). */
-  opponent_sheet?: AuditSheet;
 }
 
 const REQUEST = "|request|";
 
-/** The seat's own view of a decision, as the audit encodes it: its channel, its team, the candidates of the request its channel ends in and, when the encoder reads one, its opponent sheet block. */
-export function auditQuery(observation: Observation, opponent_sheet?: AuditSheet): AuditQuery {
+/**
+ * The seat's own view of a decision, as the audit encodes it: its channel, its team, the candidates of the request its channel ends in and what else the encoder reads:
+ * the opponent sheet block recomputed from the same view (never an oracle's: the type has no such kind) and the feature rows the decision was played with.
+ */
+export function auditQuery(observation: Observation, { opponent_sheet, candidate_features }: AuditExtras = {}): AuditQuery {
   const last = observation.log[observation.log.length - 1] as string;
   if (!last.startsWith(REQUEST)) throw new AuditPortError("the audit observation's channel does not end in a request");
   let candidates: AuditQuery["candidates"];
@@ -54,7 +55,7 @@ export function auditQuery(observation: Observation, opponent_sheet?: AuditSheet
   } catch {
     throw new AuditPortError("the candidates of the audit observation's request cannot be enumerated");
   }
-  return { observation: { kind: observation.kind, player: observation.player, log: [...observation.log], team: { team: [...observation.team.team] } }, candidates, ...(opponent_sheet === undefined ? {} : { opponent_sheet }) };
+  return { observation: { kind: observation.kind, player: observation.player, log: [...observation.log], team: { team: [...observation.team.team] } }, candidates, ...(opponent_sheet === undefined ? {} : { opponent_sheet }), ...(candidate_features === undefined ? {} : { candidate_features }) };
 }
 
 export interface ProcessDigestPortOptions {
@@ -117,8 +118,8 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
     return opened;
   };
 
-  const ask = async (observation: Observation, opponent_sheet?: AuditSheet): Promise<string> => {
-    const query = auditQuery(observation, opponent_sheet);
+  const ask = async (observation: Observation, extras?: AuditExtras): Promise<string> => {
+    const query = auditQuery(observation, extras);
     const open = session ?? (await start());
     const id = ++counter;
     open.child.stdin?.write(`${JSON.stringify({ id, query })}\n`);
@@ -137,8 +138,8 @@ export function processDigestPort(options: ProcessDigestPortOptions): DigestPort
   };
 
   return {
-    digest(observation, opponent_sheet) {
-      const answered = queue.then(() => ask(observation, opponent_sheet));
+    digest(observation, extras) {
+      const answered = queue.then(() => ask(observation, extras));
       // A failure ends the session (the attempt it voids starts a fresh one) and does not poison the queue for the caller that reads it.
       queue = answered.catch(() => stop());
       return answered;
