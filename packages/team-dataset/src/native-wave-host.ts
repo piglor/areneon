@@ -235,6 +235,7 @@ export function waveBackend(options: WaveBackendOptions): NativeBackend {
     seat_counts: (game) => seatCounts.get(game),
     async *play(entries, _tools, ctx) {
       seatCounts.clear();
+      kept.clear(); // an attempt that failed late handed records on: none of them is a game of this attempt
       const wanted = new Map<number, GamePlan>();
       for (const entry of entries) {
         if (wanted.has(entry.game)) throw new WaveHostError("the plan names a game twice");
