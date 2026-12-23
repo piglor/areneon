@@ -45,6 +45,11 @@ export class PolicyProtocolError extends Error {
   override name = "PolicyProtocolError";
 }
 
+/** The worker's encoder has no place for what the game has shown (`max_moves`, `max_team`): an unusual game, which a generation may leave out within its cap. */
+export class EncoderCapacityError extends PolicyProtocolError {
+  override name = "EncoderCapacityError";
+}
+
 const contract = ajvFor("contract");
 const validQuery = contract.compile(querySchema);
 const validReply = contract.compile(replySchema);

@@ -40,7 +40,7 @@ import { guardActor, type LatencyBudget, type PlayedGame } from "./evaluation-ha
 import { firstLegal, GOLDEN_FORMAT, goldenTeamVocabulary, syntheticTeam, TEAMS_DIR, teamFixtureManifest } from "./golden.ts";
 import { goldenWorldFactsData } from "./world-facts-data.ts";
 import { type NativeAttemptResult, type NativeWriterOptions, type SheetBuild, writeNativeAttempt } from "./native-writer.ts";
-import { type NativeForfeit, type NativeGameRecord, type NativeSkip, SKIP_REFUSED_CHOICE, type SkipCause, skipCap } from "./native-episode.ts";
+import { type NativeForfeit, type NativeGameRecord, type NativeSkip, SKIP_REFUSED_CHOICE, SKIP_READER_CAPACITY, type SkipCause, skipCap } from "./native-episode.ts";
 import { resolveFormat, type VersionManifest } from "./formats.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import { type PolicyClient } from "./policy-worker.ts";
@@ -595,11 +595,11 @@ export interface GameRow {
   seed: string;
   opponent: string;
   /**
-   * `skipped` is only a native game the host skipped (`SKIP_CAUSES`): it has no winner, no turns and no Episode,
+   * `skipped` is a game left out within the generation's cap (`SKIP_CAUSES`; on Showdown only for the encoder's capacity): it has no winner, no turns and no Episode,
    * and is neither played nor forfeited. Absent from every run that skipped no game, so those keep their bytes.
    */
   outcome: "played" | "forfeit" | "skipped";
-  /** Why a game was skipped, written for a refused choice only: a skipped game without it met the reader's capacity. */
+  /** Why a game was skipped, written for a refused choice only: a skipped game without it met the capacity of the reader or the encoder. */
   skip_cause?: typeof SKIP_REFUSED_CHOICE;
   winner: Player | null;
   turns: number;
@@ -952,7 +952,7 @@ function checkRegimes(options: GenerationOptions, plan: readonly GamePlan[]): Re
  * A game's result depends on its plan entry alone, never on its worker, its wave
  * or the other games, so any split of the plan gives the same entries.
  *
- * Refused: a harness incident in any game (nothing is retried).
+ * Refused: a harness incident in any game (nothing is retried), but for the encoder's capacity, which leaves out that game within the cap.
  */
 export async function playEntries(options: GenerationOptions, shard: Shard = { index: 0, of: 1 }): Promise<PlayedEntry[]> {
   checkShard(shard);
@@ -997,7 +997,7 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   // The native wave and writer start first (the writer clears the episodes directory before any routed game writes to it), and the routed
   // games play beside them: both end before this returns, and a failure of either discards the attempt's Episodes.
   const nativeRun: Promise<PlayedEntry[]> = natives.length === 0 || options.native === undefined ? Promise.resolve([]) : playNative(options, options.native, natives, abort.signal).catch(fail);
-  const routedRun = playRouted({ options: withRecords, original: options, mine, workers, showdownId, activity, abort: abort.signal, stopped: () => options.signal?.aborted === true }).catch(fail);
+  const routedRun = playRouted({ options: withRecords, original: options, mine, planned: shardGames.length, workers, showdownId, activity, abort: abort.signal, stopped: () => options.signal?.aborted === true }).catch(fail);
   const settled = await Promise.allSettled([nativeRun, routedRun]);
   // The caller's signal outlives this generation (a run reuses one for every generation): nothing of this one stays attached to it.
   options.signal?.removeEventListener("abort", onStop);
@@ -1007,6 +1007,12 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
     throw failure.error;
   }
   entries.push(...settled.flatMap((result) => (result.status === "fulfilled" ? result.value : [])));
+  try {
+    checkSkips(entries, shardGames.length);
+  } catch (error) {
+    if (options.native !== undefined && options.episodes_dir !== undefined) rmSync(options.episodes_dir, { recursive: true, force: true });
+    throw error;
+  }
   if (options.features_dir !== undefined && options.features !== undefined && options.episodes_dir !== undefined) {
     const dir = options.episodes_dir;
     const own = entries.flatMap((entry) => entry.stored ?? []).filter((ref) => ownSeat(ref.behaviour_policy_id, policy_id, options.routed_policy_id));
@@ -1026,13 +1032,24 @@ export async function playEntries(options: GenerationOptions, shard: Shard = { i
   return entries.sort((a, b) => a.game - b.game);
 }
 
+/** The cap on skipped games, shared by both engines and every cause: more than `skipCap` of `planned` games is a defect, not an unusual game. */
+function checkSkips(entries: readonly PlayedEntry[], planned: number): void {
+  const skipped = entries.filter((entry) => entry.row.outcome === "skipped").length;
+  if (skipped > skipCap(planned)) throw new GenerationError(`${skipped} games were skipped, over the generation's cap of ${skipCap(planned)}`);
+}
+
 /** One played game as its entry: its row and, on the spilled path, its Episodes written to the episodes directory (a harness incident is refused). */
 async function settleGame(options: GenerationOptions, showdownId: string, entry: GamePlan, game: PlayedOne): Promise<PlayedEntry> {
   const { config, policy_id, pool } = options;
   const { outcome, record, baseline } = game;
   const reported = baseline === undefined ? {} : { baseline };
-  if (outcome.kind === "incident") throw new GenerationError(`game ${entry.game} (${entry.seed}): ${outcome.incident}: ${outcome.message}`);
+  if (outcome.kind === "incident" && outcome.incident !== "encoder_capacity") throw new GenerationError(`game ${entry.game} (${entry.seed}): ${outcome.incident}: ${outcome.message}`);
   const row = { game: entry.game, seed: entry.seed, opponent: idOf(entry.opponent, showdownId), ...(options.native === undefined ? {} : { engine: "showdown" as const }), ...(game.feature_belief === undefined ? {} : { feature_belief: game.feature_belief }), ...(game.feature_state === undefined ? {} : { feature_state: game.feature_state }), ...(game.sheet === undefined ? {} : { sheet: game.sheet }), ...(game.sheet_by_opponent === undefined ? {} : { sheet_by_opponent: game.sheet_by_opponent }) };
+  if (outcome.kind === "incident") {
+    // As a native game the reader has no place for (`SKIP_READER_CAPACITY`): this game is left out and named, the others go on.
+    process.stderr.write(`game ${entry.game} (${entry.seed}) skipped: ${SKIP_READER_CAPACITY}: ${outcome.message}\n`);
+    return { game: entry.game, row: { ...row, outcome: "skipped", winner: null, turns: 0 }, episodes: [], ...(options.episodes_dir === undefined ? {} : { stored: [] }), ...reported };
+  }
   if (outcome.kind === "forfeit" || record === null) {
     // A forfeit has no Episode, but it is kept the way its generation keeps them: an empty list of references on the spilled path (#1184).
     const kept = options.episodes_dir === undefined ? {} : { stored: [] };
@@ -1089,6 +1106,8 @@ interface RoutedRun {
   /** The options the games are played with (the baseline records read, the routed id as the pair's). */
   options: GenerationOptions;
   mine: readonly GamePlan[];
+  /** The games of this process's share on either engine: what the cap on skipped games is a share of. */
+  planned: number;
   workers: readonly (PolicyClient & { beginGame?: () => Promise<void> })[];
   showdownId: string;
   activity: { busy: number };
@@ -1132,6 +1151,7 @@ async function playRouted(run: RoutedRun & { original: GenerationOptions }): Pro
         original.on_seam_stats?.(seam.seam.stats());
         check();
         for (const [index, game] of played.entries()) entries.push(await settleGame(original, showdownId, wave[index] as GamePlan, game));
+        checkSkips(entries, run.planned);
       }
       return entries;
     }
@@ -1157,8 +1177,9 @@ async function playRouted(run: RoutedRun & { original: GenerationOptions }): Pro
           check();
           const game = await playOne(options, entry, worker);
           // Marked before the game settles: a sibling lane that ends its game meanwhile must not start one on a worker with an abandoned query.
-          if (game.outcome.kind === "forfeit") mark.dirty = true;
+          if (game.outcome.kind !== "played") mark.dirty = true;
           entries.push(await settleGame(original, showdownId, entry, game));
+          checkSkips(entries, run.planned);
         } catch (error) {
           broken ??= { error };
           throw error;
@@ -1296,13 +1317,15 @@ function checkNativeEpisodesDir(episodes_dir: string | undefined): asserts episo
  * The baseline report of a game a native host played against the damage-aware seat: the identity of the baseline (from a fresh actor, which plays nothing)
  * and the counts the host reported for its seat, so the run record lists every damage-aware game whichever engine played it. Nothing for any other game.
  */
-function nativeBaseline(options: GenerationOptions, native: NativePlay, entry: GamePlan): { baseline?: BaselineGameReport } {
+function nativeBaseline(options: GenerationOptions, native: NativePlay, entry: GamePlan, finished = true): { baseline?: BaselineGameReport } {
   if (native.seat_counts === undefined || entry.opponent === "self" || entry.opponent.actor !== "damage-aware") return {};
   const reported = native.seat_counts(entry.game);
-  if (reported === undefined) throw new GenerationError(`the native host reported no damage-aware seat for game ${entry.game}`);
+  if (reported === undefined && finished) throw new GenerationError(`the native host reported no damage-aware seat for game ${entry.game}`);
   const { preview_ms, battle_ms } = options.config.generation.latency_budget_ms;
   const fresh = baselineActor(options, entry.opponent, entry, { preview_ms, battle_ms }).report?.();
   if (fresh === undefined) throw new GenerationError("a damage-aware baseline has a report");
+  // A game that did not end may have no report: it still counts as a game of the baseline (the record names every one), with nothing counted in it.
+  if (reported === undefined) return { baseline: { policy_id: fresh.policy_id, identity_hash: fresh.identity_hash, counts: fresh.counts } };
   const counts = { ...fresh.counts };
   for (const key of Object.keys(counts) as (keyof typeof counts)[]) {
     const value = reported[key];
@@ -1373,12 +1396,12 @@ async function playNative(options: GenerationOptions, native: NativePlay, plan: 
   });
   const lost = [...forfeited.values()].map(({ plan_index, loser, winner, cause, request_seq, detail, turns }) => {
     const entry = byGame.get(plan_index) as GamePlan;
-    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "forfeit" as const, winner, turns, forfeit: { loser, cause, request_seq, detail } }, episodes: [], stored: [], ...(native.seat_counts?.(plan_index) === undefined ? {} : nativeBaseline(withRecords, native, entry)) };
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "forfeit" as const, winner, turns, forfeit: { loser, cause, request_seq, detail } }, episodes: [], stored: [], ...nativeBaseline(withRecords, native, entry, false) };
   });
   // A skipped game keeps its place in the plan's order, with no winner, no turns and no Episode.
   const left = [...skipped].map(([plan_index, cause]) => {
     const entry = byGame.get(plan_index) as GamePlan;
-    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "skipped" as const, ...(cause === SKIP_REFUSED_CHOICE ? { skip_cause: cause } : {}), winner: null, turns: 0, engine: "native" as const }, episodes: [], stored: [] };
+    return { game: plan_index, row: { game: plan_index, seed: entry.seed, opponent: idOf(entry.opponent, policy_id), outcome: "skipped" as const, ...(cause === SKIP_REFUSED_CHOICE ? { skip_cause: cause } : {}), winner: null, turns: 0, engine: "native" as const }, episodes: [], stored: [], ...nativeBaseline(withRecords, native, entry, false) };
   });
   return [...played, ...lost, ...left].sort((a, b) => a.game - b.game);
 }
@@ -1479,6 +1502,7 @@ export async function playGeneration(options: GenerationOptions): Promise<Genera
   if (entries.length !== plan.length || entries.some((entry, index) => entry.game !== index)) {
     throw new GenerationError("the played games are not the plan's games, each once");
   }
+  checkSkips(entries, plan.length);
   const mergeStart = startTimer();
   const rows = entries.map((entry) => entry.row);
   const spilled = options.episodes_dir !== undefined;
