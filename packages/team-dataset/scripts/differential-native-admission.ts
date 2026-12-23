@@ -107,6 +107,7 @@ if (mode === "regression") {
   for (let index = (scope.first ?? 0) + k; covered < target; index += s) {
     const sheets = freshSheets(spec.seed, featureSets, index);
     const battle = await freshBattle(h, pool, index, undefined, sheets);
+    if (battle.failure !== undefined) console.error(`shard ${k}/${s} battle ${index}: NOT FINISHED (${battle.failure}), no queries`);
     let issued = 0;
     let written = 0;
     let mine = 0;
@@ -119,7 +120,7 @@ if (mode === "regression") {
       issued++;
       const native = h.native.run([query])[0] as Settled;
       if (nativeAbstained(native)) {
-        // A declared ability is the pinned probe's alone: counted, so the report states its share.
+        // A query left to the pinned probe because it declares an ability is counted, so the report states their share (none since the native probe reads the ability in force).
         if (((native as { error: unknown }).error as NativeAbstain).entity === "query:ability") ability++;
         continue;
       }

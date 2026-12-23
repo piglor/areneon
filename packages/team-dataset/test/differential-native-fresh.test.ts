@@ -2,14 +2,15 @@
 // native binary is needed (the byte-equality of the native answers is `differential-native.test.ts`'s, in the `ninjask` CI job).
 import { admissionLines, buildLedger, freshCorpusId, freshSeed, readAdmissionLines, addItem, newTally, MIN_FRESH_ITEMS, N_EXERCISED, admissionRouter } from "@areneon/differential";
 import { type Backend } from "@areneon/differential";
-import { ACTIVE_FORMAT, loadEngine, type MechanicsResult, mechanicsQueryHash, noteObservation, observationOf, type ParsedMechanicsQuery, probeBackend, queryFacts, type Settled, teamFixtures } from "@areneon/showdown-bridge";
+import { ACTIVE_FORMAT, type Actor, enumerateCandidates, loadEngine, type MechanicsResult, mechanicsQueryHash, noteObservation, observationOf, type ParsedMechanicsQuery, type Player, type PokemonSet, probeBackend, queryFacts, RequestDecodeError, runBattle, type Settled, teamFixtures } from "@areneon/showdown-bridge";
+import { readFileSync } from "node:fs";
 import { mechanicsEntities } from "@areneon/differential";
 import { describe, expect, it } from "vitest";
 import { datasetHash, readDataset } from "../src/dataset-reader.ts";
 import { COMMITTED_CORPORA, corpusBattles, DIFFERENTIAL_FEATURE_SETS, harnessConfigs, mechanicsHarnessLevel, remembering } from "../src/differential-mechanics.ts";
 import { newProfile } from "../src/differential-native-profile.ts";
 import { measureShare } from "../src/differential-native-share.ts";
-import { compareNoted, freshBattle, type NativeHarness, poolHash } from "../src/differential-native.ts";
+import { compareNoted, freshBattle, givenLists, type NativeHarness, poolHash } from "../src/differential-native.ts";
 import { checkShardTag, freshCorpusSpec, freshPool, freshQueries, FreshCorpusError, freshSheets, parseScope, parseFeatureSets, readRecordedOracle, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
@@ -245,6 +246,41 @@ describe("a corpus with open-sheet battles", () => {
     for (let i = 0; i < 40; i += 2) expect([...sheets.slice(i, i + 2)].sort()).toEqual(["closed", "open"]);
     expect(freshSheets(seed, ["probe-damage-sheet/1"], 0)).toBe("open");
     expect(freshSheets(seed, ["probe-damage/2", "probe-damage/4"], 1)).toBe("closed");
+  });
+
+  it("asks with the lists the actors were given, where the finished recording does not say which own switch waited", async () => {
+    // Emergency Exit sends the first of two switched Pokemon out again while the partner's switch waits, and Dragon Tail drags the partner out in the same turn.
+    const r = JSON.parse(readFileSync(new URL("../../../fixtures/waiting-switch/dragged-out.json", import.meta.url), "utf8")) as { format: string; seed: string; teams: Record<Player, string>; choices: { player: Player; choice: string }[] };
+    const teams = { p1: engine.sim.Teams.unpack(r.teams.p1) as PokemonSet[], p2: engine.sim.Teams.unpack(r.teams.p2) as PokemonSet[] };
+    const decisions: Record<Player, { n: number; candidates: { choice: string; pending: boolean }[] }[]> = { p1: [], p2: [] };
+    const actor = (player: Player): Actor => {
+      const left = r.choices.filter((c) => c.player === player);
+      return (request, context) => {
+        decisions[player].push({ n: context?.channel.length ?? 0, candidates: enumerateCandidates(request).candidates.map(({ choice, pending }) => ({ choice, pending })) });
+        return left.shift()?.choice as string;
+      };
+    };
+    const record = await runBattle({ engine, formatId: r.format, seed: r.seed, teams, actors: { p1: actor("p1"), p2: actor("p2") }, maxTurns: 3 });
+    const channel = (player: Player) => ({ schema_version: 1 as const, data_class: "synthetic" as const, player, lines: record.channels[player] });
+    const file = { schema_version: 1 as const, data_class: "synthetic" as const, provenance: "test", id: "dragged-out", seed: r.seed, actor_seeds: { p1: 0, p2: 0 }, teams, winner: record.winner, turns: record.turns, channels: { p1: channel("p1"), p2: channel("p2") } };
+    expect(() => freshQueries(h, [file], oracle, ["probe-damage/2"])).toThrow(RequestDecodeError);
+    const lists = { p1: givenLists(record.channels.p1, decisions.p1), p2: givenLists(record.channels.p2, decisions.p2) };
+    const forced = record.channels.p1.findIndex((line) => line.startsWith("|request|") && line.includes('"forceSwitch"'));
+    expect(lists.p1.get(forced)).toEqual([{ choice: "switch 3, pass", pending: false }]); // Umbreon, in slot 4, waits
+    expect(freshQueries(h, [{ ...file, lists }], oracle, ["probe-damage/2"]).length).toBeGreaterThan(0);
+  });
+
+  it("asks the same with the given lists as from the recording, where the recording says it all, and names a battle that did not finish", async () => {
+    const pool = freshPool(engine, FORMAT, undefined);
+    const battle = await freshBattle(h, pool, 0);
+    const { lists, ...recording } = battle;
+    expect(battle.failure).toBeUndefined();
+    expect(lists.p1.size).toBeGreaterThan(3);
+    expect(freshQueries(h, [battle], oracle, ["probe-damage/2"])).toEqual(freshQueries(h, [recording], oracle, ["probe-damage/2"]));
+    const illegal = { ...pool, teams: pool.teams.map((team) => team.slice(0, 1)) };
+    const failed = await freshBattle(h, illegal, 0);
+    expect(failed.failure).toBe("InvalidTeamError");
+    expect(freshQueries(h, [failed], oracle, ["probe-damage/2"])).toEqual([]);
   });
 
   it("asks the opponent's sheet in open battles only, and the report counts both kinds apart", async () => {
