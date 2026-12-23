@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "format_id": "gen9championsvgc2026regmd",
+  "generator_config": "config/teams/gen9championsvgc2026regmd/generator.mixture-r.a2eddd7d.json",
+  "generator_config_hash": "8e6362f4bcfa9c675cefced9b4cbf6d98dce82b63a9275e787c204e87c81a66f",
+  "generator_commit": "72542da98c32a637b05d7a3a5d79a4ff19f8bb85",
+  "training": { "dataset_id": "train-md-v1", "dataset_hash": "4424e6a854a5421cef297408cb3cb405250ec186506169787b9415a1e06297d9" },
+  "excluded_abilities": ["Illusion"],
+  "usable_teams_min": 1070,
+  "sizes": { "dev": 1, "validation": 1200, "training": 1 },
+  "sets": [
+    {
+      "dataset_id": "eval-sheet-policy-1",
+      "generation_seed": "areneon/team-eval-sheet-policy-1/generation",
+      "assignment_seed": "areneon/team-eval-sheet-policy-1/assignment",
+      "dataset_hash": "172a0cd67e04cc1112f03f9b1827da59c69705d84f44586ffecfc51e92cc3007"
+    },
+    {
+      "dataset_id": "eval-sheet-policy-2",
+      "generation_seed": "areneon/team-eval-sheet-policy-2/generation",
+      "assignment_seed": "areneon/team-eval-sheet-policy-2/assignment",
+      "dataset_hash": "23db4770dd90be6ef08b5290e0412d08e1355b86af50a7fca448b2d8bad56cb5"
+    }
+  ]
+}

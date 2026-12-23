@@ -2,7 +2,8 @@
 
 `scripts/setup-run-host.sh` turns a fresh Linux machine into a machine that can run training at one exact commit. It
 installs only what the lockfiles and `config/run-host/requirements.json` pin, reads no credential, uses no container
-image and never uses root. It does not start a run, and it does not copy a run's teams or config.
+image and never uses root. It does not start a run, and it does not copy a run's teams or config. The whole way from
+renting a machine to giving it back is in `docs/rented-run.md`.
 
 ## What the machine needs
 

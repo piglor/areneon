@@ -37,8 +37,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, TextIO
 
-from areneon_contracts.contracts import ContractError, validate
+from areneon_contracts.models.v1.opponent_sheet import OpponentSheet
 from areneon_contracts.opponent_sheet import sheet_problem
+from pydantic import ValidationError
 
 from areneon_ml.learner.config import RunConfigError, read_run_config
 from areneon_ml.model.encoder import Encoder, EncoderSession, EncodingError
@@ -68,10 +69,12 @@ def _only(found: Mapping[str, Any], allowed: frozenset[str], what: str) -> None:
 
 
 def _check_sheet(block: Any) -> None:
+    # The model generated from the contract's schema: it refuses whatever the schema refuses (a
+    # test holds them together) and takes a tenth of the time, which every decision pays.
     try:
-        validate("opponent-sheet", block)
-    except ContractError:
-        # The contract's own message quotes the block: only the rule is kept.
+        OpponentSheet.model_validate(block, strict=True)
+    except ValidationError:
+        # The model's own message quotes the block: only the rule is kept.
         raise DigestRefused("the opponent sheet is not of its contract") from None
     if block["source"]["kind"] == "oracle-diagnostic":
         raise DigestRefused("an oracle-diagnostic opponent sheet is hidden information")

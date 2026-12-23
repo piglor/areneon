@@ -281,12 +281,12 @@
           }
         },
         "backends": {
-          "description": "Optional (a minor change within v1; ADR-031 section 4, erratum E31.1): the native backends this run plays training games on. At most one battle-native entry. Absent means every game is played on the pinned Showdown engine. Reader rule: routing_format 2 with tier provisional needs experiment_arm.",
+          "description": "Optional (a minor change within v1; ADR-031 section 4, erratum E31.1): the native backends this run plays training games on. At most one entry of each kind. Absent means every game is played on the pinned Showdown engine. Reader rules: the first entry is battle-native; a probe-native entry may follow it and needs the candidate_features encoder option; routing_format 2 with tier provisional needs experiment_arm.",
           "type": "array",
           "minItems": 1,
-          "maxItems": 1,
+          "maxItems": 2,
           "items": {
-            "$ref": "#/$defs/BattleNativeBackend"
+            "$ref": "#/$defs/NativeBackend"
           }
         }
       }
@@ -1528,6 +1528,49 @@
           "type": "integer",
           "minimum": 1,
           "maximum": 1000000
+        }
+      }
+    },
+    "NativeBackend": {
+      "type": "object",
+      "oneOf": [
+        {
+          "$ref": "#/$defs/BattleNativeBackend"
+        },
+        {
+          "$ref": "#/$defs/ProbeNativeBackend"
+        }
+      ],
+      "discriminator": {
+        "propertyName": "kind"
+      }
+    },
+    "ProbeNativeBackend": {
+      "description": "The native mechanics probe that may answer the candidate features' questions in natively played games, for the queries its ledger admits; every other query goes to the pinned Showdown engine. Names the backend version and its ledger (admission_hash, the SHA-256 of the ledger's JCS bytes). A probe ledger has no tier and no routing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "backend_format",
+        "backend_commit",
+        "admission_hash"
+      ],
+      "properties": {
+        "kind": {
+          "const": "probe-native"
+        },
+        "backend_format": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "backend_commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "admission_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
         }
       }
     },

@@ -10,11 +10,13 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from areneon_contracts.contracts import jcs, sha256_hex
+
+from areneon_ml.regulation import REPO
 
 from .errors import VocabularyError
 
@@ -44,11 +46,41 @@ _COPY_KEYS = frozenset(
 )
 
 _NON_ID = re.compile(r"[^a-z0-9]")
+_COSMETIC_KEYS = frozenset(
+    {"engine_data_hash", "forms", "format_id", "schema_version", "showdown_commit"}
+)
+COSMETIC_FORMS_FILE = "cosmetic-forms.json"
 
 
 def to_id(text: str) -> str:
     """The engine's id of a name: lowercase, letters and digits only."""
     return _NON_ID.sub("", text.lower())
+
+
+def read_cosmetic_forms(
+    commit: str, format_id: str, directory: Path | None = None
+) -> Mapping[str, str]:
+    """The cosmetic formes of this engine and format
+    (`fixtures/showdown/<format>/cosmetic-forms.json`, exported by `export-cosmetic-forms.ts`):
+    forme id to the id of the engine-data row of its base species. Empty when there is no table
+    for the format or the table is for another pin (a forme is then unknown, as before). A table
+    that is malformed or for another format is refused."""
+    path = (directory or REPO / "fixtures" / "showdown" / format_id) / COSMETIC_FORMS_FILE
+    if not path.is_file():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict) or set(data) != _COSMETIC_KEYS or data["schema_version"] != 1:
+        raise VocabularyError(f"{path.name} is not a cosmetic-forms table")
+    if data["format_id"] != format_id:
+        raise VocabularyError(f"{path.name} is for another format")
+    if data["showdown_commit"] != commit:
+        return {}
+    forms = data["forms"]
+    if not isinstance(forms, dict) or list(forms) != sorted(forms):
+        raise VocabularyError(f"{path.name}: the forms are not sorted")
+    if not all(isinstance(f, str) and isinstance(b, str) for f, b in forms.items()):
+        raise VocabularyError(f"{path.name}: a forme maps to an id")
+    return dict(forms)
 
 
 def _ids(data: Mapping[str, Any], key: str) -> frozenset[str]:
@@ -195,14 +227,29 @@ class Vocabulary:
     # volatile copy table, as the TS module's `HistoryFactsData`. None when any of them is missing
     # for this pin: the state then carries no history facts.
     history_data: Mapping[str, Any] | None = None
+    # Cosmetic forme id -> the id of the engine-data row of its base species
+    # (`fixtures/showdown/<format>/cosmetic-forms.json`). The engine-data table has no row for
+    # these formes (a row's position is the encoder's index); a forme is a species of the
+    # protocol, kept in the state under its own id, and every index, prior or roster lookup takes
+    # its base.
+    cosmetic_forms: Mapping[str, str] = field(default_factory=dict)
 
     @classmethod
-    def from_engine_data(cls, data: Mapping[str, Any], data_dir: Path | None = None) -> Vocabulary:
+    def from_engine_data(
+        cls,
+        data: Mapping[str, Any],
+        data_dir: Path | None = None,
+        cosmetic_forms_dir: Path | None = None,
+    ) -> Vocabulary:
         if data.get("schema_version") not in (1, 2):
             raise VocabularyError(
                 f"unsupported engine-data schema_version {data.get('schema_version')!r}"
             )
         commit, format_id = str(data["showdown_commit"]), str(data["format_id"])
+        rows = {str(r["id"]) for r in data["species"]}
+        forms = read_cosmetic_forms(commit, format_id, cosmetic_forms_dir)
+        if any(forme in rows or base not in rows for forme, base in forms.items()):
+            raise VocabularyError("a cosmetic forme is a row of the engine data or has no base row")
         copy = read_volatile_copy(commit, format_id, data_dir)
         stall = read_stall_moves(commit, format_id, data_dir)
         history = read_history_facts(commit, format_id, data_dir)
@@ -227,6 +274,7 @@ class Vocabulary:
             showdown_commit=str(data["showdown_commit"]),
             format_id=str(data["format_id"]),
             species_base={str(r["id"]): str(r["base_species"]) for r in data["species"]},
+            cosmetic_forms=forms,
             moves=_ids(data, "moves"),
             items=_ids(data, "items"),
             abilities=_ids(data, "abilities"),
@@ -258,10 +306,17 @@ class Vocabulary:
         return found
 
     def species(self, name: str) -> str:
+        found = to_id(name)
+        if found in self.cosmetic_forms:
+            return found
         return self._check("species", name, self.species_base)
 
+    def row(self, species_id: str) -> str:
+        """The engine-data row id of a species: its own, or its base's for a cosmetic forme."""
+        return self.cosmetic_forms.get(species_id, species_id)
+
     def base_species(self, species_id: str) -> str:
-        return self.species_base[species_id]
+        return self.species_base[self.row(species_id)]
 
     def move(self, name: str) -> str:
         return self._check("move", name, self.moves)

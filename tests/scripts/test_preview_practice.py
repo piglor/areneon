@@ -262,7 +262,7 @@ def _stage(tmp_path: Path, script: str) -> pp.Stage:
     node = node_bin / "node"
     node.write_text(f"#!{sys.executable}\n{script}")
     node.chmod(0o755)
-    paths = {name: tmp_path / name for name in ("design", "run_dir", "datasets", "out")}
+    paths: dict[str, Any] = {n: tmp_path / n for n in ("design", "run_dir", "datasets", "out")}
     return pp.Stage(code=tmp_path, node_bin=node_bin, processes=3, machine="a box", **paths)
 
 
@@ -320,7 +320,9 @@ def test_a_failed_copy_is_said_and_the_games_go_on(
     _break_copies(monkeypatch, 2)
     assert pp.play_session(stage, 1, keeper, every=0.1, pause=0) is None
     assert "No space left" in capsys.readouterr().out
-    assert keeper.results.lines.read_text() == "one\n" and keeper.results.units() > 0
+    assert (
+        keeper.results.folder / "lines.jsonl"
+    ).read_text() == "one\n" and keeper.results.units() > 0
 
 
 def test_many_failed_copies_in_a_row_stop_the_games_and_the_reason_is_returned(
@@ -344,7 +346,9 @@ def test_a_failed_driver_still_gets_its_last_copy(tmp_path: Path) -> None:
     stage, keeper = _stage(tmp_path, "raise SystemExit(1)"), _keeper(tmp_path)
     trouble = pp.play_session(stage, 1, keeper, pause=0)
     assert trouble is not None and "error (1)" in trouble
-    assert keeper.results.lines.read_text() == "one\n" and len(keeper.results.sessions()) == 1
+    assert (keeper.results.folder / "lines.jsonl").read_text() == "one\n" and len(
+        keeper.results.sessions()
+    ) == 1
 
 
 def test_an_interrupted_cell_ends_the_driver_and_makes_the_last_copy(
@@ -359,7 +363,7 @@ def test_an_interrupted_cell_ends_the_driver_and_makes_the_last_copy(
     monkeypatch.setattr(keeper, "tick_while_playing", interrupted)
     with pytest.raises(KeyboardInterrupt):
         pp.play_session(stage, 1, keeper, every=1)
-    assert keeper.results.lines.read_text() == "one\n"
+    assert (keeper.results.folder / "lines.jsonl").read_text() == "one\n"
     with pytest.raises(ProcessLookupError):
         os.kill(int((tmp_path / "pid").read_text()), 0)
 
@@ -423,6 +427,6 @@ def test_the_smoke_makes_its_own_network_and_teams(tmp_path: Path) -> None:
 def test_the_policy_id_is_computed_as_the_project_does() -> None:
     design = pp.read_json(ROOT / pp.DESIGN)
     pair, features = design["pair"], design["feature_set_hash"]
-    mine = pp.smoke_policy_id(pair["preview"], pair["battle"], features)
+    mine = pp.sample_policy_id(pair["preview"], pair["battle"], features)
     assert mine == pair["sample_policy_id"]
     assert mine == policy_id(pair["preview"], pair["battle"], features=features)

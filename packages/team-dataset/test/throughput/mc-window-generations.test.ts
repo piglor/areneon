@@ -241,6 +241,9 @@ describe("readGenerationRuns", () => {
   it("returns well-formed runs and refuses any other shape", () => {
     const good = runs();
     expect(readGenerationRuns(JSON.parse(JSON.stringify(good)) as unknown)).toEqual(good);
+    const timed = [{ ...(good[0] as GenerationRun), generations: [{ ...gen(), audit_ms: 5 }, { ...gen(), audit_ms: 5, audit_sheet_ms: 0 }] }];
+    expect(readGenerationRuns(timed)).toEqual(timed);
+    expect(() => readGenerationRuns([{ ...(good[0] as GenerationRun), generations: [{ ...gen(), audit_sheet_ms: 0.5 }] }])).toThrow(/a generation has exactly/);
     expect(() => readGenerationRuns({})).toThrow(WindowReportError);
     expect(() => readGenerationRuns([{ ...(good[0] as object), extra: 1 }])).toThrow(/exactly a run_id/);
     expect(() => readGenerationRuns([{ ...(good[0] as object), arm: "other" }])).toThrow(/exactly a run_id/);

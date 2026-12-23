@@ -71,7 +71,10 @@ export const sheetRefusalOf = (error: unknown): SheetRefusalCode | null => {
 /** The finer reason of a refusal that becomes a refused block (`SHEET_DISAGREES` for the engine-sent sheet), else null. */
 export const sheetRefusalDetail = (error: unknown): string | null => (error instanceof BeliefError ? error.detail : null);
 
-/** round half up of `r * 10^6`, exact (`r` is non-negative). */
+/**
+ * round half up of `r * 10^6`, exact (`r` is non-negative): floor(r * 10^6 + 1/2). It is a function of the value of `r`: a common factor of
+ * `num` and `den` is one of both sides of the division below, so a fraction that is not in lowest terms rounds alike, a tie included.
+ */
 export const roundPpm = (r: Ratio): number => Number((2n * r.num * PPM + r.den) / (2n * r.den));
 
 /** SHA-256 of the JCS of the feature set's identity: the belief identity, the `k` values, the rounding rule and the builder format. */
@@ -84,8 +87,15 @@ const byPpm = <T extends string | null>(a: { id: T; v: number }, b: { id: T; v: 
 
 /** The entries of a field: rounded alone, zeros dropped, sorted, cut to `k`. */
 function top<T extends string | null>(marginals: readonly { id: T; p: Ratio }[], k: number): { id: T; v: number }[] {
+  // Options the belief weighs alike share one fraction: it is rounded once.
+  const rounded = new Map<Ratio, number>();
+  const ppm = (p: Ratio): number => {
+    let v = rounded.get(p);
+    if (v === undefined) rounded.set(p, (v = roundPpm(p)));
+    return v;
+  };
   return marginals
-    .map((m) => ({ id: m.id, v: roundPpm(m.p) }))
+    .map((m) => ({ id: m.id, v: ppm(m.p) }))
     .filter((m) => m.v > 0)
     .sort(byPpm)
     .slice(0, k);
@@ -158,14 +168,23 @@ export function refusedSheet(opponent: PublicSide, code: SheetRefusalCode, hash:
   return { source: { kind: "belief", hash, refusal: code }, slots: slots as OpponentSheet["slots"] };
 }
 
+/** An identity-hiding member is unsettled while a position is shown: the position's identity is not settled, and a reader of slots refuses. */
+const isUnsettled = (belief: OpponentBelief): boolean => belief.disguise.unsettled.length > 0 && belief.disguise.positions.length > 0;
+
+/** The belief belongs to the roster. The mixed slots of an unsettled disguise are made when read, so there the assignments' are counted. */
+function checkRoster(belief: OpponentBelief, opponent: PublicSide): void {
+  const counted = isUnsettled(belief) ? belief.assignments.map((a) => a.slots) : [belief.slots];
+  if (counted.some((slots) => slots.length !== opponent.roster.length)) throw new RangeError("the belief and the opponent roster are of different sizes");
+}
+
 /**
  * The closed-regime block of the belief at a request. `opponent` is the reader's opponent half the belief was computed from.
  * Throws a `RangeError` for a belief that does not belong to that roster; returns a refused block for an unsettled
  * identity-hiding member with a shown position (`disguise_unsettled`).
  */
 export function opponentSheet(belief: OpponentBelief, opponent: PublicSide, hash: string, k: SheetK = SHEET_K): OpponentSheet {
-  if (belief.slots.length !== opponent.roster.length) throw new RangeError("the belief and the opponent roster are of different sizes");
-  if (belief.disguise.unsettled.length > 0 && belief.disguise.positions.length > 0) return refusedSheet(opponent, "disguise_unsettled", hash);
+  checkRoster(belief, opponent);
+  if (isUnsettled(belief)) return refusedSheet(opponent, "disguise_unsettled", hash);
   const slots = belief.slots.map((slot, i): SheetSlot => {
     const ev = slotEvidence(opponent.roster[i] as PublicSide["roster"][number]);
     const stone = ev.mega ? ev.megaStone : null;
@@ -195,8 +214,8 @@ export interface MoveInclusion {
  * a shown position is refused (`disguise_unsettled`), as the sheet block refuses it: the position's identity is not settled.
  */
 export function moveInclusions(belief: OpponentBelief, opponent: PublicSide): MoveInclusions {
-  if (belief.slots.length !== opponent.roster.length) throw new RangeError("the belief and the opponent roster are of different sizes");
-  if (belief.disguise.unsettled.length > 0 && belief.disguise.positions.length > 0) return { refused: "disguise_unsettled" };
+  checkRoster(belief, opponent);
+  if (isUnsettled(belief)) return { refused: "disguise_unsettled" };
   return { slots: belief.slots.map((slot, i) => {
     const shown = new Set(slotEvidence(opponent.roster[i] as PublicSide["roster"][number]).moves);
     return top(slot.moves.filter((m) => !shown.has(m.id)), Number.MAX_SAFE_INTEGER).map((m) => ({ id: m.id, inclusion_ppm: m.v }));

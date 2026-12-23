@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any, cast
 
@@ -295,6 +295,34 @@ class RecordFacts:
     #: The learned checkpoints the member trained against (the other members' frozen pairs); empty
     #: for a single lineage.
     league_opponents: tuple[str, ...] = ()
+    #: ``simulators`` (ADR-031 section 4): see ``native_simulators``. None: no native game.
+    simulators: tuple[dict[str, Any], ...] | None = None
+
+
+#: What a record says of a native simulator, copied from the run's backend entry. The Showdown pin
+#: is the record's ``manifest``; how many games were native is the generation's league-run record.
+_SIMULATOR = ("kind", "backend_format", "backend_commit", "admission_hash")
+_SIMULATOR_OPTIONAL = ("routing_format", "tier")
+
+
+def native_simulators(
+    config: RunConfig, counts: Mapping[str, int] | None
+) -> tuple[dict[str, Any], ...] | None:
+    """The simulators beside the pinned Showdown that played a generation's training games
+    (ADR-031 section 4), for the records of the pair it trained.
+
+    ``counts``: the ``native`` block of its league-run record. A generation all of whose games
+    were routed to Showdown names none, like its ``training_set_hashes`` name no earlier set: what
+    came before is read from the ancestry.
+    """
+    if counts is None or counts["native_games"] == 0:
+        return None
+    return tuple(
+        {key: entry[key] for key in _SIMULATOR}
+        | {key: entry[key] for key in _SIMULATOR_OPTIONAL if key in entry}
+        for entry in config.raw["generation"]["backends"]
+        if entry["kind"] == "battle-native"
+    )
 
 
 def checkpoint_record(config: RunConfig, facts: RecordFacts) -> CheckpointRecord:
@@ -322,6 +350,8 @@ def checkpoint_record(config: RunConfig, facts: RecordFacts) -> CheckpointRecord
         raw["parent"] = facts.parent
     if facts.game_manifests is not None:
         raw["game_manifests"] = list(facts.game_manifests)
+    if facts.simulators is not None:
+        raw["simulators"] = list(facts.simulators)
     return read_record(raw)
 
 
