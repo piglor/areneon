@@ -13,7 +13,13 @@ game:
 - After every generation a check looks for a network that has collapsed. A setting that collapses is out.
 - After generations 10 and 20 the network plays 1,000 games against a scripted player. Both settings play the same teams from
   the same seats.
-- A setting wins when it leads by at least 2 standard errors at generation 20. Without such a lead `steady` is used.
+- The settings are compared at generation 20. The better one wins if it leads by at least 2 standard errors. Otherwise
+  `steady` is used.
+- Above 85% of the points a match is too close to the top to separate two networks. If either setting is there at generation
+  20, generation 10 decides by the same rule. If either is there at generation 10 too, `steady` is used.
+- The winner must also have gained from generation 10 to 20, or be above 85% at generation 20. Otherwise the experiment does
+  not start on it.
+- With more than 1% forfeits or more than 10% ties in a match, the comparison is invalid.
 
 The two sessions may get different machines: only points are compared, never time. The pilot answers which setting to use. It
 does not say how strong the experiment's networks will be.
@@ -91,7 +97,9 @@ goes on from the last finished generation.
 ## What comes back
 
 - `setting`, `seed`, `finished`, `out`: what was trained, whether it is finished, and why it is out if it collapsed.
-- the points of every pair of games after generations 10 and 20, and one row of figures for each generation.
+- `scores`: for the matches after generations 10 and 20, the points of every pair of games, the wins, losses, ties and
+  forfeits of each side, and the mean number of turns.
+- `generations`: one row of figures for each generation.
 - `pins` and the hashes of the declaration and the evaluation teams: blocks are only compared when these are the same.
 - `machine`: the machine of this session.
 - `stopped_by`, `stop_details`, `log`: why it stopped, when it did.
