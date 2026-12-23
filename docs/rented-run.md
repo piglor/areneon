@@ -1,7 +1,7 @@
 # Checklist: training runs on a rented machine
 
-From "what to rent" to "machine given back", in order. The example is an experiment of **four public runs of 40
-generations** (two arms, two seeds each). Tick every line; when a command refuses, stop there and read its message.
+From "what to rent" to "machine given back", in order. The example is an experiment of **four public runs**
+(two arms, two seeds each). Tick every line; when a command refuses, stop there and read its message.
 Steps marked **[owner]** need money or a credential, and nobody else does them.
 
 This has not been done on a real rented machine yet. Do the whole list once with one short run (2 or 3 generations)
@@ -10,9 +10,11 @@ before the real ones.
 **Only synthetic teams may ever be on a rented machine**: in the runs, in the evaluations, in rehearsals. Your own or any
 other real teams never go there. The tools refuse what is not proven synthetic, but they see only what they are given.
 
-**The games of a generation:** 2,304 (1,536 self-play and 2 x 384 baseline games), the same for every run. The networks start
-from nothing, and more games in each generation give them more to learn from by generation 40. This is decided, but you have
-not confirmed it yet: look at it together with the prices.
+**[owner] The size of a run is your choice, and it is still open**: `GAMES`, the games of a generation, and `GENERATIONS`, how
+many generations. Look at them together with the prices. Every run has the same size. The figures on this page are worked out
+for 40 generations of 2,304 games (1,536 self-play and 2 x 384 baseline games); that is a working figure, not a decision. More
+games in all give the networks, which start from nothing, more to learn from, and cost more hours. With another number of
+generations, first check that the experiment's recorded decision rule names the same last generation.
 
 **Not decided yet**, marked `<...>` below: the encoder inputs and the exact start options. Every arm shares every input except
 the one the experiment is about.
@@ -25,7 +27,8 @@ engine. Do not rent before that is done.
 | Value | How to choose it |
 | --- | --- |
 | `COMMIT` | One full commit hash for all runs. It needs a native module Release (`docs/colab-native-profile.md`) |
-| `GAMES` | All games of one generation in the run configs, baselines included |
+| `GAMES` | **[owner]** All games of one generation in the run configs, baselines included. Open |
+| `GENERATIONS` | **[owner]** The generations of every run. Open |
 | `K` | Runs side by side. 1 means one after the other |
 | Hours | The most hours one run may take (`max_hours`), and the most the whole rental may take: the runs, the final matches and the 50,000 battles of step 9, whose hours are known only after a sample |
 | Money | The most the whole rental may cost: hours times the hourly price, storage and traffic included |
@@ -59,7 +62,7 @@ bucket until you decide.
   `results/` for as long as you want to be safe from a mistake.
 - [ ] One run config per run, each with its own `seeds.run_key`, and `team_dataset.path` set to
   `.tmp/inputs/<run_key>/dataset`. Everything the arms are meant to share is the same in all of them.
-- [ ] One limits file per run (`docs/run-watchdog.md`), with `max_hours` and `max_generations` 40.
+- [ ] One limits file per run (`docs/run-watchdog.md`), with `max_hours` and with `max_generations` set to `GENERATIONS`.
 - [ ] The start options of the runs are written down (`docs/training-run.md`), and are the same for every run of an arm.
 - [ ] The config hashes, the decision rule and the evaluation teams are recorded before the first game.
 - [ ] The two sets of evaluation teams, one for each pair of runs, need nothing from you: the machine makes them itself in
@@ -85,7 +88,7 @@ bucket until you decide.
   ```bash
   COMMIT=<full commit hash>
   curl -fsSLO "https://raw.githubusercontent.com/piglor/areneon/$COMMIT/scripts/setup-run-host.sh"
-  bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon --generations 40 --games <GAMES> --runs <K> \
+  bash setup-run-host.sh --commit "$COMMIT" --dir ~/areneon --generations <GENERATIONS> --games <GAMES> --runs <K> \
     --ledger <first 12 digits of the ledger's hash> --check-only
   # nothing refused? The same command again without --check-only
   ```
@@ -144,7 +147,7 @@ bucket until you decide.
   export ARENEON_NINJASK_PYTHON=$PWD/.venv/bin/python ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data \
     ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python
   START=(ml/gpu-env/.venv/bin/python -m areneon_ml.loop.watchdog --limits "limits-$RUN.json"
-    --config ".tmp/inputs/$RUN/run-config.json" --run-dir ".tmp/runs/$RUN" --generations 40
+    --config ".tmp/inputs/$RUN/run-config.json" --run-dir ".tmp/runs/$RUN" --generations <GENERATIONS>
     --backend-ledger .tmp/native-ledger.jsonl --worker-python .venv/bin/python <the other start options>)
   "${START[@]}" --check-only
   nohup setsid "${START[@]}" > ".tmp/start-$RUN.log" 2>&1 &
@@ -162,7 +165,7 @@ bucket until you decide.
 
   ```bash
   with ~/results-$RUN.env nohup setsid node packages/team-dataset/scripts/run-archive.ts push --run-dir ".tmp/runs/$RUN" \
-    --bucket <results bucket> --follow --until-generation 40 > ".tmp/push-$RUN.log" 2>&1 &
+    --bucket <results bucket> --follow --until-generation <GENERATIONS> > ".tmp/push-$RUN.log" 2>&1 &
   ```
 
 - [ ] With K above 1, do the same for the next run. With K = 1, start the next run when this one has ended and step 7
@@ -213,7 +216,7 @@ played is lost.
 
 They are too heavy for the PC at home, so they are played here, before the machine goes.
 
-- [ ] Every run reached generation 40, and step 7 allowed each of them. If a run was lost with another machine, pull it
+- [ ] Every run reached generation `GENERATIONS`, and step 7 allowed each of them. If a run was lost with another machine, pull it
   onto this one first (the command of step 10 without `--slim`, `--out .tmp/runs/<run_key>`).
 - [ ] Make the evaluation teams, in a few minutes. The command refuses a set whose hash is not the one in the reviewed file,
   and teams that a run trained on:
@@ -233,8 +236,8 @@ They are too heavy for the PC at home, so they are played here, before the machi
   `<run>.progress`, `<run>.progress-<word>` (small letters and digits) and `<run>.plateau`.
 
   ```bash
-  ml/gpu-env/.venv/bin/python -m areneon_ml.loop progress --run-dir ".tmp/runs/<first run>" --generation 40 \
-    --versus-run-dir ".tmp/runs/<second run>" --versus-generation 40 --run-games <games> --allow-pruned \
+  ml/gpu-env/.venv/bin/python -m areneon_ml.loop progress --run-dir ".tmp/runs/<first run>" --generation <GENERATIONS> \
+    --versus-run-dir ".tmp/runs/<second run>" --versus-generation <GENERATIONS> --run-games <games> --allow-pruned \
     --eval-dataset-dir <directory of its set> --eval-dataset-hash <hash of its set> \
     --engine-data <engine data> --worker-python .venv/bin/python
   ```
@@ -268,7 +271,7 @@ They are too heavy for the PC at home, so they are played here, before the machi
 
 ## 9. Play the chosen pair's part of the native campaign, on the machine
 
-Only for the run whose pair was chosen by the matches: its generation 40 plays 50,000 battles that show whether the native
+Only for the run whose pair was chosen by the matches: its last generation plays 50,000 battles that show whether the native
 engine may be used further (`docs/native-pair-campaign.md`). Its weights are here, so it is played here.
 
 - [ ] See what it costs. This plays a small sample, prints the hours and ends. It refuses to start when any variable with a name
@@ -276,7 +279,7 @@ engine may be used further (`docs/native-pair-campaign.md`). Its weights are her
 
   ```bash
   RUN=<the chosen run>
-  CAMPAIGN=(.venv/bin/python -m areneon_ml.loop.pair_campaign --run-dir ".tmp/runs/$RUN" --generation 40 --engine-data <engine data>)
+  CAMPAIGN=(.venv/bin/python -m areneon_ml.loop.pair_campaign --run-dir ".tmp/runs/$RUN" --generation <GENERATIONS> --engine-data <engine data>)
   "${CAMPAIGN[@]}" --estimate-only
   ```
 
