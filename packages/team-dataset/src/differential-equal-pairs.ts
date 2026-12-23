@@ -86,7 +86,7 @@ const CAUSES: Record<string, { calls: RegExp; data?: (move: PairMove) => boolean
   TryHeal: { calls: /\bheal\(/, data: (m) => Boolean(m.heal) || Boolean(m.drain) },
   ModifyBoost: { calls: /getStat\(|getBestStat\(|calculateStat\(/ },
   TryBoost: { calls: /\bboost\(/ },
-  SetStatus: { calls: /[sS]etStatus\(/ },
+  SetStatus: { calls: /\.(?:trySetStatus|setStatus)\(/ },
   TryEatItem: { calls: /eatItem\(/ },
 };
 /** The event that an effect may leave out on purpose: it reads the unmodified stat, and then no handler may be asked. */

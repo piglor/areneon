@@ -77,6 +77,9 @@ describe("the list of equal pairs", () => {
     expect(of("Damage")).toEqual(expect.arrayContaining([{ ability: "aftermath" }, { item: "rockyhelmet" }, { move: "bravebird" }]));
     expect(of("TryHeal")).toEqual(expect.arrayContaining([{ item: "shellbell" }, { move: "healpulse" }, { move: "drainpunch" }]));
     expect(of("ModifyBoost")).toContainEqual({ ability: "download" });
+    // A guard against a status only has a handler of that name; it gives none.
+    expect(of("SetStatus")).toEqual(expect.arrayContaining([{ ability: "static" }, { move: "toxicspikes" }, { item: "flameorb" }]));
+    for (const guard of [{ ability: "insomnia" }, { ability: "flowerveil" }, { move: "mistyterrain" }, { move: "safeguard" }]) expect(of("SetStatus")).not.toContainEqual(guard);
     expect(of("Residual")).toEqual([]);
   });
 

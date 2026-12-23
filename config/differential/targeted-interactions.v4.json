@@ -1087,28 +1087,10 @@
           "ability": "flamebody"
         },
         {
-          "ability": "flowerveil"
-        },
-        {
-          "ability": "immunity"
-        },
-        {
-          "ability": "insomnia"
-        },
-        {
-          "ability": "leafguard"
-        },
-        {
-          "ability": "limber"
-        },
-        {
           "ability": "poisonpoint"
         },
         {
           "ability": "poisontouch"
-        },
-        {
-          "ability": "purifyingsalt"
         },
         {
           "ability": "spicyspray"
@@ -1117,28 +1099,10 @@
           "ability": "static"
         },
         {
-          "ability": "sweetveil"
-        },
-        {
           "ability": "synchronize"
         },
         {
-          "ability": "thermalexchange"
-        },
-        {
-          "ability": "vitalspirit"
-        },
-        {
-          "ability": "waterbubble"
-        },
-        {
-          "ability": "waterveil"
-        },
-        {
           "item": "flameorb"
-        },
-        {
-          "item": "lumberry"
         },
         {
           "item": "toxicorb"
@@ -1156,25 +1120,13 @@
           "move": "direclaw"
         },
         {
-          "move": "electricterrain"
-        },
-        {
-          "move": "mistyterrain"
-        },
-        {
           "move": "rest"
-        },
-        {
-          "move": "safeguard"
         },
         {
           "move": "toxicspikes"
         },
         {
           "move": "triattack"
-        },
-        {
-          "move": "uproar"
         },
         {
           "move": "yawn"
