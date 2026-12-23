@@ -783,6 +783,7 @@ def build_population_report(model: ReportModel) -> str:
     head = (
         f"<h1>Population report: {esc(model.run_key)}</h1>"
         f'<p class="banner">{esc(POP_BANNER)}</p>'
+        f"{render.showdown_banner(model)}"
         '<div class="grid">'
         f'<div class="stat"><b>{len(model.generations)}</b>generations committed</div>'
         f'<div class="stat"><b>{len(facts.members)}</b>learning members</div>'
