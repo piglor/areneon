@@ -1,5 +1,5 @@
 import engineRequestSchema from "@areneon/schema/contracts/v1/engine-request.schema.json" with { type: "json" };
-import type { DecodedRequest, JsonObject, RequestPhase } from "./request.ts";
+import type { JsonObject, ListedRequest, RequestPhase } from "./request.ts";
 import type { Json } from "./request-identity.ts";
 
 /**
@@ -302,7 +302,7 @@ function forceSwitchCandidates(request: JsonObject, team: Mon[], waiting: readon
  * engine judges (`legalChoiceSet`). Throws `EnumerationError` on any request
  * field it does not understand rather than guessing. Doubles only.
  */
-export function enumerateCandidates(decoded: DecodedRequest): CandidateSet {
+export function enumerateCandidates(decoded: ListedRequest): CandidateSet {
   const request = object(decoded.request, "request", REQUEST_KEYS);
   const team = readSide(request);
   const { phase } = decoded;

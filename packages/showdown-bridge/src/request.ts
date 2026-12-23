@@ -25,6 +25,16 @@ export interface DecodedRequest {
   waiting_switches?: readonly number[];
 }
 
+declare const LISTED: unique symbol;
+
+/**
+ * A request whose candidates may be listed (`enumerateCandidates`): somebody said what the player's own waiting switches
+ * take. The mark exists for the type checker only; the functions of `waiting-switches.ts` give it.
+ */
+export interface ListedRequest extends DecodedRequest {
+  readonly [LISTED]: true;
+}
+
 /** A request validated and decoded, not yet hashed (`decodeRequest` adds `request_hash`). */
 export type ParsedRequest = Omit<DecodedRequest, "request_hash"> & {
   /** The bytes `request_hash` is the SHA-256 of (`requestIdentityBytes`). */

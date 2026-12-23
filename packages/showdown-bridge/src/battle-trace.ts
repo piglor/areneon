@@ -15,7 +15,7 @@ import type { Action, BattleTrace, Draw, MaskEntry, Request, Step } from "@arene
 import { CloneJudge, legalChoiceSet } from "./choice-judge.ts";
 import { enumerateCandidates } from "./choices.ts";
 import type { Engine, PokemonSet, SimBattle } from "./engine.ts";
-import { decodeRequest, type DecodedRequest } from "./request.ts";
+import { decodeRequest, type ListedRequest } from "./request.ts";
 import { type Actor, type BattleRecord, type HiddenVerdicts, runBattle } from "./runner.ts";
 import type { RulesSnapshot } from "./rules.ts";
 import { type OwnChoice, withWaitingSwitches } from "./waiting-switches.ts";
@@ -212,7 +212,7 @@ export function stateHash(battle: any): string {
 }
 
 /** The mask of one request: every candidate in canonical order, non-pending ones legal, pending ones with the engine's hidden verdict. */
-export function maskOf(request: DecodedRequest, verdicts: readonly { choice: string; legal: boolean }[]): MaskEntry[] {
+export function maskOf(request: ListedRequest, verdicts: readonly { choice: string; legal: boolean }[]): MaskEntry[] {
   const byChoice = new Map(verdicts.map((v) => [v.choice, v.legal]));
   return enumerateCandidates(request).candidates.map(({ choice, pending }) => {
     if (!pending) return { choice, verdict: "legal" as const };
