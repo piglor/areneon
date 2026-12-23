@@ -7,8 +7,10 @@ import { join } from "node:path";
 import { type Json, jcs, sha256Jcs } from "@areneon/differential";
 import type { Engine } from "@areneon/showdown-bridge";
 import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
+import type { SourceDex } from "./differential-changed-source.ts";
+import { type Bringer, CAUSED_EVENTS, causesOf, type EqualPair, type EqualPairs, fallenPairs, loadEqualPairs } from "./differential-equal-pairs.ts";
 
-export const TARGETED_LIST_FILE = join(import.meta.dirname, "../../../config/differential/targeted-interactions.v2.json");
+export const TARGETED_LIST_FILE = join(import.meta.dirname, "../../../config/differential/targeted-interactions.v3.json");
 const VOCABULARY_FILE = join(import.meta.dirname, "../../../fixtures/showdown", ACTIVE_FORMAT, "team-vocabulary.json");
 
 /** What the battles for a changed source are made of (`differential-changed-source.ts`). */
@@ -59,7 +61,9 @@ export interface ChangedSourceLists {
 }
 
 export interface TargetedList {
-  schema_version: 2;
+  schema_version: 3;
+  /** The openings among the equal handlers hold written sets. */
+  data_class: "synthetic";
   showdown_commit: string;
   format_id: string;
   /** Damaging moves that hit one target more than once. */
@@ -94,6 +98,8 @@ export interface TargetedList {
   barriers: string[];
   field_moves: string[];
   changed_sources: ChangedSourceLists;
+  /** Two handlers of one event that Speed alone would order, from the reviewed list of pairs, and what can run each event that has more than one way (`differential-equal-pairs.ts`). */
+  equal_handlers: EqualPairs & { causes: Record<string, Bringer[]>; fallen: EqualPair[] };
   /** Every ability and item of the format that is no reactor, and every move that fits one of the lists above but can show nothing there, and why. */
   left_out: { id: string; kind: "ability" | "item" | "move"; reason: string }[];
 }
@@ -274,6 +280,9 @@ function loadVocabulary(engine: Engine): Vocabulary {
 /** The species of the format's team vocabulary, with the abilities and moves each may have. */
 export const loadRoster = (engine: Engine): Vocabulary["roster"] => loadVocabulary(engine).roster;
 
+/** The items of the vocabulary. */
+export const loadItems = (engine: Engine): string[] => loadVocabulary(engine).items;
+
 /** The lists, derived from the engine. */
 export function deriveTargetedList(engine: Engine): TargetedList {
   const vocabulary = loadVocabulary(engine);
@@ -334,7 +343,8 @@ export function deriveTargetedList(engine: Engine): TargetedList {
     });
   const user_abilities = abilities.filter((a) => functions(ability(a), USER_EVENT).length > 0);
   return {
-    schema_version: 2,
+    schema_version: 3,
+    data_class: "synthetic",
     showdown_commit: engine.commit,
     format_id: ACTIVE_FORMAT,
     multi_hit: damaging.filter((m) => move(m).multihit !== undefined),
@@ -355,6 +365,7 @@ export function deriveTargetedList(engine: Engine): TargetedList {
     barriers,
     field_moves: moves.filter((m) => move(m).weather !== undefined || move(m).terrain !== undefined),
     changed_sources: changedSources(dex, items, moves, sorted(vocabulary.roster.filter((s) => dex.species.get(s.id).isMega !== true).flatMap((s) => s.abilities)), user_abilities, barriers),
+    equal_handlers: { ...loadEqualPairs(), causes: Object.fromEntries(CAUSED_EVENTS.map((event) => [event, causesOf(dex as unknown as SourceDex, vocabulary.roster, items, event)])), fallen: fallenPairs(dex as unknown as SourceDex, vocabulary.roster, items) },
     left_out,
   };
 }

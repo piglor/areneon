@@ -99,7 +99,7 @@ describe("the battles for a changed source", () => {
   const at = (name: string): number => pool.possible.findIndex((p) => combinationName(p.combination) === name);
   const reachedAt = async (seed: string, index: number): Promise<boolean> => {
     const { spec, combination, seat } = targetedSpec(engine, seed, pool, index, 20);
-    const said = reachedOf(pool, spec, await traceOf(engine, spec), combination, seat);
+    const said = reachedOf(engine, pool, spec, await traceOf(engine, spec), combination, seat);
     expect(said.fired).toBe(false);
     return said.reached;
   };
