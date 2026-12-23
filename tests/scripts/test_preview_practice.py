@@ -15,6 +15,7 @@ from typing import Any
 
 import pytest
 from areneon_ml.loop.records import policy_id
+from areneon_ml.regulation import engine_data_path, engine_data_versions
 
 from scripts import native_profile as base
 from scripts import preview_practice as pp
@@ -422,6 +423,17 @@ def test_the_smoke_makes_its_own_network_and_teams(tmp_path: Path) -> None:
         config["model"]["encoder"]["options"]["candidate_features"]["feature_set_hash"]
         == design["feature_set_hash"]
     )
+
+
+def test_the_engine_data_table_is_the_records_and_version_1_in_an_older_checkout(
+    tmp_path: Path,
+) -> None:
+    for fmt in engine_data_versions():
+        assert pp.engine_data(ROOT, {"format_id": fmt}) == engine_data_path(fmt)
+        old = tmp_path / "fixtures/showdown" / fmt / "engine-data.json"
+        assert pp.engine_data(tmp_path, {"format_id": fmt}) == old
+    with pytest.raises(base.Refused, match="names no engine-data version"):
+        pp.engine_data(ROOT, {"format_id": "gen9unlisted"})
 
 
 def test_the_policy_id_is_computed_as_the_project_does() -> None:
