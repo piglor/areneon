@@ -262,6 +262,24 @@ class Timing:
             self.phase_ms[name] = self.phase_ms.get(name, 0) + max(elapsed, 0)
 
 
+#: What the load phase's time is split into, in the order a decision passes them.
+LOAD_PARTS = ("validate", "reduce", "encode")
+
+
+def log_load_split(split: Mapping[str, Mapping[str, int]]) -> None:
+    """One phase line per part of the load phase, process ``load`` (nothing when the log is off):
+    the time of every load worker added up, so it can pass the phase's own wall time. A native
+    run has no ``profile`` record, so this is where its split is written."""
+    for part in LOAD_PARTS:
+        spent = split.get(part, {})
+        phase_log.record(
+            "load",
+            part,
+            stopwatch.ms(spent.get("cpu_ns", 0)),
+            stopwatch.ms(spent.get("wall_ns", 0)),
+        )
+
+
 def _learner_files(generation: int) -> tuple[str, str]:
     return f"learner-{generation}.safetensors", f"learner-{generation}.json"
 
@@ -614,7 +632,8 @@ class Loop:
         )
         timing.tensor_audit, timing.sheet_blocks = native_diagnostics(native_summary)
         self._on_stage(generation, "played")
-        if self.profile:
+        timed = self.profile or phase_log.enabled()
+        if timed:
             stopwatch.enable()
         try:
             with timing.phase("load"):
@@ -648,12 +667,14 @@ class Loop:
                 teacher, label_sets = self._load_teacher(label_sets)
                 if pending is not None:
                     pending.join()
+            split = stopwatch.take()
+            log_load_split(split)
             if self.profile:
                 timing.profile = profile_record(
-                    dict(getattr(self.player, "last_profile", None) or {}), stopwatch.take()
+                    dict(getattr(self.player, "last_profile", None) or {}), split
                 )
         finally:
-            if self.profile:
+            if timed:
                 stopwatch.disable()
         if self.device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(self.device)
