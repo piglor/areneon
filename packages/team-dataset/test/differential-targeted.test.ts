@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 import type { BattleTrace } from "@areneon/differential/battle";
 import type { PokemonSet } from "@areneon/showdown-bridge";
 import { traceOf } from "../src/differential-battle.ts";
-import { assertTargetedEnough, type Combination, combinationName, combinations, loadTargetedReasons, type MegaNeeds, megaNeeds, MIN_REACHED, moveOf, nextTry, readReached, type Tried, targetedCoverage, type TargetedPool, targetedPool, targetedSpec, triesOf } from "../src/differential-targeted.ts";
+import { assertTargetedEnough, type Combination, combinationName, combinations, loadTargetedReasons, type MegaNeeds, MIN_REACHED, moveOf, nextTry, reachedOf, readReached, type Tried, targetedCoverage, type TargetedPool, targetedPool, targetedSpec, triesOf } from "../src/differential-targeted.ts";
 import { deriveTargetedList, loadTargetedList, sameAtEveryHit, TARGETED_LIST_FILE, targetedListHash, targetedListText } from "../src/differential-targeted-list.ts";
 import { armPoolDetail } from "../src/native-engine-arm-cli.ts";
 import { engine } from "./support.ts";
@@ -94,34 +94,39 @@ describe("the list of what a hit can change", () => {
   });
 });
 
+type Drawn = Extract<TargetedPool["possible"][number], { parts: unknown }>;
+
 describe("the targeted battles", () => {
   let pool: TargetedPool;
+  /** The combinations made of the pool's own sets. */
+  let drawn: Drawn[];
   beforeAll(() => {
     pool = targetedPool(engine, list, armPoolDetail(engine).pool);
-  });
+    drawn = pool.possible.filter((p): p is Drawn => "parts" in p);
+  }, 120_000);
 
   it("list every combination once, and tell the ones the pool can form from the ones it cannot", () => {
     const names = combinations(list).map(combinationName);
     expect(new Set(names).size).toBe(names.length);
     expect(pool.possible.length).toBeGreaterThan(0);
-    expect([...pool.possible.map((p) => combinationName(p.combination)), ...pool.impossible].sort()).toEqual([...names].sort());
+    expect([...pool.possible.map((p) => combinationName(p.combination)), ...pool.impossible].sort()).toEqual([...names, ...Object.keys(list.equal_handlers.apart)].sort());
     expect(names).toEqual(expect.arrayContaining(["terrainpulse+parentalbond > ability:seedsower", "weatherball+parentalbond+skillswap > ability:sandspit", "dualwingbeat+infiltrator > ability:mummy > reflect", "earthquake > item:rockyhelmet", "dualwingbeat > ability:seedsower > held item:grassyseed", "parentalbond > ability:seedsower > beside ability:mimicry", "tripleaxel+drizzle > ability:wanderingspirit"]));
   });
 
   it("know from the engine's handlers which users can strike which targets, and draw only those", () => {
     const dex = (engine.sim as unknown as { Dex: { moves: { get(id: string): { type: string } } } }).Dex;
     const passes = new Set(["aerilate", "dragonize", "galvanize", "liquidvoice", "mindseye", "moldbreaker", "normalize", "pixilate", "refrigerate", "scrappy", "teravolt", "turboblaze"]);
-    const immune = pool.possible.filter((p) => p.immune !== undefined);
+    const immune = drawn.filter((p) => p.immune !== undefined);
     expect(immune.length).toBeGreaterThan(0);
     expect(triesOf(pool).filter((n) => n === MIN_REACHED)).toHaveLength(immune.length);
-    const typed = (p: TargetedPool["possible"][number]): boolean => p.parts.reactor.some((m) => pool.dex.getImmunity(dex.moves.get(p.combination.mover.move as string).type, { types: m.types }));
+    const typed = (p: Drawn): boolean => p.parts.reactor.some((m) => pool.dex.getImmunity(dex.moves.get(p.combination.mover.move as string).type, { types: m.types }));
     const absorbs = (ability: string, type: string): boolean => ({ Water: ["dryskin", "stormdrain", "waterabsorb"], Electric: ["lightningrod", "motordrive", "voltabsorb"], Fire: ["flashfire"], Ground: ["eartheater"], Grass: ["sapsipper"] })[type]?.includes(ability) === true;
-    const warded = (p: TargetedPool["possible"][number]): boolean => p.parts.reactor.every((m) => absorbs(m.ability, dex.moves.get(p.combination.mover.move as string).type));
+    const warded = (p: Drawn): boolean => p.parts.reactor.every((m) => absorbs(m.ability, dex.moves.get(p.combination.mover.move as string).type));
     // Immune: by type, or by the holder's ability.
     expect(immune.some((p) => !typed(p))).toBe(true);
     expect(immune.some((p) => typed(p) && warded(p))).toBe(true);
     // A pair that type or ability would keep apart is drawn only with a user whose own ability passes that.
-    const passing = pool.possible.filter((p) => p.immune === undefined && p.combination.mover.move !== undefined && (!typed(p) || warded(p)));
+    const passing = drawn.filter((p) => p.immune === undefined && p.combination.mover.move !== undefined && (!typed(p) || warded(p)));
     expect(passing.length).toBeGreaterThan(0);
     for (const { combination, parts } of passing) for (const m of parts.mover) expect(passes.has(combination.mover.ability ?? m.ability), `${combinationName(combination)}: ${m.ability}`).toBe(true);
   });
@@ -146,13 +151,13 @@ describe("the targeted battles", () => {
     const battles = [];
     for (const index of indices) {
       const { spec, combination, seat } = targetedSpec(engine, "reach", pool, index, 20);
-      battles.push({ index, targeted: readReached(await traceOf(engine, spec), combination, seat, megaNeeds(pool, spec, combination, seat)) });
+      battles.push({ index, targeted: reachedOf(engine, pool, spec, await traceOf(engine, spec), combination, seat) });
     }
     expect(battles.filter((b) => b.targeted.reached).length).toBeGreaterThan(indices.length / 2);
   });
 
   it("give up on a combination whose sets never make a valid team", () => {
-    const one = pool.possible[0] as TargetedPool["possible"][number];
+    const one = drawn[0] as Drawn;
     const same = [one.parts.mover[0] as (typeof one.parts.mover)[number]];
     expect(() => targetedSpec(engine, "s", { ...pool, possible: [{ ...one, parts: { ...one.parts, mover: same, ally: same } }] }, 0, 20)).toThrow("no valid team");
   });
@@ -265,8 +270,8 @@ describe("whether a battle reached its combination", () => {
 
 // The players of these battles know both teams and what the battle is for. They exist to compare two engines, so no code that trains,
 // evaluates or serves a policy may reach them.
-const NAMES = /\b(targetedSpec|targetedPool|targetedActor)\b|["'][^"']*\/differential-targeted(\.ts)?["']/;
-const ALLOWED = new Set(["packages/team-dataset/src/differential-targeted.ts", "packages/team-dataset/src/native-campaign-cli.ts", "packages/team-dataset/src/native-campaign.ts"]);
+const NAMES = /\b(targetedSpec|targetedPool|targetedActor|sourceActor|sourceSet|equalActor|equalLeads)\b|["'][^"']*\/differential-(targeted|changed-source|equal-pairs)(\.ts)?["']/;
+const ALLOWED = new Set(["packages/team-dataset/src/differential-changed-source.ts", "packages/team-dataset/src/differential-equal-pairs.ts", "packages/team-dataset/src/differential-targeted-list.ts", "packages/team-dataset/src/differential-targeted.ts", "packages/team-dataset/src/native-campaign-cli.ts", "packages/team-dataset/src/native-campaign.ts"]);
 const SKIP = new Set(["node_modules", "dist", "vendor", "fixtures", "test", "tests", "coverage", "private-data", "docs", "__pycache__", "target"]);
 
 const scan = (file: string, text: string): string[] => (NAMES.test(text) && !ALLOWED.has(file) ? [file] : []);

@@ -1,7 +1,9 @@
 // The targeted battles of the native campaign: each is built to reach one combination of a move that hits more than once and something a
-// hit can change (`config/differential/targeted-interactions.v1.json`). Battle `i` takes combination `i mod N`, and a combination is played until
+// hit can change (`config/differential/targeted-interactions.v3.json`). Battle `i` takes combination `i mod N`, and a combination is played until
 // `MIN_REACHED` of its battles have reached it: one that is reached rarely gets more battles, and the others no more than they need. Both teams are put together
-// from whole sets of the campaign's own pool, so no set is edited and the engine's validator judges every team. Both players are scripted by
+// from whole sets of the campaign's own pool, so no set is edited and the engine's validator judges every team; only the battles for a changed
+// source, and for two handlers that Speed alone would order, lead with sets built for them (`differential-changed-source.ts`,
+// `differential-equal-pairs.ts`). Both players are scripted by
 // an actor that knows both teams and what the battle is for: it exists for this comparison of two engines and is no opponent, no baseline and
 // no training partner (`differential-targeted.test.ts` scans the sources for its name).
 import type { BattleTrace, Seat } from "@areneon/differential/battle";
@@ -9,10 +11,12 @@ import { type Actor, ACTIVE_FORMAT, type Engine, type GenerationTeamPool, league
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Json, sha256Jcs } from "@areneon/differential";
-import type { TargetedList } from "./differential-targeted-list.ts";
+import { buildable, readSourceReached, type Roster, sourceActor, type SourceChange, sourceChangeName, sourceChanges, sourceParts, type SourceParts, sourceSet } from "./differential-changed-source.ts";
+import { type EqualPair, type EqualParts, entriesOf, equalActor, equalLeads, equalPairName, equalParts, readEqualPair, recipeActor, recipeSets, type Standing, STANDINGS, withCauses } from "./differential-equal-pairs.ts";
+import { loadItems, loadRoster, type TargetedList } from "./differential-targeted-list.ts";
 
 /** Bump when the draw or the actor changes: another version's battles are of another corpus. */
-export const TARGETED_FORMAT = "targeted-battles/3";
+export const TARGETED_FORMAT = "targeted-battles/5";
 
 export type Reactor = { ability: string } | { item: string };
 /**
@@ -27,12 +31,16 @@ export interface Combination {
   barrier?: string;
   held?: string;
   beside?: Reactor;
+  /** How the source of the mover's effect changes before the effect is used; the rest of the combination then only names the move and the ability. */
+  source?: SourceChange;
+  /** Two handlers of one event whose holders are equally fast; nothing else of the combination is used then. */
+  equal?: EqualPair;
 }
 
 const reactorName = (r: Reactor): string => ("ability" in r ? `ability:${r.ability}` : `item:${r.item}`);
 
 export const combinationName = (c: Combination): string =>
-  [[c.mover.move, c.mover.ability, c.mover.swap].filter((x) => x !== undefined).join("+"), c.reactor && reactorName(c.reactor), c.held && `held item:${c.held}`, c.beside && `beside ${reactorName(c.beside)}`, c.barrier].filter((x) => x !== undefined).join(" > ");
+  c.equal !== undefined ? equalPairName(c.equal) : c.source !== undefined ? sourceChangeName(c.source) : [[c.mover.move, c.mover.ability, c.mover.swap].filter((x) => x !== undefined).join("+"), c.reactor && reactorName(c.reactor), c.held && `held item:${c.held}`, c.beside && `beside ${reactorName(c.beside)}`, c.barrier].filter((x) => x !== undefined).join(" > ");
 
 /** Every combination of the list, in a fixed order. */
 export function combinations(list: TargetedList): Combination[] {
@@ -73,6 +81,8 @@ export function combinations(list: TargetedList): Combination[] {
     for (const move of list.multi_hit) for (const reactor of changers) out.push({ mover: { move, ability }, hits: "one", reactor });
   }
   for (const move of list.spread) for (const reactor of reactors) out.push({ mover: { move }, hits: "many", reactor });
+  for (const source of sourceChanges(list.changed_sources)) out.push({ mover: { ...("move" in source ? { move: source.move } : {}), ...("ability" in source ? { ability: source.ability } : {}) }, hits: "one", source });
+  for (const equal of [...withCauses(list.equal_handlers.pairs, list.equal_handlers.causes), ...list.equal_handlers.fallen]) out.push({ mover: {}, hits: "one", equal });
   return out;
 }
 
@@ -81,6 +91,7 @@ interface RawMove {
   type: string;
   category: string;
   target: string;
+  priority: number;
   flags: Record<string, unknown>;
   ignoreImmunity?: boolean | Record<string, boolean>;
   ignoreAbility?: boolean;
@@ -94,7 +105,7 @@ interface RawDex {
   mod(name: string): RawDex;
   formats: { get(id: string): { mod: string } };
   getImmunity(type: string, target: { types: string[] }): boolean;
-  species: { get(name: string): { num: number; name: string; types: string[]; abilities: Record<string, string> } };
+  species: { get(name: string): { num: number; name: string; baseSpecies: string; types: string[]; abilities: Record<string, string>; isMega?: boolean; battleOnly?: unknown } };
   items: { get(name: string): { id: string; megaStone?: Record<string, string> } };
   abilities: { get(name: string): { id: string } & Record<string, unknown> };
   moves: { get(name: string): RawMove };
@@ -169,12 +180,13 @@ interface Parts {
 
 /** What the campaign's targeted battles are drawn from: the combinations the pool can form, and by name the ones it cannot. */
 export interface TargetedPool {
-  possible: { combination: Combination; parts: Parts; immune?: string }[];
+  possible: ({ combination: Combination; immune?: string } & ({ parts: Parts } | { source: SourceParts } | { equal: EqualParts }))[];
   impossible: string[];
   members: Member[][];
   /** The sets that take a second place no combination asks for: they can wait beside the battle's own two. */
   partners: Member[];
   dex: RawDex;
+  list: TargetedList;
 }
 
 const prefer = (list: Member[], test: (m: Member) => boolean): Member[] => {
@@ -182,29 +194,31 @@ const prefer = (list: Member[], test: (m: Member) => boolean): Member[] => {
   return some.length === 0 ? list : some;
 };
 
+/** A set as the draw reads it. */
+function memberOf(dex: RawDex, set: PokemonSet): Member {
+  const species = dex.species.get(set.species);
+  const item = dex.items.get(set.item);
+  const forme = item.megaStone?.[species.name];
+  const ability = dex.abilities.get(forme === undefined ? set.ability : (Object.values(dex.species.get(forme).abilities)[0] as string)).id;
+  const moves = set.moves.map((m) => dex.moves.get(m));
+  return {
+    set,
+    num: species.num,
+    item: item.id,
+    moves: moves.map((m) => m.id),
+    ability,
+    mega: forme !== undefined,
+    types: dex.species.get(forme ?? set.species).types,
+    meets: [ability, ...dex.species.get(forme ?? set.species).types].join(),
+    guards: moves.some((m) => m.stallingMove === true),
+    waits: moves.some((m) => m.category === "Status" && m.stallingMove !== true && m.volatileStatus !== "substitute"),
+  };
+}
+
 export function targetedPool(engine: Engine, list: TargetedList, pool: GenerationTeamPool): TargetedPool {
   const dex = dexOf(engine);
-  const members = pool.teams.map((team) =>
-    (team as PokemonSet[]).map((set): Member => {
-      const species = dex.species.get(set.species);
-      const item = dex.items.get(set.item);
-      const forme = item.megaStone?.[species.name];
-      const ability = dex.abilities.get(forme === undefined ? set.ability : (Object.values(dex.species.get(forme).abilities)[0] as string)).id;
-      const moves = set.moves.map((m) => dex.moves.get(m));
-      return {
-        set,
-        num: species.num,
-        item: item.id,
-        moves: moves.map((m) => m.id),
-        ability,
-        mega: forme !== undefined,
-        types: dex.species.get(forme ?? set.species).types,
-        meets: [ability, ...dex.species.get(forme ?? set.species).types].join(),
-        guards: moves.some((m) => m.stallingMove === true),
-        waits: moves.some((m) => m.category === "Status" && m.stallingMove !== true && m.volatileStatus !== "substitute"),
-      };
-    }),
-  );
+  const roster: Roster[] = buildable(dex, loadRoster(engine));
+  const members = pool.teams.map((team) => (team as PokemonSet[]).map((set) => memberOf(dex, set)));
   const all = members.flat();
   const memo = new Map<string, Member[]>();
   const having = (key: string, test: (m: Member) => boolean): Member[] => {
@@ -217,8 +231,21 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
   const holding = (reactor: Reactor): Member[] => ("ability" in reactor ? withAbility(reactor.ability) : having(`item:${reactor.item}`, (m) => m.item === reactor.item));
   const known = new Map<string, boolean>();
   const possible: TargetedPool["possible"] = [];
-  const impossible: string[] = [];
+  const impossible: string[] = Object.keys(list.equal_handlers.apart);
+  const entries = entriesOf(dex, loadRoster(engine), loadItems(engine));
   for (const combination of combinations(list)) {
+    if (combination.equal !== undefined) {
+      const equal = equalParts(dex, entries, combination.equal);
+      if (equal === undefined) impossible.push(combinationName(combination));
+      else possible.push({ combination, equal });
+      continue;
+    }
+    if (combination.source !== undefined) {
+      const source = sourceParts(dex, list.changed_sources, roster, combination.source);
+      if (source === undefined) impossible.push(combinationName(combination));
+      else possible.push({ combination, source });
+      continue;
+    }
     const { mover, reactor, barrier, held, beside } = combination;
     const parts: Parts = {
       mover:
@@ -269,7 +296,7 @@ export function targetedPool(engine: Engine, list: TargetedList, pool: Generatio
     if (Object.values(parts).some((list) => (list as Member[]).length === 0)) impossible.push(combinationName(combination));
     else possible.push({ combination, parts, ...(immune === undefined ? {} : { immune }) });
   }
-  return { possible, impossible, members, partners: having("partner", (m) => m.guards && m.waits), dex };
+  return { possible, impossible, members, partners: having("partner", (m) => m.guards && m.waits), dex, list };
 }
 
 /** A stream of draws from one seed. */
@@ -287,18 +314,26 @@ const fits = (team: readonly Member[], m: Member): boolean => team.every((t) => 
 /** The draws a team is tried with before the battle is given up: a combination of the pool that never makes a valid team is a fault of the draw. */
 const TRIES = 200;
 
-/** A whole team led by the wanted sets, filled up from teams of the pool, valid by the engine's own rules. */
+/** A whole team led by these sets, filled up from teams of the pool; undefined when it is not valid by the engine's own rules. */
+function filled(engine: Engine, pool: TargetedPool, led: readonly Member[], draw: (n: number) => number): Member[] | undefined {
+  const team: Member[] = [];
+  for (const m of led) {
+    if (!fits(team, m)) return undefined;
+    team.push(m);
+  }
+  for (let more = 0; team.length < 6 && more < TRIES; more++) {
+    for (const m of pool.members[draw(pool.members.length)] as Member[]) if (team.length < 6 && fits(team, m)) team.push(m);
+  }
+  return team.length === 6 && engine.sim.TeamValidator.get(ACTIVE_FORMAT).validateTeam(team.map((m) => structuredClone(m.set))) === null ? team : undefined;
+}
+
+/** A whole team led by one of the wanted sets for each place. */
 function teamOf(engine: Engine, pool: TargetedPool, first: readonly Member[], second: readonly Member[], draw: (n: number) => number): { team: Member[]; side: Side } {
-  const validator = engine.sim.TeamValidator.get(ACTIVE_FORMAT);
   for (let k = 0; k < TRIES; k++) {
     const a = first[draw(first.length)] as Member;
     const b = second[draw(second.length)] as Member;
-    if (!fits([a], b)) continue;
-    const team = [a, b];
-    for (let more = 0; team.length < 6 && more < TRIES; more++) {
-      for (const m of pool.members[draw(pool.members.length)] as Member[]) if (team.length < 6 && fits(team, m)) team.push(m);
-    }
-    if (team.length === 6 && validator.validateTeam(team.map((m) => structuredClone(m.set))) === null) return { team, side: { first: a, second: b } };
+    const team = filled(engine, pool, [a, b], draw);
+    if (team !== undefined) return { team, side: { first: a, second: b } };
   }
   throw new Error("no valid team holds the sets of a combination");
 }
@@ -375,16 +410,76 @@ function targetedActor(dex: RawDex, combination: Combination, side: Side, moving
   };
 }
 
+/**
+ * The battle for two equal handlers. All four leads are drawn together, for they must have one Speed. The holders change places from one
+ * battle of the pair to the next: on two sides, beside each other, one Pokemon that is both; after these three the sides change.
+ */
+function equalSpec(engine: Engine, pool: TargetedPool, drawn: { combination: Combination; equal: EqualParts }, pair: EqualPair, index: number, seed: string, maxTurns: number): { spec: TraceSpec; combination: Combination; seat: Seat } {
+  const streams = leagueGameStreams(`${seed}/${TARGETED_FORMAT}`, 1, index);
+  const [draw, place] = [drawer(streams.team_draws.p1), drawer(streams.team_draws.p2)];
+  const nth = Math.floor(index / pool.possible.length);
+  const seat: Seat = Math.floor(nth / STANDINGS.length) % 2 === 0 ? "p1" : "p2";
+  const other: Seat = seat === "p1" ? "p2" : "p1";
+  const focus = { side: place(2) === 0 ? ("p1" as const) : ("p2" as const), slot: place(2) };
+  // The user and the foe that answers stand first. The user's ally keeps out of it, for the user itself has to make the last hit.
+  const hits = (of: Seat) => (move: string, slot: number): boolean => (of === other || slot === 0) && move !== "" && pool.dex.moves.get(move).category !== "Status";
+  const free = (of: Seat, first?: Parameters<typeof equalActor>[4]): Actor => equalActor(pair, of, focus, drawer((streams.baseline_seed ^ (of === "p1" ? 0 : 0x9e3779b9)) >>> 0), first, pair.fallen === "foe" ? hits(of) : undefined);
+  const specOf = (teams: Record<Seat, Member[]>, actors: Record<Seat, Actor>): { spec: TraceSpec; combination: Combination; seat: Seat } => {
+    const sets = (team: Member[]): PokemonSet[] => team.map((m) => structuredClone(m.set));
+    return { spec: { battle_id: `targeted/${index}`, format_id: ACTIVE_FORMAT, seed: streams.seed, teams: { p1: sets(teams.p1), p2: sets(teams.p2) }, actors, max_turns: Math.min(maxTurns, EQUAL_TURNS) }, combination: drawn.combination, seat };
+  };
+  const { recipe } = pair;
+  if (recipe !== undefined) {
+    const teams = (["p1", "p2"] as const).map((of) => {
+      const four = recipeSets(pool.dex, recipe[of]).map((set) => memberOf(pool.dex, set));
+      for (let k = 0; k < TRIES; k++) {
+        const team = filled(engine, pool, four, draw);
+        if (team !== undefined) return team;
+      }
+      throw new Error(`no valid team holds the sets of a recipe: ${combinationName(drawn.combination)}`);
+    });
+    return specOf({ p1: teams[0] as Member[], p2: teams[1] as Member[] }, { p1: recipeActor(recipe, "p1", free("p1")), p2: recipeActor(recipe, "p2", free("p2")) });
+  }
+  for (let k = 0; k < TRIES; k++) {
+    const leads = equalLeads(pool.dex, drawn.equal, pair, standing(nth + Math.floor(k / STANDING_TRIES)), draw);
+    if (leads === undefined) continue;
+    const [mine, theirs] = [leads.mine, leads.theirs].map(([a, b]) => filled(engine, pool, [memberOf(pool.dex, a), memberOf(pool.dex, b)], draw));
+    if (mine === undefined || theirs === undefined) continue;
+    const { first } = leads;
+    const actor = (of: Seat, side: "mine" | "theirs"): Actor => free(of, first?.by === side ? { move: first.move, slot: first.slot, target: `${first.at === side ? "-" : ""}${first.at_slot + 1}` } : undefined);
+    return specOf({ [seat]: mine, [other]: theirs } as Record<Seat, Member[]>, { [seat]: actor(seat, "mine"), [other]: actor(other, "theirs") } as Record<Seat, Actor>);
+  }
+  throw new Error("no valid team holds the sets of a combination");
+}
+
+/** The draws after which the holders stand another way: some two cannot stand beside each other. */
+const STANDING_TRIES = 60;
+const standing = (nth: number): Standing => STANDINGS[nth % STANDINGS.length] as Standing;
+
+/** Later turns seldom hold the leads any more, on whose Speed these battles are built. */
+const EQUAL_TURNS = 14;
+
+/** The built sets a place is drawn from. */
+const BUILT = 40;
+
 /** Battle `index` of the targeted corpus: its combination and the spec to record it with. A function of the fork's seed, the list, the pool and the index alone. */
 export function targetedSpec(engine: Engine, seed: string, pool: TargetedPool, index: number, maxTurns: number): { spec: TraceSpec; combination: Combination; seat: Seat } {
-  const { combination, parts } = pool.possible[index % pool.possible.length] as TargetedPool["possible"][number];
+  const drawn = pool.possible[index % pool.possible.length] as TargetedPool["possible"][number];
+  const { combination } = drawn;
+  if ("equal" in drawn) return equalSpec(engine, pool, drawn, combination.equal as EqualPair, index, seed, maxTurns);
   const streams = leagueGameStreams(`${seed}/${TARGETED_FORMAT}`, 1, index);
-  const moving = teamOf(engine, pool, parts.mover, parts.ally ?? pool.partners, drawer(streams.team_draws.p1));
-  const reacting = teamOf(engine, pool, parts.reactor, parts.setter ?? parts.beside ?? pool.partners, drawer(streams.team_draws.p2));
+  const [mine, theirs] = [drawer(streams.team_draws.p1), drawer(streams.team_draws.p2)];
+  // A built set the validator refuses is one of several to draw from, so a team is still found.
+  const built = (source: SourceParts, role: Parameters<typeof sourceSet>[2], draw: (n: number) => number): Member[] => Array.from({ length: BUILT }, () => memberOf(pool.dex, sourceSet(pool.dex, source, role, draw)));
+  const moving = "source" in drawn ? teamOf(engine, pool, built(drawn.source, "user", mine), built(drawn.source, "ally", mine), mine) : teamOf(engine, pool, drawn.parts.mover, drawn.parts.ally ?? pool.partners, mine);
+  const reacting = "source" in drawn ? teamOf(engine, pool, built(drawn.source, "swapper", theirs), built(drawn.source, "partner", theirs), theirs) : teamOf(engine, pool, drawn.parts.reactor, drawn.parts.setter ?? drawn.parts.beside ?? pool.partners, theirs);
   const seat: Seat = Math.floor(index / pool.possible.length) % 2 === 0 ? "p1" : "p2";
   const other: Seat = seat === "p1" ? "p2" : "p1";
   const by = <T>(mine: T, theirs: T): Record<Seat, T> => (seat === "p1" ? { p1: mine, p2: theirs } : { p1: theirs, p2: mine });
-  const actor = (side: Side, move: boolean, of: Seat): Actor => targetedActor(pool.dex, combination, side, move, (streams.baseline_seed ^ (of === "p1" ? 0 : 0x9e3779b9)) >>> 0);
+  const actor = (side: Side, move: boolean, of: Seat): Actor => {
+    const own = (streams.baseline_seed ^ (of === "p1" ? 0 : 0x9e3779b9)) >>> 0;
+    return combination.source === undefined ? targetedActor(pool.dex, combination, side, move, own) : sourceActor(pool.dex, pool.list.changed_sources, combination.source, move, [side.first.set.name, side.second.set.name], drawer(own));
+  };
   return {
     combination,
     seat,
@@ -470,6 +565,13 @@ export function readReached(trace: BattleTrace, combination: Combination, seat: 
     }
   }
   return out;
+}
+
+/** What a battle of the corpus reached, by the reader of its kind; the way of a changed source has no reactor that could act between two hits. */
+export function reachedOf(engine: Engine, pool: TargetedPool, spec: TraceSpec, trace: BattleTrace, combination: Combination, seat: Seat): Reached {
+  if (combination.equal !== undefined) return { reached: readEqualPair(engine, trace, combination.equal), fired: false };
+  if (combination.source === undefined) return readReached(trace, combination, seat, megaNeeds(pool, spec, combination, seat));
+  return { reached: readSourceReached(pool.dex, pool.list.changed_sources, trace, combination.source, seat), fired: false };
 }
 
 /** The battles that must reach a combination before it counts as covered; it is played no further then. */

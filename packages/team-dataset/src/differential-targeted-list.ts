@@ -7,12 +7,63 @@ import { join } from "node:path";
 import { type Json, jcs, sha256Jcs } from "@areneon/differential";
 import type { Engine } from "@areneon/showdown-bridge";
 import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
+import type { SourceDex } from "./differential-changed-source.ts";
+import { type Bringer, CAUSED_EVENTS, causesOf, type EqualPair, type EqualPairs, fallenPairs, loadEqualPairs } from "./differential-equal-pairs.ts";
 
-export const TARGETED_LIST_FILE = join(import.meta.dirname, "../../../config/differential/targeted-interactions.v1.json");
+export const TARGETED_LIST_FILE = join(import.meta.dirname, "../../../config/differential/targeted-interactions.v3.json");
 const VOCABULARY_FILE = join(import.meta.dirname, "../../../fixtures/showdown", ACTIVE_FORMAT, "team-vocabulary.json");
 
+/** What the battles for a changed source are made of (`differential-changed-source.ts`). */
+export interface ChangedSourceLists {
+  /** Moves by which two Pokemon exchange their abilities, and the abilities they pass on that mark their user's move as it starts; of those, the ones that change its priority. */
+  exchange_moves: string[];
+  carried_abilities: string[];
+  priority_abilities: string[];
+  /** Moves without damage that act on a foe, and guards that act on who touches them. */
+  effect_moves: string[];
+  /** What stands before such an effect, and what asks for the priority or the target type of the move. */
+  effect_shields: string[];
+  start_shields: string[];
+  /** Abilities that change their user's type as its move starts, and the damaging moves whose priority or target type is fixed before that; the terrain such a move asks for. */
+  retyping_abilities: string[];
+  start_moves: string[];
+  start_fields: Record<string, string>;
+  /** Abilities that take the one of an ally that faints, the moves that strike their user's ally too, and the abilities that can be taken and act for the user's own move. */
+  inheriting_abilities: string[];
+  ally_moves: string[];
+  inherited_abilities: string[];
+  /** Plain damaging moves, and of those the ones that touch; items that give their holder a status; the types. */
+  striking_moves: string[];
+  contact_moves: string[];
+  status_items: string[];
+  types: string[];
+  /** Moves that take an item from another Pokemon, and abilities that do: when their holder strikes, when it is struck, and one that hands its own item to an ally that spent one. */
+  gain_moves: string[];
+  gain_abilities: { striking: string[]; struck: string[]; ally: string[] };
+  /** Of all those, the ones that ask the item whether the new holder may have it: a Mega Stone refuses its own species. */
+  asks_the_item: string[];
+  /** Items that change what their holder may choose, or that it eats later; and items spent by a move of a type, with that type. */
+  gained_items: string[];
+  spent_items: Record<string, string>;
+  /** Moves that make their target use its last move again at once; the moves to repeat, those that leave a state on their user, and of these the rampages; the Choice items. */
+  repeating_moves: string[];
+  repeated_moves: string[];
+  rampages: string[];
+  choice_items: string[];
+  /** Guards that end the rampage of a user they stop; of those, the ones that ask for the priority and for the target type of the move, and the ones that let a status move through. */
+  guards: string[];
+  guards_of_priority: string[];
+  guards_of_spread: string[];
+  guards_of_damage: string[];
+  /** Abilities that send a status move back and can be passed on, and the status moves with more than one target that they send back. */
+  bouncing_abilities: string[];
+  bounced_moves: string[];
+}
+
 export interface TargetedList {
-  schema_version: 1;
+  schema_version: 3;
+  /** The openings among the equal handlers hold written sets. */
+  data_class: "synthetic";
   showdown_commit: string;
   format_id: string;
   /** Damaging moves that hit one target more than once. */
@@ -46,6 +97,9 @@ export interface TargetedList {
   /** Moves that put something up which a hit meets: a condition of a side, a substitute, a weather or a terrain. */
   barriers: string[];
   field_moves: string[];
+  changed_sources: ChangedSourceLists;
+  /** Two handlers of one event that Speed alone would order, from the reviewed list of pairs, and what can run each event that has more than one way (`differential-equal-pairs.ts`). */
+  equal_handlers: EqualPairs & { causes: Record<string, Bringer[]>; fallen: EqualPair[] };
   /** Every ability and item of the format that is no reactor, and every move that fits one of the lists above but can show nothing there, and why. */
   left_out: { id: string; kind: "ability" | "item" | "move"; reason: string }[];
 }
@@ -66,14 +120,20 @@ interface RawMove extends RawEntity {
   sideCondition?: string;
   volatileStatus?: string;
   selfSwitch?: unknown;
+  type: string;
+  priority: number;
+  status?: string;
+  boosts?: unknown;
+  stallingMove?: boolean;
+  selfdestruct?: unknown;
 }
 interface RawDex {
   mod(name: string): RawDex;
   formats: { get(id: string): { exists: boolean; mod: string } };
   moves: { get(id: string): RawMove };
   abilities: { get(id: string): RawEntity };
-  items: { get(id: string): RawEntity & { isBerry?: boolean; megaStone?: Record<string, string> } };
-  species: { get(name: string): { abilities: Record<string, string> } };
+  items: { get(id: string): RawEntity & { isBerry?: boolean; isChoice?: boolean; megaStone?: Record<string, string> } };
+  species: { get(name: string): { isMega?: boolean; abilities: Record<string, string> } };
 }
 
 /**
@@ -132,10 +192,100 @@ const calls = (entity: RawEntity, event: RegExp, names: RegExp): boolean => func
 /** Whether a new weather or terrain changes what the entity does to a hit. */
 const readsField = (entity: RawEntity): boolean => functions(entity, FIELD_EVENT).length > 0 || calls(entity, HIT_EVENT, /isWeather\(|isTerrain\(|effectiveWeather\(|\.(weather|terrain)\b/);
 
+const ASKS = /singleEvent\(["']TakeItem["']/;
+const text = (f: unknown): string => (typeof f === "function" ? f.toString() : "");
+const has = (entity: RawEntity, flag: string): boolean => (entity.flags as Record<string, unknown> | undefined)?.[flag] !== undefined;
+
+/** The parts of the battles for a changed source: `items` and `moves` are the format's, `own` the abilities of its species (a Mega forme's cannot be led with). */
+function changedSources(dex: RawDex, items: string[], moves: string[], own: string[], user_abilities: string[], barriers: string[]): ChangedSourceLists {
+  const ability = (a: string): RawEntity => dex.abilities.get(a);
+  const move = (m: string): RawMove => dex.moves.get(m);
+  const damaging = moves.filter((m) => move(m).category !== "Status");
+  const starts = /^on(ModifyMove|ModifyType|PrepareHit|ModifyPriority)$/;
+  const carried_abilities = own.filter((a) => !has(ability(a), "failskillswap") && functions(ability(a), starts).length > 0);
+  const condition = (m: string, event: RegExp): string => functions(move(m).condition ?? {}, event).map(([, f]) => text(f)).join();
+  const start_moves = damaging.filter((m) => move(m).priority > 0 || functions(move(m), /^onModifyPriority$/).length > 0 || /\.target\s*=[^=]/.test(text(move(m).onModifyMove)));
+  const fields = new Map(moves.flatMap((m) => (move(m).terrain === undefined ? [] : [[move(m).terrain as string, m] as const])));
+  const striking_moves = damaging.filter((m) => ["normal", "any"].includes(move(m).target) && move(m).selfSwitch === undefined && move(m).selfdestruct === undefined && !has(move(m), "charge") && !has(move(m), "recharge") && !has(move(m), "futuremove"));
+  const strikes = striking_moves.filter((m) => move(m).multihit === undefined);
+  const gives = (entity: RawEntity, event: RegExp): boolean => calls(entity, event, /setItem\(/) && calls(entity, event, /takeItem\(/);
+  const state = (m: string): string | undefined => (move(m).self as { volatileStatus?: string } | undefined)?.volatileStatus;
+  const guards = moves.filter((m) => /lockedmove/.test(condition(m, /^onTryHit$/)));
+  return {
+    exchange_moves: moves.filter((m) => move(m).category === "Status" && calls(move(m), /^onHit$/, /skillSwap\(/)),
+    carried_abilities,
+    priority_abilities: carried_abilities.filter((a) => functions(ability(a), /^onModifyPriority$/).length > 0),
+    effect_moves: moves.filter((m) => {
+      if (move(m).category !== "Status") return false;
+      if (move(m).stallingMove === true) return /trySetStatus\(|boost\(|damage\(/.test(condition(m, /^on/));
+      return ["normal", "any", "allAdjacentFoes"].includes(move(m).target) && (move(m).status !== undefined || move(m).volatileStatus !== undefined || move(m).boosts !== undefined);
+    }),
+    effect_shields: barriers.filter((m) => move(m).volatileStatus !== undefined || condition(m, /^on(SetStatus|TryAddVolatile|TryBoost)$/) !== ""),
+    start_shields: moves.filter((m) => (move(m).sideCondition !== undefined || move(m).terrain !== undefined) && /\.(priority|target)\b\W/.test(condition(m, /^onTryHit$/))),
+    retyping_abilities: own.filter((a) => calls(ability(a), /^onPrepareHit$/, /setType\(/) && !has(ability(a), "failskillswap")),
+    start_moves,
+    start_fields: Object.fromEntries(start_moves.flatMap((m) => {
+      const asks = /isTerrain\(["'](\w+)["']\)/.exec(functions(move(m), /^on(ModifyPriority|ModifyMove)$/).map(([, f]) => text(f)).join())?.[1];
+      const by = asks === undefined ? undefined : fields.get(asks);
+      return by === undefined ? [] : [[m, by] as const];
+    })),
+    inheriting_abilities: own.filter((a) => calls(ability(a), /^onAllyFaint$/, /setAbility\(/)),
+    ally_moves: damaging.filter((m) => move(m).target === "allAdjacent" && move(m).selfdestruct === undefined),
+    inherited_abilities: user_abilities.filter((a) => own.includes(a) && !has(ability(a), "noreceiver")),
+    striking_moves: strikes,
+    contact_moves: strikes.filter((m) => has(move(m), "contact")),
+    status_items: items.filter((i) => /trySetStatus\(/.test(functions(dex.items.get(i), /^onResidual$/).map(([, f]) => text(f)).join())),
+    types: [...new Set(strikes.map((m) => move(m).type))].sort(),
+    gain_moves: moves.filter((m) => gives(move(m), /^on(Hit|AfterHit)$/)),
+    gain_abilities: {
+      striking: own.filter((a) => gives(ability(a), /^onAfterMoveSecondarySelf$/)),
+      struck: own.filter((a) => gives(ability(a), /^onAfterMoveSecondary$/)),
+      ally: own.filter((a) => gives(ability(a), /^onAllyAfterUseItem$/)),
+    },
+    asks_the_item: [...moves.filter((m) => gives(move(m), /^on(Hit|AfterHit)$/) && calls(move(m), /^on(Hit|AfterHit)$/, ASKS)), ...own.filter((a) => calls(ability(a), /^on(AfterMoveSecondary|AfterMoveSecondarySelf|AllyAfterUseItem)$/, ASKS))].sort(),
+    gained_items: items.filter((i) => {
+      const item = dex.items.get(i);
+      return item.megaStone !== undefined || item.isChoice === true || item.isBerry === true || functions(item, /^on(DisableMove|TrapPokemon)$/).length > 0;
+    }),
+    spent_items: Object.fromEntries(items.flatMap((i) => {
+      const spends = functions(dex.items.get(i), /^onSourceTryPrimaryHit$/).map(([, f]) => text(f)).join();
+      const type = /\.type === ["'](\w+)["']/.exec(spends)?.[1];
+      return type === undefined || !/useItem\(/.test(spends) ? [] : [[i, type] as const];
+    })),
+    repeating_moves: moves.filter((m) => calls(move(m), /^onHit$/, /lastMove/) && calls(move(m), /^onHit$/, /prioritizeAction\(/)),
+    repeated_moves: moves.filter((m) => state(m) !== undefined || ["charge", "recharge", "cantusetwice"].some((f) => has(move(m), f))),
+    rampages: moves.filter((m) => state(m) === "lockedmove"),
+    choice_items: items.filter((i) => dex.items.get(i).isChoice === true),
+    guards,
+    guards_of_priority: guards.filter((m) => /\.priority\b/.test(condition(m, /^onTryHit$/))),
+    guards_of_spread: guards.filter((m) => /\.target\b/.test(condition(m, /^onTryHit$/))),
+    guards_of_damage: guards.filter((m) => /checkMoveBypassesProtect\([^)]*, false\)/.test(condition(m, /^onTryHit$/))),
+    bouncing_abilities: own.filter((a) => calls(ability(a), /^onTryHit$/, /useMove\(/) && !has(ability(a), "failskillswap")),
+    bounced_moves: moves.filter((m) => has(move(m), "reflectable") && has(move(m), "protect") && move(m).target.startsWith("allAdjacent")),
+  };
+}
+
+interface Vocabulary {
+  showdown_commit: string;
+  items: string[];
+  roster: { id: string; abilities: string[]; moves: string[] }[];
+}
+
+function loadVocabulary(engine: Engine): Vocabulary {
+  const vocabulary = JSON.parse(readFileSync(VOCABULARY_FILE, "utf8")) as Vocabulary;
+  if (vocabulary.showdown_commit !== engine.commit) throw new Error("the team vocabulary is of another engine commit");
+  return vocabulary;
+}
+
+/** The species of the format's team vocabulary, with the abilities and moves each may have. */
+export const loadRoster = (engine: Engine): Vocabulary["roster"] => loadVocabulary(engine).roster;
+
+/** The items of the vocabulary. */
+export const loadItems = (engine: Engine): string[] => loadVocabulary(engine).items;
+
 /** The lists, derived from the engine. */
 export function deriveTargetedList(engine: Engine): TargetedList {
-  const vocabulary = JSON.parse(readFileSync(VOCABULARY_FILE, "utf8")) as { showdown_commit: string; items: string[]; roster: { abilities: string[]; moves: string[] }[] };
-  if (vocabulary.showdown_commit !== engine.commit) throw new Error("the team vocabulary is of another engine commit");
+  const vocabulary = loadVocabulary(engine);
   const root = (engine.sim as unknown as { Dex: RawDex }).Dex;
   const dex = root.mod(root.formats.get(ACTIVE_FORMAT).mod);
   const sorted = (ids: Iterable<string>): string[] => [...new Set(ids)].sort();
@@ -191,8 +341,10 @@ export function deriveTargetedList(engine: Engine): TargetedList {
       left_out.push({ id: m, kind: "move", reason: "puts something up and takes its user off the field, so the one to be hit never stands behind it" });
       return false;
     });
+  const user_abilities = abilities.filter((a) => functions(ability(a), USER_EVENT).length > 0);
   return {
-    schema_version: 1,
+    schema_version: 3,
+    data_class: "synthetic",
     showdown_commit: engine.commit,
     format_id: ACTIVE_FORMAT,
     multi_hit: damaging.filter((m) => move(m).multihit !== undefined),
@@ -201,7 +353,7 @@ export function deriveTargetedList(engine: Engine): TargetedList {
     own_code,
     own_code_twice,
     ability_swaps: moves.filter((m) => move(m).category === "Status" && calls(move(m), /^onHit$/, /skillSwap\(/)),
-    user_abilities: abilities.filter((a) => functions(ability(a), USER_EVENT).length > 0),
+    user_abilities,
     once_per_move_abilities: abilities.filter((a) => functions(ability(a), /^on(ModifyMove|ModifyType|PrepareHit)$/).length > 0),
     reactors,
     ability_changers: reactors.abilities.filter((a) => calls(ability(a), HIT_EVENT, /setAbility\(|skillSwap\(/)),
@@ -212,6 +364,8 @@ export function deriveTargetedList(engine: Engine): TargetedList {
     berries: reactors.items.filter((i) => dex.items.get(i).isBerry === true),
     barriers,
     field_moves: moves.filter((m) => move(m).weather !== undefined || move(m).terrain !== undefined),
+    changed_sources: changedSources(dex, items, moves, sorted(vocabulary.roster.filter((s) => dex.species.get(s.id).isMega !== true).flatMap((s) => s.abilities)), user_abilities, barriers),
+    equal_handlers: { ...loadEqualPairs(), causes: Object.fromEntries(CAUSED_EVENTS.map((event) => [event, causesOf(dex as unknown as SourceDex, vocabulary.roster, items, event)])), fallen: fallenPairs(dex as unknown as SourceDex, vocabulary.roster, items) },
     left_out,
   };
 }

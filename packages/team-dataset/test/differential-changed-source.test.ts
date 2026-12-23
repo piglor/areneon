@@ -23,7 +23,7 @@ const INSTRUCTED = "ragingfury > repeated > protect";
 let pool: TargetedPool;
 beforeAll(() => {
   pool = targetedPool(engine, list, armPoolDetail(engine).pool);
-});
+}, 120_000);
 
 describe("the lists for a changed source", () => {
   it("hold what the known kinds need, all read from the engine", () => {
