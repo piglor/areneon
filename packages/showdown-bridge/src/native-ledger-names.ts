@@ -13,7 +13,7 @@ export const NATIVE_LEDGER_SUFFIX = `${PINNED_SHOWDOWN_COMMIT.slice(0, 8)}-${PIN
  * pins: a ledger rebuilt at the same pins (a larger corpus) is committed beside the first under `<suffix>-<hash12>`, and the first stays
  * unchanged. Empty: the battle files carry the pins' suffix alone. A pin bump empties it.
  */
-export const NATIVE_BATTLE_LEDGER: string = "";
+export const NATIVE_BATTLE_LEDGER: string = "c661b677a5db";
 
 /** The suffix of a native-battle routing form and report at the live pins: the pins' suffix, then the ledger's hash prefix when there is one. */
 export const battleLedgerSuffix = (hash12: string): string => (hash12 === "" ? NATIVE_LEDGER_SUFFIX : `${NATIVE_LEDGER_SUFFIX}-${hash12}`);

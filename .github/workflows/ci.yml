@@ -4,7 +4,7 @@ name: ci
 on:
   workflow_dispatch:
     inputs:
-      part: {type: choice, options: [rust, suites], default: rust}
+      part: {type: choice, options: [rust, ninjask, suites], default: rust}
       cap: {type: string, default: "2", description: "matrix jobs at a time, per matrix"}
 
 permissions:
@@ -26,8 +26,8 @@ env:
   PYTHON_SHARDS: "8"
   TS_SHARDS: "12"
   # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line (packages/showdown-bridge/test/native-ledger-names.test.ts holds it to the pins).
-  NATIVE_LEDGER_SUFFIX: a2eddd7d-d80b0d9a
-  NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-d80b0d9a
+  NATIVE_LEDGER_SUFFIX: a2eddd7d-44618a3a
+  NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-44618a3a-c661b677a5db
 
 jobs:
   scope:
@@ -82,8 +82,8 @@ jobs:
           grep -q "^superseded=" "$GITHUB_OUTPUT" || echo "superseded=false" >> "$GITHUB_OUTPUT"
 
   python-static:
-    needs: scope
-    if: inputs.part == 'suites' && needs.scope.outputs.py_static == 'true'
+    needs: [scope, python-test, ts-test]
+    if: ${{ !cancelled() && inputs.part == 'suites' && needs.scope.outputs.py_static == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -115,7 +115,7 @@ jobs:
     # A shard takes about 15 minutes; a slow runner has taken 1.6 times as long. Anything near this is stuck.
     timeout-minutes: 35
     strategy:
-      max-parallel: ${{ fromJSON(inputs.cap) }}
+      max-parallel: ${{ 1 }}
       fail-fast: false
       matrix:
         shard: [1, 2, 3, 4, 5, 6, 7, 8]
@@ -141,7 +141,8 @@ jobs:
           COVERAGE_FILE="$PWD/ci-out/python-${{ matrix.shard }}.coverage" \
             uv run pytest "${files[@]}" --cov-fail-under=0 --cov-report= -p no:cacheprovider --durations=15 \
             --junitxml="ci-out/junit-${{ matrix.shard }}.xml"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: "!cancelled()"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: python-shard-${{ matrix.shard }}
           path: ci-out
@@ -151,7 +152,7 @@ jobs:
 
   python-coverage:
     needs: [scope, python-test]
-    if: inputs.part == 'suites' && needs.scope.outputs.py == 'true'
+    if: ${{ !cancelled() && inputs.part == 'suites' && needs.scope.outputs.py == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,8 +175,8 @@ jobs:
           uv run --no-project --python 3.12 --with "coverage==$version" coverage report --show-missing --fail-under=90
 
   ts-static:
-    needs: scope
-    if: inputs.part == 'suites' && needs.scope.outputs.ts_static == 'true'
+    needs: [scope, python-test, ts-test]
+    if: ${{ !cancelled() && inputs.part == 'suites' && needs.scope.outputs.ts_static == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -283,7 +284,8 @@ jobs:
             # Without --shard the blob would be named blob.json by every shard: name it by the shard.
             pnpm exec vitest run "${files[@]}" --reporter=default --reporter=blob --outputFile.blob="ci-out/blob/blob-${{ matrix.shard }}.json" --coverage "${cov[@]}"
           fi
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      - if: "!cancelled()"
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ts-shard-${{ matrix.shard }}
           path: ci-out
@@ -292,7 +294,7 @@ jobs:
 
   ts-coverage:
     needs: [scope, ts-test]
-    if: inputs.part == 'suites' && needs.scope.outputs.ts == 'true'
+    if: ${{ !cancelled() && inputs.part == 'suites' && needs.scope.outputs.ts == 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -332,7 +334,7 @@ jobs:
 
   ninjask:
     needs: scope
-    if: inputs.part == 'rust' && needs.scope.outputs.ninjask == 'true'
+    if: inputs.part != 'suites' && needs.scope.outputs.ninjask == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
