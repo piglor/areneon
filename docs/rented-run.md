@@ -378,13 +378,13 @@ To stop a run yourself: `kill <the watchdog's process number>` (`pid` in `watch.
 played is lost.
 
 **Is a run that went on elsewhere still the same run?** Nothing is lost: it starts from the exact weights, optimiser state
-and random numbers of its last stored generation, and refuses to start when their hash is not the stored one. When the
-training runs on the processor, the rest of the run is then the same to the last bit. When it runs on a GPU, that is not
-promised: a GPU may round differently from one time to the next, so the later weights can differ slightly from those of a run
-that was never stopped. It is still a valid run. Do not compare the hashes of later generations then. Compare these:
+and random numbers of its last stored generation, and refuses to start when their hash is not the stored one. After that the
+numbers need not be the same to the last bit: another machine, and also the same GPU at another time, may round a little
+differently. (Only on the same kind of machine with the same software, and with everything on the processor, are they the
+same.) The run is still valid, but the hashes of its later generations are no proof of anything. Compare these instead:
 
 - the run config's hash and the hash of the state it went on from: equal;
-- the next generation's games, seeds and teams: equal;
+- the next generation's seeds and teams: equal. What happens in the games may differ;
 - the losses, KL and game lengths in the train reports and metrics: about as far apart as those of two runs that went on from
   the same state.
 

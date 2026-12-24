@@ -23,6 +23,11 @@ def test_a_copy_holds_the_whole_lines_of_the_log_and_the_records_of_the_run(tmp_
     log = {"g000001/backend-events.jsonl": b"one\ntwo\n"}
     assert tree(records_dir(run)) == log | {"g000001/native/host.json": b"host.json"}
 
+    # The same records again: the copy a push may be reading stays as it is.
+    before = (records_dir(run) / "g000001").stat().st_ino
+    keep_records(run, 1)
+    assert (records_dir(run) / "g000001").stat().st_ino == before
+
     # A later look at the same generation takes its place, whatever a kill left behind.
     (run / "native/host.json").unlink()
     (records_dir(run) / ".g000001.partial").mkdir()

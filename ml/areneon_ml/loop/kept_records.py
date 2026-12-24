@@ -41,15 +41,23 @@ def changing_records(run_dir: Path) -> dict[str, bytes]:
     return found
 
 
+def _held(copy: Path) -> dict[str, bytes]:
+    files = (path for path in copy.rglob("*") if path.is_file())
+    return {path.relative_to(copy).as_posix(): path.read_bytes() for path in files}
+
+
 def keep_records(run_dir: Path, generation: int) -> None:
     """Keep the records as they are now with ``generation``, the newest one, in place of an older
     copy. Only between two generations: nothing else changes the records then."""
     root = records_dir(run_dir)
     target = root / layout.generation_name(generation)
+    records = changing_records(run_dir)
+    if target.is_dir() and _held(target) == records:
+        return  # the push may be reading it
     partial = root / f".{target.name}.partial"
     shutil.rmtree(partial, ignore_errors=True)
     partial.mkdir(parents=True)  # a run without such records has an empty copy
-    for name, data in changing_records(run_dir).items():
+    for name, data in records.items():
         layout.write_file(partial / name, data)
     layout.fsync_tree(partial)
     # A kill between these two leaves no copy; the next start makes it before it plays.
