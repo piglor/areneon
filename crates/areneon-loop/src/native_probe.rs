@@ -1243,7 +1243,8 @@ mod tests {
         if let ProbeQuery::Damage { hit_steps, .. } = &mut steps {
             *hit_steps = true;
         }
-        let mut own: Vec<String> = entities
+        let mut own: Vec<String> = LedgerAdmission::entities(&damage(false, Some("par")))
+            .unwrap()
             .iter()
             .map(|id| id.replace("kind:damage", "kind:damage_hit_steps"))
             .collect();
