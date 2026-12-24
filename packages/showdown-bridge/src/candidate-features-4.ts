@@ -6,8 +6,8 @@
 // `probe-damage/1` prices a Pokemon by its set: an Aegislash in its blade form as if it still held its shield, an own Palafin as if it had not
 // changed, a transformed Pokemon as itself. Here a form that exists only in battle is priced as that form, and a Pokemon that is transformed or
 // whose types were changed has `unsupported` rows (`query_kind`), counted by cause in `FeatureMemo.unpriced`. An ability in force that the set does not
-// give is declared beside the set. Every other row is
-// `probe-damage/1`'s, byte for byte.
+// give is declared beside the set. Every damage query asks for the steps the engine's hit loop runs before the damage (`hit_steps`): a move that
+// ends the target's screens is priced without them, and a gem the attacker holds is used. Every other row is `probe-damage/1`'s, byte for byte.
 import type { PublicMon, PublicState } from "@areneon/public-state";
 import { type CandidateFeatures, createFeatureMemo, FEATURE_SET_4, type FeatureConfigs, type FeatureMemo, featureSetHash, featureSetIdentity, inlineProbe, requestRowsG } from "./candidate-features.ts";
 import type { Candidate } from "./choices.ts";
@@ -31,6 +31,7 @@ export function* candidateFeatures4G(engine: Engine, configs: FeatureConfigs, ch
   const snapshot = configs.snapshot ?? loadRulesSnapshot(engine.commit);
   const hash = featureSetHash(featureSetIdentity(engine, { ...configs, snapshot }, FEATURE_SET_4));
   const rows = yield* requestRowsG(engine, { ...configs, snapshot }, channel, candidates, memo, {
+    hit_steps: true,
     own: (view, state, body) => ownNow(engine, configs.config.format_id, view, state, body, team),
     foes: (view, state) => assumedFoesG(engine, configs.config.format_id, view, state, channel),
   });

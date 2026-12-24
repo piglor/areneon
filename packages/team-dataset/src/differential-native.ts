@@ -38,6 +38,7 @@ import {
   enumerateCandidates,
   withRecordedSwitches,
   exportPaste,
+  importPaste,
   FeatureBuildError,
   type GenerationTeamPool,
   goldenTeamVocabulary,
@@ -366,9 +367,9 @@ export interface Roster {
 
 export interface NameDex {
   species: { get(id: string): { name: string; baseSpecies: string; id: string } };
-  moves: { get(id: string): { name: string; category: string; priority: number; exists: boolean } };
+  moves: { get(id: string): { name: string; category: string; type: string; priority: number; exists: boolean } };
   abilities: { get(id: string): { name: string } };
-  items: { get(id: string): { name: string; exists: boolean } };
+  items: { get(id: string): { name: string; exists: boolean; isGem?: boolean } };
 }
 
 const SIDE = { aurora_veil: false, light_screen: false, reflect: false, tailwind: false };
@@ -446,6 +447,25 @@ export function moveSweep(engine: Engine, format: string): ParsedMechanicsQuery[
     }
   }
   return out;
+}
+
+/**
+ * The move sweep once more with the steps the hit loop runs before the damage, so every move, those that end the screens among them, meets
+ * every screen with them; then the same for each move whose type has a gem the format allows, its user holding that gem.
+ */
+export function hitStepsSweep(engine: Engine, format: string): ParsedMechanicsQuery[] {
+  const dex = nameDex(engine, format);
+  const gems = new Set((goldenTeamVocabulary() as unknown as { items: string[] }).items.filter((item) => dex.items.get(item).isGem === true));
+  const withSteps = (query: ParsedMechanicsQuery, item?: string): ParsedMechanicsQuery => {
+    const asked = structuredClone(query) as unknown as { query: { attacker: { set: string }; hit_steps?: true } };
+    if (item !== undefined) asked.query.attacker.set = exportPaste(engine, importPaste(engine, asked.query.attacker.set).map((one) => ({ ...one, item })));
+    asked.query.hit_steps = true;
+    return readMechanicsQuery(asked);
+  };
+  return moveSweep(engine, format).flatMap((query) => {
+    const gem = `${dex.moves.get((query.query as { move: string }).move).type.toLowerCase()}gem`;
+    return [withSteps(query), ...(gems.has(gem) ? [withSteps(query, dex.items.get(gem).name)] : [])];
+  });
 }
 
 /**

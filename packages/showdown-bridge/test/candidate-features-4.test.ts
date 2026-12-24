@@ -68,6 +68,13 @@ const otherAbility = (mon: PublicMon | undefined, ours?: { stated: string; team:
 const namedOnly = (lines: readonly string[], mon: PublicMon | undefined): boolean =>
   mon !== undefined && !mon.mega && mon.ability === null && lines.some((line) => !line.startsWith("|request|") && line.includes(`: ${mon.name}`) && /ability: |\|Skill Swap\|/.test(line));
 
+/** Whether the hit loop does something before this move's damage: it ends the screens of the target's side, or our Pokemon's gem is of its type. */
+const stepsBefore = (state: PublicState, request: { active: { moves: { id: string }[] }[]; side: { pokemon: { item: string }[] } }, row: FeatureRow): boolean => {
+  const id = request.active[row.slot]?.moves[row.move - 1]?.id as string;
+  const gem = `${toId((dex as unknown as { moves: { get(id: string): { type: string } } }).moves.get(id).type)}gem`;
+  return (["brickbreak", "psychicfangs", "ragingbull"].includes(id) && ["reflect", "auroraveil"].some((one) => state.opponent.conditions[one] !== undefined)) || request.side.pokemon[row.slot]?.item === gem;
+};
+
 interface Game { id: string; document: BattleDocument; regime: "closed" | "open" }
 const gameOf = (file: string): Game => ({ id: file, document: battleDocument(file), regime: formatOf(file) === GOLDEN_FORMAT ? "closed" : "open" });
 const release = JSON.parse(readFileSync(new URL("../../../config/native-observation/bit-equality.json", import.meta.url), "utf8")) as Parameters<typeof corpusFiles>[0];
@@ -76,7 +83,7 @@ const isRandom = ({ id }: Game): boolean => id.includes("/random/");
 
 /** Every row of both sets at every move request of `games`: each is equal, or a rule names why not. */
 function compare(games: readonly Game[]) {
-  const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, ability: 0, ability_equal: 0, named: 0, named_equal: 0, already: 0 };
+  const found = { refused: 0, rows: 0, equal: 0, transformed: 0, changed_types: 0, form: 0, form_equal: 0, steps: 0, steps_equal: 0, ability: 0, ability_equal: 0, named: 0, named_equal: 0, already: 0 };
   const counted: Record<string, number> = {};
   for (const { id, document, regime } of games) {
     for (const seat of Object.keys(document.channels) as Seat[]) {
@@ -95,9 +102,11 @@ function compare(games: readonly Game[]) {
           found.refused += 1;
           continue;
         }
-        const { own, opponent } = stateAfter(lines.slice(0, index + 1), seat);
+        const state = stateAfter(lines.slice(0, index + 1), seat);
+        const { own, opponent } = state;
         const at = (side: typeof own, position: number): PublicMon | undefined => side.roster[side.slots[Object.keys(side.slots).sort()[position] as string] ?? -1];
-        const stated = (JSON.parse((lines[index] as string).slice("|request|".length)) as { side: { pokemon: { ability: string }[] } }).side.pokemon.map((one) => one.ability);
+        const request = JSON.parse((lines[index] as string).slice("|request|".length)) as { active: { moves: { id: string }[] }[]; side: { pokemon: { ability: string; item: string }[] } };
+        const stated = request.side.pokemon.map((one) => one.ability);
         const where = (row: FeatureRow) => [row.slot, row.move, row.target, row.mega];
         expect(after.map(where)).toEqual(before.map(where));
         for (const [k, row] of after.entries()) {
@@ -115,6 +124,8 @@ function compare(games: readonly Game[]) {
             found[JSON.stringify(row) === JSON.stringify(plain) ? "named_equal" : "named"] += 1;
           } else if (states.includes("form")) {
             found[JSON.stringify(row) === JSON.stringify(plain) ? "form_equal" : "form"] += 1;
+          } else if (stepsBefore(state, request, row)) {
+            found[JSON.stringify(row) === JSON.stringify(plain) ? "steps_equal" : "steps"] += 1;
           } else {
             expect(row, `${id} ${seat} line ${index}`).toEqual(plain);
             found.equal += 1;
@@ -147,6 +158,8 @@ describe("probe-damage/4 on the committed games", () => {
         "named_equal": 856,
         "refused": 2,
         "rows": 8884,
+        "steps": 0,
+        "steps_equal": 0,
         "transformed": 0,
       }
     `);
@@ -156,17 +169,19 @@ describe("probe-damage/4 on the committed games", () => {
     const found = compare([...closedGames.filter((game) => !isRandom(game)), ...openSheetFiles().map(gameOf)]);
     expect(found).toMatchInlineSnapshot(`
       {
-        "ability": 108,
-        "ability_equal": 1674,
+        "ability": 112,
+        "ability_equal": 1670,
         "already": 94,
         "changed_types": 483,
-        "equal": 41720,
+        "equal": 41647,
         "form": 185,
         "form_equal": 470,
-        "named": 63,
-        "named_equal": 3888,
+        "named": 72,
+        "named_equal": 3879,
         "refused": 0,
         "rows": 48993,
+        "steps": 55,
+        "steps_equal": 18,
         "transformed": 402,
       }
     `);
@@ -345,7 +360,7 @@ describe("a Pokemon that has no number", () => {
 describe("the feature set", () => {
   it("is probe-damage/1's identity with its name and the state rule, has its row shape, and the dispatch builds it", () => {
     const { shown_state_format, ...rest } = featureSetIdentity(engine, configs(), FEATURE_SET_4);
-    expect(shown_state_format).toBe("shown-state/1");
+    expect(shown_state_format).toBe("shown-state/2");
     expect({ ...rest, feature_set: "probe-damage/1" }).toEqual(featureSetIdentity(engine, configs()));
     expect(isFeatureSetId(FEATURE_SET_4)).toBe(true);
     const { lines, team } = handmade(GARCHOMP, plainSet("Aegislash", "Stance Change", ["Shadow Ball"]));

@@ -35,6 +35,7 @@ export function* candidateFeaturesSheetG(engine: Engine, configs: FeatureConfigs
   const hash = featureSetHash(featureSetIdentity(engine, { ...configs, snapshot }, FEATURE_SET_SHEET));
   const formatId = configs.config.format_id;
   const rows = yield* requestRowsG(engine, { ...configs, snapshot }, channel, candidates, memo, {
+    hit_steps: true,
     own: (view, state, body) => {
       // A sheet line that the reader could not take leaves no sheet: the assumed sets must not stand in for it unseen.
       const line = `|showteam|${channel.player === "p1" ? "p2" : "p1"}|`;

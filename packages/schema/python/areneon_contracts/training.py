@@ -32,6 +32,7 @@ from pydantic import BaseModel
 
 from areneon_contracts.contracts import ContractError, _model, parse, schema, sha256_hex, validate
 from areneon_contracts.opponent_sheet import engine_sheet_hash, sheet_problem
+from areneon_contracts.surely_valid import Check, quick_check
 
 
 class TrainingStreamError(ValueError):
@@ -534,6 +535,17 @@ class _Shortcut:
     candidate: Any
     #: The row shortcut for ``candidate_features``, or None if the schema does not allow it.
     features: _Features | None = None
+    #: The quick check of ``opponent_sheet``, or None if the schema does not allow it.
+    sheet: Check | None = None
+
+
+def _sheet_check(whole: dict[str, Any]) -> Check | None:
+    """The quick check of ``opponent_sheet`` if the example holds it as an optional, plain
+    ``$ref``, so that it can be judged apart from the rest, else None."""
+    entry = whole["properties"].get("opponent_sheet")
+    if not _ref_only(entry, "TrainingOpponentSheet") or "opponent_sheet" in whole["required"]:
+        return None
+    return quick_check(whole["$defs"], entry)
 
 
 def _static_shortcut() -> _Shortcut | None:
@@ -581,6 +593,9 @@ def _static_shortcut() -> _Shortcut | None:
             },
         )
 
+    sheet = _sheet_check(whole)
+    if sheet is not None:
+        reduced["properties"].pop("opponent_sheet")
     array = {
         k: v
         for k, v in whole["properties"]["candidates"].items()
@@ -592,13 +607,14 @@ def _static_shortcut() -> _Shortcut | None:
         alone(array),
         alone({"$ref": "#/$defs/Candidate"}),
         features,
+        sheet,
     )
 
 
 class ExampleReader:
     """``parse("training-example", raw)`` for one stream's lines, with cheaper checks.
 
-    Three repeats make a stream's lines cheap to check without checking less (#964, #1193):
+    These make a stream's lines cheap to check without checking less (#964, #1193):
 
     * An Episode's examples list each log as a prefix of the next, so a generation's stream
       repeats the same strings about a hundred times over. The schema says of the log that it is
@@ -618,6 +634,9 @@ class ExampleReader:
       exactly that union of ``$ref``s with a distinct ``kind`` constant each
       (``_features_plan``), the block is checked without its rows, and each row only against
       the branch its ``kind`` names, once per distinct row.
+    * The ``opponent_sheet`` block is about a hundred small objects that change from line to line,
+      so there is little to remember. It gets a check made from its definition
+      (``surely_valid.quick_check``) that reads the whole block, only faster.
 
     A pass of all is the verdict; anything else, a failure included, is decided by the full
     check of the whole example, so every refusal keeps its message. The typed model is always
@@ -659,7 +678,11 @@ class ExampleReader:
             view = {k: v for k, v in observation.items() if k not in _STATIC}
             if tail is not None:
                 view["log"] = tail
-            skipped = ("candidates", "candidate_features") if split.features else ("candidates",)
+            skipped = {
+                "candidates",
+                *(("candidate_features",) if split.features else ()),
+                *(("opponent_sheet",) if split.sheet else ()),
+            }
             reduced = {k: v for k, v in raw.items() if k not in skipped}
             reduced["observation"] = view
             return (
@@ -670,6 +693,11 @@ class ExampleReader:
                     split.features is None
                     or "candidate_features" not in raw
                     or self._features_valid(raw["candidate_features"], split.features)
+                )
+                and (
+                    split.sheet is None
+                    or "opponent_sheet" not in raw
+                    or split.sheet(raw["opponent_sheet"])
                 )
             )
         if tail is None:

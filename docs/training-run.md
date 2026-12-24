@@ -1283,6 +1283,11 @@ system temporary directory, removed at the end; `--profile-dir` is the internal 
 processes it starts and to the workers), and the parent prints them as one extra stdout line
 (`{"profile": ...}`) that the driver reads into the record.
 
+A native run has no such record, because its player reports no profile. Name a file in `ARENEON_PHASE_LOG`
+instead: every process appends one JSON line per phase to it, and after each load phase the loop appends
+three lines of process `load`, `validate`, `reduce` and `encode`, with the milliseconds of every load worker
+added up. It works for a Showdown run as well and changes no file of a generation.
+
 ### The loop share L
 
 ```bash
@@ -1784,7 +1789,7 @@ A second entry may name the native mechanics probe and its ledger: `{ "kind": "p
 ```bash
 scripts/fetch-native-module.sh <monorepo commit>            # .tmp/ninjask: python/, data/ (CPython 3.12 or newer)
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-7ab82d7a.jsonl --out .tmp/native-ledger.jsonl
+  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-0d65a684.jsonl --out .tmp/native-ledger.jsonl
 ARENEON_NINJASK_PYTHON=/path/to/python3.12 \
 ARENEON_NINJASK_DATA=$PWD/.tmp/ninjask/data ARENEON_NINJASK_PYTHONPATH=$PWD/.tmp/ninjask/python \
   .venv/bin/python -m areneon_ml.loop run --config CONFIG.json --run-dir RUN --engine-data fixtures/showdown/gen9championsvgc2026regmc/engine-data.json \
@@ -1880,7 +1885,7 @@ What differs from the M-A preparation:
 
 - The run config names a candidate feature set (`model.encoder.options.candidate_features`, e.g. `{"feature_set": "probe-outcome/1"}`; copy the config the M-B run trains with). `--arm mb` refuses a config without one, and the policy id and checkpoints must be those of that config (the id carries the features; run `-m areneon_ml.loop run ... --generations 0` with this config for the checkpoints P and B). The Showdown arm of the same run reads the same file and computes the features with the pinned probe, inline.
 - `ARENEON_NINJASK_PROBE` (or `--ninjask-probe`) is the built `ninjask-probe` of the module root `.tmp/ninjask` (`target/release/ninjask-probe`), whose `build.json` must name the clean pinned fork commit; `--ninjask-data` is the data directory (it holds `format/<format_id>.json`). Both are held before anything starts.
-- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-7ab82d7a.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
+- `--native-probe-ledger` is the probe admission ledger (`config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-0d65a684.jsonl`); `--native-probe-admission-hash HEX64` is optional (pin the ledger).
 
 The window (same machine conditions as M-A):
 
@@ -1891,7 +1896,7 @@ node packages/team-dataset/scripts/throughput-bench.ts run --arm mb --out .tmp/m
   --worker-python .venv/bin/python --ids-python .venv/bin/python --backend-ledger .tmp/native-ledger.jsonl \
   --ninjask-python /path/to/python3.12 --ninjask-data $PWD/.tmp/ninjask/data --ninjask-pythonpath $PWD/.tmp/ninjask/python \
   --ninjask-probe $PWD/.tmp/ninjask/target/release/ninjask-probe \
-  --native-probe-ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-7ab82d7a.jsonl \
+  --native-probe-ledger config/backends/gen9championsvgc2026regmd.native-probe.admission.a2eddd7d-0d65a684.jsonl \
   --native-threads 1 --policy-workers 1
 node packages/team-dataset/scripts/throughput-bench.ts ratios .tmp/mb/out/mb-sd-r* .tmp/mb/out/mb-nat-r*
 node packages/team-dataset/scripts/throughput-bench.ts summarise .tmp/mb/out .tmp/ma/out
@@ -1937,7 +1942,7 @@ node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/profile/out
 
 `--profile` works with every `run` arm (`showdown`, `native-loop`, `ma`, `mb`, `mc`, `command`); `profile` reads any directory of records. Both label a non-idle result NON-IDLE: relative figures only.
 
-To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`. To measure the native arm against the Showdown arm there, see `docs/colab-speed-test.md`.
+To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`. To measure the native arm against the Showdown arm there, see `docs/colab-speed-test.md`. To compare two learning-rate settings there, see `docs/colab-learning-rate-pilot.md`.
 
 #### The M-C measurement window (runbook, #1539, #1538)
 
@@ -1991,7 +1996,7 @@ ls .tmp/loop-py/python/areneon_loop_py.abi3.so .tmp/loop-py/build.json   # the s
 
 ```bash
 node packages/team-dataset/scripts/native-campaign-ledger-asset.ts fetch \
-  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-7ab82d7a.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
+  --form config/backends/gen9championsvgc2026regmd.native-battle.routing.a2eddd7d-0d65a684.jsonl --out .tmp/native-ledger.jsonl   # prints admission_hash
 gh run download <native-seat-admission run id> --name native-seat-admission-<sha8> --dir .tmp/mc/seat      # then: cp .tmp/mc/seat/seat-record.json .tmp/mc/seat-record.json
 ```
 
@@ -2078,7 +2083,7 @@ The seat's configuration carries `form_table`, so a declared Mega Evolution is n
 ```bash
 SEAT=$(jq -r .record.backend.backend_commit .tmp/mc/seat-record.json)
 jq -n --arg root "$PWD" --arg backend "$SEAT" --arg probe "$(jq -r .fork_commit .tmp/ninjask/build.json)" --arg sd "$(git rev-parse HEAD:vendor/pokemon-showdown)" \
-  --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.a2eddd7d-7ab82d7a.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
+  --arg ledger "$(ls $PWD/config/backends/*.native-probe.admission.a2eddd7d-0d65a684.jsonl)" --arg adm "$PWD/.tmp/mc/seat-record.json" \
   '{root:$root, backend_commit:$backend, probe_commit:$probe, showdown_commit:$sd, probe_bin:($root+"/.tmp/ninjask/target/release/ninjask-probe"),
     probe_dex:($root+"/.tmp/ninjask/data/format/gen9championsvgc2026regmd.json"), mechanics:($root+"/config/mechanics/gen9championsvgc2026regmd.json"),
     ledger:$ledger, admission:$adm, form_table:($root+"/fixtures/showdown/gen9championsvgc2026regmd/form-table.json"),
@@ -2190,7 +2195,7 @@ node packages/team-dataset/scripts/mc-window.ts verdict .tmp/mc/out --plan confi
 
 It prints the four native-over-Showdown ratios in decisions per host-core-hour (warm generations, all generations, amortised, cold generation alone), each arm's best setting (by the median over its repeats, chosen once and used for every ratio), the cold generation's fixed cost against its ceilings, each native run's start-up breakdown, and the full-audit cost run apart.
 
-**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
+**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. A native play also writes the phases of every generation: `wave` (until the slowest worker is done), `wave_first_worker` (until the first one is), `writing`, `stream`, `audit_floor`, `rescore`, `shadow` and `native_generation` (all of it); these may overlap, so their times do not add up. The training loop writes its own as process `loop` when the variable is set. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
 
 > K1: warm ratio at or above the floor 10.000x (target 20.000x); amortised ratio at 200 generations at or above 9.500x; ceilings hold: pass.
 

@@ -8,8 +8,8 @@ use serde_json::{Map, Value, json};
 
 use super::{
     Fighter, Foe, FoeFacts, OwnSlot, Pass, R, Reply, RowsEnv, RowsError, STATS, STATUS_REFUSED,
-    Stop, array_of, assumed_hp, boosts_of, fatal, field_of, object_of, parsed_candidates, query_of,
-    text_of,
+    Stop, array_of, assumed_hp, boosts_of, damage_query, fatal, field_of, object_of,
+    parsed_candidates, query_of, text_of,
 };
 use crate::sheet_sets::SheetEntry;
 use crate::shown_state::{
@@ -301,7 +301,13 @@ impl Pass<'_> {
         }
         let combatant = |status: Value| json!({"set": set.paste, "boosts": boosts, "status": status, "hp": null, "mega": set.mega});
         let first = set.moves.first().map_or("", String::as_str);
-        let body = json!({"kind": "damage", "attacker": combatant(Value::Null), "defender": combatant(json!(status)), "move": first, "state": field_of(self.env, self.state, false)});
+        let body = damage_query(
+            &combatant(Value::Null),
+            &combatant(json!(status)),
+            first,
+            &field_of(self.env, self.state, false),
+            true,
+        );
         let query = query_of(self.env, body).map_err(Stop::Fatal)?;
         match self.memo.get(&query.hash) {
             None => {

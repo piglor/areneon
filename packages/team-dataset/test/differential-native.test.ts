@@ -20,7 +20,7 @@ import { loadFixtureInputs } from "../src/fixtures.ts";
 import { datasetPoolDetail } from "../src/loop-pool.ts";
 import { interactionSweep, specQuery, targetedSpecs } from "../src/differential-kernel.ts";
 import { regressionRuns } from "../src/differential-native-fresh.ts";
-import { freshBattle, moveSweep, NATIVE_KIND, refusedBuild, type NativeHarness, nativeHarness, nativeLedger, nativeQueries, nativeRegression, rowsEquality, speedSweep } from "../src/differential-native.ts";
+import { freshBattle, hitStepsSweep, moveSweep, NATIVE_KIND, refusedBuild, type NativeHarness, nativeHarness, nativeLedger, nativeQueries, nativeRegression, rowsEquality, speedSweep } from "../src/differential-native.ts";
 
 const FORMAT = ACTIVE_FORMAT;
 const PROBE = process.env.ARENEON_NINJASK_PROBE;
@@ -122,6 +122,15 @@ describe(`2. the sweeps: fully equal or abstained${BUILT ? "" : NOT_BUILT}`, () 
     const moves = moveSweep(engine, FORMAT);
     expect(moves.length).toBeGreaterThan(10_000);
     expect(new Set(hashes(moves)).size).toBe(moves.length);
+    const steps = hitStepsSweep(engine, FORMAT);
+    expect(steps.every((q) => q.query.kind === "damage" && q.query.hit_steps === true)).toBe(true);
+    expect(new Set(hashes(steps)).size).toBe(steps.length);
+    const without = steps.map((q) => { const { hit_steps: _steps, ...query } = q.query as { hit_steps?: true }; return { ...q, query } as ParsedMechanicsQuery; });
+    const plain = new Set(hashes(without));
+    expect(hashes(moves).filter((hash) => !plain.has(hash))).toEqual([]);
+    const gems = without.filter((q) => (q.query as { attacker: { set: string } }).attacker.set.split("\n")[0]?.includes(" Gem"));
+    expect(gems.length).toBe(steps.length - moves.length);
+    expect(gems.length).toBeGreaterThan(100);
     expect(speedSweep(engine, FORMAT, 40, 5).every((q) => q.query.kind === "speed_order")).toBe(true);
     // Enough queries to fill the set pool (more than 400 sets of each kind).
     expect(speedSweep(engine, FORMAT, 500, 9)).toHaveLength(500);

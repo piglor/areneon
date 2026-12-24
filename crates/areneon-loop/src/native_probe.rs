@@ -49,7 +49,7 @@ pub const START_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The suffix of the native ledgers of the live pins (`config/backends/<format>.native-probe.admission.<suffix>.jsonl`): the Showdown
 /// commit then the fork's, eight hex digits each. A pin bump moves this one line (a TypeScript test holds it to the pins).
-pub const LEDGER_SUFFIX: &str = "a2eddd7d-7ab82d7a";
+pub const LEDGER_SUFFIX: &str = "a2eddd7d-0d65a684";
 /// Linux's `O_NONBLOCK`, for opening a pipe's write end before its reader exists.
 const O_NONBLOCK: i32 = 0o4000;
 
@@ -962,6 +962,12 @@ impl LedgerAdmission {
         };
         let (kind, moves): (&str, Vec<&str>) = match query {
             ProbeQuery::Stats { .. } => ("stats", Vec::new()),
+            // a kind of its own: a ledger without it admits none of these queries
+            ProbeQuery::Damage {
+                mv,
+                hit_steps: true,
+                ..
+            } => ("damage_hit_steps", vec![mv.as_str()]),
             ProbeQuery::Damage { mv, .. } => ("damage", vec![mv.as_str()]),
             ProbeQuery::Speed {
                 own_move, foe_move, ..
@@ -1197,6 +1203,7 @@ mod tests {
             defender: fighter("Hatterene  \nAbility: Healer  \n- Facade  \n", false, None),
             mv: "toxic".to_string(),
             field: field(),
+            hit_steps: false,
         }
     }
 
@@ -1231,6 +1238,17 @@ mod tests {
         let entities = LedgerAdmission::entities(&query).unwrap();
         assert!(entities.contains(&"ability:noability".to_string()));
         assert!(!entities.contains(&"ability:corrosion".to_string()));
+        // the hit steps are a kind of their own, and change no other entity
+        let mut steps = damage(false, Some("par"));
+        if let ProbeQuery::Damage { hit_steps, .. } = &mut steps {
+            *hit_steps = true;
+        }
+        let mut own: Vec<String> = entities
+            .iter()
+            .map(|id| id.replace("kind:damage", "kind:damage_hit_steps"))
+            .collect();
+        own.sort();
+        assert_eq!(LedgerAdmission::entities(&steps).unwrap(), own);
         // a declared Mega Evolution names a forme the loop has no table for
         assert_eq!(LedgerAdmission::entities(&damage(true, None)), None);
         let stats = ProbeQuery::Stats {
@@ -1289,6 +1307,7 @@ mod tests {
             defender: fighter(PASTE, false, None),
             mv: "Not An Id".to_string(),
             field: field(),
+            hit_steps: false,
         };
         assert_eq!(LedgerAdmission::entities(&odd), None);
     }
@@ -1846,6 +1865,7 @@ while True:
             defender: fighter(defender, false, None),
             mv: mv.to_string(),
             field: field(),
+            hit_steps: false,
         }
     }
 

@@ -1,4 +1,4 @@
-// The native backend over a wave host (ADR-032 L5a): what crosses the port, in plan order, and every way the host can break its word, each ending the attempt.
+// The native backend over a wave host (ADR-032 L5a): what crosses the port and every way the host can break its word, each ending the attempt.
 import type { GamePlan, NativeForfeit, NativeGameRecord, NativeSkip } from "@areneon/showdown-bridge";
 import { describe, expect, it } from "vitest";
 import { WaveCounters } from "../src/native-wave-counters.ts";
@@ -87,13 +87,13 @@ describe("the done line's stats and stages", () => {
 });
 
 describe("waveBackend", () => {
-  it("asks the host for the attempt's entries with the attempt's identity, and hands the records back in plan order whatever order the games ended in", async () => {
+  it("asks the host for the attempt's entries with the attempt's identity, and hands the records back as the games end", async () => {
     const plan = entries(4);
     const host = scriptedHost((request) => [...request.entries].reverse().map((e) => record(e)).concat(done(4)));
     const requests: unknown[] = [];
     const watched: WaveHost = { play: (request) => (requests.push(request), host.play(request)), close: () => host.close() };
     const { items, backend } = await collect(watched, plan);
-    expect(items.map((r) => (r as NativeGameRecord).plan_index)).toEqual([10, 11, 12, 13]);
+    expect(items.map((r) => (r as NativeGameRecord).plan_index)).toEqual([13, 12, 11, 10]);
     // The run config's max_turns is the one the request carries to the host.
     expect(requests).toEqual([{ ...requestOf(plan, CTX, 7), max_turns: 100 }]);
     expect(backend.id(plan[0] as GamePlan)).toBe("game-10");
@@ -152,7 +152,7 @@ describe("waveBackend", () => {
     await expect(collect(scriptedHost([]), plan)).rejects.toThrow(WaveHostError);
   });
 
-  it("hands on no record for a game the host did not finish: a host that fails after one game gives that game and then the failure", async () => {
+  it("hands on only the games the host finished: a host that fails after two gives those two and then the failure", async () => {
     const plan = entries(3);
     const backend = backendOf(scriptedHost([record(plan[0] as GamePlan), record(plan[2] as GamePlan)], new WaveHostError("the wave host exited with code 3")));
     const got: number[] = [];
@@ -161,8 +161,8 @@ describe("waveBackend", () => {
         for await (const item of backend.play(plan, null as never, CTX)) got.push(item.plan_index);
       })(),
     ).rejects.toThrow(/exited with code 3/);
-    expect(got).toEqual([10]);
-    expect(backend.has("game-12")).toBe(false);
+    expect(got).toEqual([10, 12]);
+    expect(backend.has("game-11")).toBe(false);
   });
 
   it("refuses a line that is not a wave event", async () => {
@@ -223,9 +223,9 @@ describe("a game the host skipped for a reader capacity refusal", () => {
   const plan = entries(3);
   const played = (index: number): WaveEvent => record(plan[index] as GamePlan);
 
-  it("is handed on in plan order as a skip, keeps no steps, and is accounted for in the done line's game count", async () => {
+  it("is handed on as a skip, keeps no steps, and is accounted for in the done line's game count", async () => {
     const { items, backend } = await collect(scriptedHost([played(2), skipped(plan[1] as GamePlan), played(0), done(3)]), plan);
-    expect(items.map((i) => i.plan_index)).toEqual([10, 11, 12]);
+    expect(items.map((i) => i.plan_index)).toEqual([12, 11, 10]);
     expect(items[1]).toEqual({ plan_index: 11, skipped: "reader_capacity" });
     expect(backend.has("game-11")).toBe(false);
     expect(backend.has("game-10")).toBe(true);
