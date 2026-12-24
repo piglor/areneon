@@ -834,7 +834,12 @@ fn built_probe() -> Option<(ProcessSpec, (Vec<String>, Vec<String>), LedgerAdmis
         &commit,
         &engine,
     )
-    .expect("the committed ledger for the vendored fork");
+    .expect("the committed ledger for the vendored fork")
+    .with_form_table(
+        &root().join(format!("fixtures/showdown/{format_id}/form-table.json")),
+        &engine,
+    )
+    .expect("the engine's form table");
     Some((spec, blockers, ledger))
 }
 
