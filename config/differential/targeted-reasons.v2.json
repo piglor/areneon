@@ -1,0 +1,12 @@
+{
+  "reasons": {
+    "breakingswipe > ability:aromaveil": "Every holder of Aroma Veil is a Fairy type, which Dragon moves do not hit.",
+    "breakingswipe > ability:flowerveil": "Every holder of Flower Veil is a Fairy type, which Dragon moves do not hit.",
+    "electroweb > ability:poisonheal": "The only holder of Poison Heal is a Ground type, which Electric moves do not hit.",
+    "electroweb > ability:solidrock": "Every holder of Solid Rock is a Ground type, which Electric moves do not hit.",
+    "electroweb > ability:wanderingspirit": "The only holder of Wandering Spirit is a Ground type, which Electric moves do not hit.",
+    "eruption > ability:flashfire": "Flash Fire stops the move, and no user of Eruption has an ability that ignores it.",
+    "overdrive > ability:lightningrod": "Lightning Rod stops the move, and no user of Overdrive has an ability that ignores it."
+  },
+  "schema_version": 1
+}
