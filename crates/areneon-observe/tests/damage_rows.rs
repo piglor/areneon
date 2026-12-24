@@ -930,3 +930,85 @@ fn the_sets_of_the_state_on_the_field_equal_the_references() {
     assert_eq!(differ["closed"], 0);
     assert!(differ["open"] > 0);
 }
+
+/// A foe shown with a status its sheet's ability blocks (a paralysed Pokemon with Limber on its sheet): its rows have no number and are
+/// counted, and the other foe's are the reference's. The probe's word on the status decides, so any other refusal goes on to the damage.
+#[test]
+fn a_status_the_sheets_ability_blocks_leaves_that_foe_alone_without_a_number() {
+    let Some(dir) = directory("ARENEON_FIELD_STATE_REF") else {
+        return;
+    };
+    let env = RowsEnv::load(&root()).unwrap();
+    let name = "probe-damage-sheet/1";
+    let mut file = fixtures(&dir)
+        .into_iter()
+        .find(|fixture| fixture.name == "open-regime__o00.json.p1.json")
+        .expect("the reference has the open-sheet game")
+        .file;
+    let mut request = file["requests"][0].clone();
+    let at = usize::try_from(request["index"].as_u64().unwrap()).unwrap();
+    let (first, value) = reference_values(&file).swap_remove(0);
+    assert_eq!(first, at);
+    // The status comes in just before the request, so the request is one line later.
+    request["index"] = Value::from(at + 1);
+    file["requests"] = Value::from(vec![request]);
+    let play = |file: &Value| {
+        run_with(
+            &env,
+            file,
+            Sets::Sheet,
+            &mut |_, _| {},
+            |game, seat, lines, team| {
+                let mut lines = lines[..=at].to_vec();
+                assert!(
+                    lines
+                        .iter()
+                        .any(|line| line.starts_with("|switch|p2a: Liepard|"))
+                );
+                lines.insert(at, "|-status|p2a: Liepard|par".to_owned());
+                let built = step_by_step(&env, game, seat, &lines, team)?;
+                Ok((built, game.kept.unpriced.clone()))
+            },
+        )
+        .map(|(out, _)| out)
+    };
+    let unanswered = |file: &Value| {
+        let error = play(file).unwrap_err();
+        let (_, hash) = error
+            .split_once("no recorded answer for query ")
+            .unwrap_or_else(|| panic!("{error}"));
+        hash.to_owned()
+    };
+    // The one question the recorded game never asked is the one about the status.
+    let question = unanswered(&file);
+    let answered = |message: &str| {
+        let mut file = file.clone();
+        let answers = file["answers"].as_array_mut().unwrap();
+        answers.push(serde_json::json!({"hash": question, "refused": {"message": message}}));
+        file
+    };
+    let other = unanswered(&answered("the engine does not take the declared state"));
+    assert_ne!(other, question, "the damage is asked about next");
+
+    let blocked = answered("the engine does not take that status");
+    let (built, unpriced) = play(&blocked).unwrap();
+    let mut expected = value[name].clone();
+    let mut count = 0;
+    for row in expected["rows"].as_array_mut().unwrap() {
+        if row["target"] == 1 {
+            count += 1;
+            *row = serde_json::json!({
+                "slot": row["slot"], "move": row["move"], "target": 1, "mega": row["mega"],
+                "kind": "unsupported", "reason": "query_kind",
+            });
+        }
+    }
+    assert!(count > 0);
+    assert_ne!(expected, value[name], "the foe had numbers before");
+    assert_eq!(built.len(), 1);
+    assert_eq!(
+        canonicalize(built[0].features.as_ref().unwrap()).unwrap(),
+        canonicalize(&serde_json::json!({name: expected})).unwrap()
+    );
+    assert_eq!(unpriced, BTreeMap::from([("status_blocked", count)]));
+}
