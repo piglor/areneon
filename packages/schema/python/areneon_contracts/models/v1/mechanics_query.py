@@ -544,6 +544,10 @@ class DamageQuery(BaseModel):
     The engine's move id.
     """
     state: FieldState
+    hit_steps: Literal[True] | MISSING = MISSING
+    """
+    Optional (a minor change within v1; absent keeps every byte, hash and answer), never false: the damage as the engine's own hit loop calculates it, after the steps that loop runs before the damage (the move's TryHit event, which ends the screens Brick Break breaks, and TryPrimaryHit, which uses the attacker's gem). Without it the damage is calculated on the declared state as it stands. A used gem boosts one hit only, so with one thko_no_crit of the answer is too high.
+    """
     history: BattleHistory | MISSING = MISSING
 
 

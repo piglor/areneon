@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PokemonSet } from "../src/engine.ts";
 import { type MechanicsQuery, readMechanicsQuery } from "../src/mechanics-query.ts";
+import { asksHitSteps } from "../src/query-history.ts";
 import { hasHistory, NativeProtocolError, readQueueNotes, readResponse, wireQuery, wireSet } from "../src/native-probe-wire.ts";
 import { ACTIVE_FORMAT } from "../src/active-regulation.ts";
 
@@ -21,6 +22,13 @@ describe("the native probe's wire form", () => {
     const wire = wireQuery(query, [7, 9]);
     expect(wire).toMatchObject({ kind: "damage", attacker: { set: 7 }, defender: { set: 9 }, move: "dragonclaw" });
     expect(JSON.stringify(wire)).not.toContain("Garchomp");
+  });
+
+  it("keeps the steps before the damage that a query asks for, and adds none", () => {
+    const query = damage().query as Extract<MechanicsQuery["query"], { kind: "damage" }>;
+    expect(wireQuery(query, [7, 9])).not.toHaveProperty("hit_steps");
+    expect(wireQuery({ ...query, hit_steps: true }, [7, 9])).toEqual({ ...wireQuery(query, [7, 9]), hit_steps: true });
+    expect([asksHitSteps(query), asksHitSteps({ ...query, hit_steps: true }), asksHitSteps({ kind: "stats", set: "x" })]).toEqual([false, true, false]);
   });
 
   it("numbers the sets of a speed order in the contract's position order and a stats query's set", () => {

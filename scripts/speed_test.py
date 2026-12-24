@@ -6,7 +6,8 @@ project is installed. It builds on `scripts/native_profile.py` (installing a run
 * the pins: the native module's public Release, the damage-aware seat's admission record, the run config and the plan;
 * early refusals: too few vCPUs, too little memory or disk, a wrong pin, games routed to Showdown;
 * the runs as pairs (one native, one Showdown run of the same games beside each other in time on one machine, the order
-  alternating, every pair on games of its own), each finished run written at once to a results directory, so a later
+  alternating, every pair on games of its own; beside each pair one more native run of its games that plays both sheet
+  regimes at the same time, before the pair or after it), each finished run written at once to a results directory, so a later
   session goes on where an earlier one stopped;
 * the figures: decisions per host-core-hour of each arm, the ratio per pair with an interval over the pairs, the
   amortised ratio, games per hour, CPU by process role, the learner's seconds per generation.
@@ -55,6 +56,14 @@ SEAT_SHA256 = "a5c211570a35f64481c6f829ae55e20244b214483752fb3a73c47af010bc1674"
 
 NATIVE, SHOWDOWN = "native-wave", "showdown"
 ARMS = (NATIVE, SHOWDOWN)
+#: The native arm once more, with the closed and the open games of a worker played at the same time and not one regime
+#: after the other.
+TOGETHER = "native-wave-together"
+#: What the runs of a pair's games are called.
+RUN_NAMES = {NATIVE: "native", TOGETHER: "native-together", SHOWDOWN: "showdown"}
+REGIMES_ENV = "ARENEON_NATIVE_REGIMES"
+#: A worker process as the kernel names it: the first 15 letters of its program.
+WORKER_COMM = "areneon-wave-worker"[:15]
 #: The settings of the native arm and of the training loop: one named file, which both read themselves.
 NATIVE_PROFILE = "config/native-play/colab-l4-v3.json"
 #: The settings of the extra native run: the same with more engine threads for each worker.
@@ -527,13 +536,20 @@ class Span:
 
 
 class PhaseWatch:
-    """Reads a phase log while a run writes it, and the GPU's use beside it.
+    """Reads a phase log while a run writes it, and beside it the GPU's use and the workers' highest memory.
 
     The log's lines hold durations only. The time a line appears is the end of its phase, to `POLL_SECONDS`, so its start
     is that less its duration. Nothing of this reaches a record of the run.
     """
 
-    def __init__(self, log: Path, gpu_log: Path, sampler: Sequence[str] = GPU_SAMPLER) -> None:
+    def __init__(
+        self,
+        log: Path,
+        gpu_log: Path,
+        sampler: Sequence[str] = GPU_SAMPLER,
+        proc: Path = Path("/proc"),
+    ) -> None:
+        self._proc, self._peaks = proc, dict[str, int]()
         self._log, self._gpu_log, self._sampler = log, gpu_log, sampler
         self._read = 0
         self._ended = threading.Event()
@@ -565,6 +581,12 @@ class PhaseWatch:
     def _poll(self) -> None:
         while not self._ended.wait(POLL_SECONDS):
             self._take()
+            self._peaks |= worker_peaks(self._proc)
+
+    @property
+    def workers_peak_mib(self) -> int | None:
+        """The highest memory of each worker process, added up; None when none was seen."""
+        return round(sum(self._peaks.values()) / 1024) if self._peaks else None
 
     def _take(self) -> None:
         try:
@@ -589,6 +611,23 @@ class PhaseWatch:
 
     def generations(self, of: tuple[str, str]) -> list[dict[str, dict[str, Any]]]:
         return phases_by_generation(self.spans, self.gpu, of)
+
+
+def worker_peaks(proc: Path) -> dict[str, int]:
+    """The highest resident memory (KiB) so far of every worker process that runs now, by its id."""
+    found = {}
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            if (entry / "comm").read_text().strip() != WORKER_COMM:
+                continue
+            peak = re.search(r"^VmHWM:\s+(\d+) kB", (entry / "status").read_text(), re.MULTILINE)
+        except OSError:
+            continue  # it ended meanwhile
+        if peak is not None:
+            found[entry.name] = int(peak[1])
+    return found
 
 
 def gpu_samples(text: str) -> list[tuple[float, int]]:
@@ -865,6 +904,12 @@ def games_by_sheet(work: Path) -> list[dict[str, int]]:
     return [read_json(path)["regimes"] for path in sorted(work.glob("play/g*/league-run.json"))]
 
 
+def policy_requests(work: Path) -> list[int]:
+    """How many batches of rows the workers sent to the inference service in each native generation."""
+    waves = [read_json(path).get("wave", {}) for path in sorted(work.glob("play/summary-g*.json"))]
+    return [wave["host_stats"]["replays"] for wave in waves if "host_stats" in wave]
+
+
 def run_arm(
     stage: Stage,
     pair: int,
@@ -874,12 +919,15 @@ def run_arm(
     processes: int = SHOWDOWN_PROCESSES,
     name: str | None = None,
 ) -> dict[str, Any]:
-    """One launcher call: its record and the machine's stolen time, or why it is void."""
+    """One launcher call: its record and the machine's stolen time, or why it is void. `TOGETHER` is the native arm with
+    one more setting, which the environment carries."""
     ctx, run_id = stage.ctx, name or run_name(pair, arm)
     threads = read_json(ctx.root / profile)["native_threads"]
-    setting = threads if arm == NATIVE else processes
+    launched = SHOWDOWN if arm == SHOWDOWN else NATIVE
+    setting = threads if launched == NATIVE else processes
+    regimes = {REGIMES_ENV: "together" if arm == TOGETHER else "apart"}
     held = ["--native-profile", str(ctx.root / profile)] if stage.held else []
-    spec = base.RunSpec(run_id, arm, setting, "A", 1, False)
+    spec = base.RunSpec(run_id, launched, setting, "A", 1, False)
     stop_leftovers(ctx.root)
     out = ctx.out / run_id
     out.mkdir(parents=True, exist_ok=True)
@@ -896,19 +944,21 @@ def run_arm(
                 str(skipped_generations(stage.plan, pair)),
             ],
             cwd=ctx.root,
-            env={**os.environ, **ctx.env},
+            env={**os.environ, **ctx.env, **regimes},
             stdout=handle,
             stderr=subprocess.STDOUT,
             check=False,
         )
     stolen1, total1 = cpu_ticks(Path("/proc/stat").read_text())
-    sheets = games_by_sheet(work)
+    sheets, requests = games_by_sheet(work), policy_requests(work)
     shutil.rmtree(work, ignore_errors=True)
     result: dict[str, Any] = {
         "arm": arm,
         "sheets": sheets,
         "phases": watch.generations(PLAY_PHASES),
         "bad_phase_lines": watch.bad_lines,
+        "policy_requests": requests,
+        "workers_peak_mib": watch.workers_peak_mib,
         "steal_permille": round((stolen1 - stolen0) * 1000 / max(1, total1 - total0)),
     }
     if (out / "native-profile.json").is_file():
@@ -935,7 +985,7 @@ def pair_order(pair: int) -> tuple[str, str]:
 
 
 def run_name(pair: int, arm: str) -> str:
-    return f"pair{pair}-{'native' if arm == NATIVE else 'showdown'}"
+    return f"pair{pair}-{RUN_NAMES[arm]}"
 
 
 def skipped_generations(plan: Mapping[str, Any], pair: int) -> int:
@@ -999,6 +1049,50 @@ def play_run(
     raise Refused(f"{name} was void {ATTEMPTS} times, so the test stops")
 
 
+def together_run(store: Store, pair: int) -> dict[str, Any] | None:
+    """The run of a finished pair's games with both sheet regimes at the same time, when it was played on its machine."""
+    run, first = store.load(run_name(pair, TOGETHER)), finished_pair(store, pair)
+    same = run is not None and first is not None and run["host"] == first[NATIVE]["host"]
+    return run if same else None
+
+
+def play_together(
+    stage: Stage,
+    store: Store,
+    pair: int,
+    host: str,
+    run: Run,
+    deadline: float,
+    clock: Callable[[], float],
+) -> bool:
+    """Plays a pair's games once more on the native arm, with both sheet regimes at the same time; whether it did.
+
+    It never stops the test: after its pair it is left out when it may pass the deadline (the pair's native run is the
+    estimate) or the pair is another machine's, and a void one is only reported. Before its pair the caller has looked at
+    the time.
+    """
+    name, first = run_name(pair, TOGETHER), finished_pair(store, pair)
+    needed, pairs_host = 0.0, host
+    if first is not None:
+        needed = sum(g["wall_ms"] for g in first[NATIVE]["record"]["generations"]) / 1000
+        pairs_host = first[NATIVE]["host"]
+    if (store.load(name) or {}).get("host") == pairs_host:
+        return False
+    if pairs_host != host or clock() + needed > deadline:
+        print(f"{name} is left out")
+        return False
+    done = {**run(stage, pair, TOGETHER), "host": host, "pair": pair, "first": first is None}
+    if "void" not in done and routed_share(done["record"]) > MAX_ROUTED_SHARE:
+        done["void"] = "too many of its games were routed to Showdown"
+    if "void" in done:
+        store.save(f"void-{name}-{host}", done)
+        print(f"{name}: void, {done['void']}\n{done.get('tail', '')}", flush=True)
+        return False
+    store.save(name, done)
+    print(f"{name}: finished", flush=True)
+    return True
+
+
 def play_pairs(
     stage: Stage,
     store: Store,
@@ -1008,8 +1102,12 @@ def play_pairs(
     clock: Callable[[], float] = time.monotonic,
     run: Run = run_arm,
     pairs: Sequence[int] | None = None,
+    after: Callable[[int], None] = lambda _pair: None,
 ) -> None:
-    """Plays the plan's pairs (or only `pairs`) until they are done or the next one would not finish by the deadline.
+    """Plays the plan's pairs (or only `pairs`) until they are done or the next one would not finish by the deadline, and
+    with each the native run with both sheet regimes together. That one comes after the pair, so that a session that ends
+    early has whole pairs; only in even pairs it comes first when there is time for both, so that a slow drift of the
+    machine does not always count against the same way. `after` is called when one of a pair's runs was played.
 
     The longest pair played here is the estimate for the ones after it; before there is one, `PAIR_SECONDS` is.
     """
@@ -1018,16 +1116,23 @@ def play_pairs(
         arms = arms_to_run(store, pair, host)
         if not arms:
             print(f"pair {pair}: already finished")
+            if play_together(stage, store, pair, host, run, deadline, clock):
+                after(pair)
             continue
-        started = clock()
-        if started + (longest or PAIR_SECONDS) > deadline:
+        needed = longest or PAIR_SECONDS
+        if clock() + needed > deadline:
             print(f"pair {pair} is left out: it would pass the time limit. Run all again to add it")
             return
+        if pair % 2 == 0 and clock() + 2 * needed <= deadline:
+            play_together(stage, store, pair, host, run, deadline, clock)
+        started = clock()
         for arm in arms:
             play_run(stage, store, pair, arm, host, run, deadline, clock)
         longest = max(longest, clock() - started)
         ratio = next(p["warm"] for p in pairs_of(store, stage.plan) if p["pair"] == pair)
         print(f"pair {pair}: warm ratio {ratio:.2f}, {longest / 60:.0f} minutes", flush=True)
+        play_together(stage, store, pair, host, run, deadline, clock)
+        after(pair)
 
 
 #: The extra runs: the arm, how its launcher call differs from the pairs', and what they are called.
@@ -1177,6 +1282,67 @@ def thread_figures(store: Store) -> dict[str, Any] | None:
     return {str(found["setting"]): {key: found[key] for key in keys} for found in figures}
 
 
+def regimes_used(run: Mapping[str, Any]) -> str | None:
+    """How a native run played the two sheet regimes, as the launcher wrote it down from the environment it ran in. None
+    when it wrote nothing: a run that is not held to a settings file, or a Showdown run."""
+    found = run.get("profile", {}).get("environment", {}).get(REGIMES_ENV)
+    return None if found is None else str(found)
+
+
+def together_problem(apart: Mapping[str, Any], together: Mapping[str, Any]) -> str | None:
+    """Why the two native runs of a pair do not show what the setting does, or None. The names must be as asked, and in
+    every generation the workers must have sent fewer batches together: that is what the setting is for, and without it
+    the second run would be the first one again."""
+    named = [regimes_used(run) for run in (apart, together)]
+    if named != ["apart", "together"]:
+        return f"the runs were recorded as {named[0]} and {named[1]}, not as apart and together"
+    sent = [list(run.get("policy_requests", [])) for run in (apart, together)]
+    whole = len(sent[0]) == len(sent[1]) == len(apart["record"]["generations"])
+    if not whole or any(b >= a for a, b in zip(*sent, strict=True)):
+        return f"the workers sent {sent[1]} batches together and {sent[0]} apart, not fewer in every generation"
+    return None
+
+
+def together_figures(store: Store, plan: Mapping[str, Any]) -> dict[str, Any] | None:
+    """Both sheet regimes at the same time against one after the other, on the native arm: per pair, the same games on the
+    same machine. `games_per_hour` and `decisions_per_core_hour` are ratios of the warm generations, above 1 when together
+    is better, over the pairs and in `pairs` one by one. `policy_requests` are the batches the workers sent in a warm
+    generation. The memory is that of all workers added up, the highest of any run. Only `refused`, with the reason, when a pair does not show the setting at work. None
+    before there is such a run."""
+    apart, together = list[dict[str, Any]](), list[dict[str, Any]]()
+    for number in range(1, plan["repeats"] + 1):
+        pair, run = finished_pair(store, number), together_run(store, number)
+        if pair is None or run is None:
+            continue
+        problem = together_problem(pair[NATIVE], run)
+        if problem is not None:
+            return {"refused": f"pair {number}: {problem}"}
+        apart.append(pair[NATIVE])
+        together.append(run)
+    if not together:
+        return None
+    keys = ("games_per_hour", "decisions_per_core_hour")
+    each = [
+        {"pair": b["pair"], "together_first": b["first"]}
+        | {key: round(arm_figures([b])[key] / arm_figures([a])[key], 4) for key in keys}
+        for a, b in zip(apart, together, strict=True)
+    ]
+    sides = {"apart": apart, "together": together}
+    peaks = {
+        side: [run.get("workers_peak_mib") or 0 for run in runs] for side, runs in sides.items()
+    }
+    return {
+        **{key: interval([row[key] for row in each]) for key in keys},
+        "pairs": each,
+        "policy_requests": {
+            side: round(statistics.fmean(n for run in runs for n in run["policy_requests"][1:]))
+            for side, runs in sides.items()
+        },
+        "workers_peak_mib": {side: max(found) or None for side, found in peaks.items()},
+        "phases": native_phases(together),
+    }
+
+
 def clock_figures(store: Store, plan: Mapping[str, Any]) -> dict[str, Any] | None:
     """Games per hour on the clock of every setting that was timed, and the faster native setting against the faster
     Showdown one; None before a pair is finished. A setting of an extra run was timed once, on the first pair's games."""
@@ -1307,7 +1473,9 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
     pairs = pairs_of(store, plan)
     finished = [finished_pair(store, p["pair"]) or {} for p in pairs]
     by_arm = {arm: [pair[arm] for pair in finished] for arm in ARMS}
-    routed = [round(routed_share(run["record"]) * 1_000_000) for run in by_arm[NATIVE]]
+    by_arm[TOGETHER] = [run for p in pairs if (run := together_run(store, p["pair"])) is not None]
+    native = [*by_arm[NATIVE], *by_arm[TOGETHER]]
+    routed = [round(routed_share(run["record"]) * 1_000_000) for run in native]
     saved = {kind: store.names(f"{kind}-") for kind in ("machine", "learner", "void")}
     return {
         "format": FORMAT,
@@ -1321,10 +1489,11 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
         "arms": {arm: arm_figures(runs) for arm, runs in by_arm.items() if runs},
         "clock": clock_figures(store, plan),
         "native_threads": thread_figures(store),
+        "both_regimes_together": together_figures(store, plan),
         "native_timers": native_timers(by_arm[NATIVE]),
         "native_phases": native_phases(by_arm[NATIVE]),
-        "bad_phase_lines": sum(run.get("bad_phase_lines", 0) for run in by_arm[NATIVE]),
-        "native_profile": profile_facts(by_arm[NATIVE]),
+        "bad_phase_lines": sum(run.get("bad_phase_lines", 0) for run in native),
+        "native_profile": profile_facts(native),
         "generation_fields": list(GENERATION_FIELDS),
         "runs": [
             {
@@ -1332,6 +1501,8 @@ def summarise(store: Store, plan: Mapping[str, Any], commit: str) -> dict[str, A
                 "arm": arm,
                 "steal_permille": run["steal_permille"],
                 "sheets": run["sheets"],
+                "regimes": regimes_used(run),
+                "policy_requests": run.get("policy_requests", []),
                 "generations": [
                     [g.get(field) for field in GENERATION_FIELDS]
                     for g in run["record"]["generations"]
@@ -1388,6 +1559,29 @@ def clock_lines(clock: Mapping[str, Any]) -> list[str]:
     return lines
 
 
+def together_line(found: Mapping[str, Any]) -> str:
+    """How the native arm does with both sheet regimes at the same time, against one after the other."""
+    if "refused" in found:
+        return f"3. BOTH SHEET REGIMES AT ONCE: not compared. {found['refused']}."
+    clock, cpu, peak = (
+        found[key] for key in ("games_per_hour", "decisions_per_core_hour", "workers_peak_mib")
+    )
+    pairs = ", ".join(
+        f"{row['games_per_hour']:.2f} (together {'first' if row['together_first'] else 'last'})"
+        for row in found["pairs"]
+    )
+    span = f" (95% interval {clock['low']} to {clock['high']})" if "low" in clock else ""
+    memory = (
+        f"; its workers took {peak['together']} MiB, not {peak['apart']}"
+        if all(peak.values())
+        else ""
+    )
+    return (
+        f"3. BOTH SHEET REGIMES AT ONCE, native arm: {clock['ratio']} times the games per hour{span} and {cpu['ratio']} times "
+        f"the decisions per core-hour of one regime after the other{memory}.\n   Games per hour, pair by pair: {pairs}."
+    )
+
+
 def headline(result: Mapping[str, Any]) -> str:
     """The result in plain lines: the processor time first, then the time on the clock, then what goes beyond them."""
     warm, cold, amortised = (result["ratio"][key] for key in ("warm", "cold", "amortised"))
@@ -1404,6 +1598,7 @@ def headline(result: Mapping[str, Any]) -> str:
             if "low" in warm
             else "   One pair says nothing about how much this varies.",
             *clock_lines(result["clock"]),
+            *([together_line(together)] if (together := result["both_regimes_together"]) else []),
             f"Apart from that, in processor time: {cold['ratio']} times in the cold first generation, {amortised['ratio']} "
             f"times over a run of {result['amortised_generations']} generations.",
             f"This is {LABEL}.",

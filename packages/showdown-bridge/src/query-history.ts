@@ -20,3 +20,6 @@ export function declaresAbility(query: Kind): boolean {
   const declared = query.kind === "damage" ? [query.attacker, query.defender] : query.sides.flat();
   return declared.some((combatant) => combatant.ability !== undefined);
 }
+
+/** Whether a query asks for the damage after the steps the hit loop runs before it. */
+export const asksHitSteps = (query: Kind): boolean => query.kind === "damage" && query.hit_steps === true;

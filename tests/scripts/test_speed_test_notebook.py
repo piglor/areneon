@@ -8,6 +8,7 @@ import contextlib
 import json
 import re
 import subprocess
+import sys
 import traceback
 import types
 import urllib.error
@@ -131,7 +132,7 @@ def test_the_machine_and_the_pins_are_checked_before_anything_is_installed_or_pl
         "np.machine_facts(",
         "st.smoke_config(",
         "st.require_time(DEADLINE",
-        "st.checkpoint_step(full",
+        "st.train(full",
         "st.play_pairs(full",
         "st.summarise(played, plan",
         "np.delete_weights(",
@@ -197,6 +198,27 @@ def test_the_pin_is_in_the_history_and_its_module_was_built_from_the_same_crates
     for path in st.MODULE_SOURCES:
         built, pinned = (_git("rev-parse", f"{c}:{path}").stdout for c in (module[1], pin))
         assert built and built == pinned, f"{path} differs between the module and the pin"
+
+
+def test_the_pinned_service_takes_the_setting_the_test_plays_with() -> None:
+    pin = _pinned()
+    helper = _git("show", f"{pin}:{MODULES['st']}").stdout
+    service = _git("show", f"{pin}:ml/areneon_ml/native_play/service.py").stdout
+    for text in (helper, service):
+        assert re.search(rf'^REGIMES_ENV = "{st.REGIMES_ENV}"$', text, re.MULTILINE)
+    assert 'REGIMES = ("apart", "together")' in service
+
+
+def test_the_result_so_far_is_shown_between_its_own_marks(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    plan = json.loads((ROOT / st.PLAN).read_text())
+    store = st.Store(tmp_path)
+    _own("show_so_far", st=st, np=np, store=store, plan=plan, COMMIT="c")(1)
+    begin, block, end = capsys.readouterr().out.splitlines()
+    assert (begin, end) == ("=== RESULT SO FAR BEGIN ===", "=== RESULT SO FAR END ===")
+    assert json.loads(block)["commit"] == "c"
+    assert "after=show_so_far" in "\n".join(_code())
 
 
 def test_the_result_is_printed_once_and_the_weights_are_deleted_in_the_last_cell() -> None:
@@ -684,6 +706,31 @@ def test_the_runner_runs_the_cells_in_order_with_the_given_parameters(tmp_path: 
         run_notebook(notebook, {"Z": 1})
     with pytest.raises(ZeroDivisionError):
         run_notebook(write_notebook(tmp_path / "bad.ipynb", "A = 1", "A / 0"), {})
+
+
+def test_the_runner_can_replace_a_setting_of_a_module_the_notebook_imports(tmp_path: Path) -> None:
+    (tmp_path / "a_module.py").write_text("SETTING = 1\n")
+    load = f"import sys\nsys.path.insert(0, {str(tmp_path)!r})\nimport a_module as m"
+    notebook = write_notebook(tmp_path / "n.ipynb", "A = 1", load, "B = m.SETTING + A")
+    try:
+        assert run_notebook(notebook, {"m.SETTING": 5, "A": 2})["B"] == 7
+        with pytest.raises(SystemExit, match="m has no OTHER"):
+            run_notebook(notebook, {"m.OTHER": 5})
+        with pytest.raises(SystemExit, match=r"no cell makes x\.SETTING"):
+            run_notebook(notebook, {"x.SETTING": 5})
+    finally:
+        sys.path.remove(str(tmp_path))
+        sys.modules.pop("a_module", None)
+
+
+def test_the_smokes_smaller_profile_changes_only_the_workers_of_the_training_loop() -> None:
+    text = WORKFLOW.read_text()
+    assert (
+        "jq '.native_workers = 2' \"$GITHUB_WORKSPACE/config/native-play/colab-l4-v3.json\"" in text
+    )
+    assert text.count('st.NATIVE_PROFILE="\\"$RUNNER_TEMP/runner-profile.json\\""') == 2
+    assert st.NATIVE_PROFILE == "config/native-play/colab-l4-v3.json"
+    assert "no-memory-guard" not in text + NOTEBOOK.read_text()
 
 
 def test_the_workflow_runs_the_notebook_twice_and_starts_for_every_file_it_reads() -> None:
