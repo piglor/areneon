@@ -1283,6 +1283,11 @@ system temporary directory, removed at the end; `--profile-dir` is the internal 
 processes it starts and to the workers), and the parent prints them as one extra stdout line
 (`{"profile": ...}`) that the driver reads into the record.
 
+A native run has no such record, because its player reports no profile. Name a file in `ARENEON_PHASE_LOG`
+instead: every process appends one JSON line per phase to it, and after each load phase the loop appends
+three lines of process `load`, `validate`, `reduce` and `encode`, with the milliseconds of every load worker
+added up. It works for a Showdown run as well and changes no file of a generation.
+
 ### The loop share L
 
 ```bash
@@ -1937,7 +1942,7 @@ node packages/team-dataset/scripts/throughput-bench.ts profile .tmp/profile/out
 
 `--profile` works with every `run` arm (`showdown`, `native-loop`, `ma`, `mb`, `mc`, `command`); `profile` reads any directory of records. Both label a non-idle result NON-IDLE: relative figures only.
 
-To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`. To measure the native arm against the Showdown arm there, see `docs/colab-speed-test.md`.
+To profile the native arm, or A/B test a change to it, on a rented Colab machine instead of the idle one, see `docs/colab-native-profile.md`. To measure the native arm against the Showdown arm there, see `docs/colab-speed-test.md`. To compare two learning-rate settings there, see `docs/colab-learning-rate-pilot.md`.
 
 #### The M-C measurement window (runbook, #1539, #1538)
 
@@ -2190,7 +2195,7 @@ node packages/team-dataset/scripts/mc-window.ts verdict .tmp/mc/out --plan confi
 
 It prints the four native-over-Showdown ratios in decisions per host-core-hour (warm generations, all generations, amortised, cold generation alone), each arm's best setting (by the median over its repeats, chosen once and used for every ratio), the cold generation's fixed cost against its ceilings, each native run's start-up breakdown, and the full-audit cost run apart.
 
-**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
+**The start-up breakdown.** Every run's record says where its cold start went, so a missed ceiling needs no profiled rerun. `startup.roles` gives the CPU of each process role in the cold generation and the median over the warm ones: `service` (the inference service), `wave_worker` (the Rust game workers), `play` (the play process, with whatever it reaped: the per-generation digest service, policy worker and battle server end inside a generation), `standing` (the standing server) and `other`; the cold less the warm is that role's share of the start-up. `startup.phases` gives the cold generation's phases, summed per process, as each process timed them: `service` `start` (interpreter and imports), `networks`, `init` (graphs and rings), `environment` (R-inv or its cached result), `spawn`, and the reload gate's `gate_probe`, `gate_rinv_pool`, `gate_rinv` and `gate_cross`; `standing` `start`, `root_ledger` and `build`; `play` `start` and `pool_load`. A native play also writes the phases of every generation: `wave` (until the slowest worker is done), `wave_first_worker` (until the first one is), `writing`, `stream`, `audit_floor`, `rescore`, `shadow` and `native_generation` (all of it); these may overlap, so their times do not add up. The training loop writes its own as process `loop` when the variable is set. CPU is each whole process's, wall time the phase's own; both are whole milliseconds. The processes write the phases to `<work-dir>/phases.jsonl` (the launcher names it in `ARENEON_PHASE_LOG`; a process started outside a run writes none). Its last reading is the K1 pass rule, printed as:
 
 > K1: warm ratio at or above the floor 10.000x (target 20.000x); amortised ratio at 200 generations at or above 9.500x; ceilings hold: pass.
 

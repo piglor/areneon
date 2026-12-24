@@ -882,7 +882,7 @@ impl Setup {
     /// As [`Setup::build`], and [`SetupError::DamageAware`] / [`SetupError::DamageAwareConfig`] for the seat: the admission
     /// record is the first thing checked.
     pub fn build_with(self, damage_aware: Option<&str>) -> Result<Host<PortEngine>, SetupError> {
-        self.build_wrapped(damage_aware, |engine| engine)
+        self.build_on(damage_aware, None, |engine| engine)
     }
 
     /// [`Setup::build_with`] over an engine of the caller's making from each port engine (a timing or counting wrapper
@@ -893,6 +893,20 @@ impl Setup {
     pub fn build_wrapped<E: Engine>(
         self,
         damage_aware: Option<&str>,
+        wrap: impl Fn(PortEngine) -> E,
+    ) -> Result<Host<E>, SetupError> {
+        self.build_on(damage_aware, None, wrap)
+    }
+
+    /// [`Setup::build_wrapped`] on `pool`, so that hosts played at the same time share its threads; `None` starts a pool of
+    /// the setup's `threads`.
+    ///
+    /// # Errors
+    /// As [`Setup::build_with`].
+    pub fn build_on<E: Engine>(
+        self,
+        damage_aware: Option<&str>,
+        pool: Option<Arc<rayon::ThreadPool>>,
         wrap: impl Fn(PortEngine) -> E,
     ) -> Result<Host<E>, SetupError> {
         if self.teams.is_empty() {
@@ -947,7 +961,10 @@ impl Setup {
             let text = std::fs::read_to_string(&self.dex_path)
                 .map_err(|e| SetupError::Dex(format!("{:?}", e.kind())))?;
             let dex = Arc::new(Dex::from_json(&text).map_err(SetupError::Dex)?);
-            let pool = Arc::new(worker_pool(self.threads).map_err(|_| SetupError::Threads)?);
+            let pool = match pool {
+                Some(pool) => pool,
+                None => Arc::new(worker_pool(self.threads).map_err(|_| SetupError::Threads)?),
+            };
             let sampling = if self.argmax {
                 SamplingMode::Argmax
             } else {

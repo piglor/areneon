@@ -69,7 +69,7 @@ from areneon_ml.loop import layout
 from areneon_ml.loop.adoption import adoptable, export_run
 from areneon_ml.loop.audit_schedule import ProgramFiles, worker_program
 from areneon_ml.loop.backend_ledger import load_backend_ledger, routing_of
-from areneon_ml.loop.driver import Loop, LoopError, population_learner_steps
+from areneon_ml.loop.driver import ConfigRefusedError, Loop, LoopError, population_learner_steps
 from areneon_ml.loop.metrics import MetricsError
 from areneon_ml.loop.native_check_rule import NativeCheckRuleError
 from areneon_ml.loop.native_eligible import native_wave_refusals
@@ -159,6 +159,8 @@ from areneon_ml.report.situational_run import situational_generation
 MAX_ROUTED = 8
 EXIT_REFUSED = 3
 EXIT_PLAY = 4
+#: ``run`` only: a fault that is not a refusal of the config, so another try may pass.
+EXIT_FAULT = 5
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -1077,16 +1079,18 @@ def _native_profile(args: argparse.Namespace, config: RunConfig) -> NativeProfil
     """The run's named settings, put in the place of the flags a person would type."""
     if args.native_profile is None:
         if _plays_on_a_gpu(args, config) and not args.unmeasured_native_settings:
-            raise LoopError(
+            raise ConfigRefusedError(
                 "a --native-wave run on a GPU plays with a measured set of settings: give "
                 "--native-profile config/native-play/<name>.json, or "
                 "--unmeasured-native-settings to type them by hand"
             )
         return None
     if args.unmeasured_native_settings:
-        raise LoopError("--unmeasured-native-settings is for a run without --native-profile")
+        raise ConfigRefusedError(
+            "--unmeasured-native-settings is for a run without --native-profile"
+        )
     if args.per_generation_process:
-        raise LoopError(
+        raise ConfigRefusedError(
             "--per-generation-process: a native profile describes a run that keeps one play "
             "session and one inference service"
         )
@@ -1096,14 +1100,16 @@ def _native_profile(args: argparse.Namespace, config: RunConfig) -> NativeProfil
         if "--damage-aware-config" in flags:
             check_seat_shadow(profile, Path(flags["--damage-aware-config"]))
     except (ProfileError, ServiceCommandError) as error:
-        raise LoopError(f"--native-profile: {error}") from error
+        raise ConfigRefusedError(f"--native-profile: {error}") from error
     for flag, given, value in (
         ("--native-workers", args.native_workers, profile.native_workers),
         ("--native-threads", args.native_threads, profile.native_threads),
         ("--policy-workers", args.policy_workers, profile.policy_workers),
     ):
         if given not in (None, value):
-            raise LoopError(f"{flag} {given}: the native profile {profile.name} says {value}")
+            raise ConfigRefusedError(
+                f"{flag} {given}: the native profile {profile.name} says {value}"
+            )
     args.native_wave = True
     args.native_workers = profile.native_workers
     args.native_threads = profile.native_threads
@@ -1152,11 +1158,11 @@ def _start_of(profile: NativeProfile | None) -> Start | None:
 def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | None) -> None:
     """The rules of a run on the inference service (``--native-workers``)."""
     if args.switch_native_profile and args.native_workers is None:
-        raise LoopError("--switch-native-profile is for a run on the inference service")
+        raise ConfigRefusedError("--switch-native-profile is for a run on the inference service")
     if args.native_workers is None:
         return
     if (raw["generation"].get("inference") or {}).get("device") is not None:
-        raise LoopError(
+        raise ConfigRefusedError(
             "--native-workers: a run whose generation.inference names a device plays each "
             "generation in its own process, without the run's inference service"
         )
@@ -1177,7 +1183,7 @@ def _check_service(args: argparse.Namespace, raw: Any, profile: NativeProfile | 
             if on_gpu:
                 check_service_python(command)
     except (ServiceCommandError, NativeInstallError) as error:
-        raise LoopError(str(error)) from error
+        raise ConfigRefusedError(str(error)) from error
 
 
 def _check_native_wave(
@@ -1185,30 +1191,32 @@ def _check_native_wave(
 ) -> None:
     """The rules of ``--native-wave`` and ``--native-routed`` (ADR-032 sections 1 and 7)."""
     if args.native_wave and args.backend_ledger is None:
-        raise LoopError("--native-wave needs the native battle backend: give --backend-ledger")
+        raise ConfigRefusedError(
+            "--native-wave needs the native battle backend: give --backend-ledger"
+        )
     if args.switch_play_host and args.backend_ledger is None:
-        raise LoopError("--switch-play-host is for a run with a native battle backend")
+        raise ConfigRefusedError("--switch-play-host is for a run with a native battle backend")
     if args.backend_ledger is not None and args.game_processes != 1:
-        raise LoopError(
+        raise ConfigRefusedError(
             "--game-processes: a run with a native battle backend plays each generation "
             "in one game process (give 1)"
         )
     if args.native_routed is not None and not args.native_wave:
-        raise LoopError("--native-routed is for a --native-wave run")
+        raise ConfigRefusedError("--native-routed is for a --native-wave run")
     if args.native_routed is not None and not 0 <= args.native_routed <= MAX_ROUTED:
-        raise LoopError(f"--native-routed is a whole number from 0 to {MAX_ROUTED}")
+        raise ConfigRefusedError(f"--native-routed is a whole number from 0 to {MAX_ROUTED}")
     for name, value, most in (
         ("--native-workers", args.native_workers, MAX_WORKERS),
         ("--native-threads", args.native_threads, MAX_THREADS),
     ):
         if value is not None and not args.native_wave:
-            raise LoopError(f"{name} is for a --native-wave run")
+            raise ConfigRefusedError(f"{name} is for a --native-wave run")
         if value is not None and not 1 <= value <= most:
-            raise LoopError(f"{name} is a whole number from 1 to {most}")
+            raise ConfigRefusedError(f"{name} is a whole number from 1 to {most}")
     _check_service(args, raw, profile)
     refused = native_wave_refusals(raw) if args.native_wave else []
     if refused:
-        raise LoopError("; ".join(refused))
+        raise ConfigRefusedError("; ".join(refused))
     _check_audited(args, bool(raw["generation"].get("backends")))
 
 
@@ -1217,13 +1225,13 @@ def _check_audited(args: argparse.Namespace, declared: bool) -> None:
     wave path has one. ``--generations 0`` plays nothing, and a run whose config declares
     no backend plays nothing natively."""
     if args.unaudited_experiment and (args.native_wave or args.backend_ledger is None):
-        raise LoopError(
+        raise ConfigRefusedError(
             "--unaudited-experiment is for a run with a native battle backend and without "
             "--native-wave"
         )
     audited = args.native_wave or args.unaudited_experiment
     if declared and args.backend_ledger is not None and args.generations > 0 and not audited:
-        raise LoopError(
+        raise ConfigRefusedError(
             "a run with a native battle backend needs --native-wave: without it nothing audits "
             "the native games' tensors. For an experiment whose pairs are never adopted, give "
             "--unaudited-experiment"
@@ -1239,12 +1247,14 @@ def _native_settings(args: argparse.Namespace, config: RunConfig) -> NativeProfi
 def _cuda_graphs_flag(flag: bool, config: RunConfig) -> bool:
     """``--learner-cuda-graphs``, refused where the learner has no CUDA device."""
     if flag and config.population:
-        raise LoopError(
+        raise ConfigRefusedError(
             "population: --learner-cuda-graphs does not apply to a population run "
             "(its learner runs on the host)"
         )
     if flag and config.device != "cuda":
-        raise LoopError("--learner-cuda-graphs needs learner.device cuda in the run config")
+        raise ConfigRefusedError(
+            "--learner-cuda-graphs needs learner.device cuda in the run config"
+        )
     return flag
 
 
@@ -1256,20 +1266,26 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
         )
     problem = gpu_flags_problem(config, args.inference_worker_python, args.inference_cpu)
     if problem is not None:
-        raise LoopError(problem)
+        raise ConfigRefusedError(problem)
     engine_data = json.loads(args.engine_data.read_text(encoding="utf-8"))
     declared = routing_of(config) is not None
     profile = _native_settings(args, config)
     if declared and args.backend_ledger is None:
-        raise LoopError("the config declares generation.backends: give its root --backend-ledger")
+        raise ConfigRefusedError(
+            "the config declares generation.backends: give its root --backend-ledger"
+        )
     if args.journaled_heads is not None and not declared:
-        raise LoopError("--journaled-heads: the run config declares no native battle backend")
+        raise ConfigRefusedError(
+            "--journaled-heads: the run config declares no native battle backend"
+        )
     if args.backend_ledger is not None:
         if not declared:
-            raise LoopError("--backend-ledger: the run config declares no native battle backend")
+            raise ConfigRefusedError(
+                "--backend-ledger: the run config declares no native battle backend"
+            )
         pin = engine_data.get("showdown_commit")
         if not isinstance(pin, str):
-            raise LoopError(
+            raise ConfigRefusedError(
                 "--engine-data names no showdown_commit: the ledger's pin cannot be checked"
             )
         native = NativeRun(
@@ -1326,9 +1342,9 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     cuda_graphs = _cuda_graphs_flag(args.learner_cuda_graphs, config)
     if config.population:
         if args.profile:
-            raise LoopError("population: --profile does not apply to a population run")
+            raise ConfigRefusedError("population: --profile does not apply to a population run")
         if args.batch_seam:
-            raise LoopError("population: --batch-seam does not apply to a population run")
+            raise ConfigRefusedError("population: --batch-seam does not apply to a population run")
         pop = PopulationLoop(config, args.run_dir.resolve(), game, player)
         pop.load_processes = load_processes
         pop.load_auto = auto
@@ -1525,6 +1541,11 @@ def _sigterm_as_exit() -> Iterator[None]:
         signal.signal(signal.SIGTERM, previous)
 
 
+def _refusal_code(command: str, error: Exception) -> int:
+    may_pass = not isinstance(error, (RunConfigError, ConfigRefusedError))
+    return EXIT_FAULT if command == "run" and may_pass else EXIT_REFUSED
+
+
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(sys.argv[1:] if argv is None else argv)
     if args.command == "private-test":
@@ -1614,7 +1635,7 @@ def main(argv: list[str] | None = None) -> int:
         json.JSONDecodeError,
     ) as exc:
         print(f"areneon_ml.loop: {exc}", file=sys.stderr)
-        return EXIT_REFUSED
+        return _refusal_code(args.command, exc)
     sys.stdout.buffer.write(jcs(out) + b"\n")
     return 0
 

@@ -58,8 +58,8 @@ export type FeatureSetId = typeof FEATURE_SET | "probe-damage/2" | typeof FEATUR
  * superset of `probe-damage/2` or `/3` and holds none of their arrays.
  */
 export const FEATURE_SET_4 = "probe-damage/4";
-/** How the state on the field is priced (`shown-state.ts`). A change of the rule is another format, so another `feature_set_hash`. */
-export const SHOWN_STATE_FORMAT = "shown-state/1";
+/** How the state on the field is priced (`shown-state.ts`, and the steps before the damage, `RowSides.hit_steps`). A change of the rule is another format, so another `feature_set_hash`. */
+export const SHOWN_STATE_FORMAT = "shown-state/2";
 /**
  * `probe-damage-sheet/1` (`candidate-features-sheet.ts`): `probe-damage/4`'s rows with an opposing active's set read from the opponent's
  * engine-sent sheet in an open-sheet game, and exactly `probe-damage/4`'s rows in a closed one.
@@ -282,7 +282,7 @@ export function lastRequest(channel: PlayerChannel): Record<string, unknown> {
 }
 
 /** The view of one request: the shared damage view (with this game's memo) and the reader's state, fed the whole channel. */
-export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: RulesSnapshot, channel: PlayerChannel, memo: FeatureMemo, history?: HistoryDeclarer): { view: DamageView; state: PublicState; allFlags: PublicFlag[] } {
+export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: RulesSnapshot, channel: PlayerChannel, memo: FeatureMemo, history?: HistoryDeclarer, hitSteps?: true): { view: DamageView; state: PublicState; allFlags: PublicFlag[] } {
   const view = damageView({
     engine, vocabulary: configs.vocabulary, config: configs.config, v1: configs.config, mechanics: configs.mechanics, snapshot,
     data_class: configs.data_class, probe: configs.probe ?? probeMechanics, counts: memo.counts, memo: memo.results,
@@ -290,6 +290,7 @@ export function openRequest(engine: Engine, configs: FeatureConfigs, snapshot: R
     // while `feature_set_hash` stays: ticket #1180 decided so because no run, checkpoint or stored record used the rows yet.
     engine_targets: true,
     ...(history === undefined ? {} : { history }),
+    ...(hitSteps === undefined ? {} : { hit_steps: hitSteps }),
     ...(configs.assume === undefined ? {} : { assume: configs.assume }),
   });
 
@@ -435,6 +436,8 @@ export function* candidateFeaturesG(
 export interface RowSides {
   own: (view: DamageView, state: PublicState, body: Record<string, unknown>) => OwnSlot[];
   foes: (view: DamageView, state: PublicState) => Gen<Foe[]>;
+  /** The damage queries ask for the steps the hit loop runs before the damage (`probe-damage/4`, `probe-damage-sheet/1`). */
+  hit_steps?: true;
 }
 
 /** The damage rows of one decision between the sides `sides` gives. */
@@ -450,7 +453,7 @@ export function* requestRowsG(
   const body = lastRequest(channel);
   // Only a move request has a damaging move to featurise; the others have no active entries to read.
   if (body.teamPreview !== undefined || body.active === undefined) return [];
-  const { view, state } = openRequest(engine, configs, configs.snapshot, channel, memo);
+  const { view, state } = openRequest(engine, configs, configs.snapshot, channel, memo, undefined, sides.hit_steps);
   return yield* refusingG(function* () {
     const own = sides.own(view, state, body);
     let foes: Foe[] | null = null;

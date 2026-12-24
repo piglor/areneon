@@ -650,6 +650,27 @@ def test_the_open_format_export_is_handed_to_every_worker(tmp_path: Path) -> Non
     ]  # fmt: skip
 
 
+def test_how_the_two_sheet_regimes_are_played_comes_from_the_environment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = ["--run-id", "ab", "--workers", "1", "--worker-bin", "w", "--environment-dir", "e"]
+    args = service_module.parse_args(base)
+
+    def told() -> list[str]:
+        return service_module.worker_arguments(args, tmp_path / "c.json", "/r")[4:]
+
+    monkeypatch.delenv(service_module.REGIMES_ENV, raising=False)
+    assert told() == []
+    for value, expected in (("", []), ("apart", ["--regimes", "apart"])):
+        monkeypatch.setenv(service_module.REGIMES_ENV, value)
+        assert told() == expected
+    monkeypatch.setenv(service_module.REGIMES_ENV, "together")
+    assert told() == ["--regimes", "together"]
+    monkeypatch.setenv(service_module.REGIMES_ENV, "mixed")
+    with pytest.raises(ServiceError, match="apart, together"):
+        told()
+
+
 def test_a_control_service_starts_its_workers_in_session_mode(tmp_path: Path) -> None:
     """A run-lifetime service's workers serve a request line for each generation until their
     input ends; without --control a worker serves one request."""
@@ -1512,6 +1533,32 @@ def test_the_rows_kept_for_the_next_gate_do_not_depend_on_the_arrival_order() ->
             service.stop()
     assert kept[0] == kept[1]
     assert len(kept[0]) == 4
+
+
+def test_the_rows_kept_are_the_served_ones_when_a_worker_reuses_its_section_at_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker owns a section again once its answer is published, so it may write over the rows
+    before the service goes on. Here that happens inside ``complete``."""
+    index, queries = bucket_queries("battle", 4)
+    service = make_service(1)
+    real = service.rings[0].complete
+
+    def complete(section: int, probabilities: torch.Tensor) -> None:
+        views = service.sources[0].queries(section, service.rings[0].rows(section))
+        real(section, probabilities)
+        for view in views:
+            for tensor in view.tensors().values():
+                tensor.zero_()
+
+    monkeypatch.setattr(service.rings[0], "complete", complete)
+    try:
+        service.set_ready()
+        serve_rows(service, [queries[:2], queries[2:]], index)
+        kept = service._reservoirs[("battle", index)].rows()
+        assert {rinv.query_key(q) for q in kept} == {rinv.query_key(q) for q in queries}
+    finally:
+        service.stop()
 
 
 def test_the_gate_probes_the_rows_served_in_the_previous_generation(gated: Gated) -> None:

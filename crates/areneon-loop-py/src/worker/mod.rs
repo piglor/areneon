@@ -1,15 +1,18 @@
 //! The Python-free game worker: `wave-request/1` on stdin, records on stdout.
 //!
-//! The process does what `python -m areneon_ml.native_play.wave_host` does, byte for byte, with the policy behind a
+//! The process does what `python -m areneon_ml.native_play.wave_host` does, byte for byte but for the order of the
+//! records (they come as their games end, not by plan index), with the policy behind a
 //! port ([`policy::PolicyPort`]) instead of torch: it reads one request line, builds the host over the request's plan
 //! (the ADR-033 encoder on, so every parked policy row is encoded into the host's row arena), plays the whole plan with
 //! the issuing loop ([`driver`]), and writes one `record` event per game, then `done` with the counters and the four
 //! stages in nanoseconds. It has no `PyO3`, CUDA, torch or network dependency.
 //!
 //! Fail closed. A malformed request exits with code 2, any other failure with code 1, the message a rule sentence
-//! (never a value of the request); nothing is written to stdout in either case. The records are written only after the
-//! whole attempt finished and every record was checked against the plan, then `done` last, so a stream without `done`
-//! is never a complete wave.
+//! (never a value of the request). Each record is checked against the plan and written as soon as its game has ended, so
+//! an attempt that fails later has written records too; `done` comes last, only after the whole attempt finished with
+//! every game of the plan accounted for, so a stream without `done` is never a complete wave and its records are not used.
+//! A thread of its own turns the records into lines and writes them, so a slow reader never holds up the play; what waits
+//! for it is at most the request's games.
 //!
 //! `--requests single` (the default) serves one request line and requires the input to end after it. `--requests
 //! session` serves request lines until the input ends: the policy (for a ring worker, the mapped and validated ring
@@ -30,14 +33,19 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::fs;
 use std::io::{BufRead, Write};
+use std::sync::{Arc, mpsc};
 
+use areneon_loop::host::Host;
 use areneon_loop::json::Json;
 use areneon_loop::policy_id::Bucket;
+use areneon_loop::record::NativeGameRecord;
+use rayon::ThreadPool;
 use serde_json::Value;
 
-use crate::core::{EncoderSetup, PlanRow, Setup};
+use crate::core::{EncoderSetup, PlanRow, PortEngine, Setup, worker_pool};
 use events::{
-    ContractError, Report, checked_records, events_of, split_stats, with_skips, write_environment,
+    ContractError, RecordCheck, Report, end_lines, record_line, split_stats, with_skips,
+    write_environment,
 };
 use policy::{FakePolicy, PolicyPort};
 use request::{
@@ -112,6 +120,9 @@ pub struct Args {
     /// One request per process, or many.
     pub requests: RequestMode,
     pub regime: String,
+    /// Whether the closed and the open games of a request are played at the same time, or one regime after the other. The
+    /// games are the same; together takes fewer calls of the policy and more memory.
+    pub regimes_together: bool,
     pub damage_aware_config: Option<String>,
     /// The ring client's arguments, exactly when the policy is [`PolicyKind::Ring`].
     pub ring: Option<RingArgs>,
@@ -149,6 +160,27 @@ pub enum PolicyKind {
     Ring,
 }
 
+/// The names [`parse_args`] takes.
+const KNOWN_ARGUMENTS: [&str; 17] = [
+    "dex",
+    "open-dex",
+    "root",
+    "encoder-config",
+    "policy",
+    "rows",
+    "slots",
+    "requests",
+    "regime",
+    "regimes",
+    "damage-aware-config",
+    "ring-fd",
+    "ring-req-fd",
+    "ring-done-fd",
+    "service-pid",
+    "encoder-version",
+    "environment",
+];
+
 /// The arguments of the command line (`--name value` pairs).
 ///
 /// # Errors
@@ -168,25 +200,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
             return Err(usage("an argument is given once"));
         }
     }
-    let known = [
-        "dex",
-        "open-dex",
-        "root",
-        "encoder-config",
-        "policy",
-        "rows",
-        "slots",
-        "requests",
-        "regime",
-        "damage-aware-config",
-        "ring-fd",
-        "ring-req-fd",
-        "ring-done-fd",
-        "service-pid",
-        "encoder-version",
-        "environment",
-    ];
-    if found.keys().any(|k| !known.contains(k)) {
+    if found.keys().any(|k| !KNOWN_ARGUMENTS.contains(k)) {
         return Err(usage("an argument is not one this worker takes"));
     }
     let need = |key: &str| {
@@ -232,6 +246,11 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
     if !matches!(regime, "closed" | "open") {
         return Err(usage("--regime is closed or open"));
     }
+    let regimes_together = match found.get("regimes").copied().unwrap_or("apart") {
+        "apart" => false,
+        "together" => true,
+        _ => return Err(usage("--regimes is apart or together")),
+    };
     let requests = match found.get("requests").copied().unwrap_or("single") {
         "single" => RequestMode::Single,
         "session" => RequestMode::Session,
@@ -249,6 +268,7 @@ pub fn parse_args(argv: &[String]) -> Result<Args, Fail> {
         slots: number("slots")?.unwrap_or(DEFAULT_SLOTS),
         requests,
         regime: regime.to_owned(),
+        regimes_together,
         damage_aware_config: found.get("damage-aware-config").map(|v| (*v).to_owned()),
         ring,
     })
@@ -480,35 +500,40 @@ fn check_environment_name(path: &str) -> Result<(), Fail> {
     }
 }
 
-/// One attempt over a request: the stdout lines of the finished wave.
+/// What takes each checked record when its game has ended; an error (the output is closed) fails the attempt.
+type SendRecord<'a> = dyn FnMut(NativeGameRecord) -> Result<(), String> + 'a;
+const UNWRITTEN: &str = "the events cannot be written";
+
+/// One attempt over a request: its records go to `send`, and the stdout lines that end the wave are returned.
 ///
 /// # Errors
 /// [`Fail`]: nothing is committed.
-pub fn play(
+fn play(
     request: &WaveRequest,
     args: &Args,
     wakes: Option<ring_sys::Eventfds>,
+    send: &mut SendRecord<'_>,
 ) -> Result<Vec<String>, Fail> {
     let damage = damage_aware_config(request, args)?;
     check_environment_name(&request.inference_env_path)?;
     let buckets = buckets_with(args.rows);
     let mut policy = make_policy(args, &buckets, wakes)?;
-    play_on(request, args, damage, policy.as_mut())
+    play_on(request, args, damage, policy.as_mut(), send)
 }
 
-/// One attempt over a request on a policy that may already have played: the stdout lines of the finished wave. The
-/// policy's replay counter is read as a difference, so the counters are this request's.
+/// One attempt over a request on a policy that may already have played: as [`play`]. The policy's replay counter is read as a difference, so the counters are this request's.
 ///
 /// # Errors
 /// [`Fail`]: nothing is committed.
-pub fn play_request(
+fn play_request(
     request: &WaveRequest,
     args: &Args,
     policy: &mut dyn PolicyPort,
+    send: &mut SendRecord<'_>,
 ) -> Result<Vec<String>, Fail> {
     let damage = damage_aware_config(request, args)?;
     check_environment_name(&request.inference_env_path)?;
-    play_on(request, args, damage, policy)
+    play_on(request, args, damage, policy, send)
 }
 
 fn play_on(
@@ -516,6 +541,7 @@ fn play_on(
     args: &Args,
     damage: Option<Value>,
     policy: &mut dyn PolicyPort,
+    send: &mut SendRecord<'_>,
 ) -> Result<Vec<String>, Fail> {
     let any_open = request.entries.iter().any(|e| e.open);
     // Checked before anything is written: an open entry without the open format's export plays nothing.
@@ -534,15 +560,31 @@ fn play_on(
         &policy.environment().map_err(|e| Fail::Failure(e.0))?,
     )?;
     if !any_open {
-        let (records, report) = play_group(request, args, &args.dex, &args.regime, damage, policy)?;
-        return Ok(events_of(&records, Some(&report)));
+        let group = make_group(request, args, (&args.dex, &args.regime), damage, None)?;
+        let (records, report) = play_groups(vec![group], request, policy, send)?;
+        return Ok(end_lines(records, Some(&report)));
     }
     // An open-sheet entry is played on the open format's export, recorded and validated as open: the entries of each
-    // regime are one host of their own, one after the other on the same policy, and the attempt reports their sum.
+    // regime are one host of their own. The hosts play one after the other, or at the same time on the same threads; the
+    // policy is the same, and the attempt reports their sum.
     let (open, closed): (Vec<Entry>, Vec<Entry>) =
         request.entries.iter().cloned().partition(|e| e.open);
-    let mut records: Vec<Json> = Vec::new();
+    let pool = if args.regimes_together {
+        let threads = worker_pool(request.threads)
+            .map_err(|_| failure("the threads of the engine cannot be started"))?;
+        Some(Arc::new(threads))
+    } else {
+        None
+    };
+    let mut records = 0;
     let mut total: Option<Report> = None;
+    let mut play_now = |groups: Vec<Group>| -> Result<(), Fail> {
+        let (found, report) = play_groups(groups, request, policy, send)?;
+        records += found;
+        total = Some(sum_reports(total.take(), report));
+        Ok(())
+    };
+    let mut waiting = Vec::new();
     for (entries, is_open) in [(closed, false), (open, true)] {
         if entries.is_empty() {
             continue;
@@ -558,27 +600,36 @@ fn play_on(
             entries,
             ..request.clone()
         };
-        let (dex, record) = if is_open {
+        let regime = if is_open {
             (open_dex.unwrap_or_default(), "open")
         } else {
             (args.dex.as_str(), args.regime.as_str())
         };
         let group_damage = damage_aware_config(&sub, args)?;
-        let (found, report) = play_group(&sub, args, dex, record, group_damage, policy)?;
-        records.extend(found);
-        total = Some(match total {
-            None => report,
-            Some(mut sum) => {
-                add_counts(&mut sum.stats, &report.stats);
-                add_counts(&mut sum.stages, &report.stages);
-                sum.seats.extend(report.seats);
-                sum.skipped.extend(report.skipped);
-                sum.forfeits.extend(report.forfeits);
-                sum
-            }
-        });
+        let group = make_group(&sub, args, regime, group_damage, pool.clone())?;
+        if args.regimes_together {
+            waiting.push(group);
+        } else {
+            play_now(vec![group])?;
+        }
     }
-    Ok(events_of(&records, total.as_ref()))
+    if !waiting.is_empty() {
+        play_now(waiting)?;
+    }
+    Ok(end_lines(records, total.as_ref()))
+}
+
+/// The report of two plays: the sum of their counters, and what each says of its games.
+fn sum_reports(total: Option<Report>, more: Report) -> Report {
+    let Some(mut sum) = total else {
+        return more;
+    };
+    add_counts(&mut sum.stats, &more.stats);
+    add_counts(&mut sum.stages, &more.stages);
+    sum.seats.extend(more.seats);
+    sum.skipped.extend(more.skipped);
+    sum.forfeits.extend(more.forfeits);
+    sum
 }
 
 /// Add the whole-number counters of `more` to those of `total`, by name (a name `total` lacks is added).
@@ -599,18 +650,19 @@ fn add_counts(total: &mut Json, more: &Json) {
     }
 }
 
-/// One host over `request`'s entries (all of one regime): the checked records and the counters of its play. The policy's
-/// replay counter is read as a difference, so the counters are this host's.
-fn play_group(
+/// A host over the entries of one regime, and the check its records go through.
+type Group = (Host<PortEngine>, RecordCheck);
+
+/// The host over `request`'s entries, all of one regime (`dex_path`, and the name its games are recorded under), on `pool`
+/// (`None`: threads of its own).
+fn make_group(
     request: &WaveRequest,
     args: &Args,
-    dex_path: &str,
-    record: &str,
+    (dex_path, record): (&str, &str),
     damage: Option<Value>,
-    policy: &mut dyn PolicyPort,
-) -> Result<(Vec<Json>, Report), Fail> {
+    pool: Option<Arc<ThreadPool>>,
+) -> Result<Group, Fail> {
     let buckets = buckets_with(args.rows);
-    let replays_before = policy.replays();
     let slots = slots_for(request.entries.len(), args.slots);
     let widest = buckets.last().map_or(0, |b| b.max_candidates as usize);
     let team_sets: Vec<Value> = request
@@ -642,52 +694,95 @@ fn play_group(
         priors_dir: Some(request.priors_dir()),
     };
     let damage_text = damage.map(|v| v.to_string());
-    let mut host = setup
-        .build_with(damage_text.as_deref())
+    let host = setup
+        .build_on(damage_text.as_deref(), pool, |engine| engine)
         .map_err(|e| Fail::Failure(format!("the host cannot be set up: {e}")))?
         .skipping();
-    let played = driver::play(&mut host, &mut *policy, request.sampling.temperature_ppm)
-        .map_err(|e| Fail::Failure(e.to_string()))?;
-    let records = checked_records(request, played.records, &played.skipped, &played.forfeits)?;
-    let (stats, stages) = split_stats(
-        host.stats(),
-        played.rows,
-        policy.replays().saturating_sub(replays_before),
-        played.policy_ns,
-    )?;
-    let stats = with_skips(stats, &played.skipped)?;
-    let per_seat = host
-        .seat_reports()
-        .iter()
-        .map(areneon_loop::damage_seat::GameReport::to_json)
-        .collect::<Vec<Json>>();
-    Ok((
-        records,
-        Report {
-            stats,
-            stages,
-            seats: per_seat,
-            skipped: played.skipped,
-            forfeits: played.forfeits,
-        },
-    ))
+    Ok((host, RecordCheck::new(request)))
 }
 
-/// Write the events of one wave and flush them; false (after a message on stderr) when the output cannot be written.
-fn emit(lines: &[String], stdout: &mut dyn Write, stderr: &mut dyn Write) -> bool {
-    let mut body = String::new();
-    for text in lines {
-        body.push_str(text);
-        body.push('\n');
+/// Play the groups at the same time: their checked records go to `send`; how many there were and the sum of the groups'
+/// counters are returned. The policy's replay counter is read as a difference, so the counters are this play's;
+/// the forward passes are shared, so they count once, with the first group's.
+fn play_groups(
+    groups: Vec<Group>,
+    request: &WaveRequest,
+    policy: &mut dyn PolicyPort,
+    send: &mut SendRecord<'_>,
+) -> Result<(usize, Report), Fail> {
+    let (mut hosts, mut checks): (Vec<_>, Vec<_>) = groups.into_iter().unzip();
+    let replays_before = policy.replays();
+    let played = driver::play(
+        &mut hosts,
+        &mut *policy,
+        request.sampling.temperature_ppm,
+        &mut |place, record| {
+            checks[place]
+                .take(record)
+                .map_err(|e| e.0)
+                .and_then(&mut *send)
+        },
+    )
+    .map_err(|e| Fail::Failure(e.to_string()))?;
+    let mut shared = (
+        policy.replays().saturating_sub(replays_before),
+        played.policy_ns,
+    );
+    let mut records = 0;
+    let mut total: Option<Report> = None;
+    for ((host, check), found) in hosts.iter().zip(checks).zip(played.hosts) {
+        records += check.finish(&found.skipped, &found.forfeits)?;
+        let (replays, policy_ns) = std::mem::take(&mut shared);
+        let (stats, stages) = split_stats(host.stats(), found.rows, replays, policy_ns)?;
+        let report = Report {
+            stats: with_skips(stats, &found.skipped)?,
+            stages,
+            seats: host
+                .seat_reports()
+                .iter()
+                .map(areneon_loop::damage_seat::GameReport::to_json)
+                .collect(),
+            skipped: found.skipped,
+            forfeits: found.forfeits,
+        };
+        total = Some(sum_reports(total, report));
     }
-    let written = stdout
-        .write_all(body.as_bytes())
+    let report = total.ok_or_else(|| failure("a play has at least one group"))?;
+    Ok((records, report))
+}
+
+/// Write one event and flush it; whether the output took it.
+fn emit(line: &str, stdout: &mut dyn Write) -> bool {
+    stdout
+        .write_all(format!("{line}\n").as_bytes())
         .and_then(|()| stdout.flush())
-        .is_ok();
-    if !written {
-        let _ = writeln!(stderr, "{PREFIX}: the events cannot be written");
+        .is_ok()
+}
+
+/// Play one request with `work`: a thread writes each record it sends at once, then the lines it returns, which end the
+/// wave, are written. The output has nothing after the records of an attempt that failed.
+fn write_wave(
+    stdout: &mut (dyn Write + Send),
+    work: impl FnOnce(&mut SendRecord<'_>) -> Result<Vec<String>, Fail>,
+) -> Result<(), Fail> {
+    let out = &mut *stdout;
+    let ended = std::thread::scope(|scope| {
+        let (sender, records) = mpsc::channel::<NativeGameRecord>();
+        // It ends when every record was written or the output is closed; a send then fails, and with it the attempt.
+        let writer = scope.spawn(move || records.iter().all(|r| emit(&record_line(&r), out)));
+        let ended = work(&mut |record| sender.send(record).map_err(|_| UNWRITTEN.to_owned()));
+        drop(sender);
+        if writer.join().unwrap_or(false) {
+            ended
+        } else {
+            Err(failure(UNWRITTEN))
+        }
+    })?;
+    if ended.iter().all(|line| emit(line, stdout)) {
+        Ok(())
+    } else {
+        Err(failure(UNWRITTEN))
     }
-    written
 }
 
 fn report(fail: &Fail, stderr: &mut dyn Write) -> i32 {
@@ -702,17 +797,22 @@ fn read_line(buf: &mut String, input: &mut dyn BufRead) -> Result<usize, Fail> {
 }
 
 /// What plays one non-empty request of a session on the session's policy.
-type PlayRequest<'a> =
-    dyn FnMut(&WaveRequest, &Args, &mut dyn PolicyPort) -> Result<Vec<String>, Fail> + 'a;
+type PlayRequest<'a> = dyn FnMut(
+        &WaveRequest,
+        &Args,
+        &mut dyn PolicyPort,
+        &mut SendRecord<'_>,
+    ) -> Result<Vec<String>, Fail>
+    + 'a;
 
-/// Read the request lines of a session and play each one on `policy`, writing its events as soon as it is finished.
+/// Read the request lines of a session and play each one on `policy`, writing its records as they come.
 /// `play` is what plays one non-empty request; before it the environment file of a ring worker is read again, so a
 /// changed file is the environment of the next request.
 fn serve(
     args: &Args,
     policy: &mut dyn PolicyPort,
     stdin: &mut dyn BufRead,
-    stdout: &mut dyn Write,
+    stdout: &mut (dyn Write + Send),
     stderr: &mut dyn Write,
     play: &mut PlayRequest<'_>,
 ) -> i32 {
@@ -720,24 +820,23 @@ fn serve(
         let mut line = String::new();
         let outcome = read_line(&mut line, stdin).and_then(|read| {
             if read == 0 {
-                return Ok(None);
+                return Ok(false);
             }
             let request = parse_request(&line)?;
-            if request.entries.is_empty() {
-                return Ok(Some(events_of(&[], None)));
-            }
-            if let Some(ring) = &args.ring {
-                policy.set_environment(read_environment(&ring.environment)?);
-            }
-            play(&request, args, policy).map(Some)
+            write_wave(stdout, |send| {
+                if request.entries.is_empty() {
+                    return Ok(end_lines(0, None));
+                }
+                if let Some(ring) = &args.ring {
+                    policy.set_environment(read_environment(&ring.environment)?);
+                }
+                play(&request, args, policy, send)
+            })?;
+            Ok(true)
         });
         match outcome {
-            Ok(None) => return 0,
-            Ok(Some(lines)) => {
-                if !emit(&lines, stdout, stderr) {
-                    return EXIT_FAILURE;
-                }
-            }
+            Ok(false) => return 0,
+            Ok(true) => {}
             Err(fail) => return report(&fail, stderr),
         }
     }
@@ -747,7 +846,7 @@ fn serve(
 fn run_session(
     args: &Args,
     stdin: &mut dyn BufRead,
-    stdout: &mut dyn Write,
+    stdout: &mut (dyn Write + Send),
     stderr: &mut dyn Write,
 ) -> i32 {
     let built =
@@ -770,7 +869,7 @@ fn run_session(
 pub fn run(
     argv: &[String],
     stdin: &mut dyn BufRead,
-    stdout: &mut dyn Write,
+    stdout: &mut (dyn Write + Send),
     stderr: &mut dyn Write,
 ) -> i32 {
     let parsed_args = match parse_args(argv) {
@@ -780,7 +879,7 @@ pub fn run(
     if parsed_args.requests == RequestMode::Session {
         return run_session(&parsed_args, stdin, stdout, stderr);
     }
-    let lines = (|| {
+    let outcome = (|| {
         // the ring worker's liveness rule comes first, before any request is read
         let wakes = open_wakes(&parsed_args)?;
         let mut first = String::new();
@@ -793,20 +892,16 @@ pub fn run(
                 "the wave request is one line: nothing follows it".to_owned(),
             ));
         }
-        if request.entries.is_empty() {
-            Ok(events_of(&[], None))
-        } else {
-            play(&request, &parsed_args, wakes)
-        }
-    })();
-    match lines {
-        Ok(lines) => {
-            if emit(&lines, stdout, stderr) {
-                0
+        write_wave(stdout, |send| {
+            if request.entries.is_empty() {
+                Ok(end_lines(0, None))
             } else {
-                EXIT_FAILURE
+                play(&request, &parsed_args, wakes, send)
             }
-        }
+        })
+    })();
+    match outcome {
+        Ok(()) => 0,
         Err(fail) => report(&fail, stderr),
     }
 }
@@ -828,7 +923,7 @@ pub fn run_process() -> i32 {
     run(
         &argv,
         &mut stdin.lock(),
-        &mut std::io::stdout().lock(),
+        &mut std::io::stdout(),
         &mut std::io::stderr().lock(),
     )
 }
@@ -883,6 +978,15 @@ mod tests {
             refused(&["--slots", "x"])
                 .to_string()
                 .contains("whole numbers")
+        );
+        assert!(!a.regimes_together);
+        let together = |value| parse_args(&argv(&["--regimes", value])).map(|a| a.regimes_together);
+        assert_eq!(together("together"), Ok(true));
+        assert_eq!(together("apart"), Ok(false));
+        assert!(
+            refused(&["--regimes", "mixed"])
+                .to_string()
+                .contains("apart or together")
         );
         assert!(
             refused(&["--regime", "half"])
@@ -1158,6 +1262,7 @@ mod tests {
         request: &WaveRequest,
         _: &Args,
         policy: &mut dyn PolicyPort,
+        _: &mut SendRecord<'_>,
     ) -> Result<Vec<String>, Fail> {
         let before = policy.replays();
         let rows = [areneon_loop::host::RowInfo {
@@ -1310,9 +1415,11 @@ mod tests {
         let args = parse_args(&argv(&[])).unwrap();
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let mut broken =
-            |_: &WaveRequest, _: &Args, _: &mut dyn PolicyPort| -> Result<Vec<String>, Fail> {
-                Err(Fail::Failure("a rule".to_owned()))
-            };
+            |_: &WaveRequest,
+             _: &Args,
+             _: &mut dyn PolicyPort,
+             _: &mut SendRecord<'_>|
+             -> Result<Vec<String>, Fail> { Err(Fail::Failure("a rule".to_owned())) };
         let code = serve(
             &args,
             &mut EnvPolicy::new(),
@@ -1343,6 +1450,111 @@ mod tests {
         );
     }
 
+    fn ended_game(plan_index: u32) -> NativeGameRecord {
+        NativeGameRecord {
+            plan_index,
+            seed: "s".to_owned(),
+            attempt: 0,
+            ledger_hash: "l".to_owned(),
+            team_indices: [0, 1],
+            channels: [Vec::new(), Vec::new()],
+            team_hashes: ["a".to_owned(), "b".to_owned()],
+            request_hashes: [Vec::new(), Vec::new()],
+            choices: Vec::new(),
+            decisions: Vec::new(),
+            winner: None,
+            turns: 1,
+        }
+    }
+
+    /// An output another thread can read while it is written, which closes after `left` writes.
+    #[derive(Clone)]
+    struct Shared {
+        text: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+        left: usize,
+    }
+
+    impl Shared {
+        fn new(left: usize) -> Self {
+            Self {
+                text: std::sync::Arc::default(),
+                left,
+            }
+        }
+        fn text(&self) -> String {
+            String::from_utf8(self.text.lock().unwrap().clone()).unwrap()
+        }
+    }
+
+    impl Write for Shared {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            if self.left == 0 {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.left -= 1;
+            self.text.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// Waits for what another thread does; fails after ten seconds.
+    fn until(mut what: impl FnMut() -> bool) {
+        let start = std::time::Instant::now();
+        while !what() {
+            assert!(start.elapsed().as_secs() < 10, "it did not happen");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_record_is_written_while_the_attempt_goes_on_and_done_comes_last() {
+        let out = Shared::new(9);
+        let wave = write_wave(&mut out.clone(), |send| {
+            for game in [2, 0] {
+                send(ended_game(game)).map_err(Fail::Failure)?;
+                until(|| {
+                    out.text()
+                        .ends_with(&format!("{}\n", record_line(&ended_game(game))))
+                });
+            }
+            Ok(end_lines(2, None))
+        });
+        assert_eq!(wave, Ok(()));
+        let lines = [
+            record_line(&ended_game(2)),
+            record_line(&ended_game(0)),
+            r#"{"games":2,"kind":"done"}"#.to_owned(),
+        ];
+        assert_eq!(out.text(), format!("{}\n", lines.join("\n")));
+    }
+
+    #[test]
+    fn an_attempt_that_fails_after_a_record_has_no_done_line() {
+        let mut out = Vec::new();
+        let wave = write_wave(&mut out, |send| {
+            send(ended_game(1)).map_err(Fail::Failure)?;
+            Err(failure("a rule"))
+        });
+        assert_eq!(wave, Err(failure("a rule")));
+        let text = String::from_utf8(out).unwrap();
+        assert_eq!(text, format!("{}\n", record_line(&ended_game(1))));
+    }
+
+    #[test]
+    fn an_output_that_closes_during_the_play_fails_the_attempt_at_its_next_record() {
+        let mut sent = 0;
+        let wave = write_wave(&mut Shared::new(1), |send| {
+            until(|| send(ended_game(1)).inspect(|()| sent += 1).is_err());
+            Err(failure("the play stopped"))
+        });
+        assert_eq!(wave, Err(failure(UNWRITTEN)));
+        assert!(sent >= 2);
+    }
+
     #[test]
     fn an_environment_change_between_requests_is_picked_up() {
         let dir = std::env::temp_dir().join(format!("areneon-env-change-{}", std::process::id()));
@@ -1361,13 +1573,14 @@ mod tests {
         let (mut out, mut err) = (Vec::new(), Vec::new());
         let rewrite = path.clone();
         let mut plays = 0;
-        let mut play = |request: &WaveRequest, a: &Args, p: &mut dyn PolicyPort| {
-            plays += 1;
-            let lines = stand_in(request, a, p);
-            // the service rewrites its environment after the first request was played
-            std::fs::write(&rewrite, "{\"gpu\":2}").unwrap();
-            lines
-        };
+        let mut play =
+            |request: &WaveRequest, a: &Args, p: &mut dyn PolicyPort, send: &mut SendRecord<'_>| {
+                plays += 1;
+                let lines = stand_in(request, a, p, send);
+                // the service rewrites its environment after the first request was played
+                std::fs::write(&rewrite, "{\"gpu\":2}").unwrap();
+                lines
+            };
         let code = serve(
             &args,
             &mut EnvPolicy::new(),
@@ -1432,12 +1645,14 @@ mod tests {
         bad["inference_env_path"] = serde_json::json!("/x/env.json");
         bad["entries"][1]["seats"]["p2"] = serde_json::json!(0);
         let request = parse_request(&bad.to_string()).unwrap();
-        let refused = play_request(&request, &args, &mut EnvPolicy::new()).unwrap_err();
+        let refused =
+            play_request(&request, &args, &mut EnvPolicy::new(), &mut |_| Ok(())).unwrap_err();
         assert_eq!(refused.code(), EXIT_REQUEST);
         assert!(refused.to_string().contains("inference-env.json"));
         // the damage-aware seat needs its record here as in a single run
         let request = parse_request(&request_value().to_string()).unwrap();
-        let refused = play_request(&request, &args, &mut EnvPolicy::new()).unwrap_err();
+        let refused =
+            play_request(&request, &args, &mut EnvPolicy::new(), &mut |_| Ok(())).unwrap_err();
         assert!(refused.to_string().contains("no admitted record, no seat"));
     }
 
@@ -1451,7 +1666,8 @@ mod tests {
         open["entries"][1]["seats"]["p2"] = serde_json::json!(0);
         open["entries"][1]["regime"] = serde_json::json!("open");
         let request = parse_request(&open.to_string()).unwrap();
-        let refused = play_request(&request, &args, &mut EnvPolicy::new()).unwrap_err();
+        let refused =
+            play_request(&request, &args, &mut EnvPolicy::new(), &mut |_| Ok(())).unwrap_err();
         assert!(refused.to_string().contains("needs --open-dex"));
     }
 

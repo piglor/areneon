@@ -16,8 +16,8 @@ One JSON file per run, whole numbers only. Every key is required and there are n
   "calibration_generation": 2,
   "calibration_seconds": <predicted seconds of one generation>,
   "calibration_permille": 1300,
-  "clip_ppm": 300000,
-  "kl_ppm": 30000,
+  "clip_ppm": 600000,
+  "kl_ppm": 200000,
   "forfeit_ppm": 20000,
   "collapse_generations": [1],
   "disk_used_permille": 900,
@@ -33,6 +33,8 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 | --- | --- |
 | `max_hours` | All starts of the run on this machine together have used the hours |
 | `disk` | The disk is fuller than `disk_used_permille` |
+| `no_progress` | Three starts in a row brought no new committed generation. The fault of each is in `watchdog.log` |
+| `run_refused` | The run refused its own config (exit code 3). Set it right before you accept the stop |
 | `backlog` | More than `max_unpushed_generations` committed generations are not confirmed in the results bucket, by the state file `<run-dir>.push/state.json`. A run whose results are not pushed needs a number above its generations |
 | `calibration` | `calibration_generation` took longer than the prediction times `calibration_permille`. If its metrics were lost, the next generation is held to it |
 | `calibration_unchecked` | Two generations have no metrics to tell the time by |
@@ -48,6 +50,10 @@ One JSON file per run, whole numbers only. Every key is required and there are n
 The plateau match is played beside the run, on the CPU and at the lowest priority, over `plateau_games` games (an even
 number: every team pair from both seats). Its records are ordinary progress records in `<run-dir>.plateau/`. A match
 that gives no score is noted in `watch.json` and `watchdog.log`; a second one in a row stops the run. `plateau_every` above `max_generations` turns it off.
+
+`clip_ppm` and `kl_ppm` are in parts per million: 600000 is a clip fraction of 60%, 200000 an approximate KL of 0.2. They are there
+to stop a run whose updates have got out of hand, not to judge a learning rate. A run that learned well for hundreds of
+generations had a KL of 0.03 to 0.07 and a clip fraction of up to 43%, so tighter limits than these would have stopped it.
 
 ## Start a run
 
@@ -134,20 +140,45 @@ than five minutes, the watchdog is gone or stuck:
 find .tmp/runs/my-run.watch/watch.json -mmin +5     # prints the file when the heartbeat is stale
 ```
 
+### A run that fails
+
+When the run command fails (a helper that hangs, a dead inference service, a kill), nothing of the generation in flight is
+committed. The watchdog says so in its log with the fault, the generation and the try, and starts the run again after 30
+seconds. It does so in every way of starting it.
+
+- **Three starts without a new committed generation stop the run** (`no_progress`), whoever made the starts: the watchdog, a
+  supervisor or a reboot. Every new generation gives three
+  new tries, also when the start that made it fails afterwards, and so does an accepted stop.
+- A run that refuses its own config is not tried again (`run_refused`, exit code 3). A fault of a file or the disk, or too little
+  free memory, may pass, so it is tried again like the others.
+- `max_hours` and the other limits count over all starts, the pauses included: another try never extends them.
+
+### What the runs are doing
+
+From home, without changing anything:
+
+```bash
+ssh ubuntu@<address> 'cd areneon && .venv/bin/python -m scripts.run_status'
+```
+
+It says for each run whether it plays, is finished or was stopped and why, its last generation, its hours and the last fault.
+Below them are the hours since the machine started (in a container: since it was set up) and the least they cost at 0.53 USD an hour (`--price` for another price).
+Exit code 1 means that nothing plays, so the machine costs money for nothing.
+
 ### Run it under a supervisor
 
 A CI job plays a tiny run under each of the two, without a GPU: it kills the watchdog, then the training loop, and for the
 service restarts the account's service manager as a reboot would. **Neither has run on a rented machine yet.** Before a
 production run, try the one you use on a short run: kill the watchdog, and see that it is started again and the run goes on.
 
-So that a dead watchdog is started again without you, let systemd start it. As
+The watchdog starts a failed run again itself (above). So that a dead watchdog is started again without you, let systemd start
+it. As
 `~/.config/systemd/user/areneon-run.service`:
 
 ```ini
 [Unit]
 Description=Areneon training run
-StartLimitIntervalSec=3600
-StartLimitBurst=5
+StartLimitIntervalSec=0
 
 [Service]
 WorkingDirectory=%h/areneon
@@ -167,13 +198,13 @@ systemctl --user enable --now areneon-run
 systemctl --user status areneon-run
 ```
 
-Exit codes 20 (stopped on a limit), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config or
-files) are never tried again; five failures within an hour end the attempts. A service has a clean environment, so no credential of your shell reaches the run.
+Exit codes 20 (stopped), 21 (start refused), 2 (wrong command line) and 3 (the run refused its own config) are
+never tried again. Everything else is a watchdog that died, and the watchdog itself counts those starts too. A service has a clean environment, so no credential of your shell reaches the run.
 
 A container without systemd can use a loop in its place. After a restart of the container, start it again yourself:
 
 ```bash
-nohup setsid bash -c 'for try in 1 2 3 4 5; do
+nohup setsid bash -c 'while true; do
   <the start command>; code=$?
   case $code in 0|2|3|20|21) exit $code ;; esac
   sleep 30
@@ -212,8 +243,10 @@ The run ends at once; nothing is waited for. **A rented machine goes on costing 
 running, the watchdog's log says `NO PUSH IS TAKING THIS STOP OFF THE MACHINE` with the reason. Then start the push
 again, and follow "Giving up the machine" in `docs/run-results.md`.
 
-To go on after reading why it stopped, rename `stop.json` to `accepted-stop-1.json` (the next one
-`accepted-stop-2.json`, and so on) and start the same command again. The push stores that the stop was accepted. Never
+To go on, read why it stopped, deal with the cause, and give the command that the end of `watchdog.log` and
+`scripts/run_status.py` print. It accepts this one stop by its number and starts the run as it was started before (a container's
+loop is not started with it). By hand: `.venv/bin/python -m scripts.start_run --accept-stop 1 --run-dir <run>` renames `stop.json`
+to `accepted-stop-1.json` (the next one is number 2, and so on), and then the start command. After `max_hours` a run cannot go on. The push stores that the stop was accepted. Never
 delete the record or move it elsewhere: the watchdog counts the stops, and refuses the start as `stop_not_accepted`.
 
 Never remove `<run-dir>.watch/` either: it holds the hours used. A run that has generations is not started without it:

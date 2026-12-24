@@ -192,6 +192,11 @@ export interface DamageViewOptions {
   engine_targets?: boolean;
   /** The history facts the queries declare (the feature set `probe-outcome/1`); absent: no query carries a `history` block, byte for byte as before. */
   history?: HistoryDeclarer;
+  /**
+   * Every damage query asks for the steps the engine's hit loop runs before the damage (`probe-damage/4`, `probe-damage-sheet/1`); absent: none
+   * does, byte for byte as before.
+   */
+  hit_steps?: true;
   /** Test seam (v1 only): the assumed opponent set of a public Pokemon (default `buildAssumedSet`). */
   assume?: (mon: PublicMon) => AssumedSet;
   counts: ProbeCounts;
@@ -335,7 +340,7 @@ export function damageView(options: DamageViewOptions) {
   /** The probe's whole answer to one damage query (a `computed` or `unsupported` result); a memoised refusal throws `ProbeRefusal`. */
   function* damageResultG(attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): Gen<MechanicsResult | null> {
     const { sides, history } = declared([[attacker], [defender]], [attacker]);
-    return yield* queryG({ kind: "damage", attacker: sides[0]?.[0] as Combatant, defender: sides[1]?.[0] as Combatant, move, state: field(state, attackerIsOwn), ...(history === undefined ? {} : { history }) });
+    return yield* queryG({ kind: "damage", attacker: sides[0]?.[0] as Combatant, defender: sides[1]?.[0] as Combatant, move, state: field(state, attackerIsOwn), ...(options.hit_steps === undefined ? {} : { hit_steps: options.hit_steps }), ...(history === undefined ? {} : { history }) });
   }
   const damageResult = (attacker: Fighter, defender: Fighter, move: string, state: PublicState, attackerIsOwn: boolean): MechanicsResult | null => run(damageResultG(attacker, defender, move, state, attackerIsOwn));
 

@@ -7,7 +7,7 @@
 //       every committed corpus as a regression corpus, once per feature set the self-differential runs (probe-damage/2 and
 //       probe-outcome/1): coverage, differences, abstentions by entity.
 //   node packages/team-dataset/scripts/differential-native-admission.ts sweeps [--speed N] [--seed S] [--json FILE]
-//       the move sweep, the speed sweep, the interaction sweep and the targeted corpus.
+//       the move sweep, the same with the steps before the damage, the speed sweep, the interaction sweep and the targeted corpus.
 //   node packages/team-dataset/scripts/differential-native-admission.ts fresh --fork-commit SHA --shard K/S --out SHARD.jsonl [--size N]
 //                                                                    [--pool fixtures|dataset:DIR] [--feature-sets probe-damage/2,probe-outcome/1]
 //                                                                    [--first N] [--known-errors FILE]
@@ -30,7 +30,7 @@ import { ACTIVE_FORMAT } from "@areneon/showdown-bridge";
 import { closeSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { performance } from "node:perf_hooks";
 import { jcs, type Json, loadEngine, mechanicsQueryHash, nativeAbstained, type ParsedMechanicsQuery, probeBackend, type Settled } from "@areneon/showdown-bridge";
-import { freshBattle, moveSweep, nativeHarness, type NativeCorpusRun, nativeQueries, builderQueries, poolHash, speedSweep, COMMITTED_CORPORA } from "../src/differential-native.ts";
+import { freshBattle, hitStepsSweep, moveSweep, nativeHarness, type NativeCorpusRun, nativeQueries, builderQueries, poolHash, speedSweep, COMMITTED_CORPORA } from "../src/differential-native.ts";
 import { freshCorpusSpec, freshPool, freshQueries, freshSheets, parseFeatureSets, parseScope, recordOracle, regressionRuns, shardTag } from "../src/differential-native-fresh.ts";
 import { addToShard, classSweep, maxHpOf, newClassShard, readClassShards } from "../src/native-probe-classes.ts";
 import { type KnownErrors, readKnownErrors } from "../src/native-probe-known-errors.ts";
@@ -73,7 +73,7 @@ function sweeps(h: ReturnType<typeof nativeHarness>, speed: number, seed: number
       return [];
     }
   });
-  return [nativeQueries(h, "targeted", targeted), nativeQueries(h, "interaction-sweep", interaction), nativeQueries(h, "move-sweep", moveSweep(engine, FORMAT)), nativeQueries(h, `speed-sweep-${seed}`, speedSweep(engine, FORMAT, speed, seed))];
+  return [nativeQueries(h, "targeted", targeted), nativeQueries(h, "interaction-sweep", interaction), nativeQueries(h, "move-sweep", moveSweep(engine, FORMAT)), nativeQueries(h, "hit-steps-sweep", hitStepsSweep(engine, FORMAT)), nativeQueries(h, `speed-sweep-${seed}`, speedSweep(engine, FORMAT, speed, seed))];
 }
 
 if (mode === "regression") {

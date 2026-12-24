@@ -9,6 +9,10 @@ It fills in what the machine and the run config already say, and then becomes th
 * for a run with a native engine, the inference service's command (`ARENEON_WAVE_SERVICE_COMMAND`) and the settings file
   `config/native-play/NAME.json`.
 
+After a stop, `--accept-stop N --run-dir DIR` accepts the run's stop number N: its record is kept beside the run under
+another name, and with `--config` the run goes on. The watchdog's log and `scripts/run_status.py` print the whole command.
+A later stop has another number, so a command that is used again accepts nothing new.
+
 A start by hand, a systemd service and a container's restart loop give the same line, and need nothing in their
 environment. The command it starts is printed first. Exit code 2: the start is refused here (never tried again).
 """
@@ -19,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import shlex
 import sys
 from collections.abc import Callable, Mapping, Sequence
@@ -26,12 +31,21 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, NoReturn
 
-from scripts import run_host
+from scripts import run_host, run_status
 
 ROOT = Path(__file__).resolve().parent.parent
 #: Which version of the engine-data table each format uses; a checkout without the record has version 1 of each.
 TABLES = "config/regulation/engine-data.json"
 WATCHDOG = ("-m", "areneon_ml.loop.watchdog")
+#: What the watchdog prints after a stop: the command that accepts it and goes on, `{stop}` for the stop's number.
+GO_ON = "ARENEON_GO_ON"
+
+
+#: The declaration of the sheet experiment (`scripts/sheet_experiment.py`), and how its runs' keys end.
+EXPERIMENT = ".tmp/sheet-experiment/declaration.json"
+EXPERIMENT_RUN = re.compile(r"-(sheet|control)-[ab]$")
+#: What its collapse rule says of itself once it is set.
+DECIDED = "declared"
 
 
 class Refused(Exception):
@@ -87,10 +101,33 @@ def service_command(root: Path, python: Path, format_id: str, table: Path) -> li
     ]
 
 
+def check_experiment(root: Path, config: Mapping[str, Any]) -> None:
+    """A run of the sheet experiment starts only as declared, and when every rule of the declaration is set."""
+    run_key = str(config.get("seeds", {}).get("run_key"))
+    if not EXPERIMENT_RUN.search(run_key):
+        return
+    if not (path := root / EXPERIMENT).is_file():
+        raise Refused(f"a run of the sheet experiment needs its declaration at {EXPERIMENT}")
+    declared = read(path, "the declaration")
+    recorded = declared.get("run_config_hashes", {}).get(run_key)
+    if recorded is None:
+        raise Refused(f"{EXPERIMENT} is of an experiment without this run")
+    if declared.get("collapse_rule", {}).get("status") != DECIDED:
+        raise Refused(
+            "the experiment's collapse rule is provisional: it is declared before the first game"
+        )
+    # Here, and not above: this file is also read where nothing is installed yet.
+    from areneon_contracts.contracts import jcs, sha256_hex  # noqa: PLC0415
+
+    if sha256_hex(jcs(config)) != recorded:
+        raise Refused(f"the run config is not the one the declaration records ({EXPERIMENT})")
+
+
 def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) -> Command:
     """The watchdog's command line and environment for this run config on this machine."""
     host = read(root / run_host.STATE / run_host.INSTALLED, "the record of the run-host setup")
     raw = read(config, "the run config")
+    check_experiment(root, raw)
     format_id = str(raw.get("format_id"))
     generation = raw.get("generation", {})
     table = engine_data(root, format_id)
@@ -126,6 +163,43 @@ def command(root: Path, config: Path, profile: str | None, rest: Sequence[str]) 
     return Command([*argv, *rest], env)
 
 
+def unit_name(cgroup: str) -> str | None:
+    """The systemd unit of a process, from its `/proc/<pid>/cgroup`."""
+    last = cgroup.strip().rpartition("/")[2]
+    return last.removesuffix(".service") if last.endswith(".service") else None
+
+
+def go_on(root: Path, run_dir: Path, start: Sequence[str]) -> str:
+    """The command that accepts the run's next stop and goes on in the way this start was made."""
+    program = f"cd {shlex.quote(str(root))} && "
+    python = ".venv/bin/python -m scripts.start_run"
+    accept = "--accept-stop {stop}"
+    if os.environ.get("SYSTEMD_EXEC_PID") == str(os.getpid()):
+        unit = unit_name(Path("/proc/self/cgroup").read_text(encoding="utf-8"))
+        there = shlex.quote(str(run_dir))
+        return f"{program}{python} {accept} --run-dir {there} && systemctl --user start {unit}"
+    log = shlex.quote(str(run_dir.with_name(f"{run_dir.name}.watch") / "start.log"))
+    again = f"nohup setsid {python} {accept} {shlex.join(start)} >> {log} 2>&1 &"
+    return f"{program}{{ {again} sleep 20; tail -n 3 {log}; }}"
+
+
+def accept_stop(run_dir: Path, number: int) -> str:
+    """Accept the run's stop of this number; what was done. The record keeps its cause under another name."""
+    folder = run_dir.with_name(f"{run_dir.name}.watch")
+    stop, accepted = folder / "stop.json", folder / f"accepted-stop-{number}.json"
+    if accepted.exists():
+        return f"stop {number} was accepted before"
+    if not stop.exists():
+        raise Refused(f"the run has no open stop {number}")
+    if run_status.watching(run_status.read(folder / "watch.json").get("pid")):
+        raise Refused("the watchdog is still ending the run: try again in a few minutes")
+    if number != (due := len(list(folder.glob("accepted-stop-*.json"))) + 1):
+        raise Refused(f"the open stop is number {due}, not {number}: read its cause first")
+    cause = run_status.read(stop).get("cause")
+    stop.rename(accepted)
+    return f"accepted stop {number} ({cause})"
+
+
 def become(argv: Sequence[str], env: Mapping[str, str]) -> NoReturn:
     os.execve(argv[0], list(argv), dict(env))
 
@@ -141,21 +215,38 @@ def main(
         epilog="Every other option goes to the watchdog, and from there to the run.",
         allow_abbrev=False,
     )
-    parser.add_argument("--config", type=Path, required=True, help="the run config")
+    parser.add_argument("--config", type=Path, help="the run config")
     parser.add_argument("--limits", type=Path, help="the watchdog's limits file")
     parser.add_argument("--run-dir", type=Path, help="where the run is")
+    parser.add_argument("--accept-stop", type=int, help="the number of the stop to accept")
     parser.add_argument(
         "--native-play", dest="profile", help="a file of config/native-play/, without .json"
     )
     args, rest = parser.parse_known_args(argv)
+    if args.config is None and args.accept_stop is None:
+        parser.error("--config is required")
+    if args.accept_stop is not None and args.run_dir is None:
+        parser.error("--accept-stop needs --run-dir")
     # The watchdog starts in the checkout; these are named from where this command is given.
     paths = {"--limits": args.limits, "--run-dir": args.run_dir}
     named = [w for flag, path in paths.items() if path for w in (flag, str(path.resolve()))]
     try:
-        found = command(root, args.config.resolve(), args.profile, [*named, *rest])
+        found = None
+        if args.config is not None:  # first: a start that is refused accepts nothing
+            config = args.config.resolve()
+            found = command(root, config, args.profile, [*named, *rest])
+        if args.accept_stop is not None:
+            done = accept_stop(args.run_dir.resolve(), args.accept_stop)
+            print(f"start-run: {done}", file=sys.stderr, flush=True)
     except Refused as exc:
         print(f"start-run: refused: {exc}", file=sys.stderr)
         return 2
+    if found is None:
+        return 0
+    if args.run_dir is not None:
+        play = [] if args.profile is None else ["--native-play", args.profile]
+        words = ["--config", str(config), *play, *named, *rest]
+        found.env[GO_ON] = go_on(root, args.run_dir.resolve(), words)
     print(f"start-run: {shlex.join(found.argv)}", file=sys.stderr, flush=True)
     os.chdir(root)
     return start(found.argv, {**os.environ, **found.env})
