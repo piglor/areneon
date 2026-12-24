@@ -17,6 +17,7 @@ import type { VersionManifest } from "./formats.ts";
 import type { StoredRef, TrainingPool } from "./league-generation.ts";
 import { type NativeGameRecord, nativeSeatEpisodes } from "./native-episode.ts";
 import { type AuditDigest, auditNativeTensors, playedSheetsEqual, writeNativeRows } from "./native-rows.ts";
+import { startPhase } from "./phase-log.ts";
 import { nodeSha256 } from "./player-channel.ts";
 import type { ChunkLimits } from "./chunked-file.ts";
 import { decisionObservations, EpisodeError, readEpisodeObserved } from "./episode-io.ts";
@@ -242,8 +243,10 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
   const games: NativeAttemptResult["games"] = [];
   const active = new Set<Promise<void>>();
   let failure: { error: unknown } | null = null;
+  let written: (() => void) | undefined;
   try {
     for await (const record of records) {
+      written ??= startPhase("play", "writing"); // from the first record on: what the play took before it is not the writers' time
       if (failure !== null) break;
       const task: Promise<void> = writeRecord(record, options, audit, held, recomputed).then(
         ({ stored, seats }) => {
@@ -263,6 +266,7 @@ export async function writeNativeAttempt(records: AsyncIterable<NativeGameRecord
     failure ??= { error };
   }
   await Promise.all(active);
+  written?.();
   if (failure !== null) {
     if ((options.fs ?? durableFs).keepOnFailure !== true) discard(options);
     throw (failure as { error: unknown }).error;

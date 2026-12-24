@@ -6,7 +6,7 @@ names:
 
 1. the watchdog is killed: the run ends with it, and the supervisor starts both again;
 2. the training loop is killed as in the trial (``docs/rented-run.md``): nothing of it is left, and
-   the run is started again;
+   its watchdog starts the run again;
 3. ``systemd`` only: the account's service manager is restarted, as at a reboot (a runner cannot
    reboot itself), and the service comes back without a login;
 4. the run reaches its last generation, the supervisor ends, and no process is left;
@@ -225,8 +225,10 @@ def kills(supervisor: Loop | Systemd) -> None:
     before = watchdog()
     for pid in own_loops():
         os.kill(pid, signal.SIGKILL)
-    until("nothing of the killed loop is left", lambda: not processes(LEFT), 29)
-    until("the killed run was started again", lambda: restarted(before))
+    until("nothing of the killed loop is left", lambda: processes(LEFT) == [str(before)], 29)
+    until("the watchdog started the run again", lambda: own_loops() != [])
+    if watchdog() != before:
+        raise SystemExit("rehearsal: the watchdog did not outlive its run")
     until("generation 3 is committed", lambda: played(supervisor, 3))
     supervisor.reboot()
     until(f"generation {GENERATIONS} is committed", lambda: played(supervisor, GENERATIONS))

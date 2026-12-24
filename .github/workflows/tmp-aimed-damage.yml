@@ -158,7 +158,7 @@ jobs:
         run: |
           set -uo pipefail
           mkdir -p out
-          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=14000 COUNT=500000 SEED=even-search-2
+          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=14000 COUNT=500000 SEED=even-search-3
           pids=()
           for k in 0 1 2 3; do
             n=$((PART * 4 + k))
@@ -233,16 +233,16 @@ jobs:
           test "$(jq -r .fork_commit .tmp/ninjask/SOURCE.json)" = "$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3)"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: native-module-7733e8d6
+          name: native-module-964b9657
           path: ${{ runner.temp }}/old
-          run-id: 51450017638
+          run-id: 51466483349
           github-token: ${{ github.token }}
       - name: the time of a query, then the engine against itself, four processes
         run: |
           set -uo pipefail
           mkdir -p out
           chmod +x "$RUNNER_TEMP/old/ninjask/target/release/ninjask-probe"
-          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=15000 COUNT=40000000 SEED=self-check-1
+          export FORK_COMMIT=$(git ls-tree HEAD vendor/ninjask | cut -f1 | cut -d' ' -f3) MAX_SECONDS=15000 COUNT=40000000 SEED=self-check-2
           OLD="$RUNNER_TEMP/old/ninjask" node --max-old-space-size=3000 spike-aim/aimtime.mjs | tee out/time.log
           pids=()
           for n in 0 1 2 3; do

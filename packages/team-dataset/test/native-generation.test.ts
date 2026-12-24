@@ -10,7 +10,7 @@ import { type BackendAdmission } from "@areneon/differential";
 import type { BattleBackend, BattleStepOutput } from "@areneon/differential/battle";
 import { newStanding, type Standing } from "@areneon/native-engine-bridge";
 import { actorRule, batchRunnerOf, featureSetup, GOLDEN_FORMAT, type GamePlan, loadEngine, planGeneration, type PolicyClient, poolShape, readTrainingRunConfig, showdownBattleBackend, trainingTeamPool, type TrainingPool } from "@areneon/showdown-bridge";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { BACKEND, classes, entitiesOf, ledgerOf, traceNamed } from "../../native-engine-bridge/test/shadow-support.ts";
 import { COMMIT, HAVE_NATIVE, nativeCommand, PYTHON_MESSAGE, PYTHON_OK, REQUIRED } from "../../native-engine-bridge/test/support.ts";
 import { NativeGenerationAborted, playNativeGeneration } from "../src/native-generation.ts";
@@ -116,6 +116,45 @@ describe("a generation played with the native backend", () => {
     expect(run.summary.history).toEqual({ generation: 1, entities: [...TEAM].sort() });
     expect(run.summary.tensor_audit).toEqual({ mode: "off", checked: 0, mismatched: 0, ms: 0 });
     expect(run.summary.sheet_blocks).toBeNull();
+  }, 300_000);
+
+  it("writes the same files whatever order the games end in, forfeits and skips among them", async () => {
+    const outs = [join(dir, "in-order"), join(dir, "reversed")] as const;
+    for (const [index, out] of outs.entries()) {
+      mkdirSync(out, { recursive: true });
+      const backend = standIn(() => false);
+      const ending: NativeBackend = {
+        ...backend,
+        async *play(entries, tools, ctx) {
+          const games = [];
+          for await (const game of backend.play(entries, tools, ctx)) games.push(game);
+          const [lost, left] = games as unknown as [{ plan_index: number }, { plan_index: number }];
+          const ends = [{ plan_index: lost.plan_index, loser: "p1", winner: "p2", cause: "crash", request_seq: 1, turns: 1, detail: "a rule" }, { plan_index: left.plan_index, skipped: "reader_capacity" }, ...games.slice(2)] as typeof games;
+          yield* index === 0 ? ends : ends.reverse();
+        },
+      };
+      await playNativeGeneration(input(out, newStanding(ledger), ending));
+    }
+    const [first, second] = outs;
+    const all = (out: string): string[] => (readdirSync(out, { recursive: true }) as string[]).filter((name) => name.includes(".")).sort();
+    expect(all(first).length).toBeGreaterThan(5);
+    expect(all(second)).toEqual(all(first));
+    for (const name of all(first)) expect(readFileSync(join(second, name), "utf8"), name).toBe(readFileSync(join(first, name), "utf8"));
+  }, 300_000);
+
+  it("times its phases when a phase log is named, and writes the same files", async () => {
+    const [plain, timed] = [join(dir, "untimed"), join(dir, "timed")];
+    const log = join(dir, "phases.jsonl");
+    for (const out of [plain, timed]) mkdirSync(out, { recursive: true });
+    await playNativeGeneration(input(plain, newStanding(ledger), standIn(() => false)));
+    vi.stubEnv("ARENEON_PHASE_LOG", log);
+    try {
+      await playNativeGeneration(input(timed, newStanding(ledger), standIn(() => false)));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(readFileSync(log, "utf8").trim().split("\n").map((line) => (JSON.parse(line) as { phase: string }).phase)).toEqual(["writing", "stream", "shadow", "native_generation"]);
+    for (const name of ["generation.json", "stream.jsonl", "training-set.json"]) expect(readFileSync(join(timed, name), "utf8")).toBe(readFileSync(join(plain, name), "utf8"));
   }, 300_000);
 
   it("plays the native seats with the candidate feature set: the rows are in the stream, and the scratch sidecar does not stay", async () => {

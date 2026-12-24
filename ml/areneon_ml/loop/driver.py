@@ -34,7 +34,7 @@ from areneon_contracts.backend_event import uncleared_taints
 from areneon_contracts.contracts import jcs, sha256_hex
 from areneon_contracts.native_check_result import NativeCheckResultError
 
-from areneon_ml import stopwatch
+from areneon_ml import phase_log, stopwatch
 from areneon_ml.checkpoint.binding import ADOPTION_NAME, BINDING_NAME, binding_bytes
 from areneon_ml.checkpoint.files import checkpoint_bytes, checkpoint_id, write_checkpoint
 from areneon_ml.checkpoint.provenance import ProvenanceGraph
@@ -133,6 +133,10 @@ _CHECK_WORDS = {
 
 class LoopError(ValueError):
     """The loop cannot continue: a file or hash disagrees, or the simulator side failed."""
+
+
+class ConfigRefusedError(LoopError):
+    """The run cannot be run as asked: another try with the same config changes nothing."""
 
 
 class LearnerMemoryError(LoopError):
@@ -251,10 +255,29 @@ class Timing:
     def phase(self, name: str) -> Iterator[None]:
         started = self._clock()
         try:
-            yield
+            with phase_log.phase("loop", name):
+                yield
         finally:
             elapsed = int((self._clock() - started) * 1000)
             self.phase_ms[name] = self.phase_ms.get(name, 0) + max(elapsed, 0)
+
+
+#: What the load phase's time is split into, in the order a decision passes them.
+LOAD_PARTS = ("validate", "reduce", "encode")
+
+
+def log_load_split(split: Mapping[str, Mapping[str, int]]) -> None:
+    """One phase line per part of the load phase, process ``load`` (nothing when the log is off):
+    the time of every load worker added up, so it can pass the phase's own wall time. A native
+    run has no ``profile`` record, so this is where its split is written."""
+    for part in LOAD_PARTS:
+        spent = split.get(part, {})
+        phase_log.record(
+            "load",
+            part,
+            stopwatch.ms(spent.get("cpu_ns", 0)),
+            stopwatch.ms(spent.get("wall_ns", 0)),
+        )
 
 
 def _learner_files(generation: int) -> tuple[str, str]:
@@ -275,7 +298,7 @@ class Loop:
         if config.population:
             # ADR-021: a population is run by ``PopulationLoop`` (loop/population.py); running it
             # as a single lineage would be a different run.
-            raise LoopError(
+            raise ConfigRefusedError(
                 "population: this driver runs a single lineage; "
                 "a population config is run by PopulationLoop"
             )
@@ -334,7 +357,7 @@ class Loop:
         if path.exists():
             stored = layout.read_json(path)
             if sha256_hex(jcs(stored)) != self.config.hash:
-                raise LoopError("this run directory belongs to another TrainingRunConfig")
+                raise ConfigRefusedError("this run directory belongs to another TrainingRunConfig")
         else:
             layout.write_atomic(path, jcs(self.config.raw) + b"\n")
 
@@ -374,9 +397,9 @@ class Loop:
     def run(self, generations: int) -> RunResult:
         """Continue the run until ``generations`` are committed; returns what this call did."""
         if generations < 0:
-            raise LoopError("the number of generations cannot be negative")
+            raise ConfigRefusedError("the number of generations cannot be negative")
         if self._cuda_graphs and self.learner_micro_batch is None:
-            raise LoopError(
+            raise ConfigRefusedError(
                 "cuda_graphs needs --learner-micro-batch: the graphs capture micro-batch steps"
             )
         with layout.run_lock(self.run_dir):
@@ -609,7 +632,8 @@ class Loop:
         )
         timing.tensor_audit, timing.sheet_blocks = native_diagnostics(native_summary)
         self._on_stage(generation, "played")
-        if self.profile:
+        timed = self.profile or phase_log.enabled()
+        if timed:
             stopwatch.enable()
         try:
             with timing.phase("load"):
@@ -643,12 +667,14 @@ class Loop:
                 teacher, label_sets = self._load_teacher(label_sets)
                 if pending is not None:
                     pending.join()
+            split = stopwatch.take()
+            log_load_split(split)
             if self.profile:
                 timing.profile = profile_record(
-                    dict(getattr(self.player, "last_profile", None) or {}), stopwatch.take()
+                    dict(getattr(self.player, "last_profile", None) or {}), split
                 )
         finally:
-            if self.profile:
+            if timed:
                 stopwatch.disable()
         if self.device.type == "cuda":
             torch.cuda.reset_peak_memory_stats(self.device)

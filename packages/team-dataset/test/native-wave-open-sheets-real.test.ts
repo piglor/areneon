@@ -3,7 +3,8 @@
 //  - parity: every open game's two player channels equal, line for line, the channels the pinned Showdown gives when it replays the game's choices in the
 //    open format, and the `engine-sheet/1` block built from each seat's own channel at each of its requests is the same either way (both seats);
 //  - canary: no `|showteam|` line in the channel of a closed game, and the two sheets (p1, then p2) in every open game's channels;
-//  - determinism: the same mixed request played again gives the same record lines, byte for byte, and so do one worker and two.
+//  - determinism: the same mixed request played again gives the same record lines, byte for byte, and so do one worker and two, and both regimes played at the
+//    same time (ARENEON_NATIVE_REGIMES=together) instead of one after the other.
 // Needs what the ring test needs, and the open format's export (`make ninjask` writes it). The `ninjask` CI job sets them and requires them
 // (ARENEON_REQUIRE_NINJASK=1); elsewhere the suite is skipped.
 import { randomBytes } from "node:crypto";
@@ -34,7 +35,7 @@ let plan: GamePlan[];
 
 const env = { ...process.env, PYTHONPATH: [modulePath, process.env.PYTHONPATH].filter((p): p is string => p !== undefined && p !== "").join(delimiter) };
 const shared = ["--dex", `${data}/format/${CLOSED}.json`, "--open-dex", `${data}/format/${OPEN}.json`, "--seeded-config", root("fixtures/native-loop/wave-host-tiny.json"), "--rows", "1", "--rinv-checks", "50", "--rinv-views", "4", "--device", "cpu"];
-const ring = (workers: number): WaveHost => ringWaveHost({ run_id: () => randomBytes(8).toString("hex"), command: python as string, args: ["-m", "areneon_ml.native_play.service", "--worker-bin", worker as string, "--root", root("."), ...shared], workers, env, cwd: root(".") });
+const ring = (workers: number, regimes = "apart"): WaveHost => ringWaveHost({ run_id: () => randomBytes(8).toString("hex"), command: python as string, args: ["-m", "areneon_ml.native_play.service", "--worker-bin", worker as string, "--root", root("."), ...shared], workers, env: { ...env, ARENEON_NATIVE_REGIMES: regimes }, cwd: root(".") });
 const requestAt = (path: string): WaveRequest =>
   buildWaveRequest({ engine: loadEngine(), teams, team_hashes: ["a".repeat(64), "b".repeat(64)], plan, ctx: { generation: 1, attempt: 1, ledger_hash: "ledger" }, policy_id: `policy:${"c".repeat(64)}`, threads: 2, sampling: { mode: "argmax", temperature_ppm: 1_000_000, truncation_min_ppm: 0 }, inference_env_path: path, open_format: OPEN });
 const play = async (host: WaveHost, wave: WaveRequest): Promise<WaveEvent[]> => {
@@ -107,5 +108,10 @@ describe.skipIf(!available)("open-sheet games on the native wave path", () => {
     const lines = (got: WaveEvent[]): string[] => recordsOf(got).map((record) => JSON.stringify(record));
     expect(lines(await play(ring(1), requestAt(join(dir, "again", "inference-env.json"))))).toEqual(lines(first));
     expect(lines(await play(ring(2), requestAt(join(dir, "two", "inference-env.json"))))).toEqual(lines(first));
+  }, 300_000);
+
+  it("is byte-identical when both regimes are played at the same time", async () => {
+    const lines = (got: WaveEvent[]): string[] => recordsOf(got).map((record) => JSON.stringify(record));
+    for (const workers of [1, 2]) expect(lines(await play(ring(workers, "together"), requestAt(join(dir, `together-${workers}`, "inference-env.json"))))).toEqual(lines(first));
   }, 300_000);
 });

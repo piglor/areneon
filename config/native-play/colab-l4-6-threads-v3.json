@@ -1,0 +1,14 @@
+{
+  "format": "native-play-profile/2",
+  "name": "colab-l4-6-threads-v3",
+  "status": "provisional",
+  "basis": "Not chosen by a measurement on this machine. The settings of colab-l4-v3 with two engine threads for each of the three workers instead of one, for comparison with it: the threads are shared out among the workers in whole numbers, so 2 and 4 are both one thread each. The workers and the slots are the throughput window's. The machine: 12 CPUs were read on one L4 runtime, and its GPU memory was recorded as 22 GiB, without an exact figure (the card is sold as 24 GB).",
+  "machine": { "logical_cpus": 12, "gpu_name": "L4", "gpu_memory_mib": 22528 },
+  "native_workers": 3,
+  "native_threads": 6,
+  "service_slots": 512,
+  "policy_workers": 1,
+  "writers": 2,
+  "seat_shadow": { "rate_ppm": 100000, "seed": 1 },
+  "audit": "full:5,sampled:13"
+}
