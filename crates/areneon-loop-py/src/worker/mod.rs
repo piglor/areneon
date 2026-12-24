@@ -1464,6 +1464,7 @@ mod tests {
             decisions: Vec::new(),
             winner: None,
             turns: 1,
+            feature_state: None,
         }
     }
 
