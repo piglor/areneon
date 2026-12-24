@@ -586,7 +586,7 @@ export function reachedOf(engine: Engine, pool: TargetedPool, spec: TraceSpec, t
 export const MIN_REACHED = 5;
 
 /** Why a combination may be reached fewer than `MIN_REACHED` times, found by looking at its battles: a reviewed file, hashed into the corpus's identity in a ledger. */
-export const TARGETED_REASONS_FILE = join(import.meta.dirname, "../../../config/differential/targeted-reasons.v1.json");
+export const TARGETED_REASONS_FILE = join(import.meta.dirname, "../../../config/differential/targeted-reasons.v2.json");
 
 /** The reviewed reasons by combination name; one for a combination the list does not have, or without a text, is an error. */
 export function loadTargetedReasons(list: TargetedList, file: string = TARGETED_REASONS_FILE): { reasons: Record<string, string>; sha256: string } {

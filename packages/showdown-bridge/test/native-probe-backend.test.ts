@@ -174,12 +174,12 @@ describe("the backend behind the probe's interface", () => {
     expect(b.counts.unsupported).toBe(1);
   });
 
-  it("leaves a query that asks for the steps before the damage to the pinned probe, and a ledger counts it as a kind of its own", () => {
+  it("asks the native probe for the steps before the damage, and a ledger counts such a query as a kind of its own", () => {
     const plain = query("damage");
     const steps = { ...plain, query: { ...plain.query, hit_steps: true } } as ParsedMechanicsQuery;
     const out = stand("plain").run([steps])[0] as { error: NativeAbstain };
-    expect(out.error.entity).toBe("query:hit_steps");
-    expect(nativeCase({ engine, config }, steps)).toBeNull();
+    expect(out.error.entity).toBe("move:fake");
+    expect(nativeCase({ engine, config }, steps)?.query).toEqual({ ...nativeCase({ engine, config }, plain)?.query, hit_steps: true });
     const facts = queryFacts(engine);
     expect(facts.describe(plain)).not.toHaveProperty("hit_steps");
     expect(facts.describe(steps)).toEqual({ ...facts.describe(plain), hit_steps: true });
