@@ -105,7 +105,7 @@ LOOP_PY_MANIFEST = crates/areneon-loop-py/Cargo.toml
 native-loop-py-check:
 	cargo fmt --manifest-path $(LOOP_PY_MANIFEST) --check
 	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo clippy --locked --manifest-path $(LOOP_PY_MANIFEST) --all-targets --features python -- -D warnings
-	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo test --locked --manifest-path $(LOOP_PY_MANIFEST)
+	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo test --locked --no-fail-fast --manifest-path $(LOOP_PY_MANIFEST)
 
 native-loop-py:
 	CARGO_TARGET_DIR=$(LOOP_PY_OUT)/target cargo build --release --locked --manifest-path $(LOOP_PY_MANIFEST) --lib --features python
