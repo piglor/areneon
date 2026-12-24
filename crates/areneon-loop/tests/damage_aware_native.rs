@@ -139,9 +139,14 @@ fn ledger(path: &Path) -> Option<LedgerAdmission> {
     };
     let _ = (commit, engine);
     let (commit, engine) = ledger_pins(path);
+    let format_id = areneon_loop::active::format_id().unwrap();
+    // with the engine's form table, as a run has it: a declared Mega Evolution is named and goes native where the ledger admits it
+    let forms = root().join(format!("fixtures/showdown/{format_id}/form-table.json"));
     Some(
         LedgerAdmission::read(path, &commit, &engine)
-            .expect("the committed ledger for the vendored fork"),
+            .expect("the committed ledger for the vendored fork")
+            .with_form_table(&forms, &engine)
+            .expect("the engine's form table"),
     )
 }
 
