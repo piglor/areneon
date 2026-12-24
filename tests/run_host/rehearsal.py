@@ -12,7 +12,10 @@ names:
 4. the run reaches its last generation, the supervisor ends, and no process is left;
 5. the collapse check of ``docs/checkpoint-health.md`` can be made on the run's networks;
 6. the results go to a stand-in bucket that refuses deletes, ``release`` lets the machine go, and a
-   slim pull elsewhere gives back the same records.
+   slim pull elsewhere gives back the same records;
+7. a second run is published with the way it is started, and ``scripts/continue_run.py`` starts it.
+   Its machine is lost: everything of it is killed and deleted. The same command goes on from the
+   stand-in bucket to the last generation. Then the first machine comes back, and is refused.
 
 No GPU, no native engine and no credential: the bucket is a directory. It is for a machine that
 plays nothing else: only its own run is killed, but "nothing is left" looks at every process.
@@ -25,6 +28,7 @@ import getpass
 import hashlib
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -50,6 +54,11 @@ START = [
 BUCKET = ["--bucket", "a-stand-in"]
 ARCHIVE = "packages/team-dataset/scripts/run-archive.ts"
 UNIT = "areneon-run"
+STAND_IN = ROOT / "packages/team-dataset/test/stand-in-bucket.ts"
+#: The run that changes its machine.
+MOVED = "moved"
+MOVED_RUN = ROOT / ".tmp/runs/moved"
+MOVED_END = 6
 
 
 def sh(*argv: str, **env: str) -> str:
@@ -250,19 +259,24 @@ def health() -> None:
     say(f"the collapse check was made:\n{done.stdout}")
 
 
-def results() -> None:
-    stand_in = {
+def stand_in() -> dict[str, str]:
+    """What a machine's credential file holds, for a bucket that is a directory."""
+    return {
         "STAND_IN_BUCKET": str(FILES / "bucket"),
         "AWS_ACCESS_KEY_ID": "standin" * 3,
         "AWS_SECRET_ACCESS_KEY": "standin" * 6,
         "AWS_ENDPOINT_URL": f"https://{'0' * 32}.r2.cloudflarestorage.com",
         "AWS_DEFAULT_REGION": "auto",
+        "NODE_OPTIONS": f"--import={STAND_IN}",
     }
-    program = ["node", "--import", "./packages/team-dataset/test/stand-in-bucket.ts", ARCHIVE]
+
+
+def results() -> None:
+    program = ["node", ARCHIVE]
 
     def archive(*words: str) -> dict[str, Any]:
         found: dict[str, Any] = json.loads(
-            sh(*program, *words, *BUCKET, **stand_in).splitlines()[-1]
+            sh(*program, *words, *BUCKET, **stand_in()).splitlines()[-1]
         )
         say(f"{words[0]}: {json.dumps(found)[:300]}")
         return found
@@ -281,6 +295,135 @@ def results() -> None:
     say("the slim copy holds the run's own records")
 
 
+def publish() -> str:
+    """Publish the second run as its owner does at home; the manifest hash."""
+    config = json.loads((FILES / "run.json").read_text())
+    dataset = config["team_dataset"]["path"]
+    config["seeds"]["run_key"] = MOVED
+    config["team_dataset"]["path"] = f".tmp/inputs/{MOVED}/dataset"
+    limits = json.loads((FILES / "limits.json").read_text()) | {"run_key": MOVED}
+    (FILES / "moved.json").write_text(json.dumps(config))
+    (FILES / "limits-moved.json").write_text(json.dumps(limits))
+    commit = sh("git", "rev-parse", "HEAD").strip()
+    argv = ["node", "packages/team-dataset/scripts/run-inputs.ts", "publish", *BUCKET]
+    argv += ["--run-config", str(FILES / "moved.json"), "--dataset-dir", dataset]
+    argv += ["--commit", commit, "--generations", str(MOVED_END)]
+    argv += ["--limits", str(FILES / "limits-moved.json"), "--", "--load-processes", "1"]
+    found: dict[str, Any] = json.loads(sh(*argv, **stand_in()).splitlines()[-1])
+    return str(found["manifest_hash"])
+
+
+class Machine:
+    """A machine that knows no more than the command of the checklist and its two credentials."""
+
+    def __init__(self, pin: str, services: bool) -> None:
+        self.services = services
+        self.children: list[subprocess.Popen[bytes]] = []
+        self.argv = [".venv/bin/python", "-m", "scripts.continue_run", "--run-key", MOVED]
+        self.argv += ["--manifest-hash", pin, "--credentials", str(FILES)]
+        self.argv += ["--inputs-bucket", "a-stand-in", "--results-bucket", "a-stand-in"]
+        self.argv += [] if services else ["--no-service"]
+        text = "".join(f"{name}='{value}'\n" for name, value in stand_in().items())
+        for which in ("inputs", "results"):
+            path = FILES / f"{which}-{MOVED}.env"
+            path.write_text(text)
+            path.chmod(0o600)
+
+    def ask(self) -> subprocess.CompletedProcess[str]:
+        done = subprocess.run(self.argv, check=False, capture_output=True, text=True)
+        say(f"continue_run ended with {done.returncode}:\n{done.stderr}")
+        return done
+
+    def go(self) -> str:
+        done = self.ask()
+        if done.returncode != 0:
+            raise SystemExit("rehearsal: the run was not started")
+        if not self.services:
+            made = json.loads(done.stdout)
+            self.spawn(made["run"], {})
+            until("the run has begun", (MOVED_RUN / "run-config.json").exists)
+            self.spawn(made["push"], stand_in())
+        return done.stderr
+
+    def spawn(self, argv: list[str], env: dict[str, str]) -> None:
+        with (FILES / f"moved-{len(self.children)}.log").open("wb") as log:
+            self.children.append(
+                subprocess.Popen(
+                    argv,
+                    env={**os.environ, **env},
+                    stdout=log,
+                    stderr=log,
+                    start_new_session=True,
+                )
+            )
+
+    def ended(self) -> bool:
+        """Whether the run and its push ended well; one that failed ends the rehearsal."""
+        if self.services:
+            shown = [
+                sh("systemctl", "--user", "show", unit, "--property=ActiveState,Result")
+                for unit in self.units()
+            ]
+            if any("ActiveState=failed" in text for text in shown):
+                raise SystemExit(f"rehearsal: a service failed: {shown}")
+            return all("ActiveState=inactive" in t and "Result=success" in t for t in shown)
+        codes = [child.poll() for child in self.children]
+        if any(codes):
+            raise SystemExit(f"rehearsal: the run or its push ended with {codes}")
+        return all(code == 0 for code in codes)
+
+    @staticmethod
+    def units() -> list[str]:
+        return [f"areneon-run-{MOVED}.service", f"areneon-push-{MOVED}.service"]
+
+    def lose(self) -> None:
+        """Nothing of the machine is left; its run is put aside, for it comes back later."""
+        if self.services:
+            sh("systemctl", "--user", "kill", "--signal=KILL", *self.units())
+            sh("systemctl", "--user", "disable", "--now", *self.units())
+            for unit in self.units():
+                (Path.home() / ".config/systemd/user" / unit).unlink()
+        for child in self.children:
+            os.killpg(child.pid, signal.SIGKILL)
+            child.wait()
+        self.children = []
+        until("nothing of the lost machine runs", lambda: processes(LEFT) == [], 60)
+        put_aside("old")
+        shutil.rmtree(ROOT / ".tmp/inputs" / MOVED)
+
+
+def put_aside(name: str) -> None:
+    (FILES / name).mkdir()
+    for path in MOVED_RUN.parent.glob(f"{MOVED}*"):
+        path.rename(FILES / name / path.name)
+
+
+def stored() -> int:
+    """How many generations of the second run the stand-in bucket holds."""
+    return len(list((FILES / "bucket/results" / MOVED / "generations").glob("*.json")))
+
+
+def moved(services: bool) -> None:
+    machine = Machine(publish(), services)
+    assert "starts from the beginning" in machine.go()
+    until("two generations are in the bucket", lambda: stored() > 1 or machine.ended())
+    machine.lose()
+    held = stored()
+    if held > MOVED_END:
+        raise SystemExit("rehearsal: the run ended before its machine was lost")
+    assert f"goes on after {held} generations pulled" in machine.go()
+    until("the run and its push ended on the new machine", machine.ended)
+    assert stored() == MOVED_END + 1
+    assert (MOVED_RUN / f"metrics/g{MOVED_END:06d}.json").is_file()
+    put_aside("new")
+    for path in (FILES / "old").iterdir():
+        path.rename(MOVED_RUN.parent / path.name)
+    late = machine.ask()
+    if late.returncode != 2 or "another machine went on with it" not in late.stderr:
+        raise SystemExit("rehearsal: the first machine was not refused when it came back")
+    say("a new machine ended the run, and the first one was refused when it came back")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--supervisor", choices=("loop", "systemd"), required=True)
@@ -289,6 +432,7 @@ def main() -> int:
     kills(Loop() if args.supervisor == "loop" else Systemd())
     health()
     results()
+    moved(services=args.supervisor == "systemd")
     return 0
 
 
