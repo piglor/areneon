@@ -381,6 +381,13 @@ def _add_run(commands: Any) -> None:
         "pass; recorded in metrics/g*.json)",
     )
     run.add_argument(
+        "--keep-records",
+        action="store_true",
+        help="before each generation, copy the native event log and the run's native records to "
+        "<run-dir>.records/, so that a results push that starts late still finds them as they were "
+        "(operational: no file of the run changes; the push deletes the copies it has stored)",
+    )
+    run.add_argument(
         "--learner-cuda-graphs",
         action="store_true",
         help="replay the learner's micro-batch steps and no-gradient scoring passes as CUDA "
@@ -1255,6 +1262,17 @@ def _cuda_graphs_flag(flag: bool, config: RunConfig) -> bool:
     return flag
 
 
+def _single_run_flags(args: argparse.Namespace) -> None:
+    """Refuse the flags a population run would ignore."""
+    for flag, given in (
+        ("--profile", args.profile),
+        ("--keep-records", args.keep_records),
+        ("--batch-seam", args.batch_seam),
+    ):
+        if given:
+            raise ConfigRefusedError(f"population: {flag} does not apply to a population run")
+
+
 def _run(args: argparse.Namespace) -> dict[str, object]:
     config = read_run_config(json.loads(args.config.read_text(encoding="utf-8")))
     if config.run_key.startswith("CHANGE-ME"):
@@ -1338,10 +1356,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     load_processes = 1 if auto else args.load_processes
     cuda_graphs = _cuda_graphs_flag(args.learner_cuda_graphs, config)
     if config.population:
-        if args.profile:
-            raise ConfigRefusedError("population: --profile does not apply to a population run")
-        if args.batch_seam:
-            raise ConfigRefusedError("population: --batch-seam does not apply to a population run")
+        _single_run_flags(args)
         pop = PopulationLoop(config, args.run_dir.resolve(), game, player)
         pop.load_processes = load_processes
         pop.load_auto = auto
@@ -1358,6 +1373,7 @@ def _run(args: argparse.Namespace) -> dict[str, object]:
     loop.learner_micro_batch = args.learner_micro_batch
     loop.learner_resident_mb = args.learner_resident_mb
     loop.learner_cuda_graphs = cuda_graphs
+    loop.keep_records = args.keep_records
     loop.profile = args.profile
     loop.native = native
     result = loop.run(args.generations)
