@@ -62,6 +62,7 @@ def test_a_native_run_gets_the_gpu_python_the_ledger_and_the_service(root: Path)
     assert value(found.argv, "--backend-ledger") == str(root / ".tmp/native-ledger.jsonl")
     assert value(found.argv, "--worker-python") == str(root / ".venv/bin/python")
     assert value(found.argv, "--node") == "/n/node"
+    assert "--keep-records" in found.argv
     assert found.env["PATH"].startswith("/n:")
     assert found.env["ARENEON_NINJASK_DATA"] == str(root / run_host.MODULE / "data")
     # The loop takes this command beside a settings file, and finds what it adds to it.
