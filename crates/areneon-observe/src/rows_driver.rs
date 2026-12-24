@@ -720,6 +720,22 @@ fn field_of(env: &RowsEnv, state: &Value, attacker_is_own: bool) -> Value {
     })
 }
 
+/// The body of a damage query. With `hit_steps` it asks for the damage after the steps the engine's hit loop runs before it, as every
+/// damage query of `probe-damage/4` and `probe-damage-sheet/1` does; the other sets' queries have no such member.
+fn damage_query(
+    attacker: &Value,
+    defender: &Value,
+    mv: &str,
+    state: &Value,
+    hit_steps: bool,
+) -> Value {
+    let mut body = json!({"kind": "damage", "attacker": attacker, "defender": defender, "move": mv, "state": state});
+    if hit_steps {
+        body["hit_steps"] = json!(true);
+    }
+    body
+}
+
 impl Pass<'_> {
     /// One probe answer, or the query joins the round's list.
     fn ask(&mut self, body: Value) -> R<Asked> {
@@ -769,7 +785,13 @@ impl Pass<'_> {
         attacker_is_own: bool,
     ) -> R<Value> {
         let state = self.field(attacker_is_own);
-        let body = json!({"kind": "damage", "attacker": attacker.combatant(attacker_mega), "defender": defender.combatant(defender_mega), "move": mv, "state": state});
+        let body = damage_query(
+            &attacker.combatant(attacker_mega),
+            &defender.combatant(defender_mega),
+            mv,
+            &state,
+            self.seen.is_some(),
+        );
         match self.ask(body)? {
             Asked::Result(value) => Ok(value),
             Asked::Limit(_) => fatal("a damage query has no speed-order limit"),
@@ -1015,6 +1037,7 @@ impl Pass<'_> {
         let env = self.env;
         let memo = self.memo;
         let state = self.state;
+        let hit_steps = self.seen.is_some();
         let pending = &mut self.pending;
         let mut oracle = |question: &Declared<'_>| -> Result<bool, String> {
             let asked: Value = serde_json::from_str(question.query).map_err(|e| e.to_string())?;
@@ -1025,7 +1048,13 @@ impl Pass<'_> {
             }
             let mega = asked["mega"].clone();
             let combatant = |status: Value| json!({"set": paste, "boosts": boosts, "status": status, "hp": null, "mega": mega});
-            let body = json!({"kind": "damage", "attacker": combatant(Value::Null), "defender": combatant(asked["status"].clone()), "move": asked["move"], "state": field_of(env, state, false)});
+            let body = damage_query(
+                &combatant(Value::Null),
+                &combatant(asked["status"].clone()),
+                asked["move"].as_str().unwrap_or(""),
+                &field_of(env, state, false),
+                hit_steps,
+            );
             let query = query_of(env, body).map_err(|e| e.to_string())?;
             match memo.get(&query.hash) {
                 None => {
@@ -2275,6 +2304,22 @@ mod tests {
     fn env() -> RowsEnv {
         let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
         RowsEnv::load(&root).unwrap()
+    }
+
+    #[test]
+    fn a_damage_query_has_the_hit_steps_only_when_they_are_asked() {
+        let (mon, state) = (json!({"set": "A"}), json!({"weather": null}));
+        let plain = damage_query(&mon, &mon, "tackle", &state, false);
+        assert_eq!(
+            plain,
+            json!({"kind": "damage", "attacker": mon, "defender": mon, "move": "tackle", "state": state})
+        );
+        let mut steps = damage_query(&mon, &mon, "tackle", &state, true);
+        assert_eq!(
+            steps.as_object_mut().unwrap().remove("hit_steps"),
+            Some(json!(true))
+        );
+        assert_eq!(steps, plain);
     }
 
     #[test]

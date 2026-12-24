@@ -123,6 +123,8 @@ fn read_query(value: &Value) -> Option<ProbeQuery> {
             defender: fighter_of(&value["defender"])?,
             mv: value["move"].as_str()?.to_string(),
             field: field_of(&value["state"])?,
+            // only `true` is written, so any other value makes the query one this port does not read
+            hit_steps: value["hit_steps"] == Value::Bool(true),
         }),
         "speed_order" => {
             let (sides, actions) = (value["sides"].as_array()?, value["actions"].as_array()?);
@@ -153,13 +155,20 @@ pub fn query_value(query: &ProbeQuery) -> Value {
             defender,
             mv,
             field,
-        } => json!({
-            "kind": "damage",
-            "attacker": combatant(attacker),
-            "defender": combatant(defender),
-            "move": mv,
-            "state": state(field),
-        }),
+            hit_steps,
+        } => {
+            let mut value = json!({
+                "kind": "damage",
+                "attacker": combatant(attacker),
+                "defender": combatant(defender),
+                "move": mv,
+                "state": state(field),
+            });
+            if *hit_steps {
+                value["hit_steps"] = json!(true);
+            }
+            value
+        }
         ProbeQuery::Speed {
             own,
             foe,
@@ -465,6 +474,7 @@ mod tests {
                 },
                 mv: "hex".to_string(),
                 field: field(),
+                hit_steps: false,
             },
             ProbeQuery::Speed {
                 own: fighter("A"),
@@ -486,6 +496,7 @@ mod tests {
             defender: fighter("B"),
             mv: "m".to_string(),
             field: field(),
+            hit_steps: false,
         }))
         .unwrap() else {
             unreachable!()
@@ -495,6 +506,7 @@ mod tests {
             defender: fighter("B"),
             mv: "m".to_string(),
             field: field(),
+            hit_steps: false,
         });
         damaged["state"]["sides"] = json!([{}]);
         assert_eq!(query_from_value(&damaged), None);
@@ -521,6 +533,7 @@ mod tests {
             defender: fighter("B"),
             mv: "tackle".to_string(),
             field: field(),
+            hit_steps: false,
         });
         assert!(query_from_value(&known).is_some());
         // an ability received in battle is a member of a Pokemon in a damage query, and only there
@@ -560,6 +573,7 @@ mod tests {
             defender: fighter("D"),
             mv: "lastresort".to_string(),
             field: field(),
+            hit_steps: false,
         };
         let plain = query_value(&query);
         assert!(query_from_value(&plain).is_some());
@@ -588,6 +602,7 @@ mod tests {
             },
             mv: "tackle".to_string(),
             field: field(),
+            hit_steps: false,
         };
         let key = query_key(&query).unwrap();
         assert_eq!(
@@ -601,6 +616,47 @@ mod tests {
                 "\"terrain\":null,\"trick_room\":true,\"weather\":\"raindance\"}}"
             )
         );
+    }
+
+    #[test]
+    fn the_hit_steps_are_written_only_when_asked_and_no_other_value_is_read() {
+        let asked = |hit_steps| ProbeQuery::Damage {
+            attacker: fighter("A"),
+            defender: fighter("D"),
+            mv: "brickbreak".to_string(),
+            field: field(),
+            hit_steps,
+        };
+        let plain = query_value(&asked(false));
+        assert_eq!(plain.get("hit_steps"), None);
+        let steps = query_value(&asked(true));
+        let mut expected = plain.clone();
+        expected["hit_steps"] = json!(true);
+        assert_eq!(steps, expected);
+        assert!(
+            query_key(&asked(true))
+                .unwrap()
+                .contains("},\"hit_steps\":true,\"kind\":\"damage\"")
+        );
+        assert_eq!(query_from_value(&plain), Some(asked(false)));
+        assert_eq!(query_from_value(&steps), Some(asked(true)));
+        for other in [json!(false), json!(1), json!("true"), Value::Null] {
+            let mut bad = plain.clone();
+            bad["hit_steps"] = other;
+            assert_eq!(query_from_value(&bad), None);
+        }
+        // a damage query's alone
+        let mut speed = query_value(&ProbeQuery::Speed {
+            own: fighter("O"),
+            foe: fighter("F"),
+            own_move: "protect".to_string(),
+            own_mega: false,
+            foe_move: "tackle".to_string(),
+            field: field(),
+        });
+        assert!(query_from_value(&speed).is_some());
+        speed["hit_steps"] = json!(true);
+        assert_eq!(query_from_value(&speed), None);
     }
 
     #[test]
