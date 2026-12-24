@@ -26,8 +26,8 @@ env:
   PYTHON_SHARDS: "8"
   TS_SHARDS: "12"
   # The suffix of the native ledgers of the live pins (Showdown commit, fork commit); a pin bump moves this line (packages/showdown-bridge/test/native-ledger-names.test.ts holds it to the pins).
-  NATIVE_LEDGER_SUFFIX: a2eddd7d-44618a3a
-  NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-44618a3a-c661b677a5db
+  NATIVE_LEDGER_SUFFIX: a2eddd7d-47f9a778
+  NATIVE_BATTLE_LEDGER_SUFFIX: a2eddd7d-47f9a778
 
 jobs:
   scope:
@@ -334,7 +334,7 @@ jobs:
 
   ninjask:
     needs: scope
-    if: inputs.part == 'ninjask' && needs.scope.outputs.ninjask == 'true'
+    if: (inputs.part == 'rust' || inputs.part == 'ninjask') && needs.scope.outputs.ninjask == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 75
     env:
